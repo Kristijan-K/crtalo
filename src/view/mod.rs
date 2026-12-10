@@ -480,7 +480,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(Popover::FileMenu) => {
             root = root.child(toolbar::file_menu(
                 &p,
-                s.store.document.embed_assets,
                 s.scenes_layer,
                 s.store
                     .document

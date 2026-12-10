@@ -75,7 +75,7 @@ fn save_and_save_as_are_refused_for_a_newer_drawing() {
     let original = std::fs::read(&path).unwrap();
     assert_eq!(s.save_current(), Err(REFUSAL.to_string()));
     let copy = dir.join("copy.rune-canvas.json");
-    assert_eq!(s.save_named(copy.clone(), false), Err(REFUSAL.to_string()));
+    assert_eq!(s.save_named(copy.clone()), Err(REFUSAL.to_string()));
     assert!(
         !copy.exists(),
         "Save As must not write a copy that drops data"

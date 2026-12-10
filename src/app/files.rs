@@ -230,8 +230,6 @@ pub struct FilesDialog {
     pub path_edit: Option<TextEdit>,
     /// The new folder's name while one is being made.
     pub new_folder: Option<TextEdit>,
-    /// Save As: the images go inside the file.
-    pub embed: bool,
     /// Save As: the size of the drawing's JSON and of the images it uses.
     pub drawing_bytes: u64,
     pub image_bytes: u64,
@@ -313,36 +311,21 @@ impl FilesDialog {
         Ok(drawings_folder(&self.folder).join(file_name(&self.name.text)?))
     }
 
-    /// The size the saved file and its images folder will take, in words.
+    /// The size the saved file will take, images included, in words. Images are embedded in the file.
     pub fn estimate(&self) -> String {
         let image_words = match self.image_count {
             0 => return format!("About {}", human_bytes(self.drawing_bytes)),
             1 => "1 image".to_string(),
             n => format!("{n} images"),
         };
-        if self.embed {
-            // Base64 turns 3 bytes into 4.
-            let inside = self.image_bytes.div_ceil(3) * 4;
-            format!(
-                "About {} in one file: drawing {} + {image_words} {}",
-                human_bytes(self.drawing_bytes + inside),
-                human_bytes(self.drawing_bytes),
-                human_bytes(inside)
-            )
-        } else {
-            let folder = self
-                .target()
-                .ok()
-                .map(|p| assets::folder_for(&p))
-                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
-                .unwrap_or_else(|| "name.assets".into());
-            format!(
-                "About {}: drawing {} + {image_words} {} in {folder}/",
-                human_bytes(self.drawing_bytes + self.image_bytes),
-                human_bytes(self.drawing_bytes),
-                human_bytes(self.image_bytes)
-            )
-        }
+        // Base64 turns 3 bytes into 4.
+        let inside = self.image_bytes.div_ceil(3) * 4;
+        format!(
+            "About {} in one file: drawing {} + {image_words} {}",
+            human_bytes(self.drawing_bytes + inside),
+            human_bytes(self.drawing_bytes),
+            human_bytes(inside)
+        )
     }
 }
 
@@ -600,15 +583,15 @@ fn free_name(folder: &Path, stem: &str) -> String {
 impl AppState {
     /// Ctrl+O and File > Open: the dialog with recent drawings.
     pub fn open_file(&mut self, tx: &mut Tx) {
-        self.open_files(FilesMode::Open, false, tx);
+        self.open_files(FilesMode::Open, tx);
     }
 
     /// Ctrl+Shift+S and File > Save as.
     pub fn save_as(&mut self, tx: &mut Tx) {
-        self.open_files(FilesMode::Save, self.store.document.embed_assets, tx);
+        self.open_files(FilesMode::Save, tx);
     }
 
-    fn open_files(&mut self, mode: FilesMode, embed: bool, tx: &mut Tx) {
+    fn open_files(&mut self, mode: FilesMode, tx: &mut Tx) {
         if mode == FilesMode::Save {
             self.settle_text();
         }
@@ -642,7 +625,6 @@ impl AppState {
             name: TextEdit::new(free_name(&drawings_folder(&folder), &stem)),
             path_edit: None,
             new_folder: None,
-            embed,
             drawing_bytes: 0,
             image_bytes: 0,
             image_count: 0,
@@ -1027,7 +1009,6 @@ impl AppState {
         let Some(dialog) = &self.files else {
             return;
         };
-        let embed = dialog.embed;
         let folder = dialog.folder.clone();
         let path = match dialog.target() {
             Ok(path) => path,
@@ -1043,15 +1024,9 @@ impl AppState {
         {
             return self.files_error(format!("Cannot make this folder: {e}"));
         }
-        match self.save_named(path, embed) {
+        match self.save_named(path) {
             Ok(()) => self.close_files(),
             Err(e) => self.files_error(e),
-        }
-    }
-
-    pub fn files_toggle_embed(&mut self) {
-        if let Some(dialog) = &mut self.files {
-            dialog.embed = !dialog.embed;
         }
     }
 

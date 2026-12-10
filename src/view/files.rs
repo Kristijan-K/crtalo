@@ -661,21 +661,6 @@ fn footer(d: &FilesDialog, p: &Palette) -> El {
                 .w_full()
                 .center_y()
                 .gap(10.0)
-                .child(
-                    button(
-                        p,
-                        if d.embed {
-                            "☑ Single file"
-                        } else {
-                            "☐ Single file"
-                        },
-                        d.embed,
-                    )
-                    .key("files-embed")
-                    .label("Single file: put the images inside the drawing")
-                    .help("The file alone is the whole drawing, with no name.assets folder beside it. Images take about 1.33× their size inside it.")
-                    .on_press(|s: &mut AppState| s.files_toggle_embed()),
-                )
                 .child(small(p, d.estimate()).grow(1.0)),
         );
         if let Ok(target) = d.target()

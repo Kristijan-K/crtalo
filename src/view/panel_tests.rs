@@ -1775,68 +1775,36 @@ fn the_file_menu_shows_and_hides_the_scenes() {
 }
 
 #[test]
-fn the_file_menu_has_one_single_file_toggle_without_a_shortcut() {
+fn the_file_menu_and_save_as_have_no_single_file_setting() {
     let mut rt = rt_sized(state(), 1440.0, 900.0);
     let texts = |rt: &Runtime<AppState>| -> Vec<String> {
         rt.elements().into_iter().filter_map(|e| e.text).collect()
     };
     click(&mut rt, "file-menu-trigger");
+    assert!(has(&rt, "menu-save-as"), "the File menu keeps Save as");
     assert!(
-        !has(&rt, "menu-save-as-single"),
-        "Save as single file is gone"
+        !has(&rt, "menu-embed-images"),
+        "the File menu has no Single file item"
     );
     let shown = texts(&rt);
-    for gone in [
-        "Save as single file",
-        "Embed images in file",
-        "Ctrl+Alt+Shift+S",
-        "Ctrl+Shift+I",
-    ] {
-        assert!(
-            !shown.iter().any(|t| t.contains(gone)),
-            "the File menu still shows {gone}"
-        );
-    }
-    assert!(shown.iter().any(|t| t == "Single file"));
-    let toggle = element_by_key(&rt, "menu-embed-images");
-    assert_eq!(toggle.label.as_deref(), Some("Single file"));
     assert!(
-        toggle
-            .help
-            .as_deref()
-            .is_some_and(|h| h.contains("Older Crtalo builds")),
-        "Single file explains itself: {:?}",
-        toggle.help
+        !shown.iter().any(|t| t.contains("Single file")),
+        "the File menu still shows Single file: {shown:?}"
     );
-    // Its row has the label and nothing else: no keycap.
-    let [x, y, w, h] = toggle.rect;
-    let inside_row: Vec<String> = rt
-        .elements()
-        .into_iter()
-        .filter(|e| {
-            let [ex, ey, ew, eh] = e.rect;
-            e.text.is_some()
-                && ex >= x
-                && ey >= y
-                && ex + ew <= x + w + 0.5
-                && ey + eh <= y + h + 0.5
-        })
-        .filter_map(|e| e.text)
-        .collect();
-    assert_eq!(inside_row, ["Single file"]);
 
-    click(&mut rt, "menu-embed-images");
-    assert!(rt.state.store.document.embed_assets);
-    click(&mut rt, "file-menu-trigger");
-    assert_eq!(
-        element_by_key(&rt, "menu-embed-images").label.as_deref(),
-        Some("✓ Single file")
+    // Save As has no Single file box, but keeps its size estimate for the one file it writes.
+    rt.update(|s, tx| s.save_as(tx));
+    rt.frame(0.016);
+    assert!(!has(&rt, "files-embed"), "Save as has no Single file box");
+    let shown = texts(&rt);
+    assert!(
+        !shown.iter().any(|t| t.contains("Single file")),
+        "Save as still shows Single file: {shown:?}"
     );
-    click(&mut rt, "menu-embed-images");
-    assert!(!rt.state.store.document.embed_assets);
-    // It stays one undo step.
-    rt.state.undo(false);
-    assert!(rt.state.store.document.embed_assets);
+    assert!(
+        shown.iter().any(|t| t.starts_with("About ")),
+        "Save as keeps the size estimate: {shown:?}"
+    );
 }
 
 #[test]

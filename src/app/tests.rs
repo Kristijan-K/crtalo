@@ -6,10 +6,19 @@ use crate::view;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
 
 pub(crate) fn state() -> AppState {
+    // Embedded images go to a folder of this test's own, never to the user's data directory.
+    crate::assets::EMBEDDED_FOLDER.with(|f| {
+        f.borrow_mut().get_or_insert_with(|| {
+            std::env::temp_dir().join(format!(
+                "crtalo-test-embedded-{}",
+                uuid::Uuid::new_v4().simple()
+            ))
+        });
+    });
     let (tx, rx) = mpsc::channel();
     AppState {
         updates: crate::app::updates::UpdateState::offline(),
-        store: Store::new(Document::default()).unwrap(),
+        store: Store::new(super::document::new_drawing()).unwrap(),
         camera: crate::camera::InteractiveCamera::new(),
         tiles: crate::render::tiles::TileSource::new(),
         overview_tiles: crate::render::tiles::TileSource::new(),
@@ -390,7 +399,7 @@ fn visible_files(directory: &std::path::Path) -> usize {
 #[test]
 fn startup_is_blank_unless_a_document_was_explicitly_requested() {
     let (document, file, error) = startup_document(None);
-    assert_eq!(document, Document::default());
+    assert_eq!(document, new_drawing());
     assert!(file.is_none() && error.is_none());
 
     let dir = test_directory("startup");
@@ -399,11 +408,18 @@ fn startup_is_blank_unless_a_document_was_explicitly_requested() {
     existing.elements.push(Element::new("rect", 100.0, 100.0));
     persistence::create_new(&path, &existing).unwrap().unwrap();
     let (loaded, file, error) = startup_document(Some(path.clone()));
-    assert_eq!(loaded, existing);
+    // A drawing from an older build opens as one that embeds its images, which is not an edit.
+    assert_eq!(
+        loaded,
+        Document {
+            embed_assets: true,
+            ..existing
+        }
+    );
     assert_eq!(file.unwrap().0, path);
     assert!(error.is_none());
     let (blank, file, error) = startup_document(Some(dir.join("missing.json")));
-    assert_eq!(blank, Document::default());
+    assert_eq!(blank, new_drawing());
     assert!(file.is_none() && error.is_some());
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -465,14 +481,14 @@ fn save_as_preserves_original_and_switches_autosave_only_on_success() {
     let occupied = dir.join("occupied.json");
     let mut s = state();
     s.insert("rect");
-    s.save_named(first.clone(), false).unwrap();
+    s.save_named(first.clone()).unwrap();
     let before = persistence::load(&first).unwrap().0;
     std::fs::write(&occupied, b"keep me").unwrap();
-    assert!(s.save_named(occupied.clone(), false).is_err());
+    assert!(s.save_named(occupied.clone()).is_err());
     assert_eq!(s.file.as_ref(), Some(&first));
     assert_eq!(std::fs::read(&occupied).unwrap(), b"keep me");
 
-    s.save_named(second.clone(), false).unwrap();
+    s.save_named(second.clone()).unwrap();
     s.insert("ellipse");
     s.persistence.as_ref().unwrap().flush().unwrap();
     assert_eq!(persistence::load(&first).unwrap().0, before);
@@ -488,13 +504,13 @@ fn save_as_recovers_from_an_external_conflict() {
     let copy = dir.join("copy.json");
     let mut s = state();
     s.insert("rect");
-    s.save_named(original.clone(), false).unwrap();
+    s.save_named(original.clone()).unwrap();
     let mut external = Document::default();
     external.meta.title = "External".into();
     std::fs::write(&original, serde_json::to_vec(&external).unwrap()).unwrap();
     s.insert("ellipse");
     assert!(s.save_current().is_err());
-    s.save_named(copy.clone(), false).unwrap();
+    s.save_named(copy.clone()).unwrap();
     assert_eq!(persistence::load(&original).unwrap().0, external);
     assert_eq!(persistence::load(&copy).unwrap().0, s.store.document);
     drop(s);
@@ -508,7 +524,7 @@ fn newly_saved_file_tracks_the_current_revision_for_external_changes() {
     let mut s = state();
     s.insert("rect");
     s.insert("ellipse");
-    s.save_named(path.clone(), false).unwrap();
+    s.save_named(path.clone()).unwrap();
     let mut external = s.store.document.clone();
     external.meta.title = "External".into();
     std::fs::write(&path, serde_json::to_vec(&external).unwrap()).unwrap();
@@ -538,16 +554,16 @@ fn new_warns_before_discard_and_does_not_autosave_the_new_canvas() {
     assert_eq!(s.store.document, unsaved);
     s.new_document();
     s.confirm_document_action(false);
-    assert_eq!(s.store.document, Document::default());
+    assert_eq!(s.store.document, new_drawing());
     assert!(s.persistence.is_none() && s.file.is_none());
 
     s.insert("rect");
-    s.save_named(path.clone(), false).unwrap();
+    s.save_named(path.clone()).unwrap();
     s.insert("ellipse");
     let saved = s.store.document.clone();
     s.new_document();
     assert_eq!(persistence::load(&path).unwrap().0, saved);
-    assert_eq!(s.store.document, Document::default());
+    assert_eq!(s.store.document, new_drawing());
     assert!(s.persistence.is_none() && s.file.is_none());
     s.insert("rect");
     close(&mut s, &mut Tx::default());
@@ -627,7 +643,7 @@ fn keyboard_and_dialogs_route_new_open_and_save_as() {
     assert_eq!(rt.state.recents.folders[0].path, drawings);
     rt.key(command('n', false));
     rt.frame(0.016);
-    assert_eq!(rt.state.store.document, Document::default());
+    assert_eq!(rt.state.store.document, new_drawing());
     assert!(rt.state.file.is_none());
     rt.key(key(Key::Text("o".into())));
     rt.frame(0.016);
@@ -771,7 +787,7 @@ fn an_export_of_a_saved_drawing_starts_in_its_exports_folder() {
     );
     rt.frame(0.0);
     rt.update(move |s, _| {
-        s.save_named(file.clone(), false).unwrap();
+        s.save_named(file.clone()).unwrap();
         s.open_export(ExportFormat::Png);
     });
     rt.frame(0.016);
@@ -792,7 +808,7 @@ fn a_missing_recent_drawing_can_be_removed_and_the_file_menu_lists_recents() {
     let gone = dir.join("gone.rune-canvas.json");
     let mut s = state();
     s.insert("rect");
-    s.save_named(kept.clone(), false).unwrap();
+    s.save_named(kept.clone()).unwrap();
     s.remember_recent(&gone);
     let mut rt = Runtime::new(
         s,
@@ -846,7 +862,7 @@ fn selecting_a_folder_on_the_left_refreshes_the_folder_previews_on_the_right() {
     let mut s = state();
     s.insert("rect");
     s.store.document.meta.title = "Beta Overview".into();
-    s.save_named(file_b.clone(), false).unwrap();
+    s.save_named(file_b.clone()).unwrap();
 
     // Save a second drawing in beta that is not in recents, to verify folder listings also load titles.
     std::fs::write(
@@ -857,7 +873,7 @@ fn selecting_a_folder_on_the_left_refreshes_the_folder_previews_on_the_right() {
 
     // Save alpha second so alpha starts at the top of recents, while beta and empty are in the sidebar.
     s.store.document.meta.title = "Alpha Diagram".into();
-    s.save_named(file_a.clone(), false).unwrap();
+    s.save_named(file_a.clone()).unwrap();
     s.recents.folders.push(crate::app::files::RecentItem {
         path: empty_folder.clone(),
         at: 1,
@@ -956,7 +972,7 @@ fn the_file_menu_names_each_recent_drawing_by_its_title() {
     let mut s = state();
     s.insert("rect");
     s.store.document.meta.title = title.into();
-    s.save_named(path.clone(), false).unwrap();
+    s.save_named(path.clone()).unwrap();
     s.remember_recent(&path);
     assert_eq!(s.recents.files[0].title.as_deref(), Some(title));
     let mut rt = Runtime::new(
@@ -990,7 +1006,7 @@ fn opening_the_file_menu_fills_in_titles_that_old_recent_entries_lack() {
     let mut s = state();
     s.insert("rect");
     s.store.document.meta.title = "Old tour".into();
-    s.save_named(path.clone(), false).unwrap();
+    s.save_named(path.clone()).unwrap();
     s.recents = crate::app::files::Recents {
         files: vec![crate::app::files::RecentItem {
             path: path.clone(),
@@ -1011,7 +1027,7 @@ fn save_shortcut_commits_an_active_text_label() {
     let dir = test_directory("save-text");
     let path = dir.join("drawing.json");
     let mut s = state();
-    s.save_named(path.clone(), false).unwrap();
+    s.save_named(path.clone()).unwrap();
     let mut rt = Runtime::new(
         s,
         view::view,
@@ -1310,7 +1326,7 @@ fn switching_documents_invalidates_queued_ai_results() {
         patch: Some(patch),
     })
     .unwrap();
-    let mut other = Document::default();
+    let mut other = new_drawing();
     other.meta.title = "Other".into();
     let path = std::env::temp_dir().join(format!(
         "crtalo-switch-{}.json",
@@ -1515,35 +1531,51 @@ fn place_image(s: &mut AppState, side: u32) -> String {
 }
 
 #[test]
-fn images_move_beside_the_file_on_first_save_and_save_as() {
+fn images_move_into_the_file_on_first_save_and_save_as() {
     let dir = test_directory("image-save");
+    let cache = dir.join("embedded-assets");
+    crate::assets::EMBEDDED_FOLDER.with(|f| *f.borrow_mut() = Some(cache.clone()));
     let mut s = state();
     let name = place_image(&mut s, 4);
     let session = s.assets.folder().to_path_buf();
     assert!(session.join(&name).is_file() && !session.starts_with(&dir));
     s.save_default_in(&dir, "2026-12-03").unwrap();
-    let first = dir.join("2026-12-03-1.assets");
-    assert!(first.join(&name).is_file());
+    let first = dir.join("2026-12-03-1.rune-canvas.json");
+    assert!(
+        !dir.join("2026-12-03-1.assets").exists(),
+        "no images folder is made"
+    );
     assert!(!session.exists(), "the session folder is gone");
-    assert_eq!(s.assets.folder(), first);
+    assert_eq!(s.assets.folder(), cache);
+    let saved: Document = serde_json::from_str(&std::fs::read_to_string(&first).unwrap()).unwrap();
+    assert!(saved.embedded_assets.contains_key(&name));
 
-    // Later images go straight beside the file, and autosave keeps working.
+    // A later image joins the file on the next save, and autosave keeps working.
     let second = place_image(&mut s, 5);
-    assert!(first.join(&second).is_file());
     s.save_current().unwrap();
-    // One that is only in the undo history still comes along.
+    let saved: Document = serde_json::from_str(&std::fs::read_to_string(&first).unwrap()).unwrap();
+    assert!(
+        saved.embedded_assets.contains_key(&name) && saved.embedded_assets.contains_key(&second)
+    );
+
+    // One that is only in the undo history stays in the shared folder, but not in the copy.
     s.undo(false);
-    s.save_named(dir.join("copy.rune-canvas.json"), false)
-        .unwrap();
-    let copy = dir.join("copy.assets");
-    assert!(copy.join(&name).is_file() && copy.join(&second).is_file());
+    s.save_named(dir.join("copy.rune-canvas.json")).unwrap();
+    assert!(cache.join(&second).is_file());
+    let copy: Document =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("copy.rune-canvas.json")).unwrap())
+            .unwrap();
+    assert!(
+        copy.embedded_assets.contains_key(&name) && !copy.embedded_assets.contains_key(&second)
+    );
     s.undo(true);
     s.save_current().unwrap();
-    assert!(crate::assets::missing(&s.store.document, &copy).is_empty());
+    assert!(crate::assets::missing_in(&s.store.document, std::slice::from_ref(&cache)).is_empty());
+
     // A drawing without images leaves no folder behind.
     let mut plain = state();
     plain.insert("rect");
-    plain.save_named(dir.join("plain.json"), false).unwrap();
+    plain.save_named(dir.join("plain.json")).unwrap();
     assert!(!dir.join("plain.assets").exists());
     drop((s, plain));
     std::fs::remove_dir_all(dir).unwrap();
@@ -1551,29 +1583,41 @@ fn images_move_beside_the_file_on_first_save_and_save_as() {
 
 #[test]
 fn a_save_never_refers_to_a_missing_image() {
+    // Sizes no other test uses: an image is encoded once per process, so a shared one would
+    // still save after its file is gone.
     let dir = test_directory("image-missing");
     let mut s = state();
-    let name = place_image(&mut s, 4);
+    let name = place_image(&mut s, 61);
     std::fs::remove_file(s.assets.folder().join(&name)).unwrap();
     let path = dir.join("drawing.json");
-    assert!(s.save_named(path.clone(), false).is_err());
+    assert!(s.save_named(path.clone()).is_err());
     assert!(!path.exists() && s.file.is_none());
     assert!(s.save_default_in(&dir, "2026-12-03").is_err());
     s.undo(false);
-    s.save_named(path.clone(), false).unwrap();
+    s.save_named(path.clone()).unwrap();
     // Autosave refuses a new reference without its file, and the file on disk keeps its state.
     s.undo(true);
     assert!(s.save_current().is_err());
     assert!(persistence::load(&path).unwrap().0.elements.is_empty());
     drop(s);
 
-    // Losing an image pauses subsequent saves too; the existing file is left untouched.
+    // Losing an image pauses later saves too, and the existing file is left untouched.
     let path = dir.join("lost.json");
     let mut lost = state();
-    let name = place_image(&mut lost, 6);
-    lost.save_named(path.clone(), false).unwrap();
-    std::fs::remove_file(lost.assets.folder().join(&name)).unwrap();
-    lost.insert("rect");
+    place_image(&mut lost, 62);
+    lost.save_named(path.clone()).unwrap();
+    // The picture is lost before any save encodes it, then a drawing refers to it.
+    let added = lost.assets.add_bytes(&png(63)).unwrap();
+    std::fs::remove_file(lost.assets.folder().join(&added.name)).unwrap();
+    let mut e = Element::new("image", 100.0, 100.0);
+    e.image = Some(crate::scene::ImageData {
+        asset: added.name.clone(),
+        natural: added.natural,
+        ..Default::default()
+    });
+    let mut next = lost.store.document.clone();
+    next.elements.push(e);
+    lost.commit(next);
     assert!(lost.save_current().is_err());
     assert_eq!(persistence::load(&path).unwrap().0.elements.len(), 1);
     assert!(
@@ -1595,80 +1639,139 @@ fn an_existing_name_is_refused_before_any_image_is_copied() {
     std::fs::write(dir.join("taken.json"), b"keep me").unwrap();
     let mut s = state();
     place_image(&mut s, 4);
-    assert!(s.save_named(dir.join("taken.json"), false).is_err());
+    assert!(s.save_named(dir.join("taken.json")).is_err());
     assert!(!dir.join("taken.assets").exists());
     drop(s);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn embedding_images_writes_them_into_the_file_and_single_file_saves_never_make_a_folder() {
-    let dir = test_directory("image-embed");
+fn a_new_drawing_saves_its_pictures_in_its_one_file_and_makes_no_images_folder() {
+    let dir = test_directory("one-file-save");
     std::fs::create_dir_all(&dir).unwrap();
     let cache = dir.join("embedded-assets");
     crate::assets::EMBEDDED_FOLDER.with(|f| *f.borrow_mut() = Some(cache.clone()));
     let mut s = state();
+    assert!(
+        s.store.document.embed_assets,
+        "a new drawing embeds its images"
+    );
     let name = place_image(&mut s, 4);
-    s.save_named(dir.join("a.rune-canvas.json"), false).unwrap();
-    assert!(dir.join("a.assets").join(&name).is_file());
+    let bytes = s.assets.load(&name).unwrap();
 
-    // Turning the setting on writes the picture into the file; the editor reads it from the shared folder.
-    s.toggle_embed_images();
+    // Save As writes one file that carries the picture, and no folder is made beside it.
+    let path = dir.join("a.rune-canvas.json");
+    s.save_named(path.clone()).unwrap();
+    assert!(s.error.is_none(), "{:?}", s.error);
+    assert!(
+        !dir.join("a.assets").exists(),
+        "no images folder beside the drawing"
+    );
+    let saved: Document = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(saved.embed_assets && saved.embedded_assets.contains_key(&name));
+    assert_eq!(saved.version, crate::scene::EMBEDDED_VERSION);
+
+    // Plain Ctrl+S keeps it that way.
+    s.save_drawing();
     s.persistence.as_ref().unwrap().flush().unwrap();
     assert!(s.error.is_none(), "{:?}", s.error);
-    let saved = std::fs::read_to_string(dir.join("a.rune-canvas.json")).unwrap();
-    assert!(saved.contains("\"embed_assets\": true") && saved.contains(&name));
-    assert_eq!(s.assets.folder(), cache);
-    assert!(cache.join(&name).is_file());
-    // The setting is a step in the undo history like any other change.
-    s.undo(false);
-    assert!(!s.store.document.embed_assets);
-    s.undo(true);
-    assert!(s.store.document.embed_assets);
+    assert!(
+        !dir.join("a.assets").exists(),
+        "Ctrl+S makes no images folder either"
+    );
+    let saved: Document = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(saved.embedded_assets.contains_key(&name));
 
-    // A named version of the embedded drawing is a file of its own that carries the picture too.
-    s.save_version_now();
-    let versions = super::history::history_folder(&dir.join("a.rune-canvas.json"));
-    let version = std::fs::read_dir(&versions)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    assert!(std::fs::read_to_string(&version).unwrap().contains(&name));
-    let (saved_version, _) = persistence::load(&version).unwrap();
-    assert!(crate::assets::missing_in(&saved_version, std::slice::from_ref(&cache)).is_empty());
-
-    // Save As into one file: its picture comes along and no folder is made beside it.
-    s.save_named(dir.join("b.rune-canvas.json"), true).unwrap();
-    assert!(!dir.join("b.assets").exists());
-    std::fs::remove_dir_all(dir.join("a.assets")).unwrap();
-    let (loaded, _) = persistence::load(&dir.join("b.rune-canvas.json")).unwrap();
+    // Only the JSON file is copied: once the shared copy is gone, opening the copy restores the picture.
+    std::fs::remove_file(cache.join(&name)).unwrap();
+    let other = dir.join("moved");
+    std::fs::create_dir_all(&other).unwrap();
+    let copy = other.join("a.rune-canvas.json");
+    std::fs::copy(&path, &copy).unwrap();
+    let (loaded, _) = persistence::load(&copy).unwrap();
     assert!(crate::assets::missing_in(&loaded, std::slice::from_ref(&cache)).is_empty());
-    assert!(loaded.embed_assets);
+    assert_eq!(std::fs::read(cache.join(&name)).unwrap(), bytes);
+    assert!(!other.join("a.assets").exists());
     drop(s);
-
-    // An untitled drawing saved as one file takes the same route.
-    let mut untitled = state();
-    let other = place_image(&mut untitled, 5);
-    untitled
-        .save_named(dir.join("c.rune-canvas.json"), true)
-        .unwrap();
-    assert!(!dir.join("c.assets").exists() && untitled.store.document.embed_assets);
-    let (loaded, _) = persistence::load(&dir.join("c.rune-canvas.json")).unwrap();
-    assert!(crate::assets::missing_in(&loaded, std::slice::from_ref(&cache)).is_empty());
-    assert!(cache.join(&other).is_file());
-    drop(untitled);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
-fn single_file_has_no_shortcut_of_its_own_and_the_save_keys_keep_their_jobs() {
-    let dir = test_directory("single-file-keys");
+fn a_version_two_drawing_with_an_images_folder_opens_with_its_pictures_and_saves_as_one_file() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let dir = test_directory("legacy-migrate");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cache = dir.join("embedded-assets");
+    crate::assets::EMBEDDED_FOLDER.with(|f| *f.borrow_mut() = Some(cache.clone()));
+
+    // A version 2 drawing as an older build wrote it: its picture sits in name.assets beside it.
+    let mut made = state();
+    let name = place_image(&mut made, 4);
+    let bytes = made.assets.load(&name).unwrap();
+    let mut legacy = made.store.document.clone();
+    legacy.embed_assets = false;
+    legacy.version = crate::scene::VERSION;
+    drop(made);
+    let path = dir.join("old.rune-canvas.json");
+    let sidecar = dir.join("old.assets");
+    std::fs::create_dir_all(&sidecar).unwrap();
+    std::fs::write(sidecar.join(&name), &bytes).unwrap();
+    std::fs::write(&path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+    let names_in = |folder: &std::path::Path| -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let sidecar_names = names_in(&sidecar);
+    let sidecar_bytes = std::fs::read(sidecar.join(&name)).unwrap();
+    let old_file = std::fs::read(&path).unwrap();
+
+    // It opens with its picture, and the migration is not an undo step.
+    let (document, file_bytes) = persistence::load(&path).unwrap();
+    assert!(!document.embed_assets);
+    let mut s = state();
+    s.perform_document_action(DocumentAction::Open {
+        path: path.clone(),
+        document,
+        bytes: file_bytes,
+    })
+    .unwrap();
+    assert!(
+        s.store.document.embed_assets,
+        "the drawing now embeds its images"
+    );
+    assert!(!s.store.can_undo(), "the migration is not an undo step");
+    assert_eq!(s.assets.load(&name).unwrap(), bytes, "the picture shows");
+
+    // The next save writes one self-contained version 3 file with the picture's bytes in it.
+    s.save_drawing();
+    s.persistence.as_ref().unwrap().flush().unwrap();
+    assert!(s.error.is_none(), "{:?}", s.error);
+    let saved: Document = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved.version, crate::scene::EMBEDDED_VERSION);
+    assert_eq!(
+        saved.embedded_assets.get(&name).map(String::as_str),
+        Some(STANDARD.encode(&bytes).as_str())
+    );
+
+    // The old folder is untouched.
+    assert_eq!(names_in(&sidecar), sidecar_names);
+    assert_eq!(std::fs::read(sidecar.join(&name)).unwrap(), sidecar_bytes);
+    assert_ne!(std::fs::read(&path).unwrap(), old_file);
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_save_keys_keep_their_jobs_and_the_old_single_file_keys_do_nothing() {
+    let dir = test_directory("save-keys");
     std::fs::create_dir_all(&dir).unwrap();
     let mut s = state();
     s.insert("rect");
-    s.save_named(dir.join("a.rune-canvas.json"), false).unwrap();
+    s.save_named(dir.join("a.rune-canvas.json")).unwrap();
     let mut tx = rune::Tx::default();
     let mods = |cmd: bool, alt: bool, shift: bool| Mods {
         cmd,
@@ -1694,7 +1797,7 @@ fn single_file_has_no_shortcut_of_its_own_and_the_save_keys_keep_their_jobs() {
     ] {
         assert!(!press(&mut s, c, m), "Ctrl+{c} with {m:?} should be free");
         assert!(s.files.is_none() && s.modal == Modal::None);
-        assert!(!s.store.document.embed_assets);
+        assert!(s.store.document.embed_assets);
         assert!(s.error.is_none(), "{:?}", s.error);
     }
     let versions = super::history::history_folder(&dir.join("a.rune-canvas.json"));
@@ -1709,18 +1812,10 @@ fn single_file_has_no_shortcut_of_its_own_and_the_save_keys_keep_their_jobs() {
     assert_eq!(super::history::list(&versions).len(), 1);
     assert!(s.files.is_none());
 
-    // Ctrl+Shift+S still opens Save As, with Single file showing the drawing's setting.
+    // Ctrl+Shift+S still opens Save As.
     assert!(press(&mut s, 's', mods(true, false, true)));
     let dialog = s.files.as_ref().expect("Save As is open");
     assert_eq!(dialog.mode, super::files::FilesMode::Save);
-    assert!(!dialog.embed);
-    s.close_files();
-
-    // With the drawing set to Single file, Save As opens with the box ticked.
-    s.toggle_embed_images();
-    assert!(s.store.document.embed_assets);
-    assert!(press(&mut s, 's', mods(true, false, true)));
-    assert!(s.files.as_ref().is_some_and(|d| d.embed));
     s.close_files();
     s.persistence.as_ref().unwrap().flush().unwrap();
     drop(s);
@@ -1730,9 +1825,11 @@ fn single_file_has_no_shortcut_of_its_own_and_the_save_keys_keep_their_jobs() {
 #[test]
 fn opening_and_starting_drawings_switch_the_image_folder() {
     let dir = test_directory("image-open");
+    let cache = dir.join("embedded-assets");
+    crate::assets::EMBEDDED_FOLDER.with(|f| *f.borrow_mut() = Some(cache.clone()));
     let mut s = state();
     place_image(&mut s, 4);
-    s.save_named(dir.join("a.json"), false).unwrap();
+    s.save_named(dir.join("a.json")).unwrap();
     s.new_document();
     assert!(!s.assets.folder().starts_with(&dir));
     s.perform_document_action(DocumentAction::Open {
@@ -1741,7 +1838,8 @@ fn opening_and_starting_drawings_switch_the_image_folder() {
         bytes: None,
     })
     .unwrap();
-    assert_eq!(s.assets.folder(), dir.join("a.assets"));
+    assert_eq!(s.assets.folder(), cache);
+    assert!(!dir.join("a.assets").exists());
     drop(s);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -6041,7 +6139,7 @@ fn saved_drawing(name: &str) -> (AppState, PathBuf, PathBuf) {
     let path = dir.join("drawing.rune-canvas.json");
     let mut s = state();
     s.insert("rect");
-    s.save_named(path.clone(), false).unwrap();
+    s.save_named(path.clone()).unwrap();
     s.status = "Opened".into();
     (s, dir, path)
 }

@@ -18,7 +18,7 @@ pub(super) fn startup_document(
     path: Option<PathBuf>,
 ) -> (Document, Option<OpenedDocument>, Option<String>) {
     let Some(path) = path else {
-        return (Document::default(), None, None);
+        return (new_drawing(), None, None);
     };
     let path = if path.is_absolute() {
         path
@@ -26,17 +26,53 @@ pub(super) fn startup_document(
         std::env::current_dir().unwrap_or_default().join(path)
     };
     match persistence::load(&path) {
-        Ok((document, Some(bytes))) => (document, Some((path, bytes)), None),
+        Ok((mut document, Some(bytes))) => {
+            migrate_legacy(&path, &mut document);
+            (document, Some((path, bytes)), None)
+        }
         Ok((_, None)) => (
-            Document::default(),
+            new_drawing(),
             None,
             Some(format!(
                 "Cannot open {}: file does not exist.",
                 path.display()
             )),
         ),
-        Err(e) => (Document::default(), None, Some(e)),
+        Err(e) => (new_drawing(), None, Some(e)),
     }
+}
+
+/// A drawing with no file yet. It embeds its images, so the file it is first saved to is one file.
+pub(super) fn new_drawing() -> Document {
+    Document {
+        embed_assets: true,
+        ..Document::default()
+    }
+}
+
+/// A drawing opened from a version 2 file keeps its images in a `name.assets` folder beside it. Its
+/// images are copied into the shared embedded folder and the drawing embeds them, so the next save
+/// writes one self-contained file. The old folder is only read. If an image cannot be copied, the
+/// drawing keeps its folder and saves as before. This is not an edit, so it is not an undo step.
+pub(super) fn migrate_legacy(path: &Path, document: &mut Document) {
+    if document.embed_assets {
+        return;
+    }
+    let sidecar = Assets::at(assets::folder_for(path));
+    let embedded = assets::embedded_folder();
+    let names: Vec<String> = assets::referenced(document)
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    for name in names {
+        let copied = sidecar
+            .load(&name)
+            .and_then(|bytes| assets::keep_embedded(&embedded, &name, &bytes));
+        if copied.is_err() {
+            return;
+        }
+    }
+    document.embed_assets = true;
 }
 
 pub(super) fn drawings_directory() -> Result<PathBuf, String> {
@@ -110,12 +146,15 @@ impl AppState {
         // Whatever was untitled is being replaced; its recovery copy goes with it.
         self.forget_recovery();
         let (document, opened) = match action {
-            DocumentAction::New => (Document::default(), None),
+            DocumentAction::New => (new_drawing(), None),
             DocumentAction::Open {
                 path,
-                document,
+                mut document,
                 bytes,
-            } => (document, Some((path, bytes))),
+            } => {
+                migrate_legacy(&path, &mut document);
+                (document, Some((path, bytes)))
+            }
         };
         let opening = opened.is_some();
         let file_viewport = document.viewport.clone();
@@ -288,14 +327,14 @@ impl AppState {
         }
     }
 
-    /// Writes the drawing to `path`, a new file. `embed` says whether its images go in the file;
-    /// the drawing takes that setting, and its images move to where it keeps them.
-    pub(super) fn save_named(&mut self, path: PathBuf, embed: bool) -> Result<(), String> {
+    /// Writes the drawing to `path`, a new file, with its images embedded in it. The drawing moves
+    /// to that file.
+    pub(super) fn save_named(&mut self, path: PathBuf) -> Result<(), String> {
         // Save As would write a copy without what a newer build added, so it is refused too.
         if let Some(message) = crate::scene::read_only_refusal(&self.store.document) {
             return Err(message);
         }
-        if self.file.as_ref() == Some(&path) && embed == self.store.document.embed_assets {
+        if self.file.as_ref() == Some(&path) {
             return self.save_current();
         }
         if let Some(p) = &self.persistence {
@@ -306,29 +345,18 @@ impl AppState {
             return Err("Choose a new file to avoid overwriting an existing drawing.".into());
         }
         let mut document = self.store.document.clone();
-        document.embed_assets = embed;
-        self.copy_assets(&path, embed)?;
+        document.embed_assets = true;
+        self.copy_assets(&path, true)?;
         let written = self.file_form(&document)?;
         let bytes = persistence::create_new(&path, &written)?
             .ok_or("Choose a new file to avoid overwriting an existing drawing.")?;
-        if embed != self.store.document.embed_assets {
-            // The file holds this setting now, so the drawing does too; it is one undo step.
+        if !self.store.document.embed_assets {
+            // Only a drawing that could not move its images out of its folder (see migrate_legacy)
+            // gets here. The file holds them now, so the drawing takes the setting too.
             self.commit_without_save(document);
         }
         self.adopt_saved_file(path, bytes);
         Ok(())
-    }
-
-    /// File > Single file: turns the setting on or off for this drawing. Save As's Single file box
-    /// sets the same flag.
-    pub fn toggle_embed_images(&mut self) {
-        self.settle_text();
-        if self.gesture.is_some() || self.modal != Modal::None {
-            return;
-        }
-        let mut next = self.store.document.clone();
-        next.embed_assets = !next.embed_assets;
-        self.commit(next);
     }
 }
 
