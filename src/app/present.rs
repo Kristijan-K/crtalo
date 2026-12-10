@@ -5,7 +5,7 @@
 use super::{AppState, Modal, Tool};
 use crate::camera::{breathing, ease, glide, viewport_for};
 use crate::geometry;
-use crate::scene::{Document, Element, SlideSettings, Transition, Viewport};
+use crate::scene::{Document, Element, PresentControls, SlideSettings, Transition, Viewport};
 use crate::scenes;
 use rune::{Drag, Key, KeyEvent, Phase, Tx};
 use std::cell::Cell;
@@ -528,6 +528,15 @@ impl AppState {
             .as_ref()
             .is_some_and(|s| s.auto_advance);
         self.edit_slides(|s| s.auto_advance = on);
+    }
+
+    /// Saves the presenter bar a presentation starts with. Refused while a gesture or a dialog is
+    /// open, like the other presenter settings. One undo step.
+    pub fn set_present_controls(&mut self, controls: PresentControls) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        self.edit_slides(|s| s.controls = controls);
     }
 
     /// The presenter HUD's Loop toggle: whether the show starts again after its last slide.
@@ -1389,6 +1398,7 @@ mod tests {
             show_for: Some(seconds),
             auto_advance: true,
             looping,
+            controls: Default::default(),
         });
     }
 
@@ -1646,6 +1656,26 @@ mod tests {
         // A paused clock asks for nothing.
         s.pause_at(land0 + secs(0.5));
         assert_eq!(s.tick_presentation(land0 + secs(1.0)).wake, None);
+    }
+
+    #[test]
+    fn setting_present_controls_is_one_undo_step_saved_in_the_drawing_and_refused_mid_gesture() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        let before = s.store.document.clone();
+        let revision = s.store.revision;
+        s.set_present_controls(crate::scene::PresentControls::Pages);
+        assert_eq!(s.store.revision, revision + 1);
+        let saved = serde_json::to_string(&s.store.document).unwrap();
+        assert!(saved.contains("\"controls\":\"pages\""), "{saved}");
+
+        assert!(s.store.undo());
+        assert_eq!(s.store.document, before);
+
+        let revision = s.store.revision;
+        s.modal = Modal::Settings;
+        s.set_present_controls(crate::scene::PresentControls::None);
+        assert_eq!(s.store.revision, revision, "refused while a dialog is open");
+        assert_eq!(s.store.document, before);
     }
 
     #[test]

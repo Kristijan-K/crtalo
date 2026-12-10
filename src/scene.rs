@@ -200,6 +200,43 @@ pub struct SlideSettings {
     /// After the last slide, presentation starts again from the first. Absent means off.
     #[serde(default, rename = "loop", skip_serializing_if = "is_false")]
     pub looping: bool,
+    /// How much of the presenter bar a presentation starts with. Absent means full.
+    #[serde(default, skip_serializing_if = "is_full_controls")]
+    pub controls: PresentControls,
+}
+
+/// How much of the presenter bar a presentation shows. The presenter can cycle through these
+/// while presenting; the drawing saves the one a presentation starts with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PresentControls {
+    /// The full presenter bar: slide navigation and the other controls.
+    #[default]
+    Full,
+    /// Only slide navigation: the previous and next buttons with the slide count.
+    Pages,
+    /// No presenter bar at all.
+    None,
+}
+
+impl PresentControls {
+    /// The next mode in the cycle Full, Pages, None, then Full again.
+    pub fn cycled(self) -> Self {
+        match self {
+            Self::Full => Self::Pages,
+            Self::Pages => Self::None,
+            Self::None => Self::Full,
+        }
+    }
+
+    /// The name of the mode as the File menu shows it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Full => "Full",
+            Self::Pages => "Pages",
+            Self::None => "Hidden",
+        }
+    }
 }
 
 /// How the replay camera moves to a scene.
@@ -384,6 +421,9 @@ fn is_one(v: &f32) -> bool {
 }
 fn is_false(v: &bool) -> bool {
     !*v
+}
+fn is_full_controls(v: &PresentControls) -> bool {
+    *v == PresentControls::Full
 }
 fn one() -> f32 {
     1.0
@@ -1613,6 +1653,7 @@ mod timeline_serde_tests {
             show_for: Some(4.0),
             auto_advance: true,
             looping: true,
+            ..Default::default()
         });
         let mut scene = Element::new("scene", 0.0, 0.0);
         scene.id = "s".into();
@@ -1649,5 +1690,42 @@ mod timeline_serde_tests {
         let mut slides_only = Document::default();
         slides_only.meta.slides = Some(SlideSettings::default());
         assert_eq!(required_features(&slides_only).len(), 1);
+    }
+
+    #[test]
+    fn present_controls_round_trip_and_full_is_not_written() {
+        let text = r#"{"version":2,"meta":{"title":"","slides":{}},"elements":[]}"#;
+        let absent: Document = serde_json::from_str(text).unwrap();
+        assert_eq!(
+            absent.meta.slides.as_ref().unwrap().controls,
+            PresentControls::Full
+        );
+        let saved = serde_json::to_string(&absent).unwrap();
+        assert!(!saved.contains("controls"), "{saved}");
+
+        for (mode, name) in [
+            (PresentControls::Pages, "pages"),
+            (PresentControls::None, "none"),
+        ] {
+            let mut document = Document::default();
+            document.meta.slides = Some(SlideSettings {
+                controls: mode,
+                ..Default::default()
+            });
+            let text = serde_json::to_string(&document).unwrap();
+            assert!(text.contains(&format!("\"controls\":\"{name}\"")), "{text}");
+            let back: Document = serde_json::from_str(&text).unwrap();
+            assert_eq!(back, document);
+        }
+    }
+
+    #[test]
+    fn present_controls_cycle_and_label() {
+        assert_eq!(PresentControls::Full.cycled(), PresentControls::Pages);
+        assert_eq!(PresentControls::Pages.cycled(), PresentControls::None);
+        assert_eq!(PresentControls::None.cycled(), PresentControls::Full);
+        assert_eq!(PresentControls::Full.label(), "Full");
+        assert_eq!(PresentControls::Pages.label(), "Pages");
+        assert_eq!(PresentControls::None.label(), "Hidden");
     }
 }

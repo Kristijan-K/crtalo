@@ -8,6 +8,16 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
+## [Unreleased]
+
+### Added
+
+- The drawing saves which presenter bar a presentation starts with (Full, Pages or Hidden), set from **File > Presenter bar** and the MCP `scenes` tool's `slides.controls`.
+
+### Upgrade notes
+
+- Nothing to do outside the app.
+
 ## [0.2.1] - 2026-12-09
 
 ### Added

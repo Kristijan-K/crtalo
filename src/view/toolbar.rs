@@ -991,7 +991,7 @@ fn menu_keycap(p: &Palette, keys: &str) -> El {
         )
 }
 
-fn menu_item(p: &Palette, key: &'static str, label: &'static str, shortcut: &'static str) -> El {
+fn menu_item(p: &Palette, key: &'static str, label: &str, shortcut: &'static str) -> El {
     let row = row()
         .key(key)
         .px(p.sp(10.0).max(7.0))
@@ -1160,14 +1160,14 @@ pub(super) fn file_menu(
     embed: bool,
     scenes: bool,
     auto_advance: bool,
+    controls: crate::scene::PresentControls,
     previews: &[Preview],
     thumbs: Option<&Assets>,
     w: f32,
     h: f32,
 ) -> El {
-    let item = |key: &'static str, label: &'static str, shortcut: &'static str| {
-        menu_item(p, key, label, shortcut)
-    };
+    let item =
+        |key: &'static str, label: &str, shortcut: &'static str| menu_item(p, key, label, shortcut);
     let mut body = col()
         .key("file-menu-list")
         .w_full()
@@ -1284,6 +1284,26 @@ pub(super) fn file_menu(
             .on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.toggle_auto_advance();
+            }),
+        )
+        .child(
+            item(
+                "menu-present-controls",
+                &format!("Presenter bar: {}", controls.label()),
+                "",
+            )
+            .on_press(|s: &mut AppState| {
+                s.popover = None;
+                let next = s
+                    .store
+                    .document
+                    .meta
+                    .slides
+                    .as_ref()
+                    .map(|slides| slides.controls)
+                    .unwrap_or_default()
+                    .cycled();
+                s.set_present_controls(next);
             }),
         )
         .child(el().h(1.0).fill(p.border))

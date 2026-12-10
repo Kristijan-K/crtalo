@@ -158,6 +158,7 @@ fn kitchen_sink() -> Document {
                 show_for: Some(4.0),
                 auto_advance: true,
                 looping: true,
+                controls: Default::default(),
             }),
         },
         viewport: Viewport {
