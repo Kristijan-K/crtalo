@@ -12,8 +12,9 @@ pub type Rect = [f32; 4];
 
 /// How far a footprint may stick out before two claims count as touching: strokes have width.
 const SLACK: f32 = 2.0;
-/// The least padding a selection's box gets on each side, in world units.
-const MIN_PAD: f32 = 80.0;
+/// The least padding a selection's box gets on each side, in world units. The AI works inside the
+/// padded box, so it has room to insert new things next to the selection.
+const MIN_PAD: f32 = 120.0;
 
 /// The part of the drawing a claim covers.
 #[derive(Clone, Debug, PartialEq)]
@@ -210,8 +211,8 @@ fn touches(a: Rect, b: Rect) -> bool {
     a[0] <= b[2] + SLACK && b[0] <= a[2] + SLACK && a[1] <= b[3] + SLACK && b[1] <= a[3] + SLACK
 }
 
-/// The area a selection claims: its elements, and their bounds padded on every side by an eighth
-/// of the larger side, and at least 80 world units. None when none of the ids exists.
+/// The area a selection claims: its elements, and their bounds padded on every side by a quarter
+/// of the larger side, and at least 120 world units. None when none of the ids exists.
 pub fn padded_selection(doc: &Document, ids: &[String]) -> Option<Area> {
     let selected: Vec<&Element> = doc
         .elements
@@ -231,7 +232,7 @@ pub fn padded_selection(doc: &Document, ids: &[String]) -> Option<Area> {
             ]
         })?;
     let (w, h) = (bounds[2] - bounds[0], bounds[3] - bounds[1]);
-    let pad = (0.125 * w.max(h)).max(MIN_PAD);
+    let pad = (0.25 * w.max(h)).max(MIN_PAD);
     Some(Area::Elements {
         ids: selected.iter().map(|e| e.id.clone()).collect(),
         rect: [
@@ -651,14 +652,14 @@ mod tests {
     }
 
     #[test]
-    fn a_selection_is_padded_by_an_eighth_of_its_larger_side_and_never_less_than_80() {
+    fn a_selection_is_padded_by_a_quarter_of_its_larger_side_and_never_less_than_120() {
         let doc = pair();
         let Some(Area::Elements { ids, rect }) = padded_selection(&doc, &["b".into()]) else {
             panic!("a selection with an element has an area");
         };
-        // b is 100 square: 0.125 * 100 is under 80, so every side gets 80.
+        // b is 100 square: 0.25 * 100 is under 120, so every side gets 120.
         assert_eq!(ids, ["b"]);
-        assert_eq!(rect, [320.0, -80.0, 580.0, 180.0]);
+        assert_eq!(rect, [280.0, -120.0, 620.0, 220.0]);
 
         let mut big = Document::default();
         big.elements.push(boxed("wide", 0.0, 0.0));
@@ -666,8 +667,8 @@ mod tests {
         let Some(Area::Elements { rect, .. }) = padded_selection(&big, &["wide".into()]) else {
             panic!("a selection with an element has an area");
         };
-        // 0.125 * 2000 = 250 on each side.
-        assert_eq!(rect, [-250.0, -250.0, 2250.0, 350.0]);
+        // 0.25 * 2000 = 500 on each side.
+        assert_eq!(rect, [-500.0, -500.0, 2500.0, 600.0]);
 
         assert!(padded_selection(&doc, &["missing".into()]).is_none());
     }

@@ -1433,8 +1433,8 @@ mod tests {
             panic!("a selection is an area");
         };
         assert_eq!(ids, vec!["r1".to_string()]);
-        // The box is the element's bounds, padded by the 80-unit minimum on every side.
-        assert_eq!(rect, [-70.0, -60.0, 120.0, 140.0]);
+        // The box is the element's bounds, padded by the 120-unit minimum on every side.
+        assert_eq!(rect, [-110.0, -100.0, 160.0, 180.0]);
         assert!(chat_area(&doc, &ChatScope::Elements(vec!["r1".into(), "nope".into()])).is_err());
     }
 
