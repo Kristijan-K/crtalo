@@ -14,6 +14,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - One-line installers: `install.sh` for Linux x86_64 and macOS arm64/x86_64, and `install.ps1` for Windows x64. Each downloads the GitHub Release asset, verifies it against `SHA256SUMS.txt`, and installs it for the current user. Both scripts are attached to every release, so `releases/latest/download/install.sh` and `.../install.ps1` always resolve.
 - The drawing saves which presenter bar a presentation starts with (Full, Pages or Hidden), set from **File > Presenter bar** and the MCP `scenes` tool's `slides.controls`.
+- While presenting, **H** (or the bar's ▾ button) cycles the presenter bar through three modes: Full, Pages (only the slide navigation) and Hidden (no bar, with a hint that H shows it). The change is for that presentation only: nothing is saved and there is no undo step.
 
 ### Changed
 

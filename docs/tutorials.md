@@ -629,7 +629,8 @@ Show full-screen slides built from scenes, frames, or the page.
 1. Press F5, or choose File > Present.
 2. Scenes, then frames, then the whole page supply the slides.
 3. Right or Space goes forward; Left or Backspace goes back.
-4. Press R to replay a slide and Q for a laser pointer.
+4. Press R to replay a slide; drag to point with the laser.
+5. Press H to show only the slide navigation, or hide the presenter bar.
 
 **Keywords:** present, presentation, slides, full screen, F5, laser, slide, scene, frame
 

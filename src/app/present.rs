@@ -168,6 +168,12 @@ pub struct Presenting {
     lasering: bool,
     /// The last slide's time ran out with Loop off, so the presentation stopped there.
     ended: bool,
+    /// Which presenter bar this presentation shows. H cycles it for this presentation only; the
+    /// drawing's saved mode is only the one it starts with.
+    pub controls: PresentControls,
+    /// When the "Presenter bar hidden" hint last appeared while the bar is hidden. It fades like
+    /// the HUD.
+    hidden_hint_at: Option<Instant>,
 }
 
 /// What the presenter HUD shows of the clock.
@@ -211,6 +217,20 @@ pub fn stepped_show_for(seconds: f32, up: bool) -> f32 {
     (next.clamp(0.5, 120.0) * 10.0).round() / 10.0
 }
 
+/// How visible something that fades after being shown is, `shown` after it appeared: full, then
+/// fading over HUD_FADE at the end of HUD_SHOWN, then gone (None).
+fn fade_after(shown: Duration) -> Option<f32> {
+    if shown >= HUD_SHOWN {
+        return None;
+    }
+    let alpha = if shown + HUD_FADE > HUD_SHOWN {
+        (HUD_SHOWN - shown).as_secs_f32() / HUD_FADE.as_secs_f32()
+    } else {
+        1.0
+    };
+    if alpha <= 0.0 { None } else { Some(alpha) }
+}
+
 /// The camera at now for p showing slide in a window of size.
 fn camera(p: &Presenting, slide: &Slide, size: [f32; 2], now: Instant) -> Viewport {
     let target = breathing(slide.rect);
@@ -252,6 +272,14 @@ impl AppState {
         let now = Instant::now();
         let index = slide.min(found.len() - 1);
         let target = &found[index];
+        let controls = self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .map(|s| s.controls)
+            .unwrap_or_default();
         self.popover = None;
         self.context_menu = None;
         self.selected.clear();
@@ -277,6 +305,8 @@ impl AppState {
             press: None,
             lasering: false,
             ended: false,
+            controls,
+            hidden_hint_at: (controls == PresentControls::None).then_some(now),
         });
         self.sync_clock(now);
         self.status = "Presenting · Esc to stop".into();
@@ -352,8 +382,33 @@ impl AppState {
             press: current.press,
             lasering: current.lasering,
             ended: false,
+            controls: current.controls,
+            hidden_hint_at: current.hidden_hint_at,
         });
         self.sync_clock(now);
+    }
+
+    /// H: cycles the presenter bar Full, Pages, Hidden for this presentation only. It changes no
+    /// drawing setting and makes no undo step.
+    pub fn cycle_present_controls(&mut self) {
+        self.cycle_present_controls_at(Instant::now());
+    }
+
+    fn cycle_present_controls_at(&mut self, now: Instant) {
+        let Some(p) = self.slideshow.as_mut() else {
+            return;
+        };
+        p.controls = p.controls.cycled();
+        // Showing the bar again (or the hint that it is hidden) wakes the HUD at once.
+        p.hud_at = Some(now);
+        p.hidden_hint_at = (p.controls == PresentControls::None).then_some(now);
+    }
+
+    /// Whether a presentation is running with its presenter bar hidden.
+    pub fn presenting_hidden(&self) -> bool {
+        self.slideshow
+            .as_ref()
+            .is_some_and(|p| p.controls == PresentControls::None)
     }
 
     pub fn present_next(&mut self) {
@@ -688,6 +743,10 @@ impl AppState {
     /// presenting or fully faded.
     pub fn hud_alpha(&self, now: Instant) -> Option<f32> {
         let p = self.slideshow.as_ref()?;
+        // A hidden presenter bar draws nothing, not even after the end of the show.
+        if p.controls == PresentControls::None {
+            return None;
+        }
         // The end of the show stays on screen until the person leaves it or moves on.
         if p.ended {
             return Some(1.0);
@@ -695,15 +754,18 @@ impl AppState {
         let shown = p
             .hud_at
             .map_or(Duration::MAX, |at| now.saturating_duration_since(at));
-        if shown >= HUD_SHOWN {
+        fade_after(shown)
+    }
+
+    /// How visible the "Presenter bar hidden" hint is at now, from 0 to 1, on the HUD's timing.
+    /// None unless the bar is hidden and the hint is still fading.
+    pub fn hidden_hint_alpha(&self, now: Instant) -> Option<f32> {
+        let p = self.slideshow.as_ref()?;
+        if p.controls != PresentControls::None {
             return None;
         }
-        let alpha = if shown + HUD_FADE > HUD_SHOWN {
-            (HUD_SHOWN - shown).as_secs_f32() / HUD_FADE.as_secs_f32()
-        } else {
-            1.0
-        };
-        if alpha <= 0.0 { None } else { Some(alpha) }
+        let at = p.hidden_hint_at?;
+        fade_after(now.saturating_duration_since(at))
     }
 
     /// The slide shown, how many there are, and the slide's label, for the HUD's counter.
@@ -720,6 +782,10 @@ impl AppState {
         let Some(p) = self.slideshow.as_mut() else {
             return;
         };
+        // A hidden presenter bar has nothing for the pointer to wake.
+        if p.controls == PresentControls::None {
+            return;
+        }
         let now = Instant::now();
         let moved = p
             .hud_pointer
@@ -744,7 +810,9 @@ impl AppState {
             .is_some_and(|at| now.saturating_duration_since(at) < MOVE);
         // A sticky end is drawn once and then waits for input, so it does not keep frames coming.
         let sticky_end = self.slideshow.as_ref().is_some_and(|p| p.ended);
-        moving || (!sticky_end && self.hud_alpha(now).is_some())
+        moving
+            || (!sticky_end && self.hud_alpha(now).is_some())
+            || self.hidden_hint_alpha(now).is_some()
     }
 
     /// Keys while presenting: they navigate, replay or pause. Other keys, Q included, do nothing,
@@ -761,6 +829,7 @@ impl AppState {
             Key::Text(c) if c == " " => self.present_next(),
             Key::Text(c) if c == "r" => self.replay_slide(),
             Key::Text(c) if c == "p" || c == "P" => self.toggle_pause(),
+            Key::Text(c) if c == "h" || c == "H" => self.cycle_present_controls(),
             Key::Text(c) if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() => {
                 let n = c.parse::<usize>().unwrap_or(1);
                 if (1..=9).contains(&n) {
@@ -881,7 +950,9 @@ impl AppState {
 mod tests {
     use crate::app::tests::{rect_at, rt_for, state};
     use crate::app::{AppState, Modal, Tool};
-    use crate::scene::{Document, Element, SceneSettings, Store, Transition};
+    use crate::scene::{
+        Document, Element, PresentControls, SceneSettings, SlideSettings, Store, Transition,
+    };
     use rune::{Key, KeyEvent, Mods, Tx};
     use std::time::{Duration, Instant};
 
@@ -1893,5 +1964,155 @@ mod tests {
         assert_eq!(index_of(&s), 0);
         assert!(!s.hud_clock(later).unwrap().ended);
         assert_eq!(s.hud_alpha(later), None);
+    }
+
+    /// Presses H, the presenter bar key.
+    fn press_h(s: &mut AppState) {
+        s.present_key(&key(Key::Text("h".into())));
+    }
+
+    #[test]
+    fn h_cycles_the_presenter_bar_for_this_presentation_only() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.start_presenting(&mut Tx::default());
+        let before = s.store.document.clone();
+        let revision = s.store.revision;
+        let shown = |s: &AppState| s.slideshow.as_ref().unwrap().controls;
+        assert_eq!(shown(&s), PresentControls::Full);
+        for expected in [
+            PresentControls::Pages,
+            PresentControls::None,
+            PresentControls::Full,
+        ] {
+            press_h(&mut s);
+            assert_eq!(shown(&s), expected);
+        }
+        s.present_key(&key(Key::Text("H".into())));
+        assert_eq!(shown(&s), PresentControls::Pages, "capital H cycles too");
+        assert_eq!(s.store.revision, revision, "no undo step");
+        assert_eq!(s.store.document, before, "the drawing keeps its saved bar");
+    }
+
+    #[test]
+    fn a_presentation_starts_in_the_drawings_saved_bar_and_moves_keep_it() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.store.document.meta.slides = Some(SlideSettings {
+            controls: PresentControls::Pages,
+            ..Default::default()
+        });
+        s.start_presenting(&mut Tx::default());
+        assert_eq!(
+            s.slideshow.as_ref().unwrap().controls,
+            PresentControls::Pages
+        );
+        s.present_next();
+        assert_eq!(index_of(&s), 1);
+        assert_eq!(
+            s.slideshow.as_ref().unwrap().controls,
+            PresentControls::Pages
+        );
+    }
+
+    #[test]
+    fn a_presentation_saved_hidden_starts_with_the_hint_once() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.store.document.meta.slides = Some(SlideSettings {
+            controls: PresentControls::None,
+            ..Default::default()
+        });
+        s.start_presenting(&mut Tx::default());
+        let now = Instant::now();
+        assert!(s.hud_alpha(now).is_none());
+        assert_eq!(s.hidden_hint_alpha(now), Some(1.0));
+        assert_eq!(s.hidden_hint_alpha(now + super::HUD_SHOWN), None);
+    }
+
+    #[test]
+    fn cycling_to_hidden_shows_a_hint_that_fades_and_then_the_presentation_rests() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.start_presenting(&mut Tx::default());
+        assert_eq!(s.hidden_hint_alpha(Instant::now()), None, "shown: no hint");
+        press_h(&mut s);
+        press_h(&mut s);
+        let at = s
+            .slideshow
+            .as_ref()
+            .unwrap()
+            .hidden_hint_at
+            .expect("the hint starts");
+        assert_eq!(s.hidden_hint_alpha(at), Some(1.0));
+        assert_eq!(s.hidden_hint_alpha(at + super::HUD_SHOWN), None);
+        assert!(
+            s.presentation_busy(at + secs(1.0)),
+            "the hint fades with frames"
+        );
+        assert!(
+            !s.presentation_busy(at + super::HUD_SHOWN + secs(1.0)),
+            "and once it has faded, nothing keeps frames coming"
+        );
+        // Showing the bar again clears the hint at once.
+        press_h(&mut s);
+        assert_eq!(s.hidden_hint_alpha(at), None);
+    }
+
+    #[test]
+    fn hidden_draws_no_hud_and_a_pointer_move_does_not_wake_it() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.start_presenting(&mut Tx::default());
+        press_h(&mut s);
+        press_h(&mut s);
+        assert_eq!(
+            s.slideshow.as_ref().unwrap().controls,
+            PresentControls::None
+        );
+        assert!(s.hud_alpha(Instant::now()).is_none());
+
+        let stale = Instant::now() - Duration::from_secs(4);
+        s.slideshow.as_mut().unwrap().hud_at = Some(stale);
+        s.present_pointer_move(100.0, 100.0);
+        assert_eq!(s.slideshow.as_ref().unwrap().hud_at, Some(stale));
+        assert!(s.hud_alpha(Instant::now()).is_none());
+    }
+
+    #[test]
+    fn hidden_draws_no_end_card_when_the_show_ends() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut s, 1.0, false);
+        s.start_presenting(&mut Tx::default());
+        press_h(&mut s);
+        press_h(&mut s);
+        let land0 = landed(&s);
+        s.tick_presentation(land0 + secs(1.0));
+        let land1 = landed(&s);
+        s.tick_presentation(land1 + secs(1.0));
+        assert!(s.hud_clock(land1).unwrap().ended, "the show ended");
+        assert_eq!(s.hud_alpha(land1), None, "no end card while hidden");
+        assert_eq!(s.hud_alpha(land1 + secs(10.0)), None);
+    }
+
+    #[test]
+    fn a_click_where_the_hud_would_be_advances_while_hidden() {
+        let mut rt = rt_for(deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]));
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+        rt.key(key(Key::Text("h".into())));
+        rt.key(key(Key::Text("h".into())));
+        rt.frame(0.016);
+        assert!(
+            rt.state
+                .slideshow
+                .as_ref()
+                .unwrap()
+                .hud_rect
+                .get()
+                .is_none(),
+            "no HUD is laid out to block the click"
+        );
+        // Bottom centre of the 1200 x 800 window, where the full HUD would sit.
+        rt.pointer_down(600.0, 760.0);
+        rt.frame(0.016);
+        rt.pointer_up(600.0, 760.0);
+        rt.frame(0.016);
+        assert_eq!(index_of(&rt.state), 1);
     }
 }

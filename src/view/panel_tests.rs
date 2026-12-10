@@ -2933,12 +2933,98 @@ fn the_presenter_hud_keeps_every_control_inside_its_panel_at_narrow_widths() {
             "present-time-more",
             "present-loop",
             "present-replay",
+            "present-controls",
             "present-exit",
         ] {
             let r = rect_of(&rt, key);
             assert!(contained(r, hud), "{w}: {key} {r:?} leaves the HUD {hud:?}");
         }
     }
+}
+
+#[test]
+fn the_pages_presenter_bar_shows_only_slide_navigation_and_the_cycle_button() {
+    for (w, h) in [(800.0, 600.0), (1400.0, 900.0)] {
+        let mut s = long_label_deck();
+        s.start_presenting(&mut rune::Tx::default());
+        let mut rt = rt_sized(s, w, h);
+        rt.key(key(rune::Key::Text("h".into())));
+        rt.frame(0.02);
+        assert!(
+            rt.state.presenting(),
+            "H is a presenter key, not an exit or an edit"
+        );
+
+        let hud = rect_of(&rt, "present-hud");
+        assert!(
+            contained(hud, [0.0, 0.0, w, h]),
+            "{w}: the HUD {hud:?} runs past the window"
+        );
+        // rect_of gives [x, y, width, height].
+        assert!(
+            (hud[2] - 340.0).abs() < 0.5,
+            "{w}: the Pages bar is 340 wide, got {hud:?}"
+        );
+        for key in ["present-prev", "present-next", "present-controls"] {
+            let r = rect_of(&rt, key);
+            assert!(contained(r, hud), "{w}: {key} {r:?} leaves the HUD {hud:?}");
+        }
+        for key in [
+            "present-play",
+            "present-time-less",
+            "present-time-more",
+            "present-loop",
+            "present-replay",
+            "present-exit",
+        ] {
+            assert!(!has(&rt, key), "{w}: {key} is not in the Pages bar");
+        }
+    }
+}
+
+#[test]
+fn the_hidden_presenter_bar_draws_no_hud_and_its_hint_comes_and_goes_with_h() {
+    let (w, h) = (1200.0, 800.0);
+    let mut s = long_label_deck();
+    s.start_presenting(&mut rune::Tx::default());
+    let mut rt = rt_sized(s, w, h);
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.frame(0.02);
+    assert!(!has(&rt, "present-hud"), "a hidden bar draws no HUD");
+    assert!(
+        has(&rt, "present-hidden-hint"),
+        "the hint says how to show it"
+    );
+    let hint = rect_of(&rt, "present-hidden-hint");
+    assert!(
+        contained(hint, [0.0, 0.0, w, h]),
+        "the hint {hint:?} runs past the window"
+    );
+
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.frame(0.02);
+    assert!(has(&rt, "present-hud"), "H shows the full bar again");
+    assert!(!has(&rt, "present-hidden-hint"), "and the hint goes");
+}
+
+#[test]
+fn a_replay_hides_the_hidden_bar_hint_so_the_two_hints_never_overlap() {
+    let (w, h) = (1200.0, 800.0);
+    let mut s = long_label_deck();
+    s.start_presenting(&mut rune::Tx::default());
+    let mut rt = rt_sized(s, w, h);
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.frame(0.02);
+    assert!(has(&rt, "present-hidden-hint"));
+    rt.key(key(rune::Key::Text("r".into())));
+    rt.frame(0.02);
+    assert!(has(&rt, "present-hint"), "the replay shows its own hint");
+    assert!(
+        !has(&rt, "present-hidden-hint"),
+        "and the hidden bar's hint gives way to it"
+    );
 }
 
 #[test]

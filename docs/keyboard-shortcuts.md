@@ -104,6 +104,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | R | Replay the current slide |
 | Drag | Laser pointer |
 | P | Pause or resume auto-advance (turns it on when it is off) |
+| H | Cycle the presenter bar: full, pages only, hidden |
 | Esc | Leave presentation |
 | **Replay bar** | |
 | Space | Play or pause |
