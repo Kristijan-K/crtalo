@@ -1,4 +1,5 @@
 //! Dialogs.
+use super::updates::last_checked_text;
 use super::{Palette, button, centred, guide, panel, scroll_body, small, title};
 use crate::app::{AppState, Modal};
 use crate::shortcut_text::shortcut_label;
@@ -162,13 +163,14 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 )
                 .child(
                     row().w_full().gap(8.0).child(
-                        button(p, "Check for updates…", false)
+                        button(p, "Check for updates", false)
                             .key("settings-check-updates")
                             .grow(1.0)
                             .h(38.0)
-                            .on_press(|s: &mut AppState| s.open_updates()),
+                            .on_press(|s: &mut AppState| s.check_now()),
                     ),
-                );
+                )
+                .child(update_check_row(s, p));
             // The fields scroll; the buttons stay in view below them.
             let buttons = row()
                 .w_full()
@@ -333,11 +335,6 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                                 button(p, "AI & chat setup", false)
                                     .key("help-setup")
                                     .on_press(|s: &mut AppState| s.open_setup_guide()),
-                            )
-                            .child(
-                                button(p, "Check for updates…", false)
-                                    .key("check-updates")
-                                    .on_press(|s: &mut AppState| s.open_updates()),
                             )
                             .child(el().grow(1.0))
                             .child(
@@ -594,6 +591,35 @@ fn insert_options_dialog(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
 /// A subtle rule between Settings sections.
 fn divider(p: &Palette) -> El {
     el().h(1.0).w_full().fill(p.border)
+}
+
+/// The switch for the check on launch, with the day of the last check under it.
+fn update_check_row(s: &AppState, p: &Palette) -> El {
+    let on = s.settings.update_check_on_launch;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut lines = col()
+        .gap(2.0)
+        .grow(1.0)
+        .child(
+            text("Check for updates when Crtalo opens")
+                .font(type_::BODY)
+                .color(p.ink),
+        )
+        .child(small(
+            p,
+            "At most once a day. Nothing installs without you.",
+        ));
+    if let Some(last) = last_checked_text(s.settings.last_update_check, now) {
+        lines = lines.child(small(p, last));
+    }
+    row().w_full().gap(10.0).items_center().child(lines).child(
+        button(p, if on { "On" } else { "Off" }, on)
+            .key("settings-auto-update")
+            .label("Check for updates when Crtalo opens")
+            .on_press(|s: &mut AppState| s.toggle_update_check()),
+    )
 }
 
 /// The AI model and server, read only: the guided setup is where they change, so Settings

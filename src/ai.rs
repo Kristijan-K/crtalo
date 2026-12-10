@@ -56,6 +56,12 @@ pub struct Settings {
     pub mcp_port: u16,
     /// The colour theme: `auto`, `system` or a theme's slug. See `themes::ThemeChoice`.
     pub theme: String,
+    /// Whether the window checks for a newer build once a day when it opens. See updates.rs.
+    pub update_check_on_launch: bool,
+    /// When the last automatic update check ran, in Unix seconds. 0 means never.
+    pub last_update_check: u64,
+    /// A version the person chose to skip in the automatic update prompt. Empty when none.
+    pub skipped_update: String,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -64,6 +70,9 @@ impl Default for Settings {
             model: String::new(),
             mcp_port: 7331,
             theme: "auto".to_owned(),
+            update_check_on_launch: true,
+            last_update_check: 0,
+            skipped_update: String::new(),
         }
     }
 }
@@ -1177,8 +1186,8 @@ fn api_at_with_timeout(
         .map_err(|e| format!("Cannot run opencode: {e}"))?;
     let stderr = child.stderr.take().ok_or("Missing child stderr")?;
     let stderr = std::thread::spawn(move || drain_limited(stderr, 8 * 1024 * 1024));
-    let status = wait_with_timeout(&mut child, timeout)
-        .map_err(|e| format!("Cannot run opencode: {e}"))?;
+    let status =
+        wait_with_timeout(&mut child, timeout).map_err(|e| format!("Cannot run opencode: {e}"))?;
     let stderr = stderr.join().map_err(|_| "stderr reader failed")??;
     if !status.success() {
         let error = String::from_utf8_lossy(&stderr);
@@ -1569,8 +1578,8 @@ fn resolve_image_model(
                     matches = models
                         .iter()
                         .filter(|m| {
-                            let haystack =
-                                format!("{}/{} {}", m.provider_id, m.id, m.name).to_ascii_lowercase();
+                            let haystack = format!("{}/{} {}", m.provider_id, m.id, m.name)
+                                .to_ascii_lowercase();
                             tokens.iter().all(|tok| haystack.contains(tok))
                         })
                         .collect();
@@ -2151,8 +2160,13 @@ mod tests {
         );
 
         assert_eq!(
-            resolve_image_model(Some("google-vertex/gemini-nano-banana-3#high"), &list, None, false)
-                .unwrap(),
+            resolve_image_model(
+                Some("google-vertex/gemini-nano-banana-3#high"),
+                &list,
+                None,
+                false
+            )
+            .unwrap(),
             (
                 "google-vertex".into(),
                 "gemini-nano-banana-3".into(),
@@ -2177,9 +2191,14 @@ mod tests {
                 .contains("does not accept input images")
         );
         assert!(
-            resolve_image_model(Some("google-vertex/gemini-nano-banana-3#bad"), &list, None, false)
-                .unwrap_err()
-                .contains("Available: minimal, high")
+            resolve_image_model(
+                Some("google-vertex/gemini-nano-banana-3#bad"),
+                &list,
+                None,
+                false
+            )
+            .unwrap_err()
+            .contains("Available: minimal, high")
         );
     }
 
@@ -2188,7 +2207,12 @@ mod tests {
         let mut seed = 7_u32;
         let noise = image::RgbaImage::from_fn(400, 300, |_, _| {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            image::Rgba([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8, 255])
+            image::Rgba([
+                (seed >> 8) as u8,
+                (seed >> 16) as u8,
+                (seed >> 24) as u8,
+                255,
+            ])
         });
         let png = look::encode(&noise).unwrap();
         assert!(png.len() > 40_000);
