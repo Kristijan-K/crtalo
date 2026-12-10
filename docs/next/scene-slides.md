@@ -137,6 +137,11 @@ One unit test checks that the plan and the presentation agree on each slide's wa
 
 Presentation already skips the pen. What it lacks is a timer.
 
+**Presenter bar modes.** The bar has three modes, cycled with **H** or the **▾** button: Full; Pages (only ◀,
+the counter, ▶ and the cycle button); and Hidden (nothing drawn, a click still advances, and a hint says H shows
+it). `Presenting.controls` starts from `meta.slides.controls` and cycles for that presentation only: no undo step,
+nothing saved, and the clock is unaffected.
+
 - **Turning it on:** File ▸ Present ▸ *Auto-advance* (sets `meta.slides.auto_advance`, one undo step), a
   **⏵/⏸** button on the HUD, and the **`P`** key while presenting. The HUD also shows the slide time (`5 s`
   with − / + steppers that change `meta.slides.show_for`) and a **Loop** toggle.

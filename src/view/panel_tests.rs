@@ -201,7 +201,7 @@ fn the_toolbar_never_overlaps_the_title_or_the_ai_box() {
 }
 
 #[test]
-fn ai_beautify_help_and_settings_share_one_top_right_pill() {
+fn ai_help_and_settings_share_one_top_right_pill() {
     for (w, h) in [
         (900.0, 600.0),
         (1200.0, 800.0),
@@ -215,7 +215,7 @@ fn ai_beautify_help_and_settings_share_one_top_right_pill() {
         let brand = rect_of(&rt, "chrome-brand");
         let toolbar = rect_of(&rt, "chrome-toolbar");
         let settings = rect_of(&rt, "chrome-settings");
-        for key in ["open-ai", "beautify", "help", "settings"] {
+        for key in ["open-ai", "help", "settings"] {
             assert!(
                 inside(rect_of(&rt, key), settings),
                 "{w}x{h}: {key} is not in the top-right pill {settings:?}"
@@ -2142,9 +2142,9 @@ fn ai_rt(s: AppState) -> Runtime<AppState> {
 }
 
 #[test]
-fn the_beautify_prompt_scrolls_above_the_buttons_and_its_close_sits_on_the_right() {
+fn the_prompt_scrolls_above_the_buttons_and_its_close_sits_on_the_right() {
     let mut s = state();
-    s.show_prompt(true);
+    s.show_prompt();
     let rt = ai_rt(s);
     assert!(has(&rt, "prompt-scroll") && has(&rt, "prompt-input"));
     let scroll = rect_of(&rt, "prompt-scroll");
@@ -2168,18 +2168,18 @@ fn the_beautify_prompt_scrolls_above_the_buttons_and_its_close_sits_on_the_right
         "Close {close:?} is not on the right half of {panel:?}"
     );
     assert!(
-        close[1] < rect_of(&rt, "ai-modes")[1],
-        "Close aligns with the title, above the tabs"
+        close[1] < scroll[1],
+        "Close aligns with the title, above the prompt"
     );
 }
 
 #[test]
 fn a_fifteen_line_prompt_is_capped_by_its_scroll_box_and_never_covers_run() {
     let mut s = state();
-    s.show_prompt(true);
+    s.show_prompt();
     s.prompt = rune::TextEdit::new(
         (1..=15)
-            .map(|n| format!("line {n} of a very long beautify prompt"))
+            .map(|n| format!("line {n} of a very long prompt"))
             .collect::<Vec<_>>()
             .join("\n"),
     );
@@ -2198,104 +2198,95 @@ fn a_fifteen_line_prompt_is_capped_by_its_scroll_box_and_never_covers_run() {
 }
 
 #[test]
-fn every_mode_has_its_own_placeholder_and_the_tabs_switch_to_it() {
-    for (mode, key) in [
-        (crate::ai::Mode::Draw, "ai-mode-draw"),
-        (crate::ai::Mode::Annotate, "ai-mode-annotate"),
-        (crate::ai::Mode::Diagram, "ai-mode-diagram"),
-        (crate::ai::Mode::Tidy, "ai-mode-tidy"),
+fn the_panel_has_one_ask_ai_title_and_one_run_button_and_no_mode_tabs_or_beautify() {
+    let mut s = state();
+    s.show_prompt();
+    let rt = ai_rt(s);
+    for gone in [
+        "ai-modes",
+        "ai-mode-draw",
+        "ai-mode-annotate",
+        "ai-mode-diagram",
+        "ai-mode-tidy",
+        "beautify",
+        "prompt-tidy-local",
     ] {
-        let mut s = state();
-        s.show_prompt(false);
-        s.set_ai_mode(mode);
-        let rt = ai_rt(s);
-        assert!(has(&rt, key), "{key} is missing");
-        assert!(has(&rt, "prompt-scroll"));
+        assert!(!has(&rt, gone), "{gone} is still in the panel");
     }
-}
-
-#[test]
-fn switching_away_from_an_untouched_beautify_prompt_clears_it_and_keeps_focus() {
-    for key in ["ai-mode-draw", "ai-mode-annotate", "ai-mode-diagram"] {
-        let mut s = state();
-        s.show_prompt(true);
-        assert_eq!(s.prompt.text, crate::ai::CLEANUP);
-        let mut rt = ai_rt(s);
-        click(&mut rt, key);
-        assert_eq!(rt.state.prompt.text, "", "{key} leaves no boilerplate");
-        assert!(
-            rt.state.prompt.focused,
-            "{key} keeps the keyboard in the prompt"
-        );
-    }
-}
-
-#[test]
-fn a_prompt_the_person_typed_survives_a_mode_switch_and_stays_focused() {
-    for key in ["ai-mode-annotate", "ai-mode-diagram", "ai-mode-tidy"] {
-        let mut s = state();
-        s.show_prompt(false);
-        s.prompt = rune::TextEdit::new("a red fox in the snow");
-        let mut rt = ai_rt(s);
-        click(&mut rt, key);
-        assert_eq!(
-            rt.state.prompt.text, "a red fox in the snow",
-            "{key} kept the text"
-        );
-        assert!(rt.state.prompt.focused, "{key} keeps the keyboard");
-    }
-}
-
-#[test]
-fn reopening_ai_after_beautify_starts_with_an_empty_prompt() {
-    let mut s = state();
-    s.show_prompt(true);
-    assert_eq!(s.prompt.text, crate::ai::CLEANUP);
-    s.close_ai_panel();
-    s.show_prompt(false);
-    assert!(s.ai_panel.open);
-    assert_eq!(s.prompt.text, "", "the Tidy boilerplate is gone");
-    assert_eq!(s.ai_panel.mode, None, "the mode is guessed again");
-}
-
-#[test]
-fn tidy_mode_with_an_empty_prompt_offers_only_the_local_tidy() {
-    let mut s = state();
-    s.show_prompt(true);
-    s.prompt = rune::TextEdit::new("");
-    let rt = ai_rt(s);
     assert!(has(&rt, "prompt-run"));
-    assert!(!has(&rt, "prompt-tidy-local"));
+    let texts: Vec<String> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.text.clone())
+        .collect();
+    assert!(texts.iter().any(|t| t == "Ask AI"), "{texts:?}");
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.contains("Tidy (no AI)") || t.starts_with("Beautify")),
+        "{texts:?}"
+    );
 }
 
 #[test]
-fn tidy_mode_with_a_prompt_offers_the_model_and_the_local_tidy() {
+fn the_scope_line_names_the_region_the_selection_or_the_whole_canvas() {
+    let texts_of = |rt: &Runtime<AppState>| -> Vec<String> {
+        rt.elements()
+            .iter()
+            .filter_map(|e| e.text.clone())
+            .collect()
+    };
+
     let mut s = state();
-    s.show_prompt(true);
+    s.show_prompt();
     let rt = ai_rt(s);
-    assert!(has(&rt, "prompt-run") && has(&rt, "prompt-tidy-local"));
+    assert!(texts_of(&rt).iter().any(|t| t == "Whole canvas"));
+
+    let mut s = state();
+    s.show_prompt();
+    s.selected = vec!["a".into()];
+    let rt = ai_rt(s);
+    assert!(
+        texts_of(&rt)
+            .iter()
+            .any(|t| t == "Selection · 1 object · plus room around it"),
+        "{:?}",
+        texts_of(&rt)
+    );
+
+    let mut s = state();
+    s.show_prompt();
+    s.set_region([0.0, 0.0, 300.0, 200.0]);
+    let rt = ai_rt(s);
+    assert!(
+        texts_of(&rt)
+            .iter()
+            .any(|t| t.starts_with("Region · ") && t.ends_with("· AI stays inside it")),
+        "{:?}",
+        texts_of(&rt)
+    );
 }
 
 #[test]
-fn the_tidy_button_runs_the_local_tidy_without_starting_a_session() {
+fn an_empty_prompt_is_refused_and_never_tidies_the_canvas() {
     let mut s = two_clusters();
-    s.show_prompt(true);
+    s.client = Some(crate::ai::Client::dummy_for_test());
+    s.show_prompt();
+    s.prompt = rune::TextEdit::new("");
     let before = s.store.document.clone();
     let mut rt = ai_rt(s);
-    click(&mut rt, "prompt-tidy-local");
+    click(&mut rt, "prompt-run");
+    assert_eq!(rt.state.error.as_deref(), Some("Enter a prompt first"));
     assert!(rt.state.working_jobs() == 0, "no AI session was started");
-    assert!(rt.state.error.is_none(), "{:?}", rt.state.error);
-    assert!(rt.state.status.starts_with("Tidied"), "{}", rt.state.status);
-    let find = |d: &crate::scene::Document, id: &str| {
-        d.elements.iter().find(|e| e.id == id).unwrap().clone()
-    };
-    let (a, b) = (
-        find(&rt.state.store.document, "a"),
-        find(&rt.state.store.document, "b"),
+    assert_eq!(
+        rt.state.store.document, before,
+        "an empty prompt changes nothing"
     );
-    assert_eq!(a.y + a.h / 2.0, b.y + b.h / 2.0, "the boxes are level");
-    assert!(rt.state.store.undo());
-    assert_eq!(rt.state.store.document, before, "tidy is one undo step");
+    assert!(
+        !rt.state.status.starts_with("Tidied"),
+        "{}",
+        rt.state.status
+    );
 }
 
 #[test]
@@ -2317,7 +2308,7 @@ fn the_panel_counts_the_ai_jobs_working_and_a_job_can_be_stopped_from_its_row() 
         "ses_two",
         Area::Region([490.0, -10.0, 650.0, 150.0]),
     );
-    s.show_prompt(false);
+    s.show_prompt();
     let mut rt = rt_sized(s, 1200.0, 900.0);
     let texts: Vec<String> = rt
         .elements()
@@ -2614,7 +2605,7 @@ fn right_side_panels_stay_clear_of_minimap_and_short_windows_hide_minimap() {
             .elements
             .push(rect_at(&format!("r{i}"), i as f32 * 80.0, 0.0));
     }
-    s_ai.show_prompt(false);
+    s_ai.show_prompt();
     let rt_ai = rt_sized(s_ai, 1280.0, 800.0);
     let ai = rect_of(&rt_ai, "ai-panel");
     let minimap = rect_of(&rt_ai, "minimap");
@@ -2933,12 +2924,98 @@ fn the_presenter_hud_keeps_every_control_inside_its_panel_at_narrow_widths() {
             "present-time-more",
             "present-loop",
             "present-replay",
+            "present-controls",
             "present-exit",
         ] {
             let r = rect_of(&rt, key);
             assert!(contained(r, hud), "{w}: {key} {r:?} leaves the HUD {hud:?}");
         }
     }
+}
+
+#[test]
+fn the_pages_presenter_bar_shows_only_slide_navigation_and_the_cycle_button() {
+    for (w, h) in [(800.0, 600.0), (1400.0, 900.0)] {
+        let mut s = long_label_deck();
+        s.start_presenting(&mut rune::Tx::default());
+        let mut rt = rt_sized(s, w, h);
+        rt.key(key(rune::Key::Text("h".into())));
+        rt.frame(0.02);
+        assert!(
+            rt.state.presenting(),
+            "H is a presenter key, not an exit or an edit"
+        );
+
+        let hud = rect_of(&rt, "present-hud");
+        assert!(
+            contained(hud, [0.0, 0.0, w, h]),
+            "{w}: the HUD {hud:?} runs past the window"
+        );
+        // rect_of gives [x, y, width, height].
+        assert!(
+            (hud[2] - 340.0).abs() < 0.5,
+            "{w}: the Pages bar is 340 wide, got {hud:?}"
+        );
+        for key in ["present-prev", "present-next", "present-controls"] {
+            let r = rect_of(&rt, key);
+            assert!(contained(r, hud), "{w}: {key} {r:?} leaves the HUD {hud:?}");
+        }
+        for key in [
+            "present-play",
+            "present-time-less",
+            "present-time-more",
+            "present-loop",
+            "present-replay",
+            "present-exit",
+        ] {
+            assert!(!has(&rt, key), "{w}: {key} is not in the Pages bar");
+        }
+    }
+}
+
+#[test]
+fn the_hidden_presenter_bar_draws_no_hud_and_its_hint_comes_and_goes_with_h() {
+    let (w, h) = (1200.0, 800.0);
+    let mut s = long_label_deck();
+    s.start_presenting(&mut rune::Tx::default());
+    let mut rt = rt_sized(s, w, h);
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.frame(0.02);
+    assert!(!has(&rt, "present-hud"), "a hidden bar draws no HUD");
+    assert!(
+        has(&rt, "present-hidden-hint"),
+        "the hint says how to show it"
+    );
+    let hint = rect_of(&rt, "present-hidden-hint");
+    assert!(
+        contained(hint, [0.0, 0.0, w, h]),
+        "the hint {hint:?} runs past the window"
+    );
+
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.frame(0.02);
+    assert!(has(&rt, "present-hud"), "H shows the full bar again");
+    assert!(!has(&rt, "present-hidden-hint"), "and the hint goes");
+}
+
+#[test]
+fn a_replay_hides_the_hidden_bar_hint_so_the_two_hints_never_overlap() {
+    let (w, h) = (1200.0, 800.0);
+    let mut s = long_label_deck();
+    s.start_presenting(&mut rune::Tx::default());
+    let mut rt = rt_sized(s, w, h);
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.frame(0.02);
+    assert!(has(&rt, "present-hidden-hint"));
+    rt.key(key(rune::Key::Text("r".into())));
+    rt.frame(0.02);
+    assert!(has(&rt, "present-hint"), "the replay shows its own hint");
+    assert!(
+        !has(&rt, "present-hidden-hint"),
+        "and the hidden bar's hint gives way to it"
+    );
 }
 
 #[test]
@@ -2955,7 +3032,7 @@ fn ai_panel_scrolls_and_never_overlaps_minimap_with_multiple_jobs_on_small_scree
         }
         start_job_in(&mut s, "ses_1", Area::Region([-10.0, -10.0, 150.0, 150.0]));
         start_job_in(&mut s, "ses_2", Area::Region([490.0, -10.0, 650.0, 150.0]));
-        s.show_prompt(false);
+        s.show_prompt();
         let rt = rt_sized(s, w, h);
         assert!(has(&rt, "ai-panel-scroll"), "{w}x{h}: missing scroll box");
         assert!(has(&rt, "minimap"), "{w}x{h}: minimap should be shown");
@@ -2978,7 +3055,7 @@ fn region_bar_never_overlaps_ai_panel_on_small_screen() {
         let mut s = state();
         s.store.document.elements.push(rect_at("a", 500.0, 180.0));
         s.set_region([460.0, 160.0, 820.0, 340.0]);
-        s.show_prompt(false);
+        s.show_prompt();
         let rt = rt_sized(s, w, h);
         assert!(has(&rt, "region-bar") && has(&rt, "ai-panel"));
         let bar = rect_of(&rt, "region-bar");
@@ -3000,11 +3077,11 @@ fn small_screen_scales_ui_down_while_desktop_stays_unscaled() {
     assert!(view::ui_scale(900.0, 600.0) < 1.0);
 
     let mut s_desktop = state();
-    s_desktop.show_prompt(false);
+    s_desktop.show_prompt();
     let rt_desktop = rt_sized(s_desktop, 1440.0, 900.0);
 
     let mut s_small = state();
-    s_small.show_prompt(false);
+    s_small.show_prompt();
     let rt_small = rt_sized(s_small, 800.0, 540.0);
 
     let desktop_w = rect_of(&rt_desktop, "ai-panel")[2];

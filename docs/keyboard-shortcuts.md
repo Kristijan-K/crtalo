@@ -94,7 +94,6 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+Shift+E | Export drawing |
 | **AI** | |
 | Ctrl+K | Open the AI panel near the pointer |
-| Ctrl+Enter or Shift+C | Tidy (beautify) the selection or the whole canvas |
 | Alt+D | Toggle AI changes overlay (when changes exist) |
 | Esc | Close the AI panel |
 | Shift+Esc | Stop the newest AI job |
@@ -104,6 +103,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | R | Replay the current slide |
 | Drag | Laser pointer |
 | P | Pause or resume auto-advance (turns it on when it is off) |
+| H | Cycle the presenter bar: full, pages only, hidden |
 | Esc | Leave presentation |
 | **Replay bar** | |
 | Space | Play or pause |

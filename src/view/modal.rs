@@ -278,7 +278,6 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             ("Ctrl+Z", "Undo"),
                             ("Ctrl+Shift+Z", "Redo"),
                             ("Ctrl+K", "AI panel"),
-                            ("Ctrl+Enter", "Beautify"),
                             ("Shift+Esc", "Stop AI job"),
                             ("Ctrl+E", "Edit source"),
                             ("Shift+H / V", "Flip H / V"),

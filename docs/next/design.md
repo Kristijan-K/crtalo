@@ -93,14 +93,20 @@ All stages belong to one run and commit as **one undo step**, as today. The mode
 
 `create_drawing` stays for compatibility and simple diagrams. Add MCP `prompts` and a `crtalo://guide/drawing` resource with craft rules: big masses first, far to near, hidden lines are not drawn, light source, 30–90 strokes for an animal, always colour when asked, always `look` before finishing. Reject unknown fields with "did you mean `stroke`?", and report every bad element at once.
 
-### Four modes instead of Generate and Beautify
+### One entry and one agent; modes are internal
 
-| Mode | Behaviour |
+The AI panel has one entry: Ctrl+K, the AI button, or Ask AI on the region or selection bar. Generate and Beautify are gone, and so are the Draw, Annotate, Diagram and Tidy tabs. One agent has every editing tool the headless MCP has, plus the crtalo skill, and it works like a headless chat: it picks the workflow itself.
+
+The working modes below stay internal. They set defaults and warnings, as the headless `canvas_open` `mode` argument does, and the panel does not show them as tabs.
+
+| Internal mode | Behaviour |
 |---|---|
 | **Draw** | Pen strokes and stages. Shapes only if asked. |
 | **Annotate** | Marks over an image or code without altering it, anchored so marks move with it. |
 | **Diagram** | Clean or sketch shapes with bound connectors. |
-| **Tidy** | Today's Beautify, plus "ink over my sketch" and "recognise shapes". This is the AI Tidy. The separate deterministic Region Tidy (grid, alignment, spacing, straightening; no model) is shared with the MCP `tidy` tool. |
+| **Tidy** | Cleaning up existing shapes, including "ink over my sketch" and "recognise shapes". The deterministic Tidy (grid, alignment, spacing, straightening; no model) is a button on the region or selection bar and is shared with the MCP `tidy` tool; it is not an AI mode. |
+
+Scope is the only limit on where the agent works: nothing selected is the whole canvas (it may edit and add); a selection is its bounds plus a margin (it may change only the selected elements and what it adds); a marked region is that region.
 
 ### It should feel like working next to someone
 

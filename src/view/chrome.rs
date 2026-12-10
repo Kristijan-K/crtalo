@@ -80,7 +80,7 @@ pub(super) fn chrome(
                 .child(toolbar::toolbar(s, w, p)),
         )
         .child(
-            // Single top-right pill combining AI, Beautify, Help and Settings so the bottom-right
+            // Single top-right pill combining AI, Help and Settings so the bottom-right
             // corner stays clear for the minimap. Compact horizontal padding keeps the wide
             // toolbar fitting at 1200 pt without overlap.
             panel(p)
@@ -96,18 +96,9 @@ pub(super) fn chrome(
                                 .key("open-ai")
                                 .label("Ask AI")
                                 .help(shortcut_label(
-                                    "Open AI panel (Ctrl+K) — draw, edit, or diagram with AI",
+                                    "Ask AI (Ctrl+K) — draw, diagram, annotate or tidy; select or mark a region to limit where",
                                 ))
-                                .on_press(|s: &mut AppState| s.show_prompt(false)),
-                        )
-                        .child(
-                            chrome_button(p, "Beautify", false)
-                                .px(p.sp(7.0).max(5.0))
-                                .key("beautify")
-                                .help(shortcut_label(
-                                    "Tidy rough sketches & diagrams with AI (Ctrl+Enter)",
-                                ))
-                                .on_press(|s: &mut AppState| s.show_prompt(true)),
+                                .on_press(|s: &mut AppState| s.show_prompt()),
                         )
                         .child(
                             rune::el()

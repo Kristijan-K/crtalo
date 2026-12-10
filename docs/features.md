@@ -91,7 +91,7 @@ F5 or File > Present shows the drawing as a sequence of fitted views, with the e
 
 **Auto-advance** moves the show on by itself. File > Present > Auto-advance turns it on for the drawing, and it is saved with the drawing. Each slide stays on screen for its slide time (`show_for`: the scene's own time, else the drawing's default of 5 seconds). The clock starts when the move to a slide lands. The presenter bar's play/pause button and P pause the clock and keep the time left, so resuming carries on from it. The bar's time is the current slide's; a slide with its own time shows "· slide". − and + change that time, in half-second steps below 2 seconds and whole seconds above: the slide's own time when it has one, else the drawing's default. Loop starts the show again after the last slide with a cut. Without Loop the show stops on the last slide and the bar stays up with "End · Esc to exit" until you move on or leave. Moving to another slide by hand restarts the clock there. R holds the clock while the replay is open, and the laser holds it until 2 seconds after the last point. Space still means next, so the timer never moves on by a key you did not press.
 
-The drawing also saves which presenter bar a presentation starts with: Full, Pages (only the slide navigation) or Hidden (no bar). Set it from File > Presenter bar, which cycles the three, or with the MCP `scenes` tool's `slides.controls`.
+The presenter bar has three modes: Full, Pages (only the slide navigation and the counter) and Hidden (no bar at all, though a click still advances, and a short hint says H brings the bar back). H, or the bar's ▾ button, cycles them for this presentation only; nothing is saved. The drawing saves which mode a presentation starts with, set from File > Presenter bar (which cycles the three) or with the MCP `scenes` tool's `slides.controls`.
 
 A **frame** is a visible box for laying out and labelling a section; without scenes, its bounds also define a slide. A **scene** is an invisible-in-export camera area, useful when you want presentation and replay views without drawing a box. Choose the Scene tool in the toolbar (or More), then drag an area; hold Shift for a free aspect ratio. Layers > Scenes shows the outlines and the scene list, where you can rename, reorder, delete, set replay holds/transitions, or use Suggest scenes and Apply. These are camera views of the same canvas, not separate pages or clipping masks, so nearby content can still appear around a view.
 
@@ -147,12 +147,9 @@ Save As and every export need a new path, so they never replace an unrelated fil
 
 ## AI in the app
 
-Press Ctrl+K near the pointer, or the **AI** button, to open the AI panel. **AI** and **Beautify** sit together in the AI cluster in the bottom-right corner, next to **?**; the top-right pill holds Settings (⚙) alone. While runs are working the AI button counts them (`AI · 2`) and lights up. The panel has four modes:
+Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the AI panel. There is one prompt and one agent: it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. While runs are working the AI button counts them (`AI · 2`) and lights up.
 
-- **Draw**: draw something new, in the sketch hand
-- **Annotate**: mark up the picture or drawing you select
-- **Diagram**: make a clean, editable diagram
-- **Tidy**: beautify the selected elements, or the whole canvas when nothing is selected (Ctrl+Enter or Shift+C)
+Tidy without AI (snap, level, space, straighten) is the **Tidy** button on the region bar, and on the bar that appears when two or more elements are selected. It needs no model and gives the same result every time.
 
 The model draws as it works. You see live strokes, and you can pause, take the pen yourself, stop, or send a follow-up. Each AI run is one undo step. Starting a gesture on the canvas cancels an AI run that is still going, so the two cannot collide.
 

@@ -523,14 +523,14 @@ Put the drawing or selection on the clipboard as a picture.
 
 ## AI & regions
 
-### AI in four modes
+### Ask AI
 
 **ID** `ai-panel` · **Shortcut** `Ctrl+K` · **Icon** `ai`
 
 Describe a drawing and watch the model draw live.
 
 1. Press Ctrl+K near the pointer, or click the AI button.
-2. Choose Draw, Annotate, Diagram, or Tidy.
+2. Select something or mark a region to limit where it works; nothing selected means the whole canvas.
 3. Type a prompt and press Run, and the model draws live.
 4. Pause, take the pen, stop, or send a follow-up while it runs.
 
@@ -592,18 +592,18 @@ Scope an AI run to one region and refuse outside edits.
 
 **Demo:** [demo/region/real-ai/fish-replay.mp4](../demo/region/real-ai/fish-replay.mp4)
 
-### AI Tidy clean-up
+### Ask AI and Tidy
 
-**ID** `ai-tidy` · **Shortcut** `Ctrl+Enter / Shift+C` · **Icon** `ai`
+**ID** `ai-tidy` · **Shortcut** `Ctrl+K` · **Icon** `ai`
 
-Let the model clean up a selection or the whole canvas.
+Ask AI once; it draws, diagrams, annotates or tidies inside the scope you choose.
 
-1. Select what to clean up, or nothing for the whole canvas.
-2. Press Ctrl+Enter or Shift+C to open Tidy with a prompt.
-3. Edit the prompt and run it; the model changes shapes and text.
-4. Press Ctrl+Z if you preferred the original.
+1. Press Ctrl+K, or choose Ask AI on the region or selection bar.
+2. Select something or mark a region to limit where the AI works; with neither, it works on the whole canvas.
+3. Describe what you want; the agent picks the drawing, diagram, annotation or tidy itself.
+4. Press Tidy on the region bar to straighten things without AI. Press Ctrl+Z if you preferred the original.
 
-**Keywords:** AI, tidy, beautify, clean up, selection, whole canvas, Ctrl+Enter, Shift+C
+**Keywords:** AI, ask AI, tidy, clean up, selection, whole canvas, region, scope, Ctrl+K
 
 ## Replay & presentation
 
@@ -629,7 +629,8 @@ Show full-screen slides built from scenes, frames, or the page.
 1. Press F5, or choose File > Present.
 2. Scenes, then frames, then the whole page supply the slides.
 3. Right or Space goes forward; Left or Backspace goes back.
-4. Press R to replay a slide and Q for a laser pointer.
+4. Press R to replay a slide; drag to point with the laser.
+5. Press H to show only the slide navigation, or hide the presenter bar.
 
 **Keywords:** present, presentation, slides, full screen, F5, laser, slide, scene, frame
 
