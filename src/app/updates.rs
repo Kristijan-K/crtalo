@@ -615,22 +615,9 @@ fn persist(_settings: &ai::Settings) -> Result<(), String> {
 }
 
 impl AppState {
-    /// Opens the Updates dialog. It reads the manifest again but checks nothing on its own.
-    pub fn open_updates(&mut self) {
-        self.updates.reload_manifest();
-        self.modal = Modal::Updates;
-    }
-
-    /// Check now: asks the installed launcher whether a newer build exists.
-    pub fn check_for_updates(&mut self) {
-        self.updates.start_check();
-    }
-
-    /// Check now, from Settings or Help: opens the Updates dialog and checks at once. The check is the
+    /// Check now, from Settings or the dialog: opens the Updates dialog and checks at once. The check is the
     /// person's, so the result is shown in the dialog and never as a pill. A check already running, or an
-    /// update in progress, is left to finish.
-    // The Updates views call this in the next change; until then nothing does.
-    #[allow(dead_code)]
+    /// update in progress, is left to finish. A failed update is cleared, so the dialog shows the new check.
     pub fn check_now(&mut self) {
         self.updates.reload_manifest();
         self.modal = Modal::Updates;
@@ -641,13 +628,14 @@ impl AppState {
         {
             return;
         }
+        if matches!(self.updates.run, Run::Failed { .. }) {
+            self.updates.run = Run::Idle;
+        }
         self.updates.start_check();
     }
 
     /// The pill's click: opens the Updates dialog with the newer version the launch check found. The
     /// pill goes away, and the check stays as it was.
-    // The Updates views call this in the next change; until then nothing does.
-    #[allow(dead_code)]
     pub fn open_offer(&mut self) {
         self.updates.offer = None;
         self.modal = Modal::Updates;
@@ -655,8 +643,6 @@ impl AppState {
 
     /// Skip this version: the launch check stays quiet about it from now on. Clears the pill and closes
     /// the dialog. Does nothing unless a newer version was found.
-    // The Updates views call this in the next change; until then nothing does.
-    #[allow(dead_code)]
     pub fn skip_update(&mut self) {
         let Check::Available(available) = &self.updates.check else {
             return;
@@ -670,8 +656,6 @@ impl AppState {
     }
 
     /// Turns the launch check on or off and saves the choice. The setting is kept only when it saves.
-    // The Updates views call this in the next change; until then nothing does.
-    #[allow(dead_code)]
     pub fn toggle_update_check(&mut self) {
         let mut next = self.settings.clone();
         next.update_check_on_launch = !next.update_check_on_launch;
@@ -683,8 +667,6 @@ impl AppState {
 
     /// Cancel: closes the Updates dialog. Nothing is kept, so a newer version found by the launch check
     /// is not shown in the top bar afterwards.
-    // The Updates views call this in the next change; until then nothing does.
-    #[allow(dead_code)]
     pub fn dismiss_updates(&mut self) {
         self.modal = Modal::None;
     }

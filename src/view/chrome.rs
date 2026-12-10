@@ -237,6 +237,20 @@ pub(super) fn chrome(
                         .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.restart_for_update(tx)),
                 ),
         );
+    } else if let Some(version) = s.updates.offer.clone() {
+        // A newer version the launch check found while the window was busy. It waits behind the restart pill.
+        root = root.child(
+            panel(p)
+                .key("update-offer-panel")
+                .pin(None, Some(72.0), Some(21.0), None)
+                .padding(p.sp(4.0).max(2.0))
+                .child(
+                    chrome_button(p, format!("Update {version} available"), true)
+                        .key("update-offer")
+                        .help("A newer Crtalo is ready. Open Updates to read what changed and install it.")
+                        .on_press(|s: &mut AppState| s.open_offer()),
+                ),
+        );
     }
 
     if s.store.document.elements.is_empty()
@@ -269,13 +283,7 @@ fn nav_divider(p: &Palette) -> El {
         .fill(p.border)
 }
 
-pub(super) fn status(
-    mut root: El,
-    s: &AppState,
-    w: f32,
-    minimap_shown: bool,
-    p: &Palette,
-) -> El {
+pub(super) fn status(mut root: El, s: &AppState, w: f32, minimap_shown: bool, p: &Palette) -> El {
     let right = if minimap_shown { 236.0 } else { 20.0 };
     let nav_reserve = (390.0 * p.scale).round().max(310.0);
     let max_w = (w - right - nav_reserve).max(100.0);

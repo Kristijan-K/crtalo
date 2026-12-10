@@ -117,7 +117,7 @@ The updater builds in **its own clean checkout** (`<data>/source`, a clone of `s
 
 **Rollback:** `crtalo rollback` swaps `versions/<previous>` back in, restores the pre-migration snapshot only if a migration ran, rewrites integration files from the old binary, and restarts the service. The drawings themselves are never migrated in bulk, so they need no restore (see 11.3 for how an older build treats a newer drawing).
 
-**In the app:** Help ▸ Check for updates runs `update --check` (a `git ls-remote --tags`, no build) and offers "Update now". That opens a progress panel which runs the same command as a child process, so closing the window never interrupts a swap. A setting `updates: "manual" | "notify"` (default `manual`) allows a once-a-day check. It never installs by itself.
+**In the app:** Settings ▸ Check for updates runs `update --check` (a `git ls-remote --tags`, no build) and offers "Install". That opens a progress panel which runs the same command as a child process, so closing the window never interrupts a swap. A switch in Settings, "Check for updates when Crtalo opens" (on by default), allows a check at most once a day when the app opens. It never installs by itself.
 
 **Running windows:** the window keeps running the old code. It compares the manifest's version with its own (cheap, on focus) and shows a "Restart to update" pill. Restarting goes through the normal save path, which already handles unsaved drawings and recovery.
 
@@ -204,7 +204,7 @@ Drawings move between machines (shared with friends) and between versions (rollb
 ## 12. Sharing with other people
 
 - The repo is private on GitHub. Simplest: add people as read-only collaborators; they clone over HTTPS with `gh auth login`, and the updater uses the same credentials. Alternative: a public "releases" repo that only receives signed tags, if you'd rather not expose the working history.
-- Their first run: `git clone ... && cd crtalo && bin/install` (or `bin\install.ps1`). After that, `crtalo update` from a terminal, or Help ▸ Check for updates.
+- Their first run: `git clone ... && cd crtalo && bin/install` (or `bin\install.ps1`). After that, `crtalo update` from a terminal, or Settings ▸ Check for updates.
 - A short `INSTALL.md` with the per-OS prerequisites from section 10 and a "what's kept on update / how to roll back" note.
 
 ## 13. Phase 3 (optional): prebuilt downloads
