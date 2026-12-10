@@ -281,8 +281,28 @@ jobs:
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
+          # The release notes are this version's section of CHANGELOG.md: its heading, then every line up to
+          # the next "## " heading. When that section is empty, GitHub generates the notes instead.
+          ver="${GITHUB_REF_NAME#v}"
+          notes="release-notes.md"
+          awk -v ver="${ver}" '
+            /^## / {
+              if (found) exit
+              if (index($0, "## [" ver "]") == 1 || index($0, "## " ver " ") == 1 || $0 == "## " ver) found = 1
+            }
+            found { print }
+          ' CHANGELOG.md > "${notes}"
+
+          if grep -q '[^[:space:]]' "${notes}"; then
+            notes_arg=(--notes-file "${notes}")
+          else
+            echo "No CHANGELOG.md section for ${ver}; generating the release notes instead." >&2
+            notes_arg=(--generate-notes)
+          fi
+
           gh release create "${GITHUB_REF_NAME}" dist/* \
             --repo "${GITHUB_REPOSITORY}" \
             --title "Crtalo ${GITHUB_REF_NAME}" \
-            --generate-notes
+            "${notes_arg[@]}"

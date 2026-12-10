@@ -689,13 +689,21 @@ struct MockReleases {
     releases_json: String,
     sha256sums: String,
     archive_bytes: Vec<u8>,
+    /// The CHANGELOG.md text served for URLs ending in `/CHANGELOG.md`. `None` makes that fetch fail.
+    changelog: Option<String>,
 }
 
 impl Releases for MockReleases {
     fn list_releases(&self, _repo: &str) -> Result<String, String> {
         Ok(self.releases_json.clone())
     }
-    fn fetch_text(&self, _url: &str) -> Result<String, String> {
+    fn fetch_text(&self, url: &str) -> Result<String, String> {
+        if url.ends_with("/CHANGELOG.md") {
+            return self
+                .changelog
+                .clone()
+                .ok_or_else(|| format!("Could not fetch {url}"));
+        }
         Ok(self.sha256sums.clone())
     }
     fn download(&self, _url: &str, dest: &Path) -> Result<(), String> {
@@ -748,6 +756,7 @@ fn release_without_source_checkout_checks_and_updates_via_github_releases() {
         .to_string(),
         sha256sums: format!("{digest}  {asset_name}\n"),
         archive_bytes,
+        changelog: None,
     };
 
     let check_args = UpdateArgs {
@@ -805,4 +814,159 @@ fn implicit_manifest_only_applies_to_installed_release_paths() {
         "macOS .app bundle gets stable fallback"
     );
     let _ = fs::remove_dir_all(root);
+}
+
+const CHANGELOG_TEXT: &str = "# Changelog
+
+## [Unreleased]
+
+## [0.2.3] - 2026-12-10
+### Fixed
+- Export keeps layers.
+
+## [0.2.2] - 2026-12-09
+### Added
+- Pen presets.
+
+## [0.2.1] - 2026-12-08
+### Fixed
+- Old fix.
+
+## [0.2.0] - 2026-12-01
+- Base.
+";
+
+/// One published stable release with a platform archive and `SHA256SUMS.txt`, as the GitHub API returns it.
+fn stable_release(tag: &str, body: &str) -> Value {
+    let version = tag.trim_start_matches('v');
+    let asset =
+        release_asset_name(version, std::env::consts::OS, std::env::consts::ARCH).expect("asset");
+    json!({
+        "tag_name": tag,
+        "draft": false,
+        "prerelease": false,
+        "body": body,
+        "assets": [
+            {"name": asset, "browser_download_url": "https://example.invalid/pkg"},
+            {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/sums"}
+        ]
+    })
+}
+
+/// Runs `update --check --json` for a stable install at `installed`, against fake releases and CHANGELOG.md,
+/// and returns the report. Nothing is downloaded or built by a check.
+fn check_report(name: &str, installed: &str, releases: Value, changelog: Option<&str>) -> Value {
+    let root = scratch(name);
+    let dirs = dirs_in(&root);
+    write(&dirs.launcher, "old");
+    let manifest = Manifest {
+        manifest: 1,
+        version: installed.to_string(),
+        commit: "a1b2c3d".to_string(),
+        channel: Channel::Stable,
+        dirty: false,
+        source: None,
+        launcher: dirs.launcher.clone(),
+        previous: Vec::new(),
+        installed_at: "2026-12-09T10:00:00Z".to_string(),
+    };
+    manifest::save(&dirs, &manifest).unwrap();
+    let mock = MockReleases {
+        releases_json: releases.to_string(),
+        sha256sums: String::new(),
+        archive_bytes: Vec::new(),
+        changelog: changelog.map(str::to_string),
+    };
+    let check_args = UpdateArgs {
+        check: true,
+        json: true,
+        ..Default::default()
+    };
+    let script = Script::new(Vec::new());
+    let mut out = Vec::new();
+    let mut reporter = Reporter::new(true, &mut out, None);
+    let mut ask = |_: &str| true;
+    run_with_releases(
+        &dirs,
+        &check_args,
+        &script,
+        &mock,
+        &mut reporter,
+        false,
+        &mut ask,
+    )
+    .expect("check");
+    drop(reporter);
+    let _ = fs::remove_dir_all(root);
+    serde_json::from_slice(&out).expect("json")
+}
+
+#[test]
+fn update_notes_come_from_changelog_when_release_body_is_generated() {
+    let body = "## What's Changed\n* Fix export by @kk in https://github.com/Kristijan-K/crtalo/pull/9\n\n**Full Changelog**: https://github.com/Kristijan-K/crtalo/compare/v0.2.1...v0.2.3";
+    let report = check_report(
+        "notes-generated",
+        "0.2.1",
+        json!([stable_release("v0.2.3", body)]),
+        Some(CHANGELOG_TEXT),
+    );
+    assert_eq!(report["available"]["version"], "0.2.3");
+    let notes = report["available"]["notes"].as_str().expect("notes");
+    assert!(notes.contains("Export keeps layers."), "{notes}");
+    assert!(
+        notes.contains("Pen presets."),
+        "the skipped 0.2.2 section is listed: {notes}"
+    );
+    assert!(
+        !notes.contains("Old fix."),
+        "the installed 0.2.1 section is not repeated: {notes}"
+    );
+    assert!(!notes.contains("Full Changelog"), "{notes}");
+}
+
+#[test]
+fn update_notes_keep_hand_written_release_body() {
+    let report = check_report(
+        "notes-hand-written",
+        "0.2.1",
+        json!([stable_release("v0.2.3", "Faster exports and a new pen.")]),
+        Some(CHANGELOG_TEXT),
+    );
+    assert_eq!(
+        report["available"]["notes"],
+        "Faster exports and a new pen."
+    );
+}
+
+#[test]
+fn update_notes_keep_generated_body_when_changelog_fetch_fails() {
+    let body = "**Full Changelog**: https://github.com/Kristijan-K/crtalo/compare/v0.2.1...v0.2.3";
+    let report = check_report(
+        "notes-fetch-fails",
+        "0.2.1",
+        json!([stable_release("v0.2.3", body)]),
+        None,
+    );
+    assert_eq!(report["available"]["version"], "0.2.3");
+    assert_eq!(report["available"]["notes"], body);
+}
+
+#[test]
+fn notes_are_generated_only_for_empty_or_generated_text() {
+    assert!(notes_are_generated(""));
+    assert!(notes_are_generated("  \n\n  "));
+    assert!(notes_are_generated(
+        "**Full Changelog**: https://github.com/Kristijan-K/crtalo/compare/v0.2.0...v0.2.1"
+    ));
+    assert!(notes_are_generated(
+        "## What's Changed\n* Fix export by @kk in https://github.com/Kristijan-K/crtalo/pull/9\n* Add pen by @ana in https://github.com/Kristijan-K/crtalo/pull/10\n\n**Full Changelog**: https://github.com/Kristijan-K/crtalo/compare/v0.2.0...v0.2.1"
+    ));
+    assert!(!notes_are_generated("Faster updates"));
+    assert!(!notes_are_generated(
+        "Faster updates\n\n**Full Changelog**: https://example.invalid"
+    ));
+    assert!(!notes_are_generated(
+        "## What's Changed\n* Fix export by @kk in https://github.com/Kristijan-K/crtalo/pull/9\n\nThanks to everyone who tested."
+    ));
+    assert!(!notes_are_generated("* Fix export by hand"));
 }
