@@ -194,7 +194,7 @@ Paste at the pointer. Detect, insert the best guess, then show a small chooser t
     { "id": "c1", "kind": "code", "lang": "rust", "text": "…", "highlight": [4], "source": "src/retry.rs:10-17" } ] }
 ```
 
-v1 loads unchanged with `hand: clean`. Optional fields are omitted when default. Images live beside the document as `name.assets/<sha256>.png`, written before the JSON so saves stay atomic and the file stays diffable; "Export single file" embeds them.
+v1 loads unchanged with `hand: clean`. Optional fields are omitted when default. Images live beside the document as `name.assets/<sha256>.png`, written before the JSON so saves stay atomic and the file stays diffable; the **Single file** setting (File > Single file, or the box in Save As) embeds them in the JSON instead.
 
 ## 8. Build order
 

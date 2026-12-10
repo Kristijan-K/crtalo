@@ -247,20 +247,16 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.show_prompt();
             true
         }
-        Key::Command('s') if ev.mods.alt && ev.mods.shift => {
-            s.popover = None;
-            s.save_as_single(tx);
-            true
-        }
-        Key::Command('s') if ev.mods.alt => {
+        // Ctrl+Alt+Shift+S is left unbound, so it neither saves nor opens Save As.
+        Key::Command('s') if ev.mods.alt && !ev.mods.shift => {
             s.save_version_now();
             true
         }
-        Key::Command('s') if ev.mods.shift => {
+        Key::Command('s') if ev.mods.shift && !ev.mods.alt => {
             s.save_as(tx);
             true
         }
-        Key::Command('s') => {
+        Key::Command('s') if !ev.mods.alt && !ev.mods.shift => {
             s.save_drawing();
             true
         }
@@ -292,11 +288,6 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('r') if !ev.mods.alt && !ev.mods.shift => {
             s.popover = None;
             s.open_replay();
-            true
-        }
-        Key::Command('i') if ev.mods.shift && !ev.mods.alt => {
-            s.popover = None;
-            s.toggle_embed_images();
             true
         }
         Key::Command('l') if ev.mods.shift && !ev.mods.alt => {

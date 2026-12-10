@@ -1775,6 +1775,71 @@ fn the_file_menu_shows_and_hides_the_scenes() {
 }
 
 #[test]
+fn the_file_menu_has_one_single_file_toggle_without_a_shortcut() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    let texts = |rt: &Runtime<AppState>| -> Vec<String> {
+        rt.elements().into_iter().filter_map(|e| e.text).collect()
+    };
+    click(&mut rt, "file-menu-trigger");
+    assert!(
+        !has(&rt, "menu-save-as-single"),
+        "Save as single file is gone"
+    );
+    let shown = texts(&rt);
+    for gone in [
+        "Save as single file",
+        "Embed images in file",
+        "Ctrl+Alt+Shift+S",
+        "Ctrl+Shift+I",
+    ] {
+        assert!(
+            !shown.iter().any(|t| t.contains(gone)),
+            "the File menu still shows {gone}"
+        );
+    }
+    assert!(shown.iter().any(|t| t == "Single file"));
+    let toggle = element_by_key(&rt, "menu-embed-images");
+    assert_eq!(toggle.label.as_deref(), Some("Single file"));
+    assert!(
+        toggle
+            .help
+            .as_deref()
+            .is_some_and(|h| h.contains("Older Crtalo builds")),
+        "Single file explains itself: {:?}",
+        toggle.help
+    );
+    // Its row has the label and nothing else: no keycap.
+    let [x, y, w, h] = toggle.rect;
+    let inside_row: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| {
+            let [ex, ey, ew, eh] = e.rect;
+            e.text.is_some()
+                && ex >= x
+                && ey >= y
+                && ex + ew <= x + w + 0.5
+                && ey + eh <= y + h + 0.5
+        })
+        .filter_map(|e| e.text)
+        .collect();
+    assert_eq!(inside_row, ["Single file"]);
+
+    click(&mut rt, "menu-embed-images");
+    assert!(rt.state.store.document.embed_assets);
+    click(&mut rt, "file-menu-trigger");
+    assert_eq!(
+        element_by_key(&rt, "menu-embed-images").label.as_deref(),
+        Some("✓ Single file")
+    );
+    click(&mut rt, "menu-embed-images");
+    assert!(!rt.state.store.document.embed_assets);
+    // It stays one undo step.
+    rt.state.undo(false);
+    assert!(rt.state.store.document.embed_assets);
+}
+
+#[test]
 fn the_file_menu_cycles_the_saved_presenter_bar_and_its_label_follows() {
     use crate::scene::PresentControls;
     let mut rt = rt_sized(state(), 1440.0, 900.0);

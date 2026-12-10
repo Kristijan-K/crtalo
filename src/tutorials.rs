@@ -1332,8 +1332,9 @@ pub static TUTORIALS: &[Tutorial] = &[
             "version 3",
         ],
         steps: &[
-            "Choose File > Save as single file…, or tick Single file in Save As.",
-            "Every save, version, and recovery copy then embeds the images.",
+            "Tick Single file in Save As, or turn on File > Single file.",
+            "It stays on: every later save, version, and recovery copy embeds the images.",
+            "Choose File > Single file again to turn it off.",
             "Each image is checked against its SHA-256 name on open.",
             "Older Crtalo builds refuse this version 3 file.",
         ],

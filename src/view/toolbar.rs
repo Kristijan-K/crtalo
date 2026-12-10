@@ -1130,12 +1130,7 @@ fn recent_row(p: &Palette, i: usize, preview: &Preview, thumbs: Option<&Assets>,
             s.open_recent(path.clone());
         })
         .child(super::files::preview_box(
-            preview,
-            thumbs,
-            thumb,
-            4.0,
-            p,
-            false,
+            preview, thumbs, thumb, 4.0, p, false,
         ))
         .child(
             col()
@@ -1152,8 +1147,11 @@ fn recent_row(p: &Palette, i: usize, preview: &Preview, thumbs: Option<&Assets>,
         )
 }
 
-/// The compact file menu under the title: New, Open, the recent drawings, Save, Save as, the image
-/// setting, and Export. `embed` is whether the drawing keeps its images in its file, shown as a check.
+/// What File > Single file does, shown when the pointer rests on it.
+pub(super) const SINGLE_FILE_HELP: &str = "Keep the images inside the drawing file, so the file alone is the whole drawing. Every save, version and recovery copy embeds them. Older Crtalo builds can't open these files (version 3).";
+
+/// The compact file menu under the title: New, Open, the recent drawings, Save, Save as, Single
+/// file, and Export. `embed` is whether the drawing keeps its images in its file, shown as a check.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn file_menu(
     p: &Palette,
@@ -1213,25 +1211,15 @@ pub(super) fn file_menu(
         ))
         .child(
             item(
-                "menu-save-as-single",
-                "Save as single file",
-                "Ctrl+Alt+Shift+S",
-            )
-            .on_press_tx(|s: &mut AppState, tx| {
-                s.popover = None;
-                s.save_as_single(tx);
-            }),
-        )
-        .child(
-            item(
                 "menu-embed-images",
                 if embed {
-                    "✓ Embed images in file"
+                    "✓ Single file"
                 } else {
-                    "Embed images in file"
+                    "Single file"
                 },
-                "Ctrl+Shift+I",
+                "",
             )
+            .help(SINGLE_FILE_HELP)
             .on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.toggle_embed_images();
