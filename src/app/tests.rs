@@ -1663,6 +1663,71 @@ fn embedding_images_writes_them_into_the_file_and_single_file_saves_never_make_a
 }
 
 #[test]
+fn single_file_has_no_shortcut_of_its_own_and_the_save_keys_keep_their_jobs() {
+    let dir = test_directory("single-file-keys");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = state();
+    s.insert("rect");
+    s.save_named(dir.join("a.rune-canvas.json"), false).unwrap();
+    let mut tx = rune::Tx::default();
+    let mods = |cmd: bool, alt: bool, shift: bool| Mods {
+        cmd,
+        alt,
+        shift,
+        ..Default::default()
+    };
+    let mut press = |s: &mut AppState, c: char, m: Mods| {
+        on_key(
+            s,
+            &KeyEvent {
+                key: Key::Command(c),
+                mods: m,
+            },
+            &mut tx,
+        )
+    };
+
+    // The old Save as single file (Ctrl+Alt+Shift+S) and Embed images (Ctrl+Shift+I) keys do nothing.
+    for (c, m) in [
+        ('s', mods(true, true, true)),
+        ('i', mods(true, false, true)),
+    ] {
+        assert!(!press(&mut s, c, m), "Ctrl+{c} with {m:?} should be free");
+        assert!(s.files.is_none() && s.modal == Modal::None);
+        assert!(!s.store.document.embed_assets);
+        assert!(s.error.is_none(), "{:?}", s.error);
+    }
+    let versions = super::history::history_folder(&dir.join("a.rune-canvas.json"));
+    assert!(
+        super::history::list(&versions).is_empty(),
+        "no version was saved"
+    );
+
+    // Ctrl+Alt+S still saves a named version.
+    assert!(press(&mut s, 's', mods(true, true, false)));
+    assert!(s.error.is_none(), "{:?}", s.error);
+    assert_eq!(super::history::list(&versions).len(), 1);
+    assert!(s.files.is_none());
+
+    // Ctrl+Shift+S still opens Save As, with Single file showing the drawing's setting.
+    assert!(press(&mut s, 's', mods(true, false, true)));
+    let dialog = s.files.as_ref().expect("Save As is open");
+    assert_eq!(dialog.mode, super::files::FilesMode::Save);
+    assert!(!dialog.embed);
+    s.close_files();
+
+    // With the drawing set to Single file, Save As opens with the box ticked.
+    s.toggle_embed_images();
+    assert!(s.store.document.embed_assets);
+    assert!(press(&mut s, 's', mods(true, false, true)));
+    assert!(s.files.as_ref().is_some_and(|d| d.embed));
+    s.close_files();
+    s.persistence.as_ref().unwrap().flush().unwrap();
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn opening_and_starting_drawings_switch_the_image_folder() {
     let dir = test_directory("image-open");
     let mut s = state();
@@ -8277,7 +8342,8 @@ fn tool_brush_arrange_and_chrome_hotkeys_work_without_conflicts() {
     assert!(s.store.document.elements.iter().all(|e| !e.locked));
 
     // Chrome & File menu actions: Shift+L (layers), Shift+S (scenes), Alt+F (file menu),
-    // Ctrl+Shift+I (embed images), Ctrl+, (settings), Ctrl+Shift+E (export), Ctrl+H (history), F1 (tutorials).
+    // Ctrl+, (settings), Ctrl+Shift+E (export), Ctrl+H (history), F1 (tutorials). File > Single
+    // file has no shortcut, so Ctrl+Shift+I is not taken.
     let layers0 = s.layers_panel;
     press(&mut s, &mut tx, text("L"), shift);
     assert_eq!(s.layers_panel, !layers0);
@@ -8298,8 +8364,15 @@ fn tool_brush_arrange_and_chrome_hotkeys_work_without_conflicts() {
     assert_eq!(s.popover, None);
 
     let embed0 = s.store.document.embed_assets;
-    press(&mut s, &mut tx, Key::Command('i'), ctrl_shift);
-    assert_eq!(s.store.document.embed_assets, !embed0);
+    assert!(!on_key(
+        &mut s,
+        &KeyEvent {
+            key: Key::Command('i'),
+            mods: ctrl_shift
+        },
+        &mut tx
+    ));
+    assert_eq!(s.store.document.embed_assets, embed0);
 
     press(&mut s, &mut tx, Key::Command(','), ctrl);
     assert_eq!(s.modal, Modal::Settings);

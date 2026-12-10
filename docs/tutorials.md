@@ -711,10 +711,11 @@ Browse by preview, filter fast, and save under a free name.
 
 Embed images so one JSON file is the whole drawing.
 
-1. Choose File > Save as single file…, or tick Single file in Save As.
-2. Every save, version, and recovery copy then embeds the images.
-3. Each image is checked against its SHA-256 name on open.
-4. Older Crtalo builds refuse this version 3 file.
+1. Tick Single file in Save As, or turn on File > Single file.
+2. It stays on: every later save, version, and recovery copy embeds the images.
+3. Choose File > Single file again to turn it off.
+4. Each image is checked against its SHA-256 name on open.
+5. Older Crtalo builds refuse this version 3 file.
 
 **Keywords:** single file, embed, images, assets, save, portable, version 3
 

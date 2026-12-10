@@ -86,9 +86,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Alt+F | Open the File menu |
 | Ctrl+N / Ctrl+O | New / open |
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
-| Ctrl+Alt+Shift+S | Save as single file |
 | Ctrl+Alt+S | Save a named version |
-| Ctrl+Shift+I | Toggle Embed images in file |
 | Ctrl+R | Replay drawing |
 | Ctrl+H | Open History |
 | Ctrl+Shift+E | Export drawing |

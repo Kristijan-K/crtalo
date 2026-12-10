@@ -271,9 +271,7 @@ impl FilesDialog {
         let filter = self.filter_text();
         self.entries
             .iter()
-            .filter(|e| {
-                e.folder && (filter.is_empty() || e.label.to_lowercase().contains(&filter))
-            })
+            .filter(|e| e.folder && (filter.is_empty() || e.label.to_lowercase().contains(&filter)))
             .collect()
     }
 
@@ -610,11 +608,6 @@ impl AppState {
         self.open_files(FilesMode::Save, self.store.document.embed_assets, tx);
     }
 
-    /// File > Save as single file: Save As with "Single file" ticked.
-    pub fn save_as_single(&mut self, tx: &mut Tx) {
-        self.open_files(FilesMode::Save, true, tx);
-    }
-
     fn open_files(&mut self, mode: FilesMode, embed: bool, tx: &mut Tx) {
         if mode == FilesMode::Save {
             self.settle_text();
@@ -775,9 +768,7 @@ impl AppState {
                 None if title_reads < MAX_FOLDER_PREVIEW_JOBS => {
                     title_reads += 1;
                     match file_title(&entry.path).as_deref().map(str::trim) {
-                        Some(title) if !title.is_empty() && title != UNTITLED => {
-                            title.to_string()
-                        }
+                        Some(title) if !title.is_empty() && title != UNTITLED => title.to_string(),
                         _ => entry.label.clone(),
                     }
                 }
