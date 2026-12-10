@@ -75,6 +75,10 @@ pub struct Shot<'a> {
 /// even with a renderer that does not know --view.
 fn staged(shot: &Shot) -> Document {
     let mut document = shot.document.clone();
+    // The renderer reads this copy's images from the folder beside it (`Scene::write`), so it must
+    // not say they are embedded: an embedding drawing's images would be looked up elsewhere.
+    document.embed_assets = false;
+    document.embedded_assets.clear();
     let f = shot.frame;
     document.viewport.zoom = f.scale.clamp(0.05, 10.0);
     document.viewport.pan_x = -f.world[0] * document.viewport.zoom;
@@ -1047,6 +1051,39 @@ mod tests {
         let line = args.join(" ");
         assert!(line.contains("--view -40,20,600,400 --size 600x400 --scale 1 --theme light --paper #fbf8f1 --plain --grid-overlay"), "{line}");
         assert!(args[0] == "--headless-document" && args[2] == "--canvas-only");
+    }
+
+    #[test]
+    fn a_render_of_a_single_file_drawing_finds_the_images_written_beside_its_scene() {
+        // Every saved drawing embeds its images now. The renderer is handed a scene file with the
+        // images copied beside it, and must look there, not in the shared embedded-image folder.
+        let dir = scratch("render-embedded");
+        let source = dir.join("source");
+        fs::create_dir_all(&source).unwrap();
+        let bytes = super::super::look::encode(&image::RgbaImage::new(2, 2)).unwrap();
+        let name = crate::assets::name_for(&bytes, "png");
+        fs::write(source.join(&name), &bytes).unwrap();
+        let mut document = Document {
+            embed_assets: true,
+            ..Document::default()
+        };
+        let mut picture = Element::new("image", 0.0, 0.0);
+        picture.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [2.0, 2.0],
+            ..Default::default()
+        });
+        document.elements.push(picture);
+        let folders = [source];
+        let mut s = shot(&document, look::frame([0.0, 0.0, 100.0, 100.0], None, 1000));
+        s.assets = &folders;
+        let scene = Scene::write(&s, &dir).unwrap();
+        let written: Document = serde_json::from_slice(&fs::read(&scene.path).unwrap()).unwrap();
+        let home = crate::assets::home_folder(&scene.path, written.embed_assets);
+        assert_eq!(home, scene.assets);
+        assert_eq!(fs::read(home.join(&name)).unwrap(), bytes);
+        drop(scene);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
