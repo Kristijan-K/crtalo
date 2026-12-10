@@ -72,14 +72,8 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         title: "Ask AI",
-        body: "Click AI (Ctrl+K) to draw, edit, or brainstorm directly on the canvas with an assistant.",
+        body: "Ask AI (Ctrl+K) draws, diagrams, annotates or tidies. Select or mark a region to limit where it works.",
         targets: &["open-ai"],
-        requirement: Requirement::None,
-    },
-    Step {
-        title: "Beautify with AI",
-        body: "Click Beautify (Ctrl+Enter) to tidy rough sketches or messy diagrams in one step.",
-        targets: &["beautify"],
         requirement: Requirement::None,
     },
     Step {
@@ -753,14 +747,14 @@ mod tests {
     }
 
     #[test]
-    fn the_tour_is_ten_short_steps_over_real_controls() {
-        assert_eq!(STEPS.len(), 10);
+    fn the_tour_is_nine_short_steps_over_real_controls() {
+        assert_eq!(STEPS.len(), 9);
         let targets: Vec<&str> = STEPS
             .iter()
             .flat_map(|step| step.targets.iter().copied())
             .collect();
         // Every control the user asked about is named somewhere on the tour, including the
-        // Layers/Scenes panel, the Scene tool, Beautify, Settings and Help.
+        // Layers/Scenes panel, the Scene tool, Ask AI, Settings and Help.
         for key in [
             "tool-pen",
             "tool-rect",
@@ -769,7 +763,6 @@ mod tests {
             "layers-toggle",
             "tool-scene",
             "open-ai",
-            "beautify",
             "settings",
             "help",
             "file-menu-trigger",
@@ -777,6 +770,16 @@ mod tests {
             assert!(targets.contains(&key), "{key} is part of the tour");
         }
         assert!(!targets.contains(&"tool-region"), "the region step is gone");
+        assert!(
+            !targets.contains(&"beautify"),
+            "Beautify is gone from the tour"
+        );
+        assert!(
+            STEPS.iter().all(|step| !step.body.contains("Beautify")
+                && !step.body.contains("Ctrl+Enter")
+                && !step.body.contains("Shift+C")),
+            "the tour no longer names Beautify or its shortcuts"
+        );
         for step in STEPS {
             assert!(!step.body.is_empty());
             assert!(

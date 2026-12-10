@@ -46,7 +46,6 @@ Take the floating tool group, open canvas, restrained paper texture, and context
 | Space + drag | Temporarily pan. Wheel/trackpad and the zoom controls navigate; Fit frames the drawing. |
 | Ctrl/Cmd+Z / Ctrl/Cmd+Shift+Z | Undo/redo one committed action. |
 | Ctrl/Cmd+K | Open a blank AI command palette with the current pointer and viewport captured. |
-| Ctrl/Cmd+Enter / Shift+C | Open AI cleanup with a prefilled prompt. |
 | `?` | Show shortcuts. |
 
 The pointer falls back to the viewport center if it is outside the canvas when the command opens. An immediate drag after inserting a shape may size it in the same gesture; regular handle drags resize an existing shape. Arrow and line geometry, diamond, and the eraser/delete action are also reachable from the toolbar or secondary tools menu. Text input owns printable keys and editing shortcuts; toolbar and popup focus must survive keyboard navigation. Provide accessible names for tools, the prompt and scope, and the current operation status. Shape labels and selection are exposed in a simple keyboard-navigable object list, so those operations do not require a pointer.
@@ -54,7 +53,7 @@ The pointer falls back to the viewport center if it is outside the canvas when t
 ### AI palette
 
 - **Generate** placeholder: “Describe a diagram, architecture, or UI wireframe…” Existing objects are preserved by default. Insert near the frozen cursor, with viewport bounds as placement guidance.
-- **Correct and beautify** prefill: “Correct and beautify my drawing: align boxes to a clean grid, straighten arrows, normalize spacing, and replace rough UI sketches with clean UI components. Additional details: ”. Place the caret at the end; Ctrl/Cmd+A can replace all text.
+- No prefilled prompt. The Beautify button and its shortcuts are gone, and the Correct-and-beautify prefill went with them. Ask AI is the one entry: the agent has every headless MCP editing tool plus the crtalo skill and picks the workflow itself. Scope is the only limit: nothing selected means the whole canvas; a selection means its bounds plus a margin, where the agent may change only the selected elements and add new ones; a marked region means that region. The deterministic Tidy (no model) is a button on the region or selection bar.
 - The palette shows the scope explicitly: “Selection · 2 objects” or “Whole canvas”. For selected cleanup, neighboring objects are context. Preserve labels and connected edges; updating endpoints of a bound connector as a consequence of moving a selected shape is allowed, but ordinary unselected objects cannot be overwritten.
 - Submit closes the palette and shows **Working…** and a Cancel control. On completion the canvas updates and a short status appears (“Canvas updated”, “No changes”, “Canvas changed · Run again”, or a clear error). Cancel discards pending AI work and leaves the drawing intact. No transcript, tokens, streaming prose, or user-facing OpenCode conversation.
 

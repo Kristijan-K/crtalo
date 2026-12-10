@@ -147,12 +147,9 @@ Save As and every export need a new path, so they never replace an unrelated fil
 
 ## AI in the app
 
-Press Ctrl+K near the pointer, or the **AI** button, to open the AI panel. **AI** and **Beautify** sit together in the AI cluster in the bottom-right corner, next to **?**; the top-right pill holds Settings (⚙) alone. While runs are working the AI button counts them (`AI · 2`) and lights up. The panel has four modes:
+Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the AI panel. There is one prompt and one agent: it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. While runs are working the AI button counts them (`AI · 2`) and lights up.
 
-- **Draw**: draw something new, in the sketch hand
-- **Annotate**: mark up the picture or drawing you select
-- **Diagram**: make a clean, editable diagram
-- **Tidy**: beautify the selected elements, or the whole canvas when nothing is selected (Ctrl+Enter or Shift+C)
+Tidy without AI (snap, level, space, straighten) is the **Tidy** button on the region bar, and on the bar that appears when two or more elements are selected. It needs no model and gives the same result every time.
 
 The model draws as it works. You see live strokes, and you can pause, take the pen yourself, stop, or send a follow-up. Each AI run is one undo step. Starting a gesture on the canvas cancels an AI run that is still going, so the two cannot collide.
 

@@ -8,7 +8,7 @@ The OpenCode tool guide is in `src/canvas_api/guide.md`; the skill that goes wit
 
 ## In-app AI panel
 
-Press Ctrl+K near the pointer, or the **AI** button, to open the panel. It has four modes: **Draw** (something new, in the sketch hand), **Annotate** (mark up the selected picture or drawing), **Diagram** (a clean, editable diagram) and **Tidy** (beautify the selection, or the whole canvas when nothing is selected). The full panel behaviour is in the [feature tour](features.md#ai-in-the-app).
+Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the panel. There is one prompt and one agent: it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. The full panel behaviour is in the [feature tour](features.md#ai-in-the-app).
 
 Settings (Ctrl+,) shows the configured OpenCode server and provider/model under **AI & model**; **AI & chat setup** is where you choose them. The gear button lists tool-capable models, so the model must support tools. OpenCode handles provider sign-in, and Crtalo does not ask for provider credentials. See [Privacy and security](privacy.md) for what leaves your machine. The panel needs the OpenCode V2 CLI and a running, signed-in OpenCode service.
 

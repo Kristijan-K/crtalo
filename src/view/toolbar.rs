@@ -541,7 +541,7 @@ fn width_of(mode: ToolbarMode, btn: f32, gap: f32) -> f32 {
 pub(super) fn placement(w: f32) -> ToolbarLayout {
     // Brand pill sits at x=20 with max_w=166 (right edge <= 186) plus breathing room.
     const LEFT_RESERVE: f32 = 194.0;
-    // Compact top-right pill holds AI | Beautify | ? | Settings (~160..180 pt + 20 pt margin + gap).
+    // Compact top-right pill holds AI | ? | Settings (~160..180 pt + 20 pt margin + gap).
     const RIGHT_RESERVE: f32 = 210.0;
     let btn = button_size_for(w);
     let gap = gap_for(w);
