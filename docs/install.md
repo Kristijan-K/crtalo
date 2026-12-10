@@ -157,7 +157,7 @@ You can also choose **Settings > Check for updates** in the app. Crtalo also che
 
 What an update does:
 
-1. Finds the newest release tag in the repository and checks its signature against `release/allowed_signers`. Only code signed by a listed key is accepted.
+1. Finds the new version. A **stable** install takes the newest published release that has a package for your system, so a version is not offered until its release is up. Edge and checkout installs use the newest release tag, and its signature must match `release/allowed_signers`. Only code signed by a listed key is accepted.
 2. Gets the new version. Since 0.2.1, a **stable** install downloads the prebuilt archive for your platform and verifies its SHA-256 against `SHA256SUMS.txt`, so updating needs no Rust and no build. Edge and checkout installs still build the tag from source in a separate folder; the first build takes a while and needs about 5 GB free.
 3. Puts the new version in place. The version you had before is kept, so you can roll back.
 4. Updates your settings if the new version needs a change. Before it changes anything, it saves a copy of your settings in `backups` in the data folder.

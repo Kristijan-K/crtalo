@@ -970,3 +970,186 @@ fn notes_are_generated_only_for_empty_or_generated_text() {
     ));
     assert!(!notes_are_generated("* Fix export by hand"));
 }
+
+/// Releases that cannot be reached, so a stable check's releases lookup fails.
+struct UnreachableReleases;
+
+impl Releases for UnreachableReleases {
+    fn list_releases(&self, _repo: &str) -> Result<String, String> {
+        Err("GitHub is unreachable".to_string())
+    }
+    fn fetch_text(&self, url: &str) -> Result<String, String> {
+        Err(format!("Could not fetch {url}"))
+    }
+    fn download(&self, url: &str, _dest: &Path) -> Result<(), String> {
+        Err(format!("Could not download {url}"))
+    }
+}
+
+/// The GitHub remote the stable source tests install from. Only GitHub remotes consult the releases API.
+const SOURCE_REMOTE: &str = "https://github.com/example/crtalo.git";
+
+/// The git replies a stable check with a source needs: a build checkout that fetches from SOURCE_REMOTE, and the
+/// tags v0.2.0 and v0.3.0, where v0.3.0 is signed and has a changelog entry.
+fn source_replies() -> Vec<(&'static str, Output)> {
+    vec![
+        ("remote get-url origin", ok(&format!("{SOURCE_REMOTE}\n"))),
+        ("fetch --tags", ok("")),
+        ("tag --list", ok("v0.2.0\nv0.3.0\n")),
+        ("verify-tag", ok("")),
+        ("rev-parse --short v0.3.0^{commit}", ok("e4f5a6b\n")),
+        (
+            "show v0.3.0:CHANGELOG.md",
+            ok("## [0.3.0] - 2026-12-10\n- faster export\n"),
+        ),
+    ]
+}
+
+/// Runs `update --check` for a stable install of `installed` that keeps a source checkout (so its manifest has a
+/// source), against the given releases and the source_replies git replies. Returns the report text and every
+/// command line that ran.
+fn stable_source_check(
+    name: &str,
+    installed: &str,
+    releases: &dyn Releases,
+    to: Option<&str>,
+    json: bool,
+) -> (String, Vec<String>) {
+    let root = scratch(name);
+    let dirs = dirs_in(&root);
+    write(&dirs.launcher, "old");
+    let build = root.join("build");
+    fs::create_dir_all(&build).unwrap();
+    let mut manifest = manifest_for(&dirs, installed, "a1b2c3d", Channel::Stable, &build);
+    manifest.source.as_mut().expect("source").remote = SOURCE_REMOTE.to_string();
+    manifest::save(&dirs, &manifest).unwrap();
+    let script = Script::new(source_replies());
+    let check_args = UpdateArgs {
+        check: true,
+        json,
+        to: to.map(str::to_string),
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    let mut reporter = Reporter::new(json, &mut out, None);
+    let mut ask = |_: &str| true;
+    run_with_releases(
+        &dirs,
+        &check_args,
+        &script,
+        releases,
+        &mut reporter,
+        false,
+        &mut ask,
+    )
+    .expect("check");
+    drop(reporter);
+    let calls = script.calls.borrow().clone();
+    let _ = fs::remove_dir_all(root);
+    (String::from_utf8(out).expect("utf8"), calls)
+}
+
+fn mock_with_releases(releases: Vec<Value>) -> MockReleases {
+    MockReleases {
+        releases_json: Value::Array(releases).to_string(),
+        sha256sums: String::new(),
+        archive_bytes: Vec::new(),
+        changelog: None,
+    }
+}
+
+fn ran_tag_listing_or_fetch(calls: &[String]) -> bool {
+    calls
+        .iter()
+        .any(|call| call.contains("tag --list") || call.contains("fetch --tags"))
+}
+
+#[test]
+fn a_stable_install_with_a_source_does_not_offer_a_tag_whose_release_is_not_published() {
+    let asset =
+        release_asset_name("0.3.0", std::env::consts::OS, std::env::consts::ARCH).expect("asset");
+    let cases = [
+        (
+            "only the installed release is listed",
+            vec![stable_release("v0.2.0", "")],
+        ),
+        (
+            "a newer release has no assets yet",
+            vec![
+                stable_release("v0.2.0", ""),
+                json!({"tag_name": "v0.3.0", "draft": false, "prerelease": false, "body": "", "assets": []}),
+            ],
+        ),
+        (
+            "a newer release has its archive but no SHA256SUMS.txt yet",
+            vec![
+                stable_release("v0.2.0", ""),
+                json!({"tag_name": "v0.3.0", "draft": false, "prerelease": false, "body": "",
+                    "assets": [{"name": asset, "browser_download_url": "https://example.invalid/pkg"}]}),
+            ],
+        ),
+    ];
+    for (label, releases) in cases {
+        let mock = mock_with_releases(releases);
+        let (text, calls) = stable_source_check("unpublished-tag", "0.2.0", &mock, None, true);
+        let report: Value = serde_json::from_str(&text).expect("json");
+        assert!(
+            report["available"].is_null(),
+            "{label}: offered {}",
+            report["available"]
+        );
+        assert!(report["error"].is_null(), "{label}: {}", report["error"]);
+        assert!(
+            !ran_tag_listing_or_fetch(&calls),
+            "{label}: planned a source build: {calls:?}"
+        );
+    }
+}
+
+#[test]
+fn a_stable_install_with_a_source_takes_a_newer_published_release_not_a_source_build() {
+    let mock = mock_with_releases(vec![
+        stable_release("v0.2.0", ""),
+        stable_release("v0.3.0", "Faster updates"),
+    ]);
+    let (text, calls) = stable_source_check("published-release", "0.2.0", &mock, None, true);
+    let report: Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(report["available"]["version"], json!("0.3.0"));
+    assert_eq!(report["available"]["ref"], json!("v0.3.0"));
+    assert_eq!(report["available"]["notes"], json!("Faster updates"));
+    assert!(
+        !ran_tag_listing_or_fetch(&calls),
+        "planned a source build: {calls:?}"
+    );
+}
+
+#[test]
+fn a_stable_install_with_a_source_falls_back_to_the_tags_when_the_releases_api_fails() {
+    let (text, calls) = stable_source_check("api-down", "0.2.0", &UnreachableReleases, None, false);
+    assert!(
+        text.contains("Could not check prebuilt releases"),
+        "no warning: {text}"
+    );
+    assert!(text.contains("checking source tags instead"), "{text}");
+    assert!(text.contains("Crtalo 0.3.0 is available"), "{text}");
+    assert!(
+        ran_tag_listing_or_fetch(&calls),
+        "did not read the tags: {calls:?}"
+    );
+}
+
+#[test]
+fn to_an_unpublished_release_is_refused_with_a_source_too() {
+    let mock = mock_with_releases(vec![stable_release("v0.2.0", "")]);
+    let (text, calls) = stable_source_check("to-unpublished", "0.2.0", &mock, Some("v0.3.0"), true);
+    let report: Value = serde_json::from_str(&text).expect("json");
+    assert_eq!(
+        report["error"],
+        json!("There is no published release v0.3.0 with a prebuilt package for this system.")
+    );
+    assert!(report["available"].is_null());
+    assert!(
+        !ran_tag_listing_or_fetch(&calls),
+        "planned a source build: {calls:?}"
+    );
+}

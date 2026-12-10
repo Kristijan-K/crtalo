@@ -852,7 +852,9 @@ fn plan(
                         candidate: Some(candidate),
                     });
                 }
-                Ok(None) if manifest.source.is_none() => {
+                // The releases API answered and no published release has a package for this system. A tag
+                // pushed before its release is published is not offered, so there is nothing to update to.
+                Ok(None) => {
                     if let Some(tag) = parsed.to.as_deref()
                         && installed_triple(&manifest.version) != parse_tag(tag)
                     {
@@ -869,7 +871,6 @@ fn plan(
                         candidate: None,
                     });
                 }
-                Ok(None) => {}
                 Err(err) if manifest.source.is_none() => return Err(err.into()),
                 Err(err) => reporter.warn(&format!(
                     "Could not check prebuilt releases ({err}); checking source tags instead."
