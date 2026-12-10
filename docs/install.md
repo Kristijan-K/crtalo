@@ -153,7 +153,7 @@ Install it:
 crtalo update
 ```
 
-You can also choose **Settings > Check for updates** in the app. Crtalo also checks once a day when it opens; turn that off with the switch in Settings. It never installs anything without you.
+You can also choose **Settings > Check for updates** in the app. Crtalo also checks once a day when it opens, and again the first time it opens after an install or update; turn that off with the switch in Settings. It never installs anything without you.
 
 What an update does:
 

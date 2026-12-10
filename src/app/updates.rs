@@ -163,6 +163,25 @@ pub fn auto_check_due(enabled: bool, last_check_secs: u64, now_secs: u64) -> boo
         || now_secs - last_check_secs >= AUTO_CHECK_EVERY.as_secs()
 }
 
+/// The build this program is, as "version commit". The launch check records it with the time of each
+/// completed check, so a new install is checked even when an older build checked earlier that day.
+pub fn running_build() -> String {
+    format!("{} {}", version::VERSION, version::COMMIT)
+}
+
+/// Whether the launch check is due. It is never due when switched off. Otherwise it is due when this build
+/// has not completed a check yet (`last_build` differs from `build`, which includes an empty `last_build`)
+/// or when `auto_check_due` says the last check is a day old or more.
+pub fn launch_check_due(
+    enabled: bool,
+    last_check_secs: u64,
+    last_build: &str,
+    build: &str,
+    now_secs: u64,
+) -> bool {
+    enabled && (last_build != build || auto_check_due(true, last_check_secs, now_secs))
+}
+
 /// Decides what a launch check's result does. Only a newer version that the person has not skipped is
 /// shown: in the dialog when the window is free, and in the pill otherwise. Everything else is quiet.
 pub fn auto_outcome(check: &Check, skipped: &str, free: bool) -> AutoOutcome {
@@ -683,18 +702,34 @@ impl AppState {
             return;
         }
         let secs = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        if !auto_check_due(
+        if !launch_check_due(
             self.settings.update_check_on_launch,
             self.settings.last_update_check,
+            &self.settings.last_update_check_build,
+            &running_build(),
             secs,
         ) {
             return;
         }
+        // The time is recorded only when the check completes, in `check_finished`.
         self.updates.auto = true;
         self.updates.start_check();
-        self.settings.last_update_check = secs;
-        // A save error is not shown: the next launch simply checks again.
-        let _ = persist(&self.settings);
+    }
+
+    /// Handles a check that has just left Checking. A completed check (up to date, or a newer version) is
+    /// recorded with this build, whoever asked for it. A failed check records nothing, so the next launch
+    /// checks again. A launch check's result is then shown or dropped by `apply_auto_check`.
+    fn check_finished(&mut self, now: SystemTime) {
+        if matches!(self.updates.check, Check::UpToDate | Check::Available(_)) {
+            self.settings.last_update_check =
+                now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            self.settings.last_update_check_build = running_build();
+            // A save error is not shown: the next launch simply checks again.
+            let _ = persist(&self.settings);
+        }
+        if self.updates.auto {
+            self.apply_auto_check();
+        }
     }
 
     /// Applies the result of the launch check. The dialog opens when the window is free, the pill is set
@@ -760,8 +795,8 @@ impl AppState {
         self.auto_check(SystemTime::now());
         let was_checking = self.updates.check == Check::Checking;
         let drained = self.updates.drain();
-        if self.updates.auto && was_checking && self.updates.check != Check::Checking {
-            self.apply_auto_check();
+        if was_checking && self.updates.check != Check::Checking {
+            self.check_finished(SystemTime::now());
         }
         let looked = self.updates.tick(now);
         if self.updates.watches() && !self.snapshot_only {
@@ -1118,14 +1153,19 @@ mod tests {
         state
     }
 
-    /// Runs the launch check the way the window does, with the recorded output, and applies its result
-    /// once the check has left Checking.
+    /// Runs the launch check the way the window does, with the recorded output, and handles its result
+    /// once the check has left Checking. The time is fixed, so the recorded check time is known.
     fn finish_auto_check(state: &mut AppState) {
         state.updates.auto = true;
         state.updates.check = Check::Checking;
         let output = check_output(&state.updates.spawn, Path::new("/opt/od/crtalo"));
         state.updates.apply(Event::Check(output));
-        state.apply_auto_check();
+        state.check_finished(UNIX_EPOCH + Duration::from_secs(1_000_000));
+    }
+
+    /// The build string of the running program, as a test writes it into the settings.
+    fn this_build() -> String {
+        running_build()
     }
 
     #[test]
@@ -1143,6 +1183,44 @@ mod tests {
             auto_check_due(true, now + 3600, now),
             "a last check in the future, from a clock that was set back"
         );
+    }
+
+    #[test]
+    fn the_launch_check_is_also_due_when_another_build_made_the_last_check() {
+        let now = 2_000_000_000;
+        let build = "0.5.0 e4f5a6b";
+        assert!(
+            !launch_check_due(false, now - 3600, build, build, now),
+            "switched off"
+        );
+        assert!(
+            launch_check_due(true, now - 3600, "0.4.0 a1b2c3d", build, now),
+            "an hour ago, but by an older build"
+        );
+        assert!(
+            launch_check_due(true, now - 3600, "", build, now),
+            "an hour ago, but no build recorded (settings from before this build recorded one)"
+        );
+        assert!(
+            !launch_check_due(true, now - 3600, build, build, now),
+            "an hour ago by this build"
+        );
+        assert!(
+            launch_check_due(true, now - 25 * 3600, build, build, now),
+            "a day ago by this build"
+        );
+    }
+
+    #[test]
+    fn settings_from_before_the_build_record_still_load() {
+        let old: ai::Settings = serde_json::from_str(
+            r#"{"server":"s","last_update_check":1234,"skipped_update":"0.5.0"}"#,
+        )
+        .expect("old settings load");
+        assert_eq!(old.last_update_check, 1234);
+        assert_eq!(old.last_update_check_build, "");
+        assert_eq!(old.skipped_update, "0.5.0");
+        assert!(old.update_check_on_launch, "the default is kept");
     }
 
     #[test]
@@ -1185,7 +1263,10 @@ mod tests {
         state.auto_check(now);
         assert!(state.updates.auto);
         assert_eq!(state.updates.check, Check::Checking);
-        assert_eq!(state.settings.last_update_check, 1_000_000);
+        assert_eq!(
+            state.settings.last_update_check, 0,
+            "the time is recorded when the check completes, not when it starts"
+        );
 
         state.updates.check = Check::Idle;
         state.auto_check(now + Duration::from_secs(60));
@@ -1207,9 +1288,99 @@ mod tests {
 
         let mut recent = app_with_launcher(AVAILABLE);
         recent.settings.last_update_check = 1_000_000 - 3600;
+        recent.settings.last_update_check_build = this_build();
         recent.auto_check(now);
-        assert_eq!(recent.updates.check, Check::Idle);
+        assert_eq!(
+            recent.updates.check,
+            Check::Idle,
+            "this build checked an hour ago"
+        );
         assert_eq!(recent.settings.last_update_check, 1_000_000 - 3600);
+    }
+
+    #[test]
+    fn a_check_by_another_build_today_does_not_stop_the_launch_check() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut state = app_with_launcher(AVAILABLE);
+        state.settings.last_update_check = 1_000_000 - 3600;
+        state.settings.last_update_check_build = "0.4.0 a1b2c3d".into();
+        state.auto_check(now);
+        assert_eq!(
+            state.updates.check,
+            Check::Checking,
+            "a new build checks at once"
+        );
+        assert!(state.updates.auto);
+    }
+
+    #[test]
+    fn a_failed_launch_check_records_nothing_so_the_next_launch_checks_again() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut offline = app_with_launcher(OFFLINE);
+        // Through the window's own start, then the thread's result, as in a live window.
+        offline.auto_check(now);
+        let mut tries = 0;
+        while offline.updates.check == Check::Checking && tries < 100_000 {
+            offline.updates.drain();
+            tries += 1;
+        }
+        assert_eq!(
+            offline.settings.last_update_check, 0,
+            "nothing is recorded at the start"
+        );
+        offline.check_finished(now);
+        assert_eq!(offline.settings.last_update_check, 0);
+        assert_eq!(offline.settings.last_update_check_build, "");
+        assert_eq!(offline.modal, Modal::None);
+        assert_eq!(offline.updates.check, Check::Idle);
+    }
+
+    #[test]
+    fn a_completed_launch_check_records_the_time_and_this_build() {
+        for output in [AVAILABLE, UP_TO_DATE] {
+            let mut state = app_with_launcher(output);
+            finish_auto_check(&mut state);
+            assert_eq!(state.settings.last_update_check, 1_000_000, "{output}");
+            assert_eq!(
+                state.settings.last_update_check_build,
+                this_build(),
+                "{output}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_manual_check_that_completes_is_recorded_too() {
+        let mut state = app_with_launcher(UP_TO_DATE);
+        state.updates.auto = false;
+        state.updates.check = Check::Checking;
+        let output = check_output(&state.updates.spawn, Path::new("/opt/od/crtalo"));
+        state.updates.apply(Event::Check(output));
+        state.check_finished(UNIX_EPOCH + Duration::from_secs(1_000_000));
+        assert_eq!(state.settings.last_update_check, 1_000_000);
+        assert_eq!(state.settings.last_update_check_build, this_build());
+        assert_eq!(
+            state.updates.check,
+            Check::UpToDate,
+            "the dialog keeps the result"
+        );
+        assert_eq!(
+            state.modal,
+            Modal::None,
+            "a person's own check opens nothing new"
+        );
+    }
+
+    #[test]
+    fn a_failed_manual_check_records_nothing() {
+        let mut state = app_with_launcher(OFFLINE);
+        state.updates.auto = false;
+        state.updates.check = Check::Checking;
+        let output = check_output(&state.updates.spawn, Path::new("/opt/od/crtalo"));
+        state.updates.apply(Event::Check(output));
+        state.check_finished(UNIX_EPOCH + Duration::from_secs(1_000_000));
+        assert_eq!(state.settings.last_update_check, 0);
+        assert!(matches!(state.updates.check, Check::Failed(_)));
     }
 
     #[test]
