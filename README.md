@@ -2,9 +2,17 @@
 
 Crtalo is a local-first desktop drawing app for Linux, macOS and Windows, with a hand-drawn ink style, editable diagrams and charts, image annotation, replay videos and an optional AI panel. It is built with [Rune](https://github.com/anomalyco/rune).
 
-![A sleeping fox drawn in Crtalo, in the light theme](demo/fox-light.png)
+![Six-scene Crtalo feature tour: hand-drawn ink, swimlanes, database ERD, code callouts, timelines and replay](demo/tour-collage.png)
 
 [Watch the 53-second tour (MP4)](demo/crtalo-tour.mp4)
+
+## Feature tour
+
+| 1 · Hand-Drawn Ink & Fill | 2 · Swimlanes & Architecture | 3 · Database & ERD |
+|---|---|---|
+| ![Hand-drawn ink landscape with marker washes and hatch shading](demo/tour-1-hand-drawn-ink-fill.png) | ![Swimlane architecture diagram: Web App, API Gateway, Auth Check, Worker and Postgres DB](demo/tour-2-swimlanes-architecture.png) | ![Database ERD: Users, Drawings and Scenes tables with relationships](demo/tour-3-database-erd.png) |
+| 4 · Code, Markdown & Callouts | 5 · Timelines & Data | 6 · Replay & Presentation Mode |
+| ![Code card with callouts, pins and replay settings](demo/tour-4-code-markdown-callouts.png) | ![Tour timeline beside the replay speed and hold presets table](demo/tour-5-timelines-data.png) | ![Replay controls: custom speed, scene hold timing and full-screen present](demo/tour-6-replay-presentation.png) |
 
 ## What it is
 
