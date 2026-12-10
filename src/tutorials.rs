@@ -1175,7 +1175,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Press F5, or choose File > Present.",
             "Scenes, then frames, then the whole page supply the slides.",
             "Right or Space goes forward; Left or Backspace goes back.",
-            "Press R to replay a slide and Q for a laser pointer.",
+            "Press R to replay a slide; drag to point with the laser.",
         ],
         video: None,
     },

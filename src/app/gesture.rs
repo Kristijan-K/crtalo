@@ -30,6 +30,14 @@ const HOLD_MS: u32 = 420;
 /// How long a laser point stays visible before it has fully faded.
 pub(super) const LASER_LIFETIME: std::time::Duration = std::time::Duration::from_millis(650);
 
+/// Whether a laser point at `world` is far enough from the last trail point (`last`) to be kept:
+/// more than 0.75 window points apart at `zoom`, so a slow drag does not pile points up.
+pub(super) fn laser_point_is_far(last: Option<Point>, world: Point, zoom: f32) -> bool {
+    last.is_none_or(|last| {
+        (last[0] - world[0]).abs() * zoom + (last[1] - world[1]).abs() * zoom > 0.75
+    })
+}
+
 /// What a chart's double-click lands on (`AppState::chart_double_click_at`).
 enum ChartDoubleClick {
     Title,
@@ -596,10 +604,7 @@ impl AppState {
 
     fn push_laser_point(&mut self, world: Point) {
         let zoom = self.store.document.viewport.zoom;
-        let far = self.laser_trail.last().is_none_or(|(last, _)| {
-            (last[0] - world[0]).abs() * zoom + (last[1] - world[1]).abs() * zoom > 0.75
-        });
-        if far {
+        if laser_point_is_far(self.laser_trail.last().map(|(last, _)| *last), world, zoom) {
             self.laser_trail.push((world, Instant::now()));
         }
     }
