@@ -1076,14 +1076,29 @@ mod tests {
             )
             .contains("locked")
         );
+    }
+
+    #[test]
+    fn the_editor_offers_every_editing_tool_in_any_working_mode() {
+        // The editor agent has one tool list; the working mode only sets defaults and checks.
         let mut draft = editor(two_boxes(), Mode::Annotate, &[]);
+        let result = call(&mut draft, "tidy", &json!({}), &mut Recorder::default());
         assert!(
-            fails(
-                &mut draft,
-                "layout_align",
-                json!({"ids":["a"],"mode":"grid"})
-            )
-            .contains("not available in annotate")
+            !result.value.to_string().contains("not available"),
+            "{}",
+            result.value
+        );
+        let mut draft = editor(two_boxes(), Mode::Annotate, &[]);
+        let result = call(
+            &mut draft,
+            "layout_align",
+            &json!({"ids":["a"],"mode":"grid"}),
+            &mut Recorder::default(),
+        );
+        assert!(
+            !result.value.to_string().contains("not available"),
+            "{}",
+            result.value
         );
     }
 
