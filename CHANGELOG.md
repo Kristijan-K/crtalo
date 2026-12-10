@@ -8,7 +8,7 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
-## [Unreleased]
+## [0.3.0] - 2026-12-10
 
 ### Added
 
@@ -32,6 +32,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Upgrade notes
 
 - Nothing to do outside the app. Crtalo now reads the GitHub release list once a day when it opens (it never installs without you); turn that off in Settings if you prefer manual checks.
+- Run `/reload` in open OpenCode chats after updating, so they see the `scenes` tool's new `slides.controls` option.
 
 ## [0.2.1] - 2026-12-09
 
