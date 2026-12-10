@@ -28,7 +28,6 @@ use std::time::Duration;
 use uuid::Uuid;
 use wait_timeout::ChildExt;
 
-pub const CLEANUP: &str = "Correct and beautify my drawing: align boxes to a clean grid, straighten arrows, normalize spacing, and replace rough UI sketches with clean UI components. Additional details: ";
 pub type SharedWake = Arc<Mutex<Option<rune::Waker>>>;
 pub fn wake(waker: &SharedWake) {
     if let Ok(guard) = waker.lock()

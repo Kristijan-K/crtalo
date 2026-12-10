@@ -460,21 +460,12 @@ impl AppState {
     }
 
     /// Submits the prompt as a job. Never refuses because other jobs run: it waits only when its
-    /// area overlaps one of them. Tidy with no prompt stays the local tidy.
+    /// area overlaps one of them. The mode is guessed from the prompt text.
     pub fn submit_prompt(&mut self, tx: &mut Tx) {
         if self.gesture.is_some() {
             return;
         }
-        let mode = self
-            .ai_panel
-            .mode
-            .unwrap_or_else(|| ai::Mode::guess(&self.prompt.text));
-        // Tidy with no prompt is the deterministic local tidy: no model, no connection needed.
-        if mode == ai::Mode::Tidy && self.prompt.text.trim().is_empty() {
-            self.tidy_now();
-            self.close_ai_panel();
-            return;
-        }
+        let mode = ai::Mode::guess(&self.prompt.text);
         if self.client.is_none() {
             self.error =
                 Some("AI is offline. Check the MCP port and OpenCode installation.".into());

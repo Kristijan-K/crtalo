@@ -3435,15 +3435,14 @@ fn ai_panel_opens_as_draw_or_tidy_and_escape_closes_it_without_stopping_a_run() 
     });
     rt.frame(0.016);
     assert!(rt.state.ai_panel.open);
-    assert_eq!(rt.state.ai_panel.mode, None);
+    assert_eq!(rt.state.prompt.text, "", "the prompt starts empty");
     rt.key(key(Key::Escape));
     rt.frame(0.016);
     assert!(!rt.state.ai_panel.open);
 
-    rt.state.show_prompt(true);
+    rt.state.show_prompt();
     assert!(rt.state.ai_panel.open);
-    assert_eq!(rt.state.ai_panel.mode, Some(ai::Mode::Tidy));
-    assert_eq!(rt.state.prompt.text, ai::CLEANUP);
+    assert!(rt.state.prompt.text.is_empty());
 
     // Escape with a run in progress closes the panel but leaves the run alone.
     start_job_for(&mut rt.state, "ses_running");
@@ -3523,7 +3522,7 @@ fn shift_escape_inside_the_ai_prompt_stops_the_job_without_closing_the_panel() {
     );
     rt.on_key = Some(on_key);
     rt.frame(0.0);
-    rt.state.show_prompt(false);
+    rt.state.show_prompt();
     rt.frame(0.016);
     assert!(rt.state.ai_panel.open);
     assert!(rt.state.prompt.focused);
@@ -5955,75 +5954,19 @@ fn element_named<'a>(s: &'a AppState, id: &str) -> &'a Element {
 }
 
 #[test]
-fn tidy_mode_with_an_empty_prompt_tidies_the_whole_canvas_without_ai() {
+fn an_empty_prompt_never_tidies_the_canvas() {
+    // Even with a model connected, Enter on an empty prompt only complains: nothing is tidied
+    // and no job starts. Tidy is a region-bar action, not something the prompt does.
     let mut s = untidy_pair();
-    s.ai_panel.mode = Some(ai::Mode::Tidy);
-    assert!(s.client.is_none(), "no model connection is needed");
+    s.client = Some(ai::Client::dummy_for_test());
+    s.show_prompt();
     let before = s.store.document.clone();
     s.submit_prompt(&mut Tx::default());
-    assert!(s.working_jobs() == 0, "no AI session was started");
-    assert!(s.error.is_none(), "{:?}", s.error);
-    assert!(s.status.starts_with("Tidied"), "{}", s.status);
-    let (a, b) = (element_named(&s, "a"), element_named(&s, "b"));
-    assert_eq!(a.y + a.h / 2.0, b.y + b.h / 2.0, "the boxes are level");
-    assert!(s.store.undo());
-    assert_eq!(s.store.document, before, "tidy is one undo step");
-}
-
-#[test]
-fn tidy_mode_tidies_only_the_selection_or_the_marked_region() {
-    for scoped in ["selection", "region"] {
-        let mut s = untidy_pair();
-        if scoped == "selection" {
-            s.selected = vec!["a".into(), "b".into()];
-        } else {
-            s.set_region([180.0, 270.0, 520.0, 400.0]);
-        }
-        s.ai_panel.mode = Some(ai::Mode::Tidy);
-        let before = s.store.document.clone();
-        s.submit_prompt(&mut Tx::default());
-        assert!(s.working_jobs() == 0, "{scoped}: no AI session");
-        for id in ["c", "d"] {
-            let old = before.elements.iter().find(|e| e.id == id).unwrap();
-            assert_eq!(
-                element_named(&s, id),
-                old,
-                "{scoped}: {id} is outside the scope"
-            );
-        }
-        let (a, b) = (element_named(&s, "a"), element_named(&s, "b"));
-        assert_eq!(
-            a.y + a.h / 2.0,
-            b.y + b.h / 2.0,
-            "{scoped}: the two inside are level"
-        );
-        assert!(s.status.starts_with("Tidied 2 of 2"), "{}", s.status);
-        assert!(s.store.undo());
-        assert_eq!(s.store.document, before, "{scoped}: one undo step");
-    }
-}
-
-#[test]
-fn tidy_with_an_empty_prompt_on_a_tidy_canvas_says_so_and_changes_nothing() {
-    let mut s = state();
-    s.ai_panel.mode = Some(ai::Mode::Tidy);
-    s.submit_prompt(&mut Tx::default());
-    assert_eq!(s.status, "Nothing to tidy here");
-    assert!(s.store.document.elements.is_empty());
-}
-
-#[test]
-fn beautify_then_tidy_mode_sends_no_model_request() {
-    let mut s = untidy_pair();
-    s.show_prompt(true);
-    assert_eq!(s.prompt.text, ai::CLEANUP);
-    // Clicking Tidy with the boilerplate still there must not submit it to a model.
-    s.ai_panel.mode = Some(ai::Mode::Tidy);
-    s.prompt = TextEdit::new("");
-    s.submit_prompt(&mut Tx::default());
-    assert!(s.working_jobs() == 0);
-    assert!(s.error.is_none(), "{:?}", s.error);
-    assert!(s.status.starts_with("Tidied"), "{}", s.status);
+    assert_eq!(s.error.as_deref(), Some("Enter a prompt first"));
+    assert!(s.ai_panel.open, "the panel stays open for the prompt");
+    assert_eq!(s.working_jobs(), 0);
+    assert_eq!(s.store.document, before, "nothing was tidied");
+    assert!(!s.status.starts_with("Tidied"), "{}", s.status);
 }
 
 /// A drawing saved as a file with one rectangle. Its status is set to one that a view change must
@@ -8741,38 +8684,27 @@ fn unsupported_actions_are_hidden_for_scenes_locked_and_matching_selections() {
 
 #[test]
 fn submitting_ai_prompt_or_follow_up_closes_ai_panel() {
-    // 1. Empty prompt in non-Tidy mode shows a validation error and keeps the panel open.
+    // 1. Empty prompt shows a validation error and keeps the panel open.
     let mut s = state();
     s.client = Some(ai::Client::dummy_for_test());
-    s.show_prompt(false);
-    s.ai_panel.mode = Some(ai::Mode::Draw);
+    s.show_prompt();
     s.prompt = TextEdit::new("   ");
     s.submit_prompt(&mut Tx::default());
     assert!(s.error.is_some());
     assert!(s.ai_panel.open, "validation error must keep AI panel open");
 
-    // 2. Local tidy (Tidy mode with empty prompt) runs and closes the panel.
-    let mut s = untidy_pair();
-    s.show_prompt(true);
-    s.ai_panel.mode = Some(ai::Mode::Tidy);
-    s.prompt = TextEdit::new("");
-    s.submit_prompt(&mut Tx::default());
-    assert!(!s.ai_panel.open, "local tidy closes AI panel");
-    assert!(s.error.is_none());
-
-    // 3. Queued AI job closes the panel.
+    // 2. Queued AI job closes the panel.
     let mut s = state();
     s.client = Some(ai::Client::dummy_for_test());
     start_job_for(&mut s, "ses_block");
-    s.show_prompt(false);
-    s.ai_panel.mode = Some(ai::Mode::Draw);
+    s.show_prompt();
     s.prompt = TextEdit::new("draw a lighthouse");
     s.submit_prompt(&mut Tx::default());
     assert!(!s.ai_panel.open, "submitting AI prompt closes AI panel");
     assert!(s.error.is_none());
     assert_eq!(s.working_jobs(), 2);
 
-    // 4. Follow-up on a finished job queues/starts and closes the panel.
+    // 3. Follow-up on a finished job queues/starts and closes the panel.
     let mut s = state();
     s.client = Some(ai::Client::dummy_for_test());
     start_job_in(
@@ -8789,7 +8721,7 @@ fn submitting_ai_prompt_or_follow_up_closes_ai_panel() {
     // Hold a whole-canvas claim so the follow-up queues cleanly without hitting network.
     start_job_for(&mut s, "ses_hold");
     s.ai_panel.last = Some(("ses_done".into(), ai::Mode::Draw));
-    s.show_prompt(false);
+    s.show_prompt();
     s.ai_panel.follow_up = TextEdit::new("make it red");
     s.send_follow_up(&mut Tx::default());
     assert!(!s.ai_panel.open, "sending follow-up closes AI panel");
@@ -8808,7 +8740,10 @@ fn ai_changes_start_hidden_and_toggle_on_demand_with_alt_d() {
     s.poll(&mut Tx::default());
 
     assert!(!s.changes.is_empty(), "finished AI job records its changes");
-    assert!(!s.changes.shown, "AI change outlines stay hidden until asked");
+    assert!(
+        !s.changes.shown,
+        "AI change outlines stay hidden until asked"
+    );
 
     let mut rt = rt_for(s);
     assert!(
