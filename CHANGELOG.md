@@ -8,7 +8,7 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
-## Unreleased
+## [0.5.0] - 2026-12-10
 
 ### Changed
 
@@ -25,6 +25,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - Older Crtalo builds refuse version 3 files, so update every machine that opens these drawings before you share them.
 - An old `name.assets/` folder is not deleted or moved. Once you have checked the saved single file, you can delete the folder yourself.
+- Run `/reload` in OpenCode chats so they pick up the updated Crtalo skill.
 
 ## [0.4.0] - 2026-12-10
 
