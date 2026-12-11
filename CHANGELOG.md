@@ -19,6 +19,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - `crtalo connect --agent <slug>|all [--dry-run]` registers the bridge with each agent by running that agent's own add command. `--dry-run` only prints the commands.
 - Settings > Agent connections lists the agents on this computer, each with its command and a **Connect** button. Pressing it runs that command.
 - `crtalo doctor` reports, for each agent on this computer, whether the Crtalo MCP server is registered.
+- `crtalo selftest [--json] [--port N]` draws a small diagram through the running service and prints the PNG path and the time. Exit code 0 means the service works. A failure names the one step to take next, and the token is never printed.
 
 ### Changed
 
