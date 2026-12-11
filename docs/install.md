@@ -10,22 +10,36 @@ Crtalo installs for one user. The install needs no administrator rights and does
 
 ## Install
 
+### Let your agent install it
+
+Paste this into a coding agent, and it does the whole setup: [docs/agents.md](agents.md#let-your-agent-install-it) has the details.
+
+```text
+Install Crtalo via https://crtalo.app/skill.md and draw me a sleeping fox
+```
+
 ### Linux and macOS: the install script
 
 ```bash
-curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh
+curl -fsSL https://crtalo.app/install.sh | sh
 ```
 
-The script downloads the release for your machine, verifies it against `SHA256SUMS.txt` and installs it for your user: the program, the launcher entry, the icon and the Crtalo skill, which is linked into the skills folder of each coding agent it finds (see [the agents guide](agents.md)). Flags go through `sh`:
+The script downloads the release for your machine, verifies it against `SHA256SUMS.txt` and installs it for your user: the program, the launcher entry, the icon and the Crtalo skill, which is linked into the skills folder of each coding agent it finds (see [the agents guide](agents.md)). To pin a version, set `CRTALO_VERSION` for the script (the flag below wins over it):
 
 ```bash
-curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh -s -- --version 0.2.1
+curl -fsSL https://crtalo.app/install.sh | CRTALO_VERSION=0.6.0 sh
+```
+
+Flags go through `sh`:
+
+```bash
+curl -fsSL https://crtalo.app/install.sh | sh -s -- --version 0.2.1
 ```
 
 ### Windows: PowerShell
 
 ```powershell
-irm https://github.com/Kristijan-K/crtalo/releases/latest/download/install.ps1 | iex
+irm https://crtalo.app/install.ps1 | iex
 ```
 
 It installs the program for your user and adds the Start-menu shortcut. Run it in a normal PowerShell window; no administrator prompt is needed.

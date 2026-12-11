@@ -1,9 +1,13 @@
 #!/bin/sh
 # Install Crtalo for the current user from a GitHub release.
 #
-#   curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh
-#   curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh -s -- --version 0.2.1
+#   curl -fsSL https://crtalo.app/install.sh | sh
+#   curl -fsSL https://crtalo.app/install.sh | sh -s -- --version 0.6.0
+#   curl -fsSL https://crtalo.app/install.sh | CRTALO_VERSION=0.6.0 sh
 #   ./install.sh --dry-run
+#
+# https://crtalo.app/install.sh redirects to this release's install.sh. The version is the --version
+# flag, then CRTALO_VERSION, then the latest release.
 #
 # The script downloads the release asset and SHA256SUMS.txt, verifies the checksum, then hands over
 # to `crtalo install`, which writes the stable per-user launcher, the desktop entry and the OpenCode
@@ -13,6 +17,7 @@ set -eu
 REPO="Kristijan-K/crtalo"
 API_URL="https://api.github.com/repos/${REPO}/releases/latest"
 DOWNLOAD_URL="https://github.com/${REPO}/releases/download"
+LATEST_URL="https://github.com/${REPO}/releases/latest"
 DOCS_URL="https://github.com/Kristijan-K/crtalo/blob/main/docs/install.md"
 
 usage() {
@@ -21,22 +26,29 @@ Usage: install.sh [--version VERSION] [--launcher PATH] [--dry-run] [--help]
 
 Installs Crtalo for the current user from a GitHub release. It downloads the release asset and
 SHA256SUMS.txt, verifies the SHA-256 checksum, and runs `crtalo install`, which copies the program
-to the stable per-user launcher and writes the desktop entry and the OpenCode skill.
+to the stable per-user launcher and writes the desktop entry and the Crtalo skill for each coding
+agent it finds.
 
 Options:
-  --version VERSION  Install this version instead of the latest release (v0.2.1 or 0.2.1).
+  --version VERSION  Install this version instead of the latest release (v0.6.0 or 0.6.0).
+                     Overrides CRTALO_VERSION.
   --launcher PATH    Write the Crtalo launcher at PATH instead of the default per-user location.
   --dry-run          Print the version, asset, URL and destination; download nothing.
   -h, --help         Show this help.
 
+Environment:
+  CRTALO_VERSION     The version to install when --version is not given, for example 0.6.0.
+  GITHUB_TOKEN       Optional. Used for the GitHub API lookup of the latest release.
+
 Examples:
-  curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh
-  curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh -s -- --version 0.2.1
+  curl -fsSL https://crtalo.app/install.sh | sh
+  curl -fsSL https://crtalo.app/install.sh | sh -s -- --version 0.6.0
+  curl -fsSL https://crtalo.app/install.sh | CRTALO_VERSION=0.6.0 sh
   ./install.sh --dry-run
   ./install.sh --launcher "$HOME/bin/crtalo"
 
 On Windows, use install.ps1 instead:
-  irm https://github.com/Kristijan-K/crtalo/releases/latest/download/install.ps1 | iex
+  irm https://crtalo.app/install.ps1 | iex
 
 Docs: https://github.com/Kristijan-K/crtalo/blob/main/docs/install.md
 EOF
@@ -85,6 +97,11 @@ while [ "$#" -gt 0 ]; do
 	esac
 done
 
+# CRTALO_VERSION names the version when no --version flag does. The flag wins.
+if [ -z "$version" ] && [ -n "${CRTALO_VERSION:-}" ]; then
+	version=$CRTALO_VERSION
+fi
+
 command -v curl >/dev/null 2>&1 || die "curl is required to download Crtalo."
 
 os=$(uname -s 2>/dev/null || true)
@@ -92,30 +109,46 @@ case "$os" in
 Linux) platform="linux" ;;
 Darwin) platform="macos" ;;
 *)
-	die "Unsupported operating system: ${os:-unknown}. On Windows, use install.ps1: irm https://github.com/Kristijan-K/crtalo/releases/latest/download/install.ps1 | iex"
+	die "Unsupported operating system: ${os:-unknown}. On Windows, use install.ps1: irm https://crtalo.app/install.ps1 | iex"
 	;;
 esac
 
 arch=$(uname -m 2>/dev/null || true)
 
-if [ -n "$version" ]; then
-	version=${version#v}
-else
+# The newest release tag. The GitHub API answers first. When it is rate limited or blocked, the
+# redirect of the latest-release page names the same tag, so an install still works.
+latest_version() {
+	tag=""
 	if [ -n "${GITHUB_TOKEN:-}" ]; then
 		release_json=$(curl -fsSL --proto '=https' --retry 3 \
 			-H "Accept: application/vnd.github+json" \
 			-H "Authorization: Bearer ${GITHUB_TOKEN}" \
-			"$API_URL") || die "Could not reach the GitHub API to find the latest Crtalo release. Name a version with --version vX.Y.Z."
+			"$API_URL") || release_json=""
 	else
 		release_json=$(curl -fsSL --proto '=https' --retry 3 \
 			-H "Accept: application/vnd.github+json" \
-			"$API_URL") || die "Could not reach the GitHub API to find the latest Crtalo release. Name a version with --version vX.Y.Z."
+			"$API_URL") || release_json=""
 	fi
-	tag=$(printf '%s\n' "$release_json" |
-		sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
-		head -n 1)
-	[ -n "$tag" ] || die "Could not read the release tag from the GitHub API response."
-	version=${tag#v}
+	if [ -n "$release_json" ]; then
+		tag=$(printf '%s\n' "$release_json" |
+			sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
+			head -n 1)
+	fi
+	if [ -z "$tag" ]; then
+		final_url=$(curl -fsSLI --proto '=https' --retry 3 -o /dev/null -w '%{url_effective}' "$LATEST_URL") || final_url=""
+		case "$final_url" in
+		*/releases/tag/*) tag=${final_url##*/} ;;
+		esac
+	fi
+	[ -n "$tag" ] || return 1
+	printf '%s\n' "${tag#v}"
+}
+
+if [ -n "$version" ]; then
+	version=${version#v}
+else
+	version=$(latest_version) ||
+		die "Could not find the latest Crtalo release. Name a version with --version vX.Y.Z or CRTALO_VERSION=X.Y.Z."
 fi
 
 case "$version" in
@@ -309,5 +342,5 @@ fi
 
 printf '\nNext steps:\n'
 printf '  crtalo doctor\n'
-printf '  crtalo service install --create-token    # for OpenCode agents\n'
+printf '  crtalo service install --create-token    # then connect your agent: crtalo connect --agent <slug>\n'
 printf '\nDocs: %s\n' "$DOCS_URL"

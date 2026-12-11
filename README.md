@@ -35,7 +35,7 @@ Building from source also needs Rust 1.98.1, git and a C compiler; [docs/buildin
 Linux and macOS:
 
 ```bash
-curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh
+curl -fsSL https://crtalo.app/install.sh | sh
 ```
 
 The installer puts the program, the launcher entry and the Crtalo skill in place for your user. The skill is linked into the skills folder of every coding agent it finds on the machine. Flags go through `sh`, for example `... | sh -s -- --version 0.2.1`. [docs/install.md](docs/install.md) covers paths, updates and removal.
@@ -43,8 +43,10 @@ The installer puts the program, the launcher entry and the Crtalo skill in place
 Windows (PowerShell):
 
 ```powershell
-irm https://github.com/Kristijan-K/crtalo/releases/latest/download/install.ps1 | iex
+irm https://crtalo.app/install.ps1 | iex
 ```
+
+Or give the one-sentence prompt `Install Crtalo via https://crtalo.app/skill.md and draw me a sleeping fox` to a coding agent, and it installs Crtalo and connects itself. See [docs/agents.md](docs/agents.md#let-your-agent-install-it).
 
 Or download a release asset by hand from [releases/latest](https://github.com/Kristijan-K/crtalo/releases/latest):
 
