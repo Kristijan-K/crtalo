@@ -1070,6 +1070,7 @@ mod tests {
             applications: root.join("applications"),
             icons: root.join("icons"),
             opencode_config: root.join("opencode"),
+            agent_home: root.join("agents"),
             services: root.join("services"),
             home: None,
         }

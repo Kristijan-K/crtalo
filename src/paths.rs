@@ -100,6 +100,9 @@ pub struct Dirs {
     pub icons: PathBuf,
     /// OpenCode's configuration folder. It is the same rule on every operating system.
     pub opencode_config: PathBuf,
+    /// The folder other coding agents keep their dot-folders in (`~/.claude`, `~/.agents`,
+    /// `~/.gemini`): the home folder, or `integration/agents` under `CRTALO_HOME`. See `agents.rs`.
+    pub agent_home: PathBuf,
     /// Where the background service is registered: a systemd user folder, LaunchAgents, or the
     /// data folder on Windows.
     pub services: PathBuf,
@@ -166,6 +169,7 @@ pub fn resolve(env: &PathEnv, platform: Platform) -> Result<Dirs, String> {
             applications: integration.join("applications"),
             icons: integration.join("icons"),
             opencode_config: integration.join("opencode"),
+            agent_home: integration.join("agents"),
             services: integration.join("services"),
             home,
         });
@@ -198,6 +202,7 @@ pub fn resolve(env: &PathEnv, platform: Platform) -> Result<Dirs, String> {
                 applications: data_root.join("applications"),
                 icons: data_root.join("icons/hicolor"),
                 opencode_config,
+                agent_home: home.clone(),
                 services: config_root.join("systemd/user"),
                 home: Some(home),
             }
@@ -217,6 +222,7 @@ pub fn resolve(env: &PathEnv, platform: Platform) -> Result<Dirs, String> {
                 bin_link: Some(home.join(".local/bin/crtalo")),
                 applications: home.join("Applications"),
                 opencode_config,
+                agent_home: home.clone(),
                 services: home.join("Library/LaunchAgents"),
                 home: Some(home),
             }
@@ -242,6 +248,7 @@ pub fn resolve(env: &PathEnv, platform: Platform) -> Result<Dirs, String> {
                 data,
                 runtime,
                 opencode_config,
+                agent_home: home.clone(),
                 home: Some(home),
             }
         }
@@ -271,6 +278,7 @@ fn fallback(env: &PathEnv, platform: Platform) -> Dirs {
         applications: base.join("applications"),
         icons: base.join("icons"),
         opencode_config: base.join("opencode"),
+        agent_home: base.join("agents"),
         services: base.join("services"),
         home: None,
     }
