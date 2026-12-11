@@ -23,7 +23,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Upgrade notes
 
 - Nothing to do. Existing settings have no agent set, so the AI panel keeps running OpenCode with the same server and model.
-- Claude Code and Codex are tested with fake programs and the installed CLIs' flags; their real output has not yet been checked end to end. Antigravity and Gemini CLI are not verified against their programs in this release.
+- Claude Code, Codex and Antigravity were checked end to end with `crtalo --smoke-ai`. Gemini CLI is not verified against its program in this release.
 
 ## [0.5.1] - 2026-12-10
 

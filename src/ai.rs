@@ -1707,7 +1707,8 @@ pub fn smoke() -> Result<(), String> {
                     return Err("AI returned an empty patch".into());
                 }
                 println!(
-                    "Live OpenCode patch succeeded with {} elements",
+                    "Live {} patch succeeded with {} elements",
+                    client.settings.agent.name(),
                     patch.upsert_elements.len()
                 );
                 return Ok(());

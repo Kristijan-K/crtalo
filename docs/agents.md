@@ -21,14 +21,14 @@ Settings (Ctrl+,) shows the configured OpenCode server and provider/model under 
 | OpenCode | The OpenCode service and its Crtalo agent, as described below | Continue the OpenCode session |
 | Claude Code | `claude -p` with stream-json input and output. Its built-in tools are off; the only tool server is Crtalo's canvas endpoint for that request. | `--resume` the same session |
 | Codex | `codex exec --json` in a read-only sandbox, with Crtalo's canvas endpoint as its only MCP server | `codex exec resume` the same thread |
-| Antigravity (`agy`) | `agy -p` in print mode, with Crtalo's canvas endpoint in a plugin in the request's folder | Start fresh on the drawing as it is now |
+| Antigravity (`agy`) | `agy -p` in print mode, with Crtalo's canvas endpoint in a plugin in the request's folder | Continue the same conversation (`--conversation`) |
 | Gemini CLI | `gemini -p` in print mode, with Crtalo's canvas endpoint in the request folder's project settings | Start fresh on the drawing as it is now |
 
 Each request works in its own folder inside Crtalo's private state directory. Crtalo writes the endpoint there with the service's bearer token, readable only by you, and removes the folder when the request ends or is cancelled. Cancelling stops the agent's process. The token never appears on a command line for Claude Code or Codex; the agents' own configuration files are never changed.
 
 **What leaves your machine.** The request text, the canvas context and the frozen pictures go to the chosen agent's own program or service, and from there to its model provider. Claude Code and Codex get the pictures; Antigravity and Gemini CLI get the words only in this version. Your agent's own sign-in, settings and history still apply: Crtalo does not replace them.
 
-**Verification status.** Claude Code and Codex are tested with fake programs that print the stream events Crtalo reads. Every flag was checked against the installed `claude --help`, `codex exec --help` and `codex exec resume --help`, but the event names were not checked against a real run, so a real turn is the first thing to try. Antigravity and Gemini CLI are **not verified** in this build: `gemini` cannot run on the machine it was written on, and Antigravity's documented HTTP MCP entry shows no header field, so its canvas tools may not be able to send the bearer token. Treat those two as best effort until they are tried against the real program.
+**Verification status.** Claude Code, Codex and Antigravity were each run end to end with `crtalo --smoke-ai`: the real program drew a five-element diagram through Crtalo's canvas endpoint. Gemini CLI is **not verified**: `gemini` could not run on the machine this was built on, so treat it as best effort. Claude Code runs with its own tools off and only the canvas server (`--tools "" --strict-mcp-config`); Codex runs read-only with only the canvas server; Antigravity keeps its own built-in tools and global MCP servers, and asks for permission as it normally does.
 
 The model draws as it works. You see live strokes, and you can pause, take the pen yourself, stop, or send a follow-up. Each AI run is one undo step. Starting a gesture on the canvas cancels an AI run that is still going, so the two cannot collide.
 

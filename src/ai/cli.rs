@@ -246,11 +246,14 @@ fn codex(launch: &Launch) -> Result<Invocation, String> {
         args.extend(["-s".into(), "read-only".into()]);
         args.extend(["-C".into(), launch.dir.to_string_lossy().into_owned()]);
     }
+    // One inline table replaces the person's whole `mcp_servers`, so the canvas is the only server
+    // this run can reach, as `--strict-mcp-config` does for Claude Code.
     args.extend([
         "-c".to_owned(),
-        format!("mcp_servers.crtalo.url=\"{}\"", launch.url),
-        "-c".to_owned(),
-        format!("mcp_servers.crtalo.bearer_token_env_var=\"{CODEX_TOKEN_ENV}\""),
+        format!(
+            "mcp_servers={{crtalo={{url=\"{}\",bearer_token_env_var=\"{CODEX_TOKEN_ENV}\"}}}}",
+            launch.url
+        ),
     ]);
     with_model(&mut args, "-m", &launch.model);
     // `--image=` binds one value, so the prompt's `-` is never taken as a picture.
@@ -282,6 +285,12 @@ fn agy(launch: &Launch) -> Result<Invocation, String> {
         "--output-format".into(),
         "stream-json".into(),
     ];
+    // A follow-up continues the same conversation, so the agent remembers the earlier turn.
+    if launch.follow_up
+        && let Some(conversation) = &launch.cli_id
+    {
+        args.extend(["--conversation".into(), conversation.clone()]);
+    }
     with_model(&mut args, "--model", &launch.model);
     Ok(Invocation {
         program: launch.program.clone(),
@@ -438,17 +447,30 @@ fn codex_event(value: &Value, out: &mut Outcome) {
 /// Antigravity and Gemini print stream-json. A `result` line ends the turn; its `status` decides.
 /// The field names are not verified against a running build.
 fn print_event(value: &Value, out: &mut Outcome) {
-    match value.get("type").and_then(Value::as_str) {
-        Some("init") => {
-            out.session = value
-                .get("session_id")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-        }
+    // Antigravity names the kind `event` and nests the result (`{"event":"result","result":{...}}`,
+    // status `SUCCESS`, session `conversation_id`); Gemini CLI uses `type` and flat fields.
+    let kind = value
+        .get("type")
+        .or_else(|| value.get("event"))
+        .and_then(Value::as_str);
+    let nested = value.get("result").filter(|r| r.is_object());
+    let body = nested.unwrap_or(value);
+    let session = body
+        .get("session_id")
+        .or_else(|| body.get("conversation_id"))
+        .or_else(|| value.get("conversation_id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    match kind {
+        Some("init") => out.session = session,
         Some("result") => {
+            if session.is_some() {
+                out.session = session;
+            }
+            let value = body;
             let status = value.get("status").and_then(Value::as_str);
             let ok = match status {
-                Some(status) => status == "success",
+                Some(status) => status.eq_ignore_ascii_case("success"),
                 None => !value
                     .get("is_error")
                     .and_then(Value::as_bool)
@@ -696,9 +718,16 @@ mod tests {
             inv.args
                 .contains(&"--image=/loc/ses_a.canvas.png".to_owned())
         );
-        assert!(inv.args.contains(
-            &"mcp_servers.crtalo.url=\"http://127.0.0.1:7331/mcp/run/ses_a\"".to_owned()
-        ));
+        let servers: Vec<&String> = inv
+            .args
+            .iter()
+            .filter(|a| a.starts_with("mcp_servers"))
+            .collect();
+        assert_eq!(
+            servers,
+            [&"mcp_servers={crtalo={url=\"http://127.0.0.1:7331/mcp/run/ses_a\",bearer_token_env_var=\"CRTALO_RUN_TOKEN\"}}".to_owned()],
+            "one override replaces every server of the person's own config"
+        );
         assert_eq!(inv.args.last().unwrap(), "-");
         assert_eq!(inv.env, [("CRTALO_RUN_TOKEN".to_owned(), "tok".to_owned())]);
         assert!(!inv.args.iter().any(|a| a == "tok" || a.ends_with("=tok")));
@@ -770,6 +799,41 @@ mod tests {
         );
         assert_eq!(out.session.as_deref(), Some("g1"));
         assert_eq!(out.result, Some(Err("no quota".into())));
+    }
+
+    /// Lines as a real `agy -p --output-format stream-json` prints them.
+    #[test]
+    fn antigravity_events_end_the_turn_and_name_the_conversation() {
+        let mut out = Outcome::default();
+        for line in [
+            r#"{"event":"init","conversation_id":"c-1","init":{"cwd":"/loc","tools":["crtalo"]}}"#,
+            r#"{"event":"step_update","step_update":{"conversation_id":"c-1","state":"DONE"}}"#,
+            r#"{"event":"result","result":{"conversation_id":"c-1","status":"SUCCESS","response":"OK"}}"#,
+        ] {
+            parse(Agent::Agy, line, &mut out);
+        }
+        assert_eq!(out.session.as_deref(), Some("c-1"));
+        assert_eq!(out.result, Some(Ok(())));
+
+        let mut failed = Outcome::default();
+        parse(
+            Agent::Agy,
+            r#"{"event":"result","result":{"conversation_id":"c-1","status":"ERROR","error":{"message":"quota"}}}"#,
+            &mut failed,
+        );
+        assert_eq!(failed.result, Some(Err("quota".into())));
+    }
+
+    #[test]
+    fn an_antigravity_follow_up_continues_the_conversation() {
+        let mut l = launch(Agent::Agy);
+        l.follow_up = true;
+        l.cli_id = Some("c-1".into());
+        let args = invocation(Agent::Agy, &l).unwrap().args;
+        assert_eq!(arg_after(&args, "--conversation"), Some("c-1"));
+        l.follow_up = false;
+        let args = invocation(Agent::Agy, &l).unwrap().args;
+        assert!(!args.contains(&"--conversation".to_owned()));
     }
 
     #[test]
