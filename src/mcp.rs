@@ -50,13 +50,19 @@ impl Run {
 }
 
 pub fn start(token: String, port: u16) -> Result<ServerState, String> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("Cannot start Crtalo MCP on 127.0.0.1:{port}: {e}"))?;
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let state = ServerState {
         token,
         active: Arc::default(),
     };
+    listen(state.clone(), port)?;
+    Ok(state)
+}
+
+/// Serves `state` on 127.0.0.1:`port` from a thread of its own.
+fn listen(state: ServerState, port: u16) -> Result<(), String> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("Cannot start Crtalo MCP on 127.0.0.1:{port}: {e}"))?;
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .worker_threads(2)
@@ -67,18 +73,17 @@ pub fn start(token: String, port: u16) -> Result<ServerState, String> {
         tokio::net::TcpListener::from_std(listener)
             .map_err(|e| format!("Cannot start Crtalo MCP listener: {e}"))?
     };
-    let server_state = state.clone();
     std::thread::Builder::new()
         .name("crtalo-mcp".into())
         .spawn(move || {
             runtime.block_on(async move {
-                if let Err(e) = axum::serve(listener, router(server_state)).await {
+                if let Err(e) = axum::serve(listener, router(state)).await {
                     eprintln!("Crtalo MCP: {e}");
                 }
             });
         })
         .map_err(|e| format!("Cannot start Crtalo MCP thread: {e}"))?;
-    Ok(state)
+    Ok(())
 }
 
 fn router(state: ServerState) -> Router {
@@ -340,6 +345,38 @@ pub(crate) mod tests {
             call_tool_in(&state, Some("ses_gone"), &bare("draw", stroke()))["isError"],
             true
         );
+        assert!(rx.try_recv().is_err());
+    }
+
+    /// The real endpoint over HTTP: the run path works with the bearer token and no metadata, a
+    /// finished run is refused, and a request without the token is turned away.
+    #[test]
+    fn the_run_endpoint_answers_over_http_with_the_token_only() {
+        let port = {
+            let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            probe.local_addr().unwrap().port()
+        };
+        let (state, rx) = state(Document::default(), Mode::Draw);
+        listen(state, port).unwrap();
+        let client = reqwest::blocking::Client::new();
+        let call = |path: &str, token: &str| {
+            client
+                .post(format!("http://127.0.0.1:{port}{path}"))
+                .header("authorization", format!("Bearer {token}"))
+                .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+                    "params":{"name":"draw","arguments":stroke()}}))
+                .send()
+                .unwrap()
+        };
+        let reply = call("/mcp/run/ses_own", "secret");
+        assert_eq!(reply.status(), 200);
+        let body: Value = reply.json().unwrap();
+        assert!(body["result"]["isError"].is_null(), "{body}");
+        let announced: Vec<Event> = rx.try_iter().collect();
+        assert!(announced.iter().any(|e| matches!(e, Event::Strokes { .. })));
+        let refused: Value = call("/mcp/run/ses_gone", "secret").json().unwrap();
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+        assert_eq!(call("/mcp/run/ses_own", "wrong").status(), 401);
         assert!(rx.try_recv().is_err());
     }
 
