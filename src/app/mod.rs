@@ -223,6 +223,10 @@ pub struct AppState {
     pub updates: updates::UpdateState,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
+    /// The agent the setup guide has chosen for the AI panel, saved with the rest of the setup.
+    pub settings_agent: crate::agents::Agent,
+    /// The agents whose program is on PATH, found when the setup guide opened. Empty until then.
+    pub setup_agents_found: Vec<crate::agents::Agent>,
     /// Whether the Settings dialog's model picker is expanded.
     pub model_picker_open: bool,
     /// The filter typed into the Settings model picker.
@@ -559,6 +563,8 @@ impl AppState {
             setup: setup::SetupGuide::default(),
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
+            settings_agent: settings.agent,
+            setup_agents_found: Vec::new(),
             model_picker_open: false,
             model_search: TextEdit::new(""),
             models: Vec::new(),

@@ -625,35 +625,39 @@ fn update_check_row(s: &AppState, p: &Palette) -> El {
 /// The AI model and server, read only: the guided setup is where they change, so Settings
 /// shows what is configured and opens that journey.
 fn ai_summary(s: &AppState, p: &Palette) -> El {
-    let model = s.settings_model.text.trim();
-    let model = if model.is_empty() {
-        "Server default".to_owned()
+    let agent = s.settings.agent;
+    let opencode = agent == crate::agents::Agent::OpenCode;
+    let model = if opencode {
+        s.settings_model.text.trim()
     } else {
-        format!("Model: {model}")
+        s.settings.agent_model.trim()
     };
-    let server = s.settings_server.text.trim();
-    let server = if server.is_empty() {
-        "Default OpenCode service".to_owned()
-    } else {
-        server.to_owned()
+    let model = match (model.is_empty(), opencode) {
+        (true, true) => "Server default",
+        (true, false) => "default",
+        (false, _) => model,
     };
-    col()
-        .gap(8.0)
+    let line = format!("Agent: {} · {model}", agent.name());
+    let mut lines = col()
+        .gap(2.0)
         .w_full()
-        .child(
-            col()
-                .gap(2.0)
-                .w_full()
-                .child(text(model).font(type_::BODY).color(p.ink).truncate())
-                .child(small(p, format!("Server: {server}")).truncate()),
-        )
-        .child(
-            button(p, "AI & chat setup…", true)
-                .key("settings-setup")
-                .w_full()
-                .h(38.0)
-                .on_press(|s: &mut AppState| s.open_setup_guide()),
-        )
+        .child(text(line).font(type_::BODY).color(p.ink).truncate());
+    if opencode {
+        let server = s.settings_server.text.trim();
+        let server = if server.is_empty() {
+            "Default OpenCode service".to_owned()
+        } else {
+            server.to_owned()
+        };
+        lines = lines.child(small(p, format!("Server: {server}")).truncate());
+    }
+    col().gap(8.0).w_full().child(lines).child(
+        button(p, "AI & chat setup…", true)
+            .key("settings-setup")
+            .w_full()
+            .h(38.0)
+            .on_press(|s: &mut AppState| s.open_setup_guide()),
+    )
 }
 
 /// The height of the theme list. It scrolls, so long lists fit beside the other settings.
