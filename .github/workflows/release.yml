@@ -272,6 +272,16 @@ jobs:
         run: |
           cp install.sh install.ps1 dist/
 
+      - name: Write the agent skill for this version
+        shell: bash
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          sed "s/{{VERSION}}/${ver}/g" release/skill.md > dist/skill.md
+          if grep -q '{{VERSION}}' dist/skill.md; then
+            echo "dist/skill.md still has a {{VERSION}} placeholder." >&2
+            exit 1
+          fi
+
       - name: Generate checksums
         shell: bash
         run: |
