@@ -10,13 +10,25 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
-### Changed
+## [0.8.0] - 2026-12-11
 
-- Clarified experimental script sessions, effort guidance and recovery after errors, with a multi-call example. Corrected the documented Rust toolchain version.
+### Added
+
+- Presentation drawings can set an intro duration and speed, draw with a pencil, and hide the toolbar during the intro.
+- Replay can optionally use a pencil, and replays run faster.
+- Upgrade notes accumulate across versions so an update shows all relevant notes since the installed version.
+- MCP scenes and PsychoScript support.
+- Clarified experimental script sessions, effort guidance and recovery after errors, with a multi-call example; corrected the documented Rust toolchain version.
+
+### Fixed
+
+- Manual replay now uses the correct viewport.
 
 ### Upgrade notes
 
-- Reload agent chats after updating the installed skill so they see the revised instructions.
+- Presentation drawings with non-default intro settings gain a required feature tag. Older Crtalo versions cannot edit those drawings.
+- Reload agent chats to pick up the new MCP schemas and skill.
+- Cumulative upgrade notes cannot change the updater UI in versions before 0.8.0; those versions continue to show their existing notes behavior.
 
 ## [0.7.0] - 2026-12-11
 
