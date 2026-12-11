@@ -4,7 +4,7 @@ use crate::canvas_api::{
     self, Draft, ExportFormat, ExportRequest, Host, ImageSource, LookRequest, Mode, Profile,
     ToolResult,
     args::{Object, Problems},
-    colour, geometry, live, look, plan, project, render,
+    colour, geometry, live, look, plan, project, render, script,
 };
 use crate::export::spec;
 use crate::scene::{Document, Stage};
@@ -848,6 +848,7 @@ pub(super) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Op
         "open_in_editor" => result(open_editor(s, args)),
         "export" => result(export(s, args)),
         "import_copy" => result(import_copy(s, args)),
+        "script" if script::enabled() => result(script_call(s, args)),
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins" | "scenes"
         | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "diagram" | "picture"
         | "edit_content" | "timeline_edit" | "chart_edit" => result(drawing_call(s, name, args)),
@@ -1292,6 +1293,57 @@ fn split_id(args: &Value) -> Result<(String, Value), Value> {
         .ok_or_else(|| failure("id is required"))?;
     Ok((id, Value::Object(map)))
 }
+/// Saves a changed draft and marks its job succeeded, the one save path for edits. Caller holds the document lock.
+fn commit(
+    s: &Service,
+    dir: &Path,
+    job: &mut Job,
+    draft: &Draft,
+    before: &[u8],
+) -> Result<(), Value> {
+    claim_for_writing(s, dir, &draft.document.meta.title).map_err(failure)?;
+    job.png = None;
+    job.png_path = None;
+    job.mp4 = None;
+    job.mp4_path = None;
+    job.gif = None;
+    job.gif_path = None;
+    job.status = "succeeded".into();
+    job.stage = "ready".into();
+    job.error = None;
+    write_job(s, job).map_err(failure)?;
+    save(draft, dir, Some(before)).map_err(failure)?;
+    Ok(())
+}
+
+/// Records the review a look leaves beside the drawing.
+fn write_review(dir: &Path, draft: &Draft) -> Result<(), Value> {
+    let review = Review {
+        revision: draft.revision,
+        looks: draft.looks,
+        strokes_since_look: draft.strokes_since_look,
+    };
+    let bytes = serde_json::to_vec(&review).map_err(|e| failure(e.to_string()))?;
+    crate::persistence::atomic_write(&dir.join("review.json"), &bytes).map_err(failure)?;
+    Ok(())
+}
+
+/// Keeps a PNG picture as the drawing's preview and points its job at it.
+fn write_preview(
+    s: &Service,
+    dir: &Path,
+    id: &str,
+    job: &mut Job,
+    picture: &crate::canvas_api::Picture,
+) -> Result<(), Value> {
+    let path = dir.join("preview.png");
+    render::replace_private(&path, &picture.bytes).map_err(failure)?;
+    job.png = Some(format!("/v1/jobs/{id}/files/preview.png"));
+    job.png_path = Some(path.to_string_lossy().into_owned());
+    write_job(s, job).map_err(failure)?;
+    Ok(())
+}
+
 fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     let (id, rest) = split_id(args)?;
     let window = s
@@ -1363,42 +1415,96 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     let mut answer = canvas_api::call(&mut draft, name, &rest, &mut host);
     if !answer.error {
         if revision != draft.revision {
-            claim_for_writing(s, &dir, &draft.document.meta.title).map_err(failure)?;
-            job.png = None;
-            job.png_path = None;
-            job.mp4 = None;
-            job.mp4_path = None;
-            job.gif = None;
-            job.gif_path = None;
-            job.status = "succeeded".into();
-            job.stage = "ready".into();
-            job.error = None;
-            write_job(s, &job).map_err(failure)?;
-            save(&draft, &dir, Some(&before)).map_err(failure)?;
+            commit(s, &dir, &mut job, &draft, &before)?;
         }
         if name == "look" {
-            let review = Review {
-                revision: draft.revision,
-                looks: draft.looks,
-                strokes_since_look: draft.strokes_since_look,
-            };
-            let bytes = serde_json::to_vec(&review).map_err(|e| failure(e.to_string()))?;
-            crate::persistence::atomic_write(&dir.join("review.json"), &bytes).map_err(failure)?;
+            write_review(&dir, &draft)?;
         }
         if let Some(picture) = answer.pictures.first()
             && picture.mime == "image/png"
         {
-            let path = dir.join("preview.png");
-            render::replace_private(&path, &picture.bytes).map_err(failure)?;
-            job.png = Some(format!("/v1/jobs/{id}/files/preview.png"));
-            job.png_path = Some(path.to_string_lossy().into_owned());
-            write_job(s, &job).map_err(failure)?;
+            write_preview(s, &dir, &id, &mut job, picture)?;
         }
         if let Some(map) = answer.value.as_object_mut() {
             map.insert("revision".into(), json!(draft.revision));
         }
     }
     Ok(answer.to_mcp())
+}
+
+/// The `script` tool: one program, one transaction, one save. Off unless CRTALO_SCRIPT is on (docs/next/script-tool.md).
+fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
+    let (id, rest) = split_id(args)?;
+    let window = s
+        .live
+        .lock()
+        .map_err(|_| failure("Live canvas unavailable"))?
+        .get(&id)
+        .cloned();
+    if window.is_some() {
+        return Err(failure(
+            "script works on headless drawings; this one is open in a window, so use the normal tools",
+        ));
+    }
+    if rest.get("revision").is_none_or(Value::is_null) {
+        return Err(failure(
+            "revision is required for edits; use the revision returned by canvas_open or the last edit",
+        ));
+    }
+    let code = match rest.get("code") {
+        Some(Value::String(code)) => code.as_str(),
+        _ => {
+            return Err(failure(
+                "code is required: the JavaScript program to run, as a string",
+            ));
+        }
+    };
+    if code.chars().count() > script::MAX_SOURCE {
+        return Err(failure(format!(
+            "code is longer than {} characters",
+            script::MAX_SOURCE
+        )));
+    }
+    let _guard = s
+        .canvas_lock
+        .lock()
+        .map_err(|_| failure("Drawing unavailable"))?;
+    let dir = dir(s, &id).map_err(failure)?;
+    let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
+    let (mut draft, mut job, dir, before) = load(s, &id).map_err(|e| e.to_mcp())?;
+    if matches!(job.status.as_str(), "queued" | "running") {
+        return Err(failure("The drawing is busy; wait for its job to finish"));
+    }
+    let expected = rest["revision"].clone();
+    if expected
+        .as_u64()
+        .or_else(|| expected.as_str().and_then(|v| v.parse::<u64>().ok()))
+        != Some(draft.revision)
+    {
+        return Err(failure(format!(
+            "The drawing is at revision {}, not {expected}: it changed since you last saw it. Look again, then repeat the call with the new revision.",
+            draft.revision
+        )));
+    }
+    let revision = draft.revision;
+    let mut host = drawing_host(&dir, &draft.assets);
+    host.files = true;
+    // On failure the run has already put the draft back, so nothing below saves.
+    let outcome = script::run(&mut draft, code, &mut host);
+    if outcome.ok {
+        if revision != draft.revision {
+            commit(s, &dir, &mut job, &draft, &before)?;
+        }
+        if !outcome.pictures.is_empty() {
+            write_review(&dir, &draft)?;
+        }
+        if let Some(picture) = outcome.pictures.last()
+            && picture.mime == "image/png"
+        {
+            write_preview(s, &dir, &id, &mut job, picture)?;
+        }
+    }
+    Ok(script::tool_result(&outcome, draft.revision).to_mcp())
 }
 
 fn list(s: &Service, args: &Value) -> Result<Value, Value> {
@@ -4565,6 +4671,141 @@ mod tests {
                 .ends_with(".svg")
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn script_is_listed_and_routed_only_when_enabled() {
+        let f = JobFixture::new();
+        let entry = |on: bool| {
+            script::force_enabled(Some(on));
+            crate::canvas_api::tools(Profile::Headless)
+                .into_iter()
+                .filter(|t| t["name"] == "script")
+                .collect::<Vec<Value>>()
+        };
+        let code = json!({"id": f.id, "revision": 0, "code": "return 1"});
+
+        assert!(entry(false).is_empty());
+        script::force_enabled(Some(false));
+        assert!(tool(&f.service, "script", &code).is_none());
+        assert!(!crate::canvas_api::instructions(Profile::Headless).contains("script tool"));
+
+        let listed = entry(true);
+        assert_eq!(listed.len(), 1, "the script tool is listed once");
+        let required = listed[0]["inputSchema"]["required"].as_array().unwrap();
+        assert_eq!(required.len(), 3, "{required:?}");
+        for name in ["id", "revision", "code"] {
+            assert!(required.contains(&json!(name)), "{name} is not required");
+        }
+        assert_eq!(
+            listed[0]["inputSchema"]["properties"]["code"]["maxLength"],
+            200_000
+        );
+        assert!(crate::canvas_api::instructions(Profile::Headless).contains("script tool"));
+        script::force_enabled(None);
+    }
+
+    #[test]
+    fn script_refuses_bad_arguments_before_it_runs_anything() {
+        let f = JobFixture::new();
+        script::force_enabled(Some(true));
+        let revision = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let code = "canvas.shapes({shapes:[]}); return 1";
+
+        let missing = f
+            .call("script", json!({"code": code}))
+            .unwrap_err()
+            .to_string();
+        assert!(missing.contains("revision is required"), "{missing}");
+
+        let stale = f
+            .call("script", json!({"revision": revision + 7, "code": code}))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            stale.contains("it changed since you last saw it"),
+            "{stale}"
+        );
+
+        let no_code = f
+            .call("script", json!({"revision": revision}))
+            .unwrap_err()
+            .to_string();
+        assert!(no_code.contains("code is required"), "{no_code}");
+
+        let not_text = f
+            .call("script", json!({"revision": revision, "code": 5}))
+            .unwrap_err()
+            .to_string();
+        assert!(not_text.contains("code is required"), "{not_text}");
+
+        let long = "x".repeat(script::MAX_SOURCE + 1);
+        let too_long = f
+            .call("script", json!({"revision": revision, "code": long}))
+            .unwrap_err()
+            .to_string();
+        assert!(too_long.contains("longer than"), "{too_long}");
+
+        assert_eq!(
+            f.call("get_state", json!({})).unwrap()["revision"],
+            revision
+        );
+        script::force_enabled(None);
+    }
+
+    #[test]
+    #[ignore = "needs track A engine"]
+    fn script_adds_three_shapes_as_one_saved_revision() {
+        let f = JobFixture::new();
+        script::force_enabled(Some(true));
+        let before = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let code = "for (let i = 0; i < 3; i++) canvas.shapes({shapes:[{id:'b'+i, kind:'rect', at:[i*100,0], box:[80,50]}]}); return canvas.ids().length";
+        let out = f
+            .call("script", json!({"revision": before, "code": code}))
+            .unwrap();
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["calls"], 3);
+        let revision = out["revision"].as_u64().unwrap();
+        assert!(revision > before);
+
+        let state = f.call("get_state", json!({})).unwrap();
+        assert_eq!(state["revision"], revision);
+        let shown = state.to_string();
+        for id in ["b0", "b1", "b2"] {
+            assert!(shown.contains(&format!("\"{id}\"")), "{id} is not shown");
+        }
+        // The save is on disk, so a fresh open reads the three elements back.
+        let saved: Value = serde_json::from_slice(&fs::read(&f.path).unwrap()).unwrap();
+        assert_eq!(saved["elements"].as_array().unwrap().len(), 3);
+        script::force_enabled(None);
+    }
+
+    #[test]
+    #[ignore = "needs track A engine"]
+    fn a_script_that_throws_saves_nothing() {
+        let f = JobFixture::new();
+        script::force_enabled(Some(true));
+        let before = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let bytes = fs::read(&f.path).unwrap();
+        let code = "canvas.shapes({shapes:[{id:'rolled-back', kind:'rect', at:[0,0], box:[80,50]}]}); throw new Error('boom')";
+        let err = f
+            .call("script", json!({"revision": before, "code": code}))
+            .unwrap_err();
+        assert_eq!(err["ok"], false, "{err}");
+        assert_eq!(err["rolled_back"], true);
+        assert_eq!(err["revision"], before);
+
+        let state = f.call("get_state", json!({})).unwrap();
+        assert_eq!(state["revision"], before);
+        assert!(!state.to_string().contains("rolled-back"));
+        assert_eq!(fs::read(&f.path).unwrap(), bytes, "the file was rewritten");
+        script::force_enabled(None);
     }
 }
 
