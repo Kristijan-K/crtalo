@@ -10,9 +10,9 @@ use crate::scene::Stage;
 use crate::scene_plan::Style;
 use rune::{Color, Drag, El, Tx, col, el, row};
 
-const BAR_W: f32 = 680.0;
+const BAR_W: f32 = 800.0;
 /// A replay that follows scenes also has the Draw and Slides chip, so its bar is wider.
-const BAR_W_SCENES: f32 = 820.0;
+const BAR_W_SCENES: f32 = 980.0;
 const PAD: f32 = 12.0;
 /// Where the view controls at the bottom left end (zoom, undo, Layers, Map), so the bar clears them.
 const VIEW_CONTROLS_EDGE: f32 = 400.0;
@@ -70,6 +70,20 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         Vec::new()
     };
     let follow = (scenes && !bar.following).then(|| follow_button(p));
+    let show_tip = bar.show_tip;
+    let pencil = button(
+        p,
+        if show_tip { "Pencil on" } else { "Pencil off" },
+        show_tip,
+    )
+    .key("replay-pencil")
+    .label(if show_tip {
+        "Hide replay pencil"
+    } else {
+        "Show replay pencil"
+    })
+    .help("Show or hide the pencil cursor; the drawing animation continues either way.")
+    .on_press(move |s: &mut AppState| s.set_replay_show_tip(!show_tip));
     let export = button(p, "Export", false)
         .key("replay-export")
         .label("Export this replay")
@@ -91,6 +105,7 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         line = line.children(speeds);
         line = line.children(hold);
         line = line.children(follow);
+        line = line.child(pencil);
         line.child(export).child(close)
     } else {
         // Two rows: playback and the export and close buttons, then the pace and the holds.
@@ -105,6 +120,7 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         let mut second = row().w_full().gap(8.0).center_y();
         second = second.children(speeds);
         second = second.children(hold);
+        second = second.child(pencil);
         col()
             .w_full()
             .gap(8.0)
@@ -165,7 +181,7 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     root.child(if beside { frame } else { frame.h(NARROW_H) })
 }
 
-/// The Pace presets, Draw only: 0.5× to 4×.
+/// The Pace presets, Draw only: 0.5× to 10×.
 fn speed_presets(bar: &crate::app::ReplayBar, p: &Palette) -> El {
     let mut speeds = row().gap(4.0).key("replay-speeds");
     for speed in Speed::ALL {
@@ -242,6 +258,8 @@ fn speed_label(speed: Speed) -> &'static str {
         Speed::OneHalf => "1.5×",
         Speed::Two => "2×",
         Speed::Four => "4×",
+        Speed::Eight => "8×",
+        Speed::Ten => "10×",
     }
 }
 
@@ -252,6 +270,8 @@ fn speed_key(speed: Speed) -> &'static str {
         Speed::OneHalf => "1_5x",
         Speed::Two => "2x",
         Speed::Four => "4x",
+        Speed::Eight => "8x",
+        Speed::Ten => "10x",
     }
 }
 

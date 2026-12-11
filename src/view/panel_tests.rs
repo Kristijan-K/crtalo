@@ -1087,6 +1087,7 @@ fn the_replay_bar_opens_the_export_dialog_without_claiming_screen_recording() {
     rt.frame(0.02);
     assert!(has(&rt, "replay-bar"));
     assert!(has(&rt, "replay-export"));
+    assert!(has(&rt, "replay-pencil"));
     assert!(!has(&rt, "replay-ui"), "there is no UI-recording toggle");
     // The bar's controls stay inside the window.
     let [x, _, w, _] = rect_of(&rt, "replay-bar");
@@ -1104,6 +1105,24 @@ fn the_replay_bar_opens_the_export_dialog_without_claiming_screen_recording() {
     assert!(
         !has(&rt, "export-seconds"),
         "the replay opens in speed mode"
+    );
+}
+
+#[test]
+fn replay_pencil_toggle_is_independent_and_survives_style_and_export() {
+    let mut rt = rt_sized(two_clusters(), 1440.0, 900.0);
+    rt.state.open_replay();
+    rt.frame(0.02);
+    click(&mut rt, "replay-pencil");
+    assert!(!rt.state.replay_bar.as_ref().unwrap().show_tip);
+    assert_eq!(
+        rt.state.replay_bar.as_ref().unwrap().style,
+        crate::scene_plan::Style::Draw
+    );
+    click(&mut rt, "replay-export");
+    assert!(
+        !rt.state.export.show_tip,
+        "bar-initiated exports inherit the pencil choice"
     );
 }
 
@@ -2836,6 +2855,7 @@ fn the_replay_bar_fits_narrow_windows_in_both_styles_and_clears_the_view_control
             for key in [
                 "replay-play",
                 "replay-clock",
+                "replay-pencil",
                 "replay-style-draw",
                 "replay-style-slides",
                 "replay-hold-more",
@@ -2853,6 +2873,10 @@ fn the_replay_bar_fits_narrow_windows_in_both_styles_and_clears_the_view_control
                 assert!(
                     contained(rect_of(&rt, "replay-speed-4x"), bar),
                     "{label}: the 4× preset fits"
+                );
+                assert!(
+                    contained(rect_of(&rt, "replay-speed-10x"), bar),
+                    "{label}: the 10× preset fits"
                 );
             }
             // The bar keeps clear of the bottom-left view controls. Below the one-row width it also
