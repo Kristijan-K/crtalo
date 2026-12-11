@@ -314,20 +314,21 @@ pub fn choose_stable(
 type Section<'a> = ((u64, u64, u64), Vec<&'a str>);
 
 /// The changelog sections for versions after `after` (or all of them when there is no installed version) up
-/// to and including `upto`, in the order they appear in the file. A heading is `## [0.3.0] - date` or `## 0.3.0`.
+/// to and including `upto`, ordered oldest to newest. A heading is `## [0.3.0] - date` or `## 0.3.0`.
 /// Headings without a release version, such as `## [Unreleased]`, are skipped.
 pub fn changelog_sections(
     text: &str,
     after: Option<(u64, u64, u64)>,
     upto: (u64, u64, u64),
 ) -> String {
-    let mut sections: Vec<String> = Vec::new();
+    let mut sections: Vec<((u64, u64, u64), String)> = Vec::new();
     let mut current: Option<Section<'_>> = None;
-    let flush = |current: &mut Option<Section<'_>>, sections: &mut Vec<String>| {
+    let flush = |current: &mut Option<Section<'_>>,
+                 sections: &mut Vec<((u64, u64, u64), String)>| {
         if let Some((triple, lines)) = current.take() {
             let newer = after.is_none_or(|old| triple > old);
             if newer && triple <= upto {
-                sections.push(lines.join("\n").trim_end().to_string());
+                sections.push((triple, lines.join("\n").trim_end().to_string()));
             }
         }
     };
@@ -348,7 +349,27 @@ pub fn changelog_sections(
         }
     }
     flush(&mut current, &mut sections);
-    sections.join("\n\n")
+    sections.sort_by_key(|(version, _)| *version);
+    sections
+        .into_iter()
+        .map(|(_, section)| section)
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+/// Whether a changelog has a concrete published section for this release (not just older entries).
+fn changelog_has_section(text: &str, version: (u64, u64, u64)) -> bool {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("## "))
+        .any(|heading| {
+            let token = heading
+                .trim_start()
+                .trim_start_matches('[')
+                .split([']', ' '])
+                .next()
+                .unwrap_or("");
+            parse_triple(token) == Some(version)
+        })
 }
 
 /// The `version` of the `[package]` table in a Cargo.toml text.
@@ -707,30 +728,8 @@ pub fn find_release_candidate(
     Ok(best.map(|(_, candidate)| candidate))
 }
 
-/// True when a release body has nothing a person wrote in it: it is empty, or every line is blank, the
-/// `## What's Changed` heading, a `* ... by @... in ...` pull request line, or the `**Full Changelog**:` line
-/// that GitHub generates with `--generate-notes`.
-pub fn notes_are_generated(body: &str) -> bool {
-    body.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .all(|line| {
-            line == "## What's Changed"
-                || line.starts_with("**Full Changelog**:")
-                || is_generated_pull_request_line(line)
-        })
-}
-
-/// A pull request line such as `* Fix export by @someone in https://github.com/owner/repo/pull/12`.
-fn is_generated_pull_request_line(line: &str) -> bool {
-    line.strip_prefix("* ")
-        .and_then(|rest| rest.split_once(" by @"))
-        .is_some_and(|(_, after)| after.contains(" in "))
-}
-
-/// The notes to show for a GitHub release. A body a person wrote is kept. A body that is empty or only
-/// generated is replaced by the CHANGELOG.md sections after the installed version, up to `tag`, read at that
-/// tag. When that fetch fails or finds no sections, the body is kept, so a check never fails over notes.
+/// Cumulative stable notes from the target tag's changelog, with a clearly labelled target-release
+/// fallback if the fetch fails or the changelog lacks the target section. Notes never gate installation.
 fn release_notes(
     releases: &dyn Releases,
     repo: &str,
@@ -738,18 +737,49 @@ fn release_notes(
     installed: &str,
     body: String,
 ) -> String {
-    if !notes_are_generated(&body) {
-        return body;
-    }
+    let display_version = tag.trim_start_matches('v');
     let Some(upto) = parse_tag(tag) else {
-        return body;
+        return format!("What's new in Crtalo {display_version}\n\n{body}");
     };
     let url = format!("https://raw.githubusercontent.com/{repo}/{tag}/CHANGELOG.md");
-    let Ok(text) = releases.fetch_text(&url) else {
-        return body;
+    let fetched = releases.fetch_text(&url);
+    let target_missing = fetched
+        .as_ref()
+        .is_ok_and(|text| !changelog_has_section(text, upto));
+    if let Ok(text) = fetched {
+        let sections = changelog_sections(&text, installed_triple(installed), upto);
+        if !sections.is_empty() && changelog_has_section(&text, upto) {
+            return if installed_triple(installed).is_none() {
+                format!(
+                    "Installed version is unknown; showing all published changelog sections through Crtalo {display_version}.\n\n{sections}"
+                )
+            } else {
+                sections
+            };
+        }
+    }
+    // Keep an available release's own notes useful when the cumulative changelog cannot be
+    // fetched, but be explicit that these are not guaranteed to cover skipped releases.
+    let target = if body.trim().is_empty() {
+        format!("No release notes are available for Crtalo {display_version}.")
+    } else {
+        format!("What's new in Crtalo {display_version}\n\n{}", body.trim())
     };
-    let sections = changelog_sections(&text, installed_triple(installed), upto);
-    if sections.is_empty() { body } else { sections }
+    let target_warning = if target_missing {
+        "The target release is missing from the fetched changelog. "
+    } else {
+        ""
+    };
+    if installed_triple(installed).is_none() {
+        format!(
+            "Installed version is unknown; cumulative notes could not be verified. {target_warning}\n\n{target}"
+        )
+    } else {
+        format!(
+            "Could not load the complete changelog since Crtalo {}. {target_warning}Showing target-release notes only.\n\n{target}",
+            installed.trim_start_matches('v')
+        )
+    }
 }
 
 /// Extracts the lowercase 64-hex sha256 for `filename` from a `SHA256SUMS.txt` file.
@@ -1074,6 +1104,7 @@ fn stable_notes(
     installed: &str,
     upto: (u64, u64, u64),
 ) -> String {
+    let display_version = tag.trim_start_matches('v');
     let spec = format!("{tag}:CHANGELOG.md");
     let show = exec::git(exec, build, &["show", spec.as_str()]);
     let text = show
@@ -1081,9 +1112,18 @@ fn stable_notes(
         .filter(|out| out.success)
         .map(|out| out.stdout)
         .unwrap_or_default();
+    if !changelog_has_section(&text, upto) {
+        return format!(
+            "The target release Crtalo {display_version} has no section in the fetched changelog; cumulative notes are unavailable."
+        );
+    }
     let sections = changelog_sections(&text, installed_triple(installed), upto);
     if sections.is_empty() {
         "No changelog section for this release.".to_string()
+    } else if installed_triple(installed).is_none() {
+        format!(
+            "Installed version is unknown; showing all published changelog sections through Crtalo {display_version}.\n\n{sections}"
+        )
     } else {
         sections
     }

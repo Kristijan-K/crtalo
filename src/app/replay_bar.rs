@@ -26,15 +26,21 @@ pub enum Speed {
     Two,
     /// Four times natural pace.
     Four,
+    /// Eight times natural pace.
+    Eight,
+    /// Ten times natural pace.
+    Ten,
 }
 
 impl Speed {
-    pub const ALL: [Speed; 5] = [
+    pub const ALL: [Speed; 7] = [
         Speed::Half,
         Speed::One,
         Speed::OneHalf,
         Speed::Two,
         Speed::Four,
+        Speed::Eight,
+        Speed::Ten,
     ];
 
     /// The drawing speed multiplier: 1 is natural pace, 2 twice as fast, 0.5 half speed.
@@ -45,6 +51,8 @@ impl Speed {
             Speed::OneHalf => 1.5,
             Speed::Two => 2.0,
             Speed::Four => 4.0,
+            Speed::Eight => 8.0,
+            Speed::Ten => 10.0,
         }
     }
 
@@ -70,6 +78,8 @@ pub struct ReplayBar {
     pub duration: f32,
     pub playing: bool,
     pub speed: Speed,
+    /// Whether the replay cursor (pencil) is visible. Independent of stroke animation.
+    pub show_tip: bool,
     /// Whether the pen draws each scene, or the finished drawing is shown on slides. Session only.
     pub style: Style,
     /// A hold that replaces every scene's own, in seconds: the hold after drawing in Draw, or the
@@ -145,6 +155,7 @@ impl ReplayBar {
             duration,
             playing: false,
             speed,
+            show_tip: true,
             style,
             scene_hold,
             stages,
@@ -167,9 +178,9 @@ impl ReplayBar {
     fn moment(&self, seconds: f32) -> Document {
         match (&self.scene_plan, self.canvas) {
             (Some(plan), Some(canvas)) => {
-                scene_frame::frame(plan, &self.document, seconds, canvas, true, None)
+                scene_frame::frame(plan, &self.document, seconds, canvas, self.show_tip, None)
             }
-            _ => self.prepared.moment(&self.document, seconds, true),
+            _ => self.prepared.moment(&self.document, seconds, self.show_tip),
         }
     }
 
@@ -196,6 +207,12 @@ impl ReplayBar {
     /// Changes the pace and keeps the same place in the drawing.
     pub fn set_speed(&mut self, speed: Speed) {
         self.rebuild(speed, self.style, self.scene_hold);
+    }
+
+    /// Shows or hides the pencil without changing the replayed stroke frames.
+    pub fn set_show_tip(&mut self, show_tip: bool) {
+        self.show_tip = show_tip;
+        self.seek(self.position);
     }
 
     /// Replaces every scene's hold, or restores their own holds with None. Keeps the place.
@@ -341,6 +358,12 @@ impl AppState {
     pub fn set_replay_speed(&mut self, speed: Speed) {
         if let Some(bar) = self.replay_bar.as_mut() {
             bar.set_speed(speed);
+        }
+    }
+
+    pub fn set_replay_show_tip(&mut self, show_tip: bool) {
+        if let Some(bar) = self.replay_bar.as_mut() {
+            bar.set_show_tip(show_tip);
         }
     }
 
@@ -572,6 +595,17 @@ mod tests {
         s
     }
 
+    fn open_scenes_with_stroke() -> AppState {
+        let mut document = three_scenes();
+        let mut stroke = stroked();
+        document.elements.push(stroke.elements.remove(0));
+        let mut s = crate::app::tests::state();
+        s.store = crate::scene::Store::new(document).unwrap();
+        s.canvas_size = CANVAS;
+        s.open_replay();
+        s
+    }
+
     fn position(s: &AppState) -> f32 {
         s.replay_bar.as_ref().expect("a replay").position
     }
@@ -643,7 +677,100 @@ mod tests {
         assert_eq!(Speed::OneHalf.multiplier(), 1.5);
         assert_eq!(Speed::Two.multiplier(), 2.0);
         assert_eq!(Speed::Four.multiplier(), 4.0);
-        assert_eq!(Speed::ALL.len(), 5);
+        assert_eq!(Speed::Eight.multiplier(), 8.0);
+        assert_eq!(Speed::Ten.multiplier(), 10.0);
+        assert_eq!(Speed::ALL.len(), 7);
+    }
+
+    #[test]
+    fn hiding_the_pencil_keeps_the_animated_frame_and_setting_across_rebuilds() {
+        let mut bar = ReplayBar::new(stroked(), Speed::One, None, None, false, None);
+        bar.seek(bar.duration * 0.35);
+        let drawn = bar.frame.clone();
+        assert!(
+            drawn
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("crtalo-replay-tool-"))
+        );
+        bar.set_show_tip(false);
+        let hidden = &bar.frame;
+        assert!(
+            !hidden
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("crtalo-replay-tool-"))
+        );
+        assert!(
+            hidden
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("crtalo-replay-0-")),
+            "stroke reveal continues without the pencil"
+        );
+        bar.set_speed(Speed::Ten);
+        assert!(!bar.show_tip);
+        assert!(
+            !bar.frame
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("crtalo-replay-tool-"))
+        );
+    }
+
+    #[test]
+    fn scene_replay_seek_hold_and_style_rebuilds_keep_pencil_visibility() {
+        let mut s = open_scenes_with_stroke();
+        let first = s.replay_bar.as_ref().unwrap().scene_starts()[0].1;
+        let duration = s.replay_bar.as_ref().unwrap().duration;
+        // Find an actual scene-animation frame with a cursor. Fixed offsets can land in a pen-up
+        // travel or scene-transition gap, where neither visibility setting paints a tip.
+        let tip_time = (0..1000)
+            .find_map(|i| {
+                let t = first + (duration - first) * i as f32 / 1000.0;
+                s.seek_replay(t);
+                s.replay_bar
+                    .as_ref()
+                    .unwrap()
+                    .frame
+                    .elements
+                    .iter()
+                    .any(|e| e.id.starts_with("crtalo-replay-tool-"))
+                    .then_some(t)
+            })
+            .expect("scene animation has a moment with a visible pencil");
+
+        s.set_replay_show_tip(false);
+        let no_pencil = |s: &AppState| {
+            !s.replay_bar
+                .as_ref()
+                .unwrap()
+                .frame
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("crtalo-replay-tool-"))
+        };
+        assert!(no_pencil(&s), "scene_frame hides the cursor when requested");
+        s.seek_replay(tip_time);
+        assert!(no_pencil(&s), "seeking keeps the hidden-cursor setting");
+        s.set_replay_hold(Some(2.0));
+        assert!(no_pencil(&s), "rebuilding for a hold keeps the setting");
+        s.set_replay_style(Style::Slides);
+        assert!(no_pencil(&s), "switching to Slides keeps the setting");
+        s.set_replay_style(Style::Draw);
+        assert!(no_pencil(&s), "switching back to Draw keeps the setting");
+        s.seek_replay(tip_time);
+        s.set_replay_show_tip(true);
+        assert!(
+            s.replay_bar
+                .as_ref()
+                .unwrap()
+                .frame
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("crtalo-replay-tool-")),
+            "the pencil can be shown again"
+        );
     }
 
     #[test]

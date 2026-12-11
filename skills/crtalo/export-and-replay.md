@@ -86,6 +86,7 @@ Results give absolute paths. Report the path you were given. Do not build one yo
 
 ## Replays
 
+- In the live replay bar, **Pencil on/off** toggles the moving pencil independently of the animated strokes. It remains in effect while seeking or changing replay settings; an export opened from the bar starts with the same choice. The replay bar offers speeds through 10×.
 - A replay plays the strokes in the order they were drawn. Shapes appear as their outline first and then as their final form. Plain labels (text, sticky notes, shape labels and pins) are written a character at a time; code, Markdown and table cards replay as a plain outline and then their finished card.
 - The last frame is the finished drawing. A timeline's clock and milestone pauses are part of the replay, not extra frames.
 - Choose `seconds` for the length of the drawing: 8–12 for a short hand drawing is a reasonable start.

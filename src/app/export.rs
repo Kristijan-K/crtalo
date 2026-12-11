@@ -183,6 +183,7 @@ impl AppState {
                 spec::MAX_SECONDS
             };
             state.style = bar.style;
+            state.show_tip = bar.show_tip;
             state.pace = match bar.style {
                 Style::Draw => ExportPaceMode::Speed,
                 Style::Slides => ExportPaceMode::Natural,
