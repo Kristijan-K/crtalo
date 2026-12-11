@@ -8,6 +8,23 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
+## Unreleased
+
+### Added
+
+- The in-app AI panel can run Claude Code, Codex, Antigravity (`agy`) or Gemini CLI as well as OpenCode. Choose the agent with the **Agent** button in **AI & chat setup**; the agents found on your PATH are marked. The panel still runs one agent with no switching per prompt.
+- The model field works for every agent: for OpenCode it is `provider/model`, for the others it is that agent's own model name, and an empty field uses the agent's default. Claude Code offers `sonnet`, `opus` and `haiku`.
+- Each agent's run reaches Crtalo's canvas tools through its own endpoint, `/mcp/run/<id>` on the local service, with the same bearer token.
+
+### Changed
+
+- Settings show **Agent: <name> · <model or default>**. The OpenCode server line appears only when OpenCode is the agent.
+
+### Upgrade notes
+
+- Nothing to do. Existing settings have no agent set, so the AI panel keeps running OpenCode with the same server and model.
+- Claude Code and Codex are tested with fake programs and the installed CLIs' flags; their real output has not yet been checked end to end. Antigravity and Gemini CLI are not verified against their programs in this release.
+
 ## [0.5.1] - 2026-12-10
 
 ### Fixed
