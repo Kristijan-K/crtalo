@@ -67,7 +67,7 @@ impl Http {
             .build()
             .map_err(|error| format!("cannot start the HTTP client: {error}"))?;
         Ok(Self {
-            url: format!("http://127.0.0.1:{}/mcp", target.port),
+            url: service_url(target.port),
             token_file: target.token_file.clone(),
             client,
         })
@@ -114,6 +114,11 @@ impl Forward for Http {
             .map_err(|_| Failure::Other("a reply that is not JSON".into()))?;
         Ok(Some(value.to_string()))
     }
+}
+
+/// The MCP address of the service on this computer. Shared with `crtalo selftest`.
+pub(crate) fn service_url(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/mcp")
 }
 
 fn read_token(path: &Path) -> Result<String, Failure> {
@@ -238,6 +243,12 @@ pub fn parse(args: &[String]) -> Result<Target, String> {
             other => return Err(format!("Unknown option {other}. {USAGE}")),
         }
     }
+    target(port, token_file)
+}
+
+/// The target from an optional port and token file. The installed service's port and the service's
+/// own token file are the defaults. Shared with `crtalo selftest`.
+pub(crate) fn target(port: Option<u16>, token_file: Option<PathBuf>) -> Result<Target, String> {
     let dirs = paths::try_current()?;
     Ok(Target {
         port: port
