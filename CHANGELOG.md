@@ -10,7 +10,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
-## [0.8.0] - 2026-12-11
+## [0.8.0] - 2026-12-12
 
 ### Added
 
