@@ -32,13 +32,29 @@ Each request works in its own folder inside Crtalo's private state directory. Cr
 
 The model draws as it works. You see live strokes, and you can pause, take the pen yourself, stop, or send a follow-up. Each AI run is one undo step. Starting a gesture on the canvas cancels an AI run that is still going, so the two cannot collide.
 
-## OpenCode skill
+## The Crtalo skill for every agent
 
-`crtalo install` (which `bin/install` and `bin\install.ps1` run after building) copies `skills/crtalo` to `~/.config/opencode/skills/crtalo/` and replaces only that folder, so other skills and `opencode.json` are never touched. If OpenCode is not installed, the rest of the install still runs and the skill is skipped; [Installing Crtalo](install.md) covers the install commands.
+`crtalo install` (which `bin/install` and `bin\install.ps1` run after building) and every update write the skill once, to `<data>/skills/crtalo/`, where `<data>` is Crtalo's data folder (`~/.local/share/crtalo` on Linux; the platform's application-data folder elsewhere). Then each coding agent on the machine gets a link to that one copy in its own skills folder, so an update changes every agent at once:
 
-OpenCode offers the skill when someone asks for a drawing, a sketch, a flowchart or sequence diagram, an architecture or ERD (swimlanes, databases, cardinalities), a wireframe, an annotated screenshot, or a replay video. `SKILL.md` gives the workflow and says which reference to read: `hand-drawing.md`, `diagrams.md`, `architecture.md`, `timeline.md`, `charts.md`, `annotate.md`, `export-and-replay.md` and `tools.md` (every tool and argument, errors and warnings). `examples/` holds complete call sequences for eleven pictures. The same files are MCP resources at `crtalo://skill/<file>` (start with `crtalo://skill/SKILL.md`), and the server instructions tell a client to load the skill when it has one. `cargo test` checks every example against the tool schema and runs its drawing calls, so the examples cannot drift from the server.
+| Agent | Skills folder |
+|---|---|
+| OpenCode | `~/.config/opencode/skills/crtalo` |
+| Claude Code | `~/.claude/skills/crtalo` |
+| Codex | `~/.agents/skills/crtalo` (OpenCode and Gemini CLI read this folder too) |
+| Antigravity (`agy`) | `~/.gemini/config/skills/crtalo` |
+| Gemini CLI | `~/.gemini/skills/crtalo` |
 
-To verify it, check that `~/.config/opencode/skills/crtalo/SKILL.md` exists. `crtalo doctor` also checks the installed skill and the OpenCode entry.
+An agent counts as present when its config folder exists or its program is on PATH. An agent that is not present is skipped, and the install still succeeds. Each install prints one line per agent: linked, already linked, replaced, shadowed, skipped or copied. On Windows, where Crtalo does not make links, each folder gets a copy instead.
+
+The install never takes over a folder that is yours. If a `crtalo` folder or link in an agent's skills folder does not point at Crtalo's copy and has no Crtalo `VERSION` file, it is left alone and reported as shadowed. The one exception is an older Crtalo copy, one with a `VERSION` file from Crtalo, such as the OpenCode copy that earlier installs wrote; that copy is replaced by the link. `crtalo uninstall` removes only the links that point at Crtalo's copy, the managed copies, and then the shared copy. Your other skills and every agent's own config folder are kept.
+
+For an agent that is not in this table, install the skill from the shared copy with the `skills` CLI: `npx skills add <data>/skills -g -a <agent>`, where `<data>` is the data folder above. Crtalo does not use `npx skills add` itself, because it needs Node 22.20 or later, fetches from git, and would track the repository rather than the build you installed.
+
+`crtalo doctor` has one skill line per present agent: linked to this build, a stale build, missing, or shadowed by your own folder.
+
+Every agent with the skill offers it when someone asks for a drawing, a sketch, a flowchart or sequence diagram, an architecture or ERD (swimlanes, databases, cardinalities), a wireframe, an annotated screenshot, or a replay video. `SKILL.md` gives the workflow and says which reference to read: `hand-drawing.md`, `diagrams.md`, `architecture.md`, `timeline.md`, `charts.md`, `annotate.md`, `export-and-replay.md` and `tools.md` (every tool and argument, errors and warnings). `examples/` holds complete call sequences for eleven pictures. The same files are MCP resources at `crtalo://skill/<file>` (start with `crtalo://skill/SKILL.md`), and the server instructions tell a client to load the skill when it has one. `cargo test` checks every example against the tool schema and runs its drawing calls, so the examples cannot drift from the server.
+
+To verify it, check that `SKILL.md` exists in the agent's skills folder above (it is a link to the shared copy). `crtalo doctor` checks the skill for each agent it finds, and the OpenCode entry.
 
 ## MCP service
 

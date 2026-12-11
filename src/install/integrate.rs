@@ -1,8 +1,10 @@
 //! The files Crtalo writes into the desktop: the launcher entry and icons on Linux, the Start-menu
-//! shortcut on Windows, and the OpenCode skill on every system. A file Crtalo wrote is replaced on
-//! every install. A file a person wrote is left alone.
+//! shortcut on Windows, and the Crtalo skill for every coding agent on the machine. The skill is one
+//! shared copy under the data folder, and each present agent's skills folder links to it (Windows
+//! copies it). A file Crtalo wrote is replaced on every install. A file a person wrote is left alone.
 
-use super::swap::{replace_dir, write_atomic};
+use super::swap::{replace_dir, write_atomic, write_synced};
+use crate::agents::{self, Agent, SKILL_NAME};
 use crate::canvas_api::skill;
 use crate::paths::Dirs;
 use crate::version;
@@ -29,12 +31,62 @@ pub struct IntegrationReport {
     /// Desktop entries that a person wrote, which were left as they are.
     pub skipped_customised: Vec<PathBuf>,
     pub warnings: Vec<String>,
-    /// Things that were not done on purpose, such as the skill when OpenCode is not installed.
+    /// Things that were not done on purpose.
     pub notes: Vec<String>,
+    /// What happened to the skill in each agent's skills folder, in table order.
+    pub skills: Vec<SkillLink>,
+}
+
+/// What linking the skill did in one agent's skills folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkillOutcome {
+    /// A new link (or, where links are not used, a new copy) of the shared skill was made.
+    Linked,
+    /// The folder already links to the shared skill.
+    AlreadyLinked,
+    /// An older Crtalo copy of the skill was replaced by a link.
+    Replaced,
+    /// The person's own folder or link is in the way, so it was left alone.
+    Shadowed,
+    /// The agent is not set up on this machine.
+    Skipped,
+    /// The shared skill was copied in, because this platform does not link.
+    Copied,
+}
+
+/// One agent's skills folder and what was done to it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkillLink {
+    pub agent: Agent,
+    pub path: PathBuf,
+    pub outcome: SkillOutcome,
+}
+
+impl SkillLink {
+    /// The one line the installer prints for this agent.
+    pub fn line(&self) -> String {
+        let name = self.agent.name();
+        let path = self.path.display();
+        match self.outcome {
+            SkillOutcome::Linked => format!("Skill for {name}: linked at {path}"),
+            SkillOutcome::AlreadyLinked => format!("Skill for {name}: already linked at {path}"),
+            SkillOutcome::Replaced => {
+                format!("Skill for {name}: replaced an older copy at {path} with a link")
+            }
+            SkillOutcome::Shadowed => format!(
+                "Skill for {name}: left {path} alone, it is your own. Delete it to let Crtalo link the skill."
+            ),
+            SkillOutcome::Skipped => {
+                format!("Skill for {name}: skipped, {name} is not set up on this machine")
+            }
+            SkillOutcome::Copied => format!("Skill for {name}: copied to {path}"),
+        }
+    }
 }
 
 /// Writes the launcher entry, icons and skill. `live` is false for a scratch `CRTALO_HOME`: then no
-/// desktop or Windows shell is touched and no cache-refresh command runs.
+/// desktop or Windows shell is touched, no cache-refresh command runs, and the real PATH is not
+/// searched for agents (an agent counts as present only when its config folder is in the scratch home).
 pub fn integrate(dirs: &Dirs, live: bool) -> IntegrationReport {
     let mut report = IntegrationReport::default();
     if cfg!(target_os = "linux") {
@@ -43,16 +95,16 @@ pub fn integrate(dirs: &Dirs, live: bool) -> IntegrationReport {
     if cfg!(windows) {
         windows_shortcut(dirs, live, &mut report);
     }
-    if dirs.opencode_config.is_dir() {
-        match install_skill(dirs) {
-            Ok(path) => report.written.push(path),
-            Err(e) => report.warnings.push(e),
+    match install_skill(dirs) {
+        Ok(path) => {
+            report.written.push(path);
+            let on_path = |agent: Agent| live && agent.on_path();
+            let present = |agent: Agent| agent.is_present(dirs, on_path(agent));
+            let (skills, warnings) = link_skills(dirs, &present, !cfg!(unix));
+            report.skills = skills;
+            report.warnings.extend(warnings);
         }
-    } else {
-        report.notes.push(format!(
-            "OpenCode is not installed ({} is missing), so the OpenCode skill was not installed.",
-            dirs.opencode_config.display()
-        ));
+        Err(e) => report.warnings.push(e),
     }
     report
 }
@@ -203,22 +255,165 @@ fn is_legacy_entry(text: &str, launcher: &Path) -> bool {
         && lines.contains(&"Icon=crtalo")
 }
 
-/// Writes the OpenCode skill from the files compiled into this build. It replaces only its own folder,
-/// so the other skills and `opencode.json` are never touched.
+/// Writes the one shared copy of the Crtalo skill, from the files compiled into this build, to
+/// `agents::canonical_skill_dir`. It replaces only that folder, so no agent's folder is touched.
 pub fn install_skill(dirs: &Dirs) -> Result<PathBuf, String> {
-    let skills = dirs.opencode_config.join("skills");
-    let target = skills.join("crtalo");
-    let staging = skills.join("crtalo.new");
+    let target = agents::canonical_skill_dir(dirs);
+    let staging = target.with_file_name(format!("{SKILL_NAME}.new"));
     if fs::symlink_metadata(&staging).is_ok() {
         fs::remove_dir_all(&staging)
             .map_err(|e| format!("Could not clear {}: {e}", staging.display()))?;
     }
     for file in skill::FILES {
-        super::swap::write_synced(&staging.join(file.path), file.text.as_bytes())?;
+        write_synced(&staging.join(file.path), file.text.as_bytes())?;
     }
-    super::swap::write_synced(&staging.join("VERSION"), version::long().as_bytes())?;
+    write_synced(&staging.join("VERSION"), version::long().as_bytes())?;
     replace_dir(&staging, &target)?;
     Ok(target)
+}
+
+/// Puts the shared skill into every agent's skills folder. Each entry of `agents::skill_targets` whose
+/// agent `is_present` gets a link to the shared copy (a copy of it when `copy` is set). An absent agent
+/// is reported as skipped. Returns one entry per target and any errors as warnings.
+pub fn link_skills(
+    dirs: &Dirs,
+    is_present: &dyn Fn(Agent) -> bool,
+    copy: bool,
+) -> (Vec<SkillLink>, Vec<String>) {
+    let canonical = agents::canonical_skill_dir(dirs);
+    let mut links = Vec::new();
+    let mut warnings = Vec::new();
+    for (agent, path) in agents::skill_targets(dirs) {
+        if !is_present(agent) {
+            links.push(SkillLink {
+                agent,
+                path,
+                outcome: SkillOutcome::Skipped,
+            });
+            continue;
+        }
+        match link_one(&canonical, &path, copy) {
+            Ok(outcome) => links.push(SkillLink {
+                agent,
+                path,
+                outcome,
+            }),
+            Err(e) => warnings.push(e),
+        }
+    }
+    (links, warnings)
+}
+
+/// Makes `path` reach the shared copy, following the rules for what is already there: a link to the
+/// shared copy stays; a dangling link to it is recreated; an older Crtalo copy (a folder with a
+/// `VERSION` file) is replaced; anything else is the person's own and is left alone.
+fn link_one(canonical: &Path, path: &Path, copy: bool) -> Result<SkillOutcome, String> {
+    let fresh = if copy {
+        SkillOutcome::Copied
+    } else {
+        SkillOutcome::Linked
+    };
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            place(canonical, path, copy)?;
+            return Ok(fresh);
+        }
+        Err(e) => return Err(format!("Could not look at {}: {e}", path.display())),
+    };
+    if meta.file_type().is_symlink() {
+        if !points_at(path, canonical) {
+            return Ok(SkillOutcome::Shadowed);
+        }
+        if path.exists() {
+            return Ok(SkillOutcome::AlreadyLinked);
+        }
+        fs::remove_file(path).map_err(|e| format!("Could not replace {}: {e}", path.display()))?;
+        place(canonical, path, copy)?;
+        return Ok(fresh);
+    }
+    if meta.is_dir() && path.join("VERSION").is_file() {
+        fs::remove_dir_all(path)
+            .map_err(|e| format!("Could not replace {}: {e}", path.display()))?;
+        place(canonical, path, copy)?;
+        return Ok(if copy {
+            SkillOutcome::Copied
+        } else {
+            SkillOutcome::Replaced
+        });
+    }
+    Ok(SkillOutcome::Shadowed)
+}
+
+/// Whether the symlink `link` points at the shared copy. A relative target is read from the link's
+/// folder, and a dangling link still counts when its target is the shared copy's path.
+pub(crate) fn points_at(link: &Path, canonical: &Path) -> bool {
+    let Ok(target) = fs::read_link(link) else {
+        return false;
+    };
+    let target = if target.is_relative() {
+        link.parent().unwrap_or(Path::new(".")).join(&target)
+    } else {
+        target
+    };
+    if target == canonical {
+        return true;
+    }
+    matches!(
+        (fs::canonicalize(&target), fs::canonicalize(canonical)),
+        (Ok(a), Ok(b)) if a == b
+    )
+}
+
+/// Creates `path` as a link to the shared copy, or as a copy of it, creating its parent folder first.
+fn place(canonical: &Path, path: &Path, copy: bool) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
+    }
+    if copy {
+        copy_dir(canonical, path)
+    } else {
+        make_link(canonical, path)
+    }
+}
+
+#[cfg(unix)]
+fn make_link(canonical: &Path, path: &Path) -> Result<(), String> {
+    std::os::unix::fs::symlink(canonical, path).map_err(|e| {
+        format!(
+            "Could not link {} to {}: {e}",
+            path.display(),
+            canonical.display()
+        )
+    })
+}
+
+/// Platforms without links (Windows) get a copy of the folder instead.
+#[cfg(not(unix))]
+fn make_link(canonical: &Path, path: &Path) -> Result<(), String> {
+    copy_dir(canonical, path)
+}
+
+/// Copies the folder `from` to `to`, recursively.
+fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+    fs::create_dir_all(to).map_err(|e| format!("Could not create {}: {e}", to.display()))?;
+    let entries =
+        fs::read_dir(from).map_err(|e| format!("Could not read {}: {e}", from.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("Could not read {}: {e}", from.display()))?;
+        let target = to.join(entry.file_name());
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("Could not read {}: {e}", entry.path().display()))?;
+        if kind.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)
+                .map_err(|e| format!("Could not copy to {}: {e}", target.display()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Runs a helper program with its output discarded. Returns whether it ran and succeeded.
