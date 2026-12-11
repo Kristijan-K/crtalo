@@ -14,15 +14,18 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
-- Presentation drawings can set an intro duration and speed, draw with a pencil, and hide the toolbar during the intro.
-- Replay can optionally use a pencil, and replays run faster.
-- Upgrade notes accumulate across versions so an update shows all relevant notes since the installed version.
-- MCP scenes and PsychoScript support.
+- Slide intros are optional and off by default. When enabled, each visited slide animates after its transition, using its saved duration and speed; the intro can show or hide the pencil. The `scenes` MCP tool and PsychoScript's `canvas.scenes` can configure the four intro settings: duration, speed, pencil visibility and toolbar visibility.
+- Replay keeps drawing with the pencil hidden and adds 8× and 10× speed presets. The selected pencil setting carries through to the exported replay.
+- The updater shows the full changelog notes, including upgrade notes, for every skipped release. If a changelog is unavailable, it explicitly warns that only the target release's notes are shown.
+- The presenter bar can still be cycled through Full, Pages and Hidden with **H**.
+
+### Changed
+
 - Clarified experimental script sessions, effort guidance and recovery after errors, with a multi-call example; corrected the documented Rust toolchain version.
 
 ### Fixed
 
-- Manual replay now uses the correct viewport.
+- Pressing **R** for manual replay now preserves and restores the editor viewport.
 
 ### Upgrade notes
 
