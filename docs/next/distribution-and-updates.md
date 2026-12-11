@@ -100,6 +100,8 @@ The updater builds in **its own clean checkout** (`<data>/source`, a clone of `s
 
 **Phase A: prepare (safe to cancel at any point)**
 1. `git fetch --tags` in the build checkout. Pick the newest signed tag newer than the installed version (or `origin/main` on edge). Show the changelog section(s) being skipped over, including their Upgrade notes.
+   Stable update notes are cumulative: the target tag's `CHANGELOG.md` is filtered by semantic version to include every published section after the installed version through the target (excluding Unreleased and prereleases). If that fetch cannot provide those sections, the updater labels the target release notes as incomplete rather than implying they cover skipped releases. An unknown installed version is called out explicitly.
+   Bootstrap limitation: an older installed binary still runs its own pre-install UI and updater, so it cannot gain cumulative-note behavior before installing this release. This release's updater can show its notes only to users already running it; users arriving from older binaries get the old UI behavior for that one upgrade. Offline/fetch failures continue to fall back to target-release notes and do not block secure update verification or installation.
 2. Preflight: disk space, `rustup` present (it installs the pinned 1.98.1 from `rust-toolchain.toml` by itself), platform build tools present (section 10). Fail with the exact install command if not.
 3. Check out the tag, `git verify-tag`, `cargo build --locked --release`.
 4. Verify the new binary without touching real data: `new --version` matches the tag; `new doctor --dry-run-migrations` runs the migrations against a temp copy of the config and data files; a headless export of a bundled demo drawing succeeds.

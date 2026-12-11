@@ -738,18 +738,28 @@ fn release_notes(
     installed: &str,
     body: String,
 ) -> String {
-    if !notes_are_generated(&body) {
-        return body;
-    }
     let Some(upto) = parse_tag(tag) else {
-        return body;
+        return format!("What's new in Crtalo {tag}\n\n{body}");
     };
     let url = format!("https://raw.githubusercontent.com/{repo}/{tag}/CHANGELOG.md");
-    let Ok(text) = releases.fetch_text(&url) else {
-        return body;
+    if let Ok(text) = releases.fetch_text(&url) {
+        let sections = changelog_sections(&text, installed_triple(installed), upto);
+        if !sections.is_empty() {
+            return sections;
+        }
+    }
+    // Keep an available release's own notes useful when the cumulative changelog cannot be
+    // fetched, but be explicit that these are not guaranteed to cover skipped releases.
+    let target = if body.trim().is_empty() {
+        format!("No release notes are available for Crtalo {tag}.")
+    } else {
+        format!("What's new in Crtalo {tag}\n\n{}", body.trim())
     };
-    let sections = changelog_sections(&text, installed_triple(installed), upto);
-    if sections.is_empty() { body } else { sections }
+    if installed_triple(installed).is_none() {
+        format!("Installed version is unknown; cumulative notes could not be verified.\n\n{target}")
+    } else {
+        format!("Could not load the complete changelog since Crtalo {}. Showing target-release notes only.\n\n{target}", installed.trim_start_matches('v'))
+    }
 }
 
 /// Extracts the lowercase 64-hex sha256 for `filename` from a `SHA256SUMS.txt` file.
