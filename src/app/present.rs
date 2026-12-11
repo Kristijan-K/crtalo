@@ -609,6 +609,49 @@ impl AppState {
         self.edit_slides(|s| s.controls = controls);
     }
 
+    /// Toggle automatic slide introductions.
+    pub fn toggle_slide_intro(&mut self) {
+        let on = !self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .is_some_and(|s| s.intro);
+        self.edit_slides(|s| s.intro = on);
+    }
+
+    /// Cycle bounded intro durations: 1.5, 3 and 6 seconds.
+    pub fn cycle_slide_intro_duration(&mut self) {
+        let current = self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .map_or(3.0, |s| s.intro_duration);
+        let next = if current < 2.0 {
+            3.0
+        } else if current < 4.0 {
+            6.0
+        } else {
+            1.5
+        };
+        self.edit_slides(|s| s.intro_duration = next);
+    }
+
+    /// Toggle the visible intro pencil.
+    pub fn toggle_slide_intro_pencil(&mut self) {
+        let on = !self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .is_some_and(|s| s.intro_pencil);
+        self.edit_slides(|s| s.intro_pencil = on);
+    }
+
     /// The presenter HUD's Loop toggle: whether the show starts again after its last slide.
     pub fn toggle_loop(&mut self) {
         self.edit_slides(|s| s.looping = !s.looping);
@@ -1569,6 +1612,7 @@ mod tests {
             auto_advance: true,
             looping,
             controls: Default::default(),
+            ..Default::default()
         });
     }
 

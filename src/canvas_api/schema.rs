@@ -546,7 +546,7 @@ fn scenes() -> Tool {
         title: "Replay scenes",
         read_only: false,
         destructive: false,
-        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop, controls}. Example: {"set":[{"at":[40,40],"box":[480,300],"label":"Ink"}]} or {"suggest":"preview"}"##,
+        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop, controls, intro, intro_speed, intro_pencil, intro_duration}. Example: {"set":[{"at":[40,40],"box":[480,300],"label":"Ink"}]} or {"suggest":"preview"}"##,
         schema: object(
             &[],
             json!({
@@ -570,6 +570,10 @@ fn scenes() -> Tool {
                     "auto_advance": {"type":"boolean","description":"Presentation advances by itself"},
                     "loop": {"type":"boolean","description":"Presentation loops"},
                     "controls": {"type":"string","enum":["full","pages","none"],"description":"Presenter bar the presentation starts with: full, pages (just slide navigation) or none"},
+                    "intro": {"type":"boolean","description":"Automatically draw each slide's assigned elements on entry; off by default"},
+                    "intro_speed": {"type":"number","minimum":0.25,"maximum":4,"description":"Intro drawing pace multiplier"},
+                    "intro_pencil": {"type":"boolean","description":"Show the pencil cursor during slide introductions"},
+                    "intro_duration": {"type":"number","minimum":0.5,"maximum":12,"description":"Target maximum intro duration in seconds"},
                 })),
             }),
         ),

@@ -189,7 +189,7 @@ pub struct SceneSettings {
 /// How a drawing's slides behave: the defaults for every scene and the presentation's controls.
 /// Each field is left out of the file while it has its default, so a drawing that never sets one
 /// is saved as before.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SlideSettings {
     /// Seconds each scene stays on screen when the scene sets no time of its own. Absent means 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -203,6 +203,55 @@ pub struct SlideSettings {
     /// How much of the presenter bar a presentation starts with. Absent means full.
     #[serde(default, skip_serializing_if = "is_full_controls")]
     pub controls: PresentControls,
+    /// Automatically draw the assigned elements when each slide is shown. Off by default.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub intro: bool,
+    /// Intro drawing pace multiplier, clamped to 0.25–4.
+    #[serde(
+        default = "default_intro_speed",
+        skip_serializing_if = "is_intro_speed"
+    )]
+    pub intro_speed: f32,
+    /// Show the animated pencil cursor during slide intros.
+    #[serde(default = "default_intro_pencil", skip_serializing_if = "is_true")]
+    pub intro_pencil: bool,
+    /// Target duration in seconds (0.5–12); intro drawing is paced to fit.
+    #[serde(
+        default = "default_intro_duration",
+        skip_serializing_if = "is_intro_duration"
+    )]
+    pub intro_duration: f32,
+}
+
+fn default_intro_speed() -> f32 {
+    1.0
+}
+fn default_intro_pencil() -> bool {
+    true
+}
+fn default_intro_duration() -> f32 {
+    3.0
+}
+fn is_intro_speed(v: &f32) -> bool {
+    *v == 1.0
+}
+fn is_intro_duration(v: &f32) -> bool {
+    *v == 3.0
+}
+
+impl Default for SlideSettings {
+    fn default() -> Self {
+        Self {
+            show_for: None,
+            auto_advance: false,
+            looping: false,
+            controls: PresentControls::Full,
+            intro: false,
+            intro_speed: 1.0,
+            intro_pencil: true,
+            intro_duration: 3.0,
+        }
+    }
 }
 
 /// How much of the presenter bar a presentation shows. The presenter can cycle through these
@@ -1690,6 +1739,37 @@ mod timeline_serde_tests {
         let mut slides_only = Document::default();
         slides_only.meta.slides = Some(SlideSettings::default());
         assert_eq!(required_features(&slides_only).len(), 1);
+    }
+
+    #[test]
+    fn legacy_slide_settings_default_intro_off_and_omit_intro_fields_when_saved() {
+        let text = r#"{"version":2,"meta":{"title":"","slides":{"show_for":8,"controls":"pages"}},"elements":[]}"#;
+        let document: Document = serde_json::from_str(text).unwrap();
+        let settings = document.meta.slides.as_ref().unwrap();
+        assert!(!settings.intro);
+        assert_eq!(settings.intro_speed, 1.0);
+        assert!(settings.intro_pencil);
+        assert_eq!(settings.intro_duration, 3.0);
+        assert_eq!(settings.controls, PresentControls::Pages);
+        let saved = serde_json::to_string(&document).unwrap();
+        assert!(!saved.contains("intro"), "{saved}");
+        assert!(saved.contains("scene-slides"));
+    }
+
+    #[test]
+    fn non_default_intro_settings_round_trip() {
+        let mut document = Document::default();
+        document.meta.slides = Some(SlideSettings {
+            intro: true,
+            intro_speed: 2.0,
+            intro_pencil: false,
+            intro_duration: 6.0,
+            ..Default::default()
+        });
+        let saved = serde_json::to_string(&document).unwrap();
+        let loaded: Document = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.meta.slides, document.meta.slides);
+        assert!(required_features(&loaded).contains(&SLIDES_FEATURE.to_owned()));
     }
 
     #[test]

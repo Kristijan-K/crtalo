@@ -1169,6 +1169,9 @@ pub(super) fn file_menu(
     scenes: bool,
     auto_advance: bool,
     controls: crate::scene::PresentControls,
+    intro: bool,
+    intro_duration: f32,
+    intro_pencil: bool,
     previews: &[Preview],
     thumbs: Option<&Assets>,
     w: f32,
@@ -1286,6 +1289,47 @@ pub(super) fn file_menu(
                     .unwrap_or_default()
                     .cycled();
                 s.set_present_controls(next);
+            }),
+        )
+        .child(
+            item(
+                "menu-slide-intro",
+                if intro {
+                    "✓ Slide intro"
+                } else {
+                    "Slide intro"
+                },
+                "",
+            )
+            .on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.toggle_slide_intro();
+            }),
+        )
+        .child(
+            item(
+                "menu-slide-intro-duration",
+                &format!("Intro length: {:.1}s", intro_duration),
+                "",
+            )
+            .on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.cycle_slide_intro_duration();
+            }),
+        )
+        .child(
+            item(
+                "menu-slide-intro-pencil",
+                if intro_pencil {
+                    "Intro pencil: visible"
+                } else {
+                    "Intro pencil: hidden"
+                },
+                "",
+            )
+            .on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.toggle_slide_intro_pencil();
             }),
         )
         .child(el().h(1.0).fill(p.border))

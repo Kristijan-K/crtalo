@@ -121,6 +121,7 @@ The same scenes power Crtalo's full-screen Presentation mode in the desktop app 
 - Slides follow each scene's `transition` (`glide` or `cut`) and show its `label` in the auto-hiding presenter HUD at the bottom.
 - Controls: `Right` / `Down` / `PageDown` / `Enter` / `Space` or click to advance; `Left` / `Up` / `PageUp` / `Backspace` to go back; `Home` / `End` or `1`–`9` to jump; `r` to replay the current slide's strokes in place; `q` to toggle the laser pointer; `Esc` to exit (restoring the editor viewport exactly).
 - To build a presentation from MCP, lay out each slide on the canvas, frame them in order with `scenes`, verify each scene with `look` (`crop` set to the scene id), and use `open_in_editor` if the person wants to present it right away.
+- Saved presentation preferences are `slides.intro` (off by default), `slides.intro_duration` (0.5–12 seconds), `slides.intro_speed` (0.25–4×), and `slides.intro_pencil`; set them through the `scenes` tool. In the desktop app, File > Present exposes the intro toggle, duration presets and pencil visibility. The existing presenter-bar setting remains `slides.controls` (`full`, `pages`, or `none`); H cycles it during a presentation.
 
 ## Slide deck PDF
 
