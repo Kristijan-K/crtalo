@@ -30,6 +30,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - `revise` move, scale and rotate carry the colour areas (`fill`) of the outlines they change, and `replace` reshapes a colour area that filled exactly the replaced closed outline; one filled from several strokes gets a `stale_fill` warning. Colour used to stay behind.
 - A change that would make several names both an element id and a group name names them all in one refusal.
 - `export` accepts `scope: "scenes"` with `pages: "scenes"` (the slide deck), and the refusal for other scopes says what to send.
+- `script` runs on a TypeScript engine (psychoscript for JavaScript, a child process run by Bun 1.4+ or Node 24+), with one session per drawing: top-level declarations persist from one `script` call to the next, and the session is saved with the drawing. `reset: true` starts a fresh one. A failed run leaves the session as it was. Without a JavaScript runtime, or with `CRTALO_SCRIPT_ENGINE=rust`, the Rust engine runs as before. The answer says which `engine` ran.
 - `script` takes `library`: helper code kept with the drawing and run before every later program (error lines stay the program's own), and programs get `memory` (get, set, delete, all), JSON kept with the drawing. Both change only when a run succeeds.
 - `text_clipped` is not reported for arrow and line labels, which have no box to size.
 - `fill` with `fills` takes `color`, `style`, `angle`, `size`, `opacity` and `hand` beside the list as every item's default.

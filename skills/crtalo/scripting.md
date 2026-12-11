@@ -100,23 +100,29 @@ try { canvas.revise({ delete: ["old_note"] }) } catch (e) { console.log(e.messag
 
 ## Keep helpers and data between scripts
 
-Each `script` call is a new program, so functions and variables do not carry over by themselves. Two things do:
-
-- **`library`**: send `{id, revision, library: "function brick(x, y) {...}"}` once (with or without `code`). Crtalo keeps it with the drawing and runs it before every later program, so `brick` is simply there. Send a new `library` to replace it, `""` to clear it. Error locations stay on your own program's lines; an error inside the library has `error.in: "library"`.
-- **`memory`**: `memory.set(key, value)`, `memory.get(key)` (`null` when missing), `memory.delete(key)`, `memory.all()`. Any JSON, up to 256 KB, kept with the drawing: ids you made, measured positions, choices.
-
-Both change only when the run succeeds, like the drawing. The answer has `library_lines` and `memory_keys`.
+**Each drawing has its own session.** With the default engine, what a program declares at its top level (`function`, `const`, `let`, `class`) is still there in the next `script` call on the same drawing, like a REPL. Define a helper once and call it from every later program:
 
 ```js
-// library (sent once):
+// first call
 function dot(id, x, y, r, color) {
   const d = 'M' + (x - r) + ' ' + y + ' a' + r + ' ' + r + ' 0 1 0 ' + 2 * r + ' 0 a' + r + ' ' + r + ' 0 1 0 ' + -2 * r + ' 0 Z'
   return { id, d, fill: color, fill_style: 'solid' }
 }
-// any later program:
+const made = []
+// a later call
 canvas.draw({ group: 'eyes', strokes: [dot('glint1', 410, 300, 6, '#ffffff'), dot('glint2', 470, 300, 6, '#ffffff')] })
-memory.set('eyes', ['glint1', 'glint2'])
+made.push('glint1', 'glint2')
 ```
+
+- The session changes only when a run succeeds, like the drawing: a program that fails leaves both as they were, so a binding it changed before failing is back to its old value.
+- A top-level `const` or `function` may be declared again in a later call; the new one replaces it.
+- `reset: true` starts a fresh session (the library, if any, runs again).
+- The answer says `engine: "ts"` and `session: true`. If it says `engine: "rust"` (no JavaScript runtime on this computer), declarations do not carry over: use `library` and `memory` below.
+
+Two more things are kept with the drawing whatever the engine:
+
+- **`library`**: send `{id, revision, library: "function brick(x, y) {...}"}` (with or without `code`). It starts a fresh session and runs first; it is kept with the drawing and runs again whenever a session has to be rebuilt. Send a new `library` to replace it, `""` to clear it. An error inside the library has `error.in: "library"`.
+- **`memory`**: `memory.set(key, value)`, `memory.get(key)` (`null` when missing), `memory.delete(key)`, `memory.all()`. Any JSON, up to 256 KB, kept with the drawing.
 
 ## Worked examples
 
