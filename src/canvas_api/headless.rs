@@ -1135,10 +1135,16 @@ fn open(s: &Service, args: &Value, client: &str) -> Result<Value, Value> {
         // what is already drawn does not move.
         let page = [draft.canvas[0], draft.canvas[1], size[0], size[1]];
         let resized = a.has("size") && draft.canvas != page;
-        if mode_changed || resized {
+        // A paper given on reopen is the drawing's paper from now on, as size and mode are.
+        let repapered = a.has("paper") && paper.is_some() && draft.document.meta.paper != paper;
+        if mode_changed || resized || repapered {
             claim_for_writing(s, &dir, &draft.document.meta.title).map_err(failure)?;
             if mode_changed {
                 draft.mode = mode;
+            }
+            if repapered {
+                draft.document.meta.paper = paper.clone();
+                draft.paper = paper.clone();
             }
             draft.canvas = page;
             save(&draft, &dir, Some(&before)).map_err(failure)?;
@@ -1952,17 +1958,15 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
                 None
             }
         });
-    let size = match (width, height) {
+    // One side alone keeps the picture's shape: the other is worked out once the target is known.
+    let one_side = match (width, height) {
+        (Some(w), None) => Some((Some(w), None)),
+        (None, Some(h)) => Some((None, Some(h))),
+        _ => None,
+    };
+    let mut size = match (width, height) {
         (Some(width), Some(height)) => Some([width, height]),
-        (Some(_), None) => {
-            p.add("height", "required when width is given");
-            None
-        }
-        (None, Some(_)) => {
-            p.add("width", "required when height is given");
-            None
-        }
-        (None, None) => None,
+        (None, None) | (Some(_), None) | (None, Some(_)) => None,
     };
     let theme = a.one_of(
         "theme",
@@ -2223,6 +2227,15 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             show_tip,
             hand.as_ref(),
         );
+    }
+    if let Some((w, h)) = one_side {
+        let aspect = (target[2] / target[3].max(1.0)).max(1e-3);
+        let side = |n: f32| (n.round() as u32).clamp(16, 4_096);
+        size = Some(match (w, h) {
+            (Some(w), _) => [w, side(w as f32 / aspect)],
+            (_, Some(h)) => [side(h as f32 * aspect), h],
+            _ => unreachable!("one side is given"),
+        });
     }
     let frame = if chrome {
         render::chrome::frame(&draft.document, render::chrome::WINDOW)
@@ -3803,6 +3816,25 @@ mod tests {
             )
             .unwrap();
         assert_eq!(redacted["revision"], 2);
+    }
+
+    #[test]
+    fn reopening_with_a_paper_sets_it_and_one_export_side_is_enough() {
+        let f = JobFixture::new();
+        let opened = f.call("canvas_open", json!({"paper":"#bfe3ff"})).unwrap();
+        assert_eq!(opened["revision"], 0);
+        let saved = fs::read_to_string(&f.path).unwrap();
+        assert!(
+            saved.contains("bfe3ff"),
+            "the paper is saved with the drawing"
+        );
+        // A width alone is not refused for the missing height.
+        if let Err(e) = f.call(
+            "export",
+            json!({"format":"png","width":800,"theme":"purple"}),
+        ) {
+            assert!(!e.to_string().contains("required when width"), "{e}");
+        }
     }
 
     #[test]

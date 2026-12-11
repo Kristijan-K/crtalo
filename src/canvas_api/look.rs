@@ -426,6 +426,14 @@ pub(super) fn look(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
         "shows": frame.describe(),
         "note": format!("Picture pixel (px,py) is world ({:.2}+px/{:.5}, {:.2}+py/{:.5}).", frame.world[0], frame.scale, frame.world[1], frame.scale),
     });
+    // A picture is at most 1000 pixels on its long side, so a large target cannot get the scale
+    // asked for. Say so, rather than leave a smaller picture unexplained.
+    if let Some(asked) = scale.filter(|s| frame.scale < s * 0.98) {
+        value["scale_reduced"] = json!(format!(
+            "Asked for scale {asked}, shown at {:.3}: a look is at most 1000 pixels on its long side. Crop a smaller part to see it larger.",
+            frame.scale
+        ));
+    }
     let png = match host.look(&request) {
         Ok(png) => png,
         Err(e) => {
@@ -627,6 +635,22 @@ mod tests {
         }
         let f = frame([0.0, 0.0, 1200.0, 800.0], None, 1000);
         assert_eq!(f.px, [1000, 667]);
+    }
+
+    #[test]
+    fn a_look_says_when_it_cannot_give_the_scale_asked_for() {
+        let mut d = super::super::Draft::new(
+            crate::scene::Document::default(),
+            0,
+            super::super::Profile::Headless,
+            super::super::Mode::Draw,
+        );
+        let wide =
+            super::super::testing::run(&mut d, "look", json!({"crop":[0,0,7000,700],"scale":0.3}));
+        assert!(wide["scale_reduced"].is_string(), "{wide}");
+        let fits =
+            super::super::testing::run(&mut d, "look", json!({"crop":[0,0,700,400],"scale":1}));
+        assert!(fits.get("scale_reduced").is_none(), "{fits}");
     }
 
     #[test]

@@ -612,7 +612,14 @@ fn finish(profile: Profile) -> Tool {
         } else {
             r##"End the drawing. Everything is committed as one undo step. Example: {"summary":"Added a second fish"}"##
         },
-        schema: object(&[], json!({"summary":{"type":"string"}})),
+        schema: if profile == Profile::Headless {
+            object(
+                &[],
+                json!({"summary":{"type":"string"},"accept":{"type":"array","items":{"type":"string"},"description":"Warning codes kept on purpose"}}),
+            )
+        } else {
+            object(&[], json!({"summary":{"type":"string"}}))
+        },
     }
 }
 
@@ -1186,11 +1193,12 @@ mod tests {
         // The headless cap grew by about 130 bytes more for the project folder: folder and file on canvas_open,
         // folder on list, and the sentence that asks for folder in canvas_open's description. It grew
         // by about 80 bytes more for folder on create_drawing, and by about 70 more for scenes
-        // order starting at 1 and canvas_open resizing an existing page.
+        // order starting at 1 and canvas_open resizing an existing page, and by about 60 more for
+        // finish accept.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 38_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 44_900,
+            size(Profile::Headless) <= 45_000,
             "{}",
             size(Profile::Headless)
         );

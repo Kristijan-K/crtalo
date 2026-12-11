@@ -29,6 +29,11 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - `revise` move, scale and rotate carry the colour areas (`fill`) of the outlines they change, and `replace` reshapes a colour area that filled exactly the replaced closed outline; one filled from several strokes gets a `stale_fill` warning. Colour used to stay behind.
 - A change that would make several names both an element id and a group name names them all in one refusal.
 - `export` accepts `scope: "scenes"` with `pages: "scenes"` (the slide deck), and the refusal for other scopes says what to send.
+- `finish` takes `accept`, warning codes kept on purpose (such as `off_canvas` for a background that bleeds off the page), so a drawing can finish with them.
+- `export` with only `width` or only `height` works out the other side from the target's shape.
+- `look` answers `scale_reduced` when the picture cannot reach the scale asked for.
+- `canvas_open` with `id` and `paper` changes the paper of an existing drawing.
+- `script`: every `canvas.<tool>` answer has a `warnings` list, empty when there are none, so `r.warnings.map` never throws.
 - `script`: results carry up to six pictures, repeated warnings collapse to the latest with `repeated`, a no-look warning answered by a later look is dropped, and an id deleted earlier in a program is free again.
 - Settings show **Agent: <name> · <model or default>**. The OpenCode server line appears only when OpenCode is the agent.
 - The Crtalo skill is written once, to the data folder, and linked into the skills folder of every coding agent on the machine that is set up: OpenCode, Claude Code, Codex, Antigravity and Gemini CLI. Windows copies it instead of linking. An update changes every agent at once.

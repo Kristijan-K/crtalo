@@ -506,6 +506,7 @@ Checks the drawing and reports what still needs attention. It does not stop you 
 | `id` | The drawing. |
 | `revision` | Optional. A stale value is refused. |
 | `summary` | A short description of the drawing. |
+| `accept` | Warning codes you keep on purpose, such as `["off_canvas"]` for a sky that bleeds off the page. They are listed under `accepted` and do not stop `finished`. |
 
 Answer: `finished` (true only when no warnings remain), `revision`, `counts`, `warnings` (the ones still true), and `say`. Fix or accept the warnings, then finish again.
 
@@ -520,7 +521,7 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `crop` | `drawing` (default), `page`, `all`, an element id, a group name, or a scene id (the scene's rectangle exactly). |
 | `scope` | `everything` (default), `scenes`, `outside`, or a scene id. `scenes` draws only the elements a scene holds, as a presentation shows them; `outside` draws only the elements no scene holds; a scene id draws only that scene's elements, framed to its rectangle. |
 | `scale` | Pixels per world unit (0.05 to 8). Default: the longer side is 1600 pixels (a wide still picture gets up to 4096 so its short side is about 540). Not with `width`/`height` or `chrome`. |
-| `width`, `height` | An exact output size in pixels, 16 to 4096 on each side; give both. The target is fitted into it, never distorted. |
+| `width`, `height` | An exact output size in pixels, 16 to 4096 on each side. The target is fitted into it, never distorted. Give one of them and the other follows the target's shape. |
 | `theme` | `light` or `dark`. |
 | `paper` | A colour, or `none` for a transparent background. |
 | `seconds` | Length of a replay, 2 to 300 (default 8), for `mp4` and `gif`. Not with `speed`. |

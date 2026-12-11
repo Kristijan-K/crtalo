@@ -363,6 +363,11 @@ impl Progress {
         self.last_error = None;
         self.warnings.extend(warnings_of(call, name, &result.value));
         self.pictures.extend(result.pictures);
+        // A program reads every answer the same way: warnings is always a list, empty when none.
+        let mut value = result.value;
+        if let Some(map) = value.as_object_mut() {
+            map.entry("warnings").or_insert_with(|| json!([]));
+        }
         if name == "look" {
             self.last_look = Some(call);
         }
@@ -371,7 +376,7 @@ impl Progress {
         if draft.profile == super::Profile::Headless && draft.document != draft.base {
             draft.base = draft.document.clone();
         }
-        Ok(result.value)
+        Ok(value)
     }
 }
 
@@ -819,6 +824,17 @@ mod tests {
         assert_eq!(kept[0]["repeated"], 3);
         assert_eq!(kept[1]["warning"]["code"], "no_look");
         assert_eq!(kept[1]["call"], 6);
+    }
+
+    #[test]
+    fn every_answer_has_a_warnings_list() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "const r = canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [80, 40] }] }); r.warnings.length",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert!(out.value.is_number(), "{}", out.value);
     }
 
     #[test]
