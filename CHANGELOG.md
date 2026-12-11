@@ -14,13 +14,6 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - Experimental `script` tool, behind `CRTALO_SCRIPT=1` (psychoscript, a confined JavaScript interpreter). One call runs a program against a drawing: `canvas.<tool>(args)` calls drawing tools, `layout.row`, `column`, `grid` and `center` return slots, and `canvas.state`, `element` and `ids` read the drawing. Edits are saved together; an uncaught program error keeps a consistent checkpoint by default or rolls back when requested. The agent guide is `scripting.md`.
 - The scripting guide defines minimal, standard and polished effort presets with stop rules and script/look budgets; standard is the default. These are guidance, not server parameters.
-- The in-app AI panel can run Claude Code, Codex, Antigravity (`agy`) or Gemini CLI as well as OpenCode. Choose the agent with the **Agent** button in **AI & chat setup**; the agents found on your PATH are marked. The panel still runs one agent with no switching per prompt.
-- The model field works for every agent: for OpenCode it is `provider/model`, for the others it is that agent's own model name, and an empty field uses the agent's default. Claude Code offers `sonnet`, `opus` and `haiku`.
-- Each agent's run reaches Crtalo's canvas tools through its own endpoint, `/mcp/run/<id>` on the local service, with the same bearer token.
-- `crtalo mcp` is a stdio bridge to the background service, so agents that start a command rather than read a URL can draw too: Claude Code, Codex, Antigravity and Gemini CLI. It reads the token file itself, so no token goes into an agent's configuration or command line.
-- `crtalo connect --agent <slug>|all [--dry-run]` registers the bridge with each agent by running that agent's own add command. `--dry-run` only prints the commands.
-- Settings > Agent connections lists the agents on this computer, each with its command and a **Connect** button. Pressing it runs that command.
-- `crtalo doctor` reports, for each agent on this computer, whether the Crtalo MCP server is registered.
 
 ### Changed
 
@@ -45,22 +38,11 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - `canvas_open` with `id` and `paper` changes the paper of an existing drawing.
 - `script`: every `canvas.<tool>` answer has a `warnings` list, empty when there are none, so `r.warnings.map` never throws.
 - `script`: results carry up to six pictures, repeated warnings collapse to the latest with `repeated`, a no-look warning answered by a later look is dropped, and an id deleted earlier in a program is free again.
-- Settings show **Agent: <name> · <model or default>**. The OpenCode server line appears only when OpenCode is the agent.
-- The Crtalo skill is written once, to the data folder, and linked into the skills folder of every coding agent on the machine that is set up: OpenCode, Claude Code, Codex, Antigravity and Gemini CLI. Windows copies it instead of linking. An update changes every agent at once.
-- A `crtalo` folder or link that is yours, in an agent's skills folder, is left alone and reported as shadowed. Uninstall removes only the links to Crtalo's copy and Crtalo's own copies.
-- `crtalo doctor` checks the skill once per agent it finds: linked to this build, stale, missing, or shadowed by your own folder.
-- A chat that draws in a window is labelled by the agent that sent it, such as "Claude Code chat", instead of always "OpenCode chat". A client Crtalo does not recognise is "Agent chat".
-- Settings > OpenCode connection is now Settings > Agent connections, and its switch reads "Let agent chats draw in this window". It is still off by default.
 - `fill` stacks colour areas by size: a larger area lies under a smaller one, so a window filled inside a building lies on top of it, and a background filled last goes behind the colour it contains instead of covering it. A colour area never covers a pen stroke drawn before it, and a solid colour that hides colour areas or pen strokes gets a `covers_ink` warning. Ink lines still show over all colour.
 
 ### Upgrade notes
 
 - Nothing to do. The `script` tool stays off until the headless service runs with `CRTALO_SCRIPT=1`.
-- Existing settings have no agent set, so the AI panel keeps running OpenCode with the same server and model.
-- Claude Code, Codex and Antigravity were checked end to end with `crtalo --smoke-ai`. Gemini CLI is not verified against its program in this release.
-- The OpenCode skill moves to one shared copy, which is linked into each agent's skills folder. The older copy in `~/.config/opencode/skills/crtalo` is replaced by a link on the next install or update.
-- Run `/reload` in OpenCode chats, or restart agent chats, so they pick up the updated Crtalo skill.
-- OpenCode keeps its current entry. Other agents connect when you choose: from Settings > Agent connections, or with `crtalo connect`.
 
 ## [0.6.0] - 2026-12-11
 
