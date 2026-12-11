@@ -1,7 +1,18 @@
 //! The `script` tool: one MCP call runs a confined JavaScript program (psychoscript) against a draft.
 //! See docs/next/script-tool.md. Experimental, behind `CRTALO_SCRIPT=1`.
+//!
+//! The program runs on a scoped worker thread, because psychoscript's host functions must be `Send + Sync` while
+//! the draft and the host are borrowed. Each `canvas.<tool>` call sends a request over a channel; the calling
+//! thread owns the draft and runs the tool with `super::call`, then answers. The draft is restored when the
+//! program fails, so a run is one transaction.
+// Until headless.rs calls `run` (track B), nothing outside the tests reaches this module. Remove this when it does.
+#![allow(dead_code)]
+
 use super::{Draft, Host, Picture, ToolResult};
-use serde_json::Value;
+use psychoscript::{Call, HostError, HostFunction, HostResult, HostValue, Limits, Runtime};
+use serde_json::{Value, json};
+use std::sync::mpsc::{self, Sender};
+use std::thread;
 
 /// The drawing tools a program may call as `canvas.<name>(args)`.
 pub const TOOLS: &[&str] = &[
@@ -29,6 +40,9 @@ pub const TOOLS: &[&str] = &[
 pub const MAX_SOURCE: usize = 200_000;
 /// Tool calls one run may make.
 pub const MAX_CALLS: usize = 2_000;
+
+/// Stack for the worker thread that runs the interpreter.
+const WORKER_STACK: usize = 16 << 20;
 
 /// Whether `CRTALO_SCRIPT` turns the tool on (`1`, `true` or `on`).
 pub fn enabled() -> bool {
@@ -70,14 +84,767 @@ pub struct ScriptOutcome {
     pub pictures: Vec<Picture>,
 }
 
+/// The limits of a run, docs/next/script-tool.md section 5.
+fn limits() -> Limits {
+    Limits {
+        timeout_ms: Some(20_000),
+        max_heap_bytes: Some(128 << 20),
+        max_output_bytes: Some(64 * 1024),
+        // The program is checked in characters first; this bounds its bytes, at most four per character.
+        max_source_bytes: Some(MAX_SOURCE * 4),
+        ..Limits::default()
+    }
+}
+
 /// Runs `code` against the draft. On failure the draft is exactly as it was before the run.
 pub fn run(draft: &mut Draft, code: &str, host: &mut dyn Host) -> ScriptOutcome {
-    let _ = (draft, code, host);
-    todo!("track A")
+    run_with(draft, code, host, limits())
+}
+
+/// `run` with the given limits, so a test can make a timeout short.
+fn run_with(draft: &mut Draft, code: &str, host: &mut dyn Host, limits: Limits) -> ScriptOutcome {
+    if code.chars().count() > MAX_SOURCE {
+        return ScriptOutcome {
+            ok: false,
+            error: Some(json!({
+                "kind": "SourceTooLong",
+                "message": format!("the program is longer than {MAX_SOURCE} characters"),
+            })),
+            ..ScriptOutcome::default()
+        };
+    }
+    let before = draft.clone();
+    let (requests, inbox) = mpsc::channel::<Request>();
+    let mut progress = Progress::default();
+    let finished = thread::scope(|scope| {
+        let worker = thread::Builder::new()
+            .stack_size(WORKER_STACK)
+            .spawn_scoped(scope, move || execute(requests, code, limits));
+        match worker {
+            Ok(worker) => {
+                // The loop ends when the worker drops its senders, which happens when the runtime is gone.
+                for request in inbox {
+                    progress.serve(draft, host, request);
+                }
+                worker.join().unwrap_or_else(|_| {
+                    Finished::failed("Panic", "the script stopped unexpectedly")
+                })
+            }
+            Err(e) => Finished::failed(
+                "Internal",
+                format!("could not start the script thread: {e}"),
+            ),
+        }
+    });
+    let calls = progress.calls;
+    let logs = finished.logs;
+    match finished.result {
+        Ok(value) => ScriptOutcome {
+            ok: true,
+            value,
+            logs,
+            calls,
+            warnings: progress.warnings,
+            pictures: progress.pictures,
+            ..ScriptOutcome::default()
+        },
+        Err(failure) => {
+            *draft = before;
+            // The uncaught error is the failed tool call's when it carries that call's message.
+            let failed_call = progress
+                .last_error
+                .as_ref()
+                .filter(|(_, _, text)| failure.message.contains(text.as_str()))
+                .map(|(call, tool, _)| json!({"call": call, "tool": tool}));
+            ScriptOutcome {
+                ok: false,
+                logs,
+                calls,
+                failed_call,
+                pictures: progress.pictures,
+                error: Some(failure.to_json()),
+                ..ScriptOutcome::default()
+            }
+        }
+    }
 }
 
 /// The MCP answer for an outcome: the JSON of docs/next/script-tool.md section 3, the last two pictures, isError on failure.
 pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
-    let _ = (outcome, revision);
-    todo!("track A")
+    let body = if outcome.ok {
+        json!({
+            "ok": true,
+            "value": outcome.value,
+            "logs": outcome.logs,
+            "calls": outcome.calls,
+            "warnings": outcome.warnings,
+            "revision": revision,
+        })
+    } else {
+        let mut body = json!({
+            "ok": false,
+            "rolled_back": true,
+            "error": outcome.error.clone().unwrap_or(Value::Null),
+            "logs": outcome.logs,
+            "calls": outcome.calls,
+            "revision": revision,
+        });
+        if let Some(failed) = &outcome.failed_call {
+            body["failed_call"] = failed.clone();
+        }
+        body
+    };
+    let start = outcome.pictures.len().saturating_sub(2);
+    ToolResult {
+        value: body,
+        pictures: outcome.pictures[start..].to_vec(),
+        error: !outcome.ok,
+    }
+}
+
+/// What the worker thread sends back: the program's value or its failure, and its logs.
+struct Finished {
+    result: Result<Value, Failure>,
+    logs: Vec<String>,
+}
+
+impl Finished {
+    fn failed(kind: &str, message: impl Into<String>) -> Self {
+        Self {
+            result: Err(Failure {
+                kind: kind.to_owned(),
+                message: message.into(),
+                location: None,
+            }),
+            logs: Vec::new(),
+        }
+    }
+}
+
+/// A failed run's diagnostic, in plain Rust types so it can cross the thread boundary.
+struct Failure {
+    kind: String,
+    message: String,
+    location: Option<(u32, u32)>,
+}
+
+impl Failure {
+    /// `{kind, message, location?}`, as docs/next/script-tool.md section 3 gives it.
+    fn to_json(&self) -> Value {
+        let mut value = json!({"kind": self.kind, "message": self.message});
+        if let Some((line, column)) = self.location {
+            value["location"] = json!({"line": line, "column": column});
+        }
+        value
+    }
+}
+
+/// A request from a host function on the worker thread, answered on the calling thread.
+enum Request {
+    /// A drawing tool, or `get_state` behind a shorthand.
+    Tool {
+        name: String,
+        args: Value,
+        reply: Sender<Reply>,
+    },
+    /// `canvas.element(id)`: that element, or null when there is none.
+    Element { id: String, reply: Sender<Reply> },
+    /// `canvas.ids()`: every element id.
+    Ids { reply: Sender<Reply> },
+}
+
+/// A tool's value, or the message the program throws.
+type Reply = Result<Value, String>;
+
+/// Tool calls, errors and output that the calling thread keeps across one run.
+#[derive(Default)]
+struct Progress {
+    calls: usize,
+    /// The last tool error, as (call, tool, message the program throws); cleared by a later success.
+    last_error: Option<(usize, String, String)>,
+    warnings: Vec<Value>,
+    pictures: Vec<Picture>,
+}
+
+impl Progress {
+    /// Counts one call, or refuses it past the limit.
+    fn start(&mut self) -> Result<usize, String> {
+        if self.calls >= MAX_CALLS {
+            return Err(format!("script: more than {MAX_CALLS} tool calls"));
+        }
+        self.calls += 1;
+        Ok(self.calls)
+    }
+
+    /// Answers one request from the worker, on the calling thread, which owns the draft and host.
+    fn serve(&mut self, draft: &mut Draft, host: &mut dyn Host, request: Request) {
+        match request {
+            Request::Tool { name, args, reply } => {
+                let answer = self.tool(draft, host, &name, &args);
+                let _ = reply.send(answer);
+            }
+            Request::Element { id, reply } => {
+                let answer = if draft.element(&id).is_some() {
+                    let args = json!({"ids": [id], "detail": "full"});
+                    self.tool(draft, host, "get_state", &args).map(|value| {
+                        value
+                            .get("full_elements")
+                            .and_then(|list| list.get(0))
+                            .cloned()
+                            .unwrap_or(Value::Null)
+                    })
+                } else {
+                    // Counted as a call, as the shorthand is one; a missing element is simply null.
+                    self.start().map(|_| Value::Null)
+                };
+                let _ = reply.send(answer);
+            }
+            Request::Ids { reply } => {
+                let answer = self.start().map(|_| {
+                    let ids: Vec<&str> = draft
+                        .document
+                        .elements
+                        .iter()
+                        .map(|e| e.id.as_str())
+                        .collect();
+                    self.last_error = None;
+                    json!(ids)
+                });
+                let _ = reply.send(answer);
+            }
+        }
+    }
+
+    /// Runs one tool call and records its warnings, pictures or error.
+    fn tool(&mut self, draft: &mut Draft, host: &mut dyn Host, name: &str, args: &Value) -> Reply {
+        let call = self.start()?;
+        let result = super::call(draft, name, args, host);
+        if result.error {
+            let message = match result.value.get("error").and_then(Value::as_str) {
+                Some(text) => text.to_owned(),
+                None => result.value.to_string(),
+            };
+            let text = format!("{name}: {message}");
+            self.last_error = Some((call, name.to_owned(), text.clone()));
+            return Err(text);
+        }
+        self.last_error = None;
+        self.warnings.extend(warnings_of(call, name, &result.value));
+        self.pictures.extend(result.pictures);
+        Ok(result.value)
+    }
+}
+
+/// The `warnings` (a list) or `warning` a successful tool result carried, each with its call.
+fn warnings_of(call: usize, tool: &str, value: &Value) -> Vec<Value> {
+    let mut found: Vec<&Value> = Vec::new();
+    match value.get("warnings") {
+        Some(Value::Array(list)) => found.extend(list),
+        Some(Value::Null) | None => {}
+        Some(other) => found.push(other),
+    }
+    found.extend(value.get("warning").filter(|w| !w.is_null()));
+    found
+        .into_iter()
+        .map(|w| json!({"call": call, "tool": tool, "warning": w}))
+        .collect()
+}
+
+/// The worker thread: builds the runtime with its globals, runs the program and reports the outcome in plain types.
+/// Dropping the runtime at the end drops the senders, which ends the calling thread's loop.
+fn execute(requests: Sender<Request>, code: &str, limits: Limits) -> Finished {
+    let runtime = Runtime::make()
+        .globals(move |_run| globals(&requests))
+        .limits(limits);
+    let outcome = runtime.execute(code);
+    let logs = outcome.log_lines();
+    let result = outcome.json().map_err(|d| Failure {
+        kind: d.kind.name().to_owned(),
+        message: d.message_lossy(),
+        location: d.location,
+    });
+    Finished { result, logs }
+}
+
+/// The globals every run gets: `canvas`, `layout` (`console` is built in).
+fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
+    let mut canvas: Vec<(&str, HostValue)> = TOOLS
+        .iter()
+        .map(|&name| (name, HostValue::from(tool_function(tx.clone(), name))))
+        .collect();
+    canvas.push((
+        "state",
+        HostValue::from(tool_function(tx.clone(), "get_state")),
+    ));
+    canvas.push(("element", HostValue::from(element_function(tx.clone()))));
+    canvas.push(("ids", HostValue::from(ids_function(tx.clone()))));
+    let layout = HostValue::object([
+        ("row", HostValue::from(layout_function("row", row))),
+        ("column", HostValue::from(layout_function("column", column))),
+        ("grid", HostValue::from(layout_function("grid", grid))),
+        ("center", HostValue::from(layout_function("center", center))),
+    ]);
+    vec![("canvas", HostValue::object(canvas)), ("layout", layout)]
+}
+
+/// Sends a request and waits for its answer. A thrown error is the `Error` the program catches.
+fn ask(
+    tx: &Sender<Request>,
+    request: impl FnOnce(Sender<Reply>) -> Request,
+) -> Result<Value, HostValue> {
+    let gone = || HostError::located("Error", "script: the drawing is not reachable from here");
+    let (reply, answer) = mpsc::channel();
+    tx.send(request(reply)).map_err(|_| gone())?;
+    match answer.recv() {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(message)) => Err(HostError::located("Error", message)),
+        Err(_) => Err(gone()),
+    }
+}
+
+/// The arguments as JSON. Undefined is `{}`; anything that is not plain data is `None`.
+fn plain(arg: Option<&HostValue>) -> Option<Value> {
+    match arg {
+        None | Some(HostValue::Undefined) => Some(json!({})),
+        Some(value) => value.to_json(),
+    }
+}
+
+/// `canvas.<tool>(args)`: the tool without `id` and `revision`, which the run supplies.
+fn tool_function(tx: Sender<Request>, name: &'static str) -> HostFunction {
+    HostFunction::new(move |args: Vec<HostValue>, _call: &Call| -> HostResult {
+        let mut arguments = plain(args.first()).ok_or_else(|| {
+            HostError::located(
+                "TypeError",
+                format!("canvas.{name}: the arguments must be an object of plain data"),
+            )
+        })?;
+        if let Some(map) = arguments.as_object_mut() {
+            map.remove("id");
+            map.remove("revision");
+        }
+        let value = ask(&tx, |reply| Request::Tool {
+            name: name.to_owned(),
+            args: arguments,
+            reply,
+        })?;
+        Ok(HostValue::from_json(&value))
+    })
+}
+
+/// `canvas.element(id)`.
+fn element_function(tx: Sender<Request>) -> HostFunction {
+    HostFunction::new(move |args: Vec<HostValue>, _call: &Call| -> HostResult {
+        let Some(id) = args.first().and_then(HostValue::as_str) else {
+            return Err(HostError::located(
+                "TypeError",
+                "canvas.element(id) needs an element id as a string",
+            ));
+        };
+        let id = id.to_owned();
+        let value = ask(&tx, |reply| Request::Element { id, reply })?;
+        Ok(HostValue::from_json(&value))
+    })
+}
+
+/// `canvas.ids()`.
+fn ids_function(tx: Sender<Request>) -> HostFunction {
+    HostFunction::new(move |_args: Vec<HostValue>, _call: &Call| -> HostResult {
+        let value = ask(&tx, |reply| Request::Ids { reply })?;
+        Ok(HostValue::from_json(&value))
+    })
+}
+
+/// A `layout` function: plain arithmetic on its argument object, drawing nothing.
+fn layout_function(name: &'static str, f: fn(&Value) -> Result<Value, String>) -> HostFunction {
+    HostFunction::new(move |args: Vec<HostValue>, _call: &Call| -> HostResult {
+        let input = plain(args.first()).ok_or_else(|| {
+            HostError::located(
+                "TypeError",
+                format!("layout.{name}: the argument must be an object of plain data"),
+            )
+        })?;
+        match f(&input) {
+            Ok(value) => Ok(HostValue::from_json(&value)),
+            Err(message) => Err(HostError::located(
+                "TypeError",
+                format!("layout.{name}: {message}"),
+            )),
+        }
+    })
+}
+
+/// A finite number, or the reason it is not.
+fn number(value: &Value, what: &str) -> Result<f64, String> {
+    value
+        .as_f64()
+        .filter(|n| n.is_finite())
+        .ok_or_else(|| format!("{what} must be a number"))
+}
+
+/// A pair of numbers, `[a, b]`; `default` when absent, an error when absent and there is none.
+fn pair(input: &Value, key: &str, default: Option<[f64; 2]>) -> Result<[f64; 2], String> {
+    match input.get(key) {
+        None | Some(Value::Null) => default.ok_or_else(|| format!("{key} is required")),
+        Some(Value::Array(items)) if items.len() == 2 => {
+            Ok([number(&items[0], key)?, number(&items[1], key)?])
+        }
+        Some(_) => Err(format!("{key} must be [a, b]")),
+    }
+}
+
+/// The size, `[w, h]`, which is required and not negative.
+fn size(input: &Value) -> Result<[f64; 2], String> {
+    let [w, h] = pair(input, "size", None)?;
+    if w < 0.0 || h < 0.0 {
+        return Err("size must not be negative".into());
+    }
+    Ok([w, h])
+}
+
+/// The gap: a number for both directions, or `[gx, gy]`. Missing is 0.
+fn gap(input: &Value) -> Result<[f64; 2], String> {
+    match input.get("gap") {
+        None | Some(Value::Null) => Ok([0.0, 0.0]),
+        Some(Value::Array(_)) => pair(input, "gap", None),
+        Some(single) => {
+            let g = number(single, "gap")?;
+            Ok([g, g])
+        }
+    }
+}
+
+/// The count, a whole number from 1 to 1000.
+fn count(input: &Value) -> Result<usize, String> {
+    let n = number(input.get("count").unwrap_or(&Value::Null), "count")?;
+    if n.fract() != 0.0 || !(1.0..=1000.0).contains(&n) {
+        return Err("count must be a whole number from 1 to 1000".into());
+    }
+    Ok(n as usize)
+}
+
+/// One slot as the program sees it.
+fn slot(x: f64, y: f64, w: f64, h: f64) -> Value {
+    json!({"at": [x, y], "box": [w, h]})
+}
+
+/// The origin of a layout, `at`, which defaults to [0, 0].
+fn origin(input: &Value) -> Result<[f64; 2], String> {
+    pair(input, "at", Some([0.0, 0.0]))
+}
+
+/// `layout.row`: left to right, the gap between them horizontal.
+fn row(input: &Value) -> Result<Value, String> {
+    let (n, [x, y], [w, h], [gx, _]) = (count(input)?, origin(input)?, size(input)?, gap(input)?);
+    Ok(Value::Array(
+        (0..n)
+            .map(|i| slot(x + i as f64 * (w + gx), y, w, h))
+            .collect(),
+    ))
+}
+
+/// `layout.column`: top to bottom, the gap between them vertical.
+fn column(input: &Value) -> Result<Value, String> {
+    let (n, [x, y], [w, h], [_, gy]) = (count(input)?, origin(input)?, size(input)?, gap(input)?);
+    Ok(Value::Array(
+        (0..n)
+            .map(|i| slot(x, y + i as f64 * (h + gy), w, h))
+            .collect(),
+    ))
+}
+
+/// `layout.grid`: row by row, `cols` to a row.
+fn grid(input: &Value) -> Result<Value, String> {
+    let n = count(input)?;
+    let cols = number(input.get("cols").unwrap_or(&Value::Null), "cols")?;
+    if cols.fract() != 0.0 || !(1.0..=1000.0).contains(&cols) {
+        return Err("cols must be a whole number from 1 to 1000".into());
+    }
+    let cols = cols as usize;
+    let ([x, y], [w, h], [gx, gy]) = (origin(input)?, size(input)?, gap(input)?);
+    Ok(Value::Array(
+        (0..n)
+            .map(|i| {
+                let (r, c) = (i / cols, i % cols);
+                slot(x + c as f64 * (w + gx), y + r as f64 * (h + gy), w, h)
+            })
+            .collect(),
+    ))
+}
+
+/// `layout.center`: one slot, `box` centred in `in` = [x, y, w, h].
+fn center(input: &Value) -> Result<Value, String> {
+    let [w, h] = pair(input, "box", None)?;
+    let [x, y, rw, rh] = match input.get("in") {
+        Some(Value::Array(items)) if items.len() == 4 => [
+            number(&items[0], "in")?,
+            number(&items[1], "in")?,
+            number(&items[2], "in")?,
+            number(&items[3], "in")?,
+        ],
+        _ => return Err("in must be [x, y, w, h]".into()),
+    };
+    Ok(slot(x + (rw - w) / 2.0, y + (rh - h) / 2.0, w, h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas_api::testing::{Recorder, run};
+    use crate::canvas_api::{Mode, Profile};
+
+    fn empty() -> Draft {
+        Draft::new(
+            crate::scene::Document::default(),
+            0,
+            Profile::Headless,
+            Mode::Draw,
+        )
+    }
+
+    fn ids_of(draft: &Draft) -> Vec<String> {
+        draft
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.clone())
+            .collect()
+    }
+
+    /// The default limits, with a short timeout so a runaway program ends quickly.
+    fn quick() -> Limits {
+        Limits {
+            timeout_ms: Some(300),
+            ..limits()
+        }
+    }
+
+    fn go(draft: &mut Draft, code: &str) -> ScriptOutcome {
+        run_with(draft, code, &mut Recorder::default(), limits())
+    }
+
+    #[test]
+    fn a_loop_of_shape_calls_is_one_run_with_one_call_each() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "for (let i = 0; i < 5; i++) {
+               canvas.shapes({ shapes: [{ id: 'r' + i, kind: 'rect', at: [i * 200, 0], box: [100, 60] }] });
+             }
+             'made'",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.value, json!("made"));
+        assert_eq!(out.calls, 5);
+        assert_eq!(ids_of(&d), ["r0", "r1", "r2", "r3", "r4"]);
+    }
+
+    #[test]
+    fn reads_see_the_programs_own_edits() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [100, 60] }] });
+             [canvas.state().canvas.total, canvas.element('a').kind, canvas.element('zz'), canvas.ids()]",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.value, json!([1, "rect", null, ["a"]]));
+        assert_eq!(out.calls, 5);
+    }
+
+    #[test]
+    fn an_uncaught_tool_error_rolls_everything_back() {
+        let mut d = empty();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "keep", "kind": "rect", "at": [0, 0], "box": [10, 10]}]}),
+        );
+        let before = ids_of(&d);
+        let out = go(
+            &mut d,
+            "canvas.shapes({ shapes: [{ id: 'new', kind: 'rect', at: [50, 0], box: [10, 10] }] });
+             canvas.revise({ delete: ['zz'] });",
+        );
+        assert!(!out.ok);
+        assert_eq!(ids_of(&d), before);
+        assert_eq!(out.failed_call, Some(json!({"call": 2, "tool": "revise"})));
+        assert!(
+            out.error.as_ref().unwrap()["message"]
+                .as_str()
+                .unwrap()
+                .contains("revise:")
+        );
+    }
+
+    #[test]
+    fn a_caught_tool_error_lets_the_program_carry_on() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [10, 10] }] });
+             let message = '';
+             try { canvas.revise({ delete: ['zz'] }); } catch (e) { message = String(e.message ?? e); }
+             canvas.shapes({ shapes: [{ id: 'b', kind: 'rect', at: [50, 0], box: [10, 10] }] });
+             message",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert!(
+            out.value.as_str().unwrap().contains("revise:"),
+            "{}",
+            out.value
+        );
+        assert_eq!(ids_of(&d), ["a", "b"]);
+        assert_eq!(out.failed_call, None);
+    }
+
+    #[test]
+    fn a_thrown_error_rolls_back() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [10, 10] }] });
+             throw new Error('x');",
+        );
+        assert!(!out.ok);
+        assert!(ids_of(&d).is_empty());
+        assert_eq!(out.failed_call, None);
+    }
+
+    #[test]
+    fn a_runaway_program_times_out_and_rolls_back() {
+        let mut d = empty();
+        let out = run_with(
+            &mut d,
+            "canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [10, 10] }] });
+             while (true) {}",
+            &mut Recorder::default(),
+            quick(),
+        );
+        assert!(!out.ok);
+        assert!(ids_of(&d).is_empty());
+        let kind = out.error.as_ref().unwrap()["kind"].as_str().unwrap();
+        assert_eq!(kind, "TimeoutExceeded");
+    }
+
+    #[test]
+    fn console_log_lines_are_logs() {
+        let mut d = empty();
+        let out = go(&mut d, "console.log('one', 2); console.log('three'); 1");
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.logs, ["one 2", "three"]);
+    }
+
+    #[test]
+    fn grid_and_center_compute_slots() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "[layout.grid({ count: 5, cols: 2, at: [10, 20], size: [100, 50], gap: [10, 5] }),
+              layout.center({ box: [40, 20], in: [0, 0, 200, 100] })]",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        let grid = out.value[0].as_array().unwrap();
+        let slots: Vec<(Value, Value)> = grid
+            .iter()
+            .map(|s| (s["at"].clone(), s["box"].clone()))
+            .collect();
+        assert_eq!(slots.len(), 5);
+        assert_eq!(slots[0], (json!([10, 20]), json!([100, 50])));
+        assert_eq!(slots[1].0, json!([120, 20]));
+        assert_eq!(slots[2].0, json!([10, 75]));
+        assert_eq!(slots[4].0, json!([10, 130]));
+        assert_eq!(out.value[1], json!({"at": [80, 40], "box": [40, 20]}));
+    }
+
+    #[test]
+    fn row_and_column_use_the_gap_on_their_axis() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "[layout.row({ count: 2, size: [10, 4], gap: 3 }), layout.column({ count: 2, at: [1, 1], size: [10, 4], gap: 3 })]",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.value[0][1]["at"], json!([13, 0]));
+        assert_eq!(out.value[1][1]["at"], json!([1, 8]));
+    }
+
+    #[test]
+    fn bad_layout_input_throws_a_type_error() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "let text = 'none'; try { layout.row({ count: 0, size: [1, 1] }); } catch (e) { text = e.name + ': ' + e.message; } text",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        let text = out.value.as_str().unwrap();
+        assert!(
+            text.starts_with("TypeError") && text.contains("count"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn look_puts_pictures_in_the_outcome_and_at_most_two_in_the_result() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "canvas.look({}); canvas.look({}); canvas.look({}); 'seen'",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.pictures.len(), 3);
+        let result = tool_result(&out, 4);
+        assert_eq!(result.pictures.len(), 2);
+        assert!(!result.error);
+    }
+
+    #[test]
+    fn an_over_long_program_is_refused_and_the_draft_is_untouched() {
+        let mut d = empty();
+        let before = d.document.clone();
+        let out = go(&mut d, &" ".repeat(MAX_SOURCE + 1));
+        assert!(!out.ok);
+        assert_eq!(out.error.as_ref().unwrap()["kind"], "SourceTooLong");
+        assert_eq!(d.document, before);
+    }
+
+    #[test]
+    fn tool_result_has_the_success_shape() {
+        let outcome = ScriptOutcome {
+            ok: true,
+            value: json!(7),
+            logs: vec!["hi".into()],
+            calls: 3,
+            warnings: vec![json!({"call": 2, "tool": "shapes", "warning": "w"})],
+            ..ScriptOutcome::default()
+        };
+        let result = tool_result(&outcome, 19);
+        assert!(!result.error);
+        assert_eq!(
+            result.value,
+            json!({"ok": true, "value": 7, "logs": ["hi"], "calls": 3,
+                   "warnings": [{"call": 2, "tool": "shapes", "warning": "w"}], "revision": 19})
+        );
+    }
+
+    #[test]
+    fn tool_result_has_the_failure_shape() {
+        let outcome = ScriptOutcome {
+            ok: false,
+            error: Some(
+                json!({"kind": "ExecutionFailure", "message": "Error: revise: No element zz", "location": {"line": 4, "column": 3}}),
+            ),
+            calls: 4,
+            failed_call: Some(json!({"call": 4, "tool": "revise"})),
+            ..ScriptOutcome::default()
+        };
+        let result = tool_result(&outcome, 7);
+        assert!(result.error);
+        assert_eq!(
+            result.value,
+            json!({"ok": false, "rolled_back": true,
+                   "error": {"kind": "ExecutionFailure", "message": "Error: revise: No element zz", "location": {"line": 4, "column": 3}},
+                   "logs": [], "calls": 4, "failed_call": {"call": 4, "tool": "revise"}, "revision": 7})
+        );
+    }
 }
