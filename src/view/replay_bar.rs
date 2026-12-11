@@ -3,16 +3,16 @@
 //!
 //! Beside the bottom-left view controls the bar is one row of controls over the track. Where the
 //! window is too narrow for that, the bar takes the full width and sits above the view controls
-//! and the status chip, in two rows of controls over the track, so nothing runs past an edge.
+//! and the status chip, in two or three rows of controls over the track, so nothing runs past an edge.
 use super::{Palette, button, panel, small};
 use crate::app::{AppState, Speed};
 use crate::scene::Stage;
 use crate::scene_plan::Style;
 use rune::{Color, Drag, El, Tx, col, el, row};
 
-const BAR_W: f32 = 680.0;
+const BAR_W: f32 = 800.0;
 /// A replay that follows scenes also has the Draw and Slides chip, so its bar is wider.
-const BAR_W_SCENES: f32 = 820.0;
+const BAR_W_SCENES: f32 = 980.0;
 const PAD: f32 = 12.0;
 /// Where the view controls at the bottom left end (zoom, undo, Layers, Map), so the bar clears them.
 const VIEW_CONTROLS_EDGE: f32 = 400.0;
@@ -23,6 +23,8 @@ const NARROW_MARGIN: f32 = 12.0;
 const NARROW_MAX: f32 = 900.0;
 /// A narrow bar's height: two rows of controls, then the track.
 const NARROW_H: f32 = 124.0;
+/// A very narrow bar separates speed from holds and pencil so their controls never run together.
+const VERY_NARROW_H: f32 = 164.0;
 /// A narrow bar's bottom edge sits this far above the window's bottom, clear of the view controls
 /// and the status chip, which both end near the bottom edge.
 const NARROW_BOTTOM: f32 = 66.0;
@@ -36,14 +38,19 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     // Beside the view controls when there is room for the whole bar to its right; otherwise the
     // narrow form, which never reaches the view controls or the status chip.
     let beside = w >= VIEW_CONTROLS_EDGE + wanted + RIGHT_MARGIN;
-    let (x, y, width) = if beside {
+    let (x, y, width, narrow_height) = if beside {
         let x = ((w - wanted) / 2.0)
             .max(VIEW_CONTROLS_EDGE)
             .min(w - wanted - RIGHT_MARGIN);
-        (x, h - 96.0, wanted)
+        (x, h - 96.0, wanted, 0.0)
     } else {
         let width = (w - 2.0 * NARROW_MARGIN).clamp(0.0, NARROW_MAX);
-        ((w - width) / 2.0, h - NARROW_BOTTOM - NARROW_H, width)
+        let height = if width < 600.0 {
+            VERY_NARROW_H
+        } else {
+            NARROW_H
+        };
+        ((w - width) / 2.0, h - NARROW_BOTTOM - height, width, height)
     };
     let track_w = width - 2.0 * PAD;
     let track_x = x + PAD;
@@ -70,6 +77,20 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         Vec::new()
     };
     let follow = (scenes && !bar.following).then(|| follow_button(p));
+    let show_tip = bar.show_tip;
+    let pencil = button(
+        p,
+        if show_tip { "Pencil on" } else { "Pencil off" },
+        show_tip,
+    )
+    .key("replay-pencil")
+    .label(if show_tip {
+        "Hide replay pencil"
+    } else {
+        "Show replay pencil"
+    })
+    .help("Show or hide the pencil cursor; the drawing animation continues either way.")
+    .on_press(move |s: &mut AppState| s.set_replay_show_tip(!show_tip));
     let export = button(p, "Export", false)
         .key("replay-export")
         .label("Export this replay")
@@ -91,9 +112,11 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         line = line.children(speeds);
         line = line.children(hold);
         line = line.children(follow);
+        line = line.child(pencil);
         line.child(export).child(close)
     } else {
-        // Two rows: playback and the export and close buttons, then the pace and the holds.
+        // Very narrow windows split pace and holds/pencil into separate rows; at wider sizes the
+        // compact controls share a second row.
         let mut first = row()
             .w_full()
             .gap(8.0)
@@ -102,14 +125,28 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             .child(clock_text);
         first = first.children(chips);
         first = first.children(follow);
-        let mut second = row().w_full().gap(8.0).center_y();
-        second = second.children(speeds);
-        second = second.children(hold);
-        col()
-            .w_full()
-            .gap(8.0)
-            .child(first.child(export).child(close))
-            .child(second)
+        let first = first.child(export).child(close);
+        if width < 600.0 {
+            let second = row().w_full().gap(8.0).center_y().children(speeds);
+            let third = row()
+                .w_full()
+                .gap(8.0)
+                .center_y()
+                .children(hold)
+                .child(pencil);
+            col()
+                .w_full()
+                .gap(8.0)
+                .child(first)
+                .child(second)
+                .child(third)
+        } else {
+            let mut second = row().w_full().gap(8.0).center_y();
+            second = second.children(speeds);
+            second = second.children(hold);
+            second = second.child(pencil);
+            col().w_full().gap(8.0).child(first).child(second)
+        }
     };
 
     let mut track = el().key("replay-track").w(track_w).h(22.0).on_drag(
@@ -162,10 +199,14 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .gap(8.0)
         .child(controls)
         .child(track);
-    root.child(if beside { frame } else { frame.h(NARROW_H) })
+    root.child(if beside {
+        frame
+    } else {
+        frame.h(narrow_height)
+    })
 }
 
-/// The Pace presets, Draw only: 0.5× to 4×.
+/// The Pace presets, Draw only: 0.5× to 10×.
 fn speed_presets(bar: &crate::app::ReplayBar, p: &Palette) -> El {
     let mut speeds = row().gap(4.0).key("replay-speeds");
     for speed in Speed::ALL {
@@ -242,6 +283,8 @@ fn speed_label(speed: Speed) -> &'static str {
         Speed::OneHalf => "1.5×",
         Speed::Two => "2×",
         Speed::Four => "4×",
+        Speed::Eight => "8×",
+        Speed::Ten => "10×",
     }
 }
 
@@ -252,6 +295,8 @@ fn speed_key(speed: Speed) -> &'static str {
         Speed::OneHalf => "1_5x",
         Speed::Two => "2x",
         Speed::Four => "4x",
+        Speed::Eight => "8x",
+        Speed::Ten => "10x",
     }
 }
 
