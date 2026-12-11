@@ -82,6 +82,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `open_region` | A fill cannot close (a gap over 40 units), or a gap was joined with a straight line | Extend a stroke, or pass a closed path |
 | `overlapping_outlines` | Outlines of different things cross | Draw far to near, stop the far line, or fill the near thing; an attached part can be accepted |
 | `over_lines` | A colour lies over an outline already on the canvas | Lower `opacity` below 0.6, or use the `highlighter` brush |
+| `covers_ink` | A solid colour hides colour areas or pen strokes drawn before it (more than three, or any on a fill that covers half the page) | Give the fill `style` `marker` or an `opacity` below 0.6, or fill the background first so it lies under them |
 | `straight_lines` | Long dead-straight runs | Add curves or points every 15–30 units |
 | `few_points` | A long curve has too few points | Use `d` with `C` or `Q` |
 | `marker_clip_budget` | A marker outline is too intricate to clip | Give the region fewer points |
@@ -202,6 +203,8 @@ Colours a region that is already drawn.
 | `fills` | Several fills in one call, each with its own `region`, `color`, `style`, `angle` and `opacity`. |
 
 Use either the top-level `region` and `color`, or `fills`. A path region takes the group whose strokes it lies inside or matches; with none, the answer names the new group.
+
+Colour areas stack by size: a fill lies under every larger colour area and over every smaller one, whatever order they were drawn in. A window filled inside a building lies on top of it, in the same call or a later one. A background (sky, ground) can be filled last: it goes behind the colour it contains instead of covering it. Every fill lies under the ink it colours, and never covers a pen stroke (colour stage, highlighter) drawn before it, so ink lines always show. A `marker` fill is translucent and lets what lies under it show through; `solid` is opaque and hides colour areas and pen strokes under it inside its region, which raises `covers_ink`. A fill cannot hide ink lines: to show an object in front of a patterned surface, keep the pattern strokes out of that object's area.
 
 Answer: as for `draw`. Warnings include `open_region` when a region does not close.
 

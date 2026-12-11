@@ -65,7 +65,7 @@ fn with_children(document: &Document, ids: &[String]) -> Vec<String> {
 }
 
 /// A colour area laid by `fill`: a closed stroke with no outline of its own.
-fn is_fill(e: &Element) -> bool {
+pub(super) fn is_fill(e: &Element) -> bool {
     e.kind == "freehand"
         && e.closed
         && e.style.stroke == "transparent"

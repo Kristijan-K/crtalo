@@ -598,6 +598,19 @@ impl Draft {
         exact
     }
 
+    /// Adds elements at an index of the document. An index among elements already on the canvas
+    /// is raised to the first new element, as `insert` does. Returns whether the index was kept.
+    pub fn insert_at(&self, next: &mut Document, elements: Vec<Element>, index: usize) -> bool {
+        let first_new = next
+            .elements
+            .iter()
+            .position(|e| !self.is_fixed(&e.id))
+            .unwrap_or(next.elements.len());
+        let at = index.max(first_new).min(next.elements.len());
+        next.elements.splice(at..at, elements);
+        at == index
+    }
+
     /// Accepts the next state of the drawing, or explains why not.
     pub(super) fn accept(
         &mut self,

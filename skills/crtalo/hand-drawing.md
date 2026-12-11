@@ -55,7 +55,11 @@ The stage names are the schema's: `construct`, `contour`, `detail`, `colour` (Br
 - An SVG path region takes the group whose strokes it lies inside or matches. With no such group, the fill is given a new group, and the answer names it.
 - `style` (or `fill_style` on a stroke): `marker` is the look of felt-marker passes, streaky where they overlap, and the default for a hand drawing. `hatch` is pen hatching. `solid` only when a flat colour is asked for. `none` is no fill.
 - Use every colour the request names. If a colour is named and nothing has it, a `missing_colour` warning is raised.
-- Fills lie under the ink, so the outlines you drew earlier stay visible.
+- Fills lie under the ink, so the outlines you drew earlier stay visible: ink lines always show over colour, whatever order they were drawn in.
+- Colour areas stack by size. A fill lies under every larger colour area and over every smaller one, so a window filled inside a building lies on top of it, in the same call or a later one. A background (sky, ground) can be filled last: it goes behind the colour it contains instead of covering it.
+- A fill never covers a pen stroke (colour stage, highlighter) drawn before it.
+- A marker fill is translucent, so what lies under it shows through. `solid` is opaque: it hides colour areas and pen strokes under it, and that raises `covers_ink`.
+- A fill cannot hide ink lines. To show an object in front of a patterned surface (hatching, stripes), keep the pattern strokes out of that object's area.
 
 Example, from the teapot: `{"stage": "colour", "fills": [{"region": ["body"], "color": "#2c6e8f", "style": "marker"}]}` fills the closed stroke group named `body`.
 
@@ -84,6 +88,7 @@ Example, from the teapot: `{"stage": "colour", "fills": [{"region": ["body"], "c
 | `open_region` | A fill could not close (a gap over 40 units), or a gap was joined with a straight line | Extend a stroke, or pass a closed path or SVG path |
 | `overlapping_outlines` | Outlines of different things cross, so both show | Draw far to near and stop the far line where the near thing covers it, or fill the near thing. A part that joins another (a spout, a handle) crosses by design; accept that one with a reason |
 | `over_lines` | A colour lies over an outline already on the canvas | Lower `opacity` below 0.6, or use the `highlighter` brush |
+| `covers_ink` | A solid colour hides colour areas or pen strokes drawn before it (more than three, or any on a fill that covers half the page) | Give the fill `style` `marker` or an `opacity` below 0.6, or fill the background first so it lies under them |
 | `marker_clip_budget` | The marker outline is too intricate to clip | Give the region fewer points or fewer tight turns |
 | `missing_glyphs` | The hand has no letterform for a character; it is drawn as a box | Use plain letters |
 | `unasked_label` | Words were drawn that the request did not ask for | Remove them, or put the words in `brief` when opening the canvas |
