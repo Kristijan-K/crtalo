@@ -1064,17 +1064,17 @@ fn update_notes_come_from_changelog_when_release_body_is_generated() {
 }
 
 #[test]
-fn update_notes_keep_hand_written_release_body() {
+fn update_notes_prefer_cumulative_changelog_over_hand_written_release_body() {
     let report = check_report(
         "notes-hand-written",
         "0.2.1",
         json!([stable_release("v0.2.3", "Faster exports and a new pen.")]),
         Some(CHANGELOG_TEXT),
     );
-    assert_eq!(
-        report["available"]["notes"],
-        "Faster exports and a new pen."
-    );
+    let notes = report["available"]["notes"].as_str().expect("notes");
+    assert!(notes.contains("Export keeps layers."), "{notes}");
+    assert!(notes.contains("Pen presets."), "{notes}");
+    assert!(!notes.contains("Faster exports and a new pen."), "{notes}");
 }
 
 #[test]
@@ -1087,7 +1087,11 @@ fn update_notes_keep_generated_body_when_changelog_fetch_fails() {
         None,
     );
     assert_eq!(report["available"]["version"], "0.2.3");
-    assert_eq!(report["available"]["notes"], body);
+    let notes = report["available"]["notes"].as_str().expect("notes");
+    assert!(notes.contains("complete changelog"), "{notes}");
+    assert!(notes.contains("target-release notes only"), "{notes}");
+    assert!(notes.contains("What's new in Crtalo 0.2.3"), "{notes}");
+    assert!(notes.contains(body), "{notes}");
 }
 
 /// Releases that cannot be reached, so a stable check's releases lookup fails.
