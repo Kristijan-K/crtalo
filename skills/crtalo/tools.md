@@ -300,7 +300,7 @@ Changes what is already there, without drawing it again. Every change is in one 
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required. |
-| `move` | Each `{ids, by}` or `{ids, to}`: move by `[dx, dy]` or to `[x, y]`. Moving a lane moves its children. |
+| `move` | Each `{ids, by}` or `{ids, to}`: move by `[dx, dy]`, or so that the centre of `ids` is at `[x, y]` (`to` is a centre, not a top left). Moving a lane moves its children. |
 | `scale` | Each `{ids, by, about}`: scale by a factor, about the centre of `ids` unless `about` is given. |
 | `rotate` | Each `{ids, degrees, about}`. A moved, scaled or turned outline takes its colour areas (from `fill`) along. |
 | `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `font`, `font_size`, `align`, `text_color` (label colour), `corner_radius`, `route` (connector), `dash`, `fill_angle`, `head`, `tail` (connector ends), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |

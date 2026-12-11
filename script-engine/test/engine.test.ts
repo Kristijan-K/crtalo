@@ -2,6 +2,20 @@ import { describe, expect, test } from "bun:test"
 import { callsOf, harness, run, runLine, type Harness } from "./harness"
 
 describe("runs", () => {
+  test("programs cannot reach the host runtime, files, network or dynamic code", async () => {
+    const h = harness()
+    const globals = await run(h, { code: "return [typeof process, typeof fetch, typeof setTimeout, typeof Bun, typeof Deno, typeof globalThis]" })
+    expect(globals.value).toEqual(["undefined", "undefined", "undefined", "undefined", "undefined", "undefined"])
+    for (const code of [
+      "return require('node:fs')",
+      "return import('node:fs')",
+      "return ({}).constructor.constructor('return process')()",
+      "return canvas.shapes.constructor('return process')()",
+    ]) {
+      const denied = await run(h, { code })
+      expect(denied.ok).toBe(false)
+    }
+  })
   test("three canvas.shapes calls are three call messages, numbered in the run, and the program gets the last answer", async () => {
     let n = 0
     const h = harness(() => ({ ok: true, value: { n: ++n } }))

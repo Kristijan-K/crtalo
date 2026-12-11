@@ -2,6 +2,11 @@
 
 Experimental, behind `CRTALO_SCRIPT=1`. Proposal and build spec, 2026-12-11. Branch `feat/script-tool`.
 
+**Historical initial proposal:** the shipped tool has since gained a persistent TypeScript session,
+`on_error` (default `keep`), `canvas.erase`, and recoverable script-state saves. See
+`script-ts-engine.md` and `skills/crtalo/scripting.md` for current behaviour; rollback-only and
+Rust-only claims below describe the original proposal, not the current default.
+
 ## 1. Why
 
 Today an agent makes a drawing with many MCP calls (`canvas_open`, then `shapes`, `scenes`, `revise`, `get_state`,

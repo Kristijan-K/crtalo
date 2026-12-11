@@ -12,8 +12,8 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -48,7 +48,7 @@ impl Timing {
 /// A running engine: its child, the pipe to write runs to, and the lines it sends back, which a thread reads.
 struct EngineProcess {
     child: Child,
-    stdin: ChildStdin,
+    writer: Sender<(Vec<u8>, Sender<std::io::Result<()>>)>,
     lines: Receiver<String>,
     /// The runtime and bundle it was started with; another pair starts a new engine.
     config: (PathBuf, PathBuf),
@@ -168,10 +168,20 @@ fn bundle_file() -> Result<PathBuf, String> {
     let path = crate::paths::data_dir()
         .join("script-engine")
         .join(format!("engine-{}.mjs", &digest[..12]));
-    if !path.is_file() {
-        crate::persistence::atomic_write(&path, BUNDLE.as_bytes())?;
-    }
+    materialize_bundle(&path)?;
     Ok(path)
+}
+
+fn materialize_bundle(path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(path.parent().ok_or("engine path has no parent")?)
+        .map_err(|e| e.to_string())?;
+    // Never execute a stale or modified on-disk bundle merely because its name matches.
+    // Non-regular files (including symlinks) are refused rather than followed.
+    let existing = crate::persistence::read_regular_bounded(path, BUNDLE.len() as u64)?;
+    if existing.as_deref() != Some(BUNDLE.as_bytes()) {
+        crate::persistence::atomic_write(path, BUNDLE.as_bytes())?;
+    }
+    Ok(())
 }
 
 /// Starts the engine and waits for its ready line. A reader thread sends each line it prints down a channel.
@@ -204,15 +214,40 @@ fn start(runtime: &Path, bundle: &Path) -> Result<EngineProcess, String> {
         let _ = child.wait();
         return Err(format!("could not read the script engine: {e}"));
     }
+    // A pipe write can block forever if the child stops reading. Write on its own
+    // thread so the same watchdog can kill the child even mid-line.
+    let (writer, writes) = mpsc::channel::<(Vec<u8>, Sender<std::io::Result<()>>)>();
+    let writer_thread = thread::Builder::new()
+        .name("crtalo-script-writer".into())
+        .spawn(move || {
+            let mut stdin = stdin;
+            for (line, reply) in writes {
+                let result = stdin.write_all(&line).and_then(|()| stdin.flush());
+                let failed = result.is_err();
+                let _ = reply.send(result);
+                if failed {
+                    break;
+                }
+            }
+        });
+    if let Err(e) = writer_thread {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(format!("could not write to the script engine: {e}"));
+    }
     let process = EngineProcess {
         child,
-        stdin,
+        writer,
         lines,
         config: (runtime.to_path_buf(), bundle.to_path_buf()),
         runs: 0,
     };
     let deadline = Instant::now() + READY_WAIT;
     loop {
+        if Instant::now() >= deadline {
+            process.stop();
+            return Err("the script engine did not say it was ready within 10 seconds".into());
+        }
         match process
             .lines
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
@@ -253,8 +288,8 @@ fn ensure<'a>(
         .ok_or_else(|| "the script engine is not running".to_owned())
 }
 
-/// Runs one program on the engine, in the session of its drawing (docs/next/script-ts-engine.md). On failure the
-/// draft is exactly as it was before the run, and an engine that went silent is stopped.
+/// Runs one program in the drawing's session (docs/next/script-ts-engine.md). Failure keeps a
+/// complete checkpoint when requested; an engine that went silent is stopped and rolled back.
 pub(super) fn run(
     runtime: &Path,
     draft: &mut Draft,
@@ -320,17 +355,31 @@ fn talk(
     process.runs += 1;
     let run = process.runs;
     let request = run_message(run, code, context, timing);
-    if write_line(process, &request).is_err() {
+    let silence = Duration::from_millis(timing.timeout_ms) + timing.grace;
+    if write_line(process, &request, silence).is_err() {
         let failure = Failure::new(
             "Internal",
             "could not send the program to the script engine",
         );
         return (Err(failure), Vec::new(), true);
     }
-    let silence = Duration::from_millis(timing.timeout_ms) + timing.grace;
+    let mut deadline = Instant::now() + silence;
     loop {
-        match process.lines.recv_timeout(silence) {
+        match process
+            .lines
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
             Ok(line) => {
+                if Instant::now() >= deadline {
+                    return (
+                        Err(Failure::new(
+                            "TimeoutExceeded",
+                            "the script engine stopped sending valid messages",
+                        )),
+                        Vec::new(),
+                        true,
+                    );
+                }
                 // A malformed line is ignored, as the engine ignores ours.
                 let Some(message) = parse(&line) else {
                     continue;
@@ -342,11 +391,12 @@ fn talk(
                     Some("call") => {
                         let answer = answer_call(progress, draft, host, &message);
                         let reply = reply_message(run, &message["call"], answer);
-                        if write_line(process, &reply).is_err() {
+                        if write_line(process, &reply, silence).is_err() {
                             let failure =
                                 Failure::new("Internal", "could not answer a call of the program");
                             return (Err(failure), Vec::new(), true);
                         }
+                        deadline = Instant::now() + silence;
                     }
                     Some("done") => return (finished(&message), strings(&message["logs"]), false),
                     _ => {}
@@ -510,11 +560,29 @@ fn parse(line: &str) -> Option<Value> {
     serde_json::from_str(line).ok()
 }
 
-fn write_line(process: &mut EngineProcess, message: &Value) -> std::io::Result<()> {
+fn write_line(
+    process: &mut EngineProcess,
+    message: &Value,
+    timeout: Duration,
+) -> std::io::Result<()> {
     let mut line = message.to_string();
     line.push('\n');
-    process.stdin.write_all(line.as_bytes())?;
-    process.stdin.flush()
+    let (send, receive) = mpsc::channel();
+    process
+        .writer
+        .send((line.into_bytes(), send))
+        .map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::BrokenPipe, "script writer stopped")
+        })?;
+    receive.recv_timeout(timeout).map_err(|e| match e {
+        RecvTimeoutError::Timeout => std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "script engine stopped reading",
+        ),
+        RecvTimeoutError::Disconnected => {
+            std::io::Error::new(std::io::ErrorKind::BrokenPipe, "script writer stopped")
+        }
+    })?
 }
 
 #[cfg(test)]
@@ -740,6 +808,29 @@ mod tests {
         context.session = half.session.clone();
         let next = script::run_in(&mut d, "return wall()", &context, &mut host);
         assert_eq!(next.value, serde_json::json!("wall"), "{:?}", next.error);
+        // Exercise the shipped bundle, not just the TypeScript source harness.
+        context.session = next.session.clone();
+        context.keep = false;
+        let globals = script::run_in(
+            &mut d,
+            "return [typeof process, typeof fetch, typeof setTimeout]",
+            &context,
+            &mut host,
+        );
+        assert_eq!(
+            globals.value,
+            json!(["undefined", "undefined", "undefined"]),
+            "{:?}",
+            globals.error
+        );
+        for code in [
+            "return require('node:fs')",
+            "return ({}).constructor.constructor('return process')()",
+            "return canvas.shapes.constructor('return process')()",
+        ] {
+            let denied = script::run_in(&mut d, code, &context, &mut host);
+            assert!(!denied.ok, "sandbox accepted {code}");
+        }
         unpoint();
     }
 
@@ -795,6 +886,92 @@ mod tests {
         assert_eq!(out.error.as_ref().unwrap()["kind"], "ExecutionFailure");
         assert_eq!(out.calls, 1);
         unpoint();
+    }
+
+    #[test]
+    fn a_failure_without_a_session_rolls_back_even_when_keep_was_requested() {
+        let Some(f) = fake() else { return };
+        point_at(&f);
+        let mut d = empty();
+        let context = Context {
+            keep: true,
+            memory: serde_json::from_value(json!({"old": 42})).unwrap(),
+            ..Context::default()
+        };
+        let out = script::run_in(&mut d, "fail", &context, &mut Recorder::default());
+        assert!(!out.ok && !out.kept, "{out:?}");
+        assert!(ids_of(&d).is_empty());
+        assert_eq!(tool_result_for_test(&out)["rolled_back"], true);
+        unpoint();
+    }
+
+    fn tool_result_for_test(out: &ScriptOutcome) -> Value {
+        script::tool_result(out, 0).value
+    }
+
+    #[test]
+    fn a_child_that_never_reads_cannot_block_a_large_write() {
+        let Some(f) = fake() else { return };
+        std::fs::write(&f.bundle, "process.stdout.write(JSON.stringify({type:'ready'})+'\\n'); setInterval(() => {}, 1000);").unwrap();
+        point_at(&f);
+        let start = Instant::now();
+        let out = run(
+            &f.runtime,
+            &mut empty(),
+            &"x".repeat(190_000),
+            &Context::default(),
+            &mut Recorder::default(),
+            &quick(),
+        );
+        assert!(!out.ok);
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "write watchdog failed"
+        );
+        let Some(next) = fake() else { return };
+        point_at(&next);
+        let again = script::run_in(
+            &mut empty(),
+            "return 1",
+            &Context::default(),
+            &mut Recorder::default(),
+        );
+        assert!(again.ok, "{:?}", again.error);
+        unpoint();
+    }
+
+    #[test]
+    fn invalid_stdout_does_not_keep_a_stuck_engine_alive() {
+        let Some(f) = fake() else { return };
+        std::fs::write(&f.bundle, "process.stdout.write(JSON.stringify({type:'ready'})+'\\n'); setInterval(() => process.stdout.write('noise\\n'), 5);").unwrap();
+        point_at(&f);
+        let start = Instant::now();
+        let out = run(
+            &f.runtime,
+            &mut empty(),
+            "return 1",
+            &Context::default(),
+            &mut Recorder::default(),
+            &quick(),
+        );
+        assert_eq!(out.error.as_ref().unwrap()["kind"], "TimeoutExceeded");
+        assert!(start.elapsed() < Duration::from_secs(5));
+        unpoint();
+    }
+
+    #[test]
+    fn embedded_bundle_replaces_tampered_bytes_and_refuses_symlinks() {
+        let Some(f) = fake() else { return };
+        let path = f.bundle.parent().unwrap().join("materialized.mjs");
+        std::fs::write(&path, b"tampered").unwrap();
+        materialize_bundle(&path).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), BUNDLE.as_bytes());
+        #[cfg(unix)]
+        {
+            let link = f.bundle.parent().unwrap().join("link.mjs");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(materialize_bundle(&link).is_err());
+        }
     }
 
     #[test]

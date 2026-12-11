@@ -3,9 +3,8 @@
 //!
 //! The program runs on a scoped worker thread, because psychoscript's host functions must be `Send + Sync` while
 //! the draft and the host are borrowed. Each `canvas.<tool>` call sends a request over a channel; the calling
-//! thread owns the draft and runs the tool with `super::call`, then answers. The draft is restored when the
-//! program fails, so a run is one transaction.
-// Until headless.rs calls `run` (track B), nothing outside the tests reaches this module. Remove this when it does.
+//! thread owns the draft and runs the tool with `super::call`, then answers. A failure keeps a
+//! consistent checkpoint by default, or restores the draft when rollback is requested.
 
 use super::script_ts;
 use super::{Draft, Host, Picture, ToolResult};
@@ -124,9 +123,9 @@ pub struct ScriptOutcome {
     pub warnings: Vec<Value>,
     /// PNGs from `canvas.look`, oldest first.
     pub pictures: Vec<Picture>,
-    /// "memory" as the run left it; kept only when the run succeeded.
+    /// "memory" as the run left it; saved after success or a kept checkpoint.
     pub memory: Map<String, Value>,
-    /// The engine's saved session, kept only by the TypeScript engine when the run succeeded.
+    /// The TypeScript engine's saved session after success or a kept checkpoint.
     pub session: Option<Vec<u8>>,
     /// Which engine ran: "ts" or "rust".
     pub engine: &'static str,
@@ -148,8 +147,7 @@ fn limits() -> Limits {
     }
 }
 
-/// Runs `code` after the drawing's library, with its memory. On failure the draft is exactly as
-/// it was before the run.
+/// Runs `code` with the drawing's library and memory, keeping or rolling back on failure as requested.
 pub fn run_in(
     draft: &mut Draft,
     code: &str,
@@ -301,8 +299,8 @@ pub(super) struct Completed {
     pub(super) session: Option<Vec<u8>>,
 }
 
-/// The outcome of a run from how it ended, its logs and its tool calls. On failure the draft goes back to
-/// `before`, so the run is one transaction, and the failed call is named when it ended the run.
+/// The outcome of a run from how it ended, its logs and its tool calls. A failure is kept only
+/// with a complete checkpoint; otherwise the draft goes back to `before`.
 pub(super) fn conclude(
     progress: Progress,
     draft: &mut Draft,
@@ -328,7 +326,9 @@ pub(super) fn conclude(
         },
         Err(failure) => {
             // Keep what ran before the error, unless the run asked to be all or nothing or nothing ran.
-            let kept = keep && (draft.document != before.document || failure.partial.is_some());
+            // A lost engine cannot give us its memory or session. Keeping only the drawing
+            // would silently pair it with stale state (or even erase the old memory).
+            let kept = keep && !failure.in_library && failure.partial.is_some();
             if !kept {
                 *draft = before;
             }
@@ -390,9 +390,14 @@ pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
         }
         if outcome.kept {
             body["kept"] = json!(true);
-            body["say"] = json!(
-                "What ran before the error is kept and saved: the drawing, memory and the session's declarations. Fix the failing line and run only the rest with the new revision; erase or revise anything wrong rather than starting over."
-            );
+            let state = if outcome.engine == "ts" {
+                "the drawing, memory and the session's declarations"
+            } else {
+                "the drawing and memory (Rust has no persistent session)"
+            };
+            body["say"] = json!(format!(
+                "What ran before the error is kept and saved: {state}. Fix the failing line and run only the rest with the latest revision; erase or revise anything wrong rather than starting over."
+            ));
         }
         body
     };
@@ -590,7 +595,13 @@ impl Progress {
             match names {
                 Value::String(one) => ids.push(one.clone()),
                 Value::Array(list) => {
-                    ids.extend(list.iter().filter_map(|v| v.as_str().map(str::to_owned)))
+                    for item in list {
+                        ids.push(
+                            item.as_str()
+                                .ok_or("erase: ids must be strings")?
+                                .to_owned(),
+                        );
+                    }
                 }
                 _ => {
                     return Err(
@@ -602,20 +613,30 @@ impl Progress {
         if let Some(area) = args.get("in") {
             let rect: Vec<f32> = area
                 .as_array()
-                .map(|a| {
+                .and_then(|a| {
                     a.iter()
-                        .filter_map(|v| v.as_f64().map(|f| f as f32))
+                        .map(|v| {
+                            v.as_f64()
+                                .filter(|n| n.is_finite() && n.abs() <= f32::MAX as f64)
+                                .map(|n| n as f32)
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
             let [x, y, w, h] = rect.as_slice() else {
                 return Err("erase: in must be [x, y, w, h]".into());
             };
-            let kinds: Vec<&str> = args
-                .get("kinds")
-                .and_then(Value::as_array)
-                .map(|k| k.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
+            if *w < 0.0 || *h < 0.0 {
+                return Err("erase: width and height must not be negative".into());
+            }
+            let kinds: Vec<&str> = match args.get("kinds") {
+                None => Vec::new(),
+                Some(Value::Array(k)) => k
+                    .iter()
+                    .map(|v| v.as_str().ok_or("erase: kinds must be strings"))
+                    .collect::<Result<_, _>>()?,
+                Some(_) => return Err("erase: kinds must be a list of strings".into()),
+            };
             let area = [*x, *y, *w, *h];
             ids.extend(
                 draft
@@ -639,8 +660,18 @@ impl Progress {
         if ids.is_empty() {
             return self.start().map(|_| json!({"deleted": [], "warnings": []}));
         }
+        let before: Vec<String> = draft
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.clone())
+            .collect();
         let mut value = self.tool(draft, host, "revise", &json!({"delete": ids}))?;
-        value["deleted"] = json!(ids);
+        let deleted: Vec<&String> = before
+            .iter()
+            .filter(|id| draft.element(id).is_none())
+            .collect();
+        value["deleted"] = json!(deleted);
         Ok(value)
     }
 
@@ -1347,6 +1378,29 @@ missing();"
                 .unwrap()
                 .contains("erase: give ids")
         );
+    }
+
+    #[test]
+    fn erase_rejects_malformed_filters_instead_of_deleting_more_than_requested() {
+        let mut d = empty();
+        assert!(
+            go(
+                &mut d,
+                "canvas.shapes({shapes:[{id:'a',kind:'rect',at:[0,0],box:[10,10]}]})"
+            )
+            .ok
+        );
+        for source in [
+            "canvas.erase({in:[0,0,100,100], kinds:'rect'})",
+            "canvas.erase({in:[0,0,100,100], kinds:[123]})",
+            "canvas.erase({in:[0,0,100,100,'oops']})",
+            "canvas.erase({in:[0,0,-100,100]})",
+            "canvas.erase({ids:['a', 123]})",
+        ] {
+            let out = go(&mut d, source);
+            assert!(!out.ok, "{source}");
+            assert_eq!(ids_of(&d), ["a"], "{source}");
+        }
     }
 
     #[test]

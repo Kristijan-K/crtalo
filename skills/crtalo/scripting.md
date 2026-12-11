@@ -34,12 +34,12 @@ Success:
 
 Failure:
 
-- `isError` is set and `ok: false`. With `kept: true` (the default) what ran before the error was saved: take the new `revision` and run only the rest. With `rolled_back: true` (`on_error: "rollback"`) nothing was saved and the `revision` is the same as before.
+- `isError` is set and `ok: false`. With `kept: true` what ran before the error was saved: take the new `revision` and run only the rest. With `rolled_back: true` nothing was saved and the `revision` is the same as before; this includes explicit rollback and failures where the engine could not save a consistent session.
 - `error.message` says what failed, for example `revise: No element zz`. `error.location` gives the `line` and `column` in your program. `failed_call` says which tool call failed and, when the tool refused its arguments, lists each one as `problems: [{path, problem}]` (the message names them too, e.g. `scenes: 1 problem; nothing was changed. … set[0].order: must be 1–10000`).
 
 ## The program
 
-Globals: `canvas`, `layout` and `console`. The rest is standard JavaScript. There are no timers, network, files or imports. End with `return` and a small object, for example the ids you made.
+Globals: `canvas`, `layout`, `memory` and `console`, plus the JavaScript supported by psychoscript. There are no ambient timers, network, files or external imports. Drawing tools retain their own documented capabilities (for example `place` can read an allowed image). End with `return` and a small object, for example the ids you made.
 
 ### canvas.<tool>(args)
 
@@ -89,7 +89,7 @@ Each slot is `{ at: [x, y], box: [w, h] }`. Pass `slot.at` and `slot.box` as a s
 
 ### When something fails
 
-- By default (`on_error: "keep"`) an uncaught error **keeps what ran before it**: the drawing edits, `memory` and the session's declarations are saved, and the answer has `ok: false`, `kept: true`, the new `revision`, `error.message`, `error.location` (the line it stopped on) and `failed_call`. Do not start over: fix that line and send **only the rest** of the program with the new revision. Your functions and variables are still there.
+- By default (`on_error: "keep"`) an uncaught program error **keeps what ran before it** when the engine can save a consistent checkpoint: the drawing edits, `memory` and, with the TS engine, declarations are saved. The answer has `ok: false`, `kept: true`, the latest `revision` and the error (location and failed call when known). Fix that line and send **only the rest**. A failed library or an engine failure without a checkpoint rolls back instead; always check `kept` versus `rolled_back`.
 - `on_error: "rollback"` makes a call all or nothing: an uncaught error undoes everything that call did (`rolled_back: true`, same revision). Use it for a risky change you want to try as a whole.
 - `try { ... } catch (e) { ... }` around a call lets a program carry on past a refused call; `e.message` starts with the tool's name and names each wrong argument.
 
@@ -97,9 +97,22 @@ Each slot is `{ at: [x, y], box: [w, h] }`. Pass `slot.at` and `slot.box` as a s
 
 1. **Build a lot per call.** One script per stage or per group of slides: all the outlines of a picture, or all five slides with their scenes. Keep ids and positions in top-level variables (`const slides = [...]`, `const ids = {}`) so later calls can refer to them.
 2. **Look** at the end of the script (`canvas.look(...)`, up to six pictures).
-3. **Correct, do not redraw.** Fix what the look shows with small edits in the next call: `canvas.erase({ ids: ['bucket', 'arm2'] })` or `canvas.erase({ in: [x, y, w, h] })` to rub something out, then draw just that part again; `canvas.revise({ move, scale, rotate, replace, style })` to adjust in place. Erase answers the ids it removed.
-4. **If a call fails half way,** read `error.location`, fix that line, and run only what had not run yet.
-5. Repeat 2–4 until it looks right, then `finish` and `export` with the normal tools.
+3. **Colour early.** Line art alone is hard to judge; a flat colour pass shows what reads as what.
+4. **Correct, do not redraw.** Fix what the look shows with small edits in the next call: `canvas.erase({ ids: ['bucket', 'arm2'] })` or `canvas.erase({ in: [x, y, w, h] })` to rub something out, then draw just that part again; `canvas.revise({ move, scale, rotate, replace, style })` to adjust in place. Erase answers the ids it removed. Colour areas from `fill` are their own elements in the outline's group: erase the **group** (`canvas.erase({ ids: ['dust'] })`) to remove outlines and their colour together; erasing only an outline leaves its colour behind.
+5. **If a call fails half way,** read `error.location`, fix that line, and run only what had not run yet.
+6. Repeat 2–5 until it looks right, then `finish` and `export` with the normal tools.
+
+## Effort: minimal, standard, polished
+
+Use the level named by the person or orchestrator; **standard** is the default. These are planning budgets, not server parameters. Meet the brief and required safety/contour looks first; if that cannot fit, explain rather than silently omit requirements. Count `canvas.look` calls as looks too.
+
+| Level | Script / look budget | Stop rule |
+|---|---|---|
+| **Minimal** | Up to 3 scripts and 1–2 looks | Every requested element is present and legible; accept cosmetic flaws. |
+| **Standard** | Up to 6 scripts and 2–4 looks | Nothing obviously wrong at normal size; correct the biggest visible defects, then stop. |
+| **Polished** | Up to 12 scripts and 3–6 looks | Refine composition and details until the result is satisfying, or the budget is reached; avoid endless tiny fixes. |
+
+For freehand work, still look between stages and before finishing at every level. Prefer correcting a few consequential flaws over redrawing the whole work.
 
 ## Keep helpers and data between scripts
 
