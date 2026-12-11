@@ -517,7 +517,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     .meta
                     .slides
                     .as_ref()
-                    .map_or(true, |slides| slides.intro_pencil),
+                    .is_none_or(|slides| slides.intro_pencil),
                 &s.menu_previews,
                 s.menu_thumbs.as_ref(),
                 w,
