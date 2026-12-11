@@ -10,13 +10,27 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+## [0.8.0] - 2026-12-11
+
+### Added
+
+- Slide intros are optional and off by default. When enabled, each visited slide animates after its transition, using its saved duration and speed; the intro can show or hide the pencil. The `scenes.slides` settings `intro`, `intro_duration`, `intro_speed` and `intro_pencil` control these behaviors and can be configured through the `scenes` MCP tool or PsychoScript's `canvas.scenes`. Toolbar visibility is a separate existing `controls` setting; the presenter bar can be cycled through Full, Pages and Hidden with **H**.
+- Replay keeps drawing with the pencil hidden and adds 8× and 10× speed presets. The selected pencil setting carries through to the exported replay.
+- The updater shows the full changelog notes, including upgrade notes, for every skipped release. If a changelog is unavailable, it explicitly warns that only the target release's notes are shown.
+
 ### Changed
 
-- Clarified experimental script sessions, effort guidance and recovery after errors, with a multi-call example. Corrected the documented Rust toolchain version.
+- Clarified experimental script sessions, effort guidance and recovery after errors, with a multi-call example; corrected the documented Rust toolchain version.
+
+### Fixed
+
+- Pressing **R** for manual replay now preserves and restores the editor viewport.
 
 ### Upgrade notes
 
-- Reload agent chats after updating the installed skill so they see the revised instructions.
+- Presentation drawings with non-default intro settings gain a required feature tag. Older Crtalo versions cannot edit those drawings.
+- Reload agent chats to pick up the new MCP schemas and skill.
+- Cumulative upgrade notes cannot change the updater UI in versions before 0.8.0; those versions continue to show their existing notes behavior.
 
 ## [0.7.0] - 2026-12-11
 
