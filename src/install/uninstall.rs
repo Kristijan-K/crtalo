@@ -3,9 +3,10 @@
 //! entry they edited. Their settings and data folders go only with `--remove-data`.
 
 use super::exec::{Exec, ServiceCommands};
-use super::integrate::MANAGED_MARKER;
+use super::integrate::{self, MANAGED_MARKER};
 use super::manifest;
 use super::report::{ask_line, ask_yes_no};
+use crate::agents;
 use crate::paths::{self, Dirs};
 use crate::service_manager;
 use std::fs;
@@ -115,15 +116,7 @@ pub fn uninstall_with(dirs: &Dirs, exec: &dyn Exec, remove_data: bool) -> Remova
     remove_path_if_exists(&dirs.icons.join("256x256/apps/crtalo.png"), &mut removal);
     remove_path_if_exists(&dirs.applications.join("Crtalo.lnk"), &mut removal);
 
-    let skill = dirs.opencode_config.join("skills").join("crtalo");
-    if skill.join("VERSION").is_file() {
-        remove_path(&skill, &mut removal);
-    } else if skill.exists() {
-        removal.kept.push((
-            skill,
-            "a skill folder that is not Crtalo's (no VERSION file)".to_string(),
-        ));
-    }
+    remove_skill(dirs, &mut removal);
 
     remove_path_if_exists(&dirs.data.join("versions"), &mut removal);
     remove_path_if_exists(&dirs.data.join("source"), &mut removal);
@@ -156,6 +149,46 @@ pub fn uninstall_with(dirs: &Dirs, exec: &dyn Exec, remove_data: bool) -> Remova
         "your OpenCode config and other skills".to_string(),
     ));
     removal
+}
+
+/// Removes the skill from every agent's skills folder, then the shared copy. A link goes only when it
+/// points at the shared copy, and a folder only when it carries Crtalo's `VERSION` file. The person's
+/// own folders, links and other skills stay.
+fn remove_skill(dirs: &Dirs, removal: &mut Removal) {
+    let canonical = agents::canonical_skill_dir(dirs);
+    for (_, path) in agents::skill_targets(dirs) {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            if integrate::points_at(&path, &canonical) {
+                remove_path(&path, removal);
+            } else {
+                removal.kept.push((
+                    path,
+                    "a link that does not point at Crtalo's skill; Crtalo leaves it alone"
+                        .to_string(),
+                ));
+            }
+        } else if meta.is_dir() && path.join("VERSION").is_file() {
+            remove_path(&path, removal);
+        } else {
+            removal.kept.push((
+                path,
+                "a skill folder that is not Crtalo's (no VERSION file)".to_string(),
+            ));
+        }
+    }
+    if canonical.join("VERSION").is_file() {
+        remove_path(&canonical, removal);
+        // The skills folder under the data folder is removed only when nothing else is in it.
+        let _ = fs::remove_dir(dirs.data.join("skills"));
+    } else if canonical.exists() {
+        removal.kept.push((
+            canonical,
+            "a skill folder that is not Crtalo's (no VERSION file)".to_string(),
+        ));
+    }
 }
 
 /// The macOS app bundle that holds the launcher, when it is Crtalo's own bundle.
@@ -388,6 +421,42 @@ mod tests {
                 .count(),
             2
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uninstall_removes_the_skill_links_and_shared_copy_and_keeps_the_persons_own() {
+        use crate::agents::Agent;
+        use crate::install::integrate::{install_skill, link_skills};
+        let root = scratch("skill-links");
+        let dirs = dirs_in(&root);
+        let shared = install_skill(&dirs).expect("shared copy");
+        let present = |agent: Agent| matches!(agent, Agent::Claude | Agent::Codex);
+        let (_, warnings) = link_skills(&dirs, &present, false);
+        assert!(warnings.is_empty());
+        let gemini = Agent::Gemini.skill_path(&dirs);
+        write(&gemini.join("SKILL.md"), "mine");
+        let other = Agent::Claude.skills_dir(&dirs).join("other");
+        write(&other.join("SKILL.md"), "other");
+        let claude_config = Agent::Claude.config_dir(&dirs);
+        write(&claude_config.join("settings.json"), "{}");
+
+        let removal = uninstall_with(&dirs, &Silent(RefCell::new(Vec::new())), false);
+
+        assert!(fs::symlink_metadata(Agent::Claude.skill_path(&dirs)).is_err());
+        assert!(fs::symlink_metadata(Agent::Codex.skill_path(&dirs)).is_err());
+        assert!(!shared.exists(), "the shared copy is removed");
+        assert!(
+            gemini.join("SKILL.md").is_file(),
+            "the person's folder stays"
+        );
+        assert!(other.join("SKILL.md").is_file(), "another skill stays");
+        assert!(
+            claude_config.join("settings.json").is_file(),
+            "the agent's config stays"
+        );
+        assert!(removal.kept.iter().any(|(p, _)| p == &gemini));
         let _ = fs::remove_dir_all(root);
     }
 

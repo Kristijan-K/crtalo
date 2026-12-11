@@ -223,6 +223,9 @@ fn print_summary(dirs: &Dirs, outcome: &Outcome) {
                     path.display()
                 );
             }
+            for link in &report.skills {
+                println!("{}", link.line());
+            }
             for note in &report.notes {
                 println!("{note}");
             }

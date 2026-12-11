@@ -115,6 +115,18 @@ impl Agent {
         self.skills_dir(dirs).join(SKILL_NAME)
     }
 
+    /// Whether the agent's program is on PATH for this process.
+    pub fn on_path(self) -> bool {
+        crate::setup_assistant::find_program(std::env::var_os("PATH").as_deref(), self.program())
+            .is_some()
+    }
+
+    /// Whether the agent is set up on this machine: its config folder exists, or its program is
+    /// on PATH (`on_path`, passed in so tests and scratch runs do not depend on the real PATH).
+    pub fn is_present(self, dirs: &Dirs, on_path: bool) -> bool {
+        on_path || self.config_dir(dirs).is_dir()
+    }
+
     /// The agent's own command that registers the stdio bridge as `SERVER_NAME`, for every user
     /// project. `None` for OpenCode, whose config is merged by hand from the setup fragment.
     /// The launcher path is stable across updates, so the entry stays valid.
