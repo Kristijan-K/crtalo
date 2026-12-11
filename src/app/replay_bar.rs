@@ -587,6 +587,17 @@ mod tests {
         s
     }
 
+    fn open_scenes_with_stroke() -> AppState {
+        let mut document = three_scenes();
+        let mut stroke = stroked();
+        document.elements.push(stroke.elements.remove(0));
+        let mut s = crate::app::tests::state();
+        s.store = crate::scene::Store::new(document).unwrap();
+        s.canvas_size = CANVAS;
+        s.open_replay();
+        s
+    }
+
     fn position(s: &AppState) -> f32 {
         s.replay_bar.as_ref().expect("a replay").position
     }
@@ -696,6 +707,54 @@ mod tests {
                 .elements
                 .iter()
                 .any(|e| e.id.starts_with("crtalo-replay-tool-"))
+        );
+    }
+
+    #[test]
+    fn scene_replay_seek_hold_and_style_rebuilds_keep_pencil_visibility() {
+        let mut s = open_scenes_with_stroke();
+        let first = s.replay_bar.as_ref().unwrap().scene_starts()[0].1;
+        s.seek_replay(first + 0.35);
+        assert!(
+            s.replay_bar
+                .as_ref()
+                .unwrap()
+                .frame
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("crtalo-replay-tool-"))
+        );
+
+        s.set_replay_show_tip(false);
+        let no_pencil = |s: &AppState| {
+            !s.replay_bar
+                .as_ref()
+                .unwrap()
+                .frame
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("crtalo-replay-tool-"))
+        };
+        assert!(no_pencil(&s), "scene_frame hides the cursor when requested");
+        s.seek_replay(first + 0.5);
+        assert!(no_pencil(&s), "seeking keeps the hidden-cursor setting");
+        s.set_replay_hold(Some(2.0));
+        assert!(no_pencil(&s), "rebuilding for a hold keeps the setting");
+        s.set_replay_style(Style::Slides);
+        assert!(no_pencil(&s), "switching to Slides keeps the setting");
+        s.set_replay_style(Style::Draw);
+        assert!(no_pencil(&s), "switching back to Draw keeps the setting");
+        s.seek_replay(first + 0.35);
+        s.set_replay_show_tip(true);
+        assert!(
+            s.replay_bar
+                .as_ref()
+                .unwrap()
+                .frame
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("crtalo-replay-tool-")),
+            "the pencil can be shown again"
         );
     }
 

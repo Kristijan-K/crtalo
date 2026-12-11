@@ -1110,7 +1110,7 @@ fn the_replay_bar_opens_the_export_dialog_without_claiming_screen_recording() {
 
 #[test]
 fn replay_pencil_toggle_is_independent_and_survives_style_and_export() {
-    let mut rt = rt_sized(two_clusters(), 1440.0, 900.0);
+    let mut rt = rt_sized(long_label_deck(), 1440.0, 900.0);
     rt.state.open_replay();
     rt.frame(0.02);
     click(&mut rt, "replay-pencil");
@@ -1119,6 +1119,10 @@ fn replay_pencil_toggle_is_independent_and_survives_style_and_export() {
         rt.state.replay_bar.as_ref().unwrap().style,
         crate::scene_plan::Style::Draw
     );
+    click(&mut rt, "replay-style-slides");
+    assert!(!rt.state.replay_bar.as_ref().unwrap().show_tip);
+    click(&mut rt, "replay-style-draw");
+    assert!(!rt.state.replay_bar.as_ref().unwrap().show_tip);
     click(&mut rt, "replay-export");
     assert!(
         !rt.state.export.show_tip,
@@ -2837,7 +2841,12 @@ fn contained(inner: [f32; 4], outer: [f32; 4]) -> bool {
 
 #[test]
 fn the_replay_bar_fits_narrow_windows_in_both_styles_and_clears_the_view_controls() {
-    for (w, h) in [(800.0, 600.0), (1000.0, 700.0), (1400.0, 900.0)] {
+    for (w, h) in [
+        (600.0, 600.0),
+        (800.0, 600.0),
+        (1000.0, 700.0),
+        (1400.0, 900.0),
+    ] {
         for slides in [false, true] {
             let mut rt = rt_sized(long_label_deck(), w, h);
             rt.state.open_replay();
