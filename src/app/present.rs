@@ -872,7 +872,7 @@ impl AppState {
             .meta
             .slides
             .as_ref()
-            .map_or(true, |s| s.intro_pencil);
+            .is_none_or(|s| s.intro_pencil);
         self.edit_slides(|s| s.intro_pencil = on);
     }
 
