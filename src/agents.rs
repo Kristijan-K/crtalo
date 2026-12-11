@@ -360,4 +360,105 @@ mod tests {
         assert_eq!(holder_label(Some("mystery"), Some("curl/8")), "Agent chat");
         assert_eq!(holder_label(None, None), "Agent chat");
     }
+
+    #[test]
+    fn release_skill_names_only_real_commands() {
+        // release/skill.md is what agents read from crtalo.app/skill.md. Every command it names must
+        // exist, and every --agent slug it names must be one that Agent::ALL has.
+        const SKILL: &str = include_str!("../release/skill.md");
+        // The subcommands the skill may name.
+        const SUBCOMMANDS: [&str; 9] = [
+            "install",
+            "update",
+            "rollback",
+            "uninstall",
+            "doctor",
+            "service",
+            "mcp",
+            "connect",
+            "selftest",
+        ];
+
+        let lines: Vec<&str> = SKILL.lines().collect();
+        assert_eq!(
+            lines.first(),
+            Some(&"---"),
+            "the skill starts with frontmatter"
+        );
+        let close = lines[1..]
+            .iter()
+            .position(|line| *line == "---")
+            .expect("the frontmatter ends")
+            + 1;
+        assert!(
+            lines[1..close].contains(&"name: crtalo-setup"),
+            "the skill is named crtalo-setup, not crtalo"
+        );
+        assert!(lines.contains(&"# Crtalo setup (v{{VERSION}})"));
+        assert!(SKILL.contains("crtalo selftest"));
+
+        // Commands are the lines of code blocks and the code spans. Prose is not checked.
+        let mut commands: Vec<&str> = Vec::new();
+        let mut in_fence = false;
+        for line in &lines[close + 1..] {
+            let trimmed = line.trim();
+            if trimmed.starts_with("```") {
+                in_fence = !in_fence;
+            } else if in_fence {
+                commands.push(trimmed);
+            } else {
+                commands.extend(trimmed.split('`').skip(1).step_by(2));
+            }
+        }
+
+        let mut named = 0;
+        let mut slugs_named = Vec::new();
+        for command in commands {
+            let Some(rest) = command.strip_prefix("crtalo") else {
+                continue;
+            };
+            if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                continue; // For example crtalo-setup.
+            }
+            let mut words = rest.split_whitespace();
+            if let Some(sub) = words.next()
+                && !sub.starts_with('-')
+                && !sub.starts_with('#')
+            {
+                assert!(
+                    SUBCOMMANDS.contains(&sub),
+                    "the skill names `crtalo {sub}`, which is not a subcommand"
+                );
+                named += 1;
+            }
+            while let Some(word) = words.next() {
+                if word == "--agent"
+                    && let Some(value) = words.next()
+                    && !value.starts_with('<')
+                {
+                    slugs_named.push(value.to_owned());
+                }
+            }
+        }
+        assert!(
+            named >= 8,
+            "the skill names only {named} commands; the check found too few"
+        );
+
+        for value in &slugs_named {
+            for slug in value.split('|') {
+                assert!(
+                    slug == "all" || Agent::ALL.iter().any(|a| a.slug() == slug),
+                    "the skill passes --agent {slug}, which is not an agent slug"
+                );
+            }
+        }
+        for agent in Agent::ALL {
+            assert!(
+                SKILL.contains(&format!("`{}`", agent.slug())),
+                "the skill's agent table does not name {}",
+                agent.slug()
+            );
+        }
+    }
 }
