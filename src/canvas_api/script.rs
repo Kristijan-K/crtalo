@@ -7,9 +7,11 @@
 //! program fails, so a run is one transaction.
 // Until headless.rs calls `run` (track B), nothing outside the tests reaches this module. Remove this when it does.
 
+use super::script_ts;
 use super::{Draft, Host, Picture, ToolResult};
 use psychoscript::{Call, HostError, HostFunction, HostResult, HostValue, Limits, Runtime};
 use serde_json::{Map, Value, json};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -67,6 +69,18 @@ pub fn force_enabled(on: Option<bool>) {
     FORCED.with(|f| f.set(on));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The engine a test asks for ("ts" or "rust") on this thread; unset, the Rust engine.
+    static FORCED_ENGINE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests: the engine this thread uses, "ts" or "rust", or None for the default.
+#[cfg(test)]
+pub(crate) fn force_engine(name: Option<&str>) {
+    FORCED_ENGINE.with(|f| *f.borrow_mut() = name.map(str::to_owned));
+}
+
 /// The longest helper library kept with a drawing, in characters.
 pub const MAX_LIBRARY: usize = 100_000;
 /// The most bytes "memory" may hold, as JSON.
@@ -79,6 +93,14 @@ pub struct Context {
     pub library: String,
     /// What the last successful run left in "memory".
     pub memory: Map<String, Value>,
+    /// The TypeScript engine's saved session for this drawing (docs/next/script-ts-engine.md); None when there is none.
+    pub session: Option<Vec<u8>>,
+    /// Start a fresh session: the top-level declarations kept from earlier runs are dropped.
+    pub reset: bool,
+    /// Whether this call gave a library. A library given starts a new session with it, as the engine does.
+    pub library_given: bool,
+    /// The drawing's id: the engine keeps one session per key.
+    pub key: String,
 }
 
 /// What one run did.
@@ -100,6 +122,12 @@ pub struct ScriptOutcome {
     pub pictures: Vec<Picture>,
     /// "memory" as the run left it; kept only when the run succeeded.
     pub memory: Map<String, Value>,
+    /// The engine's saved session, kept only by the TypeScript engine when the run succeeded.
+    pub session: Option<Vec<u8>>,
+    /// Which engine ran: "ts" or "rust".
+    pub engine: &'static str,
+    /// Why the default engine did not run, for the answer.
+    pub note: Option<String>,
 }
 
 /// The limits of a run, docs/next/script-tool.md section 5.
@@ -122,7 +150,60 @@ pub fn run_in(
     context: &Context,
     host: &mut dyn Host,
 ) -> ScriptOutcome {
-    run_with(draft, code, context, host, limits())
+    match choose_engine() {
+        Engine::Ts(runtime) => script_ts::run(
+            &runtime,
+            draft,
+            code,
+            context,
+            host,
+            &script_ts::Timing::standard(),
+        ),
+        Engine::Rust(note) => {
+            let mut outcome = run_with(draft, code, context, host, limits());
+            outcome.note = note;
+            outcome
+        }
+    }
+}
+
+/// The engine a run uses: the TypeScript one with its runtime, or the Rust one with the reason.
+enum Engine {
+    Ts(PathBuf),
+    Rust(Option<String>),
+}
+
+/// Why the Rust engine ran when the TypeScript one could not.
+const NO_RUNTIME: &str =
+    "no JavaScript runtime found; ran the Rust engine, so top-level declarations do not persist";
+
+/// The default is the TypeScript engine (docs/next/script-ts-engine.md section 5); the Rust one when
+/// CRTALO_SCRIPT_ENGINE is "rust" or no JavaScript runtime is found.
+fn choose_engine() -> Engine {
+    if engine_setting() == "rust" {
+        return Engine::Rust(None);
+    }
+    match script_ts::runtime() {
+        Some(runtime) => Engine::Ts(runtime),
+        None => Engine::Rust(Some(NO_RUNTIME.into())),
+    }
+}
+
+/// CRTALO_SCRIPT_ENGINE, trimmed and lower case; empty when unset.
+#[cfg(not(test))]
+fn engine_setting() -> String {
+    std::env::var("CRTALO_SCRIPT_ENGINE")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+}
+
+/// Tests use the Rust engine unless a test asks otherwise, so the machine's runtimes do not change them.
+#[cfg(test)]
+fn engine_setting() -> String {
+    FORCED_ENGINE
+        .with(|f| f.borrow().clone())
+        .unwrap_or_else(|| "rust".into())
 }
 
 /// `run_in` with the given limits, so a test can make a timeout short.
@@ -133,15 +214,8 @@ fn run_with(
     host: &mut dyn Host,
     limits: Limits,
 ) -> ScriptOutcome {
-    if code.chars().count() > MAX_SOURCE {
-        return ScriptOutcome {
-            ok: false,
-            error: Some(json!({
-                "kind": "SourceTooLong",
-                "message": format!("the program is longer than {MAX_SOURCE} characters"),
-            })),
-            ..ScriptOutcome::default()
-        };
+    if let Some(refused) = too_long_outcome(code, "rust") {
+        return refused;
     }
     let before = draft.clone();
     // The library runs first, as part of the same program, so what it declares is in scope.
@@ -179,21 +253,69 @@ fn run_with(
             ),
         }
     });
-    let calls = progress.calls;
     let logs = finished.logs;
-    match finished.result {
-        Ok(value) => ScriptOutcome {
-            ok: true,
+    let result = match finished.result {
+        Ok(value) => Ok(Completed {
             value,
+            memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
+            session: None,
+        }),
+        Err(mut failure) => {
+            failure.relocate(offset);
+            Err(failure)
+        }
+    };
+    conclude(progress, draft, before, result, logs, "rust")
+}
+
+/// The outcome of a program longer than MAX_SOURCE, refused before anything runs.
+pub(super) fn too_long_outcome(code: &str, engine: &'static str) -> Option<ScriptOutcome> {
+    if code.chars().count() <= MAX_SOURCE {
+        return None;
+    }
+    Some(ScriptOutcome {
+        ok: false,
+        error: Some(json!({
+            "kind": "SourceTooLong",
+            "message": format!("the program is longer than {MAX_SOURCE} characters"),
+        })),
+        engine,
+        ..ScriptOutcome::default()
+    })
+}
+
+/// What a run that ended well left: the program's value, its memory and the engine's saved session.
+pub(super) struct Completed {
+    pub(super) value: Value,
+    pub(super) memory: Map<String, Value>,
+    pub(super) session: Option<Vec<u8>>,
+}
+
+/// The outcome of a run from how it ended, its logs and its tool calls. On failure the draft goes back to
+/// `before`, so the run is one transaction, and the failed call is named when it ended the run.
+pub(super) fn conclude(
+    progress: Progress,
+    draft: &mut Draft,
+    before: Draft,
+    result: Result<Completed, Failure>,
+    logs: Vec<String>,
+    engine: &'static str,
+) -> ScriptOutcome {
+    let calls = progress.calls;
+    match result {
+        Ok(done) => ScriptOutcome {
+            ok: true,
+            value: done.value,
             logs,
             calls,
             warnings: collapse(progress.warnings, progress.last_look),
             pictures: progress.pictures,
-            memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
+            memory: done.memory,
+            session: done.session,
+            engine,
             ..ScriptOutcome::default()
         },
-        Err(mut failure) => {
-            failure.relocate(offset);
+        Err(failure) => {
             *draft = before;
             // The uncaught error is the failed tool call's when it carries that call's message.
             let failed_call = progress
@@ -214,6 +336,7 @@ fn run_with(
                 failed_call,
                 pictures: progress.pictures,
                 error: Some(failure.to_json()),
+                engine,
                 ..ScriptOutcome::default()
             }
         }
@@ -274,12 +397,24 @@ impl Finished {
 }
 
 /// A failed run's diagnostic, in plain Rust types so it can cross the thread boundary.
-struct Failure {
-    kind: String,
-    message: String,
-    location: Option<(u32, u32)>,
+pub(super) struct Failure {
+    pub(super) kind: String,
+    pub(super) message: String,
+    pub(super) location: Option<(u32, u32)>,
     /// Whether it happened in the library rather than the program.
-    in_library: bool,
+    pub(super) in_library: bool,
+}
+
+impl Failure {
+    /// A failure with no location, such as an engine that could not run.
+    pub(super) fn new(kind: &str, message: impl Into<String>) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            message: message.into(),
+            location: None,
+            in_library: false,
+        }
+    }
 }
 
 impl Failure {
@@ -328,18 +463,20 @@ impl Failure {
     }
 }
 
-/// A request from a host function on the worker thread, answered on the calling thread.
-enum Request {
+/// What a program asked for, answered on the calling thread by `Progress::work`.
+pub(super) enum Work {
     /// A drawing tool, or `get_state` behind a shorthand.
-    Tool {
-        name: String,
-        args: Value,
-        reply: Sender<Reply>,
-    },
+    Tool { name: String, args: Value },
     /// `canvas.element(id)`: that element, or null when there is none.
-    Element { id: String, reply: Sender<Reply> },
+    Element { id: String },
     /// `canvas.ids()`: every element id.
-    Ids { reply: Sender<Reply> },
+    Ids,
+}
+
+/// A request from a host function on the worker thread, answered on the calling thread.
+struct Request {
+    work: Work,
+    reply: Sender<Reply>,
 }
 
 /// A tool's value, or the message the program throws.
@@ -347,7 +484,7 @@ type Reply = Result<Value, String>;
 
 /// Tool calls, errors and output that the calling thread keeps across one run.
 #[derive(Default)]
-struct Progress {
+pub(super) struct Progress {
     calls: usize,
     /// The last tool error, as (call, tool, message the program throws, the tool's problem list);
     /// cleared by a later success.
@@ -370,13 +507,16 @@ impl Progress {
 
     /// Answers one request from the worker, on the calling thread, which owns the draft and host.
     fn serve(&mut self, draft: &mut Draft, host: &mut dyn Host, request: Request) {
-        match request {
-            Request::Tool { name, args, reply } => {
-                let answer = self.tool(draft, host, &name, &args);
-                let _ = reply.send(answer);
-            }
-            Request::Element { id, reply } => {
-                let answer = if draft.element(&id).is_some() {
+        let answer = self.work(draft, host, request.work);
+        let _ = request.reply.send(answer);
+    }
+
+    /// Does one piece of work a program asked for, and says what the program gets back.
+    pub(super) fn work(&mut self, draft: &mut Draft, host: &mut dyn Host, work: Work) -> Reply {
+        match work {
+            Work::Tool { name, args } => self.tool(draft, host, &name, &args),
+            Work::Element { id } => {
+                if draft.element(&id).is_some() {
                     let args = json!({"ids": [id], "detail": "full"});
                     self.tool(draft, host, "get_state", &args).map(|value| {
                         value
@@ -388,22 +528,18 @@ impl Progress {
                 } else {
                     // Counted as a call, as the shorthand is one; a missing element is simply null.
                     self.start().map(|_| Value::Null)
-                };
-                let _ = reply.send(answer);
+                }
             }
-            Request::Ids { reply } => {
-                let answer = self.start().map(|_| {
-                    let ids: Vec<&str> = draft
-                        .document
-                        .elements
-                        .iter()
-                        .map(|e| e.id.as_str())
-                        .collect();
-                    self.last_error = None;
-                    json!(ids)
-                });
-                let _ = reply.send(answer);
-            }
+            Work::Ids => self.start().map(|_| {
+                let ids: Vec<&str> = draft
+                    .document
+                    .elements
+                    .iter()
+                    .map(|e| e.id.as_str())
+                    .collect();
+                self.last_error = None;
+                json!(ids)
+            }),
         }
     }
 
@@ -659,9 +795,11 @@ fn tool_function(tx: Sender<Request>, name: &'static str) -> HostFunction {
             map.remove("id");
             map.remove("revision");
         }
-        let value = ask(&tx, |reply| Request::Tool {
-            name: name.to_owned(),
-            args: arguments,
+        let value = ask(&tx, |reply| Request {
+            work: Work::Tool {
+                name: name.to_owned(),
+                args: arguments,
+            },
             reply,
         })?;
         Ok(HostValue::from_json(&value))
@@ -678,7 +816,10 @@ fn element_function(tx: Sender<Request>) -> HostFunction {
             ));
         };
         let id = id.to_owned();
-        let value = ask(&tx, |reply| Request::Element { id, reply })?;
+        let value = ask(&tx, |reply| Request {
+            work: Work::Element { id },
+            reply,
+        })?;
         Ok(HostValue::from_json(&value))
     })
 }
@@ -686,7 +827,10 @@ fn element_function(tx: Sender<Request>) -> HostFunction {
 /// `canvas.ids()`.
 fn ids_function(tx: Sender<Request>) -> HostFunction {
     HostFunction::new(move |_args: Vec<HostValue>, _call: &Call| -> HostResult {
-        let value = ask(&tx, |reply| Request::Ids { reply })?;
+        let value = ask(&tx, |reply| Request {
+            work: Work::Ids,
+            reply,
+        })?;
         Ok(HostValue::from_json(&value))
     })
 }
@@ -1002,6 +1146,7 @@ mod tests {
 }"
             .into(),
             memory: Map::new(),
+            ..Context::default()
         };
         let mut host = super::super::testing::Recorder::default();
         let out = run_in(
@@ -1034,6 +1179,7 @@ nope();",
 missing();"
                 .into(),
             memory: Map::new(),
+            ..Context::default()
         };
         let out = run_in(&mut d, "return 1", &broken, &mut host);
         let error = out.error.unwrap();
