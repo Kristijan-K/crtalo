@@ -68,6 +68,8 @@ pub(crate) fn state() -> AppState {
         setup: setup::SetupGuide::default(),
         settings_model: TextEdit::new(""),
         settings_server: TextEdit::new(""),
+        settings_agent: crate::agents::Agent::OpenCode,
+        setup_agents_found: Vec::new(),
         model_picker_open: false,
         model_search: TextEdit::new(""),
         models: Vec::new(),

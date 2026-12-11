@@ -8,19 +8,53 @@ The OpenCode tool guide is in `src/canvas_api/guide.md`; the skill that goes wit
 
 ## In-app AI panel
 
-Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the panel. There is one prompt and one agent: it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. The full panel behaviour is in the [feature tour](features.md#ai-in-the-app).
+Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the panel. There is one prompt and one editing agent per request, whichever agent you chose in setup (see **Choose the agent** below): it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. The full panel behaviour is in the [feature tour](features.md#ai-in-the-app).
 
 Settings (Ctrl+,) shows the configured OpenCode server and provider/model under **AI & model**; **AI & chat setup** is where you choose them. The gear button lists tool-capable models, so the model must support tools. OpenCode handles provider sign-in, and Crtalo does not ask for provider credentials. See [Privacy and security](privacy.md) for what leaves your machine. The panel needs the OpenCode V2 CLI and a running, signed-in OpenCode service.
 
+**Choose the agent.** **AI & chat setup** has an **Agent** button. Each press moves to the next of OpenCode, Claude Code, Codex, Antigravity (`agy`) and Gemini CLI. Crtalo marks the ones whose program it finds on your PATH, but it never runs them to check. There is no switching per prompt: the agent you save is the one the panel runs. The model goes with it. For OpenCode it is `provider/model`. For the others it is that agent's own model name (Claude Code takes `sonnet`, `opus` or `haiku`), and an empty field uses the agent's default. A missing setting means OpenCode, so existing setups keep working.
+
+**What each agent runs.** Every request runs in a fresh session of the chosen agent, with only Crtalo's canvas tools available to it.
+
+| Agent | What Crtalo starts for each request | Follow-ups |
+| --- | --- | --- |
+| OpenCode | The OpenCode service and its Crtalo agent, as described below | Continue the OpenCode session |
+| Claude Code | `claude -p` with stream-json input and output. Its built-in tools are off; the only tool server is Crtalo's canvas endpoint for that request. | `--resume` the same session |
+| Codex | `codex exec --json` in a read-only sandbox, with Crtalo's canvas endpoint as its only MCP server | `codex exec resume` the same thread |
+| Antigravity (`agy`) | `agy -p` in print mode, with Crtalo's canvas endpoint in a plugin in the request's folder | Continue the same conversation (`--conversation`) |
+| Gemini CLI | `gemini -p` in print mode, with Crtalo's canvas endpoint in the request folder's project settings | Start fresh on the drawing as it is now |
+
+Each request works in its own folder inside Crtalo's private state directory. Crtalo writes the endpoint there with the service's bearer token, readable only by you, and removes the folder when the request ends or is cancelled. Cancelling stops the agent's process. The token never appears on a command line for Claude Code or Codex; the agents' own configuration files are never changed.
+
+**What leaves your machine.** The request text, the canvas context and the frozen pictures go to the chosen agent's own program or service, and from there to its model provider. Claude Code and Codex get the pictures; Antigravity and Gemini CLI get the words only in this version. Your agent's own sign-in, settings and history still apply: Crtalo does not replace them.
+
+**Verification status.** Claude Code, Codex and Antigravity were each run end to end with `crtalo --smoke-ai`: the real program drew a five-element diagram through Crtalo's canvas endpoint. Gemini CLI is **not verified**: `gemini` could not run on the machine this was built on, so treat it as best effort. Claude Code runs with its own tools off and only the canvas server (`--tools "" --strict-mcp-config`); Codex runs read-only with only the canvas server; Antigravity keeps its own built-in tools and global MCP servers, and asks for permission as it normally does.
+
 The model draws as it works. You see live strokes, and you can pause, take the pen yourself, stop, or send a follow-up. Each AI run is one undo step. Starting a gesture on the canvas cancels an AI run that is still going, so the two cannot collide.
 
-## OpenCode skill
+## The Crtalo skill for every agent
 
-`crtalo install` (which `bin/install` and `bin\install.ps1` run after building) copies `skills/crtalo` to `~/.config/opencode/skills/crtalo/` and replaces only that folder, so other skills and `opencode.json` are never touched. If OpenCode is not installed, the rest of the install still runs and the skill is skipped; [Installing Crtalo](install.md) covers the install commands.
+`crtalo install` (which `bin/install` and `bin\install.ps1` run after building) and every update write the skill once, to `<data>/skills/crtalo/`, where `<data>` is Crtalo's data folder (`~/.local/share/crtalo` on Linux; the platform's application-data folder elsewhere). Then each coding agent on the machine gets a link to that one copy in its own skills folder, so an update changes every agent at once:
 
-OpenCode offers the skill when someone asks for a drawing, a sketch, a flowchart or sequence diagram, an architecture or ERD (swimlanes, databases, cardinalities), a wireframe, an annotated screenshot, or a replay video. `SKILL.md` gives the workflow and says which reference to read: `hand-drawing.md`, `diagrams.md`, `architecture.md`, `timeline.md`, `charts.md`, `annotate.md`, `export-and-replay.md` and `tools.md` (every tool and argument, errors and warnings). `examples/` holds complete call sequences for eleven pictures. The same files are MCP resources at `crtalo://skill/<file>` (start with `crtalo://skill/SKILL.md`), and the server instructions tell a client to load the skill when it has one. `cargo test` checks every example against the tool schema and runs its drawing calls, so the examples cannot drift from the server.
+| Agent | Skills folder |
+|---|---|
+| OpenCode | `~/.config/opencode/skills/crtalo` |
+| Claude Code | `~/.claude/skills/crtalo` |
+| Codex | `~/.agents/skills/crtalo` (OpenCode and Gemini CLI read this folder too) |
+| Antigravity (`agy`) | `~/.gemini/config/skills/crtalo` |
+| Gemini CLI | `~/.gemini/skills/crtalo` |
 
-To verify it, check that `~/.config/opencode/skills/crtalo/SKILL.md` exists. `crtalo doctor` also checks the installed skill and the OpenCode entry.
+An agent counts as present when its config folder exists or its program is on PATH. An agent that is not present is skipped, and the install still succeeds. Each install prints one line per agent: linked, already linked, replaced, shadowed, skipped or copied. On Windows, where Crtalo does not make links, each folder gets a copy instead.
+
+The install never takes over a folder that is yours. If a `crtalo` folder or link in an agent's skills folder does not point at Crtalo's copy and has no Crtalo `VERSION` file, it is left alone and reported as shadowed. The one exception is an older Crtalo copy, one with a `VERSION` file from Crtalo, such as the OpenCode copy that earlier installs wrote; that copy is replaced by the link. `crtalo uninstall` removes only the links that point at Crtalo's copy, the managed copies, and then the shared copy. Your other skills and every agent's own config folder are kept.
+
+For an agent that is not in this table, install the skill from the shared copy with the `skills` CLI: `npx skills add <data>/skills -g -a <agent>`, where `<data>` is the data folder above. Crtalo does not use `npx skills add` itself, because it needs Node 22.20 or later, fetches from git, and would track the repository rather than the build you installed.
+
+`crtalo doctor` has one skill line per present agent: linked to this build, a stale build, missing, or shadowed by your own folder.
+
+Every agent with the skill offers it when someone asks for a drawing, a sketch, a flowchart or sequence diagram, an architecture or ERD (swimlanes, databases, cardinalities), a wireframe, an annotated screenshot, or a replay video. `SKILL.md` gives the workflow and says which reference to read: `hand-drawing.md`, `diagrams.md`, `architecture.md`, `timeline.md`, `charts.md`, `annotate.md`, `export-and-replay.md` and `tools.md` (every tool and argument, errors and warnings). `examples/` holds complete call sequences for eleven pictures. The same files are MCP resources at `crtalo://skill/<file>` (start with `crtalo://skill/SKILL.md`), and the server instructions tell a client to load the skill when it has one. `cargo test` checks every example against the tool schema and runs its drawing calls, so the examples cannot drift from the server.
+
+To verify it, check that `SKILL.md` exists in the agent's skills folder above (it is a link to the shared copy). `crtalo doctor` checks the skill for each agent it finds, and the OpenCode entry.
 
 ## MCP service
 

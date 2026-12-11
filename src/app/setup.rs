@@ -269,6 +269,15 @@ fn check(report: &Report, id: CheckId) -> Option<&Check> {
     report.checks.iter().find(|check| check.id == id)
 }
 
+/// The agents whose program is on PATH right now. The guide marks them; it never runs them.
+fn agents_on_path() -> Vec<crate::agents::Agent> {
+    let path = std::env::var_os("PATH");
+    crate::agents::Agent::ALL
+        .into_iter()
+        .filter(|agent| setup_assistant::find_program(path.as_deref(), agent.program()).is_some())
+        .collect()
+}
+
 impl AppState {
     /// Open the optional guide from Help, Settings, or the idle canvas.
     pub fn open_setup_guide(&mut self) {
@@ -278,8 +287,10 @@ impl AppState {
             return;
         }
         self.setup.reset_for_visit();
-        self.settings_model = TextEdit::new(self.settings.model.clone());
+        self.settings_agent = self.settings.agent;
+        self.settings_model = TextEdit::new(self.stored_model(self.settings_agent));
         self.settings_server = TextEdit::new(self.settings.server.clone());
+        self.setup_agents_found = agents_on_path();
         self.modal = Modal::Setup;
         // A headless render and the tests never probe the network or ask for models.
         if !self.snapshot_only {
@@ -296,6 +307,8 @@ impl AppState {
         self.setup.verify_confirmation = false;
         self.settings_model.focused = false;
         self.settings_server.focused = false;
+        // An agent chosen but not saved is dropped with the rest of the unsaved guide.
+        self.settings_agent = self.settings.agent;
         self.modal = Modal::None;
     }
 
@@ -341,6 +354,36 @@ impl AppState {
 
     pub fn setup_default_model(&mut self) {
         self.settings_model = TextEdit::new("");
+    }
+
+    /// Moves the choice to the next agent. The model field then shows that agent's saved model,
+    /// so one agent's model is never offered to another.
+    pub fn setup_cycle_agent(&mut self) {
+        let all = crate::agents::Agent::ALL;
+        let at = all
+            .iter()
+            .position(|a| *a == self.settings_agent)
+            .unwrap_or(0);
+        self.settings_agent = all[(at + 1) % all.len()];
+        self.settings_model = TextEdit::new(self.stored_model(self.settings_agent));
+        self.models.clear();
+        self.default_model = None;
+        // A headless render and the tests never probe the network or ask for models.
+        if !self.snapshot_only {
+            self.refresh_models();
+        }
+    }
+
+    /// The model the saved settings hold for `agent`: OpenCode's `model`, or the `agent_model` of
+    /// the agent the settings already run. Empty for another agent.
+    pub fn stored_model(&self, agent: crate::agents::Agent) -> String {
+        if agent == crate::agents::Agent::OpenCode {
+            self.settings.model.clone()
+        } else if self.settings.agent == agent {
+            self.settings.agent_model.clone()
+        } else {
+            String::new()
+        }
     }
 
     pub fn setup_select_model(&mut self) {
@@ -656,6 +699,44 @@ mod tests {
         assert_eq!(s.modal, Modal::Setup);
         s.close_setup_guide();
         assert_eq!(s.modal, Modal::None);
+    }
+
+    #[test]
+    fn the_agent_choice_cycles_and_each_agent_keeps_its_own_model() {
+        use crate::agents::Agent;
+        let mut s = state();
+        s.settings.model = "provider/model".into();
+        s.settings.agent_model = "opus".into();
+        s.open_setup_guide();
+        assert_eq!(s.settings_agent, Agent::OpenCode);
+        assert_eq!(s.settings_model.text, "provider/model");
+        // The saved agent is OpenCode, so Claude's model is not offered yet.
+        s.setup_cycle_agent();
+        assert_eq!(s.settings_agent, Agent::Claude);
+        assert_eq!(s.settings_model.text, "");
+        s.settings_model = TextEdit::new("sonnet");
+        s.setup_cycle_agent();
+        s.setup_cycle_agent();
+        s.setup_cycle_agent();
+        s.setup_cycle_agent();
+        assert_eq!(s.settings_agent, Agent::OpenCode, "five agents, then back");
+        assert_eq!(s.settings_model.text, "provider/model");
+        // Cancelling the guide drops the choice that was not saved.
+        s.setup_cycle_agent();
+        s.close_setup_guide();
+        assert_eq!(s.settings_agent, Agent::OpenCode);
+    }
+
+    #[test]
+    fn a_saved_agent_is_offered_with_its_own_model() {
+        use crate::agents::Agent;
+        let mut s = state();
+        s.settings.agent = Agent::Codex;
+        s.settings.agent_model = "gpt-5".into();
+        s.settings.model = "provider/model".into();
+        assert_eq!(s.stored_model(Agent::Codex), "gpt-5");
+        assert_eq!(s.stored_model(Agent::Claude), "");
+        assert_eq!(s.stored_model(Agent::OpenCode), "provider/model");
     }
 
     #[test]

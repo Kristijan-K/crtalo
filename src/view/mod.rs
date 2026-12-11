@@ -605,7 +605,12 @@ fn tutorial_close(s: &mut AppState) {
 
 fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     // The wizard is a pure view of the guide; these lines outlive the call below.
-    let opencode = s.setup.opencode_status();
+    // The OpenCode lines only describe OpenCode, so they are left out for the other agents.
+    let opencode = if s.settings_agent == crate::agents::Agent::OpenCode {
+        s.setup.opencode_status()
+    } else {
+        String::new()
+    };
     let model_status = s.model_message.clone();
     let model_caption = s
         .models
@@ -642,6 +647,8 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         step: s.setup.step,
         model: &s.settings_model,
         server: &s.settings_server,
+        agent: s.settings_agent,
+        agents_found: &s.setup_agents_found,
         opencode_status: &opencode,
         model_status: &model_status,
         model_caption: &model_caption,
@@ -659,6 +666,7 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         actions: setup_wizard::Actions {
             edit_model: setup_edit_model,
             edit_server: setup_edit_server,
+            cycle_agent: AppState::setup_cycle_agent,
             refresh_models: AppState::setup_refresh_models,
             default_model: AppState::setup_default_model,
             select_model: AppState::setup_select_model,

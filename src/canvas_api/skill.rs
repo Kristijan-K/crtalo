@@ -1,6 +1,6 @@
-//! The OpenCode skill for Crtalo, which lives in skills/crtalo. bin/install copies that folder to
-//! ~/.config/opencode/skills/crtalo, and the headless server serves the same files to any MCP client
-//! as resources at crtalo://skill/<path>, so both routes give the same text.
+//! The Crtalo skill for coding agents, which lives in skills/crtalo. `crtalo install` writes one shared
+//! copy and links it into each agent's skills folder (see agents.rs), and the headless server serves
+//! the same files to any MCP client as resources at crtalo://skill/<path>, so both routes give the same text.
 use serde_json::{Value, json};
 
 /// The URI prefix of the skill's resources.
@@ -124,7 +124,7 @@ pub fn resources() -> Vec<Value> {
                 "name": format!("crtalo-skill/{}", file.path),
                 "title": format!("Crtalo skill: {}", file.path),
                 "mimeType": mime(file.path),
-                "description": "Part of the Crtalo skill for OpenCode, the same text as skills/crtalo.",
+                "description": "Part of the Crtalo skill for coding agents, the same text as skills/crtalo.",
             })
         })
         .collect()

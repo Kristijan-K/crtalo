@@ -294,11 +294,17 @@ impl AppState {
         }
         let model = self.settings_model.text.trim().to_owned();
         let mut next = self.settings.clone();
-        next.model = model;
-        next.server = self.settings_server.text.trim().to_owned();
-        if let Err(e) = next.model_ref() {
-            self.error = Some(e);
-            return;
+        next.agent = self.settings_agent;
+        if next.agent == crate::agents::Agent::OpenCode {
+            next.model = model;
+            next.server = self.settings_server.text.trim().to_owned();
+            if let Err(e) = next.model_ref() {
+                self.error = Some(e);
+                return;
+            }
+        } else {
+            // The other agents take their own model name; OpenCode's server and model are kept.
+            next.agent_model = model;
         }
         match next.save() {
             Ok(()) => {
@@ -327,7 +333,8 @@ impl AppState {
         if self.modal != Modal::None {
             return;
         }
-        self.settings_model = TextEdit::new(self.settings.model.clone());
+        self.settings_agent = self.settings.agent;
+        self.settings_model = TextEdit::new(self.stored_model(self.settings_agent));
         self.settings_server = TextEdit::new(self.settings.server.clone());
         self.model_picker_open = false;
         self.model_search = TextEdit::new("");
@@ -345,6 +352,8 @@ impl AppState {
     pub fn refresh_models(&mut self) {
         let mut settings = self.settings.clone();
         settings.server = self.settings_server.text.trim().to_owned();
+        // The list shown is for the agent chosen in the guide, which may not be saved yet.
+        settings.agent = self.settings_agent;
         self.model_message = "Loading models…".into();
         self.models.clear();
         self.default_model = None;

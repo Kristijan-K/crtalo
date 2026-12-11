@@ -1,5 +1,6 @@
 //! OpenCode V2 requests. Each request owns a fresh root session whose drawing is staged and
 //! committed as one change. Follow-ups continue the session on a newly frozen canvas.
+use crate::agents::Agent;
 use crate::canvas_api::{
     self, Draft, Picture, Profile,
     control::Control,
@@ -7,6 +8,8 @@ use crate::canvas_api::{
     look::{self, Frame},
     render,
 };
+mod cli;
+mod opencode;
 pub use crate::canvas_api::{Mode, Scope};
 use crate::mcp::{self, Run, ServerState};
 use crate::scene::{Document, Element, Patch, Stage};
@@ -51,8 +54,14 @@ const MAX_REFERENCE_PAYLOAD_BYTES: usize = 80_000;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    /// The OpenCode server. Used only when `agent` is OpenCode.
     pub server: String,
+    /// The OpenCode model as `provider/model`. Used only when `agent` is OpenCode.
     pub model: String,
+    /// The coding agent the AI panel runs. A missing setting means OpenCode.
+    pub agent: crate::agents::Agent,
+    /// The model for `agent` when it is not OpenCode; empty means that agent's default.
+    pub agent_model: String,
     pub mcp_port: u16,
     /// The colour theme: `auto`, `system` or a theme's slug. See `themes::ThemeChoice`.
     pub theme: String,
@@ -71,6 +80,8 @@ impl Default for Settings {
         Self {
             server: String::new(),
             model: String::new(),
+            agent: crate::agents::Agent::OpenCode,
+            agent_model: String::new(),
             mcp_port: 7331,
             theme: "auto".to_owned(),
             update_check_on_launch: true,
@@ -161,6 +172,9 @@ pub fn discover(
     settings: &Settings,
     location: Option<&Path>,
 ) -> Result<(Model, Vec<Model>), String> {
+    if settings.agent != Agent::OpenCode {
+        return Ok(cli::models(settings.agent));
+    }
     // A freshly opened OpenCode Location can report no default while plugins settle.
     let mut default = None;
     for attempt in 0..6 {
@@ -311,6 +325,9 @@ struct Session {
     /// Held by the turn that uses the session, so a follow-up starts after the last one's cleanup.
     turn: Arc<AtomicBool>,
     started: std::time::Instant,
+    /// The agent's own session ID for follow-ups: a Claude Code session UUID, or the Codex thread
+    /// ID learned from its first turn. None for OpenCode, which keeps its own session.
+    cli_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -349,7 +366,9 @@ impl Client {
         }
     }
     pub fn start(settings: Settings) -> Result<Self, String> {
-        settings.model_ref()?;
+        if settings.agent == Agent::OpenCode {
+            settings.model_ref()?;
+        }
         let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
         let location =
             crate::paths::state_dir().join(format!("instance-{}", Uuid::new_v4().simple()));
@@ -394,6 +413,8 @@ impl Client {
             owned: Vec::new(),
             turn: Arc::default(),
             started: std::time::Instant::now(),
+            // Claude Code takes its session ID up front; Codex reports its thread ID in the first turn.
+            cli_id: (self.settings.agent == Agent::Claude).then(|| Uuid::new_v4().to_string()),
         };
         self.begin(id.clone(), session, request, false, tx, waker)?;
         Ok(id)
@@ -600,10 +621,13 @@ impl Client {
             let _ = fs::remove_dir_all(run.assets);
         }
         let id = session_id.to_owned();
-        std::thread::spawn(move || {
-            let _ = interrupt(&settings, &id);
-            let _ = archive(&settings, &id);
-        });
+        // Other agents stop when their child process is killed: the turn's wait loop does that.
+        if settings.agent == Agent::OpenCode {
+            std::thread::spawn(move || {
+                let _ = interrupt(&settings, &id);
+                let _ = archive(&settings, &id);
+            });
+        }
     }
 
     /// The person takes the pen for a moment: the AI's tool calls wait. False if it was not running.
@@ -639,120 +663,15 @@ impl Client {
         true
     }
 
+    /// One turn on the chosen agent. The shared lifecycle (pictures, events, cleanup) is here; the
+    /// agent's own steps are in `opencode` (sessions) or `cli` (a child process per turn).
     fn run(&self, turn: &Turn) -> Result<(), String> {
-        let id = &turn.id;
-        let result = self.run_inner(turn);
-        let pending = self.location.join(format!("{id}.pending"));
-        let (result, archived) = if pending.exists() {
-            finish_archive(result, || archive(&self.settings, id))
-        } else {
-            (result, false)
+        let result = match self.settings.agent {
+            Agent::OpenCode => self.run_opencode(turn),
+            agent => cli::run(self, turn, agent),
         };
-        // Keep only app-owned pending records if final archive is uncertain.
-        if archived {
-            let _ = fs::remove_file(pending);
-        }
-        remove_pictures(&self.location, id);
+        remove_pictures(&self.location, &turn.id);
         result
-    }
-
-    fn run_inner(&self, turn: &Turn) -> Result<(), String> {
-        let id = &turn.id;
-        let model = selected_model(&self.settings, &self.location)?;
-        let pictures = self.freeze_pictures(turn, model.vision)?;
-        let mut baseline = None;
-        if turn.follow_up {
-            let status = api(&self.settings, "get", &format!("/api/session/{id}"), None)
-                .map_err(|e| format!("Cannot continue the OpenCode session: {e}"))?;
-            baseline = idle_time(status.get("data").unwrap_or(&status));
-        }
-        let pending = self.location.join(format!("{id}.pending"));
-        if !pending.exists() {
-            render::write_private(
-                &pending,
-                &serde_json::to_vec(&json!({"id":id,"server":self.settings.server}))
-                    .map_err(|e| e.to_string())?,
-            )?;
-        }
-        if !turn.follow_up {
-            let mut body = json!({
-                "id":id,"title":"Crtalo request","agent":AGENT,
-                "location":{"directory":self.location},
-                "metadata":{"application":"crtalo","ephemeral":true},
-                "permissions":permissions()
-            });
-            if let Some(model_ref) = self.settings.model_ref()? {
-                body["model"] = model_ref;
-            }
-            api(&self.settings, "post", "/api/session", Some(&body))
-                .map_err(|e| format!("Cannot create OpenCode session: {e}"))?;
-        }
-        if !self.is_active(turn) {
-            if turn.follow_up {
-                return Err("Cancelled".into());
-            }
-            let _ = interrupt(&self.settings, id);
-            return Err("Cancelled".into());
-        }
-        let prompt = self.prompt(turn, &pictures)?;
-        admit_and_archive(
-            id,
-            &prompt,
-            || self.is_active(turn),
-            |method, path, body| api(&self.settings, method, path, body),
-        )?;
-        wait_for_completion(
-            || self.is_active(turn),
-            || {
-                let status = api(&self.settings, "get", &format!("/api/session/{id}"), None)?;
-                let session = status.get("data").unwrap_or(&status);
-                Ok(match outcome(session, baseline) {
-                    Some("succeeded") => Some(Ok(())),
-                    Some("interrupted") => Some(Err("AI request was interrupted".into())),
-                    Some("failed") => {
-                        let detail = api(
-                            &self.settings,
-                            "get",
-                            &format!("/api/session/{id}/message?type=idle&limit=1&order=desc"),
-                            None,
-                        )
-                        .ok()
-                        .and_then(|v| {
-                            v.pointer("/data/0/error/message")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned)
-                        });
-                        Some(Err(format!(
-                            "OpenCode could not complete the request: {}",
-                            detail.unwrap_or_else(|| "check model and MCP configuration".into())
-                        )))
-                    }
-                    _ => None,
-                })
-            },
-            || {
-                let _ = interrupt(&self.settings, id);
-            },
-            |elapsed| {
-                if let Ok(active) = self.server.active.lock()
-                    && let Some(run) = active.get(id)
-                {
-                    let message = if run.control.is_paused() {
-                        "Paused".to_owned()
-                    } else {
-                        format!("Working… {}s", elapsed.as_secs())
-                    };
-                    let _ = run.tx.send(Event::Progress {
-                        session_id: id.clone(),
-                        message,
-                    });
-                    wake(&run.waker);
-                }
-            },
-            || turn.control.sleep(Duration::from_secs(2)),
-            || turn.control.paused_for(),
-            None,
-        )
     }
 
     /// Renders what the person sees, and the whole canvas when there is more of it.
@@ -827,7 +746,9 @@ impl Client {
         Ok(files)
     }
 
-    fn prompt(&self, turn: &Turn, pictures: &[(PathBuf, Frame)]) -> Result<Value, String> {
+    /// The words of a turn, the same for every agent: the request, the context and a line for
+    /// each attached picture.
+    fn prompt_text(&self, turn: &Turn, pictures: &[(PathBuf, Frame)]) -> Result<String, String> {
         let context = {
             let active = self.server.active.lock().map_err(|_| "AI unavailable")?;
             let run = active
@@ -837,19 +758,22 @@ impl Client {
             context(&run.draft, turn.follow_up)
         };
         let mut text = format!("{}\n\n{context}", turn.text);
-        let mut files = Vec::new();
         for (path, frame) in pictures {
-            let overview = path.to_string_lossy().contains(".overview.");
-            let (name, what) = if overview {
-                ("overview", "the whole canvas")
-            } else {
-                ("canvas", "what the person sees")
-            };
+            let (name, what) = picture_name(path);
             let [x, y, w, h] = frame.world.map(geometry::round);
             text.push_str(&format!(
                 "\nAttached picture {name} shows {what}: world [{x},{y},{w},{h}] at {} pixels per unit.",
                 frame.scale
             ));
+        }
+        Ok(text)
+    }
+
+    fn prompt(&self, turn: &Turn, pictures: &[(PathBuf, Frame)]) -> Result<Value, String> {
+        let text = self.prompt_text(turn, pictures)?;
+        let mut files = Vec::new();
+        for (path, _) in pictures {
+            let (name, what) = picture_name(path);
             let uri = reqwest::Url::from_file_path(path)
                 .map_err(|_| "Invalid canvas preview path")?
                 .to_string();
@@ -1004,6 +928,15 @@ fn outcome(session: &Value, baseline: Option<f64>) -> Option<&str> {
         return None;
     }
     session.get("outcome").and_then(Value::as_str)
+}
+
+/// The name and description of a frozen picture: the whole canvas or what the person sees.
+fn picture_name(path: &Path) -> (&'static str, &'static str) {
+    if path.to_string_lossy().contains(".overview.") {
+        ("overview", "the whole canvas")
+    } else {
+        ("canvas", "what the person sees")
+    }
 }
 
 fn remove_pictures(location: &Path, id: &str) {
@@ -1774,7 +1707,8 @@ pub fn smoke() -> Result<(), String> {
                     return Err("AI returned an empty patch".into());
                 }
                 println!(
-                    "Live OpenCode patch succeeded with {} elements",
+                    "Live {} patch succeeded with {} elements",
+                    client.settings.agent.name(),
                     patch.upsert_elements.len()
                 );
                 return Ok(());
@@ -2061,6 +1995,7 @@ mod tests {
             owned: vec![],
             turn: Arc::new(AtomicBool::new(true)),
             started: std::time::Instant::now(),
+            cli_id: None,
         };
         client
             .sessions
@@ -2288,6 +2223,23 @@ mod settings_tests {
         let settings: Settings = serde_json::from_str("{}").expect("empty settings load");
         assert_eq!(settings.theme, "auto");
         assert_eq!(settings.mcp_port, 7331);
+    }
+
+    #[test]
+    fn a_settings_file_without_an_agent_runs_opencode() {
+        let old = r#"{"server":"s","model":"p/m","mcp_port":7444,"theme":"nord"}"#;
+        let settings: Settings = serde_json::from_str(old).expect("old settings load");
+        assert_eq!(settings.agent, crate::agents::Agent::OpenCode);
+        assert!(settings.agent_model.is_empty());
+        assert_eq!(settings.model, "p/m");
+        let chosen: Settings =
+            serde_json::from_str(r#"{"agent":"claude","agent_model":"sonnet"}"#).unwrap();
+        assert_eq!(chosen.agent, crate::agents::Agent::Claude);
+        assert_eq!(chosen.agent_model, "sonnet");
+        let text = serde_json::to_string(&chosen).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.agent, crate::agents::Agent::Claude);
+        assert_eq!(back.agent_model, "sonnet");
     }
 
     #[test]

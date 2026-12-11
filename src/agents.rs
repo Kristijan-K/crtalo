@@ -115,6 +115,25 @@ impl Agent {
         self.skills_dir(dirs).join(SKILL_NAME)
     }
 
+    /// Whether the agent's program is on PATH for this process.
+    pub fn on_path(self) -> bool {
+        crate::setup_assistant::find_program(std::env::var_os("PATH").as_deref(), self.program())
+            .is_some()
+    }
+
+    /// Whether the agent is set up on this machine: its config folder exists, or its program is
+    /// on PATH (`on_path`, passed in so tests and scratch runs do not depend on the real PATH).
+    pub fn is_present(self, dirs: &Dirs, on_path: bool) -> bool {
+        if on_path {
+            return true;
+        }
+        match self {
+            // Antigravity also creates `~/.gemini`, so Gemini CLI counts only with its own settings.
+            Agent::Gemini => self.config_dir(dirs).join("settings.json").is_file(),
+            _ => self.config_dir(dirs).is_dir(),
+        }
+    }
+
     /// The agent's own command that registers the stdio bridge as `SERVER_NAME`, for every user
     /// project. `None` for OpenCode, whose config is merged by hand from the setup fragment.
     /// The launcher path is stable across updates, so the entry stays valid.
@@ -250,6 +269,25 @@ mod tests {
             assert!(path.starts_with("/scratch"), "{}", path.display());
         }
         assert!(canonical_skill_dir(&dirs).starts_with("/scratch"));
+    }
+
+    #[test]
+    fn antigravity_alone_does_not_make_gemini_present() {
+        let root =
+            std::env::temp_dir().join(format!("crtalo-agents-gemini-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let env = PathEnv {
+            crtalo_home: Some(root.clone()),
+            xdg_runtime_dir: Some(PathBuf::from("/run/user/1")),
+            ..PathEnv::default()
+        };
+        let dirs = resolve(&env, Platform::Linux).unwrap();
+        std::fs::create_dir_all(Agent::Agy.config_dir(&dirs)).unwrap();
+        assert!(Agent::Agy.is_present(&dirs, false));
+        assert!(!Agent::Gemini.is_present(&dirs, false));
+        std::fs::write(Agent::Gemini.config_dir(&dirs).join("settings.json"), "{}").unwrap();
+        assert!(Agent::Gemini.is_present(&dirs, false));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

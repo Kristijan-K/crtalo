@@ -16,7 +16,7 @@ Crtalo installs for one user. The install needs no administrator rights and does
 curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh
 ```
 
-The script downloads the release for your machine, verifies it against `SHA256SUMS.txt` and installs it for your user: the program, the launcher entry, the icon and, when OpenCode is installed, the OpenCode skill. Flags go through `sh`:
+The script downloads the release for your machine, verifies it against `SHA256SUMS.txt` and installs it for your user: the program, the launcher entry, the icon and the Crtalo skill, which is linked into the skills folder of each coding agent it finds (see [the agents guide](agents.md)). Flags go through `sh`:
 
 ```bash
 curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh -s -- --version 0.2.1
@@ -177,7 +177,7 @@ Updates only replace the program and the files that Crtalo creates for you. Ever
 - **Your drawings**, their `.history` folders and any legacy `.assets` folders, wherever you saved them. The updater never opens or changes them.
 - **Your OpenCode configuration** (`opencode.json`). Crtalo never edits it, so the MCP entry you pasted keeps working.
 
-What Crtalo does replace: the program itself, the OpenCode skill folder, the launcher entry and icon, and the service definition. If you edited the service definition or the launcher entry yourself, Crtalo leaves that file alone and tells you.
+What Crtalo does replace: the program itself, the skill (the shared copy and the links to it in each agent's folder), the launcher entry and icon, and the service definition. If you edited the service definition or the launcher entry yourself, Crtalo leaves that file alone and tells you.
 
 ## Going back
 
@@ -195,7 +195,7 @@ This puts the previous version back and restores your settings from before the u
 crtalo doctor
 ```
 
-It checks the paths, the installed version, the settings format, the background service, the OpenCode skill and the MCP entry, and it tells you what to do about anything that does not match.
+It checks the paths, the installed version, the settings format, the background service, the skill for each agent it finds and the MCP entry, and it tells you what to do about anything that does not match.
 
 ## Removing Crtalo
 

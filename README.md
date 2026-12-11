@@ -38,7 +38,7 @@ Linux and macOS:
 curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh
 ```
 
-The installer puts the program, the launcher entry and (when OpenCode is installed) the OpenCode skill in place for your user. Flags go through `sh`, for example `... | sh -s -- --version 0.2.1`. [docs/install.md](docs/install.md) covers paths, updates and removal.
+The installer puts the program, the launcher entry and the Crtalo skill in place for your user. The skill is linked into the skills folder of every coding agent it finds on the machine. Flags go through `sh`, for example `... | sh -s -- --version 0.2.1`. [docs/install.md](docs/install.md) covers paths, updates and removal.
 
 Windows (PowerShell):
 
@@ -73,9 +73,9 @@ The in-app tutorial library (F1) has searchable cards with shortcuts and step-by
 
 Two separate connections, both optional. [docs/agents.md](docs/agents.md) has the full setup.
 
-**In-app AI panel.** Settings (Ctrl+,) shows the configured OpenCode server and model under **AI & model**; **AI & chat setup** is where you choose them. The model must support tools. OpenCode handles provider sign-in, so Crtalo never asks for provider credentials. Press Ctrl+K or the **AI** button to open the panel.
+**In-app AI panel.** Settings (Ctrl+,) shows the agent the panel runs and its model under **AI & model**; **AI & chat setup** is where you choose them. The agent can be OpenCode (the default), Claude Code, Codex, Antigravity or Gemini CLI, and each runs under its own sign-in. For OpenCode the model must support tools, and OpenCode handles provider sign-in, so Crtalo never asks for provider credentials. Claude Code, Codex and Antigravity are checked end to end; Gemini CLI is not yet verified against its real program. See [AI and agents](docs/agents.md). Press Ctrl+K or the **AI** button to open the panel.
 
-**OpenCode skill and MCP.** The skill is installed with Crtalo in `~/.config/opencode/skills/crtalo/`. To let chats draw through the local service:
+**Crtalo skill and MCP.** The skill is installed once with Crtalo and linked into the skills folder of each coding agent on this machine (OpenCode, Claude Code, Codex, Antigravity and Gemini CLI). [docs/agents.md](docs/agents.md) lists the folders. To let OpenCode chats draw through the local service:
 
 ```bash
 crtalo service install --create-token
