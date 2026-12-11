@@ -34,7 +34,7 @@ Success:
 Failure:
 
 - `isError` is set, `ok: false` and `rolled_back: true`. Nothing was saved, so the `revision` is the same as before. Use that revision again after you fix the program.
-- `error.message` says what failed, for example `revise: No element zz`. `error.location` gives the `line` and `column` in your program. `failed_call` says which tool call failed.
+- `error.message` says what failed, for example `revise: No element zz`. `error.location` gives the `line` and `column` in your program. `failed_call` says which tool call failed and, when the tool refused its arguments, lists each one as `problems: [{path, problem}]` (the message names them too, e.g. `scenes: 1 problem; nothing was changed. … set[0].order: must be 1–10000`).
 
 ## The program
 
@@ -56,7 +56,17 @@ Shorthands:
 | `canvas.element(id)` | the element with that id, or `null` |
 | `canvas.ids()` | the ids of every element |
 
-To read labels, use `canvas.state({ detail: "full" })`. Its `full_elements` list has each element's `id`, `kind`, `label` and geometry.
+What the reads return (the two forms use different geometry fields):
+
+| Read | Elements at | Each element |
+|---|---|---|
+| `canvas.state()` (summary) | `state.canvas.elements`; `state.canvas.total` counts them | `{id, kind, label, box}`, where `box` is `[x, y, w, h]` |
+| `canvas.state({ detail: "full" })` | `state.full_elements` | `id`, `kind`, `label`, `x`, `y`, `w`, `h`, `style`, `parent` and more |
+| `canvas.element(id)` | the element itself, or `null` | as in `full_elements` |
+
+Note that `box` in a summary is `[x, y, w, h]`, while `box` in `shapes` and `scenes` arguments is `[w, h]` with the top left in `at`.
+
+Scenes: `order` starts at 1 for the first scene. You rarely need it: scenes are numbered in the order you create them.
 
 ### layout (geometry only, draws nothing)
 

@@ -1130,14 +1130,25 @@ fn open(s: &Service, args: &Value, client: &str) -> Result<Value, Value> {
         }
         // A mode given on reopen is the drawing's mode from now on, as it is for a new drawing.
         // Without one the saved mode stands. Only the record changes; the revision does not.
-        if a.has("mode") && draft.mode != mode {
+        let mode_changed = a.has("mode") && draft.mode != mode;
+        // A size given on reopen resizes the page from its top left, as it would have been made;
+        // what is already drawn does not move.
+        let page = [draft.canvas[0], draft.canvas[1], size[0], size[1]];
+        let resized = a.has("size") && draft.canvas != page;
+        if mode_changed || resized {
             claim_for_writing(s, &dir, &draft.document.meta.title).map_err(failure)?;
-            draft.mode = mode;
+            if mode_changed {
+                draft.mode = mode;
+            }
+            draft.canvas = page;
             save(&draft, &dir, Some(&before)).map_err(failure)?;
         }
         let mut reply = json!({"id":id,"revision":draft.revision,"title":draft.document.meta.title,"mode":draft.mode.name(),"document_path":document_path(&dir),"canvas":geometry::report(draft.canvas)});
         if let Some(location) = location(&dir) {
             reply["folder"] = json!(location.folder);
+        }
+        if resized {
+            reply["resized"] = json!(true);
         }
         return Ok(ToolResult::ok(reply).to_mcp());
     }
@@ -2214,7 +2225,13 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let frame = if chrome {
         render::chrome::frame(&draft.document, render::chrome::WINDOW)
     } else {
-        plan::frame(target, size, scale, 1600)
+        // A still picture of a wide target gets a longer side, so a deck is not a thin strip.
+        let max = if format.is_some_and(ExportFormat::is_video) || scale.is_some() {
+            1600
+        } else {
+            look::still_max(target, 1600, 540)
+        };
+        plan::frame(target, size, scale, max)
     };
     // Elements named in the script are placed in the window this frame draws.
     let script = match raw_script {
@@ -3784,6 +3801,22 @@ mod tests {
             )
             .unwrap();
         assert_eq!(redacted["revision"], 2);
+    }
+
+    #[test]
+    fn reopening_with_a_size_resizes_the_page_and_keeps_the_mode() {
+        let f = JobFixture::new();
+        let first = f.call("canvas_open", json!({"mode":"diagram"})).unwrap();
+        let revision = first["revision"].clone();
+        let resized = f.call("canvas_open", json!({"size":[7040,1000]})).unwrap();
+        assert_eq!(resized["resized"], true);
+        assert_eq!(resized["mode"], "diagram");
+        assert_eq!(resized["revision"], revision);
+        assert_eq!(resized["canvas"][2], 7040.0);
+        // The record keeps it, and the same size again is not a change.
+        let again = f.call("canvas_open", json!({"size":[7040,1000]})).unwrap();
+        assert_eq!(again["canvas"][2], 7040.0);
+        assert!(again.get("resized").is_none(), "{again}");
     }
 
     #[test]

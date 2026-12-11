@@ -23,6 +23,9 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Changed
 
+- `canvas_open` with `id` and `size` resizes the page of an existing drawing (from its top left; nothing moves and the revision stays) and answers `resized: true`. It used to ignore the size.
+- Still pictures (`look`, PNG and PDF export) keep a target up to 8:1 instead of padding it to 3:1, and a PNG of a wide drawing without a size gets up to 4096 pixels so its short side is about 540. A row of slides is no longer a thin strip in mostly empty paper.
+- The `scenes` schema says `order` starts at 1.
 - Settings show **Agent: <name> · <model or default>**. The OpenCode server line appears only when OpenCode is the agent.
 - The Crtalo skill is written once, to the data folder, and linked into the skills folder of every coding agent on the machine that is set up: OpenCode, Claude Code, Codex, Antigravity and Gemini CLI. Windows copies it instead of linking. An update changes every agent at once.
 - A `crtalo` folder or link that is yours, in an agent's skills folder, is left alone and reported as shadowed. Uninstall removes only the links to Crtalo's copy and Crtalo's own copies.

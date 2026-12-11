@@ -111,7 +111,7 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `brief` | The person's request. Colours and words are checked against it. |
 | `folder` | Your working directory: an absolute path to an existing folder. The drawing and its exports are saved in `<folder>/.crtalo/drawings`. Not with `id` or `live`; with `file` it is required. Without it the drawing stays in Crtalo's private folder and the answer has a warning. |
 | `file` | With `folder`: the name of a drawing already in `<folder>/.crtalo/drawings`, such as `fox.rune-canvas.json`. A plain name ending `.rune-canvas.json`, with no slash, no `..` and no leading dot, and it must be a regular file. Opens it for editing. If that file was opened before, its id comes back. Not with `id` or `live`. |
-| `size` | `[width, height]` of the page, 50 to 20,000 (default `[1200, 800]`). |
+| `size` | `[width, height]` of the page, 50 to 20,000 (default `[1200, 800]`). With `id` it resizes the page of an existing drawing from its top left, without moving anything or changing the revision; the answer then has `resized: true`. |
 | `paper` | Paper colour, `#rrggbb`. |
 | `theme` | `light` or `dark`. |
 | `mode` | `draw` (pen strokes, default), `annotate`, `diagram`, or `tidy`. With `id`, a `mode` switches the saved drawing to that mode (saved with it, revision unchanged) and the answer gives it as `mode`. Without `mode`, the saved mode stands. |
@@ -359,7 +359,7 @@ Numbered scenes: invisible camera areas that a replay visits in order (`export` 
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required. |
-| `set` | Up to 50 scenes, each `{"id", "at", "box", "label", "hold", "speed", "show_for", "transition", "order"}`. Without `id`, or with a new one, it creates a scene; with the id of an existing scene it changes the fields given. `at` (top left) and `box` (`[w,h]`, both above 0) are required for a new scene. `label` is up to 80 characters, default `Scene N`. `hold` is 0 to 30 seconds, default 0.6. `speed` is 0.25 to 10, a drawing pace for this scene (1 is natural). `show_for` is 0.5 to 120 seconds on screen as a slide (Slides style and auto-advance); without it the drawing's default applies, then 5 seconds. `transition` is `glide` (default) or `cut`. `order` sets the number before the scenes are renumbered. An id that names something other than a scene is an error. |
+| `set` | Up to 50 scenes, each `{"id", "at", "box", "label", "hold", "speed", "show_for", "transition", "order"}`. Without `id`, or with a new one, it creates a scene; with the id of an existing scene it changes the fields given. `at` (top left) and `box` (`[w,h]`, both above 0) are required for a new scene. `label` is up to 80 characters, default `Scene N`. `hold` is 0 to 30 seconds, default 0.6. `speed` is 0.25 to 10, a drawing pace for this scene (1 is natural). `show_for` is 0.5 to 120 seconds on screen as a slide (Slides style and auto-advance); without it the drawing's default applies, then 5 seconds. `transition` is `glide` (default) or `cut`. `order` sets the number before the scenes are renumbered; 1 is the first scene. An id that names something other than a scene is an error. |
 | `slides` | The drawing's slideshow settings, `{show_for, auto_advance, loop}`: `show_for` 0.5 to 120 seconds for every scene that sets none (default 5); `auto_advance` and `loop` are booleans for presentation (off by default). Only the fields given change. |
 | `order` | Scene ids in replay order. They get 1 to k; the other scenes follow in their current order. |
 | `delete` | Scene ids to remove. The rest are renumbered. Other elements are not deleted here; use `revise`. |
@@ -519,7 +519,7 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `format` | `png`, `svg`, `pdf`, `mp4` or `gif`. |
 | `crop` | `drawing` (default), `page`, `all`, an element id, a group name, or a scene id (the scene's rectangle exactly). |
 | `scope` | `everything` (default), `scenes`, `outside`, or a scene id. `scenes` draws only the elements a scene holds, as a presentation shows them; `outside` draws only the elements no scene holds; a scene id draws only that scene's elements, framed to its rectangle. |
-| `scale` | Pixels per world unit (0.05 to 8). Default: the longer side is 1600 pixels. Not with `width`/`height` or `chrome`. |
+| `scale` | Pixels per world unit (0.05 to 8). Default: the longer side is 1600 pixels (a wide still picture gets up to 4096 so its short side is about 540). Not with `width`/`height` or `chrome`. |
 | `width`, `height` | An exact output size in pixels, 16 to 4096 on each side; give both. The target is fitted into it, never distorted. |
 | `theme` | `light` or `dark`. |
 | `paper` | A colour, or `none` for a transparent background. |

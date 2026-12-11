@@ -153,8 +153,14 @@ fn run_with(draft: &mut Draft, code: &str, host: &mut dyn Host, limits: Limits) 
             let failed_call = progress
                 .last_error
                 .as_ref()
-                .filter(|(_, _, text)| failure.message.contains(text.as_str()))
-                .map(|(call, tool, _)| json!({"call": call, "tool": tool}));
+                .filter(|(_, _, text, _)| failure.message.contains(text.as_str()))
+                .map(|(call, tool, _, problems)| {
+                    let mut failed = json!({"call": call, "tool": tool});
+                    if let Some(problems) = problems {
+                        failed["problems"] = problems.clone();
+                    }
+                    failed
+                });
             ScriptOutcome {
                 ok: false,
                 logs,
@@ -259,8 +265,9 @@ type Reply = Result<Value, String>;
 #[derive(Default)]
 struct Progress {
     calls: usize,
-    /// The last tool error, as (call, tool, message the program throws); cleared by a later success.
-    last_error: Option<(usize, String, String)>,
+    /// The last tool error, as (call, tool, message the program throws, the tool's problem list);
+    /// cleared by a later success.
+    last_error: Option<(usize, String, String, Option<Value>)>,
     warnings: Vec<Value>,
     pictures: Vec<Picture>,
 }
@@ -319,12 +326,34 @@ impl Progress {
         let call = self.start()?;
         let result = super::call(draft, name, args, host);
         if result.error {
-            let message = match result.value.get("error").and_then(Value::as_str) {
+            let mut message = match result.value.get("error").and_then(Value::as_str) {
                 Some(text) => text.to_owned(),
                 None => result.value.to_string(),
             };
+            // A refused call names each wrong argument; the program and the agent need them as
+            // much as a direct call does, so they go into the message and into failed_call.
+            let problems = result
+                .value
+                .get("problems")
+                .filter(|list| list.as_array().is_some_and(|l| !l.is_empty()))
+                .cloned();
+            if let Some(list) = problems.as_ref().and_then(Value::as_array) {
+                let named: Vec<String> = list
+                    .iter()
+                    .map(|p| {
+                        let path = p["path"].as_str().unwrap_or("");
+                        let problem = p["problem"].as_str().unwrap_or("");
+                        if path.is_empty() {
+                            problem.to_owned()
+                        } else {
+                            format!("{path}: {problem}")
+                        }
+                    })
+                    .collect();
+                message = format!("{message} {}", named.join("; "));
+            }
             let text = format!("{name}: {message}");
-            self.last_error = Some((call, name.to_owned(), text.clone()));
+            self.last_error = Some((call, name.to_owned(), text.clone(), problems));
             return Err(text);
         }
         self.last_error = None;
@@ -667,7 +696,11 @@ mod tests {
         );
         assert!(!out.ok);
         assert_eq!(ids_of(&d), before);
-        assert_eq!(out.failed_call, Some(json!({"call": 2, "tool": "revise"})));
+        assert_eq!(
+            out.failed_call,
+            Some(json!({"call": 2, "tool": "revise",
+                "problems": [{"path": "delete[0]", "problem": "no element or group named \"zz\""}]}))
+        );
         assert!(
             out.error.as_ref().unwrap()["message"]
                 .as_str()
@@ -695,6 +728,21 @@ mod tests {
         );
         assert_eq!(ids_of(&d), ["a", "b"]);
         assert_eq!(out.failed_call, None);
+    }
+
+    #[test]
+    fn a_refused_call_names_each_wrong_argument() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "canvas.scenes({ set: [{ at: [0, 0], box: [100, 100], label: 'A', order: 0 }] });",
+        );
+        assert!(!out.ok);
+        let message = out.error.as_ref().unwrap()["message"].as_str().unwrap();
+        assert!(message.contains("set[0].order"), "{message}");
+        let failed = out.failed_call.unwrap();
+        assert_eq!(failed["tool"], "scenes");
+        assert_eq!(failed["problems"][0]["path"], "set[0].order", "{failed}");
     }
 
     #[test]

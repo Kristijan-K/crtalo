@@ -558,7 +558,7 @@ fn scenes() -> Tool {
                     "speed": {"type":"number","minimum":0.25,"maximum":10,"description":"Speed; 1 natural"},
                     "transition": choice(&["glide", "cut"]),
                     "show_for": {"type":"number","minimum":0.5,"maximum":120,"description":"Seconds on screen as a slide"},
-                    "order": {"type":"number"},
+                    "order": {"type":"integer","minimum":1,"description":"1 is the first scene"},
                 }))},
                 "order": {"type":"array","items":{"type":"string"}},
                 "delete": {"type":"array","items":{"type":"string"}},
@@ -685,7 +685,7 @@ fn headless() -> Vec<Tool> {
             title: "Open a drawing",
             read_only: false,
             destructive: false,
-            description: r##"Start a drawing, or continue one by id. Put the request in brief so colours can be checked. live:true draws in an open window its owner allowed; scope confines the chat to part of that canvas, so chats in different scopes can draw at once. Pass folder (your working directory) to keep the drawing and its exports in the project. Example: {"title":"Fox","brief":"an orange fox with brown socks","size":[1200,800],"paper":"#fbf8f1"}"##,
+            description: r##"Start a drawing, or continue one by id (size then resizes its page). Put the request in brief so colours can be checked. live:true draws in an open window its owner allowed; scope confines the chat to part of that canvas, so chats in different scopes can draw at once. Pass folder (your working directory) to keep the drawing and its exports in the project. Example: {"title":"Fox","brief":"an orange fox with brown socks","size":[1200,800],"paper":"#fbf8f1"}"##,
             schema: object(
                 &[],
                 json!({
@@ -1185,11 +1185,12 @@ mod tests {
         // The editor cap grew by about 1,000 bytes for read_skill and set_mode, the one agent's tools.
         // The headless cap grew by about 130 bytes more for the project folder: folder and file on canvas_open,
         // folder on list, and the sentence that asks for folder in canvas_open's description. It grew
-        // by about 80 bytes more for folder on create_drawing.
+        // by about 80 bytes more for folder on create_drawing, and by about 70 more for scenes
+        // order starting at 1 and canvas_open resizing an existing page.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 38_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 44_800,
+            size(Profile::Headless) <= 44_900,
             "{}",
             size(Profile::Headless)
         );
