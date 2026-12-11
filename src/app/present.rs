@@ -2232,13 +2232,12 @@ mod tests {
         s.present_go_at(0, back_at);
         assert_eq!(s.presentation_intro.as_ref().unwrap().started, back_at);
         assert_eq!(s.slideshow.as_ref().unwrap().landed, back_at);
-        assert!(
-            s.presentation_frame
-                .as_ref()
-                .unwrap()
-                .elements
-                .iter()
-                .all(|e| e.id == "first-content")
+        let slide = s.presentation_intro_cache.get(&0).unwrap();
+        let expected = slide.plan.moment(&slide.source, 0.0, slide.show_tip);
+        assert_eq!(
+            s.presentation_frame.as_ref(),
+            Some(&expected),
+            "a cut starts the first slide's own replay frame immediately"
         );
     }
 
@@ -2255,7 +2254,11 @@ mod tests {
         let active = s.presentation_intro.as_ref().unwrap();
         let landed = s.slideshow.as_ref().unwrap().landed;
         assert_eq!(active.started, landed);
-        assert_eq!(s.presentation_intro_cache[&0].duration, secs(0.35));
+        let duration = s.presentation_intro_cache[&0].duration.as_secs_f32();
+        assert!(
+            (duration - 0.35).abs() < 1e-6,
+            "effective intro duration: {duration}"
+        );
         assert!(
             s.presentation_frame.as_ref().unwrap().elements.is_empty(),
             "initial glide must not reveal finished destination content"
@@ -2282,18 +2285,15 @@ mod tests {
         let t = s.presentation_intro.as_ref().unwrap().started + secs(0.1);
         s.present_go_at(1, t);
         let second_landing = s.slideshow.as_ref().unwrap().landed;
+        let carried = s.presentation_frame.clone().unwrap();
         let interrupted = t + secs(0.2);
         s.present_go_at(0, interrupted);
         assert_eq!(s.slideshow.as_ref().unwrap().landed, interrupted);
         assert_eq!(s.presentation_intro.as_ref().unwrap().started, interrupted);
-        assert!(
-            s.presentation_frame
-                .as_ref()
-                .unwrap()
-                .elements
-                .iter()
-                .all(|e| e.id == "first-content"),
-            "the interrupted glide carries only its current slide frame"
+        assert_eq!(
+            s.presentation_frame.as_ref(),
+            Some(&carried),
+            "interrupting a glide retains the exact current replay frame"
         );
         assert!(second_landing > interrupted);
     }

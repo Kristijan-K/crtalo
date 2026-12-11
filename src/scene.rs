@@ -1758,7 +1758,8 @@ mod timeline_serde_tests {
         assert!(settings.intro_pencil);
         assert_eq!(settings.intro_duration, 3.0);
         assert_eq!(settings.controls, PresentControls::Pages);
-        let saved = serde_json::to_string(&document).unwrap();
+        let saved = crate::persistence::document_bytes(&document).unwrap();
+        let saved = String::from_utf8(saved).unwrap();
         assert!(!saved.contains("intro"), "{saved}");
         assert!(saved.contains("scene-slides"));
     }
