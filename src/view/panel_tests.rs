@@ -2887,6 +2887,19 @@ fn the_replay_bar_fits_narrow_windows_in_both_styles_and_clears_the_view_control
                     contained(rect_of(&rt, "replay-speed-10x"), bar),
                     "{label}: the 10× preset fits"
                 );
+                if w <= 600.0 {
+                    let speed = rect_of(&rt, "replay-speed-10x");
+                    let hold = rect_of(&rt, "replay-hold-more");
+                    let pencil = rect_of(&rt, "replay-pencil");
+                    assert!(
+                        speed[1] + speed[3] < hold[1],
+                        "{label}: pace and holds use separate rows"
+                    );
+                    assert!(
+                        (hold[1] - pencil[1]).abs() < 1.0,
+                        "{label}: pencil shares the holds row"
+                    );
+                }
             }
             // The bar keeps clear of the bottom-left view controls. Below the one-row width it also
             // clears the bottom-right status, whose box spans most of the bottom edge.

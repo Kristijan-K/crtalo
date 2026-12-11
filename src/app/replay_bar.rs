@@ -714,16 +714,23 @@ mod tests {
     fn scene_replay_seek_hold_and_style_rebuilds_keep_pencil_visibility() {
         let mut s = open_scenes_with_stroke();
         let first = s.replay_bar.as_ref().unwrap().scene_starts()[0].1;
-        s.seek_replay(first + 0.35);
-        assert!(
-            s.replay_bar
-                .as_ref()
-                .unwrap()
-                .frame
-                .elements
-                .iter()
-                .any(|e| e.id.starts_with("crtalo-replay-tool-"))
-        );
+        let duration = s.replay_bar.as_ref().unwrap().duration;
+        // Find an actual scene-animation frame with a cursor. Fixed offsets can land in a pen-up
+        // travel or scene-transition gap, where neither visibility setting paints a tip.
+        let tip_time = (0..1000)
+            .find_map(|i| {
+                let t = first + (duration - first) * i as f32 / 1000.0;
+                s.seek_replay(t);
+                s.replay_bar
+                    .as_ref()
+                    .unwrap()
+                    .frame
+                    .elements
+                    .iter()
+                    .any(|e| e.id.starts_with("crtalo-replay-tool-"))
+                    .then_some(t)
+            })
+            .expect("scene animation has a moment with a visible pencil");
 
         s.set_replay_show_tip(false);
         let no_pencil = |s: &AppState| {
@@ -736,7 +743,7 @@ mod tests {
                 .any(|e| e.id.starts_with("crtalo-replay-tool-"))
         };
         assert!(no_pencil(&s), "scene_frame hides the cursor when requested");
-        s.seek_replay(first + 0.5);
+        s.seek_replay(tip_time);
         assert!(no_pencil(&s), "seeking keeps the hidden-cursor setting");
         s.set_replay_hold(Some(2.0));
         assert!(no_pencil(&s), "rebuilding for a hold keeps the setting");
@@ -744,7 +751,7 @@ mod tests {
         assert!(no_pencil(&s), "switching to Slides keeps the setting");
         s.set_replay_style(Style::Draw);
         assert!(no_pencil(&s), "switching back to Draw keeps the setting");
-        s.seek_replay(first + 0.35);
+        s.seek_replay(tip_time);
         s.set_replay_show_tip(true);
         assert!(
             s.replay_bar
