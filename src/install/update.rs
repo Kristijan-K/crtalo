@@ -351,6 +351,21 @@ pub fn changelog_sections(
     sections.join("\n\n")
 }
 
+/// Whether a changelog has a concrete published section for this release (not just older entries).
+fn changelog_has_section(text: &str, version: (u64, u64, u64)) -> bool {
+    text.lines()
+        .filter_map(|line| line.strip_prefix("## "))
+        .any(|heading| {
+            let token = heading
+                .trim_start()
+                .trim_start_matches('[')
+                .split([']', ' '])
+                .next()
+                .unwrap_or("");
+            parse_triple(token) == Some(version)
+        })
+}
+
 /// The `version` of the `[package]` table in a Cargo.toml text.
 pub fn package_version(text: &str) -> Option<String> {
     let mut in_package = false;
@@ -707,30 +722,8 @@ pub fn find_release_candidate(
     Ok(best.map(|(_, candidate)| candidate))
 }
 
-/// True when a release body has nothing a person wrote in it: it is empty, or every line is blank, the
-/// `## What's Changed` heading, a `* ... by @... in ...` pull request line, or the `**Full Changelog**:` line
-/// that GitHub generates with `--generate-notes`.
-pub fn notes_are_generated(body: &str) -> bool {
-    body.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .all(|line| {
-            line == "## What's Changed"
-                || line.starts_with("**Full Changelog**:")
-                || is_generated_pull_request_line(line)
-        })
-}
-
-/// A pull request line such as `* Fix export by @someone in https://github.com/owner/repo/pull/12`.
-fn is_generated_pull_request_line(line: &str) -> bool {
-    line.strip_prefix("* ")
-        .and_then(|rest| rest.split_once(" by @"))
-        .is_some_and(|(_, after)| after.contains(" in "))
-}
-
-/// The notes to show for a GitHub release. A body a person wrote is kept. A body that is empty or only
-/// generated is replaced by the CHANGELOG.md sections after the installed version, up to `tag`, read at that
-/// tag. When that fetch fails or finds no sections, the body is kept, so a check never fails over notes.
+/// Cumulative stable notes from the target tag's changelog, with a clearly labelled target-release
+/// fallback if the fetch fails or the changelog lacks the target section. Notes never gate installation.
 fn release_notes(
     releases: &dyn Releases,
     repo: &str,
@@ -742,10 +735,20 @@ fn release_notes(
         return format!("What's new in Crtalo {tag}\n\n{body}");
     };
     let url = format!("https://raw.githubusercontent.com/{repo}/{tag}/CHANGELOG.md");
-    if let Ok(text) = releases.fetch_text(&url) {
+    let fetched = releases.fetch_text(&url);
+    let target_missing = fetched
+        .as_ref()
+        .is_ok_and(|text| !changelog_has_section(text, upto));
+    if let Ok(text) = fetched {
         let sections = changelog_sections(&text, installed_triple(installed), upto);
-        if !sections.is_empty() {
-            return sections;
+        if !sections.is_empty() && changelog_has_section(&text, upto) {
+            return if installed_triple(installed).is_none() {
+                format!(
+                    "Installed version is unknown; showing all published changelog sections through {tag}.\n\n{sections}"
+                )
+            } else {
+                sections
+            };
         }
     }
     // Keep an available release's own notes useful when the cumulative changelog cannot be
@@ -755,10 +758,20 @@ fn release_notes(
     } else {
         format!("What's new in Crtalo {tag}\n\n{}", body.trim())
     };
-    if installed_triple(installed).is_none() {
-        format!("Installed version is unknown; cumulative notes could not be verified.\n\n{target}")
+    let target_warning = if target_missing {
+        "The target release is missing from the fetched changelog. "
     } else {
-        format!("Could not load the complete changelog since Crtalo {}. Showing target-release notes only.\n\n{target}", installed.trim_start_matches('v'))
+        ""
+    };
+    if installed_triple(installed).is_none() {
+        format!(
+            "Installed version is unknown; cumulative notes could not be verified. {target_warning}\n\n{target}"
+        )
+    } else {
+        format!(
+            "Could not load the complete changelog since Crtalo {}. {target_warning}Showing target-release notes only.\n\n{target}",
+            installed.trim_start_matches('v')
+        )
     }
 }
 
@@ -1091,9 +1104,18 @@ fn stable_notes(
         .filter(|out| out.success)
         .map(|out| out.stdout)
         .unwrap_or_default();
+    if !changelog_has_section(&text, upto) {
+        return format!(
+            "The target release {tag} has no section in the fetched changelog; cumulative notes are unavailable."
+        );
+    }
     let sections = changelog_sections(&text, installed_triple(installed), upto);
     if sections.is_empty() {
         "No changelog section for this release.".to_string()
+    } else if installed_triple(installed).is_none() {
+        format!(
+            "Installed version is unknown; showing all published changelog sections through {tag}.\n\n{sections}"
+        )
     } else {
         sections
     }
