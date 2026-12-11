@@ -12,6 +12,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
+- Experimental `script` tool, behind `CRTALO_SCRIPT=1` (psychoscript, a confined JavaScript interpreter). One call runs a program against a drawing: `canvas.<tool>(args)` calls every drawing tool, `layout.row`, `column`, `grid` and `center` return slots, and `canvas.state`, `element` and `ids` read the drawing. The whole program is one transaction: one save and one revision, or nothing saved after an uncaught error or a limit. The agent guide is `scripting.md`.
 - The in-app AI panel can run Claude Code, Codex, Antigravity (`agy`) or Gemini CLI as well as OpenCode. Choose the agent with the **Agent** button in **AI & chat setup**; the agents found on your PATH are marked. The panel still runs one agent with no switching per prompt.
 - The model field works for every agent: for OpenCode it is `provider/model`, for the others it is that agent's own model name, and an empty field uses the agent's default. Claude Code offers `sonnet`, `opus` and `haiku`.
 - Each agent's run reaches Crtalo's canvas tools through its own endpoint, `/mcp/run/<id>` on the local service, with the same bearer token.
@@ -31,6 +32,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Upgrade notes
 
+- Nothing to do. The `script` tool stays off until the headless service runs with `CRTALO_SCRIPT=1`.
 - Existing settings have no agent set, so the AI panel keeps running OpenCode with the same server and model.
 - Claude Code, Codex and Antigravity were checked end to end with `crtalo --smoke-ai`. Gemini CLI is not verified against its program in this release.
 - The OpenCode skill moves to one shared copy, which is linked into each agent's skills folder. The older copy in `~/.config/opencode/skills/crtalo` is replaced by a link on the next install or update.

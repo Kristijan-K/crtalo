@@ -2,7 +2,7 @@
 
 These are the tools of the `crtalo-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `script` (experimental).
 
 
 ## Rules for every call
@@ -603,3 +603,18 @@ Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the 
 | Argument | Meaning |
 |---|---|
 | `path` | Absolute path of a `.rune-canvas.json` file inside the import folder. Links, `..` parts, files over 64 MiB and images that do not match their names are refused. |
+
+### `script`
+
+Experimental. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas`. It is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. The whole program is one transaction: its edits are saved together with one new revision, or, after an uncaught error or a limit, none are. See `scripting.md` for the API and examples.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. The drawing, and the `revision` from the newest answer. A stale one is refused. |
+| `code` | The program, JavaScript, at most 200,000 characters. |
+
+Answer on success: `ok` true, `value` (what the program returned; `null` when nothing), `logs` (the `console.log` lines), `calls` (tool calls made), `warnings` (each `{call, tool, warning}`, with the same codes as the tools in the table above) and `revision` (use it for the next call).
+
+Answer on failure: `isError` true, `ok` false, `rolled_back` true, and `error` with `kind`, `message` and `location` (`line`, `column`). `failed_call` says which tool call failed. `revision` is unchanged, and nothing was saved.
+
+A program cannot call `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy` or `open_in_editor`. A drawing open in a live window is refused: use the normal tools for it.

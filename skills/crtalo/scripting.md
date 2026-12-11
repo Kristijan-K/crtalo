@@ -1,0 +1,185 @@
+# Scripting with the `script` tool
+
+The `script` tool is experimental. It is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. If you cannot see a `script` tool, do not read this file; use the normal tools.
+
+## When to use it
+
+Use `script` when one step would take many calls:
+
+- a diagram with many boxes and arrows, built from a list;
+- a presentation: several frames, text in each, one scene per slide;
+- a grid or row of repeated shapes;
+- restyling or moving every element that matches a rule, with `revise` over a list;
+- reading the drawing and then acting on what you found.
+
+Do not use it for one or two edits. A normal tool call is simpler.
+
+Freehand drawing: a program may draw one stage, but you must still `look` between stages before you go on. Never draw a whole picture in one program with no look.
+
+## The workflow
+
+1. `canvas_open` (a normal tool). Keep the `id` and the `revision`.
+2. `script` with `id`, `revision` and `code`. The program is one transaction: all its edits are saved together, or none are.
+3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one.
+4. Look: at the end of the program, call `canvas.look({ crop: "all" })`, or use the normal `look` tool.
+5. Fix with another `script` (or `revise`). When it is right, call `finish` and `export` with the normal tools. Those two are not available inside a program.
+
+## The answer
+
+Success:
+
+- `ok: true`, with `value` (what the program returned; `null` when nothing), `logs` (the `console.log` lines), `calls` (tool calls made), `warnings` (each `{call, tool, warning}`) and `revision`.
+- Read the warnings. Fix the ones that matter.
+
+Failure:
+
+- `isError` is set, `ok: false` and `rolled_back: true`. Nothing was saved, so the `revision` is the same as before. Use that revision again after you fix the program.
+- `error.message` says what failed, for example `revise: No element zz`. `error.location` gives the `line` and `column` in your program. `failed_call` says which tool call failed.
+
+## The program
+
+Globals: `canvas`, `layout` and `console`. The rest is standard JavaScript. There are no timers, network, files or imports. End with `return` and a small object, for example the ids you made.
+
+### canvas.<tool>(args)
+
+Each drawing tool is a function on `canvas`. Its arguments are the same as the MCP tool's, without `id` and `revision`. It returns the tool's result, the same JSON the tool returns. A tool error throws `Error("<tool>: <message>")`.
+
+Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy diagram picture edit_content timeline_edit chart_edit get_state look`.
+
+Not in a program: `canvas_open finish export wait list import_copy open_in_editor`.
+
+Shorthands:
+
+| Call | Same as |
+|---|---|
+| `canvas.state(opts)` | `canvas.get_state(opts)`; with no argument, the summary |
+| `canvas.element(id)` | the element with that id, or `null` |
+| `canvas.ids()` | the ids of every element |
+
+To read labels, use `canvas.state({ detail: "full" })`. Its `full_elements` list has each element's `id`, `kind`, `label` and geometry.
+
+### layout (geometry only, draws nothing)
+
+| Call | Returns |
+|---|---|
+| `layout.row({ count, at, size, gap })` | `count` slots, left to right |
+| `layout.column({ count, at, size, gap })` | slots, top to bottom |
+| `layout.grid({ count, cols, at, size, gap })` | slots, row by row; `gap` a number or `[gx, gy]` |
+| `layout.center({ box, in })` | one slot, centred in `in: [x, y, w, h]` |
+
+Each slot is `{ at: [x, y], box: [w, h] }`. Pass `slot.at` and `slot.box` as a shape's `at` and `box`.
+
+### Limits
+
+- 20 seconds of run time.
+- 2,000 tool calls in one program.
+- 200,000 characters of source.
+- 64 KiB of logs and of the returned value.
+
+### Transactions
+
+- An uncaught error, or a limit, rolls back every edit in the program. Nothing is saved.
+- A tool error is a normal `Error`, so you can catch it and carry on:
+
+```js
+try { canvas.revise({ delete: ["old_note"] }) } catch (e) { console.log(e.message) }
+```
+
+- A read sees the program's own earlier edits.
+
+## Worked examples
+
+Each example starts with `canvas_open` at the size given, then one `script` call.
+
+### (a) Five-step flowchart with bound arrows
+
+canvas_open with `size: [1200, 800]`.
+
+```js
+const steps = ["Order received", "Check stock", "Pack", "Ship", "Delivered"];
+const slots = layout.row({ count: steps.length, at: [40, 320], size: [160, 90], gap: 80 });
+const shapes = steps.map((label, i) => ({ id: "step" + i, kind: "rect", at: slots[i].at, box: slots[i].box, label }));
+const arrows = steps.slice(1).map((_, i) => ({ id: "link" + i, from: "step" + i, to: "step" + (i + 1) }));
+canvas.shapes({ shapes, arrows });
+return { shapes: shapes.length, arrows: arrows.length };
+```
+
+### (b) Four-slide presentation
+
+canvas_open with `size: [5600, 800]`, so the four 1280 by 720 frames fit with their gaps.
+
+```js
+const titles = ["Why now", "The plan", "Costs", "Next steps"];
+const bullets = [
+  ["Customers ask for faster quotes", "Two competitors already offer it"],
+  ["Pilot with one team", "Measure quote time each week"],
+  ["Licence: a fixed monthly fee", "Setup: two weeks of work"],
+  ["Approve the pilot", "Name one owner"],
+];
+const slots = layout.row({ count: 4, at: [0, 0], size: [1280, 720], gap: 160 });
+slots.forEach((s, i) => {
+  const [x, y] = s.at;
+  const lines = bullets[i].map((text, j) => ({
+    id: "s" + i + "_b" + j, kind: "text", at: [x + 80, y + 200 + j * 90], box: [1120, 70], label: "• " + text, font_size: 28,
+  }));
+  canvas.shapes({ shapes: [
+    { id: "slide" + i, kind: "frame", at: s.at, box: s.box, label: "Slide " + (i + 1) },
+    { id: "s" + i + "_title", kind: "text", at: [x + 80, y + 60], box: [1120, 80], label: titles[i], font_size: 48 },
+    ...lines,
+  ] });
+  canvas.scenes({ set: [{ id: "scene" + i, at: s.at, box: s.box, label: titles[i] }] });
+});
+const look = canvas.look({ crop: "all" });
+return { slides: slots.length, revision_note: look.note };
+```
+
+### (c) Architecture: lanes and a database, from a data array
+
+canvas_open with `size: [1280, 800]`. Lanes come first, so they sit behind their children.
+
+```js
+const tiers = [
+  { id: "lane_web", label: "Web", y: 40 },
+  { id: "lane_app", label: "Services", y: 260 },
+  { id: "lane_data", label: "Data", y: 480 },
+];
+const nodes = [
+  { id: "browser", kind: "rect", lane: "lane_web", at: [260, 100], label: "Browser" },
+  { id: "api", kind: "rect", lane: "lane_app", at: [260, 320], label: "API" },
+  { id: "worker", kind: "rect", lane: "lane_app", at: [560, 320], label: "Worker" },
+  { id: "orders_db", kind: "database", lane: "lane_data", at: [560, 500], label: "Orders DB" },
+];
+const lanes = tiers.map((t) => ({ id: t.id, kind: "lane", orientation: "horizontal", at: [40, t.y], box: [1200, 190], label: t.label }));
+const boxes = nodes.map((n) => ({ id: n.id, kind: n.kind, at: n.at, box: n.kind === "database" ? [170, 90] : [180, 80], label: n.label, parent: n.lane }));
+const arrows = [
+  { id: "a_ui", from: "browser", to: "api", label: "HTTPS" },
+  { id: "a_queue", from: "api", to: "worker" },
+  { id: "a_db", from: "worker", to: "orders_db", label: "writes" },
+];
+canvas.shapes({ shapes: [...lanes, ...boxes], arrows });
+return { nodes: nodes.map((n) => n.id) };
+```
+
+Check the picture with `look` afterwards: lanes can overlap their children, and an arrow can cross a box.
+
+### (d) Read, then edit every match
+
+Read the labels first, then change only the matches.
+
+```js
+const state = canvas.state({ detail: "full" });
+const hits = state.full_elements.filter((e) => e.label && /^Pending/.test(e.label)).map((e) => e.id);
+if (hits.length === 0) return { changed: [] };
+canvas.revise({ style: [{ ids: hits, color: "#e03131" }] });
+canvas.revise({ move: [{ ids: hits, by: [0, 40] }] });
+return { changed: hits };
+```
+
+## Tips for weak models
+
+- Build from data: an array of objects and `map`, not one copy-pasted call per shape.
+- Give every element an `id`. Arrows and later calls need them. Names such as `step0` are fine.
+- Return a small summary, such as the ids you made. Do not return the whole state.
+- One program per logical step: build, then style, then look.
+- If a program fails, read `error.message` and `error.location`, fix that line, and send the whole program again. Nothing was saved.
+- Read `warnings` in every answer, and `look` before you `finish`.
