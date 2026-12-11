@@ -301,7 +301,7 @@ pub(super) fn set_line(e: &mut Element, line: &Line) {
     e.tilt.clear();
 }
 
-fn is_closed_path(line: &Line) -> bool {
+pub(super) fn is_closed_path(line: &Line) -> bool {
     match line {
         Line::Path(path) => geometry::ends_closed(path),
         Line::Points(points, _) => points.len() > 3 && points.first() == points.last(),

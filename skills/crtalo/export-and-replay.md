@@ -126,7 +126,7 @@ The same scenes power Crtalo's full-screen Presentation mode in the desktop app 
 
 `{"format":"pdf","pages":"scenes"}` writes one PDF page per scene, in scene order (the frames stand in when there are no scene elements), with no overview page. Each page is what presentation mode shows for its scene: the scene's rectangle with the same 3% margin, and everything inside that rectangle drawn, clipped at the page edge. Each page keeps its scene's own proportions. `width` and `height` fit every scene inside that size, and `scale` gives pixels per unit on each page. A page's bookmark is the scene's label, or "Scene n" when it has none.
 
-Rules: PDF only; the drawing needs scenes or frames; the scope must stay `everything` with the default crop; not with `chrome`; at most 30 scenes, so a longer tour is exported in parts. `rest` does not apply to a PDF. Content that no scene holds is on no page, and the answer's `notes` says how many elements that is. The app's Export dialog offers the same choice as **Pages: One page / Per scene** for a PDF of a drawing with scenes.
+Rules: PDF only; the drawing needs scenes or frames; the scope must stay `everything` (`scenes` means the same here) with the default crop; not with `chrome`; at most 30 scenes, so a longer tour is exported in parts. `rest` does not apply to a PDF. Content that no scene holds is on no page, and the answer's `notes` says how many elements that is. The app's Export dialog offers the same choice as **Pages: One page / Per scene** for a PDF of a drawing with scenes.
 
 ## Opening in the app
 

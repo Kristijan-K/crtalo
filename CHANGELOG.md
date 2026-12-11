@@ -26,6 +26,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - `canvas_open` with `id` and `size` resizes the page of an existing drawing (from its top left; nothing moves and the revision stays) and answers `resized: true`. It used to ignore the size.
 - Still pictures (`look`, PNG and PDF export) keep a target up to 8:1 instead of padding it to 3:1, and a PNG of a wide drawing without a size gets up to 4096 pixels so its short side is about 540. A row of slides is no longer a thin strip in mostly empty paper.
 - The `scenes` schema says `order` starts at 1.
+- `revise` move, scale and rotate carry the colour areas (`fill`) of the outlines they change, and `replace` reshapes a colour area that filled exactly the replaced closed outline; one filled from several strokes gets a `stale_fill` warning. Colour used to stay behind.
+- A change that would make several names both an element id and a group name names them all in one refusal.
+- `export` accepts `scope: "scenes"` with `pages: "scenes"` (the slide deck), and the refusal for other scopes says what to send.
+- `script`: results carry up to six pictures, repeated warnings collapse to the latest with `repeated`, a no-look warning answered by a later look is dropped, and an id deleted earlier in a program is free again.
 - Settings show **Agent: <name> · <model or default>**. The OpenCode server line appears only when OpenCode is the agent.
 - The Crtalo skill is written once, to the data folder, and linked into the skills folder of every coding agent on the machine that is set up: OpenCode, Claude Code, Codex, Antigravity and Gemini CLI. Windows copies it instead of linking. An update changes every agent at once.
 - A `crtalo` folder or link that is yours, in an agent's skills folder, is left alone and reported as shadowed. Uninstall removes only the links to Crtalo's copy and Crtalo's own copies.

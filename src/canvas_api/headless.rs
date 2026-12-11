@@ -2083,6 +2083,8 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let mut late = Problems::default();
     let scope = match scope.as_str() {
         "everything" | "all" => spec::ExportScope::Everything,
+        // A page per scene already is the scenes: asking for both means the deck.
+        "scenes" if pages_mode.is_scenes() => spec::ExportScope::Everything,
         "scenes" => spec::ExportScope::Scenes,
         "outside" => spec::ExportScope::Outside,
         id if scene_list.iter().any(|scene| scene.id == id) => {
@@ -2142,7 +2144,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         if scope != spec::ExportScope::Everything {
             late.add(
                 "scope",
-                "one page per scene shows the whole drawing; use scope \"everything\", or pages \"one\"",
+                "one page per scene shows each scene whole; for a slide deck send only pages \"scenes\" (scope \"scenes\" works too), or use pages \"one\" with this scope",
             );
         }
         if content != spec::Crop::Drawing {
@@ -4452,13 +4454,20 @@ mod tests {
             .call("export", json!({"format":"png","pages":"scenes"}))
             .unwrap_err();
         assert!(picture.to_string().contains("PDF only"), "{picture}");
+        // scope "scenes" with pages "scenes" is the deck itself, so it is not refused for its scope.
+        if let Err(deck) = framed.call(
+            "export",
+            json!({"format":"pdf","pages":"scenes","scope":"scenes"}),
+        ) {
+            assert!(!deck.to_string().contains("\"scope\""), "{deck}");
+        }
         let scoped = framed
             .call(
                 "export",
-                json!({"format":"pdf","pages":"scenes","scope":"scenes"}),
+                json!({"format":"pdf","pages":"scenes","scope":"outside"}),
             )
             .unwrap_err();
-        assert!(scoped.to_string().contains("whole drawing"), "{scoped}");
+        assert!(scoped.to_string().contains("slide deck"), "{scoped}");
         let cropped = framed
             .call(
                 "export",

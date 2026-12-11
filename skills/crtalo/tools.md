@@ -299,9 +299,9 @@ Changes what is already there, without drawing it again. Every change is in one 
 | `id`, `revision` | Required. |
 | `move` | Each `{ids, by}` or `{ids, to}`: move by `[dx, dy]` or to `[x, y]`. Moving a lane moves its children. |
 | `scale` | Each `{ids, by, about}`: scale by a factor, about the centre of `ids` unless `about` is given. |
-| `rotate` | Each `{ids, degrees, about}`. |
+| `rotate` | Each `{ids, degrees, about}`. A moved, scaled or turned outline takes its colour areas (from `fill`) along. |
 | `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `font`, `font_size`, `align`, `text_color` (label colour), `corner_radius`, `route` (connector), `dash`, `fill_angle`, `head`, `tail` (connector ends), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |
-| `replace` | Each `{id, d, points, closed, color, size, label}`: a new path or points for the same id. |
+| `replace` | Each `{id, d, points, closed, color, size, label}`: a new path or points for the same id. A colour area that filled exactly this closed outline takes its new shape; one filled from several strokes gets a `stale_fill` warning naming it, so delete it and fill again. |
 | `delete` | Element ids or group names to delete. |
 | `duplicate` | Each `{ids, by, children, group}`: copies the elements, and their children unless `children` is false, by `by` (default `[20, 20]`). Copies get fresh ids and groups; a binding between copies points at the copies, and an end left outside them is dropped. `group` puts the copies in one named group. |
 | `group` | Each `{ids, name}`: puts the elements in one group. Without `name` a fresh name is made, and at least two ids are needed; with a name, one element may be added to an existing group. |

@@ -28,7 +28,8 @@ Freehand drawing: a program may draw one stage, but you must still `look` betwee
 
 Success:
 
-- `ok: true`, with `value` (what the program returned; `null` when nothing), `logs` (the `console.log` lines), `calls` (tool calls made), `warnings` (each `{call, tool, warning}`) and `revision`.
+- `ok: true`, with `value` (what the program returned; `null` when nothing), `logs` (the `console.log` lines), `calls` (tool calls made), `warnings` (each `{call, tool, warning}`, the latest of each kind with `repeated` when several calls gave it; a "look now" warning that a later `canvas.look` answered is left out) and `revision`, plus the pictures of the last six `canvas.look` calls.
+- Each call inside a program sees the drawing as the calls before it left it, as separate tool calls do: an id deleted earlier in the program may be used again. Ids and group names share one namespace (an element may not be called `sky` when a group is called `sky`); a refusal names every clash at once.
 - Read the warnings. Fix the ones that matter.
 
 Failure:

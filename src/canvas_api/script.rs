@@ -39,6 +39,8 @@ pub const TOOLS: &[&str] = &[
 pub const MAX_SOURCE: usize = 200_000;
 /// Tool calls one run may make.
 pub const MAX_CALLS: usize = 2_000;
+/// Pictures one result carries: the latest `canvas.look` ones.
+pub const MAX_PICTURES: usize = 6;
 
 /// Stack for the worker thread that runs the interpreter.
 const WORKER_STACK: usize = 16 << 20;
@@ -143,7 +145,7 @@ fn run_with(draft: &mut Draft, code: &str, host: &mut dyn Host, limits: Limits) 
             value,
             logs,
             calls,
-            warnings: progress.warnings,
+            warnings: collapse(progress.warnings, progress.last_look),
             pictures: progress.pictures,
             ..ScriptOutcome::default()
         },
@@ -199,7 +201,7 @@ pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
         }
         body
     };
-    let start = outcome.pictures.len().saturating_sub(2);
+    let start = outcome.pictures.len().saturating_sub(MAX_PICTURES);
     ToolResult {
         value: body,
         pictures: outcome.pictures[start..].to_vec(),
@@ -270,6 +272,8 @@ struct Progress {
     last_error: Option<(usize, String, String, Option<Value>)>,
     warnings: Vec<Value>,
     pictures: Vec<Picture>,
+    /// The call number of the latest successful look.
+    last_look: Option<usize>,
 }
 
 impl Progress {
@@ -359,8 +363,46 @@ impl Progress {
         self.last_error = None;
         self.warnings.extend(warnings_of(call, name, &result.value));
         self.pictures.extend(result.pictures);
+        if name == "look" {
+            self.last_look = Some(call);
+        }
+        // Each call starts from the drawing as the last one left it, as separate tool calls do: an
+        // id deleted earlier in the program is free again. The run still saves or rolls back whole.
+        if draft.profile == super::Profile::Headless && draft.document != draft.base {
+            draft.base = draft.document.clone();
+        }
         Ok(result.value)
     }
+}
+
+/// Keeps the latest of each kind of warning, with how many calls repeated it, and drops a
+/// "look now" warning that a later look in the same program answered.
+fn collapse(warnings: Vec<Value>, last_look: Option<usize>) -> Vec<Value> {
+    let kind = |w: &Value| -> String {
+        let inner = &w["warning"];
+        match inner.get("code").and_then(Value::as_str) {
+            Some(code) => format!("{}:{code}", w["tool"].as_str().unwrap_or("")),
+            None => inner.to_string(),
+        }
+    };
+    let mut kept: Vec<Value> = Vec::new();
+    for w in warnings {
+        let call = w["call"].as_u64().unwrap_or(0) as usize;
+        if w["warning"]["code"] == "no_look" && last_look.is_some_and(|l| l > call) {
+            continue;
+        }
+        let k = kind(&w);
+        if let Some(i) = kept.iter().position(|old| kind(old) == k) {
+            let seen = kept[i]["repeated"].as_u64().unwrap_or(1) + 1;
+            kept.remove(i);
+            let mut w = w;
+            w["repeated"] = json!(seen);
+            kept.push(w);
+        } else {
+            kept.push(w);
+        }
+    }
+    kept
 }
 
 /// The `warnings` (a list) or `warning` a successful tool result carried, each with its call.
@@ -746,6 +788,40 @@ mod tests {
     }
 
     #[test]
+    fn an_id_deleted_earlier_in_the_program_is_free_again() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "canvas.draw({ group: 'arm', strokes: [{ id: 'bucket', points: [[0, 0], [40, 40]] }] });
+             canvas.revise({ delete: ['arm'] });
+             canvas.draw({ strokes: [{ id: 'bucket', points: [[0, 0], [60, 20]] }] });
+             canvas.ids()",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(ids_of(&d), ["bucket"]);
+    }
+
+    #[test]
+    fn repeated_warnings_collapse_and_a_later_look_answers_no_look() {
+        let warning = |call: usize, code: &str| json!({"call": call, "tool": "draw", "warning": {"code": code, "say": "x"}});
+        let kept = collapse(
+            vec![
+                warning(1, "no_look"),
+                warning(2, "overlap"),
+                warning(3, "overlap"),
+                warning(4, "overlap"),
+                warning(6, "no_look"),
+            ],
+            Some(5),
+        );
+        assert_eq!(kept.len(), 2, "{kept:?}");
+        assert_eq!(kept[0]["call"], 4);
+        assert_eq!(kept[0]["repeated"], 3);
+        assert_eq!(kept[1]["warning"]["code"], "no_look");
+        assert_eq!(kept[1]["call"], 6);
+    }
+
+    #[test]
     fn a_thrown_error_rolls_back() {
         let mut d = empty();
         let out = go(
@@ -832,16 +908,16 @@ mod tests {
     }
 
     #[test]
-    fn look_puts_pictures_in_the_outcome_and_at_most_two_in_the_result() {
+    fn look_puts_pictures_in_the_outcome_and_at_most_six_in_the_result() {
         let mut d = empty();
         let out = go(
             &mut d,
-            "canvas.look({}); canvas.look({}); canvas.look({}); 'seen'",
+            "for (let i = 0; i < 8; i++) canvas.look({}); 'seen'",
         );
         assert!(out.ok, "{:?}", out.error);
-        assert_eq!(out.pictures.len(), 3);
+        assert_eq!(out.pictures.len(), 8);
         let result = tool_result(&out, 4);
-        assert_eq!(result.pictures.len(), 2);
+        assert_eq!(result.pictures.len(), MAX_PICTURES);
         assert!(!result.error);
     }
 

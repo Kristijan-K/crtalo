@@ -58,7 +58,7 @@ Failure: `isError: true` and
   "revision": 7 }
 ```
 
-Pictures: each `canvas.look(...)` keeps its PNG; the result carries the **last two** as MCP image content.
+Pictures: each `canvas.look(...)` keeps its PNG; the result carries the **last six** as MCP image content. Warnings are collapsed to the latest of each kind, with `repeated`. After each successful call the draft's base moves to the current drawing, so ids deleted earlier in the program are free again, as between separate tool calls.
 
 ## 4. The program's API
 
