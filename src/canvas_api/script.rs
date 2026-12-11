@@ -6,7 +6,6 @@
 //! thread owns the draft and runs the tool with `super::call`, then answers. The draft is restored when the
 //! program fails, so a run is one transaction.
 // Until headless.rs calls `run` (track B), nothing outside the tests reaches this module. Remove this when it does.
-#![allow(dead_code)]
 
 use super::{Draft, Host, Picture, ToolResult};
 use psychoscript::{Call, HostError, HostFunction, HostResult, HostValue, Limits, Runtime};

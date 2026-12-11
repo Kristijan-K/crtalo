@@ -4756,7 +4756,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs track A engine"]
     fn script_adds_three_shapes_as_one_saved_revision() {
         let f = JobFixture::new();
         script::force_enabled(Some(true));
@@ -4768,7 +4767,7 @@ mod tests {
             .call("script", json!({"revision": before, "code": code}))
             .unwrap();
         assert_eq!(out["ok"], true, "{out}");
-        assert_eq!(out["calls"], 3);
+        assert_eq!(out["calls"], 4, "three shapes and one ids()");
         let revision = out["revision"].as_u64().unwrap();
         assert!(revision > before);
 
@@ -4785,7 +4784,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs track A engine"]
     fn a_script_that_throws_saves_nothing() {
         let f = JobFixture::new();
         script::force_enabled(Some(true));
