@@ -30,6 +30,8 @@ Replace these as you go. They are not literal values.
 
 ## The examples
 
+For a multi-call script example covering persistent helpers and recovery after an error, see `../scripting.md` under **Worked session and recovery**. It requires the experimental script tool and the TS engine; the examples below use ordinary tools.
+
 | File | Shows |
 |---|---|
 | `fox-sleeping.json` | A hand drawing of an animal in stages, with two looks, marker colour, shade, a png and a replay mp4 |

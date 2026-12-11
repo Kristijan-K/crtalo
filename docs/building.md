@@ -6,7 +6,7 @@ This page is for a development build from a checkout. For an everyday install, u
 
 ## Prerequisites
 
-You need Rust (through rustup), git and a C compiler on every system. Rust is pinned to one version by the repository's `rust-toolchain.toml` (1.98.1), and rustup downloads that version by itself the first time you build. You do not choose the version. The first build needs several gigabytes of free disk space; about 5 GB is a safe amount. Later builds are much faster.
+You need Rust (through rustup), git and a C compiler on every system. Rust is pinned to one version by the repository's `rust-toolchain.toml` (1.99.1), and rustup downloads that version by itself the first time you build. You do not choose the version. The first build needs several gigabytes of free disk space; about 5 GB is a safe amount. Later builds are much faster.
 
 Optional extras:
 

@@ -17,6 +17,7 @@ Every Crtalo page in one place. If you are new, start with [Installing Crtalo](i
 ## AI and agents
 
 - [AI and agents](agents.md): the in-app AI panel, the OpenCode skill, the MCP service, live drawing from chats, the HTTP API and troubleshooting.
+- [Experimental scripting](agents.md#experimental-scripting): enable the script tool, effort guidance, persistent helpers and error recovery.
 - [Crtalo skill for OpenCode](../skills/crtalo/SKILL.md): the workflow the agent follows, with references for hand drawing, diagrams, architecture, timelines, charts, annotation and export.
 
 ## Reference

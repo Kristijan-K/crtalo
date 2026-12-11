@@ -66,6 +66,16 @@ Every agent with the skill offers it when someone asks for a drawing, a sketch, 
 
 To verify it, check that `SKILL.md` exists in the agent's skills folder above (it is a link to the shared copy). `crtalo doctor` checks the skill for each agent it finds, and the OpenCode entry.
 
+## Experimental scripting
+
+The headless MCP service can expose an experimental `script` tool so an agent can make several drawing operations in one program, look, then correct the result. It is **off by default**. Set `CRTALO_SCRIPT=1` in the service's environment, restart the service, and reload the agent chat's tool list. For example, on Linux add a systemd user-service drop-in with `Environment=CRTALO_SCRIPT=1`, then run `systemctl --user daemon-reload` and `systemctl --user restart crtalo-headless.service`. Remove that setting and restart to disable it. Other platforms must set the variable in their service environment; setting it only in a terminal does not change an already-running service.
+
+The default engine uses the bundled TypeScript psychoscript sidecar with Bun 1.4+ or Node 24+; without a suitable runtime Crtalo uses its Rust fallback. `CRTALO_SCRIPT_ENGINE=rust` selects that fallback explicitly. The response identifies `engine: "ts"` or `"rust"`. In TS, top-level helpers and variables persist between calls for the same drawing; both engines also offer a saved helper `library` and JSON `memory`. The interpreter is not an OS-level sandbox; enable the experimental tool only for agents you trust.
+
+After a script error, `kept: true` means completed work was saved: use the returned revision and run only the remaining operations. A failure without a consistent checkpoint, or one run with `on_error: "rollback"`, instead reports `rolled_back: true`. This is recovery between calls, not suspension and resumption of a running program. See the [scripting guide](../skills/crtalo/scripting.md#worked-session-and-recovery) for a complete persistent-helper and recovery example.
+
+You can ask for **minimal**, **standard** or **polished** effort. Standard is the default in the agent guide. These are planning and stop-rule suggestions, not server parameters or guarantees about time, quality or call counts.
+
 ## MCP service
 
 Create a token that only you can read, then install the background service:
