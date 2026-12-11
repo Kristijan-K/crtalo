@@ -19,7 +19,7 @@ Freehand drawing: a program may draw one stage, but you must still `look` betwee
 ## The workflow
 
 1. `canvas_open` (a normal tool). Keep the `id` and the `revision`.
-2. `script` with `id`, `revision` and `code`. The program is one transaction: all its edits are saved together, or none are.
+2. `script` with `id`, `revision` and `code`. Its edits are saved together with one new revision. If it fails half way, what ran before the error is kept by default (see "When something fails").
 3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one.
 4. Look: at the end of the program, call `canvas.look({ crop: "all" })`, or use the normal `look` tool.
 5. Fix with another `script` (or `revise`). When it is right, call `finish` and `export` with the normal tools. Those two are not available inside a program.
@@ -34,12 +34,12 @@ Success:
 
 Failure:
 
-- `isError` is set, `ok: false` and `rolled_back: true`. Nothing was saved, so the `revision` is the same as before. Use that revision again after you fix the program.
+- `isError` is set and `ok: false`. With `kept: true` what ran before the error was saved: take the new `revision` and run only the rest. With `rolled_back: true` nothing was saved and the `revision` is the same as before; this includes explicit rollback and failures where the engine could not save a consistent session.
 - `error.message` says what failed, for example `revise: No element zz`. `error.location` gives the `line` and `column` in your program. `failed_call` says which tool call failed and, when the tool refused its arguments, lists each one as `problems: [{path, problem}]` (the message names them too, e.g. `scenes: 1 problem; nothing was changed. … set[0].order: must be 1–10000`).
 
 ## The program
 
-Globals: `canvas`, `layout` and `console`. The rest is standard JavaScript. There are no timers, network, files or imports. End with `return` and a small object, for example the ids you made.
+Globals: `canvas`, `layout`, `memory` and `console`, plus the JavaScript supported by psychoscript. There are no ambient timers, network, files or external imports. Drawing tools retain their own documented capabilities (for example `place` can read an allowed image). End with `return` and a small object, for example the ids you made.
 
 ### canvas.<tool>(args)
 
@@ -87,36 +87,58 @@ Each slot is `{ at: [x, y], box: [w, h] }`. Pass `slot.at` and `slot.box` as a s
 - 200,000 characters of source.
 - 64 KiB of logs and of the returned value.
 
-### Transactions
+### When something fails
 
-- An uncaught error, or a limit, rolls back every edit in the program. Nothing is saved.
-- A tool error is a normal `Error`, so you can catch it and carry on:
+- By default (`on_error: "keep"`) an uncaught program error **keeps what ran before it** when the engine can save a consistent checkpoint: the drawing edits, `memory` and, with the TS engine, declarations are saved. The answer has `ok: false`, `kept: true`, the latest `revision` and the error (location and failed call when known). Fix that line and send **only the rest**. A failed library or an engine failure without a checkpoint rolls back instead; always check `kept` versus `rolled_back`.
+- `on_error: "rollback"` makes a call all or nothing: an uncaught error undoes everything that call did (`rolled_back: true`, same revision). Use it for a risky change you want to try as a whole.
+- `try { ... } catch (e) { ... }` around a call lets a program carry on past a refused call; `e.message` starts with the tool's name and names each wrong argument.
 
-```js
-try { canvas.revise({ delete: ["old_note"] }) } catch (e) { console.log(e.message) }
-```
+## Work in large chunks, then correct
 
-- A read sees the program's own earlier edits.
+1. **Build a lot per call.** One script per stage or per group of slides: all the outlines of a picture, or all five slides with their scenes. Keep ids and positions in top-level variables (`const slides = [...]`, `const ids = {}`) so later calls can refer to them.
+2. **Look** at the end of the script (`canvas.look(...)`, up to six pictures).
+3. **Colour early.** Line art alone is hard to judge; a flat colour pass shows what reads as what.
+4. **Correct, do not redraw.** Fix what the look shows with small edits in the next call: `canvas.erase({ ids: ['bucket', 'arm2'] })` or `canvas.erase({ in: [x, y, w, h] })` to rub something out, then draw just that part again; `canvas.revise({ move, scale, rotate, replace, style })` to adjust in place. Erase answers the ids it removed. Colour areas from `fill` are their own elements in the outline's group: erase the **group** (`canvas.erase({ ids: ['dust'] })`) to remove outlines and their colour together; erasing only an outline leaves its colour behind.
+5. **If a call fails half way,** read `error.location`, fix that line, and run only what had not run yet.
+6. Repeat 2–5 until it looks right, then `finish` and `export` with the normal tools.
+
+## Effort: minimal, standard, polished
+
+Use the level named by the person or orchestrator; **standard** is the default. These are planning budgets, not server parameters. Meet the brief and required safety/contour looks first; if that cannot fit, explain rather than silently omit requirements. Count `canvas.look` calls as looks too.
+
+| Level | Script / look budget | Stop rule |
+|---|---|---|
+| **Minimal** | Up to 3 scripts and 1–2 looks | Every requested element is present and legible; accept cosmetic flaws. |
+| **Standard** | Up to 6 scripts and 2–4 looks | Nothing obviously wrong at normal size; correct the biggest visible defects, then stop. |
+| **Polished** | Up to 12 scripts and 3–6 looks | Refine composition and details until the result is satisfying, or the budget is reached; avoid endless tiny fixes. |
+
+For freehand work, still look between stages and before finishing at every level. Prefer correcting a few consequential flaws over redrawing the whole work.
 
 ## Keep helpers and data between scripts
 
-Each `script` call is a new program, so functions and variables do not carry over by themselves. Two things do:
-
-- **`library`**: send `{id, revision, library: "function brick(x, y) {...}"}` once (with or without `code`). Crtalo keeps it with the drawing and runs it before every later program, so `brick` is simply there. Send a new `library` to replace it, `""` to clear it. Error locations stay on your own program's lines; an error inside the library has `error.in: "library"`.
-- **`memory`**: `memory.set(key, value)`, `memory.get(key)` (`null` when missing), `memory.delete(key)`, `memory.all()`. Any JSON, up to 256 KB, kept with the drawing: ids you made, measured positions, choices.
-
-Both change only when the run succeeds, like the drawing. The answer has `library_lines` and `memory_keys`.
+**Each drawing has its own session.** With the default engine, what a program declares at its top level (`function`, `const`, `let`, `class`) is still there in the next `script` call on the same drawing, like a REPL. Define a helper once and call it from every later program:
 
 ```js
-// library (sent once):
+// first call
 function dot(id, x, y, r, color) {
   const d = 'M' + (x - r) + ' ' + y + ' a' + r + ' ' + r + ' 0 1 0 ' + 2 * r + ' 0 a' + r + ' ' + r + ' 0 1 0 ' + -2 * r + ' 0 Z'
   return { id, d, fill: color, fill_style: 'solid' }
 }
-// any later program:
+const made = []
+// a later call
 canvas.draw({ group: 'eyes', strokes: [dot('glint1', 410, 300, 6, '#ffffff'), dot('glint2', 470, 300, 6, '#ffffff')] })
-memory.set('eyes', ['glint1', 'glint2'])
+made.push('glint1', 'glint2')
 ```
+
+- The session is saved with the drawing after every call, including a failed one that kept its work (`kept: true`). With `on_error: "rollback"` a failed call leaves both the drawing and the session as they were.
+- A top-level `const` or `function` may be declared again in a later call; the new one replaces it.
+- `reset: true` starts a fresh session (the library, if any, runs again).
+- The answer says `engine: "ts"` and `session: true`. If it says `engine: "rust"` (no JavaScript runtime on this computer), declarations do not carry over: use `library` and `memory` below.
+
+Two more things are kept with the drawing whatever the engine:
+
+- **`library`**: send `{id, revision, library: "function brick(x, y) {...}"}` (with or without `code`). It starts a fresh session and runs first; it is kept with the drawing and runs again whenever a session has to be rebuilt. Send a new `library` to replace it, `""` to clear it. An error inside the library has `error.in: "library"`.
+- **`memory`**: `memory.set(key, value)`, `memory.get(key)` (`null` when missing), `memory.delete(key)`, `memory.all()`. Any JSON, up to 256 KB, kept with the drawing.
 
 ## Worked examples
 
@@ -212,5 +234,5 @@ return { changed: hits };
 - Give every element an `id`. Arrows and later calls need them. Names such as `step0` are fine.
 - Return a small summary, such as the ids you made. Do not return the whole state.
 - One program per logical step: build, then style, then look.
-- If a program fails, read `error.message` and `error.location`, fix that line, and send the whole program again. Nothing was saved.
+- If a program fails, read `error.message` and `error.location`, fix that line, and send only the part that had not run (with `kept: true` the rest is already there).
 - Read `warnings` in every answer, and `look` before you `finish`.

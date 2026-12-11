@@ -8,6 +8,7 @@ use crate::canvas_api::{
 };
 use crate::export::spec;
 use crate::scene::{Document, Stage};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -535,6 +536,9 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), LoadErr
         )
     };
     stored.document.validate()?;
+    // Complete or undo an interrupted script-sidecar write only after the drawing
+    // and its record have been checked. The document lock is held by callers.
+    recover_script_journal(&dir, stored.revision)?;
     let mut draft = stored.draft(asset_dir(&dir), embedded_cache(&dir));
     let review_path = dir.join("review.json");
     if fs::metadata(&review_path).is_ok_and(|m| m.is_file() && m.len() <= 1024)
@@ -1468,6 +1472,19 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             "revision is required for edits; use the revision returned by canvas_open or the last edit",
         ));
     }
+    // A fresh session drops the top-level declarations kept from earlier runs.
+    // A failing run keeps what it did before the error unless it asks to be all or nothing.
+    let keep = match rest.get("on_error") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(mode)) if mode == "keep" => true,
+        Some(Value::String(mode)) if mode == "rollback" => false,
+        Some(_) => return Err(failure("on_error must be keep or rollback")),
+    };
+    let reset = match rest.get("reset") {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(on)) => *on,
+        Some(_) => return Err(failure("reset must be true or false")),
+    };
     // A library given here replaces the drawing's; "" clears it. With a library, code may be left out.
     let library = match rest.get("library") {
         None | Some(Value::Null) => None,
@@ -1521,30 +1538,51 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
     let revision = draft.revision;
     let mut host = drawing_host(&dir, &draft.assets);
     host.files = true;
-    let saved = script_context(&dir);
+    let saved = script_context(&dir).map_err(failure)?;
     let context = script::Context {
         library: library.clone().unwrap_or_else(|| saved.library.clone()),
         memory: saved.memory.clone(),
+        session: saved.session.clone(),
+        reset,
+        library_given: library.is_some(),
+        key: id.clone(),
+        keep,
     };
-    // On failure the run has already put the draft back, so nothing below saves.
+    // A failed run has put the draft back, unless it kept what it did (on_error "keep"); then that is saved.
     let outcome = script::run_in(&mut draft, code, &context, &mut host);
-    if outcome.ok {
+    if outcome.ok || outcome.kept {
+        // Write the intent before changing either the drawing or its sidecars.
+        // Recovery uses the checked drawing revision to choose the old or new
+        // checkpoint, so a failed write or service restart cannot mix them.
+        let next = script::Context {
+            library: library.clone().unwrap_or_else(|| saved.library.clone()),
+            memory: outcome.memory.clone(),
+            // A Rust run cannot update a TS session: discard it rather than
+            // later restoring declarations from before the Rust run.
+            session: outcome.session.clone(),
+            ..script::Context::default()
+        };
+        if next
+            .session
+            .as_ref()
+            .is_some_and(|s| s.len() as u64 > SESSION_LIMIT)
+        {
+            return Err(failure(
+                "The script session exceeds the 64 MiB limit; nothing was saved",
+            ));
+        }
+        let journal = ScriptJournal {
+            before_revision: revision,
+            after_revision: draft.revision,
+            before: ScriptCheckpoint::from_context(&saved),
+            after: ScriptCheckpoint::from_context(&next),
+        };
+        let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
+        crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes).map_err(failure)?;
         if revision != draft.revision {
             commit(s, &dir, &mut job, &draft, &before)?;
         }
-        // The library and memory change only with a run that succeeded, as the drawing does.
-        if let Some(library) = &library {
-            let path = dir.join(SCRIPT_LIBRARY);
-            if library.is_empty() {
-                let _ = fs::remove_file(&path);
-            } else {
-                crate::persistence::atomic_write(&path, library.as_bytes()).map_err(failure)?;
-            }
-        }
-        if outcome.memory != saved.memory {
-            let bytes = serde_json::to_vec(&outcome.memory).map_err(|e| failure(e.to_string()))?;
-            crate::persistence::atomic_write(&dir.join(SCRIPT_MEMORY), &bytes).map_err(failure)?;
-        }
+        recover_script_journal(&dir, draft.revision).map_err(failure)?;
         if !outcome.pictures.is_empty() {
             write_review(&dir, &draft)?;
         }
@@ -1555,6 +1593,13 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         }
     }
     let mut answer = script::tool_result(&outcome, draft.revision);
+    answer.value["engine"] = json!(outcome.engine);
+    if let Some(note) = &outcome.note {
+        answer.value["note"] = json!(note);
+    }
+    if outcome.session.is_some() {
+        answer.value["session"] = json!(true);
+    }
     if outcome.ok {
         let kept = library.unwrap_or(saved.library);
         if !kept.is_empty() {
@@ -1571,22 +1616,117 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
 /// Where a drawing keeps its script library and memory, beside its record.
 const SCRIPT_LIBRARY: &str = "script-library.js";
 const SCRIPT_MEMORY: &str = "script-memory.json";
+/// The TypeScript engine's session, raw bytes; written on success or a kept checkpoint.
+const SCRIPT_SESSION: &str = "script-session.bin";
+const SCRIPT_JOURNAL: &str = "script-transaction.json";
+/// The most a session may be when it is read back.
+const SESSION_LIMIT: u64 = 64 << 20;
+
+#[derive(Serialize, Deserialize)]
+struct ScriptCheckpoint {
+    library: String,
+    memory: serde_json::Map<String, Value>,
+    session: Option<String>,
+}
+
+impl ScriptCheckpoint {
+    fn from_context(context: &script::Context) -> Self {
+        Self {
+            library: context.library.clone(),
+            memory: context.memory.clone(),
+            session: context.session.as_ref().map(|bytes| STANDARD.encode(bytes)),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct ScriptJournal {
+    before_revision: u64,
+    after_revision: u64,
+    before: ScriptCheckpoint,
+    after: ScriptCheckpoint,
+}
+
+/// Recover a transaction idempotently; keep the journal if any write fails.
+fn recover_script_journal(dir: &Path, revision: u64) -> Result<(), String> {
+    let path = dir.join(SCRIPT_JOURNAL);
+    let Some(bytes) = crate::persistence::read_regular_bounded(&path, 192 << 20)? else {
+        return Ok(());
+    };
+    let journal: ScriptJournal = serde_json::from_slice(&bytes).map_err(|e| {
+        format!(
+            "Invalid script transaction; preserve {}: {e}",
+            path.display()
+        )
+    })?;
+    let chosen = if revision == journal.after_revision {
+        &journal.after
+    } else if revision == journal.before_revision {
+        &journal.before
+    } else {
+        return Err(format!(
+            "Script transaction does not match drawing revision {revision}; preserve {} for recovery",
+            path.display()
+        ));
+    };
+    let session = chosen
+        .session
+        .as_ref()
+        .map(|text| {
+            STANDARD
+                .decode(text)
+                .map_err(|e| format!("Invalid script session in transaction: {e}"))
+        })
+        .transpose()?;
+    if session
+        .as_ref()
+        .is_some_and(|s| s.len() as u64 > SESSION_LIMIT)
+    {
+        return Err("Script session in transaction exceeds the limit".into());
+    }
+    let memory = serde_json::to_vec(&chosen.memory).map_err(|e| e.to_string())?;
+    fn write_or_remove(path: &Path, value: Option<&[u8]>) -> Result<(), String> {
+        match value {
+            Some(bytes) => crate::persistence::atomic_write(path, bytes),
+            None => match fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(format!("Cannot remove {}: {e}", path.display())),
+            },
+        }
+    }
+    write_or_remove(
+        &dir.join(SCRIPT_LIBRARY),
+        (!chosen.library.is_empty()).then_some(chosen.library.as_bytes()),
+    )?;
+    write_or_remove(&dir.join(SCRIPT_MEMORY), Some(&memory))?;
+    write_or_remove(&dir.join(SCRIPT_SESSION), session.as_deref())?;
+    fs::remove_file(&path)
+        .map_err(|e| format!("Cannot clear script transaction {}: {e}", path.display()))?;
+    crate::persistence::sync_recovery_directory(dir)?;
+    Ok(())
+}
 
 /// The library and memory a drawing kept from earlier scripts; empty when none.
-fn script_context(dir: &Path) -> script::Context {
-    let read = |name: &str| {
-        crate::persistence::read_regular_bounded(&dir.join(name), 1 << 20)
-            .ok()
-            .flatten()
-    };
-    script::Context {
-        library: read(SCRIPT_LIBRARY)
-            .and_then(|b| String::from_utf8(b).ok())
+fn script_context(dir: &Path) -> Result<script::Context, String> {
+    let read = |name: &str| crate::persistence::read_regular_bounded(&dir.join(name), 1 << 20);
+    Ok(script::Context {
+        library: read(SCRIPT_LIBRARY)?
+            .map(String::from_utf8)
+            .transpose()
+            .map_err(|e| format!("Invalid script library: {e}"))?
             .unwrap_or_default(),
-        memory: read(SCRIPT_MEMORY)
-            .and_then(|b| serde_json::from_slice(&b).ok())
+        memory: read(SCRIPT_MEMORY)?
+            .map(|b| serde_json::from_slice(&b))
+            .transpose()
+            .map_err(|e| format!("Invalid script memory: {e}"))?
             .unwrap_or_default(),
-    }
+        session: crate::persistence::read_regular_bounded(
+            &dir.join(SCRIPT_SESSION),
+            SESSION_LIMIT,
+        )?,
+        ..script::Context::default()
+    })
 }
 
 fn list(s: &Service, args: &Value) -> Result<Value, Value> {
@@ -2542,6 +2682,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas_api::script_ts;
     use std::sync::{Arc, Barrier, Mutex, atomic::AtomicUsize};
 
     struct JobFixture {
@@ -4930,7 +5071,7 @@ mod tests {
         let failed = f
             .call(
                 "script",
-                json!({"revision": used["revision"], "library": "function box() { return 1 }", "code": "memory.set('made', []); throw new Error('no')"}),
+                json!({"revision": used["revision"], "library": "function box() { return 1 }", "code": "memory.set('made', []); throw new Error('no')", "on_error": "rollback"}),
             )
             .unwrap_err();
         assert_eq!(failed["rolled_back"], true, "{failed}");
@@ -4973,6 +5114,120 @@ mod tests {
     }
 
     #[test]
+    fn by_default_a_script_that_throws_keeps_and_saves_what_ran_before() {
+        let f = JobFixture::new();
+        script::force_enabled(Some(true));
+        script::force_engine(Some("rust"));
+        let before = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let code = "canvas.shapes({shapes:[{id:'kept', kind:'rect', at:[0,0], box:[80,50]}]}); throw new Error('boom')";
+        let err = f
+            .call("script", json!({"revision": before, "code": code}))
+            .unwrap_err();
+        assert_eq!(err["kept"], true, "{err}");
+        assert_eq!(err["rolled_back"], false);
+        let revision = err["revision"].as_u64().unwrap();
+        assert!(revision > before);
+        let saved = fs::read_to_string(&f.path).unwrap();
+        assert!(saved.contains("\"kept\""), "the kept shape is on disk");
+        script::force_engine(None);
+        script::force_enabled(None);
+    }
+
+    #[test]
+    fn interrupted_script_sidecars_follow_the_checked_drawing_revision() {
+        let f = JobFixture::new();
+        let dir = f.path.parent().unwrap();
+        let rev = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let checkpoint = |label: &str| ScriptCheckpoint {
+            library: format!("function {label}() {{}}"),
+            memory: serde_json::from_value(json!({"which": label})).unwrap(),
+            session: Some(STANDARD.encode(label.as_bytes())),
+        };
+        let put = |before_revision, after_revision| {
+            let journal = ScriptJournal {
+                before_revision,
+                after_revision,
+                before: checkpoint("old"),
+                after: checkpoint("new"),
+            };
+            fs::write(
+                dir.join(SCRIPT_JOURNAL),
+                serde_json::to_vec(&journal).unwrap(),
+            )
+            .unwrap();
+        };
+        // The document has not committed: even partially written new files go back.
+        put(rev, rev + 1);
+        fs::write(dir.join(SCRIPT_MEMORY), b"corrupt partial state").unwrap();
+        f.call("get_state", json!({})).unwrap();
+        let state = script_context(dir).unwrap();
+        assert_eq!(state.memory["which"], "old");
+        assert_eq!(state.session.as_deref(), Some(&b"old"[..]));
+        assert!(!dir.join(SCRIPT_JOURNAL).exists());
+
+        // The document committed: complete all sidecars from the new checkpoint.
+        put(rev + 1, rev);
+        // Simulate a filesystem error after the earlier sidecars have been written.
+        fs::remove_file(dir.join(SCRIPT_SESSION)).unwrap();
+        fs::create_dir(dir.join(SCRIPT_SESSION)).unwrap();
+        assert!(f.call("get_state", json!({})).is_err());
+        assert!(
+            dir.join(SCRIPT_JOURNAL).exists(),
+            "failed recovery lost its journal"
+        );
+        fs::remove_dir(dir.join(SCRIPT_SESSION)).unwrap();
+        f.call("get_state", json!({})).unwrap();
+        let state = script_context(dir).unwrap();
+        assert_eq!(state.memory["which"], "new");
+        assert_eq!(state.session.as_deref(), Some(&b"new"[..]));
+        assert!(state.library.contains("function new"));
+
+        // Neither revision matches: refuse rather than guessing or deleting evidence.
+        put(rev + 1, rev + 2);
+        assert!(f.call("get_state", json!({})).is_err());
+        assert!(dir.join(SCRIPT_JOURNAL).exists());
+    }
+
+    #[test]
+    fn switching_to_rust_invalidates_a_stale_typescript_session() {
+        let Some(fake) = script_ts::testing::fake() else {
+            return;
+        };
+        let f = JobFixture::new();
+        script::force_enabled(Some(true));
+        script::force_engine(Some("ts"));
+        script_ts::force_runtime(Some(Some(fake.runtime.clone())));
+        script_ts::force_bundle(Some(fake.bundle.clone()));
+        let rev = f.call("get_state", json!({})).unwrap()["revision"].clone();
+        let first = f
+            .call("script", json!({"revision":rev,"code":"first"}))
+            .unwrap();
+        let session = f.path.parent().unwrap().join(SCRIPT_SESSION);
+        assert!(session.exists());
+        script::force_engine(Some("rust"));
+        let rust = f
+            .call(
+                "script",
+                json!({"revision":first["revision"],"code":"memory.set('rust', true)"}),
+            )
+            .unwrap();
+        assert!(!session.exists());
+        script::force_engine(Some("ts"));
+        let next = f
+            .call("script", json!({"revision":rust["revision"],"code":"next"}))
+            .unwrap();
+        assert!(next["value"]["session_in"].is_null(), "{next}");
+        script::force_enabled(None);
+        script::force_engine(None);
+        script_ts::force_runtime(None);
+        script_ts::force_bundle(None);
+    }
+
+    #[test]
     fn a_script_that_throws_saves_nothing() {
         let f = JobFixture::new();
         script::force_enabled(Some(true));
@@ -4982,7 +5237,10 @@ mod tests {
         let bytes = fs::read(&f.path).unwrap();
         let code = "canvas.shapes({shapes:[{id:'rolled-back', kind:'rect', at:[0,0], box:[80,50]}]}); throw new Error('boom')";
         let err = f
-            .call("script", json!({"revision": before, "code": code}))
+            .call(
+                "script",
+                json!({"revision": before, "code": code, "on_error": "rollback"}),
+            )
             .unwrap_err();
         assert_eq!(err["ok"], false, "{err}");
         assert_eq!(err["rolled_back"], true);
@@ -4993,6 +5251,58 @@ mod tests {
         assert!(!state.to_string().contains("rolled-back"));
         assert_eq!(fs::read(&f.path).unwrap(), bytes, "the file was rewritten");
         script::force_enabled(None);
+    }
+    #[test]
+    fn a_script_that_succeeds_keeps_its_engine_session_and_a_failure_keeps_the_old_one() {
+        let Some(fake) = script_ts::testing::fake() else {
+            eprintln!("skipped: no bun or node to run the fake engine");
+            return;
+        };
+        let f = JobFixture::new();
+        script::force_enabled(Some(true));
+        script::force_engine(Some("ts"));
+        script_ts::force_runtime(Some(Some(fake.runtime.clone())));
+        script_ts::force_bundle(Some(fake.bundle.clone()));
+        let session = f.path.parent().unwrap().join(SCRIPT_SESSION);
+        let revision = f.call("get_state", json!({})).unwrap()["revision"].clone();
+
+        let first = f
+            .call("script", json!({"revision": revision, "code": "return 1"}))
+            .unwrap();
+        assert_eq!(first["ok"], true, "{first}");
+        assert_eq!(first["engine"], "ts");
+        assert_eq!(first["session"], true);
+        let saved = fs::read(&session).unwrap();
+        assert!(saved.starts_with(&b"bytes-of-run-"[..]));
+
+        let failed = f
+            .call(
+                "script",
+                json!({"revision": first["revision"], "code": "fail", "on_error": "rollback"}),
+            )
+            .unwrap_err();
+        assert_eq!(failed["rolled_back"], true, "{failed}");
+        assert_eq!(failed["engine"], "ts");
+        assert!(failed.get("session").is_none(), "{failed}");
+        assert_eq!(
+            fs::read(&session).unwrap(),
+            saved,
+            "a failed run wrote the session"
+        );
+
+        let reset = f
+            .call(
+                "script",
+                json!({"revision": first["revision"], "code": "return 3", "reset": true}),
+            )
+            .unwrap();
+        assert_eq!(reset["value"]["reset_in"], true, "{reset}");
+        assert_ne!(fs::read(&session).unwrap(), saved);
+
+        script::force_enabled(None);
+        script::force_engine(None);
+        script_ts::force_runtime(None);
+        script_ts::force_bundle(None);
     }
 }
 

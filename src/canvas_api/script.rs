@@ -3,13 +3,14 @@
 //!
 //! The program runs on a scoped worker thread, because psychoscript's host functions must be `Send + Sync` while
 //! the draft and the host are borrowed. Each `canvas.<tool>` call sends a request over a channel; the calling
-//! thread owns the draft and runs the tool with `super::call`, then answers. The draft is restored when the
-//! program fails, so a run is one transaction.
-// Until headless.rs calls `run` (track B), nothing outside the tests reaches this module. Remove this when it does.
+//! thread owns the draft and runs the tool with `super::call`, then answers. A failure keeps a
+//! consistent checkpoint by default, or restores the draft when rollback is requested.
 
+use super::script_ts;
 use super::{Draft, Host, Picture, ToolResult};
 use psychoscript::{Call, HostError, HostFunction, HostResult, HostValue, Limits, Runtime};
 use serde_json::{Map, Value, json};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -34,6 +35,8 @@ pub const TOOLS: &[&str] = &[
     "chart_edit",
     "get_state",
     "look",
+    // Not a tool of its own: deletes by id, group or rectangle through revise (Progress::erase).
+    "erase",
 ];
 
 /// The longest program accepted, in characters.
@@ -67,6 +70,18 @@ pub fn force_enabled(on: Option<bool>) {
     FORCED.with(|f| f.set(on));
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The engine a test asks for ("ts" or "rust") on this thread; unset, the Rust engine.
+    static FORCED_ENGINE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests: the engine this thread uses, "ts" or "rust", or None for the default.
+#[cfg(test)]
+pub(crate) fn force_engine(name: Option<&str>) {
+    FORCED_ENGINE.with(|f| *f.borrow_mut() = name.map(str::to_owned));
+}
+
 /// The longest helper library kept with a drawing, in characters.
 pub const MAX_LIBRARY: usize = 100_000;
 /// The most bytes "memory" may hold, as JSON.
@@ -79,6 +94,16 @@ pub struct Context {
     pub library: String,
     /// What the last successful run left in "memory".
     pub memory: Map<String, Value>,
+    /// The TypeScript engine's saved session for this drawing (docs/next/script-ts-engine.md); None when there is none.
+    pub session: Option<Vec<u8>>,
+    /// Start a fresh session: the top-level declarations kept from earlier runs are dropped.
+    pub reset: bool,
+    /// Whether this call gave a library. A library given starts a new session with it, as the engine does.
+    pub library_given: bool,
+    /// The drawing's id: the engine keeps one session per key.
+    pub key: String,
+    /// On an uncaught error keep what ran before it (drawing, memory and session) instead of rolling back.
+    pub keep: bool,
 }
 
 /// What one run did.
@@ -98,8 +123,16 @@ pub struct ScriptOutcome {
     pub warnings: Vec<Value>,
     /// PNGs from `canvas.look`, oldest first.
     pub pictures: Vec<Picture>,
-    /// "memory" as the run left it; kept only when the run succeeded.
+    /// "memory" as the run left it; saved after success or a kept checkpoint.
     pub memory: Map<String, Value>,
+    /// The TypeScript engine's saved session after success or a kept checkpoint.
+    pub session: Option<Vec<u8>>,
+    /// Which engine ran: "ts" or "rust".
+    pub engine: &'static str,
+    /// Why the default engine did not run, for the answer.
+    pub note: Option<String>,
+    /// A failed run whose edits before the error were kept (on_error "keep").
+    pub kept: bool,
 }
 
 /// The limits of a run, docs/next/script-tool.md section 5.
@@ -114,15 +147,67 @@ fn limits() -> Limits {
     }
 }
 
-/// Runs `code` after the drawing's library, with its memory. On failure the draft is exactly as
-/// it was before the run.
+/// Runs `code` with the drawing's library and memory, keeping or rolling back on failure as requested.
 pub fn run_in(
     draft: &mut Draft,
     code: &str,
     context: &Context,
     host: &mut dyn Host,
 ) -> ScriptOutcome {
-    run_with(draft, code, context, host, limits())
+    match choose_engine() {
+        Engine::Ts(runtime) => script_ts::run(
+            &runtime,
+            draft,
+            code,
+            context,
+            host,
+            &script_ts::Timing::standard(),
+        ),
+        Engine::Rust(note) => {
+            let mut outcome = run_with(draft, code, context, host, limits());
+            outcome.note = note;
+            outcome
+        }
+    }
+}
+
+/// The engine a run uses: the TypeScript one with its runtime, or the Rust one with the reason.
+enum Engine {
+    Ts(PathBuf),
+    Rust(Option<String>),
+}
+
+/// Why the Rust engine ran when the TypeScript one could not.
+const NO_RUNTIME: &str =
+    "no JavaScript runtime found; ran the Rust engine, so top-level declarations do not persist";
+
+/// The default is the TypeScript engine (docs/next/script-ts-engine.md section 5); the Rust one when
+/// CRTALO_SCRIPT_ENGINE is "rust" or no JavaScript runtime is found.
+fn choose_engine() -> Engine {
+    if engine_setting() == "rust" {
+        return Engine::Rust(None);
+    }
+    match script_ts::runtime() {
+        Some(runtime) => Engine::Ts(runtime),
+        None => Engine::Rust(Some(NO_RUNTIME.into())),
+    }
+}
+
+/// CRTALO_SCRIPT_ENGINE, trimmed and lower case; empty when unset.
+#[cfg(not(test))]
+fn engine_setting() -> String {
+    std::env::var("CRTALO_SCRIPT_ENGINE")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+}
+
+/// Tests use the Rust engine unless a test asks otherwise, so the machine's runtimes do not change them.
+#[cfg(test)]
+fn engine_setting() -> String {
+    FORCED_ENGINE
+        .with(|f| f.borrow().clone())
+        .unwrap_or_else(|| "rust".into())
 }
 
 /// `run_in` with the given limits, so a test can make a timeout short.
@@ -133,15 +218,8 @@ fn run_with(
     host: &mut dyn Host,
     limits: Limits,
 ) -> ScriptOutcome {
-    if code.chars().count() > MAX_SOURCE {
-        return ScriptOutcome {
-            ok: false,
-            error: Some(json!({
-                "kind": "SourceTooLong",
-                "message": format!("the program is longer than {MAX_SOURCE} characters"),
-            })),
-            ..ScriptOutcome::default()
-        };
+    if let Some(refused) = too_long_outcome(code, "rust") {
+        return refused;
     }
     let before = draft.clone();
     // The library runs first, as part of the same program, so what it declares is in scope.
@@ -179,22 +257,85 @@ fn run_with(
             ),
         }
     });
-    let calls = progress.calls;
     let logs = finished.logs;
-    match finished.result {
-        Ok(value) => ScriptOutcome {
-            ok: true,
+    let result = match finished.result {
+        Ok(value) => Ok(Completed {
             value,
+            memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
+            session: None,
+        }),
+        Err(mut failure) => {
+            failure.relocate(offset);
+            failure.partial = Some(Partial {
+                memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
+                session: None,
+            });
+            Err(failure)
+        }
+    };
+    conclude(progress, draft, before, result, logs, "rust", context.keep)
+}
+
+/// The outcome of a program longer than MAX_SOURCE, refused before anything runs.
+pub(super) fn too_long_outcome(code: &str, engine: &'static str) -> Option<ScriptOutcome> {
+    if code.chars().count() <= MAX_SOURCE {
+        return None;
+    }
+    Some(ScriptOutcome {
+        ok: false,
+        error: Some(json!({
+            "kind": "SourceTooLong",
+            "message": format!("the program is longer than {MAX_SOURCE} characters"),
+        })),
+        engine,
+        ..ScriptOutcome::default()
+    })
+}
+
+/// What a run that ended well left: the program's value, its memory and the engine's saved session.
+pub(super) struct Completed {
+    pub(super) value: Value,
+    pub(super) memory: Map<String, Value>,
+    pub(super) session: Option<Vec<u8>>,
+}
+
+/// The outcome of a run from how it ended, its logs and its tool calls. A failure is kept only
+/// with a complete checkpoint; otherwise the draft goes back to `before`.
+pub(super) fn conclude(
+    progress: Progress,
+    draft: &mut Draft,
+    before: Draft,
+    result: Result<Completed, Failure>,
+    logs: Vec<String>,
+    engine: &'static str,
+    keep: bool,
+) -> ScriptOutcome {
+    let calls = progress.calls;
+    match result {
+        Ok(done) => ScriptOutcome {
+            ok: true,
+            value: done.value,
             logs,
             calls,
             warnings: collapse(progress.warnings, progress.last_look),
             pictures: progress.pictures,
-            memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
+            memory: done.memory,
+            session: done.session,
+            engine,
             ..ScriptOutcome::default()
         },
-        Err(mut failure) => {
-            failure.relocate(offset);
-            *draft = before;
+        Err(failure) => {
+            // Keep what ran before the error, unless the run asked to be all or nothing or nothing ran.
+            // A lost engine cannot give us its memory or session. Keeping only the drawing
+            // would silently pair it with stale state (or even erase the old memory).
+            let kept = keep && !failure.in_library && failure.partial.is_some();
+            if !kept {
+                *draft = before;
+            }
+            let (memory, session) = match (kept, &failure.partial) {
+                (true, Some(partial)) => (partial.memory.clone(), partial.session.clone()),
+                _ => (Map::new(), None),
+            };
             // The uncaught error is the failed tool call's when it carries that call's message.
             let failed_call = progress
                 .last_error
@@ -214,6 +355,10 @@ fn run_with(
                 failed_call,
                 pictures: progress.pictures,
                 error: Some(failure.to_json()),
+                engine,
+                kept,
+                memory,
+                session,
                 ..ScriptOutcome::default()
             }
         }
@@ -234,7 +379,7 @@ pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
     } else {
         let mut body = json!({
             "ok": false,
-            "rolled_back": true,
+            "rolled_back": !outcome.kept,
             "error": outcome.error.clone().unwrap_or(Value::Null),
             "logs": outcome.logs,
             "calls": outcome.calls,
@@ -242,6 +387,17 @@ pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
         });
         if let Some(failed) = &outcome.failed_call {
             body["failed_call"] = failed.clone();
+        }
+        if outcome.kept {
+            body["kept"] = json!(true);
+            let state = if outcome.engine == "ts" {
+                "the drawing, memory and the session's declarations"
+            } else {
+                "the drawing and memory (Rust has no persistent session)"
+            };
+            body["say"] = json!(format!(
+                "What ran before the error is kept and saved: {state}. Fix the failing line and run only the rest with the latest revision; erase or revise anything wrong rather than starting over."
+            ));
         }
         body
     };
@@ -267,6 +423,7 @@ impl Finished {
                 message: message.into(),
                 location: None,
                 in_library: false,
+                partial: None,
             }),
             logs: Vec::new(),
         }
@@ -274,12 +431,33 @@ impl Finished {
 }
 
 /// A failed run's diagnostic, in plain Rust types so it can cross the thread boundary.
-struct Failure {
-    kind: String,
-    message: String,
-    location: Option<(u32, u32)>,
+pub(super) struct Failure {
+    pub(super) kind: String,
+    pub(super) message: String,
+    pub(super) location: Option<(u32, u32)>,
     /// Whether it happened in the library rather than the program.
-    in_library: bool,
+    pub(super) in_library: bool,
+    /// What the run left before it failed, for on_error "keep": its memory and the engine's session.
+    pub(super) partial: Option<Partial>,
+}
+
+/// What a failed run had made of memory and its session when it stopped.
+pub(super) struct Partial {
+    pub(super) memory: Map<String, Value>,
+    pub(super) session: Option<Vec<u8>>,
+}
+
+impl Failure {
+    /// A failure with no location, such as an engine that could not run.
+    pub(super) fn new(kind: &str, message: impl Into<String>) -> Self {
+        Self {
+            kind: kind.to_owned(),
+            message: message.into(),
+            location: None,
+            in_library: false,
+            partial: None,
+        }
+    }
 }
 
 impl Failure {
@@ -328,18 +506,20 @@ impl Failure {
     }
 }
 
-/// A request from a host function on the worker thread, answered on the calling thread.
-enum Request {
+/// What a program asked for, answered on the calling thread by `Progress::work`.
+pub(super) enum Work {
     /// A drawing tool, or `get_state` behind a shorthand.
-    Tool {
-        name: String,
-        args: Value,
-        reply: Sender<Reply>,
-    },
+    Tool { name: String, args: Value },
     /// `canvas.element(id)`: that element, or null when there is none.
-    Element { id: String, reply: Sender<Reply> },
+    Element { id: String },
     /// `canvas.ids()`: every element id.
-    Ids { reply: Sender<Reply> },
+    Ids,
+}
+
+/// A request from a host function on the worker thread, answered on the calling thread.
+struct Request {
+    work: Work,
+    reply: Sender<Reply>,
 }
 
 /// A tool's value, or the message the program throws.
@@ -347,7 +527,7 @@ type Reply = Result<Value, String>;
 
 /// Tool calls, errors and output that the calling thread keeps across one run.
 #[derive(Default)]
-struct Progress {
+pub(super) struct Progress {
     calls: usize,
     /// The last tool error, as (call, tool, message the program throws, the tool's problem list);
     /// cleared by a later success.
@@ -370,13 +550,17 @@ impl Progress {
 
     /// Answers one request from the worker, on the calling thread, which owns the draft and host.
     fn serve(&mut self, draft: &mut Draft, host: &mut dyn Host, request: Request) {
-        match request {
-            Request::Tool { name, args, reply } => {
-                let answer = self.tool(draft, host, &name, &args);
-                let _ = reply.send(answer);
-            }
-            Request::Element { id, reply } => {
-                let answer = if draft.element(&id).is_some() {
+        let answer = self.work(draft, host, request.work);
+        let _ = request.reply.send(answer);
+    }
+
+    /// Does one piece of work a program asked for, and says what the program gets back.
+    pub(super) fn work(&mut self, draft: &mut Draft, host: &mut dyn Host, work: Work) -> Reply {
+        match work {
+            Work::Tool { name, args } if name == "erase" => self.erase(draft, host, &args),
+            Work::Tool { name, args } => self.tool(draft, host, &name, &args),
+            Work::Element { id } => {
+                if draft.element(&id).is_some() {
                     let args = json!({"ids": [id], "detail": "full"});
                     self.tool(draft, host, "get_state", &args).map(|value| {
                         value
@@ -388,23 +572,107 @@ impl Progress {
                 } else {
                     // Counted as a call, as the shorthand is one; a missing element is simply null.
                     self.start().map(|_| Value::Null)
-                };
-                let _ = reply.send(answer);
+                }
             }
-            Request::Ids { reply } => {
-                let answer = self.start().map(|_| {
-                    let ids: Vec<&str> = draft
-                        .document
-                        .elements
-                        .iter()
-                        .map(|e| e.id.as_str())
-                        .collect();
-                    self.last_error = None;
-                    json!(ids)
-                });
-                let _ = reply.send(answer);
+            Work::Ids => self.start().map(|_| {
+                let ids: Vec<&str> = draft
+                    .document
+                    .elements
+                    .iter()
+                    .map(|e| e.id.as_str())
+                    .collect();
+                self.last_error = None;
+                json!(ids)
+            }),
+        }
+    }
+
+    /// `canvas.erase({ids})` or `canvas.erase({in: [x, y, w, h], kinds?})`: deletes those elements (ids or group
+    /// names), or every element lying wholly inside the rectangle, through revise. One call; answers the ids.
+    fn erase(&mut self, draft: &mut Draft, host: &mut dyn Host, args: &Value) -> Reply {
+        let mut ids: Vec<String> = Vec::new();
+        if let Some(names) = args.get("ids") {
+            match names {
+                Value::String(one) => ids.push(one.clone()),
+                Value::Array(list) => {
+                    for item in list {
+                        ids.push(
+                            item.as_str()
+                                .ok_or("erase: ids must be strings")?
+                                .to_owned(),
+                        );
+                    }
+                }
+                _ => {
+                    return Err(
+                        "erase: ids must be a string or a list of ids and group names".into(),
+                    );
+                }
             }
         }
+        if let Some(area) = args.get("in") {
+            let rect: Vec<f32> = area
+                .as_array()
+                .and_then(|a| {
+                    a.iter()
+                        .map(|v| {
+                            v.as_f64()
+                                .filter(|n| n.is_finite() && n.abs() <= f32::MAX as f64)
+                                .map(|n| n as f32)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let [x, y, w, h] = rect.as_slice() else {
+                return Err("erase: in must be [x, y, w, h]".into());
+            };
+            if *w < 0.0 || *h < 0.0 {
+                return Err("erase: width and height must not be negative".into());
+            }
+            let kinds: Vec<&str> = match args.get("kinds") {
+                None => Vec::new(),
+                Some(Value::Array(k)) => k
+                    .iter()
+                    .map(|v| v.as_str().ok_or("erase: kinds must be strings"))
+                    .collect::<Result<_, _>>()?,
+                Some(_) => return Err("erase: kinds must be a list of strings".into()),
+            };
+            let area = [*x, *y, *w, *h];
+            ids.extend(
+                draft
+                    .document
+                    .elements
+                    .iter()
+                    .filter(|e| e.kind != "scene" && !e.locked)
+                    .filter(|e| kinds.is_empty() || kinds.contains(&e.kind.as_str()))
+                    .filter(|e| {
+                        let b = super::geometry::element_bounds(&draft.document, e);
+                        super::geometry::inside(b, area, 0.5)
+                    })
+                    .map(|e| e.id.clone()),
+            );
+        }
+        if args.get("ids").is_none() && args.get("in").is_none() {
+            return Err("erase: give ids (ids or group names) or in: [x, y, w, h]".into());
+        }
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() {
+            return self.start().map(|_| json!({"deleted": [], "warnings": []}));
+        }
+        let before: Vec<String> = draft
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.clone())
+            .collect();
+        let mut value = self.tool(draft, host, "revise", &json!({"delete": ids}))?;
+        let deleted: Vec<&String> = before
+            .iter()
+            .filter(|id| draft.element(id).is_none())
+            .collect();
+        value["deleted"] = json!(deleted);
+        Ok(value)
     }
 
     /// Runs one tool call and records its warnings, pictures or error.
@@ -529,6 +797,7 @@ fn execute(
         message: d.message_lossy(),
         location: d.location,
         in_library: false,
+        partial: None,
     });
     Finished { result, logs }
 }
@@ -659,9 +928,11 @@ fn tool_function(tx: Sender<Request>, name: &'static str) -> HostFunction {
             map.remove("id");
             map.remove("revision");
         }
-        let value = ask(&tx, |reply| Request::Tool {
-            name: name.to_owned(),
-            args: arguments,
+        let value = ask(&tx, |reply| Request {
+            work: Work::Tool {
+                name: name.to_owned(),
+                args: arguments,
+            },
             reply,
         })?;
         Ok(HostValue::from_json(&value))
@@ -678,7 +949,10 @@ fn element_function(tx: Sender<Request>) -> HostFunction {
             ));
         };
         let id = id.to_owned();
-        let value = ask(&tx, |reply| Request::Element { id, reply })?;
+        let value = ask(&tx, |reply| Request {
+            work: Work::Element { id },
+            reply,
+        })?;
         Ok(HostValue::from_json(&value))
     })
 }
@@ -686,7 +960,10 @@ fn element_function(tx: Sender<Request>) -> HostFunction {
 /// `canvas.ids()`.
 fn ids_function(tx: Sender<Request>) -> HostFunction {
     HostFunction::new(move |_args: Vec<HostValue>, _call: &Call| -> HostResult {
-        let value = ask(&tx, |reply| Request::Ids { reply })?;
+        let value = ask(&tx, |reply| Request {
+            work: Work::Ids,
+            reply,
+        })?;
         Ok(HostValue::from_json(&value))
     })
 }
@@ -1002,6 +1279,7 @@ mod tests {
 }"
             .into(),
             memory: Map::new(),
+            ..Context::default()
         };
         let mut host = super::super::testing::Recorder::default();
         let out = run_in(
@@ -1034,6 +1312,7 @@ nope();",
 missing();"
                 .into(),
             memory: Map::new(),
+            ..Context::default()
         };
         let out = run_in(&mut d, "return 1", &broken, &mut host);
         let error = out.error.unwrap();
@@ -1049,6 +1328,79 @@ missing();"
         );
         assert!(out.ok, "{:?}", out.error);
         assert!(out.value.is_number(), "{}", out.value);
+    }
+
+    #[test]
+    fn with_keep_a_failure_keeps_what_ran_before_it() {
+        let mut d = empty();
+        let context = Context {
+            keep: true,
+            ..Context::default()
+        };
+        let out = run_with(
+            &mut d,
+            "canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [10, 10] }] });\nmemory.set('made', 'a');\nthrow new Error('half way')",
+            &context,
+            &mut Recorder::default(),
+            limits(),
+        );
+        assert!(!out.ok);
+        assert!(out.kept);
+        assert_eq!(ids_of(&d), ["a"]);
+        assert_eq!(out.memory["made"], "a");
+        let answer = tool_result(&out, 3);
+        assert_eq!(answer.value["rolled_back"], false);
+        assert_eq!(answer.value["kept"], true);
+        assert!(answer.error);
+    }
+
+    #[test]
+    fn erase_deletes_by_id_group_and_rectangle() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "canvas.shapes({ shapes: [
+               { id: 'a', kind: 'rect', at: [0, 0], box: [10, 10] },
+               { id: 'b', kind: 'rect', at: [100, 0], box: [10, 10] },
+               { id: 'c', kind: 'rect', at: [100, 100], box: [10, 10] },
+               { id: 'd', kind: 'rect', at: [300, 300], box: [10, 10] }] });
+             const one = canvas.erase({ ids: 'a' }).deleted;
+             const area = canvas.erase({ in: [90, -10, 40, 200] }).deleted;
+             const none = canvas.erase({ in: [1000, 1000, 5, 5] }).deleted;
+             return [one, area, none, canvas.ids()]",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.value, json!([["a"], ["b", "c"], [], ["d"]]));
+        let bad = go(&mut d, "canvas.erase({})");
+        assert!(
+            bad.error.unwrap()["message"]
+                .as_str()
+                .unwrap()
+                .contains("erase: give ids")
+        );
+    }
+
+    #[test]
+    fn erase_rejects_malformed_filters_instead_of_deleting_more_than_requested() {
+        let mut d = empty();
+        assert!(
+            go(
+                &mut d,
+                "canvas.shapes({shapes:[{id:'a',kind:'rect',at:[0,0],box:[10,10]}]})"
+            )
+            .ok
+        );
+        for source in [
+            "canvas.erase({in:[0,0,100,100], kinds:'rect'})",
+            "canvas.erase({in:[0,0,100,100], kinds:[123]})",
+            "canvas.erase({in:[0,0,100,100,'oops']})",
+            "canvas.erase({in:[0,0,-100,100]})",
+            "canvas.erase({ids:['a', 123]})",
+        ] {
+            let out = go(&mut d, source);
+            assert!(!out.ok, "{source}");
+            assert_eq!(ids_of(&d), ["a"], "{source}");
+        }
     }
 
     #[test]

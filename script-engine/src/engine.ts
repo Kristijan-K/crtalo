@@ -1,0 +1,295 @@
+// The engine: a psychoscript runtime per pair of limits, a live session per drawing key, and the run semantics of
+// docs/next/script-ts-engine.md section 4.
+//
+// Host calls are synchronous. A canvas call writes its call line and then reads lines until the reply with its run
+// and call numbers comes back, so a program needs no await (psychoscript's sync host functions cannot wait for a
+// pending Promise). Lines that arrive during a call and are not its reply wait in a queue until the current run ends.
+import { createHash } from "node:crypto"
+import { Buffer } from "node:buffer"
+import { Host, Runtime, SnapshotError, toBytes } from "psychoscript"
+import {
+  ENGINE,
+  ENGINE_VERSION,
+  TOOLS,
+  parseLine,
+  type Diagnostic,
+  type Json,
+  type Outgoing,
+  type RunRequest,
+  type RunId,
+} from "./protocol"
+import { layoutFunctions } from "./layout"
+import { memoryGlobal, type MemoryMap } from "./memory"
+
+export type Io = {
+  // Writes one message.
+  send: (message: Outgoing) => void
+  // The next line of input, waiting for it if need be; null at the end of input.
+  read: () => string | null
+}
+export type Log = (text: string) => void
+export type Engine = {
+  ready: () => void
+  handle: (line: string) => Promise<void>
+  serve: () => Promise<void>
+}
+
+type RuntimeHandle = ReturnType<typeof Runtime.make>
+type SessionHandle = ReturnType<RuntimeHandle["experimental"]["session"]>
+type Active = { run: RunId; memory: MemoryMap; calls: number }
+type Kept = { session: SessionHandle; digest: string; limits: string }
+
+const MAX_SESSIONS = 32
+const MAX_RUNTIMES = 8
+
+export function createEngine(io: Io, log: Log = () => {}): Engine {
+  let active: Active | null = null
+  const deferred: string[] = []
+  const runtimes = new Map<string, RuntimeHandle>()
+  const sessions = new Map<string, Kept>()
+
+  // A canvas call: send it, then read until its reply comes. Other runs or stray lines wait for later.
+  function call(tool: string, args: Json): Json {
+    const run = active
+    if (run === null) throw new Error("script: the drawing is not reachable from here")
+    run.calls += 1
+    const number = run.calls
+    io.send({ type: "call", run: run.run, call: number, tool, args })
+    for (;;) {
+      const line = io.read()
+      if (line === null) throw new Error("script: the drawing stopped answering")
+      if (line.trim() === "") continue
+      const parsed = parseLine(line)
+      if (parsed.ok && parsed.message.type === "reply") {
+        if (parsed.message.run === run.run && parsed.message.call === number) {
+          if (parsed.message.ok) return parsed.message.value ?? null
+          throw new Error(parsed.message.error ?? "the drawing did not answer")
+        }
+        log("ignored a reply for run " + parsed.message.run + ", call " + parsed.message.call)
+        continue
+      }
+      deferred.push(line)
+    }
+  }
+
+  function globals(): { [name: string]: unknown } {
+    return {
+      canvas: canvasGlobals(call),
+      layout: layoutGlobals(),
+      memory: memoryGlobal(() => {
+        if (active === null) throw new Error("memory is unavailable")
+        return active.memory
+      }),
+    }
+  }
+
+  function runtimeFor(timeoutMs: number, maxOutputBytes: number): { runtime: RuntimeHandle; limits: string } {
+    const limits = timeoutMs + ":" + maxOutputBytes
+    let runtime = runtimes.get(limits)
+    if (runtime === undefined) {
+      if (runtimes.size >= MAX_RUNTIMES) runtimes.clear()
+      runtime = Runtime.make({ globals: () => globals(), limits: { timeoutMs, maxOutputBytes } })
+      runtimes.set(limits, runtime)
+    }
+    return { runtime, limits }
+  }
+
+  // Keeps a session as the newest for its key, and forgets the oldest past the cap. A forgotten session is
+  // restored from the bytes Crtalo sends with the next run.
+  function keep(key: string, kept: Kept): void {
+    sessions.delete(key)
+    sessions.set(key, kept)
+    while (sessions.size > MAX_SESSIONS) {
+      const oldest = sessions.keys().next().value
+      if (oldest === undefined) break
+      sessions.delete(oldest)
+    }
+  }
+
+  function touch(key: string): Kept | undefined {
+    const kept = sessions.get(key)
+    if (kept !== undefined) keep(key, kept)
+    return kept
+  }
+
+  // A failed run drops its session: the live one may hold the changes of the failed cell.
+  function failed(request: RunRequest, error: Diagnostic, logs: string[]): void {
+    sessions.delete(request.key)
+    io.send({ type: "done", run: request.run, ok: false, error, logs })
+  }
+
+  async function execute(request: RunRequest): Promise<void> {
+    const run: Active = { run: request.run, memory: new Map(Object.entries(request.memory)), calls: 0 }
+    active = run
+    const logs: string[] = []
+    try {
+      const { runtime, limits } = runtimeFor(request.timeout_ms, request.max_output_bytes)
+      const fresh = request.reset || request.library !== null
+      let session: SessionHandle
+      if (fresh) {
+        session = runtime.experimental.session()
+      } else if (request.session !== null) {
+        const bytes = new Uint8Array(Buffer.from(request.session, "base64"))
+        const digest = sha256(bytes)
+        const kept = touch(request.key)
+        session =
+          kept !== undefined && kept.limits === limits && kept.digest === digest
+            ? kept.session
+            : runtime.experimental.restore(bytes)
+      } else {
+        session = runtime.experimental.session()
+      }
+
+      if (fresh && request.library !== null && request.library.trim() !== "") {
+        const result = await session.eval(request.library)
+        logs.push(...(result.logs ?? []))
+        if (!result.ok) {
+          failed(request, libraryDiagnostic(result.error), logs)
+          return
+        }
+      }
+
+      let value: Json = null
+      if (request.code.trim() !== "") {
+        const result = await session.eval(request.code)
+        logs.push(...(result.logs ?? []))
+        if (!result.ok) {
+          if (request.keep) {
+            // Keep what the cell declared and changed before it failed, as Crtalo keeps the drawing.
+            const bytes = toBytes(session.save())
+            keep(request.key, { session, digest: sha256(bytes), limits })
+            io.send({
+              type: "done",
+              run: request.run,
+              ok: false,
+              error: { ...result.error },
+              logs,
+              memory: Object.fromEntries(run.memory),
+              session: Buffer.from(bytes).toString("base64"),
+            })
+            return
+          }
+          failed(request, { ...result.error }, logs)
+          return
+        }
+        value = result.value as Json
+      }
+
+      const bytes = toBytes(session.save())
+      keep(request.key, { session, digest: sha256(bytes), limits })
+      io.send({
+        type: "done",
+        run: request.run,
+        ok: true,
+        value,
+        logs,
+        memory: Object.fromEntries(run.memory),
+        session: Buffer.from(bytes).toString("base64"),
+      })
+    } catch (error) {
+      sessions.delete(request.key)
+      io.send({ type: "done", run: request.run, ok: false, error: internalDiagnostic(error), logs })
+    } finally {
+      active = null
+    }
+  }
+
+  async function handle(line: string): Promise<void> {
+    const parsed = parseLine(line)
+    if (!parsed.ok) {
+      log("ignored a line: " + parsed.reason)
+      if (parsed.run !== undefined) {
+        io.send({ type: "done", run: parsed.run, ok: false, error: { kind: "BadRequest", message: parsed.reason }, logs: [] })
+      }
+      return
+    }
+    if (parsed.message.type === "reply") {
+      log("ignored a reply for run " + parsed.message.run + ": no call is waiting")
+      return
+    }
+    await execute(parsed.message)
+  }
+
+  async function serve(): Promise<void> {
+    for (;;) {
+      const line = deferred.length > 0 ? (deferred.shift() as string) : io.read()
+      if (line === null) return
+      if (line.trim() === "") continue
+      try {
+        await handle(line)
+      } catch (error) {
+        log("could not handle a line: " + String(error))
+      }
+    }
+  }
+
+  return {
+    ready() {
+      io.send({ type: "ready", engine: ENGINE, version: ENGINE_VERSION })
+    },
+    handle,
+    serve,
+  }
+}
+
+function sha256(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex")
+}
+
+// A failure inside the library: its lines are its own, and its "<program>" frames say "<library>".
+function libraryDiagnostic(error: Diagnostic): Diagnostic {
+  const out: Diagnostic = { kind: error.kind, message: error.message.split("<program>:").join("<library>:"), in: "library" }
+  if (error.location !== undefined) out.location = { line: error.location.line, column: error.location.column }
+  return out
+}
+
+function internalDiagnostic(error: unknown): Diagnostic {
+  if (error instanceof SnapshotError) return { kind: "SnapshotError", message: error.message }
+  return { kind: "Internal", message: error instanceof Error ? error.message : String(error) }
+}
+
+function isRecord(value: unknown): value is { [key: string]: unknown } {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+// canvas.<tool>(args): the arguments without id and revision, which the run supplies; undefined is {}.
+function toolCall(call: (tool: string, args: Json) => Json, tool: string, input: unknown): Json {
+  const args = input === undefined ? {} : input
+  if (isRecord(args)) {
+    delete args.id
+    delete args.revision
+  }
+  return call(tool, args as Json)
+}
+
+function canvasGlobals(call: (tool: string, args: Json) => Json): { [name: string]: unknown } {
+  const canvas: { [name: string]: unknown } = {}
+  for (const tool of TOOLS) {
+    canvas[tool] = Host.fn((args) => toolCall(call, tool, args[0]))
+  }
+  canvas.state = Host.fn((args) => toolCall(call, "get_state", args[0]))
+  canvas.element = Host.fn((args) => {
+    const id = args[0]
+    if (typeof id !== "string") throw new TypeError("canvas.element(id) needs an element id as a string")
+    return call("element", { id })
+  })
+  canvas.ids = Host.fn(() => call("ids", {}))
+  return canvas
+}
+
+function layoutGlobals(): { [name: string]: unknown } {
+  const layout: { [name: string]: unknown } = {}
+  for (const name of Object.keys(layoutFunctions) as Array<keyof typeof layoutFunctions>) {
+    const f = layoutFunctions[name]
+    layout[name] = Host.fn((args) => {
+      const input = args[0] === undefined ? {} : args[0]
+      try {
+        return f(input)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        throw new TypeError("layout." + name + ": " + message)
+      }
+    })
+  }
+  return layout
+}
