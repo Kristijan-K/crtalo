@@ -330,7 +330,12 @@ fn check_json_and_gui_check_keep_cumulative_notes_for_the_review_ui() {
         downgrade: false,
         release: None,
     };
-    let json = check_json(None, Some(&candidate), None);
+    let mut json = check_json(None, Some(&candidate), None);
+    json["installed"] = json!({
+        "version": "0.4.0",
+        "commit": "a1b2c3d",
+        "channel": "stable"
+    });
     assert_eq!(json["available"]["notes"], notes);
     let check = crate::app::updates::check_from(Ok(json.to_string()));
     assert!(
@@ -920,7 +925,10 @@ fn release_without_source_checkout_checks_and_updates_via_github_releases() {
     drop(reporter);
     let report: Value = serde_json::from_slice(&out).expect("json");
     assert_eq!(report["available"]["version"], "0.3.0");
-    assert_eq!(report["available"]["notes"], "Faster updates");
+    let notes = report["available"]["notes"].as_str().expect("notes");
+    assert!(notes.contains("complete changelog"), "{notes}");
+    assert!(notes.contains("target-release notes only"), "{notes}");
+    assert!(notes.contains("Faster updates"), "{notes}");
 
     let _ = fs::remove_dir_all(root);
 }
@@ -1239,7 +1247,10 @@ fn a_stable_install_with_a_source_takes_a_newer_published_release_not_a_source_b
     let report: Value = serde_json::from_str(&text).expect("json");
     assert_eq!(report["available"]["version"], json!("0.3.0"));
     assert_eq!(report["available"]["ref"], json!("v0.3.0"));
-    assert_eq!(report["available"]["notes"], json!("Faster updates"));
+    let notes = report["available"]["notes"].as_str().expect("notes");
+    assert!(notes.contains("complete changelog"), "{notes}");
+    assert!(notes.contains("target-release notes only"), "{notes}");
+    assert!(notes.contains("Faster updates"), "{notes}");
     assert!(
         !ran_tag_listing_or_fetch(&calls),
         "planned a source build: {calls:?}"
