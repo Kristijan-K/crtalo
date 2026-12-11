@@ -298,7 +298,7 @@ fn checkout_changelog_fallback_requires_target_section_and_labels_unknown_curren
     )]);
     assert!(
         stable_notes(&partial, &root, "v0.10.0", "0.4.0", target)
-            .contains("target release v0.10.0 has no section")
+            .contains("target release Crtalo 0.10.0 has no section")
     );
 
     let complete = Script::new(vec![(

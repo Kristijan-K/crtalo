@@ -314,20 +314,21 @@ pub fn choose_stable(
 type Section<'a> = ((u64, u64, u64), Vec<&'a str>);
 
 /// The changelog sections for versions after `after` (or all of them when there is no installed version) up
-/// to and including `upto`, in the order they appear in the file. A heading is `## [0.3.0] - date` or `## 0.3.0`.
+/// to and including `upto`, ordered oldest to newest. A heading is `## [0.3.0] - date` or `## 0.3.0`.
 /// Headings without a release version, such as `## [Unreleased]`, are skipped.
 pub fn changelog_sections(
     text: &str,
     after: Option<(u64, u64, u64)>,
     upto: (u64, u64, u64),
 ) -> String {
-    let mut sections: Vec<String> = Vec::new();
+    let mut sections: Vec<((u64, u64, u64), String)> = Vec::new();
     let mut current: Option<Section<'_>> = None;
-    let flush = |current: &mut Option<Section<'_>>, sections: &mut Vec<String>| {
+    let flush = |current: &mut Option<Section<'_>>,
+                 sections: &mut Vec<((u64, u64, u64), String)>| {
         if let Some((triple, lines)) = current.take() {
             let newer = after.is_none_or(|old| triple > old);
             if newer && triple <= upto {
-                sections.push(lines.join("\n").trim_end().to_string());
+                sections.push((triple, lines.join("\n").trim_end().to_string()));
             }
         }
     };
@@ -348,7 +349,12 @@ pub fn changelog_sections(
         }
     }
     flush(&mut current, &mut sections);
-    sections.join("\n\n")
+    sections.sort_by_key(|(version, _)| *version);
+    sections
+        .into_iter()
+        .map(|(_, section)| section)
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 /// Whether a changelog has a concrete published section for this release (not just older entries).
@@ -731,8 +737,9 @@ fn release_notes(
     installed: &str,
     body: String,
 ) -> String {
+    let display_version = tag.trim_start_matches('v');
     let Some(upto) = parse_tag(tag) else {
-        return format!("What's new in Crtalo {tag}\n\n{body}");
+        return format!("What's new in Crtalo {display_version}\n\n{body}");
     };
     let url = format!("https://raw.githubusercontent.com/{repo}/{tag}/CHANGELOG.md");
     let fetched = releases.fetch_text(&url);
@@ -744,7 +751,7 @@ fn release_notes(
         if !sections.is_empty() && changelog_has_section(&text, upto) {
             return if installed_triple(installed).is_none() {
                 format!(
-                    "Installed version is unknown; showing all published changelog sections through {tag}.\n\n{sections}"
+                    "Installed version is unknown; showing all published changelog sections through Crtalo {display_version}.\n\n{sections}"
                 )
             } else {
                 sections
@@ -754,9 +761,9 @@ fn release_notes(
     // Keep an available release's own notes useful when the cumulative changelog cannot be
     // fetched, but be explicit that these are not guaranteed to cover skipped releases.
     let target = if body.trim().is_empty() {
-        format!("No release notes are available for Crtalo {tag}.")
+        format!("No release notes are available for Crtalo {display_version}.")
     } else {
-        format!("What's new in Crtalo {tag}\n\n{}", body.trim())
+        format!("What's new in Crtalo {display_version}\n\n{}", body.trim())
     };
     let target_warning = if target_missing {
         "The target release is missing from the fetched changelog. "
@@ -1097,6 +1104,7 @@ fn stable_notes(
     installed: &str,
     upto: (u64, u64, u64),
 ) -> String {
+    let display_version = tag.trim_start_matches('v');
     let spec = format!("{tag}:CHANGELOG.md");
     let show = exec::git(exec, build, &["show", spec.as_str()]);
     let text = show
@@ -1106,7 +1114,7 @@ fn stable_notes(
         .unwrap_or_default();
     if !changelog_has_section(&text, upto) {
         return format!(
-            "The target release {tag} has no section in the fetched changelog; cumulative notes are unavailable."
+            "The target release Crtalo {display_version} has no section in the fetched changelog; cumulative notes are unavailable."
         );
     }
     let sections = changelog_sections(&text, installed_triple(installed), upto);
@@ -1114,7 +1122,7 @@ fn stable_notes(
         "No changelog section for this release.".to_string()
     } else if installed_triple(installed).is_none() {
         format!(
-            "Installed version is unknown; showing all published changelog sections through {tag}.\n\n{sections}"
+            "Installed version is unknown; showing all published changelog sections through Crtalo {display_version}.\n\n{sections}"
         )
     } else {
         sections
