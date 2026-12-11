@@ -6,7 +6,7 @@ use crate::canvas_api::{self, Draft, Profile, ToolResult, rpc};
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Path, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
@@ -84,11 +84,31 @@ pub fn start(token: String, port: u16) -> Result<ServerState, String> {
 fn router(state: ServerState) -> Router {
     Router::new()
         .route("/mcp", post(handle))
+        // Agents other than OpenCode do not send the run's identity, so the run is named in the path.
+        .route("/mcp/run/{id}", post(handle_run))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .with_state(state)
 }
 
 async fn handle(State(state): State<ServerState>, headers: HeaderMap, body: Bytes) -> Response {
+    serve(state, None, headers, body).await
+}
+
+async fn handle_run(
+    State(state): State<ServerState>,
+    Path(run): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    serve(state, Some(run), headers, body).await
+}
+
+async fn serve(
+    state: ServerState,
+    run: Option<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     if body.len() > MAX_REQUEST_BYTES {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
@@ -123,7 +143,9 @@ async fn handle(State(state): State<ServerState>, headers: HeaderMap, body: Byte
             name: "crtalo",
             profile: Profile::Editor,
         };
-        rpc::respond(&server, &request, |params| call_tool(&state, params))
+        rpc::respond(&server, &request, |params| {
+            call_tool_in(&state, run.as_deref(), params)
+        })
     };
     // A tool call may render a picture or wait for the person, so it gets its own thread.
     match tokio::task::spawn_blocking(answer).await {
@@ -158,19 +180,39 @@ fn with_run<T>(
     Ok(f(run))
 }
 
+#[cfg(test)]
 pub(crate) fn call_tool(state: &ServerState, params: &Value) -> Value {
-    run_tool(state, params, CALL_WAIT).unwrap_or_else(|e| ToolResult::error(e).to_mcp())
+    call_tool_in(state, None, params)
 }
 
+/// A tool call on the endpoint of `run` (from the URL path), or on the run named by the OpenCode
+/// session identity when there is no path.
+pub(crate) fn call_tool_in(state: &ServerState, run: Option<&str>, params: &Value) -> Value {
+    run_tool_in(state, run, params, CALL_WAIT).unwrap_or_else(|e| ToolResult::error(e).to_mcp())
+}
+
+#[cfg(test)]
 fn run_tool(
     state: &ServerState,
     params: &Value,
     patience: std::time::Duration,
 ) -> Result<Value, String> {
-    let session = params
-        .pointer("/_meta/ai.opencode~1sessionID")
-        .and_then(Value::as_str)
-        .ok_or("The OpenCode session identity is required.")?;
+    run_tool_in(state, None, params, patience)
+}
+
+fn run_tool_in(
+    state: &ServerState,
+    run: Option<&str>,
+    params: &Value,
+    patience: std::time::Duration,
+) -> Result<Value, String> {
+    let session = match run {
+        Some(run) => run,
+        None => params
+            .pointer("/_meta/ai.opencode~1sessionID")
+            .and_then(Value::as_str)
+            .ok_or("The OpenCode session identity is required.")?,
+    };
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let empty = json!({});
     let arguments = params.get("arguments").unwrap_or(&empty);
@@ -274,6 +316,66 @@ pub(crate) mod tests {
 
     fn stroke() -> Value {
         json!({"stage":"contour","strokes":[{"points":[[1,2],[30,40]]}]})
+    }
+
+    fn bare(name: &str, arguments: Value) -> Value {
+        json!({"name":name,"arguments":arguments})
+    }
+
+    #[test]
+    fn a_run_path_names_the_run_without_opencode_metadata() {
+        let (state, rx) = state(Document::default(), Mode::Draw);
+        // Another agent sends no `_meta`; the path names the run.
+        let reply = call_tool_in(&state, Some("ses_own"), &bare("draw", stroke()));
+        assert!(reply["isError"].is_null(), "{reply}");
+        let announced: Vec<Event> = rx.try_iter().collect();
+        assert!(announced.iter().any(|e| matches!(e, Event::Strokes { .. })));
+        // Without a path and without metadata there is no run to reach.
+        assert_eq!(
+            call_tool_in(&state, None, &bare("draw", stroke()))["isError"],
+            true
+        );
+        // A path naming a run that is not active is refused and changes nothing.
+        assert_eq!(
+            call_tool_in(&state, Some("ses_gone"), &bare("draw", stroke()))["isError"],
+            true
+        );
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_late_call_on_a_path_cannot_reach_a_finished_run() {
+        let (state, rx) = state(Document::default(), Mode::Draw);
+        let control = state
+            .active
+            .lock()
+            .unwrap()
+            .get("ses_own")
+            .unwrap()
+            .control
+            .clone();
+        control.stop();
+        assert_eq!(
+            call_tool_in(&state, Some("ses_own"), &bare("draw", stroke()))["isError"],
+            true
+        );
+        state.active.lock().unwrap().clear();
+        assert_eq!(
+            call_tool_in(&state, Some("ses_own"), &bare("draw", stroke()))["isError"],
+            true
+        );
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn the_path_wins_over_opencode_metadata_and_the_opencode_path_still_works() {
+        let (state, _rx) = state(Document::default(), Mode::Draw);
+        // A metadata session that is not active does not matter when the path names the run.
+        let mut request = params("ses_other", "draw", stroke());
+        assert_eq!(call_tool(&state, &request)["isError"], true);
+        assert!(call_tool_in(&state, Some("ses_own"), &request)["isError"].is_null());
+        request = params("ses_own", "draw", stroke());
+        assert!(call_tool(&state, &request)["isError"].is_null());
     }
 
     #[test]
