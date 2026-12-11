@@ -41,10 +41,15 @@ struct Step {
 pub(super) struct SetupWizard<'a> {
     /// The page to show, counted from zero. Out-of-range values are clamped to the last page.
     pub(super) step: usize,
-    /// The model field, usually AppState::settings_model.
+    /// The model field, usually AppState::settings_model. For OpenCode it is `provider/model`; for
+    /// the other agents it is that agent's model name, and empty means its default.
     pub(super) model: &'a rune::TextEdit,
-    /// The OpenCode server URL field, usually AppState::settings_server.
+    /// The OpenCode server URL field, usually AppState::settings_server. Shown for OpenCode only.
     pub(super) server: &'a rune::TextEdit,
+    /// The agent the AI panel will run, as chosen on this page.
+    pub(super) agent: crate::agents::Agent,
+    /// The agents whose program is on PATH. Marks each choice on the page.
+    pub(super) agents_found: &'a [crate::agents::Agent],
     /// One line on the OpenCode installation or connection, from the preflight. Empty hides it.
     pub(super) opencode_status: &'a str,
     /// The model discovery message, such as "Loading models…" or "Models unavailable: …".
@@ -89,6 +94,8 @@ pub(super) struct Actions {
     pub(super) edit_model: for<'a> fn(&'a mut AppState) -> &'a mut rune::TextEdit,
     /// The server URL field to edit.
     pub(super) edit_server: for<'a> fn(&'a mut AppState) -> &'a mut rune::TextEdit,
+    /// Choose the next agent the AI panel can run.
+    pub(super) cycle_agent: fn(&mut AppState),
     /// Ask the server which models it offers.
     pub(super) refresh_models: fn(&mut AppState),
     /// Use the server's default model again.
@@ -282,11 +289,13 @@ fn footer(p: &Palette, wizard: &SetupWizard<'_>, step: usize) -> El {
 
 /// Page one: the optional model, its server, and a tidy bar of model actions.
 fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
+    let opencode = wizard.agent == crate::agents::Agent::OpenCode;
     let mut body = col()
         .key("setup-ai-body")
         .gap(9.0)
         .w_full()
-        .child(note(p, "Optional — choose a model for the AI panel."));
+        .child(note(p, "Optional — choose a model for the AI panel."))
+        .child(agent_row(p, wizard));
     if let Some(status) = status_line(
         p,
         "setup-opencode-status",
@@ -295,22 +304,30 @@ fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
     ) {
         body = body.child(status);
     }
-    if wizard.model_ready == Some(false) {
+    if opencode && wizard.model_ready == Some(false) {
         body = body.child(model_guidance(p));
     }
     // The model comes first, as it does in Settings: it is what this page is for.
-    body = body
-        .child(field(
-            p,
-            "model",
-            "Model",
-            "Optional · provider/model#variant",
-            wizard.model,
-            "Server default",
-            compact,
-            wizard.actions.edit_model,
-        ))
-        .child(field(
+    body = body.child(field(
+        p,
+        "model",
+        "Model",
+        if opencode {
+            "Optional · provider/model#variant"
+        } else {
+            "Optional · the agent's model name, or empty for its default"
+        },
+        wizard.model,
+        if opencode {
+            "Server default"
+        } else {
+            "Agent default"
+        },
+        compact,
+        wizard.actions.edit_model,
+    ));
+    if opencode {
+        body = body.child(field(
             p,
             "server",
             "Server URL",
@@ -320,6 +337,7 @@ fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
             compact,
             wizard.actions.edit_server,
         ));
+    }
     let model_status = model_status_text(wizard.model_status);
     if let Some(status) = status_line(p, "setup-model-status", "Models", &model_status) {
         body = body.child(status);
@@ -405,6 +423,43 @@ fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
         .wrap()
         .w_full(),
     )
+}
+
+/// The agent choice: a button that moves to the next agent, and which agents are on this computer.
+/// The found list is only a hint; a missing program is reported when the AI panel runs.
+fn agent_row(p: &Palette, wizard: &SetupWizard<'_>) -> El {
+    let found = wizard.agents_found.contains(&wizard.agent);
+    let label = format!(
+        "{} · {}",
+        wizard.agent.name(),
+        if found { "found" } else { "not found" }
+    );
+    let names: Vec<&str> = wizard.agents_found.iter().map(|a| a.name()).collect();
+    let line = if names.is_empty() {
+        "No agent program is on PATH. OpenCode still works with its own server.".to_owned()
+    } else {
+        format!("On this computer: {}", names.join(", "))
+    };
+    col()
+        .key("setup-agent")
+        .gap(4.0)
+        .w_full()
+        .child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .w_full()
+                .child(small(p, "Agent"))
+                .child(el().grow(1.0))
+                .child(
+                    button(p, &label, false)
+                        .key("setup-agent-cycle")
+                        .label("Agent the AI panel runs")
+                        .help("Choose the agent the AI panel runs")
+                        .on_press(wizard.actions.cycle_agent),
+                ),
+        )
+        .child(small(p, line).key("setup-agent-found").wrap().w_full())
 }
 
 /// What to do when no enabled tool-capable model was found: run OpenCode's own commands.
@@ -775,6 +830,7 @@ mod tests {
         Actions {
             edit_model: model_field,
             edit_server: server_field,
+            cycle_agent: nothing,
             refresh_models: nothing,
             default_model: nothing,
             select_model: nothing,
@@ -803,6 +859,8 @@ mod tests {
             step: s.model_index.min(LAST_STEP),
             model: &s.settings_model,
             server: &s.settings_server,
+            agent: crate::agents::Agent::OpenCode,
+            agents_found: &[],
             opencode_status: "OpenCode found on this computer",
             model_status: "Default: the server default",
             model_caption: "2 of 6 · Model name",

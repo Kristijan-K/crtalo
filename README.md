@@ -73,7 +73,7 @@ The in-app tutorial library (F1) has searchable cards with shortcuts and step-by
 
 Two separate connections, both optional. [docs/agents.md](docs/agents.md) has the full setup.
 
-**In-app AI panel.** Settings (Ctrl+,) shows the configured OpenCode server and model under **AI & model**; **AI & chat setup** is where you choose them. The model must support tools. OpenCode handles provider sign-in, so Crtalo never asks for provider credentials. Press Ctrl+K or the **AI** button to open the panel.
+**In-app AI panel.** Settings (Ctrl+,) shows the agent the panel runs and its model under **AI & model**; **AI & chat setup** is where you choose them. The agent can be OpenCode (the default), Claude Code, Codex, Antigravity or Gemini CLI, and each runs under its own sign-in. For OpenCode the model must support tools, and OpenCode handles provider sign-in, so Crtalo never asks for provider credentials. Claude Code, Codex and Antigravity are checked end to end; Gemini CLI is not yet verified against its real program. See [AI and agents](docs/agents.md). Press Ctrl+K or the **AI** button to open the panel.
 
 **Crtalo skill and MCP.** The skill is installed once with Crtalo and linked into the skills folder of each coding agent on this machine (OpenCode, Claude Code, Codex, Antigravity and Gemini CLI). [docs/agents.md](docs/agents.md) lists the folders. To let OpenCode chats draw through the local service:
 

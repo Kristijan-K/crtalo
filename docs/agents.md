@@ -8,9 +8,27 @@ The OpenCode tool guide is in `src/canvas_api/guide.md`; the skill that goes wit
 
 ## In-app AI panel
 
-Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the panel. There is one prompt and one agent: it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. The full panel behaviour is in the [feature tour](features.md#ai-in-the-app).
+Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the panel. There is one prompt and one editing agent per request, whichever agent you chose in setup (see **Choose the agent** below): it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. The full panel behaviour is in the [feature tour](features.md#ai-in-the-app).
 
 Settings (Ctrl+,) shows the configured OpenCode server and provider/model under **AI & model**; **AI & chat setup** is where you choose them. The gear button lists tool-capable models, so the model must support tools. OpenCode handles provider sign-in, and Crtalo does not ask for provider credentials. See [Privacy and security](privacy.md) for what leaves your machine. The panel needs the OpenCode V2 CLI and a running, signed-in OpenCode service.
+
+**Choose the agent.** **AI & chat setup** has an **Agent** button. Each press moves to the next of OpenCode, Claude Code, Codex, Antigravity (`agy`) and Gemini CLI. Crtalo marks the ones whose program it finds on your PATH, but it never runs them to check. There is no switching per prompt: the agent you save is the one the panel runs. The model goes with it. For OpenCode it is `provider/model`. For the others it is that agent's own model name (Claude Code takes `sonnet`, `opus` or `haiku`), and an empty field uses the agent's default. A missing setting means OpenCode, so existing setups keep working.
+
+**What each agent runs.** Every request runs in a fresh session of the chosen agent, with only Crtalo's canvas tools available to it.
+
+| Agent | What Crtalo starts for each request | Follow-ups |
+| --- | --- | --- |
+| OpenCode | The OpenCode service and its Crtalo agent, as described below | Continue the OpenCode session |
+| Claude Code | `claude -p` with stream-json input and output. Its built-in tools are off; the only tool server is Crtalo's canvas endpoint for that request. | `--resume` the same session |
+| Codex | `codex exec --json` in a read-only sandbox, with Crtalo's canvas endpoint as its only MCP server | `codex exec resume` the same thread |
+| Antigravity (`agy`) | `agy -p` in print mode, with Crtalo's canvas endpoint in a plugin in the request's folder | Continue the same conversation (`--conversation`) |
+| Gemini CLI | `gemini -p` in print mode, with Crtalo's canvas endpoint in the request folder's project settings | Start fresh on the drawing as it is now |
+
+Each request works in its own folder inside Crtalo's private state directory. Crtalo writes the endpoint there with the service's bearer token, readable only by you, and removes the folder when the request ends or is cancelled. Cancelling stops the agent's process. The token never appears on a command line for Claude Code or Codex; the agents' own configuration files are never changed.
+
+**What leaves your machine.** The request text, the canvas context and the frozen pictures go to the chosen agent's own program or service, and from there to its model provider. Claude Code and Codex get the pictures; Antigravity and Gemini CLI get the words only in this version. Your agent's own sign-in, settings and history still apply: Crtalo does not replace them.
+
+**Verification status.** Claude Code, Codex and Antigravity were each run end to end with `crtalo --smoke-ai`: the real program drew a five-element diagram through Crtalo's canvas endpoint. Gemini CLI is **not verified**: `gemini` could not run on the machine this was built on, so treat it as best effort. Claude Code runs with its own tools off and only the canvas server (`--tools "" --strict-mcp-config`); Codex runs read-only with only the canvas server; Antigravity keeps its own built-in tools and global MCP servers, and asks for permission as it normally does.
 
 The model draws as it works. You see live strokes, and you can pause, take the pen yourself, stop, or send a follow-up. Each AI run is one undo step. Starting a gesture on the canvas cancels an AI run that is still going, so the two cannot collide.
 
