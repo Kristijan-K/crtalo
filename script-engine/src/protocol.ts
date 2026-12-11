@@ -1,0 +1,140 @@
+// The JSON-lines protocol between Crtalo and this engine: docs/next/script-ts-engine.md, section 3.
+
+export const ENGINE = "psychoscript-ts"
+export const ENGINE_VERSION = "0.17.1"
+
+// The drawing tools a program may call as canvas.<name>(args): TOOLS in src/canvas_api/script.rs.
+export const TOOLS = [
+  "draw", "fill", "letter", "shapes", "revise", "place", "pins", "scenes", "callouts", "layout_align",
+  "tidy", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "get_state", "look",
+] as const
+
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
+
+export type RunRequest = {
+  type: "run"
+  run: string
+  key: string
+  code: string
+  library: string | null
+  reset: boolean
+  session: string | null
+  memory: { [key: string]: Json }
+  timeout_ms: number
+  max_output_bytes: number
+}
+
+export type ReplyMessage = {
+  type: "reply"
+  run: string
+  call: number
+  ok: boolean
+  value?: Json
+  error?: string
+}
+
+export type Incoming = RunRequest | ReplyMessage
+
+export type Diagnostic = {
+  kind: string
+  message: string
+  location?: { line: number; column: number }
+  in?: "library"
+}
+
+export type Outgoing =
+  | { type: "ready"; engine: string; version: string }
+  | { type: "call"; run: string; call: number; tool: string; args: Json }
+  | { type: "done"; run: string; ok: true; value: Json; logs: string[]; memory: { [key: string]: Json }; session: string }
+  | { type: "done"; run: string; ok: false; error: Diagnostic; logs: string[] }
+
+export type Parsed = { ok: true; message: Incoming } | { ok: false; reason: string; run?: string }
+
+const DEFAULT_TIMEOUT_MS = 20000
+const DEFAULT_MAX_OUTPUT_BYTES = 65536
+
+type Record_ = { [key: string]: unknown }
+
+function isRecord(value: unknown): value is Record_ {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+// The value, or the default when it is absent; undefined when it is not a positive number.
+function positive(value: unknown, fallback: number): number | undefined {
+  if (value === undefined) return fallback
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+// Reads one line. A run that is well formed but has a bad field carries its run id, so the engine can answer it.
+export function parseLine(line: string): Parsed {
+  let raw: unknown
+  try {
+    raw = JSON.parse(line)
+  } catch {
+    return { ok: false, reason: "not JSON" }
+  }
+  if (!isRecord(raw)) return { ok: false, reason: "not a JSON object" }
+  if (raw.type === "reply") return parseReply(raw)
+  if (raw.type === "run") return parseRun(raw)
+  return { ok: false, reason: "unknown message type" }
+}
+
+function parseReply(raw: Record_): Parsed {
+  if (typeof raw.run !== "string") return { ok: false, reason: "reply without a run" }
+  if (typeof raw.call !== "number" || !Number.isInteger(raw.call)) return { ok: false, reason: "reply without a call number" }
+  if (typeof raw.ok !== "boolean") return { ok: false, reason: "reply without ok" }
+  return {
+    ok: true,
+    message: {
+      type: "reply",
+      run: raw.run,
+      call: raw.call,
+      ok: raw.ok,
+      value: raw.value as Json,
+      error: typeof raw.error === "string" ? raw.error : undefined,
+    },
+  }
+}
+
+function parseRun(raw: Record_): Parsed {
+  if (typeof raw.run !== "string") return { ok: false, reason: "run without a run id" }
+  const run = raw.run
+  const bad = (reason: string): Parsed => ({ ok: false, reason, run })
+  if (typeof raw.key !== "string") return bad("key must be a string")
+  if (typeof raw.code !== "string") return bad("code must be a string")
+  let library: string | null = null
+  if (raw.library !== undefined && raw.library !== null) {
+    if (typeof raw.library !== "string") return bad("library must be a string or null")
+    library = raw.library
+  }
+  if (raw.reset !== undefined && typeof raw.reset !== "boolean") return bad("reset must be a boolean")
+  let session: string | null = null
+  if (raw.session !== undefined && raw.session !== null) {
+    if (typeof raw.session !== "string") return bad("session must be a string or null")
+    session = raw.session
+  }
+  let memory: { [key: string]: Json } = {}
+  if (raw.memory !== undefined) {
+    if (!isRecord(raw.memory)) return bad("memory must be an object")
+    memory = raw.memory as { [key: string]: Json }
+  }
+  const timeout = positive(raw.timeout_ms, DEFAULT_TIMEOUT_MS)
+  if (timeout === undefined) return bad("timeout_ms must be a positive number")
+  const maxOutput = positive(raw.max_output_bytes, DEFAULT_MAX_OUTPUT_BYTES)
+  if (maxOutput === undefined) return bad("max_output_bytes must be a positive number")
+  return {
+    ok: true,
+    message: {
+      type: "run",
+      run,
+      key: raw.key,
+      code: raw.code,
+      library,
+      reset: raw.reset === true,
+      session,
+      memory,
+      timeout_ms: timeout,
+      max_output_bytes: maxOutput,
+    },
+  }
+}

@@ -1,0 +1,28 @@
+import { describe, expect, test } from "bun:test"
+import { serve } from "../src/loop"
+import { runLine } from "./harness"
+
+describe("the stdio loop", () => {
+  test("writes ready first, answers calls from the input, ignores bad lines, and ends at the end of input", async () => {
+    const inbox: string[] = ["not json", runLine("s1", { code: "return canvas.ids()" })]
+    const written: any[] = []
+    const logs: string[] = []
+    await serve(
+      {
+        read: () => (inbox.length > 0 ? (inbox.shift() as string) : null),
+        write: (line) => {
+          const message = JSON.parse(line)
+          written.push(message)
+          if (message.type === "call") {
+            inbox.push(JSON.stringify({ type: "reply", run: message.run, call: message.call, ok: true, value: { echoed: message.tool } }))
+          }
+        },
+      },
+      (text) => logs.push(text),
+    )
+    expect(written[0]).toEqual({ type: "ready", engine: "psychoscript-ts", version: "0.17.1" })
+    expect(written.find((m) => m.type === "call").tool).toBe("ids")
+    expect(written.find((m) => m.type === "done")).toMatchObject({ ok: true, value: { echoed: "ids" } })
+    expect(logs.some((l) => l.includes("ignored"))).toBe(true)
+  })
+})

@@ -1,0 +1,18 @@
+{
+  "name": "crtalo-script-engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Crtalo's TypeScript script engine: psychoscript sessions per drawing, run over JSON lines on stdio. See docs/next/script-ts-engine.md.",
+  "scripts": {
+    "test": "bun test",
+    "build": "bun build src/main.ts --target=node --format=esm --outfile dist/engine.mjs"
+  },
+  "dependencies": {
+    "psychoscript": "0.17.1"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "typescript": "7.0.2"
+  }
+}
