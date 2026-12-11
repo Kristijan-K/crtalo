@@ -16,6 +16,7 @@ import {
   type Json,
   type Outgoing,
   type RunRequest,
+  type RunId,
 } from "./protocol"
 import { layoutFunctions } from "./layout"
 import { memoryGlobal, type MemoryMap } from "./memory"
@@ -35,7 +36,7 @@ export type Engine = {
 
 type RuntimeHandle = ReturnType<typeof Runtime.make>
 type SessionHandle = ReturnType<RuntimeHandle["experimental"]["session"]>
-type Active = { run: string; memory: MemoryMap; calls: number }
+type Active = { run: RunId; memory: MemoryMap; calls: number }
 type Kept = { session: SessionHandle; digest: string; limits: string }
 
 const MAX_SESSIONS = 32

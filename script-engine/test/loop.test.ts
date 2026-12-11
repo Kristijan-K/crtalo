@@ -25,4 +25,26 @@ describe("the stdio loop", () => {
     expect(written.find((m) => m.type === "done")).toMatchObject({ ok: true, value: { echoed: "ids" } })
     expect(logs.some((l) => l.includes("ignored"))).toBe(true)
   })
+
+  test("a numeric run id, as Crtalo sends it, is answered and echoed as a number", async () => {
+    const line = JSON.parse(runLine("x", { code: "return canvas.ids().length" }))
+    line.run = 7
+    const inbox: string[] = [JSON.stringify(line)]
+    const written: any[] = []
+    await serve(
+      {
+        read: () => (inbox.length > 0 ? (inbox.shift() as string) : null),
+        write: (text) => {
+          const message = JSON.parse(text)
+          written.push(message)
+          if (message.type === "call") {
+            inbox.push(JSON.stringify({ type: "reply", run: 7, call: message.call, ok: true, value: ["a", "b"] }))
+          }
+        },
+      },
+      () => {},
+    )
+    expect(written.find((m) => m.type === "call").run).toBe(7)
+    expect(written.find((m) => m.type === "done")).toMatchObject({ run: 7, ok: true, value: 2 })
+  })
 })

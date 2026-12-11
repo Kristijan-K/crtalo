@@ -13,7 +13,7 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 
 export type RunRequest = {
   type: "run"
-  run: string
+  run: RunId
   key: string
   code: string
   library: string | null
@@ -26,7 +26,7 @@ export type RunRequest = {
 
 export type ReplyMessage = {
   type: "reply"
-  run: string
+  run: RunId
   call: number
   ok: boolean
   value?: Json
@@ -44,11 +44,16 @@ export type Diagnostic = {
 
 export type Outgoing =
   | { type: "ready"; engine: string; version: string }
-  | { type: "call"; run: string; call: number; tool: string; args: Json }
-  | { type: "done"; run: string; ok: true; value: Json; logs: string[]; memory: { [key: string]: Json }; session: string }
-  | { type: "done"; run: string; ok: false; error: Diagnostic; logs: string[] }
+  | { type: "call"; run: RunId; call: number; tool: string; args: Json }
+  | { type: "done"; run: RunId; ok: true; value: Json; logs: string[]; memory: { [key: string]: Json }; session: string }
+  | { type: "done"; run: RunId; ok: false; error: Diagnostic; logs: string[] }
 
-export type Parsed = { ok: true; message: Incoming } | { ok: false; reason: string; run?: string }
+/** A run id as Crtalo sends it: a string or a whole number. It is echoed back unchanged. */
+export type RunId = string | number
+
+const isRunId = (v: unknown): v is RunId => typeof v === "string" || (typeof v === "number" && Number.isSafeInteger(v))
+
+export type Parsed = { ok: true; message: Incoming } | { ok: false; reason: string; run?: RunId }
 
 const DEFAULT_TIMEOUT_MS = 20000
 const DEFAULT_MAX_OUTPUT_BYTES = 65536
@@ -80,7 +85,7 @@ export function parseLine(line: string): Parsed {
 }
 
 function parseReply(raw: Record_): Parsed {
-  if (typeof raw.run !== "string") return { ok: false, reason: "reply without a run" }
+  if (!isRunId(raw.run)) return { ok: false, reason: "reply without a run" }
   if (typeof raw.call !== "number" || !Number.isInteger(raw.call)) return { ok: false, reason: "reply without a call number" }
   if (typeof raw.ok !== "boolean") return { ok: false, reason: "reply without ok" }
   return {
@@ -97,7 +102,7 @@ function parseReply(raw: Record_): Parsed {
 }
 
 function parseRun(raw: Record_): Parsed {
-  if (typeof raw.run !== "string") return { ok: false, reason: "run without a run id" }
+  if (!isRunId(raw.run)) return { ok: false, reason: "run without a run id" }
   const run = raw.run
   const bad = (reason: string): Parsed => ({ ok: false, reason, run })
   if (typeof raw.key !== "string") return bad("key must be a string")

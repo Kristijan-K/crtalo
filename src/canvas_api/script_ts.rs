@@ -657,6 +657,64 @@ mod tests {
         }
     }
 
+    /// The committed engine bundle, run for real: both sides must agree on the protocol.
+    #[test]
+    fn the_real_engine_keeps_declarations_reverts_a_failure_and_resets() {
+        let Some(f) = fake() else {
+            eprintln!("skipped: no bun or node to run the engine");
+            return;
+        };
+        force_runtime(Some(Some(f.runtime.clone())));
+        force_bundle(Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("script-engine/dist/engine.mjs"),
+        ));
+        script::force_engine(Some("ts"));
+        let mut d = empty();
+        let mut host = Recorder::default();
+        let mut context = Context {
+            key: "real-engine".into(),
+            ..Context::default()
+        };
+        let first = script::run_in(
+            &mut d,
+            "function box(id, x) { return { id, kind: 'rect', at: [x, 0], box: [40, 30] } }\nlet n = 1\ncanvas.shapes({ shapes: [box('a', 0)] })\nreturn n",
+            &context,
+            &mut host,
+        );
+        assert!(first.ok, "{:?}", first.error);
+        assert_eq!(first.engine, "ts");
+        assert_eq!(first.value, serde_json::json!(1));
+        assert_eq!(ids_of(&d), ["a"]);
+        context.session = first.session.clone();
+        let second = script::run_in(
+            &mut d,
+            "n += 1; canvas.shapes({ shapes: [box('b', 60)] }); return [n, canvas.ids()]",
+            &context,
+            &mut host,
+        );
+        assert!(second.ok, "{:?}", second.error);
+        assert_eq!(second.value, serde_json::json!([2, ["a", "b"]]));
+        context.session = second.session.clone();
+        let failed = script::run_in(
+            &mut d,
+            "n = 99; throw new Error('boom')",
+            &context,
+            &mut host,
+        );
+        assert!(!failed.ok);
+        let after = script::run_in(&mut d, "return n", &context, &mut host);
+        assert_eq!(after.value, serde_json::json!(2), "{:?}", after.error);
+        context.reset = true;
+        let reset = script::run_in(&mut d, "return typeof box", &context, &mut host);
+        assert_eq!(
+            reset.value,
+            serde_json::json!("undefined"),
+            "{:?}",
+            reset.error
+        );
+        unpoint();
+    }
+
     #[test]
     fn a_ts_run_makes_the_shape_saves_a_session_and_names_its_engine() {
         let Some(f) = fake() else {

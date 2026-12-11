@@ -26514,6 +26514,7 @@ var TOOLS = [
   "get_state",
   "look"
 ];
+var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
 var DEFAULT_TIMEOUT_MS = 20000;
 var DEFAULT_MAX_OUTPUT_BYTES = 65536;
 function isRecord2(value) {
@@ -26540,7 +26541,7 @@ function parseLine(line) {
   return { ok: false, reason: "unknown message type" };
 }
 function parseReply(raw) {
-  if (typeof raw.run !== "string")
+  if (!isRunId(raw.run))
     return { ok: false, reason: "reply without a run" };
   if (typeof raw.call !== "number" || !Number.isInteger(raw.call))
     return { ok: false, reason: "reply without a call number" };
@@ -26559,7 +26560,7 @@ function parseReply(raw) {
   };
 }
 function parseRun(raw) {
-  if (typeof raw.run !== "string")
+  if (!isRunId(raw.run))
     return { ok: false, reason: "run without a run id" };
   const run = raw.run;
   const bad = (reason) => ({ ok: false, reason, run });
