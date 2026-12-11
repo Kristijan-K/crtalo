@@ -199,6 +199,150 @@ fn changelog_sections_keep_only_the_versions_between_installed_and_candidate() {
     assert!(!all_up_to_two.contains("new thing"));
 }
 
+struct NotesSource(Result<String, String>);
+
+impl Releases for NotesSource {
+    fn list_releases(&self, _repo: &str) -> Result<String, String> {
+        Ok("[]".into())
+    }
+    fn fetch_text(&self, _url: &str) -> Result<String, String> {
+        self.0.clone()
+    }
+    fn download(&self, _url: &str, _dest: &Path) -> Result<(), String> {
+        unreachable!()
+    }
+}
+
+const CUMULATIVE_CHANGELOG: &str = "## [Unreleased]\n- draft\n\n## [0.10.0] - today\n- target\n\n## [0.9.0]\n- skipped nine\n\n## [0.4.0]\n- current boundary\n\n## [0.3.0]\n- older\n";
+
+#[test]
+fn release_notes_are_cumulative_in_semver_order_and_exclude_both_boundaries() {
+    let source = NotesSource(Ok(CUMULATIVE_CHANGELOG.into()));
+    let notes = release_notes(
+        &source,
+        "owner/repo",
+        "v0.10.0",
+        "0.4.0",
+        "target-only".into(),
+    );
+    assert!(notes.contains("- skipped nine"));
+    assert!(notes.contains("- target"));
+    assert!(!notes.contains("draft"));
+    assert!(!notes.contains("current boundary"));
+    assert!(!notes.contains("older"));
+    assert!(notes.find("- skipped nine").unwrap() < notes.find("- target").unwrap());
+}
+
+#[test]
+fn release_notes_unknown_current_include_all_published_sections_but_exclude_after_target() {
+    let text = "## 0.12.0\n- after\n\n## 0.10.0\n- target\n\n## 0.9.0\n- prior\n";
+    let source = NotesSource(Ok(text.into()));
+    let notes = release_notes(
+        &source,
+        "owner/repo",
+        "v0.10.0",
+        "unknown",
+        "target-only".into(),
+    );
+    assert!(notes.contains("Installed version is unknown"));
+    assert!(notes.contains("- target") && notes.contains("- prior"));
+    assert!(!notes.contains("- after"));
+}
+
+#[test]
+fn release_notes_failure_and_empty_range_have_an_explicit_target_only_fallback() {
+    let unavailable = NotesSource(Err("offline".into()));
+    let fallback = release_notes(
+        &unavailable,
+        "owner/repo",
+        "v0.10.0",
+        "0.4.0",
+        "- target only".into(),
+    );
+    assert!(fallback.contains("complete changelog"));
+    assert!(fallback.contains("target-release notes only"));
+    assert!(fallback.contains("Crtalo 0.10.0"));
+    assert!(fallback.contains("- target only"));
+
+    let partial = NotesSource(Ok("## 0.9.0\n- skipped\n".into()));
+    let fallback = release_notes(
+        &partial,
+        "owner/repo",
+        "v0.10.0",
+        "0.4.0",
+        "- release body".into(),
+    );
+    assert!(fallback.contains("target release is missing"));
+    assert!(fallback.contains("target-release notes only"));
+    assert!(fallback.contains("- release body"));
+
+    let no_match = NotesSource(Ok("## 0.3.0\n- old\n".into()));
+    let fallback = release_notes(
+        &no_match,
+        "owner/repo",
+        "v0.10.0",
+        "0.4.0",
+        "- target only".into(),
+    );
+    assert!(fallback.contains("target-release notes only"));
+    assert!(fallback.contains("- target only"));
+}
+
+#[test]
+fn checkout_changelog_fallback_requires_target_section_and_labels_unknown_current() {
+    let root = scratch("stable-notes");
+    let target = (0, 10, 0);
+    let partial = Script::new(vec![(
+        "show v0.10.0:CHANGELOG.md",
+        ok("## 0.9.0\n- skipped\n"),
+    )]);
+    assert!(
+        stable_notes(&partial, &root, "v0.10.0", "0.4.0", target)
+            .contains("target release Crtalo 0.10.0 has no section")
+    );
+
+    let complete = Script::new(vec![(
+        "show v0.10.0:CHANGELOG.md",
+        ok("## 0.10.0\n- target\n\n## 0.9.0\n- skipped\n"),
+    )]);
+    let notes = stable_notes(&complete, &root, "v0.10.0", "unknown", target);
+    assert!(notes.contains("Installed version is unknown"));
+    assert!(notes.contains("- target") && notes.contains("- skipped"));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn check_json_and_gui_check_keep_cumulative_notes_for_the_review_ui() {
+    let source = NotesSource(Ok(CUMULATIVE_CHANGELOG.into()));
+    let notes = release_notes(
+        &source,
+        "owner/repo",
+        "v0.10.0",
+        "0.4.0",
+        "target-only".into(),
+    );
+    let candidate = Candidate {
+        channel: Channel::Stable,
+        version: "0.10.0".into(),
+        reference: "v0.10.0".into(),
+        commit: "abc".into(),
+        notes: notes.clone(),
+        downgrade: false,
+        release: None,
+    };
+    let mut json = check_json(None, Some(&candidate), None);
+    json["installed"] = json!({
+        "version": "0.4.0",
+        "commit": "a1b2c3d",
+        "channel": "stable"
+    });
+    assert_eq!(json["available"]["notes"], notes);
+    let check = crate::app::updates::check_from(Ok(json.to_string()));
+    assert!(
+        matches!(check, crate::app::updates::Check::Available(a) if a.notes.contains("- skipped nine") && a.notes.contains("- target"))
+    );
+}
+
 #[test]
 fn package_version_reads_the_package_table_only() {
     let text = "[dependencies]\nversion = \"9.9.9\"\n\n[package]\nname = \"crtalo\"\nversion = \"0.3.0\"\n";
@@ -781,7 +925,10 @@ fn release_without_source_checkout_checks_and_updates_via_github_releases() {
     drop(reporter);
     let report: Value = serde_json::from_slice(&out).expect("json");
     assert_eq!(report["available"]["version"], "0.3.0");
-    assert_eq!(report["available"]["notes"], "Faster updates");
+    let notes = report["available"]["notes"].as_str().expect("notes");
+    assert!(notes.contains("complete changelog"), "{notes}");
+    assert!(notes.contains("target-release notes only"), "{notes}");
+    assert!(notes.contains("Faster updates"), "{notes}");
 
     let _ = fs::remove_dir_all(root);
 }
@@ -925,17 +1072,17 @@ fn update_notes_come_from_changelog_when_release_body_is_generated() {
 }
 
 #[test]
-fn update_notes_keep_hand_written_release_body() {
+fn update_notes_prefer_cumulative_changelog_over_hand_written_release_body() {
     let report = check_report(
         "notes-hand-written",
         "0.2.1",
         json!([stable_release("v0.2.3", "Faster exports and a new pen.")]),
         Some(CHANGELOG_TEXT),
     );
-    assert_eq!(
-        report["available"]["notes"],
-        "Faster exports and a new pen."
-    );
+    let notes = report["available"]["notes"].as_str().expect("notes");
+    assert!(notes.contains("Export keeps layers."), "{notes}");
+    assert!(notes.contains("Pen presets."), "{notes}");
+    assert!(!notes.contains("Faster exports and a new pen."), "{notes}");
 }
 
 #[test]
@@ -948,27 +1095,11 @@ fn update_notes_keep_generated_body_when_changelog_fetch_fails() {
         None,
     );
     assert_eq!(report["available"]["version"], "0.2.3");
-    assert_eq!(report["available"]["notes"], body);
-}
-
-#[test]
-fn notes_are_generated_only_for_empty_or_generated_text() {
-    assert!(notes_are_generated(""));
-    assert!(notes_are_generated("  \n\n  "));
-    assert!(notes_are_generated(
-        "**Full Changelog**: https://github.com/Kristijan-K/crtalo/compare/v0.2.0...v0.2.1"
-    ));
-    assert!(notes_are_generated(
-        "## What's Changed\n* Fix export by @kk in https://github.com/Kristijan-K/crtalo/pull/9\n* Add pen by @ana in https://github.com/Kristijan-K/crtalo/pull/10\n\n**Full Changelog**: https://github.com/Kristijan-K/crtalo/compare/v0.2.0...v0.2.1"
-    ));
-    assert!(!notes_are_generated("Faster updates"));
-    assert!(!notes_are_generated(
-        "Faster updates\n\n**Full Changelog**: https://example.invalid"
-    ));
-    assert!(!notes_are_generated(
-        "## What's Changed\n* Fix export by @kk in https://github.com/Kristijan-K/crtalo/pull/9\n\nThanks to everyone who tested."
-    ));
-    assert!(!notes_are_generated("* Fix export by hand"));
+    let notes = report["available"]["notes"].as_str().expect("notes");
+    assert!(notes.contains("complete changelog"), "{notes}");
+    assert!(notes.contains("target-release notes only"), "{notes}");
+    assert!(notes.contains("What's new in Crtalo 0.2.3"), "{notes}");
+    assert!(notes.contains(body), "{notes}");
 }
 
 /// Releases that cannot be reached, so a stable check's releases lookup fails.
@@ -1116,7 +1247,10 @@ fn a_stable_install_with_a_source_takes_a_newer_published_release_not_a_source_b
     let report: Value = serde_json::from_str(&text).expect("json");
     assert_eq!(report["available"]["version"], json!("0.3.0"));
     assert_eq!(report["available"]["ref"], json!("v0.3.0"));
-    assert_eq!(report["available"]["notes"], json!("Faster updates"));
+    let notes = report["available"]["notes"].as_str().expect("notes");
+    assert!(notes.contains("complete changelog"), "{notes}");
+    assert!(notes.contains("target-release notes only"), "{notes}");
+    assert!(notes.contains("Faster updates"), "{notes}");
     assert!(
         !ran_tag_listing_or_fetch(&calls),
         "planned a source build: {calls:?}"
