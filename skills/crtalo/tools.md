@@ -10,7 +10,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 - `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list`, `stamps`, `import_copy` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
 - An element id and a group name cannot be the same word. A change that would make one is refused with a message that says so; a clash the drawing already had is left as it is.
 - `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `layout_align`, `tidy`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
-- A problem in a call is reported all at once, each with a `path` (for example `strokes[0].hand`) and a `problem`. Nothing changes. Send one corrected call.
+- A refused ordinary tool call reports problems with a `path` and a `problem` and changes nothing. A `script` error can keep preceding operations; check `kept` versus `rolled_back` and use the returned revision before continuing. See `scripting.md`.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
 - `folder` is given to `canvas_open` (for a new drawing, or with `file`), `create_drawing` and `list`. Other calls use the `id`; the drawing keeps its folder, so it is not repeated.
@@ -23,7 +23,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `d` string per stroke | 20,000 bytes |
 | Points per stroke | 4,000 |
 | `export` `scale` | 0.05 to 8 |
-| `export` `width` and `height` | 16 to 4096 pixels; give both |
+| `export` `width` and `height` | 16 to 4096 pixels; one is enough and the other follows the target's aspect ratio |
 | `export` and `wait` `seconds` | 2 to 300 for export (default 8), 0 to 60 for wait (default 20) |
 | `export` `speed` | 0.25 to 10; 1 is natural hand pace. Not with `seconds`. A video longer than 60 s whose length comes from its pace gets a note in the answer, which says `seconds` fixes the length |
 | `export` `scene_hold` | Seconds each scene rests: after drawing (`style` draw, 0 to 30, replaces each scene's own hold) or on screen (`style` slides, 0.5 to 120) |
@@ -616,9 +616,12 @@ Experimental. Runs a JavaScript program against one drawing, with the drawing to
 |---|---|
 | `id`, `revision` | Required. The drawing, and the `revision` from the newest answer. A stale one is refused. |
 | `code` | The program, JavaScript, at most 200,000 characters. |
+| `on_error` | `keep` (default) saves a consistent checkpoint when available; `rollback` makes a failed run all-or-nothing. |
+| `reset` | `true` starts a fresh session for this drawing. |
+| `library` | JavaScript helpers stored with the drawing and run when a session is built; an empty string clears them. |
 
-Answer on success: `ok` true, `value` (what the program returned; `null` when nothing), `logs` (the `console.log` lines), `calls` (tool calls made), `warnings` (each `{call, tool, warning}`, with the same codes as the tools in the table above) and `revision` (use it for the next call).
+Answer on success: `ok` true, `value`, `logs`, `calls`, `warnings` and `revision`. `engine` identifies `ts` or `rust`; `session: true` indicates a persistent TS session. Top-level declarations persist between TS calls for the same drawing. Both engines have `library` and JSON `memory`; see `scripting.md`.
 
-Answer on failure: `isError` true, `ok` false, and `error` with `kind`, `message` and `location` (`line`, `column`). `failed_call` says which tool call failed. With `kept: true` the work before the error was saved and `revision` is the new one; with `rolled_back: true` nothing was saved and `revision` is unchanged.
+Answer on failure: `isError` true, `ok` false, and `error` with `kind` and `message`; `location` (`line`, `column`) and `failed_call` are included when known. With `kept: true` the work before the error was saved; use the returned `revision`. With `rolled_back: true` nothing was saved and `revision` is unchanged.
 
 A program cannot call `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy` or `open_in_editor`. A drawing open in a live window is refused: use the normal tools for it.

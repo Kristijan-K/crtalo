@@ -19,7 +19,7 @@ Freehand drawing: a program may draw one stage, but you must still `look` betwee
 ## The workflow
 
 1. `canvas_open` (a normal tool). Keep the `id` and the `revision`.
-2. `script` with `id`, `revision` and `code`. Its edits are saved together with one new revision. If it fails half way, what ran before the error is kept by default (see "When something fails").
+2. `script` with `id`, `revision` and `code`. Edits are saved together. If it fails halfway, the preceding work is kept by default only when a consistent checkpoint is available; check `kept` versus `rolled_back` (see "When something fails").
 3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one.
 4. Look: at the end of the program, call `canvas.look({ crop: "all" })`, or use the normal `look` tool.
 5. Fix with another `script` (or `revise`). When it is right, call `finish` and `export` with the normal tools. Those two are not available inside a program.
@@ -118,6 +118,8 @@ For freehand work, still look between stages and before finishing at every level
 
 **Each drawing has its own session.** With the default engine, what a program declares at its top level (`function`, `const`, `let`, `class`) is still there in the next `script` call on the same drawing, like a REPL. Define a helper once and call it from every later program:
 
+When later stages reuse a palette, positions, ids or drawing primitives, define them in the first TS call and reuse them rather than copying the same definitions into every call. Do not invent a helper merely to exercise the session; self-contained calls are fine when nothing needs sharing.
+
 ```js
 // first call
 function dot(id, x, y, r, color) {
@@ -140,9 +142,48 @@ Two more things are kept with the drawing whatever the engine:
 - **`library`**: send `{id, revision, library: "function brick(x, y) {...}"}` (with or without `code`). It starts a fresh session and runs first; it is kept with the drawing and runs again whenever a session has to be rebuilt. Send a new `library` to replace it, `""` to clear it. An error inside the library has `error.in: "library"`.
 - **`memory`**: `memory.set(key, value)`, `memory.get(key)` (`null` when missing), `memory.delete(key)`, `memory.all()`. Any JSON, up to 256 KB, kept with the drawing.
 
+### Worked session and recovery
+
+Open an 800 × 600 drawing. Send these as **separate** `script` calls for the same `id`; use the latest returned `revision` each time. This example requires `engine: "ts"` and `session: true`. On Rust, put the helper in `library` instead and use `memory` for data.
+
+First call, define a palette and helper, then draw one card:
+
+```js
+const palette = {fill: '#b8dce8', stroke: '#23465a'};
+function card(id, x, label) {
+  return {id, kind:'rect', at:[x,180], box:[200,100], label,
+          fill:palette.fill, color:palette.stroke};
+}
+canvas.shapes({shapes:[card('one',80,'First')]});
+```
+
+Second call: reuse the helper without defining it again, and look:
+
+```js
+canvas.shapes({shapes:[card('two',350,'Second')]});
+canvas.look({crop:'page'});
+```
+
+To see recovery on a disposable drawing, this third call deliberately fails after drawing `three`:
+
+```js
+canvas.shapes({shapes:[card('three',80,'Third')]});
+canvas.revise({delete:['missing']}); // fails: no such element
+canvas.shapes({shapes:[card('four',350,'Fourth')]}); // not reached
+```
+
+If the failure says `kept: true`, use its **new revision** and run only the remaining operation. `three` and the session helper already exist; do not replay them:
+
+```js
+canvas.shapes({shapes:[card('four',350,'Fourth')]});
+return {palette, ids:canvas.ids()};
+```
+
+If it says `rolled_back: true`, the third call saved nothing: correct the failed operation and rerun the necessary work with the unchanged revision. In this example `three` and `four` intentionally overlap the first two cards so the recovery is easy to see in `ids`; move them to different positions for a finished layout. Finish and export using the normal tools.
+
 ## Worked examples
 
-Each example starts with `canvas_open` at the size given, then one `script` call.
+Unless stated otherwise, each example starts with `canvas_open` at the size given, then one `script` call.
 
 ### (a) Five-step flowchart with bound arrows
 

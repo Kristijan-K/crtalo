@@ -8,6 +8,16 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
+## Unreleased
+
+### Changed
+
+- Clarified experimental script sessions, effort guidance and recovery after errors, with a multi-call example. Corrected the documented Rust toolchain version.
+
+### Upgrade notes
+
+- Reload agent chats after updating the installed skill so they see the revised instructions.
+
 ## [0.7.0] - 2026-12-11
 
 ### Added
