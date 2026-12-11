@@ -1,6 +1,7 @@
 // A release build on Windows is a GUI app, so the Start menu opens no console window (see attach_parent_console).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod agents;
 mod ai;
 mod app;
 mod architecture;
