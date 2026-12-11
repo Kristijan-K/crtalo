@@ -55,6 +55,19 @@ impl Speed {
             Speed::Ten => 10.0,
         }
     }
+
+    /// The nearest live replay preset to a saved presentation pace. Drawings may store any pace
+    /// in their 0.25–4 range, while this replay control intentionally offers a small preset set.
+    pub fn nearest(multiplier: f32) -> Self {
+        Self::ALL
+            .into_iter()
+            .min_by(|a, b| {
+                (a.multiplier() - multiplier)
+                    .abs()
+                    .total_cmp(&(b.multiplier() - multiplier).abs())
+            })
+            .unwrap_or_default()
+    }
 }
 
 /// The replay being shown. The document is a copy taken when it was opened.
@@ -281,17 +294,12 @@ impl ReplayBar {
 impl AppState {
     /// Opens the replay of `document` (a part of the drawing), playing from the start. A part
     /// keeps one camera: it is one slide.
-    pub(super) fn open_replay_document(&mut self, document: Document) {
-        let mut bar = ReplayBar::new(
-            document,
-            Speed::One,
-            None,
-            self.mine_hand,
-            self.dark.get(),
-            None,
-        );
+    pub(super) fn open_replay_document(&mut self, document: Document, speed: Speed) {
+        let mut bar = ReplayBar::new(document, speed, None, self.mine_hand, self.dark.get(), None);
         bar.playing = true;
         bar.last = Some(Instant::now());
+        bar.original = self.store.document.viewport.clone();
+        bar.baseline = bar.original.clone();
         self.replay_bar = Some(bar);
         self.modal = Modal::Replay;
         self.status = "Replaying the slide".into();
@@ -763,6 +771,14 @@ mod tests {
                 .any(|e| e.id.starts_with("crtalo-replay-tool-")),
             "the pencil can be shown again"
         );
+    }
+
+    #[test]
+    fn saved_intro_speed_selects_nearest_live_replay_preset() {
+        assert_eq!(Speed::nearest(0.5), Speed::Half);
+        assert_eq!(Speed::nearest(1.0), Speed::One);
+        assert_eq!(Speed::nearest(2.0), Speed::Two);
+        assert_eq!(Speed::nearest(3.8), Speed::Four);
     }
 
     #[test]

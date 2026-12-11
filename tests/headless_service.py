@@ -385,8 +385,16 @@ def main():
             http_job = json.loads(request("/v1/jobs", {"plan": plan})[1])
             http_status = wait_for_job(http_job["id"])
             assert http_status["status"] == "succeeded", http_status
+            # Exercise the live MCP service dispatch and response contract for saved presentation intro settings.
+            intro_canvas, _ = tool("canvas_open", {"title": "Intro settings API", "size": [640, 400]})
+            intro_state, _ = tool("scenes", {"id": intro_canvas["id"], "revision": intro_canvas["revision"],
+                "slides": {"intro": True, "intro_duration": 3, "intro_speed": 2,
+                           "intro_pencil": False, "controls": "none"}})
+            assert intro_state["slides"] == {"show_for": 5, "auto_advance": False, "loop": False,
+                "controls": "none", "intro": True, "intro_speed": 2, "intro_pencil": False,
+                "intro_duration": 3}, intro_state["slides"]
             assert not (root / "unexpected-model-call").exists()
-            print("PASS staged MCP + legacy MCP/HTTP, persistence, revision, validation, security, PNG, H.264 and progressive strokes", counts)
+            print("PASS staged MCP + legacy MCP/HTTP, presentation intro dispatch, persistence, revision, validation, security, PNG, H.264 and progressive strokes", counts)
         finally:
             process.terminate()
             try:

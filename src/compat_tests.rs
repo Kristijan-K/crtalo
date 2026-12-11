@@ -159,6 +159,7 @@ fn kitchen_sink() -> Document {
                 auto_advance: true,
                 looping: true,
                 controls: Default::default(),
+                ..Default::default()
             }),
         },
         viewport: Viewport {

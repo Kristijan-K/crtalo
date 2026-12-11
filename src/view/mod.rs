@@ -494,6 +494,30 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     .as_ref()
                     .map(|slides| slides.controls)
                     .unwrap_or_default(),
+                s.store
+                    .document
+                    .meta
+                    .slides
+                    .as_ref()
+                    .map_or(1.0, |slides| slides.intro_speed),
+                s.store
+                    .document
+                    .meta
+                    .slides
+                    .as_ref()
+                    .is_some_and(|slides| slides.intro),
+                s.store
+                    .document
+                    .meta
+                    .slides
+                    .as_ref()
+                    .map_or(3.0, |slides| slides.intro_duration),
+                s.store
+                    .document
+                    .meta
+                    .slides
+                    .as_ref()
+                    .map_or(true, |slides| slides.intro_pencil),
                 &s.menu_previews,
                 s.menu_thumbs.as_ref(),
                 w,

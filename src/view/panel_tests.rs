@@ -1877,6 +1877,33 @@ fn the_file_menu_cycles_the_saved_presenter_bar_and_its_label_follows() {
 }
 
 #[test]
+fn file_menu_exposes_and_saves_intro_toggle_duration_speed_and_pencil() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    let shows = |rt: &Runtime<AppState>, text: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(text))
+    };
+    click(&mut rt, "file-menu-trigger");
+    assert!(shows(&rt, "Slide intro"));
+    assert!(shows(&rt, "Intro length: 3.0s"));
+    assert!(shows(&rt, "Intro speed: 1.0×"));
+    assert!(shows(&rt, "Intro pencil: visible"));
+    click(&mut rt, "menu-slide-intro");
+    assert!(rt.state.store.document.meta.slides.as_ref().unwrap().intro);
+    click(&mut rt, "file-menu-trigger");
+    click(&mut rt, "menu-slide-intro-duration");
+    click(&mut rt, "file-menu-trigger");
+    click(&mut rt, "menu-slide-intro-speed");
+    click(&mut rt, "file-menu-trigger");
+    click(&mut rt, "menu-slide-intro-pencil");
+    let settings = rt.state.store.document.meta.slides.as_ref().unwrap();
+    assert_eq!(settings.intro_duration, 6.0);
+    assert_eq!(settings.intro_speed, 2.0);
+    assert!(!settings.intro_pencil);
+}
+
+#[test]
 fn the_scenes_panel_lists_scenes_and_moves_them_in_one_step_each() {
     let mut s = state();
     s.layers_panel = true;

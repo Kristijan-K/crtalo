@@ -24,10 +24,12 @@ pub const EMBEDDED_VERSION: u32 = 3;
 /// Whenever a document uses the field, [`required_features`] adds the tag to `requires`, so an
 /// older build refuses to edit the drawing instead of losing data. Everything that predates slides
 /// is baseline, which older builds keep intact.
-pub const KNOWN_FEATURES: &[&str] = &[SLIDES_FEATURE];
+pub const KNOWN_FEATURES: &[&str] = &[SLIDES_FEATURE, SLIDE_INTROS_FEATURE];
 
-/// The tag for slide settings: a scene's `show_for` and the drawing's `meta.slides`.
+/// The tag for slide timing and presenter-bar settings: a scene's `show_for` and `meta.slides`.
 pub const SLIDES_FEATURE: &str = "scene-slides";
+/// Saved per-presentation intro controls, understood only by builds that animate slide intros.
+pub const SLIDE_INTROS_FEATURE: &str = "scene-slide-intros";
 
 /// The feature tags a document needs because it uses a field that an older build would drop. This
 /// is the only place those tags are computed, and the save path adds them to `requires`. A drawing
@@ -38,11 +40,16 @@ pub fn required_features(document: &Document) -> BTreeSet<String> {
             .elements
             .iter()
             .any(|e| e.scene.as_ref().is_some_and(|s| s.show_for.is_some()));
+    let mut features = BTreeSet::new();
     if uses_slides {
-        BTreeSet::from([SLIDES_FEATURE.to_string()])
-    } else {
-        BTreeSet::new()
+        features.insert(SLIDES_FEATURE.to_string());
     }
+    if document.meta.slides.as_ref().is_some_and(|s| {
+        s.intro || s.intro_speed != 1.0 || !s.intro_pencil || s.intro_duration != 3.0
+    }) {
+        features.insert(SLIDE_INTROS_FEATURE.to_string());
+    }
+    features
 }
 
 /// The tags in a document's `requires` that this build does not know. A drawing with any of them
@@ -189,7 +196,7 @@ pub struct SceneSettings {
 /// How a drawing's slides behave: the defaults for every scene and the presentation's controls.
 /// Each field is left out of the file while it has its default, so a drawing that never sets one
 /// is saved as before.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SlideSettings {
     /// Seconds each scene stays on screen when the scene sets no time of its own. Absent means 5.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -203,6 +210,55 @@ pub struct SlideSettings {
     /// How much of the presenter bar a presentation starts with. Absent means full.
     #[serde(default, skip_serializing_if = "is_full_controls")]
     pub controls: PresentControls,
+    /// Automatically draw the assigned elements when each slide is shown. Off by default.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub intro: bool,
+    /// Intro drawing pace multiplier, clamped to 0.25–4.
+    #[serde(
+        default = "default_intro_speed",
+        skip_serializing_if = "is_intro_speed"
+    )]
+    pub intro_speed: f32,
+    /// Show the animated pencil cursor during slide intros.
+    #[serde(default = "default_intro_pencil", skip_serializing_if = "is_true")]
+    pub intro_pencil: bool,
+    /// Target duration in seconds (0.5–12); intro drawing is paced to fit.
+    #[serde(
+        default = "default_intro_duration",
+        skip_serializing_if = "is_intro_duration"
+    )]
+    pub intro_duration: f32,
+}
+
+fn default_intro_speed() -> f32 {
+    1.0
+}
+fn default_intro_pencil() -> bool {
+    true
+}
+fn default_intro_duration() -> f32 {
+    3.0
+}
+fn is_intro_speed(v: &f32) -> bool {
+    *v == 1.0
+}
+fn is_intro_duration(v: &f32) -> bool {
+    *v == 3.0
+}
+
+impl Default for SlideSettings {
+    fn default() -> Self {
+        Self {
+            show_for: None,
+            auto_advance: false,
+            looping: false,
+            controls: PresentControls::Full,
+            intro: false,
+            intro_speed: 1.0,
+            intro_pencil: true,
+            intro_duration: 3.0,
+        }
+    }
 }
 
 /// How much of the presenter bar a presentation shows. The presenter can cycle through these
@@ -1690,6 +1746,41 @@ mod timeline_serde_tests {
         let mut slides_only = Document::default();
         slides_only.meta.slides = Some(SlideSettings::default());
         assert_eq!(required_features(&slides_only).len(), 1);
+    }
+
+    #[test]
+    fn legacy_slide_settings_default_intro_off_and_omit_intro_fields_when_saved() {
+        let text = r#"{"version":2,"meta":{"title":"","slides":{"show_for":8,"controls":"pages"}},"elements":[]}"#;
+        let document: Document = serde_json::from_str(text).unwrap();
+        let settings = document.meta.slides.as_ref().unwrap();
+        assert!(!settings.intro);
+        assert_eq!(settings.intro_speed, 1.0);
+        assert!(settings.intro_pencil);
+        assert_eq!(settings.intro_duration, 3.0);
+        assert_eq!(settings.controls, PresentControls::Pages);
+        let saved = crate::persistence::document_bytes(&document).unwrap();
+        let saved = String::from_utf8(saved).unwrap();
+        assert!(!saved.contains("intro"), "{saved}");
+        assert!(saved.contains("scene-slides"));
+    }
+
+    #[test]
+    fn non_default_intro_settings_round_trip() {
+        let mut document = Document::default();
+        document.meta.slides = Some(SlideSettings {
+            intro: true,
+            intro_speed: 2.0,
+            intro_pencil: false,
+            intro_duration: 6.0,
+            ..Default::default()
+        });
+        let bytes = crate::persistence::document_bytes(&document).unwrap();
+        let saved = String::from_utf8(bytes).unwrap();
+        let loaded: Document = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.meta.slides, document.meta.slides);
+        assert!(loaded.requires.contains(SLIDES_FEATURE));
+        assert!(loaded.requires.contains(SLIDE_INTROS_FEATURE));
+        assert!(KNOWN_FEATURES.contains(&SLIDE_INTROS_FEATURE));
     }
 
     #[test]

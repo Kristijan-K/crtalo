@@ -44,6 +44,10 @@ const SLIDES_FIELDS: &[Field] = &[
     ("auto_advance", &[]),
     ("loop", &[]),
     ("controls", &[]),
+    ("intro", &[]),
+    ("intro_speed", &[]),
+    ("intro_pencil", &[]),
+    ("intro_duration", &[]),
 ];
 
 /// What `suggest` asked for.
@@ -108,11 +112,20 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             &[],
             &mut problems,
         ),
+        intro: slides.flag("intro", &mut problems),
+        intro_speed: slides.number("intro_speed", 0.25..=4.0, &mut problems),
+        intro_pencil: slides.flag("intro_pencil", &mut problems),
+        intro_duration: slides.number("intro_duration", 0.5..=12.0, &mut problems),
     };
     let has_slides = slide_settings.show_for.is_some()
         || slide_settings.auto_advance.is_some()
         || slide_settings.looping.is_some()
         || slide_settings.controls.is_some();
+    let has_slides = has_slides
+        || slide_settings.intro.is_some()
+        || slide_settings.intro_speed.is_some()
+        || slide_settings.intro_pencil.is_some()
+        || slide_settings.intro_duration.is_some();
     let mut wanted = Vec::new();
     for (i, item) in items.iter().enumerate() {
         wanted.extend(read_scene(item, i, &mut problems));
@@ -228,6 +241,10 @@ struct SlideWanted {
     auto_advance: Option<bool>,
     looping: Option<bool>,
     controls: Option<PresentControls>,
+    intro: Option<bool>,
+    intro_speed: Option<f32>,
+    intro_pencil: Option<bool>,
+    intro_duration: Option<f32>,
 }
 
 /// The presenter bar a `controls` value names: "full", "pages" or "none".
@@ -263,6 +280,18 @@ fn apply_slides(next: &mut Document, wanted: &SlideWanted) {
     }
     if let Some(controls) = wanted.controls {
         slides.controls = controls;
+    }
+    if let Some(intro) = wanted.intro {
+        slides.intro = intro;
+    }
+    if let Some(speed) = wanted.intro_speed {
+        slides.intro_speed = speed;
+    }
+    if let Some(pencil) = wanted.intro_pencil {
+        slides.intro_pencil = pencil;
+    }
+    if let Some(duration) = wanted.intro_duration {
+        slides.intro_duration = duration;
     }
 }
 
@@ -516,6 +545,10 @@ fn slides_json(document: &Document) -> Value {
         "auto_advance": slides.auto_advance,
         "loop": slides.looping,
         "controls": controls_name(slides.controls),
+        "intro": slides.intro,
+        "intro_speed": slides.intro_speed,
+        "intro_pencil": slides.intro_pencil,
+        "intro_duration": slides.intro_duration,
     })
 }
 
@@ -968,6 +1001,25 @@ mod tests {
         assert_eq!(again["slides"]["show_for"], 4.0);
         assert_eq!(again["slides"]["auto_advance"], false);
         assert!(d.document.meta.slides.as_ref().unwrap().looping);
+    }
+
+    #[test]
+    fn scenes_tool_round_trips_intro_settings_and_validates_bounds() {
+        let mut d = tour();
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"slides": {
+                "intro": true, "intro_speed": 2.5, "intro_pencil": false, "intro_duration": 6
+            }}),
+        );
+        assert_eq!(value["slides"]["intro"], true);
+        assert_eq!(value["slides"]["intro_speed"], 2.5);
+        assert_eq!(value["slides"]["intro_pencil"], false);
+        assert_eq!(value["slides"]["intro_duration"], 6.0);
+        assert!(d.document.meta.slides.as_ref().unwrap().intro);
+        let error = fails(&mut d, "scenes", json!({"slides": {"intro_speed": 99}}));
+        assert!(error.contains("intro_speed"), "{error}");
     }
 
     #[test]
