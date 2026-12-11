@@ -14,10 +14,9 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
-- Slide intros are optional and off by default. When enabled, each visited slide animates after its transition, using its saved duration and speed; the intro can show or hide the pencil. The `scenes` MCP tool and PsychoScript's `canvas.scenes` can configure the four intro settings: duration, speed, pencil visibility and toolbar visibility.
+- Slide intros are optional and off by default. When enabled, each visited slide animates after its transition, using its saved duration and speed; the intro can show or hide the pencil. The `scenes.slides` settings `intro`, `intro_duration`, `intro_speed` and `intro_pencil` control these behaviors and can be configured through the `scenes` MCP tool or PsychoScript's `canvas.scenes`. Toolbar visibility is a separate existing `controls` setting; the presenter bar can be cycled through Full, Pages and Hidden with **H**.
 - Replay keeps drawing with the pencil hidden and adds 8× and 10× speed presets. The selected pencil setting carries through to the exported replay.
 - The updater shows the full changelog notes, including upgrade notes, for every skipped release. If a changelog is unavailable, it explicitly warns that only the target release's notes are shown.
-- The presenter bar can still be cycled through Full, Pages and Hidden with **H**.
 
 ### Changed
 
