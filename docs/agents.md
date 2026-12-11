@@ -6,6 +6,16 @@ Crtalo has two separate AI integrations, and both are optional. The in-app AI pa
 
 The OpenCode tool guide is in `src/canvas_api/guide.md`; the skill that goes with it is in `skills/crtalo/`.
 
+## Let your agent install it
+
+Paste this one sentence into a coding agent (OpenCode, Claude Code, Codex, Antigravity or Gemini CLI):
+
+```text
+Install Crtalo via https://crtalo.app/skill.md and draw me a sleeping fox
+```
+
+The agent reads the setup guide, installs Crtalo, starts the drawing service, connects itself with `crtalo connect`, and draws a check diagram with `crtalo selftest`. The guide is `release/skill.md`, which every release attaches as `skill.md` with its own version. The steps are the same as in [Installing Crtalo](install.md).
+
 ## In-app AI panel
 
 Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the panel. There is one prompt and one editing agent per request, whichever agent you chose in setup (see **Choose the agent** below): it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. The full panel behaviour is in the [feature tour](features.md#ai-in-the-app).

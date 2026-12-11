@@ -1,8 +1,11 @@
 # Install Crtalo for the current user from a GitHub release.
 #
-#   irm https://github.com/Kristijan-K/crtalo/releases/latest/download/install.ps1 | iex
-#   $env:CRTALO_VERSION = '0.2.1'; irm https://github.com/Kristijan-K/crtalo/releases/latest/download/install.ps1 | iex
-#   .\install.ps1 -Version 0.2.1
+#   irm https://crtalo.app/install.ps1 | iex
+#   $env:CRTALO_VERSION = '0.6.0'; irm https://crtalo.app/install.ps1 | iex
+#   .\install.ps1 -Version 0.6.0
+#
+# https://crtalo.app/install.ps1 redirects to this release's install.ps1. The version is -Version,
+# then CRTALO_VERSION, then the latest release.
 #
 # Downloads Crtalo-Setup-<version>-x86_64.exe and SHA256SUMS.txt, verifies the SHA-256 checksum,
 # then runs the per-user Inno Setup installer silently: no admin rights, and Crtalo is added to the
@@ -40,11 +43,27 @@ else {
     try {
         $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" `
             -Headers $headers -UseBasicParsing
+        $Version = "$($release.tag_name)" -replace '^[vV]', ''
     }
     catch {
-        throw "Could not reach the GitHub API to find the latest Crtalo release. Name a version with -Version or set CRTALO_VERSION. $($_.Exception.Message)"
+        $apiError = $_.Exception.Message
+        # The API is rate limited or blocked. The latest-release page redirects to its tag instead.
+        try {
+            $latest = Invoke-WebRequest -Uri "https://github.com/$repo/releases/latest" -Method Head `
+                -UseBasicParsing -MaximumRedirection 10
+            if ($latest.BaseResponse.ResponseUri) {
+                $finalUri = $latest.BaseResponse.ResponseUri.AbsoluteUri
+            }
+            else {
+                $finalUri = $latest.BaseResponse.RequestMessage.RequestUri.AbsoluteUri
+            }
+            if ($finalUri -match '/releases/tag/[vV]?([^/]+)$') { $Version = $matches[1] }
+        }
+        catch { }
+        if (-not $Version) {
+            throw "Could not find the latest Crtalo release. Name a version with -Version or set CRTALO_VERSION. $apiError"
+        }
     }
-    $Version = "$($release.tag_name)" -replace '^[vV]', ''
 }
 
 if ($Version -notmatch '^\d+(\.\d+)*$') {
