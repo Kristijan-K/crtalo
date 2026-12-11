@@ -2,7 +2,9 @@
 //! it never sends the service token, never changes a file and never starts or stops the service.
 
 use super::exec::{Exec, ServiceCommands};
+use super::integrate;
 use super::manifest::{self, Channel, Manifest};
+use crate::agents::{self, Agent};
 use crate::migrate;
 use crate::paths::{self, Dirs};
 use crate::service_manager::{self, Status as ServiceStatus};
@@ -10,6 +12,7 @@ use crate::setup_assistant;
 use crate::version;
 use serde_json::{Value, json};
 use std::fs;
+use std::path::{Path, PathBuf};
 
 /// The result of one check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +87,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
 /// Every check, in the order the report shows them. Programs run only through `exec`.
 pub fn checks(dirs: &Dirs, exec: &dyn Exec) -> Vec<Check> {
+    checks_with(dirs, exec, &|agent: Agent| agent.on_path())
+}
+
+/// `checks`, with the PATH lookup for agents passed in, so tests do not depend on the real PATH.
+pub fn checks_with(dirs: &Dirs, exec: &dyn Exec, on_path: &dyn Fn(Agent) -> bool) -> Vec<Check> {
     let mut out = vec![check(
         "build",
         Level::Ok,
@@ -94,7 +102,7 @@ pub fn checks(dirs: &Dirs, exec: &dyn Exec) -> Vec<Check> {
     out.push(data_check(dirs));
     out.push(service_check(dirs, exec));
     out.push(service_version_check(dirs));
-    out.push(skill_check(dirs));
+    skill_checks(dirs, on_path, &mut out);
     out.push(opencode_check(dirs));
     out.extend(disk_checks(dirs));
     out
@@ -284,40 +292,103 @@ fn service_version_check(dirs: &Dirs) -> Check {
     }
 }
 
-fn skill_check(dirs: &Dirs) -> Check {
-    let skill = dirs.opencode_config.join("skills").join("crtalo");
-    if !dirs.opencode_config.is_dir() {
-        return check(
+/// The skill checks: one line per present agent (linked to this build, stale, missing or shadowed).
+/// When no agent is present, one line says that no skill is needed. OpenCode keeps the `skill` id.
+fn skill_checks(dirs: &Dirs, on_path: &dyn Fn(Agent) -> bool, out: &mut Vec<Check>) {
+    let present: Vec<(Agent, PathBuf)> = agents::skill_targets(dirs)
+        .into_iter()
+        .filter(|(agent, _)| agent.is_present(dirs, on_path(*agent)))
+        .collect();
+    if present.is_empty() {
+        out.push(check(
             "skill",
             Level::Ok,
-            "OpenCode is not set up on this machine, so no skill is needed",
+            "No coding agent was found on this machine, so no skill is needed",
             None,
+        ));
+        return;
+    }
+    let canonical = agents::canonical_skill_dir(dirs);
+    let built = fs::read_to_string(canonical.join("VERSION"))
+        .ok()
+        .map(|found| found.trim().to_string());
+    for (agent, path) in present {
+        out.push(skill_check_for(agent, &path, &canonical, built.as_deref()));
+    }
+}
+
+/// The check id of an agent's skill line. OpenCode keeps the id it had before the skill was shared.
+fn skill_check_id(agent: Agent) -> &'static str {
+    match agent {
+        Agent::OpenCode => "skill",
+        Agent::Claude => "skill_claude",
+        Agent::Codex => "skill_codex",
+        Agent::Agy => "skill_agy",
+        Agent::Gemini => "skill_gemini",
+    }
+}
+
+/// The skill line for one agent's skills folder `path`, given the version of the shared copy (`built`).
+fn skill_check_for(agent: Agent, path: &Path, canonical: &Path, built: Option<&str>) -> Check {
+    let id = skill_check_id(agent);
+    let name = format!("The {} skill", agent.name());
+    let current = version::long();
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return check(
+            id,
+            Level::Warn,
+            format!("{name} is not installed"),
+            Some("Run crtalo install to add it."),
+        );
+    };
+    if meta.file_type().is_symlink() && integrate::points_at(path, canonical) {
+        return match built {
+            Some(found) if found == current => check(
+                id,
+                Level::Ok,
+                format!("{name} is linked to this build ({current})"),
+                None,
+            ),
+            Some(found) => check(
+                id,
+                Level::Warn,
+                format!("{name} is linked to build {found}, but this build is {current}"),
+                Some("Run crtalo install (or crtalo update) to refresh the shared copy."),
+            ),
+            None => check(
+                id,
+                Level::Warn,
+                format!("{name} is linked, but the shared copy is missing"),
+                Some("Run crtalo install to add it."),
+            ),
+        };
+    }
+    if !meta.file_type().is_symlink() && meta.is_dir() && path.join("VERSION").is_file() {
+        let found = fs::read_to_string(path.join("VERSION"))
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default();
+        // Windows has no links, so a copy of this build is the normal state there.
+        if !cfg!(unix) && found == current {
+            return check(
+                id,
+                Level::Ok,
+                format!("{name} is a copy of this build ({current})"),
+                None,
+            );
+        }
+        return check(
+            id,
+            Level::Warn,
+            format!("{name} is an older copy ({found}), not a link to the shared one"),
+            Some("Run crtalo install to replace it with a link."),
         );
     }
-    match fs::read_to_string(skill.join("VERSION")) {
-        Ok(found) if found.trim() == version::long() => check(
-            "skill",
-            Level::Ok,
-            format!("The OpenCode skill matches {}", version::long()),
-            None,
-        ),
-        Ok(found) => check(
-            "skill",
-            Level::Warn,
-            format!(
-                "The OpenCode skill is {}, but this build is {}",
-                found.trim(),
-                version::long()
-            ),
-            Some("Run crtalo install (or crtalo update) to rewrite it."),
-        ),
-        Err(_) => check(
-            "skill",
-            Level::Warn,
-            "The OpenCode skill is not installed",
-            Some("Run crtalo install to add it."),
-        ),
-    }
+    check(
+        id,
+        Level::Warn,
+        format!("{name} is your own folder, so Crtalo did not link it"),
+        Some("Remove it to let Crtalo link the skill, or keep it and update it yourself."),
+    )
 }
 
 /// Whether an OpenCode config names a Crtalo MCP server, in either layout: servers listed under
@@ -522,6 +593,93 @@ mod tests {
             "nothing is installed here"
         );
         assert!(manifest["hint"].is_string());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Dirs in a scratch home, so no real agent folder or PATH entry is read.
+    fn scratch_dirs(name: &str) -> (std::path::PathBuf, Dirs) {
+        let root =
+            std::env::temp_dir().join(format!("crtalo-doctor-skill-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let env = PathEnv {
+            crtalo_home: Some(root.join("home")),
+            xdg_runtime_dir: Some(root.join("run")),
+            home: Some(root.join("user")),
+            ..PathEnv::default()
+        };
+        let dirs = paths::resolve(&env, Platform::Linux).expect("resolve");
+        (root, dirs)
+    }
+
+    #[test]
+    fn with_no_agent_present_one_line_says_no_skill_is_needed() {
+        let (root, dirs) = scratch_dirs("none");
+        let checks = checks_with(&dirs, &Nothing, &|_| false);
+        let skill: Vec<&Check> = checks
+            .iter()
+            .filter(|c| c.id.starts_with("skill"))
+            .collect();
+        assert_eq!(skill.len(), 1);
+        assert_eq!(skill[0].level, Level::Ok);
+        assert!(skill[0].summary.contains("No coding agent"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn each_present_agent_reports_linked_stale_missing_or_shadowed() {
+        let (root, dirs) = scratch_dirs("lines");
+        std::fs::create_dir_all(dirs.agent_home.join(".claude")).unwrap();
+        let shared = crate::install::integrate::install_skill(&dirs).unwrap();
+        let claude_line = |dirs: &Dirs| {
+            checks_with(dirs, &Nothing, &|_| false)
+                .into_iter()
+                .find(|c| c.id == "skill_claude")
+                .expect("a line for the present Claude Code")
+        };
+        // Codex is not present, so it gets no line at all.
+        assert!(
+            checks_with(&dirs, &Nothing, &|_| false)
+                .iter()
+                .all(|c| c.id != "skill_codex")
+        );
+
+        let missing = claude_line(&dirs);
+        assert_eq!(missing.level, Level::Warn);
+        assert!(
+            missing.summary.contains("not installed"),
+            "{}",
+            missing.summary
+        );
+
+        let (_, warnings) =
+            crate::install::integrate::link_skills(&dirs, &|a| a == Agent::Claude, false);
+        assert!(warnings.is_empty());
+        let linked = claude_line(&dirs);
+        assert_eq!(linked.level, Level::Ok);
+        assert!(
+            linked.summary.contains("linked to this build"),
+            "{}",
+            linked.summary
+        );
+
+        std::fs::write(shared.join("VERSION"), "0.0.1").unwrap();
+        let stale = claude_line(&dirs);
+        assert_eq!(stale.level, Level::Warn);
+        assert!(stale.summary.contains("0.0.1"), "{}", stale.summary);
+        std::fs::write(shared.join("VERSION"), version::long()).unwrap();
+
+        let path = Agent::Claude.skill_path(&dirs);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join("SKILL.md"), "mine").unwrap();
+        let shadowed = claude_line(&dirs);
+        assert_eq!(shadowed.level, Level::Warn);
+        assert!(
+            shadowed.summary.contains("your own folder"),
+            "{}",
+            shadowed.summary
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

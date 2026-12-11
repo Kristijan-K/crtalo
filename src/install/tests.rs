@@ -2,11 +2,14 @@
 //! folder, passes every input as a parameter, and never reads or changes the process environment.
 
 use super::cli::{check_build_allowed, is_installed_copy, parse_install_args, path_contains};
-use super::integrate::{self, MANAGED_MARKER, desktop_entry, install_skill, shortcut_script};
+use super::integrate::{
+    self, MANAGED_MARKER, SkillLink, SkillOutcome, desktop_entry, install_skill, shortcut_script,
+};
 use super::manifest::{self, Channel, Manifest, Source};
 use super::swap::{replace_dir, replace_file, stale_name};
 use super::versions::{self, parse_version_line};
 use super::{InstallOptions, bundle_root, info_plist, install, place_macos_bundle};
+use crate::agents::{self, Agent};
 use crate::canvas_api::skill;
 use crate::paths::{Dirs, PathEnv, Platform, resolve};
 use crate::version;
@@ -248,17 +251,19 @@ fn managed_desktop_entry_is_replaced_and_icons_are_written() {
 }
 
 #[test]
-fn skill_install_writes_every_file_and_replaces_only_its_folder() {
+fn skill_install_writes_every_file_and_replaces_only_the_shared_copy() {
     let home = scratch("skill");
     let dirs = dirs_in(&home);
-    let skills = dirs.opencode_config.join("skills");
-    fs::create_dir_all(skills.join("crtalo")).expect("old skill folder");
-    fs::write(skills.join("crtalo").join("stale.md"), "old").expect("stale file");
-    fs::create_dir_all(skills.join("other")).expect("other skill");
-    fs::write(skills.join("other").join("SKILL.md"), "keep").expect("other file");
+    let canonical = agents::canonical_skill_dir(&dirs);
+    fs::create_dir_all(&canonical).expect("old shared copy");
+    fs::write(canonical.join("stale.md"), "old").expect("stale file");
+    let other = dirs.opencode_config.join("skills").join("other");
+    fs::create_dir_all(&other).expect("other skill");
+    fs::write(other.join("SKILL.md"), "keep").expect("other file");
 
     let target = install_skill(&dirs).expect("install skill");
 
+    assert_eq!(target, canonical);
     for file in skill::FILES {
         assert_eq!(
             fs::read_to_string(target.join(file.path)).expect(file.path),
@@ -271,28 +276,207 @@ fn skill_install_writes_every_file_and_replaces_only_its_folder() {
     );
     assert!(
         !target.join("stale.md").exists(),
-        "the old folder is replaced"
+        "the old copy is replaced"
     );
-    assert!(!skills.join("crtalo.new").exists());
+    assert!(!canonical.with_file_name("crtalo.new").exists());
     assert_eq!(
-        fs::read_to_string(skills.join("other").join("SKILL.md")).expect("other"),
+        fs::read_to_string(other.join("SKILL.md")).expect("other"),
         "keep"
     );
     let _ = fs::remove_dir_all(home);
 }
 
 #[test]
-fn integration_notes_when_opencode_is_not_installed() {
-    let home = scratch("no-opencode");
+fn integration_links_nothing_when_no_agent_is_set_up() {
+    let home = scratch("no-agents");
     let dirs = dirs_in(&home);
     let report = integrate::integrate(&dirs, false);
+    assert_eq!(report.skills.len(), 5);
     assert!(
         report
-            .notes
+            .skills
             .iter()
-            .any(|n| n.contains("OpenCode is not installed"))
+            .all(|link| link.outcome == SkillOutcome::Skipped)
     );
-    assert!(!dirs.opencode_config.join("skills").exists());
+    assert!(agents::canonical_skill_dir(&dirs).join("VERSION").is_file());
+    for agent in Agent::ALL {
+        assert!(!agent.skills_dir(&dirs).exists(), "{}", agent.slug());
+    }
+    let _ = fs::remove_dir_all(home);
+}
+
+/// The outcome for each agent, by slug, so the tests can read a report at a glance.
+fn outcome_of(links: &[SkillLink], agent: Agent) -> SkillOutcome {
+    links
+        .iter()
+        .find(|link| link.agent == agent)
+        .map(|link| link.outcome)
+        .expect("every agent has a line")
+}
+
+#[cfg(unix)]
+fn is_link_to(path: &Path, target: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+        && fs::read_link(path).expect("link") == target
+}
+
+#[cfg(unix)]
+#[test]
+fn skill_links_go_only_to_present_agents() {
+    let home = scratch("present-only");
+    let dirs = dirs_in(&home);
+    install_skill(&dirs).expect("shared copy");
+    let present = |agent: Agent| matches!(agent, Agent::Claude | Agent::Codex);
+
+    let (links, warnings) = integrate::link_skills(&dirs, &present, false);
+
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let canonical = agents::canonical_skill_dir(&dirs);
+    assert!(is_link_to(&Agent::Claude.skill_path(&dirs), &canonical));
+    assert!(is_link_to(&Agent::Codex.skill_path(&dirs), &canonical));
+    assert_eq!(outcome_of(&links, Agent::Claude), SkillOutcome::Linked);
+    assert_eq!(outcome_of(&links, Agent::Codex), SkillOutcome::Linked);
+    for agent in [Agent::OpenCode, Agent::Agy, Agent::Gemini] {
+        assert_eq!(outcome_of(&links, agent), SkillOutcome::Skipped);
+        assert!(
+            !agent.skills_dir(&dirs).exists(),
+            "an absent agent gets no folder: {}",
+            agent.slug()
+        );
+    }
+    let _ = fs::remove_dir_all(home);
+}
+
+#[cfg(unix)]
+#[test]
+fn every_agent_shares_one_copy_and_a_rerun_changes_nothing() {
+    let home = scratch("shared");
+    let dirs = dirs_in(&home);
+    install_skill(&dirs).expect("shared copy");
+    let everyone = |_: Agent| true;
+    let canonical = agents::canonical_skill_dir(&dirs);
+
+    // Codex's folder is the shared ~/.agents/skills, read by OpenCode and Gemini CLI too. Each
+    // target in the table is listed once, and every one links to the same copy.
+    let paths: Vec<PathBuf> = agents::skill_targets(&dirs)
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect();
+    assert_eq!(
+        paths.iter().collect::<std::collections::HashSet<_>>().len(),
+        paths.len()
+    );
+    assert!(paths.contains(&dirs.agent_home.join(".agents/skills/crtalo")));
+
+    let (first, _) = integrate::link_skills(&dirs, &everyone, false);
+    for agent in Agent::ALL {
+        assert_eq!(outcome_of(&first, agent), SkillOutcome::Linked);
+        assert!(is_link_to(&agent.skill_path(&dirs), &canonical));
+    }
+
+    let (second, warnings) = integrate::link_skills(&dirs, &everyone, false);
+    assert!(warnings.is_empty());
+    for agent in Agent::ALL {
+        assert_eq!(outcome_of(&second, agent), SkillOutcome::AlreadyLinked);
+    }
+    let _ = fs::remove_dir_all(home);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_persons_own_crtalo_folder_or_link_is_left_alone_and_reported_shadowed() {
+    let home = scratch("shadowed");
+    let dirs = dirs_in(&home);
+    install_skill(&dirs).expect("shared copy");
+    let mine = Agent::Claude.skill_path(&dirs);
+    fs::create_dir_all(&mine).expect("own folder");
+    fs::write(mine.join("SKILL.md"), "mine").expect("own file");
+    let elsewhere = home.join("my-skills/crtalo");
+    fs::create_dir_all(&elsewhere).expect("own target");
+    let linked_away = Agent::Codex.skill_path(&dirs);
+    fs::create_dir_all(linked_away.parent().unwrap()).expect("codex skills");
+    std::os::unix::fs::symlink(&elsewhere, &linked_away).expect("own link");
+    let present = |agent: Agent| matches!(agent, Agent::Claude | Agent::Codex);
+
+    let (links, warnings) = integrate::link_skills(&dirs, &present, false);
+
+    assert!(warnings.is_empty());
+    assert_eq!(outcome_of(&links, Agent::Claude), SkillOutcome::Shadowed);
+    assert_eq!(outcome_of(&links, Agent::Codex), SkillOutcome::Shadowed);
+    assert_eq!(
+        fs::read_to_string(mine.join("SKILL.md")).expect("own file kept"),
+        "mine"
+    );
+    assert!(is_link_to(&linked_away, &elsewhere), "own link kept");
+    let line = links
+        .iter()
+        .find(|l| l.agent == Agent::Claude)
+        .unwrap()
+        .line();
+    assert!(line.contains("left") && line.contains("your own"), "{line}");
+    let _ = fs::remove_dir_all(home);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_legacy_managed_opencode_copy_is_replaced_by_a_link() {
+    let home = scratch("legacy");
+    let dirs = dirs_in(&home);
+    install_skill(&dirs).expect("shared copy");
+    let legacy = Agent::OpenCode.skill_path(&dirs);
+    fs::create_dir_all(&legacy).expect("legacy folder");
+    fs::write(legacy.join("VERSION"), "0.4.0").expect("legacy VERSION");
+    fs::write(legacy.join("SKILL.md"), "old copy").expect("legacy file");
+    let present = |agent: Agent| agent == Agent::OpenCode;
+
+    let (links, warnings) = integrate::link_skills(&dirs, &present, false);
+
+    assert!(warnings.is_empty());
+    assert_eq!(outcome_of(&links, Agent::OpenCode), SkillOutcome::Replaced);
+    assert!(is_link_to(&legacy, &agents::canonical_skill_dir(&dirs)));
+    let _ = fs::remove_dir_all(home);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_to_the_shared_copy_is_recreated() {
+    let home = scratch("dangling");
+    let dirs = dirs_in(&home);
+    let canonical = agents::canonical_skill_dir(&dirs);
+    let path = Agent::Claude.skill_path(&dirs);
+    fs::create_dir_all(path.parent().unwrap()).expect("claude skills");
+    std::os::unix::fs::symlink(&canonical, &path).expect("dangling link");
+    let present = |agent: Agent| agent == Agent::Claude;
+
+    let (links, _) = integrate::link_skills(&dirs, &present, false);
+
+    assert_eq!(outcome_of(&links, Agent::Claude), SkillOutcome::Linked);
+    assert!(is_link_to(&path, &canonical));
+    let _ = fs::remove_dir_all(home);
+}
+
+#[test]
+fn copies_are_made_where_links_are_not_used() {
+    let home = scratch("copy");
+    let dirs = dirs_in(&home);
+    install_skill(&dirs).expect("shared copy");
+    let present = |agent: Agent| agent == Agent::Gemini;
+
+    let (links, warnings) = integrate::link_skills(&dirs, &present, true);
+
+    assert!(warnings.is_empty());
+    assert_eq!(outcome_of(&links, Agent::Gemini), SkillOutcome::Copied);
+    let copied = Agent::Gemini.skill_path(&dirs);
+    assert!(copied.is_dir());
+    assert!(fs::symlink_metadata(&copied).unwrap().file_type().is_dir());
+    for file in skill::FILES {
+        assert_eq!(
+            fs::read_to_string(copied.join(file.path)).expect(file.path),
+            file.text
+        );
+    }
     let _ = fs::remove_dir_all(home);
 }
 
