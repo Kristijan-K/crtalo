@@ -4,12 +4,14 @@
 //! and the only process start happen after the person presses the explicit confirmation buttons;
 //! that work runs off the UI thread and reports back through a channel.
 use super::{AppState, Modal};
-use crate::ai;
+use crate::agents::Agent;
+use crate::service_manager::SystemRunner;
 use crate::setup_assistant::{
     self, AuthenticatedProbeConsent, Check, CheckId, Environment, InspectionConfig, LiveMode,
     Report, RunningService, ServiceReachability, ServiceStartOptions, SetupPaths, SetupPreview,
-    StartConsent, UserConsent,
+    StartConsent, UserConsent, find_program,
 };
+use crate::{ai, connect, paths};
 use rune::{TextEdit, Tx};
 use std::sync::mpsc::{self, Receiver};
 
@@ -19,6 +21,12 @@ pub const LAST_STEP: usize = 1;
 enum Event {
     Report(Box<Report>),
     Started(Box<Result<RunningService, String>>),
+}
+
+/// The result of one agent's connect command, run off the UI thread.
+pub struct AgentEvent {
+    agent: Agent,
+    result: Result<String, String>,
 }
 
 /// What the setup guide knows between frames. None of it is saved with the drawing.
@@ -39,9 +47,27 @@ pub struct SetupGuide {
     pub show_manual: bool,
     service: Option<RunningService>,
     events: Option<Receiver<Event>>,
+    /// The agents on PATH that Settings can connect. Refreshed when Settings opens; OpenCode is
+    /// connected from its own part of the section, so it is not listed here.
+    pub agents: Vec<Agent>,
+    /// The agent whose connect command is running, if one is.
+    pub agent_busy: Option<Agent>,
+    /// The result of the last connect, for the person to read.
+    pub agent_message: Option<String>,
+    agent_events: Option<Receiver<AgentEvent>>,
 }
 
 impl SetupGuide {
+    /// Lists the agents on PATH that have a connect command. Only PATH is read; no agent runs.
+    pub fn refresh_agents(&mut self) {
+        let path = std::env::var_os("PATH");
+        self.agents = Agent::ALL
+            .into_iter()
+            .filter(|agent| *agent != Agent::OpenCode)
+            .filter(|agent| find_program(path.as_deref(), agent.program()).is_some())
+            .collect();
+    }
+
     /// Begin a fresh visit. A service this window started stays tracked.
     pub fn reset_for_visit(&mut self) {
         self.step = 0;
@@ -494,10 +520,103 @@ impl AppState {
     }
 }
 
+impl AppState {
+    /// The person pressed Connect for one agent. The press is the consent: the agent's own add
+    /// command runs on a worker thread, and its result is shown when it finishes.
+    pub fn connect_agent(&mut self, agent: Agent) {
+        if self.setup.agent_busy.is_some() {
+            return;
+        }
+        self.setup.agent_message = None;
+        let (tx, rx) = mpsc::channel();
+        self.setup.agent_events = Some(rx);
+        self.setup.agent_busy = Some(agent);
+        let launcher = paths::launcher_path();
+        let waker = self.waker.clone();
+        let spawned = std::thread::Builder::new()
+            .name("crtalo-agent-connect".into())
+            .spawn(move || {
+                let result = connect::add(agent, &launcher, &SystemRunner);
+                let _ = tx.send(AgentEvent { agent, result });
+                ai::wake(&waker);
+            });
+        if let Err(error) = spawned {
+            self.setup.agent_busy = None;
+            self.setup.agent_message = Some(format!("Cannot start the connection: {error}"));
+        }
+    }
+
+    /// Drain the finished connect command. Called from the frame poll.
+    pub(super) fn poll_agent_connect(&mut self) -> bool {
+        let Some(rx) = &self.setup.agent_events else {
+            return false;
+        };
+        let event = match rx.try_recv() {
+            Ok(event) => event,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            // The worker ended without an answer (it panicked): do not leave the button busy.
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.setup.agent_events = None;
+                self.setup.agent_busy = None;
+                self.setup.agent_message = Some("The connection stopped unexpectedly.".into());
+                return true;
+            }
+        };
+        self.setup.agent_events = None;
+        self.setup.agent_busy = None;
+        self.setup.agent_message = Some(match event.result {
+            Ok(message) => format!("{} {}", message, restart_hint(event.agent)),
+            Err(message) => message,
+        });
+        true
+    }
+}
+
+/// What to do after a connect: an agent that was already open reads its MCP list only when it starts.
+fn restart_hint(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude | Agent::Codex | Agent::Agy | Agent::Gemini => {
+            "Start a new chat in it to use Crtalo."
+        }
+        Agent::OpenCode => "",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::tests::state;
+
+    #[test]
+    fn a_finished_connect_clears_the_busy_mark_and_shows_its_result() {
+        let mut s = state();
+        let (tx, rx) = mpsc::channel();
+        s.setup.agent_events = Some(rx);
+        s.setup.agent_busy = Some(Agent::Claude);
+        assert!(!s.poll_agent_connect(), "nothing has finished yet");
+        tx.send(AgentEvent {
+            agent: Agent::Claude,
+            result: Ok("Connected Claude Code.".into()),
+        })
+        .unwrap();
+        assert!(s.poll_agent_connect());
+        assert_eq!(s.setup.agent_busy, None);
+        let message = s.setup.agent_message.clone().unwrap();
+        assert!(message.starts_with("Connected Claude Code."), "{message}");
+        assert!(message.contains("Start a new chat"), "{message}");
+
+        // A worker that ends without an answer must not leave the button busy.
+        let (tx, rx) = mpsc::channel::<AgentEvent>();
+        s.setup.agent_events = Some(rx);
+        s.setup.agent_busy = Some(Agent::Codex);
+        drop(tx);
+        assert!(s.poll_agent_connect());
+        assert_eq!(s.setup.agent_busy, None);
+        assert_eq!(
+            s.setup.agent_message.as_deref(),
+            Some("The connection stopped unexpectedly.")
+        );
+    }
 
     fn report_with(probe: ServiceReachability) -> Report {
         Report {

@@ -165,6 +165,18 @@ impl Agent {
     }
 }
 
+/// The header the stdio bridge sends with every forwarded request, carrying the `clientInfo.name`
+/// of the agent's `initialize` request.
+pub const CLIENT_HEADER: &str = "X-Crtalo-Client";
+
+/// The holder label for a chat, from the client that sent the request: the bridge's
+/// `X-Crtalo-Client` first, then the `User-Agent` of a direct HTTP client. A client neither
+/// recognises is "Agent chat".
+pub fn holder_label(x_client: Option<&str>, user_agent: Option<&str>) -> String {
+    let known = |name: Option<&str>| name.and_then(Agent::from_client_name);
+    Agent::chat_label(known(x_client).or(known(user_agent)))
+}
+
 /// The one real copy of the skill. Each agent's skills folder links to it (or holds a copy where
 /// links are not available), so an update changes every agent at once.
 pub fn canonical_skill_dir(dirs: &Dirs) -> PathBuf {
@@ -291,5 +303,23 @@ mod tests {
         assert_eq!(Agent::from_client_name("mystery"), None);
         assert_eq!(Agent::chat_label(Some(Agent::Claude)), "Claude Code chat");
         assert_eq!(Agent::chat_label(None), "Agent chat");
+    }
+
+    #[test]
+    fn a_chat_is_labelled_by_the_client_that_sent_the_request() {
+        // The bridge's header names the agent; a direct HTTP client is identified by User-Agent.
+        assert_eq!(
+            holder_label(Some("claude-code"), Some("node")),
+            "Claude Code chat"
+        );
+        assert_eq!(holder_label(None, Some("opencode/1.2.3")), "OpenCode chat");
+        assert_eq!(holder_label(Some("codex-mcp-client"), None), "Codex chat");
+        // An unknown bridge name falls back to the User-Agent, then to the generic label.
+        assert_eq!(
+            holder_label(Some("mystery"), Some("gemini-cli/0.9")),
+            "Gemini CLI chat"
+        );
+        assert_eq!(holder_label(Some("mystery"), Some("curl/8")), "Agent chat");
+        assert_eq!(holder_label(None, None), "Agent chat");
     }
 }

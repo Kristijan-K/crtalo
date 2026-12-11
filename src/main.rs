@@ -6,6 +6,7 @@ mod ai;
 mod app;
 mod architecture;
 mod assets;
+mod bridge;
 mod camera;
 mod canvas_api;
 // Phase 1 builds the core and its tests; phase 2 takes claims in the running app.
@@ -15,6 +16,7 @@ mod chart_source;
 mod claims;
 #[cfg(test)]
 mod compat_tests;
+mod connect;
 mod content;
 mod export;
 mod file_lease;
@@ -85,10 +87,12 @@ fn main() {
     // Subcommands run before the window or the service starts, so they never need a display.
     let args: Vec<String> = std::env::args().skip(1).collect();
     type Subcommand = fn(&[String]) -> Option<Result<(), String>>;
-    let subcommands: [(&str, Subcommand); 3] = [
+    let subcommands: [(&str, Subcommand); 5] = [
         ("install", install::run_cli),
         ("service", service_manager::run_cli),
         ("migrate", migrate::run_cli),
+        ("mcp", bridge::run_cli),
+        ("connect", connect::run_cli),
     ];
     for (name, run) in subcommands {
         if let Some(result) = run(&args) {

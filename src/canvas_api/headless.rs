@@ -837,9 +837,11 @@ fn accept_external(
     )
 }
 
-pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
+/// Runs one tool. `client` names the agent making the call (see `agents::holder_label`): a chat
+/// that draws in a window is labelled with it.
+pub(super) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Option<Value> {
     Some(match name {
-        "canvas_open" => result(open(s, args)),
+        "canvas_open" => result(open(s, args, client)),
         "list" => result(list(s, args)),
         "stamps" => result(stamps(args, crate::stamps::dir())),
         "wait" => result(wait(s, args)),
@@ -851,6 +853,12 @@ pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
         | "edit_content" | "timeline_edit" | "chart_edit" => result(drawing_call(s, name, args)),
         _ => return None,
     })
+}
+
+/// The tool entry for callers that do not say which agent they are (tests).
+#[cfg(test)]
+pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
+    tool_as(s, name, args, &crate::agents::holder_label(None, None))
 }
 
 /// Crtalo's own folders and the job root: a project folder may not be inside any of them.
@@ -936,7 +944,7 @@ fn adopt(s: &Service, folder: &str, file: &str) -> Result<String, String> {
 
 const PRIVATE_WARNING: &str = "Saved in Crtalo's private folder. Pass folder (your working directory) to keep drawings and exports in <folder>/.crtalo/drawings.";
 
-fn open(s: &Service, args: &Value) -> Result<Value, Value> {
+fn open(s: &Service, args: &Value, client: &str) -> Result<Value, Value> {
     let mut p = Problems::default();
     let a = Object::read(
         args,
@@ -1076,15 +1084,8 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
             None => None,
         }
         .ok_or_else(|| failure("No window currently allows drawing from chats"))?;
-        let opened = live::open(
-            &selected,
-            "Crtalo headless",
-            &brief,
-            mode.name(),
-            scope.as_ref(),
-            wait,
-        )
-        .map_err(failure)?;
+        let opened = live::open(&selected, client, &brief, mode.name(), scope.as_ref(), wait)
+            .map_err(failure)?;
         let live_id = opened["id"]
             .as_str()
             .ok_or_else(|| failure("Invalid live window response"))?
@@ -2864,6 +2865,36 @@ mod tests {
         assert_eq!(state["other_claims"][0]["label"], "Right");
         assert!(state["you_may"].as_str().unwrap().contains("region"));
 
+        bridge.disable();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_chat_reaches_the_window_labelled_by_the_agent_that_opened_it() {
+        let (service, windows, root) = live_service();
+        let mut bridge = live::LiveBridge::in_directory(windows, Arc::new(Mutex::new(None)));
+        bridge.enable("Fake window").unwrap();
+        let asked = std::thread::spawn({
+            let service = service.clone();
+            move || {
+                tool_as(
+                    &service,
+                    "canvas_open",
+                    &json!({"live":true}),
+                    &crate::agents::holder_label(Some("claude-code"), None),
+                )
+                .unwrap()
+            }
+        });
+        match bridge.wait_event(Duration::from_secs(5)) {
+            Some(live::LiveEvent::Open { client, reply, .. }) => {
+                assert_eq!(client, "Claude Code chat");
+                reply.send(Err("refused for this test".into())).unwrap();
+            }
+            other => panic!("{other:?}"),
+        }
+        let refused = asked.join().unwrap();
+        assert_eq!(refused["isError"], true, "{refused}");
         bridge.disable();
         let _ = fs::remove_dir_all(root);
     }
