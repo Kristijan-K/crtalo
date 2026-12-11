@@ -36,6 +36,7 @@ serde_yaml_ng = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 # zlib for PDF streams (FlateDecode). Already in the lock file through flate2 and image.
 miniz_oxide = "0.9.1"
+psychoscript = { version = "0.7", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -31,6 +31,7 @@ mod revise;
 pub mod rpc;
 pub mod scenes;
 mod schema;
+pub mod script;
 pub mod segments;
 mod shapes;
 pub(crate) mod skill;
