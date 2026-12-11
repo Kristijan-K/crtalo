@@ -595,7 +595,6 @@ fn divider(p: &Palette) -> El {
     el().h(1.0).w_full().fill(p.border)
 }
 
-/// The switch for the check on launch, with the day of the last check under it.
 /// The agents on PATH that Settings can connect, one row each, with the exact command and a Connect
 /// button. The press runs the command; nothing runs before it.
 fn agent_connections(s: &AppState, p: &Palette) -> El {
@@ -623,11 +622,13 @@ fn agent_row(s: &AppState, p: &Palette, agent: Agent) -> El {
         .gap(10.0)
         .items_center()
         .child(
+            // The command can be long; it is cut short so the Connect button always shows.
             col()
                 .gap(2.0)
                 .grow(1.0)
+                .min_w(0.0)
                 .child(text(agent.name()).font(type_::BODY).color(p.ink))
-                .child(small(p, command)),
+                .child(small(p, command).truncate()),
         )
         .child(
             button(p, if busy { "Connecting…" } else { "Connect" }, true)
@@ -647,6 +648,7 @@ fn agent_key(agent: Agent) -> &'static str {
     }
 }
 
+/// The switch for the check on launch, with the day of the last check under it.
 fn update_check_row(s: &AppState, p: &Palette) -> El {
     let on = s.settings.update_check_on_launch;
     let now = std::time::SystemTime::now()
