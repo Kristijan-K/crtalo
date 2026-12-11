@@ -23,6 +23,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Changed
 
+- `shapes` takes `align` (`left`, `center`, `right`) per shape. A `text` box grows downwards to fit its label, so a label taller than its box no longer vanishes, and a label that still does not fit warns `text_clipped` with the height it needs. A frame made by `shapes` has no "Frame" tag unless it is given a `label`.
 - `canvas_open` with `id` and `size` resizes the page of an existing drawing (from its top left; nothing moves and the revision stays) and answers `resized: true`. It used to ignore the size.
 - Still pictures (`look`, PNG and PDF export) keep a target up to 8:1 instead of padding it to 3:1, and a PNG of a wide drawing without a size gets up to 4096 pixels so its short side is about 540. A row of slides is no longer a thin strip in mostly empty paper.
 - The `scenes` schema says `order` starts at 1.

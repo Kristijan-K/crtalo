@@ -675,6 +675,38 @@ pub fn fit_text_box(e: &mut Element) {
     }
 }
 
+/// The box height a label needs to show in full, or `None` when it already shows in full (or has no
+/// label). A `text` box is grown by `fit_text_box` when it is made, so for it this is the height
+/// its words need. For other shapes it is the height at the font size they were given, with their
+/// own inset: a label that only fits by shrinking does not count.
+pub fn height_needed(e: &Element) -> Option<f32> {
+    let content = e.label.as_deref().filter(|t| !t.trim().is_empty())?;
+    let size = geometry::font_size(e);
+    let placed = place(e);
+    // A text box always draws its first line now, so its height is measured from its words.
+    if let Some(p) = placed.as_ref().filter(|_| e.kind != "text") {
+        let whole = wrap(content, p.look, p.width, MAX_LINES).lines.len();
+        if p.lines.len() >= whole {
+            return None;
+        }
+    }
+    let look = Type {
+        font: geometry::font(e),
+        size,
+        weight: if e.kind == "sticky" { 450.0 } else { 550.0 },
+    };
+    let width = placed.as_ref().map_or(e.w, |p| p.width);
+    let lines = wrap(content, look, width, MAX_LINES).lines.len().max(1) as f32;
+    let words = lines * size * LINE;
+    let needed = match e.kind.as_str() {
+        "text" => words,
+        "sticky" => words + 2.0 * (e.w.min(words + 28.0) * 0.1).min(14.0),
+        _ => words + 8.0,
+    };
+    let needed = needed.ceil();
+    (needed.is_finite() && needed > e.h + 0.5).then_some(needed)
+}
+
 /// `content` set as the label of `e`, with the font, size, weight, align and wrap width that
 /// `place` gives `e`. An inline editor shows the live text with this, so the text it covers is
 /// the text the canvas draws once it is saved. Empty text is one blank line, where the first line
@@ -687,8 +719,10 @@ pub fn place_text(e: &Element, content: &str) -> Option<Placed> {
     };
     let align = geometry::align(e);
     if e.kind == "text" {
-        let limit = (e.h / (look.size * LINE)).floor() as usize;
-        if e.w <= 0.0 || limit == 0 {
+        // A box shorter than one line still shows its first line, hanging below the box, rather than
+        // losing the words: a text box is grown to its words when it is made (see `fit_text_box`).
+        let limit = ((e.h / (look.size * LINE)).floor() as usize).max(1);
+        if e.w <= 0.0 {
             return None;
         }
         let wrapped = wrap(content, look, e.w, limit);
@@ -831,7 +865,14 @@ mod tests {
         assert!(placed.lines.last().unwrap().ends_with('…'));
         assert!(widest(&placed.lines, placed.look) <= 100.5);
         e.h = 20.0;
-        assert!(place(&e).is_none(), "a fixed-size line cannot fit");
+        assert_eq!(
+            place(&e)
+                .expect("a text box shorter than one line still shows it")
+                .lines
+                .len(),
+            1,
+            "one line, hanging below the box, rather than nothing"
+        );
         e.h = 400.0;
         assert!(place(&e).unwrap().at[1] > 0.0);
         let mut small = Element::new("rect", 0.0, 0.0);
@@ -917,7 +958,8 @@ mod tests {
 
         // Increasing size past `h / LINE` used to make `place` return `None`.
         e.style.font_size = Some(80.0);
-        assert!(place(&e).is_none());
+        // Too tall for its box: the first line still shows, hanging below the box, never nothing.
+        assert!(place(&e).is_some(), "text stays visible");
         fit_text_box(&mut e);
         let placed = place(&e).expect("text stays visible after fitting");
         assert_eq!(placed.lines, ["asdas"]);
@@ -928,5 +970,39 @@ mod tests {
         e.style.font = Some(Font::Hand);
         fit_text_box(&mut e);
         assert_eq!(place(&e).expect("hand fits").lines, ["asdas"]);
+    }
+
+    #[test]
+    fn a_label_too_tall_for_its_box_reports_the_height_it_needs() {
+        let mut e = Element::new("rect", 0.0, 0.0);
+        (e.w, e.h) = (160.0, 30.0);
+        e.label = Some("Hello".into());
+        e.style.font_size = Some(40.0);
+        assert!(place(&e).is_none(), "the label is not drawn at this height");
+        let need = height_needed(&e).expect("a label too tall for its box reports its height");
+        assert_eq!(need, 60.0);
+        e.h = need;
+        assert!(
+            place(&e).is_some(),
+            "the label is drawn at the height it needs"
+        );
+        assert_eq!(height_needed(&e), None);
+
+        // Text that only fits by shrinking is shown in full, so it is not reported.
+        e.style.font_size = None;
+        e.h = 30.0;
+        assert_eq!(height_needed(&e), None);
+    }
+
+    #[test]
+    fn a_text_box_grown_by_fit_has_no_height_to_report() {
+        let mut e = Element::new("text", 0.0, 0.0);
+        (e.w, e.h) = (900.0, 60.0);
+        e.label = Some("Quarterly results".into());
+        e.style.font_size = Some(48.0);
+        assert!(height_needed(&e).is_some());
+        fit_text_box(&mut e);
+        assert!(place(&e).is_some());
+        assert_eq!(height_needed(&e), None);
     }
 }
