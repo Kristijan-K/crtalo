@@ -317,6 +317,7 @@ fn shapes() -> Tool {
                     "fill_style": choice(FillStyle::NAMES),
                     "text_color": {"type":"string"},
                     "font_size": number(),
+                    "align": choice(Align::NAMES),
                     "hand": choice(Hand::NAMES),
                     "group": {"type":"string"},
                 }))),
@@ -1193,12 +1194,12 @@ mod tests {
         // The headless cap grew by about 130 bytes more for the project folder: folder and file on canvas_open,
         // folder on list, and the sentence that asks for folder in canvas_open's description. It grew
         // by about 80 bytes more for folder on create_drawing, and by about 70 more for scenes
-        // order starting at 1 and canvas_open resizing an existing page, and by about 60 more for
-        // finish accept.
+        // order starting at 1 and canvas_open resizing an existing page, by about 60 more for
+        // finish accept, and by about 50 more for align on each shapes item (left, center or right).
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 38_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 45_000,
+            size(Profile::Headless) <= 45_100,
             "{}",
             size(Profile::Headless)
         );
