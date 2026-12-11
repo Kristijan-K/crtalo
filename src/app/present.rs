@@ -1206,16 +1206,10 @@ impl AppState {
         // presentation intro; the existing replay-close path restarts the full slide hold.
         self.presentation_intro = None;
         self.presentation_frame = None;
-        let speed = self
-            .store
-            .document
-            .meta
-            .slides
-            .as_ref()
-            .map_or(1.0, |settings| settings.intro_speed);
+        let settings = self.store.document.meta.slides.clone().unwrap_or_default();
+        let speed = settings.intro_speed;
         self.open_replay_document(document, super::Speed::nearest(speed));
-        // Integration hook: feed settings.intro_pencil to the future ReplayBar show-tip setter
-        // here once that option is merged; this worktree does not depend on its unmerged field.
+        self.set_replay_show_tip(settings.intro_pencil);
         // The replay holds the clock until it closes, when the slide's time starts again in full.
         if self.modal == Modal::Replay {
             if let Some(p) = self.slideshow.as_mut() {
@@ -2305,6 +2299,63 @@ mod tests {
     }
 
     #[test]
+    fn a_second_navigation_interrupts_a_glide_and_reschedules_intro_at_the_new_landing() {
+        let mut a = scene("a", 1, 0.0, 0.0, None, Transition::Cut);
+        let b = scene("b", 2, 400.0, 0.0, None, Transition::Glide);
+        let c = scene("c", 3, 800.0, 0.0, None, Transition::Glide);
+        a.scene.as_mut().unwrap().show_for = Some(2.0);
+        let mut s = state();
+        s.store = Store::new(Document {
+            elements: vec![
+                a,
+                rect_at("one", 20.0, 20.0),
+                b,
+                rect_at("two", 420.0, 20.0),
+                c,
+                rect_at("three", 820.0, 20.0),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        enable_intro(&mut s, 0.5, 2.0);
+        s.start_presenting(&mut Tx::default());
+        let t = s.presentation_intro.as_ref().unwrap().started + secs(0.1);
+        s.present_go_at(1, t);
+        let first_landing = s.slideshow.as_ref().unwrap().landed;
+        let carried = s.presentation_frame.clone().unwrap();
+        let interrupted = t + secs(0.2);
+        s.present_go_at(2, interrupted);
+        let second_landing = interrupted + super::MOVE;
+        assert_eq!(
+            s.presentation_intro.as_ref().unwrap().started,
+            second_landing
+        );
+        s.tick_presentation(first_landing);
+        assert_eq!(
+            s.presentation_intro.as_ref().unwrap().started,
+            second_landing,
+            "the cancelled visit cannot start its intro"
+        );
+        assert_eq!(s.presentation_frame.as_ref(), Some(&carried));
+        s.tick_presentation(second_landing);
+        assert!(
+            !s.presentation_frame
+                .as_ref()
+                .unwrap()
+                .elements
+                .iter()
+                .any(|e| e.id == "one" || e.id == "two")
+        );
+        assert!(
+            s.presentation_intro_cache[&2]
+                .source
+                .elements
+                .iter()
+                .any(|e| e.id == "three")
+        );
+    }
+
+    #[test]
     fn empty_slides_skip_intro_and_one_slide_loop_replays_intro_each_visit() {
         let mut empty = state();
         empty.store = Store::new(Document {
@@ -2397,12 +2448,23 @@ mod tests {
             s.replay_bar.as_ref().unwrap().speed,
             super::super::Speed::Two
         );
+        assert!(s.replay_bar.as_ref().unwrap().show_tip);
         assert_eq!(s.modal, Modal::Replay);
         s.close_replay();
         assert_eq!(
             s.store.document.viewport, original_view,
             "closing manual R restores the editor camera"
         );
+    }
+
+    #[test]
+    fn manual_r_honors_saved_hidden_pencil() {
+        let mut s = intro_scene_deck();
+        enable_intro(&mut s, 3.0, 1.0);
+        s.store.document.meta.slides.as_mut().unwrap().intro_pencil = false;
+        s.start_presenting(&mut Tx::default());
+        s.replay_slide();
+        assert!(!s.replay_bar.as_ref().unwrap().show_tip);
     }
 
     #[test]
