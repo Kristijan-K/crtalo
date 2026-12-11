@@ -598,6 +598,19 @@ impl Draft {
         exact
     }
 
+    /// Adds elements at an index of the document. An index among elements already on the canvas
+    /// is raised to the first new element, as `insert` does. Returns whether the index was kept.
+    pub fn insert_at(&self, next: &mut Document, elements: Vec<Element>, index: usize) -> bool {
+        let first_new = next
+            .elements
+            .iter()
+            .position(|e| !self.is_fixed(&e.id))
+            .unwrap_or(next.elements.len());
+        let at = index.max(first_new).min(next.elements.len());
+        next.elements.splice(at..at, elements);
+        at == index
+    }
+
     /// Accepts the next state of the drawing, or explains why not.
     pub(super) fn accept(
         &mut self,
@@ -629,11 +642,25 @@ impl Draft {
         }
         // An element id and a group name are looked up by the same word, so one name cannot be both.
         // Only a clash this change makes is refused; one a drawing already had is left alone.
+        // Every new clash is named at once, so one fix clears them all.
         let before = name_clashes(&self.document);
-        if let Some(name) = name_clashes(&next).difference(&before).next() {
-            return refuse(format!(
-                "{name:?} would be both an element id and a group name; give the element or the group another name"
-            ));
+        let clashes: Vec<String> = name_clashes(&next)
+            .difference(&before)
+            .map(|name| format!("{name:?}"))
+            .collect();
+        match clashes.as_slice() {
+            [] => {}
+            [name] => {
+                return refuse(format!(
+                    "{name} would be both an element id and a group name; give the element or the group another name"
+                ));
+            }
+            names => {
+                return refuse(format!(
+                    "{} would each be both an element id and a group name; give those elements or groups other names",
+                    names.join(", ")
+                ));
+            }
         }
         let (delete_ids, upsert_elements) = diff(&self.base, &next);
         // A lock set during this draft protects the element as much as one the person set
@@ -795,6 +822,24 @@ mod tests {
             "shapes",
             json!({"shapes": [{"id": "lamp", "kind": "rect", "at": [0, 0], "box": [50, 50]}]}),
         );
+    }
+
+    #[test]
+    fn every_new_name_clash_is_named_in_one_refusal() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        let message = fails(
+            &mut d,
+            "draw",
+            json!({"strokes": [
+                {"id": "sky", "group": "sky", "points": [[0, 0], [10, 10]]},
+                {"id": "ground", "group": "ground", "points": [[0, 20], [10, 30]]}
+            ]}),
+        );
+        assert!(
+            message.contains("\\\"sky\\\"") && message.contains("\\\"ground\\\""),
+            "{message}"
+        );
+        assert!(d.document.elements.is_empty());
     }
 
     fn editor(document: Document, mode: Mode, selection: &[&str]) -> Draft {

@@ -11,7 +11,7 @@ A `shapes` call takes two lists, `shapes` and `arrows`. Each shape:
 - `id`: give one whenever an arrow or a later call will refer to it.
 - `kind`: `rect`, `ellipse`, `diamond` (decisions), `text` (a label with no frame), `sticky`, `frame` (a slide, in presentations), `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`.
 - `at` is the top-left point `[x, y]`. `box` is `[w, h]`.
-- `label` is the text. A `text` shape with a long label gets a narrow box and the label is cut with an ellipsis, so give it a `box` wide enough.
+- `label` is the text. A `text` shape with a long label gets a narrow box and the label is cut with an ellipsis, so give it a `box` wide enough. A `text` box grows downwards to fit its label, and `align` sets its alignment; labels are centred by default.
 - `color` (outline), `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `hand` (shapes are `clean` by default in every mode; name a hand only for a hand-drawn diagram), `group`.
 
 Each arrow:
@@ -65,7 +65,7 @@ The pattern in `examples/login-wireframe.json`:
 
 ## Stickies, frames and pasted content
 
-- `sticky` notes and `frame` slides exist. Use them only when the request asks for them.
+- `sticky` notes and `frame` slides exist. Use them only when the request asks for them. A frame made by `shapes` has no tag unless it is given a `label`.
 - `place` adds one source per call: `mermaid` (flowchart, sequence, state, class, ER, `pie` or `xychart-beta`), `svg`, `sql` (CREATE TABLE statements), `table` (CSV or Markdown), `chart`, `timeline`, `markdown`, `code`, `compose`, `openapi`, `excalidraw`, `image` or `stamp`. An import comes out as editable shapes, arrows and tables. `at` is its top-left corner and `box` its size; check the result with `look`.
 - To keep an import on the page, give `at` and `box`: `at` is where its top-left corner goes, and `box` is the width it is scaled to (for a wide flow, `box` 900 or so).
 

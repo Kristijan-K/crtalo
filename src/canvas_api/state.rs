@@ -225,22 +225,36 @@ pub(super) fn finish(draft: &mut Draft, arguments: &Value) -> Outcome {
     let call = Object::read(
         arguments,
         "",
-        &[("summary", &["title", "message"])],
+        &[
+            ("summary", &["title", "message"]),
+            ("accept", &["accepted"]),
+        ],
         &mut problems,
     );
     let summary = call
         .text("summary", 2_000, &mut problems)
         .unwrap_or_default();
+    // Warning codes the agent keeps on purpose, such as off_canvas for a sky that bleeds off the page.
+    let accept = call.strings("accept", 50, &mut problems);
     problems.check()?;
     let warnings = review::final_check(draft);
     if draft.profile == Profile::Headless {
-        return Ok(ToolResult::ok(json!({
+        let (accepted, warnings): (Vec<Value>, Vec<Value>) = warnings.into_iter().partition(|w| {
+            w.get("code")
+                .and_then(Value::as_str)
+                .is_some_and(|code| accept.iter().any(|a| a == code))
+        });
+        let mut answer = json!({
             "finished": warnings.is_empty(),
             "revision": draft.revision,
             "counts": draft.counts(),
             "warnings": warnings,
-            "say": if warnings.is_empty() { "Done. The drawing is saved." } else { "Saved. Fix these if they matter, then finish again." },
-        })));
+            "say": if warnings.is_empty() { "Done. The drawing is saved." } else { "Saved. Fix these if they matter, then finish again; a warning you mean to keep can be named in accept." },
+        });
+        if !accepted.is_empty() {
+            answer["accepted"] = json!(accepted);
+        }
+        return Ok(ToolResult::ok(answer));
     }
     if !draft.changed() && draft.mode != Mode::Tidy && !draft.asked_to_look {
         draft.asked_to_look = true;
@@ -562,6 +576,31 @@ mod tests {
             &mut Recorder::default(),
         );
         assert_eq!(result.pictures.len(), 1);
+    }
+
+    #[test]
+    fn a_headless_finish_can_accept_a_warning_on_purpose() {
+        let mut d = Draft::new(
+            crate::scene::Document::default(),
+            0,
+            Profile::Headless,
+            Mode::Draw,
+        );
+        d.canvas = [0.0, 0.0, 400.0, 300.0];
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"id":"sky","points":[[-50,-50],[450,-50],[450,200]]}]}),
+        );
+        let first = run(&mut d, "finish", json!({}));
+        assert_eq!(first["finished"], false, "{first}");
+        assert!(
+            first["warnings"].to_string().contains("off_canvas"),
+            "{first}"
+        );
+        let kept = run(&mut d, "finish", json!({"accept":["off_canvas"]}));
+        assert_eq!(kept["finished"], true, "{kept}");
+        assert_eq!(kept["accepted"][0]["code"], "off_canvas", "{kept}");
     }
 
     #[test]

@@ -31,6 +31,17 @@ impl Frame {
     }
 }
 
+/// The widest (or tallest) a picture gets before its short side is padded.
+pub const MAX_ASPECT: f32 = 8.0;
+
+/// The long side of a still picture without a size: `base`, or more for a wide target so its
+/// short side gets about `short` pixels, never past 4096.
+pub fn still_max(target: Rect, base: u32, short: u32) -> u32 {
+    let (w, h) = (target[2].max(1.0), target[3].max(1.0));
+    let ratio = (w.max(h) / w.min(h)).min(MAX_ASPECT);
+    base.max((short as f32 * ratio).ceil() as u32).min(4_096)
+}
+
 /// Fits a target rectangle into a picture whose long side is at most max pixels. The rectangle only
 /// ever grows, so nothing the caller asked to see is cut off.
 pub fn frame(target: Rect, scale: Option<f32>, max: u32) -> Frame {
@@ -38,9 +49,10 @@ pub fn frame(target: Rect, scale: Option<f32>, max: u32) -> Frame {
     let [x, y, w, h] = target;
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     let (mut w, mut h) = (w.max(24.0), h.max(24.0));
-    // Very thin strips are hard to read; give them room on the short side.
-    w = w.max(h / 3.0);
-    h = h.max(w / 3.0);
+    // Very thin strips are hard to read; give them room on the short side. Up to 8:1 a target is
+    // kept as it is, so a row of slides or a long timeline is not mostly empty paper.
+    w = w.max(h / MAX_ASPECT);
+    h = h.max(w / MAX_ASPECT);
     let fit = max / w.max(h);
     let mut s = scale.unwrap_or_else(|| fit.min(4.0)).min(fit);
     // The editor's minimum zoom is not a limit on headless --view. Enforcing it here
@@ -414,6 +426,14 @@ pub(super) fn look(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
         "shows": frame.describe(),
         "note": format!("Picture pixel (px,py) is world ({:.2}+px/{:.5}, {:.2}+py/{:.5}).", frame.world[0], frame.scale, frame.world[1], frame.scale),
     });
+    // A picture is at most 1000 pixels on its long side, so a large target cannot get the scale
+    // asked for. Say so, rather than leave a smaller picture unexplained.
+    if let Some(asked) = scale.filter(|s| frame.scale < s * 0.98) {
+        value["scale_reduced"] = json!(format!(
+            "Asked for scale {asked}, shown at {:.3}: a look is at most 1000 pixels on its long side. Crop a smaller part to see it larger.",
+            frame.scale
+        ));
+    }
     let png = match host.look(&request) {
         Ok(png) => png,
         Err(e) => {
@@ -615,6 +635,36 @@ mod tests {
         }
         let f = frame([0.0, 0.0, 1200.0, 800.0], None, 1000);
         assert_eq!(f.px, [1000, 667]);
+    }
+
+    #[test]
+    fn a_look_says_when_it_cannot_give_the_scale_asked_for() {
+        let mut d = super::super::Draft::new(
+            crate::scene::Document::default(),
+            0,
+            super::super::Profile::Headless,
+            super::super::Mode::Draw,
+        );
+        let wide =
+            super::super::testing::run(&mut d, "look", json!({"crop":[0,0,7000,700],"scale":0.3}));
+        assert!(wide["scale_reduced"].is_string(), "{wide}");
+        let fits =
+            super::super::testing::run(&mut d, "look", json!({"crop":[0,0,700,400],"scale":1}));
+        assert!(fits.get("scale_reduced").is_none(), "{fits}");
+    }
+
+    #[test]
+    fn a_row_of_slides_is_framed_without_empty_bands() {
+        // Five 1280x720 slides with 160 gaps: about 9.8:1.
+        let deck = [0.0, 0.0, 7040.0, 720.0];
+        let f = frame(deck, None, 1000);
+        let aspect = f.world[2] / f.world[3];
+        assert!((aspect - MAX_ASPECT).abs() < 0.1, "{f:?}");
+        assert!(geometry::inside(deck, f.world, 0.5));
+        // A still export of it gets a long side big enough for a readable short side.
+        assert_eq!(still_max(deck, 1600, 540), 4_096);
+        assert_eq!(still_max([0.0, 0.0, 1200.0, 800.0], 1600, 540), 1600);
+        assert_eq!(still_max([0.0, 0.0, 4000.0, 1000.0], 1600, 540), 2160);
     }
 
     #[test]

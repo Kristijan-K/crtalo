@@ -12,6 +12,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
+- Experimental `script` tool, behind `CRTALO_SCRIPT=1` (psychoscript, a confined JavaScript interpreter). One call runs a program against a drawing: `canvas.<tool>(args)` calls every drawing tool, `layout.row`, `column`, `grid` and `center` return slots, and `canvas.state`, `element` and `ids` read the drawing. The whole program is one transaction: one save and one revision, or nothing saved after an uncaught error or a limit. The agent guide is `scripting.md`.
 - The in-app AI panel can run Claude Code, Codex, Antigravity (`agy`) or Gemini CLI as well as OpenCode. Choose the agent with the **Agent** button in **AI & chat setup**; the agents found on your PATH are marked. The panel still runs one agent with no switching per prompt.
 - The model field works for every agent: for OpenCode it is `provider/model`, for the others it is that agent's own model name, and an empty field uses the agent's default. Claude Code offers `sonnet`, `opus` and `haiku`.
 - Each agent's run reaches Crtalo's canvas tools through its own endpoint, `/mcp/run/<id>` on the local service, with the same bearer token.
@@ -22,15 +23,35 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Changed
 
+- `shapes` takes `align` (`left`, `center`, `right`) per shape. A `text` box grows downwards to fit its label, so a label taller than its box no longer vanishes, and a label that still does not fit warns `text_clipped` with the height it needs. A frame made by `shapes` has no "Frame" tag unless it is given a `label`.
+- `canvas_open` with `id` and `size` resizes the page of an existing drawing (from its top left; nothing moves and the revision stays) and answers `resized: true`. It used to ignore the size.
+- Still pictures (`look`, PNG and PDF export) keep a target up to 8:1 instead of padding it to 3:1, and a PNG of a wide drawing without a size gets up to 4096 pixels so its short side is about 540. A row of slides is no longer a thin strip in mostly empty paper.
+- The `scenes` schema says `order` starts at 1.
+- `revise` move, scale and rotate carry the colour areas (`fill`) of the outlines they change, and `replace` reshapes a colour area that filled exactly the replaced closed outline; one filled from several strokes gets a `stale_fill` warning. Colour used to stay behind.
+- A change that would make several names both an element id and a group name names them all in one refusal.
+- `export` accepts `scope: "scenes"` with `pages: "scenes"` (the slide deck), and the refusal for other scopes says what to send.
+- `script` takes `library`: helper code kept with the drawing and run before every later program (error lines stay the program's own), and programs get `memory` (get, set, delete, all), JSON kept with the drawing. Both change only when a run succeeds.
+- `text_clipped` is not reported for arrow and line labels, which have no box to size.
+- `fill` with `fills` takes `color`, `style`, `angle`, `size`, `opacity` and `hand` beside the list as every item's default.
+- A `draw`, `fill` or `shapes` answer past 60 new elements lists the rest in `more_ids`.
+- `wait` shows the exported PNG once there is one, instead of the last look.
+- `finish` takes `accept`, warning codes kept on purpose (such as `off_canvas` for a background that bleeds off the page), so a drawing can finish with them.
+- `export` with only `width` or only `height` works out the other side from the target's shape.
+- `look` answers `scale_reduced` when the picture cannot reach the scale asked for.
+- `canvas_open` with `id` and `paper` changes the paper of an existing drawing.
+- `script`: every `canvas.<tool>` answer has a `warnings` list, empty when there are none, so `r.warnings.map` never throws.
+- `script`: results carry up to six pictures, repeated warnings collapse to the latest with `repeated`, a no-look warning answered by a later look is dropped, and an id deleted earlier in a program is free again.
 - Settings show **Agent: <name> · <model or default>**. The OpenCode server line appears only when OpenCode is the agent.
 - The Crtalo skill is written once, to the data folder, and linked into the skills folder of every coding agent on the machine that is set up: OpenCode, Claude Code, Codex, Antigravity and Gemini CLI. Windows copies it instead of linking. An update changes every agent at once.
 - A `crtalo` folder or link that is yours, in an agent's skills folder, is left alone and reported as shadowed. Uninstall removes only the links to Crtalo's copy and Crtalo's own copies.
 - `crtalo doctor` checks the skill once per agent it finds: linked to this build, stale, missing, or shadowed by your own folder.
 - A chat that draws in a window is labelled by the agent that sent it, such as "Claude Code chat", instead of always "OpenCode chat". A client Crtalo does not recognise is "Agent chat".
 - Settings > OpenCode connection is now Settings > Agent connections, and its switch reads "Let agent chats draw in this window". It is still off by default.
+- `fill` stacks colour areas by size: a larger area lies under a smaller one, so a window filled inside a building lies on top of it, and a background filled last goes behind the colour it contains instead of covering it. A colour area never covers a pen stroke drawn before it, and a solid colour that hides colour areas or pen strokes gets a `covers_ink` warning. Ink lines still show over all colour.
 
 ### Upgrade notes
 
+- Nothing to do. The `script` tool stays off until the headless service runs with `CRTALO_SCRIPT=1`.
 - Existing settings have no agent set, so the AI panel keeps running OpenCode with the same server and model.
 - Claude Code, Codex and Antigravity were checked end to end with `crtalo --smoke-ai`. Gemini CLI is not verified against its program in this release.
 - The OpenCode skill moves to one shared copy, which is linked into each agent's skills folder. The older copy in `~/.config/opencode/skills/crtalo` is replaced by a link on the next install or update.

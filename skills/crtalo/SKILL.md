@@ -7,6 +7,8 @@ description: Draw, sketch, illustrate, diagram, chart or annotate with Crtalo, t
 
 Crtalo keeps each drawing on this computer as an editable document. You work on it through the `crtalo-headless` MCP tools: open a drawing, add strokes or shapes in calls, look at the picture, fix what is wrong, finish, export. Each call that changes a drawing takes the `revision` from the previous answer. Each answer lists measured bounds, coverage and warnings. Read the warnings before you go on.
 
+If the server lists a `script` tool (it appears only when the server runs with `CRTALO_SCRIPT=1`), prefer it for multi-step work: many shapes and arrows, slide decks, grids, bulk restyling, or reading the drawing and acting on it. One `script` call is one transaction and one revision. Read `scripting.md` before you use it. Keep single edits on the normal tools.
+
 ## Pick the reference
 
 Read only what the task needs.
@@ -20,6 +22,7 @@ Read only what the task needs.
 | Bar, line, area, pie, donut, scatter or plot charts: source, JSON, edits, marks, replay | `charts.md`, then `examples/sales-chart.json` |
 | Circles, steps, pins and notes over a picture or screenshot | `annotate.md` |
 | PNG, SVG, PDF, MP4, GIF, replay speed/hold, crops, waiting for a job, where files go | `export-and-replay.md` |
+| Several edits in one program: many boxes and arrows, slide decks, grids, bulk changes (only when a `script` tool is listed) | `scripting.md` |
 | Exact arguments, result fields, errors, warnings and recovery | `tools.md` |
 | A scene-tracked replay (feature tour) or full-screen presentation | `export-and-replay.md`, then `examples/feature-tour-scenes.json` |
 | Complete call sequences to copy | `examples/README.md` and the JSON files in `examples/` |

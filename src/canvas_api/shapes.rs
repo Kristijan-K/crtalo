@@ -2,6 +2,7 @@
 use super::args::{self, End, Field, Object, Problems, at};
 use super::draw::{Look, check_id, fields, parent, receipt, text_width};
 use super::{Draft, Host, Mode, Outcome, ToolResult, geometry, marks, review};
+use crate::render::text::{fit_text_box, height_needed};
 use crate::scene::{Author, Bindings, Document, Element, FillStyle, Font, Route, arrow_points};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -36,6 +37,7 @@ const SHAPE: &[Field] = &[
     ("label", &["text", "title"]),
     ("rotation", &[]),
     ("font_size", &["fontSize"]),
+    ("align", &["text_align", "textAlign"]),
     ("text_color", &["textColor"]),
     ("corner_radius", &["radius"]),
     ("style", &[]),
@@ -148,6 +150,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         );
         let label = object.text("label", 20_000, &mut problems);
         let font_size = object.number("font_size", 4.0..=400.0, &mut problems);
+        let align = object.align(&mut problems);
         let text_color = object.colour("text_color", &mut problems);
         let radius = object.number("corner_radius", 0.0..=1_000.0, &mut problems);
         let rotation = object.number("rotation", -360.0..=360.0, &mut problems);
@@ -255,13 +258,16 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             Some(id) => id,
             None => draft.new_id(),
         };
-        if label.is_some() && kind != "erd_table" {
+        // A frame is labelled "Frame" by default in the editor; from this tool it has a label only when
+        // one is given, so a slide shows no tag unless the caller asks for one.
+        if kind == "frame" || (label.is_some() && kind != "erd_table") {
             e.label = label.filter(|l| !l.is_empty());
         }
         e.author = Some(Author::Ai);
         // A shape is exact geometry by default, in every mode; `look` gives it a hand only when
         // the call asks for one.
         e.style.font_size = font_size;
+        e.style.align = align.or(e.style.align);
         e.style.text_color = text_color;
         e.style.corner_radius = radius.unwrap_or(e.style.corner_radius);
         e.rotation = rotation.unwrap_or(0.0).rem_euclid(360.0);
@@ -270,6 +276,12 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
         e.parent = shape_parent.or_else(|| on.clone());
         look.apply(&mut e, draft);
+        if kind == "text" {
+            // A text box grows to its words, downwards from its top, so the label is never lost.
+            let top = e.y;
+            fit_text_box(&mut e);
+            e.y = top;
+        }
         made.push(e);
     }
     let made_ids: HashSet<String> = made.iter().map(|e| e.id.clone()).collect();
@@ -451,10 +463,35 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     settle_arrows(&mut next, &ids);
     draft.accept(next, defaults.stage, host)?;
     let mut warnings = review::off_canvas(draft, &ids);
+    warnings.extend(label_fit(draft, &ids));
     if let Some(overlap) = overlapping(draft, &ids) {
         warnings.push(overlap);
     }
     Ok(receipt(draft, &ids, warnings))
+}
+
+/// Labels that cannot show in full in the box they were given, with the box height they need.
+fn label_fit(draft: &Draft, ids: &[String]) -> Vec<Value> {
+    let mut boxes = Vec::new();
+    for e in draft
+        .document
+        .elements
+        .iter()
+        .filter(|e| ids.contains(&e.id))
+        // A connector's label is not held by a box the caller can size, so there is nothing to fix.
+        .filter(|e| !matches!(e.kind.as_str(), "arrow" | "line"))
+    {
+        if let Some(height) = height_needed(e) {
+            boxes.push(json!({"id": e.id, "height": height}));
+        }
+    }
+    if boxes.is_empty() {
+        return Vec::new();
+    }
+    boxes.truncate(12);
+    vec![
+        json!({"code":"text_clipped","boxes":boxes,"say":"A label is taller than its box, so it is cut or not drawn. Give each box the height in boxes with box [w,h] (revise replace with box does the same), or use a smaller font_size."}),
+    ]
 }
 
 /// Store the resolved endpoints without turning automatic routes into fixed waypoints.
@@ -903,6 +940,92 @@ mod tests {
         );
         assert_eq!(d.document, before, "the legacy tool only proposes");
         assert_eq!(value["upsert_elements"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_text_box_too_short_for_its_words_grows_and_its_align_applies_at_creation() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[{"id":"title","kind":"text","at":[40,40],"box":[900,60],"label":"Quarterly results","font_size":48,"align":"left"},
+                {"id":"plain","kind":"text","at":[40,200],"box":[900,80],"label":"Centred","font_size":20}]}),
+        );
+        let title = d.element("title").unwrap();
+        assert!(
+            crate::render::text::place(title).is_some(),
+            "the words are drawn, not lost"
+        );
+        assert!(
+            title.h >= 48.0 * 1.3,
+            "the box grew to the words: {}",
+            title.h
+        );
+        assert_eq!(title.y, 40.0, "it grows downwards from its top");
+        assert_eq!(title.style.align, Some(crate::scene::Align::Left));
+        assert_eq!(
+            d.element("plain").unwrap().style.align,
+            None,
+            "centred by default"
+        );
+    }
+
+    #[test]
+    fn a_label_too_tall_for_its_box_warns_with_the_height_it_needs() {
+        let mut d = diagram();
+        let value = run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[
+                {"id":"title","kind":"text","at":[40,40],"box":[900,60],"label":"Quarterly results","font_size":48},
+                {"id":"tiny","kind":"rect","at":[40,200],"box":[160,30],"label":"Quarterly results","font_size":40},
+                {"id":"roomy","kind":"rect","at":[300,200],"box":[300,120],"label":"Fine","font_size":40}]}),
+        );
+        let warning = value["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["code"] == "text_clipped")
+            .expect("a text_clipped warning");
+        let boxes = warning["boxes"].as_array().unwrap();
+        assert_eq!(
+            boxes.len(),
+            1,
+            "only the label that does not fit: {warning}"
+        );
+        assert_eq!(boxes[0]["id"], "tiny");
+        assert!(boxes[0]["height"].as_f64().unwrap() > 30.0);
+    }
+
+    #[test]
+    fn a_connector_label_is_never_reported_as_clipped() {
+        let mut d = diagram();
+        let value = run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[
+                {"id":"a","kind":"rect","at":[0,0],"box":[100,60]},
+                {"id":"b","kind":"rect","at":[0,300],"box":[100,60]}],
+              "arrows":[{"id":"ab","from":"a","to":"b","label":"writes to the orders database"}]}),
+        );
+        assert!(!value.to_string().contains("text_clipped"), "{value}");
+    }
+
+    #[test]
+    fn a_frame_made_without_a_label_has_none_and_a_given_label_is_kept() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[
+                {"id":"plain","kind":"frame","at":[0,0],"box":[640,400]},
+                {"id":"named","kind":"frame","at":[700,0],"box":[640,400],"label":"Overview"}]}),
+        );
+        assert_eq!(d.element("plain").unwrap().label, None);
+        assert_eq!(
+            d.element("named").unwrap().label.as_deref(),
+            Some("Overview")
+        );
     }
 
     #[test]

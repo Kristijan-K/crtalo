@@ -2,7 +2,7 @@
 
 These are the tools of the `crtalo-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `script` (experimental).
 
 
 ## Rules for every call
@@ -82,6 +82,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `open_region` | A fill cannot close (a gap over 40 units), or a gap was joined with a straight line | Extend a stroke, or pass a closed path |
 | `overlapping_outlines` | Outlines of different things cross | Draw far to near, stop the far line, or fill the near thing; an attached part can be accepted |
 | `over_lines` | A colour lies over an outline already on the canvas | Lower `opacity` below 0.6, or use the `highlighter` brush |
+| `covers_ink` | A solid colour hides colour areas or pen strokes drawn before it (more than three, or any on a fill that covers half the page) | Give the fill `style` `marker` or an `opacity` below 0.6, or fill the background first so it lies under them |
 | `straight_lines` | Long dead-straight runs | Add curves or points every 15–30 units |
 | `few_points` | A long curve has too few points | Use `d` with `C` or `Q` |
 | `marker_clip_budget` | A marker outline is too intricate to clip | Give the region fewer points |
@@ -111,7 +112,7 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `brief` | The person's request. Colours and words are checked against it. |
 | `folder` | Your working directory: an absolute path to an existing folder. The drawing and its exports are saved in `<folder>/.crtalo/drawings`. Not with `id` or `live`; with `file` it is required. Without it the drawing stays in Crtalo's private folder and the answer has a warning. |
 | `file` | With `folder`: the name of a drawing already in `<folder>/.crtalo/drawings`, such as `fox.rune-canvas.json`. A plain name ending `.rune-canvas.json`, with no slash, no `..` and no leading dot, and it must be a regular file. Opens it for editing. If that file was opened before, its id comes back. Not with `id` or `live`. |
-| `size` | `[width, height]` of the page, 50 to 20,000 (default `[1200, 800]`). |
+| `size` | `[width, height]` of the page, 50 to 20,000 (default `[1200, 800]`). With `id` it resizes the page of an existing drawing from its top left, without moving anything or changing the revision; the answer then has `resized: true`. |
 | `paper` | Paper colour, `#rrggbb`. |
 | `theme` | `light` or `dark`. |
 | `mode` | `draw` (pen strokes, default), `annotate`, `diagram`, or `tidy`. With `id`, a `mode` switches the saved drawing to that mode (saved with it, revision unchanged) and the answer gives it as `mode`. Without `mode`, the saved mode stands. |
@@ -199,9 +200,11 @@ Colours a region that is already drawn.
 | `angle` | Hatch direction in degrees. |
 | `opacity` | Opacity of the colour. |
 | `stage` | The stage of the fill, for example `colour` or `shade`. |
-| `fills` | Several fills in one call, each with its own `region`, `color`, `style`, `angle` and `opacity`. |
+| `fills` | Several fills in one call, each with its own `region`, `color`, `style`, `angle` and `opacity`. A `color`, `style`, `angle`, `size`, `opacity` or `hand` given beside `fills` is the default for every item that does not set its own. |
 
 Use either the top-level `region` and `color`, or `fills`. A path region takes the group whose strokes it lies inside or matches; with none, the answer names the new group.
+
+Colour areas stack by size: a fill lies under every larger colour area and over every smaller one, whatever order they were drawn in. A window filled inside a building lies on top of it, in the same call or a later one. A background (sky, ground) can be filled last: it goes behind the colour it contains instead of covering it. Every fill lies under the ink it colours, and never covers a pen stroke (colour stage, highlighter) drawn before it, so ink lines always show. A `marker` fill is translucent and lets what lies under it show through; `solid` is opaque and hides colour areas and pen strokes under it inside its region, which raises `covers_ink`. A fill cannot hide ink lines: to show an object in front of a patterned surface, keep the pattern strokes out of that object's area.
 
 Answer: as for `draw`. Warnings include `open_region` when a region does not close.
 
@@ -236,7 +239,7 @@ Adds boxes, lanes, databases, ERD tables and UI pieces, and the arrows between t
 | `arrows` | The arrows, in order, after the shapes they use. Each one is listed below. |
 | `on` | An existing element or group that the whole call belongs to. |
 
-Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`), `at` (top-left), `box` (`[w, h]`), `label`, `parent` (a lane id; the shape moves with it), `orientation` (lanes: `horizontal` or `vertical`), `fields` (ERD: `{id, name, type, key}` items, with `key` `PK`, `FK`, `PK/FK` or blank), `color`, `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `hand`, `group`.
+Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`), `at` (top-left), `box` (`[w, h]`), `label`, `parent` (a lane id; the shape moves with it), `orientation` (lanes: `horizontal` or `vertical`), `fields` (ERD: `{id, name, type, key}` items, with `key` `PK`, `FK`, `PK/FK` or blank), `color`, `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `align`, `hand`, `group`. `align` is `left`, `center` or `right`, as in `revise` style. A `text` label is centred by default. A `text` box grows downwards to fit its words, so its label is never lost. A label taller than its box gets a `text_clipped` warning, whose `boxes` list gives each `id` and the `height` it needs. A frame's `label` is drawn as a small tag above the frame and shows only when a label is given: a frame made without one has no tag.
 
 Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "field"}` for an ERD field; or `{"id", "mark"}` for a timeline milestone or a chart data point, see `timeline.md` and `charts.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `color`, `dash` (`solid`, `dashed` or `dotted`). Arrowheads: `arrow`, `none`, `triangle`, `dot`, `bar`, `diamond`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`.
 
@@ -299,9 +302,9 @@ Changes what is already there, without drawing it again. Every change is in one 
 | `id`, `revision` | Required. |
 | `move` | Each `{ids, by}` or `{ids, to}`: move by `[dx, dy]` or to `[x, y]`. Moving a lane moves its children. |
 | `scale` | Each `{ids, by, about}`: scale by a factor, about the centre of `ids` unless `about` is given. |
-| `rotate` | Each `{ids, degrees, about}`. |
+| `rotate` | Each `{ids, degrees, about}`. A moved, scaled or turned outline takes its colour areas (from `fill`) along. |
 | `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `font`, `font_size`, `align`, `text_color` (label colour), `corner_radius`, `route` (connector), `dash`, `fill_angle`, `head`, `tail` (connector ends), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |
-| `replace` | Each `{id, d, points, closed, color, size, label}`: a new path or points for the same id. |
+| `replace` | Each `{id, d, points, closed, color, size, label}`: a new path or points for the same id. `box` `[w, h]` resizes a shape, and `at` `[x, y]` moves its top left, so a `text` or box can be resized without redrawing it. A colour area that filled exactly this closed outline takes its new shape; one filled from several strokes gets a `stale_fill` warning naming it, so delete it and fill again. |
 | `delete` | Element ids or group names to delete. |
 | `duplicate` | Each `{ids, by, children, group}`: copies the elements, and their children unless `children` is false, by `by` (default `[20, 20]`). Copies get fresh ids and groups; a binding between copies points at the copies, and an end left outside them is dropped. `group` puts the copies in one named group. |
 | `group` | Each `{ids, name}`: puts the elements in one group. Without `name` a fresh name is made, and at least two ids are needed; with a name, one element may be added to an existing group. |
@@ -359,7 +362,7 @@ Numbered scenes: invisible camera areas that a replay visits in order (`export` 
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required. |
-| `set` | Up to 50 scenes, each `{"id", "at", "box", "label", "hold", "speed", "show_for", "transition", "order"}`. Without `id`, or with a new one, it creates a scene; with the id of an existing scene it changes the fields given. `at` (top left) and `box` (`[w,h]`, both above 0) are required for a new scene. `label` is up to 80 characters, default `Scene N`. `hold` is 0 to 30 seconds, default 0.6. `speed` is 0.25 to 10, a drawing pace for this scene (1 is natural). `show_for` is 0.5 to 120 seconds on screen as a slide (Slides style and auto-advance); without it the drawing's default applies, then 5 seconds. `transition` is `glide` (default) or `cut`. `order` sets the number before the scenes are renumbered. An id that names something other than a scene is an error. |
+| `set` | Up to 50 scenes, each `{"id", "at", "box", "label", "hold", "speed", "show_for", "transition", "order"}`. Without `id`, or with a new one, it creates a scene; with the id of an existing scene it changes the fields given. `at` (top left) and `box` (`[w,h]`, both above 0) are required for a new scene. `label` is up to 80 characters, default `Scene N`. `hold` is 0 to 30 seconds, default 0.6. `speed` is 0.25 to 10, a drawing pace for this scene (1 is natural). `show_for` is 0.5 to 120 seconds on screen as a slide (Slides style and auto-advance); without it the drawing's default applies, then 5 seconds. `transition` is `glide` (default) or `cut`. `order` sets the number before the scenes are renumbered; 1 is the first scene. An id that names something other than a scene is an error. |
 | `slides` | The drawing's slideshow settings, `{show_for, auto_advance, loop}`: `show_for` 0.5 to 120 seconds for every scene that sets none (default 5); `auto_advance` and `loop` are booleans for presentation (off by default). Only the fields given change. |
 | `order` | Scene ids in replay order. They get 1 to k; the other scenes follow in their current order. |
 | `delete` | Scene ids to remove. The rest are renumbered. Other elements are not deleted here; use `revise`. |
@@ -506,6 +509,7 @@ Checks the drawing and reports what still needs attention. It does not stop you 
 | `id` | The drawing. |
 | `revision` | Optional. A stale value is refused. |
 | `summary` | A short description of the drawing. |
+| `accept` | Warning codes you keep on purpose, such as `["off_canvas"]` for a sky that bleeds off the page. They are listed under `accepted` and do not stop `finished`. |
 
 Answer: `finished` (true only when no warnings remain), `revision`, `counts`, `warnings` (the ones still true), and `say`. Fix or accept the warnings, then finish again.
 
@@ -519,8 +523,8 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `format` | `png`, `svg`, `pdf`, `mp4` or `gif`. |
 | `crop` | `drawing` (default), `page`, `all`, an element id, a group name, or a scene id (the scene's rectangle exactly). |
 | `scope` | `everything` (default), `scenes`, `outside`, or a scene id. `scenes` draws only the elements a scene holds, as a presentation shows them; `outside` draws only the elements no scene holds; a scene id draws only that scene's elements, framed to its rectangle. |
-| `scale` | Pixels per world unit (0.05 to 8). Default: the longer side is 1600 pixels. Not with `width`/`height` or `chrome`. |
-| `width`, `height` | An exact output size in pixels, 16 to 4096 on each side; give both. The target is fitted into it, never distorted. |
+| `scale` | Pixels per world unit (0.05 to 8). Default: the longer side is 1600 pixels (a wide still picture gets up to 4096 so its short side is about 540). Not with `width`/`height` or `chrome`. |
+| `width`, `height` | An exact output size in pixels, 16 to 4096 on each side. The target is fitted into it, never distorted. Give one of them and the other follows the target's shape. |
 | `theme` | `light` or `dark`. |
 | `paper` | A colour, or `none` for a transparent background. |
 | `seconds` | Length of a replay, 2 to 300 (default 8), for `mp4` and `gif`. Not with `speed`. |
@@ -603,3 +607,18 @@ Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the 
 | Argument | Meaning |
 |---|---|
 | `path` | Absolute path of a `.rune-canvas.json` file inside the import folder. Links, `..` parts, files over 64 MiB and images that do not match their names are refused. |
+
+### `script`
+
+Experimental. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas`. It is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. The whole program is one transaction: its edits are saved together with one new revision, or, after an uncaught error or a limit, none are. See `scripting.md` for the API and examples.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. The drawing, and the `revision` from the newest answer. A stale one is refused. |
+| `code` | The program, JavaScript, at most 200,000 characters. |
+
+Answer on success: `ok` true, `value` (what the program returned; `null` when nothing), `logs` (the `console.log` lines), `calls` (tool calls made), `warnings` (each `{call, tool, warning}`, with the same codes as the tools in the table above) and `revision` (use it for the next call).
+
+Answer on failure: `isError` true, `ok` false, `rolled_back` true, and `error` with `kind`, `message` and `location` (`line`, `column`). `failed_call` says which tool call failed. `revision` is unchanged, and nothing was saved.
+
+A program cannot call `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy` or `open_in_editor`. A drawing open in a live window is refused: use the normal tools for it.

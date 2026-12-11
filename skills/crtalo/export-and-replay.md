@@ -18,7 +18,7 @@ A replay is reconstructed from the drawing's elements and recorded strokes. It i
 
 - `crop`: `drawing` (the default: the ink, with padding), `all` (the same as `drawing`), `page` (the whole canvas), or an element id or group name (that element's bounds). A video cropped to an element includes the pen's travel to it. A scene id frames that scene's rectangle exactly; a scene has no ink, so the ink is not used.
 - `scope`: `everything` (the default), `scenes`, `outside`, or a scene id. `scenes` draws only the elements the scenes hold, which is what a presentation shows; `outside` draws only the elements no scene holds, the closing overview; a scene id draws only that scene's elements and frames its own rectangle. A picture of a presentation is `{"format":"pdf","scope":"scenes"}`; everything on one large picture is the default `{"format":"png"}`.
-- `scale`: pixels per world unit, from 0.05 to 8. Without it the longer side of the picture is 1600 pixels; the answer's `frame.pixels` shows the size. Do not combine it with `width`/`height` or `chrome`.
+- `scale`: pixels per world unit, from 0.05 to 8. Without it the longer side of a video is 1600 pixels, and of a picture 1600 or, for a wide or tall drawing such as a row of slides, enough to give the short side about 540 pixels (at most 4096); pictures are framed up to 8:1 before the short side is padded; the answer's `frame.pixels` shows the size. Do not combine it with `width`/`height` or `chrome`.
 - `width`, `height`: an exact output size, 16 to 4096 pixels on each side; give both. The crop is fitted into the output, centred and never distorted. A portrait video is `width` smaller than `height`. The answer's `frame.pixels` shows the result.
 - `theme`: `light` or `dark`. Pass it explicitly when the result must repeat.
 - `paper`: a colour such as `#fbf8f1`, or `none` for a transparent background (the PNG is RGBA).
@@ -126,7 +126,7 @@ The same scenes power Crtalo's full-screen Presentation mode in the desktop app 
 
 `{"format":"pdf","pages":"scenes"}` writes one PDF page per scene, in scene order (the frames stand in when there are no scene elements), with no overview page. Each page is what presentation mode shows for its scene: the scene's rectangle with the same 3% margin, and everything inside that rectangle drawn, clipped at the page edge. Each page keeps its scene's own proportions. `width` and `height` fit every scene inside that size, and `scale` gives pixels per unit on each page. A page's bookmark is the scene's label, or "Scene n" when it has none.
 
-Rules: PDF only; the drawing needs scenes or frames; the scope must stay `everything` with the default crop; not with `chrome`; at most 30 scenes, so a longer tour is exported in parts. `rest` does not apply to a PDF. Content that no scene holds is on no page, and the answer's `notes` says how many elements that is. The app's Export dialog offers the same choice as **Pages: One page / Per scene** for a PDF of a drawing with scenes.
+Rules: PDF only; the drawing needs scenes or frames; the scope must stay `everything` (`scenes` means the same here) with the default crop; not with `chrome`; at most 30 scenes, so a longer tour is exported in parts. `rest` does not apply to a PDF. Content that no scene holds is on no page, and the answer's `notes` says how many elements that is. The app's Export dialog offers the same choice as **Pages: One page / Per scene** for a PDF of a drawing with scenes.
 
 ## Opening in the app
 

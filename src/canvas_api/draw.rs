@@ -1,6 +1,7 @@
 //! Pen strokes, colouring and lettering.
 use super::args::{self, Field, Object, Problems, at};
 use super::geometry::{self, Point};
+use super::revise::is_fill;
 use super::{Draft, Host, Mode, Outcome, Profile, ToolResult, review};
 use crate::ink;
 use crate::scene::{
@@ -301,7 +302,7 @@ pub(super) fn set_line(e: &mut Element, line: &Line) {
     e.tilt.clear();
 }
 
-fn is_closed_path(line: &Line) -> bool {
+pub(super) fn is_closed_path(line: &Line) -> bool {
     match line {
         Line::Path(path) => geometry::ends_closed(path),
         Line::Points(points, _) => points.len() > 3 && points.first() == points.last(),
@@ -554,6 +555,9 @@ pub(super) fn receipt(draft: &Draft, ids: &[String], warnings: Vec<Value>) -> To
     }
     if ids.len() > 60 {
         value["not_listed"] = json!(ids.len() - 60);
+        // The rest by id only, so a program can still find every mark it made.
+        let rest: Vec<&String> = ids.iter().skip(60).take(2_000).collect();
+        value["more_ids"] = json!(rest);
     }
     if !warnings.is_empty() {
         value["warnings"] = json!(warnings);
@@ -680,17 +684,140 @@ fn outlines(draft: &Draft, ids: &[String]) -> (Vec<Vec<Point>>, Option<Gap>, Vec
     (vec![joined.outline], Some(gap), names)
 }
 
+/// Where a new colour area goes in the document, as an index into its elements.
+///
+/// Colour areas stack by size: a larger area lies under a smaller one. So a window filled inside a
+/// building lies on top of it, whatever order they were drawn in, and a sky filled last lies under
+/// the building and windows it contains. Concretely, the area goes directly under the first colour
+/// area smaller than itself. With none smaller, it goes directly over the last colour area. With no
+/// colour area yet, it goes at the outline it was made from (`before`), or on top. It then moves
+/// down past any pen wash just beneath it (colour strokes, highlighter), so a fill never covers a
+/// stroke drawn before it. The renderer paints every colour area under all ink, so where a fill
+/// sits next to ink changes nothing on the page. It stays beside its own outline, which is how the
+/// crossing-outlines review reads which thing is nearer.
+fn fill_slot(next: &Document, fill: &Element, before: Option<&str>) -> usize {
+    let area = colour_area(next, fill);
+    let mut index = match next
+        .elements
+        .iter()
+        .position(|e| is_fill(e) && colour_area(next, e) < area)
+    {
+        Some(smaller) => smaller,
+        None => match next.elements.iter().rposition(is_fill) {
+            Some(last) => last + 1,
+            None => before
+                .and_then(|id| next.elements.iter().position(|e| e.id == id))
+                .unwrap_or(next.elements.len()),
+        },
+    };
+    while index > 0 && is_pen_wash(&next.elements[index - 1]) {
+        index -= 1;
+    }
+    index
+}
+
+/// The area of a colour area's outline, summed over its loops.
+fn colour_area(document: &Document, e: &Element) -> f32 {
+    geometry::lines(document, e)
+        .iter()
+        .map(|o| geometry::polygon_area(o))
+        .sum()
+}
+
+/// A pen stroke painted as colour (colour stage, highlighter): a stroke, not a colour area, that
+/// lies under the colour of a fill when the fill comes after it.
+fn is_pen_wash(e: &Element) -> bool {
+    !is_fill(e)
+        && matches!(e.kind.as_str(), "freehand" | "line" | "arrow")
+        && crate::render::is_wash(e)
+}
+
+/// More colour areas or pen washes than this, hidden by one fill, gets a `covers_ink` warning.
+const COVERS_INK_LIMIT: usize = 3;
+
+/// The `covers_ink` warning for a new fill that hides what was drawn before it. Only an opaque solid
+/// colour hides: a marker or hatch lets what lies under it show. It hides the colour areas and pen
+/// strokes that lie under it in paint order inside its region. Ink lines are painted over all
+/// colour, so they are never hidden. The warning fires when more than `COVERS_INK_LIMIT` are hidden,
+/// or when any are hidden by a colour that covers half the canvas.
+fn covers_ink(document: &Document, id: &str, canvas: [f32; 4]) -> Option<Value> {
+    let index = document.elements.iter().position(|e| e.id == id)?;
+    let fill = &document.elements[index];
+    if fill.style.fill_style != FillStyle::Solid || fill.style.opacity < 0.6 {
+        return None;
+    }
+    let order = crate::render::paint_order(document);
+    let rank = order.iter().position(|&i| i == index)?;
+    let region = geometry::element_bounds(document, fill);
+    let hidden: Vec<&str> = order[..rank]
+        .iter()
+        .map(|&i| &document.elements[i])
+        .filter(|e| !e.hidden && matches!(e.kind.as_str(), "freehand" | "line" | "arrow"))
+        .filter(|e| geometry::inside(geometry::element_bounds(document, e), region, 1.0))
+        .map(|e| e.id.as_str())
+        .collect();
+    let across = (region[0] + region[2]).min(canvas[0] + canvas[2]) - region[0].max(canvas[0]);
+    let down = (region[1] + region[3]).min(canvas[1] + canvas[3]) - region[1].max(canvas[1]);
+    let page = canvas[2] * canvas[3];
+    let covers_page = page > 0.0 && across.max(0.0) * down.max(0.0) >= 0.5 * page;
+    if hidden.is_empty() || (hidden.len() <= COVERS_INK_LIMIT && !covers_page) {
+        return None;
+    }
+    let count = hidden.len();
+    let names: Vec<&str> = hidden.iter().copied().take(10).collect();
+    Some(json!({
+        "code": "covers_ink",
+        "ids": [id],
+        "hidden": names,
+        "count": count,
+        "say": format!(
+            "The solid colour {id} is opaque and covers {count} colour area{} or pen stroke{} drawn before it, which will not show. To keep them visible, give the fill `style` `marker` or an `opacity` below 0.6. To put a background behind them, fill it before them.",
+            if count == 1 { "" } else { "s" },
+            if count == 1 { "" } else { "s" },
+        ),
+    }))
+}
+
 pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
     let mut problems = Problems::default();
     let several = arguments.get("fills").is_some();
+    // With fills, a look given once beside the list is every item's default.
+    const SHARED: &[Field] = &[
+        ("style", &["fill_style", "fillStyle"]),
+        ("color", &["colour", "fill", "stroke"]),
+        ("angle", &["fill_angle"]),
+        ("size", &["width"]),
+        ("opacity", &["alpha"]),
+        ("hand", &[]),
+    ];
     let outer: Vec<Field> = if several {
-        vec![("fills", &[]), ("stage", &[]), ("group", &[])]
+        let mut fields = vec![("fills", &[] as &[&str]), ("stage", &[]), ("group", &[])];
+        fields.extend_from_slice(SHARED);
+        fields
     } else {
         FILL.to_vec()
     };
     let call = Object::read(arguments, "", &outer, &mut problems);
     let items: Vec<Value> = if several {
-        call.list("fills", 100, &mut problems)
+        let mut items = call.list("fills", 100, &mut problems);
+        for item in &mut items {
+            let Some(map) = item.as_object_mut() else {
+                continue;
+            };
+            for (name, aliases) in SHARED {
+                let given = |key: &str| map.contains_key(key);
+                if given(name) || aliases.iter().any(|a| given(a)) {
+                    continue;
+                }
+                let shared = std::iter::once(*name)
+                    .chain(aliases.iter().copied())
+                    .find_map(|key| arguments.get(key));
+                if let Some(value) = shared {
+                    map.insert((*name).to_owned(), value.clone());
+                }
+            }
+        }
+        items
     } else {
         vec![arguments.clone()]
     };
@@ -855,10 +982,13 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
             // is laid in full strength by default, as the prototype lays its passes.
             e.style.opacity = opacity.unwrap_or(1.0);
             e.parent = anchor(draft, &e);
-            ids.push(e.id.clone());
-            if !draft.insert(&mut next, vec![e], before.as_deref()) {
+            let slot = fill_slot(&next, &e, before.as_deref());
+            let id = e.id.clone();
+            ids.push(id.clone());
+            if !draft.insert_at(&mut next, vec![e], slot) {
                 warnings.push(json!({"code":"over_lines","say":"The outline was already on the canvas, so this colour lies over it. Use opacity below 0.6 or a highlighter look so the lines stay visible."}));
             }
+            warnings.extend(covers_ink(&next, &id, draft.canvas));
         }
     }
     if several && items.is_empty() {
@@ -1681,6 +1811,179 @@ mod tests {
         // Every filled element reports its group next to its box.
         let fill_id = fill.id.clone();
         assert_eq!(value["groups"][&fill_id], json!("head"), "{value}");
+    }
+
+    fn ids(d: &Draft) -> Vec<String> {
+        d.document.elements.iter().map(|e| e.id.clone()).collect()
+    }
+
+    fn warns_covers_ink(value: &Value) -> bool {
+        value
+            .get("warnings")
+            .is_some_and(|w| w.to_string().contains("covers_ink"))
+    }
+
+    #[test]
+    fn a_look_beside_a_list_of_fills_is_every_items_default() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "fill",
+            json!({"color":"#3366ff","style":"solid","fills":[
+                {"id":"f1","region":"M0 0 L100 0 L100 100 Z"},
+                {"id":"f2","region":"M200 0 L300 0 L300 100 Z","color":"#ff0000"}]}),
+        );
+        assert_eq!(d.element("f1").unwrap().style.fill, "#3366ff");
+        assert_eq!(d.element("f2").unwrap().style.fill, "#ff0000");
+    }
+
+    #[test]
+    fn a_receipt_lists_every_new_id_past_sixty() {
+        let mut d = draft();
+        let strokes: Vec<Value> = (0..70)
+            .map(|i| json!({"id": format!("k{i}"), "points": [[i * 10, 0], [i * 10 + 5, 20]]}))
+            .collect();
+        let value = run(&mut d, "draw", json!({"strokes": strokes}));
+        assert_eq!(value["not_listed"], 10);
+        assert_eq!(value["more_ids"].as_array().unwrap().len(), 10);
+        assert_eq!(value["more_ids"][9], "k69");
+    }
+
+    #[test]
+    fn colour_areas_stack_by_size_and_lie_under_the_ink() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"building","strokes":[{"id":"wall","points":[[100,100],[300,100],[300,300],[100,300],[100,100]]}]}),
+        );
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"id":"ink1","points":[[150,150],[250,250]]}]}),
+        );
+        // The building and one window in the same call; a second window in a later call.
+        let same = run(
+            &mut d,
+            "fill",
+            json!({"fills":[
+                {"region":["wall"],"color":"#c86432","id":"tint"},
+                {"region":"M120 120 H180 V180 H120 Z","color":"#ffffff","id":"window1"}
+            ]}),
+        );
+        assert!(!warns_covers_ink(&same), "{same}");
+        run(
+            &mut d,
+            "fill",
+            json!({"region":"M200 200 H240 V240 H200 Z","color":"#224488","id":"window2"}),
+        );
+        // A sky filled last lies under the building and windows, and hides none of them.
+        let sky = run(
+            &mut d,
+            "fill",
+            json!({"region":"M0 0 H400 V400 H0 Z","color":"#99ccff","style":"solid","id":"sky"}),
+        );
+        assert!(!warns_covers_ink(&sky), "{sky}");
+        assert_eq!(
+            ids(&d),
+            ["sky", "tint", "window1", "window2", "wall", "ink1"]
+        );
+        // Saved and read back by the next call, the order holds.
+        let again = Draft::new(
+            d.document.clone(),
+            d.revision,
+            Profile::Headless,
+            Mode::Draw,
+        );
+        assert_eq!(ids(&again), ids(&d));
+    }
+
+    #[test]
+    fn a_colour_area_never_covers_a_pen_wash_drawn_before_it() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"stage":"colour","strokes":[{"id":"pen","points":[[120,120],[180,180]]}]}),
+        );
+        run(
+            &mut d,
+            "fill",
+            json!({"region":"M100 100 H300 V300 H100 Z","color":"#ff0000","id":"wash"}),
+        );
+        assert_eq!(ids(&d), ["wash", "pen"]);
+    }
+
+    #[test]
+    fn revise_moves_a_colour_area_behind_or_in_front_of_another() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "fill",
+            json!({"region":"M0 0 H200 V200 H0 Z","color":"#eeeeee","id":"ground"}),
+        );
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"id":"ink1","points":[[10,10],[90,90]]}]}),
+        );
+        run(
+            &mut d,
+            "fill",
+            json!({"region":"M10 10 H30 V30 H10 Z","color":"#ff0000","id":"dot"}),
+        );
+        assert_eq!(ids(&d), ["ground", "dot", "ink1"]);
+        run(&mut d, "revise", json!({"back":["dot"]}));
+        assert_eq!(ids(&d), ["dot", "ground", "ink1"]);
+        run(&mut d, "revise", json!({"front":["dot"]}));
+        assert_eq!(ids(&d), ["ground", "ink1", "dot"]);
+        run(&mut d, "revise", json!({"backward":["dot"]}));
+        assert_eq!(ids(&d), ["ground", "dot", "ink1"]);
+        // The same from a fresh draft, as each headless call makes one.
+        let mut next = Draft::new(
+            d.document.clone(),
+            d.revision,
+            Profile::Headless,
+            Mode::Draw,
+        );
+        run(&mut next, "revise", json!({"back":["dot"]}));
+        assert_eq!(ids(&next), ["dot", "ground", "ink1"]);
+    }
+
+    #[test]
+    fn a_solid_colour_over_pen_washes_is_warned_about_and_a_marker_is_not() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"stage":"colour","strokes":[
+                {"id":"p1","points":[[120,120],[160,120]]},
+                {"id":"p2","points":[[120,140],[160,140]]},
+                {"id":"p3","points":[[120,160],[160,160]]},
+                {"id":"p4","points":[[120,180],[160,180]]}
+            ]}),
+        );
+        run(
+            &mut d,
+            "fill",
+            json!({"region":"M100 100 H300 V300 H100 Z","color":"#ff0000","style":"solid","id":"sky"}),
+        );
+        // The rule keeps the fill under the pen washes, so none is hidden and nothing warns.
+        assert!(covers_ink(&d.document, "sky", d.canvas).is_none());
+        // Put the fill on top by hand to see the warning it would get.
+        let at = d
+            .document
+            .elements
+            .iter()
+            .position(|e| e.id == "sky")
+            .unwrap();
+        let sky = d.document.elements.remove(at);
+        d.document.elements.push(sky);
+        let value = covers_ink(&d.document, "sky", d.canvas).expect("covers_ink");
+        assert_eq!(value["count"], json!(4), "{value}");
+        assert!(value["say"].as_str().unwrap().contains("marker"));
+        d.document.elements.last_mut().unwrap().style.fill_style = FillStyle::Marker;
+        assert!(covers_ink(&d.document, "sky", d.canvas).is_none());
     }
 
     #[test]

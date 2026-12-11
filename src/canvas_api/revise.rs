@@ -64,6 +64,60 @@ fn with_children(document: &Document, ids: &[String]) -> Vec<String> {
     crate::objects::descendants(document, ids)
 }
 
+/// A colour area laid by `fill`: a closed stroke with no outline of its own.
+pub(super) fn is_fill(e: &Element) -> bool {
+    e.kind == "freehand"
+        && e.closed
+        && e.style.stroke == "transparent"
+        && !e.style.fill.is_empty()
+        && e.style.fill != "transparent"
+}
+
+/// Whether a fill's area is the region an outline encloses: it lies inside the outline's
+/// bounds and covers at least half of them. A fill of something small inside the outline (an
+/// eye inside a head) does not count.
+fn fills_region(fill: Rect, outline: Rect) -> bool {
+    let slack = (geometry::diagonal(outline) * 0.03).max(4.0);
+    geometry::inside(fill, outline, slack) && fill[2] * fill[3] >= 0.5 * outline[2] * outline[3]
+}
+
+/// Colour areas that belong to these strokes: each fills one of them, or the region they make
+/// together. They are separate elements, so without this a moved, scaled or turned outline would
+/// leave its colour behind.
+fn fills_of(document: &Document, ids: &[String]) -> Vec<String> {
+    let outlines: Vec<Rect> = document
+        .elements
+        .iter()
+        .filter(|e| ids.contains(&e.id) && !is_fill(e))
+        .filter(|e| matches!(e.kind.as_str(), "freehand" | "line" | "arrow"))
+        .map(|e| geometry::element_bounds(document, e))
+        .collect();
+    let Some(all) = geometry::union_all(outlines.iter().copied()) else {
+        return Vec::new();
+    };
+    document
+        .elements
+        .iter()
+        .filter(|e| is_fill(e) && !ids.contains(&e.id))
+        .filter(|e| {
+            let b = geometry::element_bounds(document, e);
+            fills_region(b, all) || outlines.iter().any(|o| fills_region(b, *o))
+        })
+        .map(|e| e.id.clone())
+        .collect()
+}
+
+/// What a move, scale or turn of `ids` carries: their marks and their colour areas.
+fn carried(document: &Document, ids: &[String]) -> Vec<String> {
+    let mut all = with_children(document, ids);
+    for id in fills_of(document, &all) {
+        if !all.contains(&id) {
+            all.push(id);
+        }
+    }
+    all
+}
+
 pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
     let mut problems = Problems::default();
     let call = Object::read(
@@ -94,6 +148,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     );
     let mut next = draft.document.clone();
     let mut touched: Vec<String> = Vec::new();
+    let mut stale: Vec<Value> = Vec::new();
 
     for (i, item) in call.list("replace", 200, &mut problems).iter().enumerate() {
         let path = at("replace", i);
@@ -133,6 +188,12 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let label = object.text("label", 20_000, &mut problems);
         let position = object.point("at", &mut problems);
         let size = object.pair("size_wh", 0.0..=20_000.0, &mut problems);
+        // The colour areas this outline encloses, found while it still has its old shape.
+        let colour = if line.is_some() {
+            fills_of(&next, std::slice::from_ref(id))
+        } else {
+            Vec::new()
+        };
         let Some(e) = next.elements.iter_mut().find(|e| &e.id == id) else {
             continue;
         };
@@ -157,6 +218,34 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
         look.apply(e, draft);
         touched.push(id.clone());
+        let closed = line.as_ref().is_some_and(draw::is_closed_path);
+        let old = draft
+            .element(id)
+            .map(|o| geometry::element_bounds(&draft.document, o));
+        let shape = next.elements.iter().find(|e| &e.id == id).cloned();
+        // A colour area that was this one closed outline takes its new shape; one made from
+        // several strokes cannot be worked out again here, so it is named for a new fill.
+        for fill_id in colour {
+            let Some(f) = next.elements.iter_mut().find(|f| f.id == fill_id) else {
+                continue;
+            };
+            let own = closed
+                && old
+                    .is_some_and(|o| fills_region(geometry::element_bounds(&draft.document, f), o));
+            match &shape {
+                Some(s) if own => {
+                    (f.x, f.y, f.w, f.h) = (s.x, s.y, s.w, s.h);
+                    f.points = s.points.clone();
+                    f.d = s.d.clone();
+                    f.pressure.clear();
+                    f.time_ms.clear();
+                    f.tilt.clear();
+                    f.closed = true;
+                    touched.push(fill_id);
+                }
+                _ => stale.push(json!({"code":"stale_fill","ids":[fill_id, id],"say":format!("{fill_id} is the colour of the region {id} helped enclose and was not reshaped with it. Delete {fill_id} and fill the region again.")})),
+            }
+        }
     }
 
     for (i, item) in call.list("move", 100, &mut problems).iter().enumerate() {
@@ -203,7 +292,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             }
         };
         let Some([dx, dy]) = by else { continue };
-        for id in with_children(&next, &ids) {
+        for id in carried(&next, &ids) {
             if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
                 e.x = geometry::round(e.x + dx);
                 e.y = geometry::round(e.y + dy);
@@ -235,7 +324,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             f64::from(about[0] * (1.0 - sx)),
             f64::from(about[1] * (1.0 - sy)),
         ]);
-        for id in with_children(&next, &ids) {
+        for id in carried(&next, &ids) {
             if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
                 transform(
                     e,
@@ -282,7 +371,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         };
         let pivot = kurbo::Point::new(f64::from(about[0]), f64::from(about[1]));
         let affine = Affine::rotate_about(f64::from(degrees).to_radians(), pivot);
-        for id in with_children(&next, &ids) {
+        for id in carried(&next, &ids) {
             if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
                 if e.d.is_some() || e.points.len() >= 2 {
                     transform(e, turn, affine);
@@ -525,6 +614,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     touched.sort();
     touched.dedup();
     let mut warnings = review::off_canvas(draft, &touched);
+    warnings.extend(stale);
     warnings.extend(review::general(draft));
     let mut result: ToolResult = draw::receipt(draft, &touched, warnings);
     if !gone.is_empty() {
@@ -595,6 +685,82 @@ mod tests {
             json!({"id":"f1","region":"M0 0 L100 0 L100 100 Z","color":"#ffaa00"}),
         );
         d
+    }
+
+    /// A closed outline "o" with its fill, a pupil "p" inside it with its own fill, and a region
+    /// "r" filled from two open strokes.
+    fn filled() -> Draft {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[
+                {"id":"o","d":"M100 100 L300 100 L300 300 L100 300 Z"},
+                {"id":"p","d":"M180 180 L220 180 L220 220 L180 220 Z"},
+                {"id":"r1","points":[[500,100],[700,100],[700,300]]},
+                {"id":"r2","points":[[700,300],[500,300],[500,100]]}
+            ]}),
+        );
+        run(
+            &mut d,
+            "fill",
+            json!({"fills":[
+                {"id":"of","region":["o"],"color":"#ffcc00"},
+                {"id":"pf","region":["p"],"color":"#000000"},
+                {"id":"rf","region":["r1","r2"],"color":"#3366ff"}
+            ]}),
+        );
+        d
+    }
+
+    fn bounds(d: &Draft, id: &str) -> Rect {
+        geometry::element_bounds(&d.document, d.element(id).unwrap())
+    }
+
+    #[test]
+    fn colour_moves_scales_and_turns_with_its_outline() {
+        let mut d = filled();
+        let pupil = bounds(&d, "pf");
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":["o"],"by":[50,20]}]}),
+        );
+        let (o, of) = (bounds(&d, "o"), bounds(&d, "of"));
+        assert!(
+            (o[0] - of[0]).abs() < 6.0 && (o[1] - of[1]).abs() < 6.0,
+            "{o:?} {of:?}"
+        );
+        // The pupil's colour belongs to the pupil, not to the head around it.
+        assert_eq!(bounds(&d, "pf"), pupil);
+        run(
+            &mut d,
+            "revise",
+            json!({"scale":[{"ids":["r1","r2"],"by":2}]}),
+        );
+        let rf = bounds(&d, "rf");
+        assert!(rf[2] > 350.0 && rf[3] > 350.0, "{rf:?}");
+    }
+
+    #[test]
+    fn a_redrawn_closed_outline_takes_its_colour_along() {
+        let mut d = filled();
+        let out = run(
+            &mut d,
+            "revise",
+            json!({"replace":[{"id":"o","d":"M100 100 L400 100 L400 400 L100 400 Z"}]}),
+        );
+        let of = bounds(&d, "of");
+        assert!(of[2] > 290.0 && of[3] > 290.0, "{of:?}");
+        assert!(!out.to_string().contains("stale_fill"), "{out}");
+        // A region made by two strokes cannot be worked out again, so it is named.
+        let out = run(
+            &mut d,
+            "revise",
+            json!({"replace":[{"id":"r1","points":[[500,50],[750,50],[700,300]]}]}),
+        );
+        assert!(out.to_string().contains("stale_fill"), "{out}");
+        assert!(out.to_string().contains("rf"), "{out}");
     }
 
     #[test]
