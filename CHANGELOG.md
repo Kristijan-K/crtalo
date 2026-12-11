@@ -8,7 +8,7 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
-## Unreleased
+## [0.6.0] - 2026-12-11
 
 ### Added
 
@@ -22,6 +22,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - `release/skill.md` ships with every release as `skill.md`, with the version filled in. Give a coding agent the line `Install Crtalo via https://crtalo.app/skill.md and draw me a sleeping fox`: it installs Crtalo, starts the drawing service, connects itself and checks that drawing works.
 - `https://crtalo.app/install.sh` and `https://crtalo.app/install.ps1` are short URLs for the installers. They redirect to the release's installer.
 - `CRTALO_VERSION` names the version to install: `CRTALO_VERSION=0.6.0 sh` for `install.sh`, or `$env:CRTALO_VERSION` for `install.ps1`. `--version` and `-Version` still win. When the GitHub API is unavailable, the installers find the latest release from its redirect.
+- `crtalo selftest [--json] [--port N]` draws a small diagram through the running service and prints the PNG path and the time. Exit code 0 means the service works. A failure names the one step to take next, and the token is never printed.
 
 ### Changed
 

@@ -105,6 +105,8 @@ The service binds **only** `127.0.0.1` and needs a bearer token on every route. 
 
 Crtalo never edits your OpenCode configuration for you. Run `/reload` in OpenCode, then check the connection with `opencode mcp list`; `serverInfo.version` in the client tells you which service build answered.
 
+**Check the service.** `crtalo selftest` opens an MCP session with the running service, draws a small diagram and prints the PNG path and the time. It exits 0 when the service works. Use `crtalo selftest --json` for one JSON object. If it fails, it names the step to take: create the token with `crtalo service install --create-token`, or restart the service with `crtalo service restart`.
+
 `--import-root DIR` is optional and off by default: it lets the `import_copy` tool make a new drawing from a COPY of a `.rune-canvas.json` file in that one folder. The original is only read, never written or moved; links, `..` parts, special files, files over 64 MiB and images that do not match their hashes are refused.
 
 To run the service in the foreground instead of installing it, create the token and start it yourself (manage it with your own service manager if you want it always on):
