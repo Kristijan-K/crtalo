@@ -1468,8 +1468,23 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             "revision is required for edits; use the revision returned by canvas_open or the last edit",
         ));
     }
+    // A library given here replaces the drawing's; "" clears it. With a library, code may be left out.
+    let library = match rest.get("library") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) if text.chars().count() <= script::MAX_LIBRARY => {
+            Some(text.clone())
+        }
+        Some(Value::String(_)) => {
+            return Err(failure(format!(
+                "library is longer than {} characters",
+                script::MAX_LIBRARY
+            )));
+        }
+        Some(_) => return Err(failure("library must be a string of JavaScript")),
+    };
     let code = match rest.get("code") {
         Some(Value::String(code)) => code.as_str(),
+        None | Some(Value::Null) if library.is_some() => "",
         _ => {
             return Err(failure(
                 "code is required: the JavaScript program to run, as a string",
@@ -1506,11 +1521,29 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
     let revision = draft.revision;
     let mut host = drawing_host(&dir, &draft.assets);
     host.files = true;
+    let saved = script_context(&dir);
+    let context = script::Context {
+        library: library.clone().unwrap_or_else(|| saved.library.clone()),
+        memory: saved.memory.clone(),
+    };
     // On failure the run has already put the draft back, so nothing below saves.
-    let outcome = script::run(&mut draft, code, &mut host);
+    let outcome = script::run_in(&mut draft, code, &context, &mut host);
     if outcome.ok {
         if revision != draft.revision {
             commit(s, &dir, &mut job, &draft, &before)?;
+        }
+        // The library and memory change only with a run that succeeded, as the drawing does.
+        if let Some(library) = &library {
+            let path = dir.join(SCRIPT_LIBRARY);
+            if library.is_empty() {
+                let _ = fs::remove_file(&path);
+            } else {
+                crate::persistence::atomic_write(&path, library.as_bytes()).map_err(failure)?;
+            }
+        }
+        if outcome.memory != saved.memory {
+            let bytes = serde_json::to_vec(&outcome.memory).map_err(|e| failure(e.to_string()))?;
+            crate::persistence::atomic_write(&dir.join(SCRIPT_MEMORY), &bytes).map_err(failure)?;
         }
         if !outcome.pictures.is_empty() {
             write_review(&dir, &draft)?;
@@ -1521,7 +1554,39 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             write_preview(s, &dir, &id, &mut job, picture)?;
         }
     }
-    Ok(script::tool_result(&outcome, draft.revision).to_mcp())
+    let mut answer = script::tool_result(&outcome, draft.revision);
+    if outcome.ok {
+        let kept = library.unwrap_or(saved.library);
+        if !kept.is_empty() {
+            answer.value["library_lines"] = json!(kept.lines().count());
+        }
+        if !outcome.memory.is_empty() {
+            let keys: Vec<&String> = outcome.memory.keys().take(100).collect();
+            answer.value["memory_keys"] = json!(keys);
+        }
+    }
+    Ok(answer.to_mcp())
+}
+
+/// Where a drawing keeps its script library and memory, beside its record.
+const SCRIPT_LIBRARY: &str = "script-library.js";
+const SCRIPT_MEMORY: &str = "script-memory.json";
+
+/// The library and memory a drawing kept from earlier scripts; empty when none.
+fn script_context(dir: &Path) -> script::Context {
+    let read = |name: &str| {
+        crate::persistence::read_regular_bounded(&dir.join(name), 1 << 20)
+            .ok()
+            .flatten()
+    };
+    script::Context {
+        library: read(SCRIPT_LIBRARY)
+            .and_then(|b| String::from_utf8(b).ok())
+            .unwrap_or_default(),
+        memory: read(SCRIPT_MEMORY)
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default(),
+    }
 }
 
 fn list(s: &Service, args: &Value) -> Result<Value, Value> {
@@ -1677,12 +1742,23 @@ fn wait(s: &Service, args: &Value) -> Result<Value, Value> {
     };
     let mut answer =
         ToolResult::ok(serde_json::to_value(&job).map_err(|e| failure(e.to_string()))?);
+    // After a PNG export the preview is that file; before one, the last look.
+    let exported = job.png_path.as_deref().map(PathBuf::from).filter(|p| {
+        p.extension().is_some_and(|e| e == "png")
+            && p.file_name().is_some_and(|n| n != "preview.png")
+    });
+    let read = |path: &Path| {
+        crate::persistence::read_regular_bounded(path, look::MAX_IMAGE_BYTES as u64)
+            .ok()
+            .flatten()
+    };
+    let bytes = exported
+        .as_deref()
+        .and_then(read)
+        .or_else(|| read(&s.root.join(&id).join("preview.png")));
     if preview
         && job.png.is_some()
-        && let Ok(Some(bytes)) = crate::persistence::read_regular_bounded(
-            &s.root.join(&id).join("preview.png"),
-            look::MAX_IMAGE_BYTES as u64,
-        )
+        && let Some(bytes) = bytes
     {
         answer.pictures.push(canvas_api::Picture {
             mime: "image/png",
@@ -4767,8 +4843,8 @@ mod tests {
         let listed = entry(true);
         assert_eq!(listed.len(), 1, "the script tool is listed once");
         let required = listed[0]["inputSchema"]["required"].as_array().unwrap();
-        assert_eq!(required.len(), 3, "{required:?}");
-        for name in ["id", "revision", "code"] {
+        assert_eq!(required.len(), 2, "{required:?}");
+        for name in ["id", "revision"] {
             assert!(required.contains(&json!(name)), "{name} is not required");
         }
         assert_eq!(
@@ -4826,6 +4902,45 @@ mod tests {
             f.call("get_state", json!({})).unwrap()["revision"],
             revision
         );
+        script::force_enabled(None);
+    }
+
+    #[test]
+    fn a_library_and_memory_carry_from_one_script_to_the_next_and_a_failure_keeps_neither() {
+        let f = JobFixture::new();
+        script::force_enabled(Some(true));
+        let revision = f.call("get_state", json!({})).unwrap()["revision"].clone();
+        let set = f
+            .call(
+                "script",
+                json!({"revision": revision, "library": "function box(id, x) { return { id, kind: 'rect', at: [x, 0], box: [40, 30] } }"}),
+            )
+            .unwrap();
+        assert_eq!(set["ok"], true, "{set}");
+        assert_eq!(set["library_lines"], 1);
+        let used = f
+            .call(
+                "script",
+                json!({"revision": set["revision"], "code": "canvas.shapes({ shapes: [box('a', 0), box('b', 60)] }); memory.set('made', ['a', 'b']); return memory.get('made').length"}),
+            )
+            .unwrap();
+        assert_eq!(used["value"], 2, "{used}");
+        assert_eq!(used["memory_keys"][0], "made");
+        // A failing run changes neither the library nor the memory.
+        let failed = f
+            .call(
+                "script",
+                json!({"revision": used["revision"], "library": "function box() { return 1 }", "code": "memory.set('made', []); throw new Error('no')"}),
+            )
+            .unwrap_err();
+        assert_eq!(failed["rolled_back"], true, "{failed}");
+        let after = f
+            .call(
+                "script",
+                json!({"revision": used["revision"], "code": "return [box('c', 0).kind, memory.get('made').length]"}),
+            )
+            .unwrap();
+        assert_eq!(after["value"], json!(["rect", 2]), "{after}");
         script::force_enabled(None);
     }
 

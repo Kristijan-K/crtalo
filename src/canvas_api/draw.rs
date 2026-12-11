@@ -555,6 +555,9 @@ pub(super) fn receipt(draft: &Draft, ids: &[String], warnings: Vec<Value>) -> To
     }
     if ids.len() > 60 {
         value["not_listed"] = json!(ids.len() - 60);
+        // The rest by id only, so a program can still find every mark it made.
+        let rest: Vec<&String> = ids.iter().skip(60).take(2_000).collect();
+        value["more_ids"] = json!(rest);
     }
     if !warnings.is_empty() {
         value["warnings"] = json!(warnings);
@@ -778,14 +781,43 @@ fn covers_ink(document: &Document, id: &str, canvas: [f32; 4]) -> Option<Value> 
 pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
     let mut problems = Problems::default();
     let several = arguments.get("fills").is_some();
+    // With fills, a look given once beside the list is every item's default.
+    const SHARED: &[Field] = &[
+        ("style", &["fill_style", "fillStyle"]),
+        ("color", &["colour", "fill", "stroke"]),
+        ("angle", &["fill_angle"]),
+        ("size", &["width"]),
+        ("opacity", &["alpha"]),
+        ("hand", &[]),
+    ];
     let outer: Vec<Field> = if several {
-        vec![("fills", &[]), ("stage", &[]), ("group", &[])]
+        let mut fields = vec![("fills", &[] as &[&str]), ("stage", &[]), ("group", &[])];
+        fields.extend_from_slice(SHARED);
+        fields
     } else {
         FILL.to_vec()
     };
     let call = Object::read(arguments, "", &outer, &mut problems);
     let items: Vec<Value> = if several {
-        call.list("fills", 100, &mut problems)
+        let mut items = call.list("fills", 100, &mut problems);
+        for item in &mut items {
+            let Some(map) = item.as_object_mut() else {
+                continue;
+            };
+            for (name, aliases) in SHARED {
+                let given = |key: &str| map.contains_key(key);
+                if given(name) || aliases.iter().any(|a| given(a)) {
+                    continue;
+                }
+                let shared = std::iter::once(*name)
+                    .chain(aliases.iter().copied())
+                    .find_map(|key| arguments.get(key));
+                if let Some(value) = shared {
+                    map.insert((*name).to_owned(), value.clone());
+                }
+            }
+        }
+        items
     } else {
         vec![arguments.clone()]
     };
@@ -1789,6 +1821,32 @@ mod tests {
         value
             .get("warnings")
             .is_some_and(|w| w.to_string().contains("covers_ink"))
+    }
+
+    #[test]
+    fn a_look_beside_a_list_of_fills_is_every_items_default() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "fill",
+            json!({"color":"#3366ff","style":"solid","fills":[
+                {"id":"f1","region":"M0 0 L100 0 L100 100 Z"},
+                {"id":"f2","region":"M200 0 L300 0 L300 100 Z","color":"#ff0000"}]}),
+        );
+        assert_eq!(d.element("f1").unwrap().style.fill, "#3366ff");
+        assert_eq!(d.element("f2").unwrap().style.fill, "#ff0000");
+    }
+
+    #[test]
+    fn a_receipt_lists_every_new_id_past_sixty() {
+        let mut d = draft();
+        let strokes: Vec<Value> = (0..70)
+            .map(|i| json!({"id": format!("k{i}"), "points": [[i * 10, 0], [i * 10 + 5, 20]]}))
+            .collect();
+        let value = run(&mut d, "draw", json!({"strokes": strokes}));
+        assert_eq!(value["not_listed"], 10);
+        assert_eq!(value["more_ids"].as_array().unwrap().len(), 10);
+        assert_eq!(value["more_ids"][9], "k69");
     }
 
     #[test]

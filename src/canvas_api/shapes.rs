@@ -478,6 +478,8 @@ fn label_fit(draft: &Draft, ids: &[String]) -> Vec<Value> {
         .elements
         .iter()
         .filter(|e| ids.contains(&e.id))
+        // A connector's label is not held by a box the caller can size, so there is nothing to fix.
+        .filter(|e| !matches!(e.kind.as_str(), "arrow" | "line"))
     {
         if let Some(height) = height_needed(e) {
             boxes.push(json!({"id": e.id, "height": height}));
@@ -993,6 +995,20 @@ mod tests {
         );
         assert_eq!(boxes[0]["id"], "tiny");
         assert!(boxes[0]["height"].as_f64().unwrap() > 30.0);
+    }
+
+    #[test]
+    fn a_connector_label_is_never_reported_as_clipped() {
+        let mut d = diagram();
+        let value = run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[
+                {"id":"a","kind":"rect","at":[0,0],"box":[100,60]},
+                {"id":"b","kind":"rect","at":[0,300],"box":[100,60]}],
+              "arrows":[{"id":"ab","from":"a","to":"b","label":"writes to the orders database"}]}),
+        );
+        assert!(!value.to_string().contains("text_clipped"), "{value}");
     }
 
     #[test]

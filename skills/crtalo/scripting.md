@@ -98,6 +98,26 @@ try { canvas.revise({ delete: ["old_note"] }) } catch (e) { console.log(e.messag
 
 - A read sees the program's own earlier edits.
 
+## Keep helpers and data between scripts
+
+Each `script` call is a new program, so functions and variables do not carry over by themselves. Two things do:
+
+- **`library`**: send `{id, revision, library: "function brick(x, y) {...}"}` once (with or without `code`). Crtalo keeps it with the drawing and runs it before every later program, so `brick` is simply there. Send a new `library` to replace it, `""` to clear it. Error locations stay on your own program's lines; an error inside the library has `error.in: "library"`.
+- **`memory`**: `memory.set(key, value)`, `memory.get(key)` (`null` when missing), `memory.delete(key)`, `memory.all()`. Any JSON, up to 256 KB, kept with the drawing: ids you made, measured positions, choices.
+
+Both change only when the run succeeds, like the drawing. The answer has `library_lines` and `memory_keys`.
+
+```js
+// library (sent once):
+function dot(id, x, y, r, color) {
+  const d = 'M' + (x - r) + ' ' + y + ' a' + r + ' ' + r + ' 0 1 0 ' + 2 * r + ' 0 a' + r + ' ' + r + ' 0 1 0 ' + -2 * r + ' 0 Z'
+  return { id, d, fill: color, fill_style: 'solid' }
+}
+// any later program:
+canvas.draw({ group: 'eyes', strokes: [dot('glint1', 410, 300, 6, '#ffffff'), dot('glint2', 470, 300, 6, '#ffffff')] })
+memory.set('eyes', ['glint1', 'glint2'])
+```
+
 ## Worked examples
 
 Each example starts with `canvas_open` at the size given, then one `script` call.

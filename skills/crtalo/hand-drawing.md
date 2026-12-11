@@ -58,6 +58,8 @@ The stage names are the schema's: `construct`, `contour`, `detail`, `colour` (Br
 - Fills lie under the ink, so the outlines you drew earlier stay visible: ink lines always show over colour, whatever order they were drawn in.
 - Colour areas stack by size. A fill lies under every larger colour area and over every smaller one, so a window filled inside a building lies on top of it, in the same call or a later one. A background (sky, ground) can be filled last: it goes behind the colour it contains instead of covering it.
 - A fill never covers a pen stroke (colour stage, highlighter) drawn before it.
+- A dot (an eye glint, a rivet): a small closed stroke with `fill` and `fill_style: "solid"`. Without a fill a small closed stroke is a ring.
+- A background filled last still shows through translucent fills above it: fill big masses `solid` when they must read as flat colour over a sky.
 - A marker fill is translucent, so what lies under it shows through. `solid` is opaque: it hides colour areas and pen strokes under it, and that raises `covers_ink`.
 - A fill cannot hide ink lines. To show an object in front of a patterned surface (hatching, stripes), keep the pattern strokes out of that object's area.
 

@@ -9,8 +9,9 @@
 
 use super::{Draft, Host, Picture, ToolResult};
 use psychoscript::{Call, HostError, HostFunction, HostResult, HostValue, Limits, Runtime};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 /// The drawing tools a program may call as `canvas.<name>(args)`.
@@ -66,6 +67,20 @@ pub fn force_enabled(on: Option<bool>) {
     FORCED.with(|f| f.set(on));
 }
 
+/// The longest helper library kept with a drawing, in characters.
+pub const MAX_LIBRARY: usize = 100_000;
+/// The most bytes "memory" may hold, as JSON.
+pub const MAX_MEMORY_BYTES: usize = 256 * 1024;
+
+/// What a drawing keeps between runs: helper code run before every program, and a JSON memory.
+#[derive(Debug, Default, Clone)]
+pub struct Context {
+    /// Source run before the program, so its functions and constants are there in every run.
+    pub library: String,
+    /// What the last successful run left in "memory".
+    pub memory: Map<String, Value>,
+}
+
 /// What one run did.
 #[derive(Debug, Default)]
 pub struct ScriptOutcome {
@@ -83,6 +98,8 @@ pub struct ScriptOutcome {
     pub warnings: Vec<Value>,
     /// PNGs from `canvas.look`, oldest first.
     pub pictures: Vec<Picture>,
+    /// "memory" as the run left it; kept only when the run succeeded.
+    pub memory: Map<String, Value>,
 }
 
 /// The limits of a run, docs/next/script-tool.md section 5.
@@ -97,13 +114,25 @@ fn limits() -> Limits {
     }
 }
 
-/// Runs `code` against the draft. On failure the draft is exactly as it was before the run.
-pub fn run(draft: &mut Draft, code: &str, host: &mut dyn Host) -> ScriptOutcome {
-    run_with(draft, code, host, limits())
+/// Runs `code` after the drawing's library, with its memory. On failure the draft is exactly as
+/// it was before the run.
+pub fn run_in(
+    draft: &mut Draft,
+    code: &str,
+    context: &Context,
+    host: &mut dyn Host,
+) -> ScriptOutcome {
+    run_with(draft, code, context, host, limits())
 }
 
-/// `run` with the given limits, so a test can make a timeout short.
-fn run_with(draft: &mut Draft, code: &str, host: &mut dyn Host, limits: Limits) -> ScriptOutcome {
+/// `run_in` with the given limits, so a test can make a timeout short.
+fn run_with(
+    draft: &mut Draft,
+    code: &str,
+    context: &Context,
+    host: &mut dyn Host,
+    limits: Limits,
+) -> ScriptOutcome {
     if code.chars().count() > MAX_SOURCE {
         return ScriptOutcome {
             ok: false,
@@ -115,12 +144,25 @@ fn run_with(draft: &mut Draft, code: &str, host: &mut dyn Host, limits: Limits) 
         };
     }
     let before = draft.clone();
+    // The library runs first, as part of the same program, so what it declares is in scope.
+    let offset = if context.library.is_empty() {
+        0
+    } else {
+        context.library.matches('\n').count() as u32 + 1
+    };
+    let source = if context.library.is_empty() {
+        code.to_owned()
+    } else {
+        format!("{}\n{code}", context.library)
+    };
+    let memory = Arc::new(Mutex::new(context.memory.clone()));
     let (requests, inbox) = mpsc::channel::<Request>();
     let mut progress = Progress::default();
+    let kept = memory.clone();
     let finished = thread::scope(|scope| {
         let worker = thread::Builder::new()
             .stack_size(WORKER_STACK)
-            .spawn_scoped(scope, move || execute(requests, code, limits));
+            .spawn_scoped(scope, move || execute(requests, &source, kept, limits));
         match worker {
             Ok(worker) => {
                 // The loop ends when the worker drops its senders, which happens when the runtime is gone.
@@ -147,9 +189,11 @@ fn run_with(draft: &mut Draft, code: &str, host: &mut dyn Host, limits: Limits) 
             calls,
             warnings: collapse(progress.warnings, progress.last_look),
             pictures: progress.pictures,
+            memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
             ..ScriptOutcome::default()
         },
-        Err(failure) => {
+        Err(mut failure) => {
+            failure.relocate(offset);
             *draft = before;
             // The uncaught error is the failed tool call's when it carries that call's message.
             let failed_call = progress
@@ -222,6 +266,7 @@ impl Finished {
                 kind: kind.to_owned(),
                 message: message.into(),
                 location: None,
+                in_library: false,
             }),
             logs: Vec::new(),
         }
@@ -233,14 +278,51 @@ struct Failure {
     kind: String,
     message: String,
     location: Option<(u32, u32)>,
+    /// Whether it happened in the library rather than the program.
+    in_library: bool,
 }
 
 impl Failure {
+    /// Moves lines past a library of `offset` lines back to the program's own numbering, and marks
+    /// a failure inside the library as such, in the location and in the message's stack.
+    fn relocate(&mut self, offset: u32) {
+        if offset == 0 {
+            return;
+        }
+        if let Some((line, column)) = self.location {
+            if line > offset {
+                self.location = Some((line - offset, column));
+            } else {
+                self.in_library = true;
+            }
+        }
+        let mut out = String::with_capacity(self.message.len());
+        let mut rest = self.message.as_str();
+        while let Some(at) = rest.find("<program>:") {
+            out.push_str(&rest[..at]);
+            let after = &rest[at + "<program>:".len()..];
+            let digits = after.chars().take_while(char::is_ascii_digit).count();
+            match after[..digits].parse::<u32>() {
+                Ok(line) if line > offset => {
+                    out.push_str(&format!("<program>:{}", line - offset));
+                }
+                Ok(line) => out.push_str(&format!("<library>:{line}")),
+                Err(_) => out.push_str("<program>:"),
+            }
+            rest = &after[digits..];
+        }
+        out.push_str(rest);
+        self.message = out;
+    }
+
     /// `{kind, message, location?}`, as docs/next/script-tool.md section 3 gives it.
     fn to_json(&self) -> Value {
         let mut value = json!({"kind": self.kind, "message": self.message});
         if let Some((line, column)) = self.location {
             value["location"] = json!({"line": line, "column": column});
+        }
+        if self.in_library {
+            value["in"] = json!("library");
         }
         value
     }
@@ -427,9 +509,18 @@ fn warnings_of(call: usize, tool: &str, value: &Value) -> Vec<Value> {
 
 /// The worker thread: builds the runtime with its globals, runs the program and reports the outcome in plain types.
 /// Dropping the runtime at the end drops the senders, which ends the calling thread's loop.
-fn execute(requests: Sender<Request>, code: &str, limits: Limits) -> Finished {
+fn execute(
+    requests: Sender<Request>,
+    code: &str,
+    memory: Arc<Mutex<Map<String, Value>>>,
+    limits: Limits,
+) -> Finished {
     let runtime = Runtime::make()
-        .globals(move |_run| globals(&requests))
+        .globals(move |_run| {
+            let mut all = globals(&requests);
+            all.push(("memory", memory_object(memory.clone())));
+            all
+        })
         .limits(limits);
     let outcome = runtime.execute(code);
     let logs = outcome.log_lines();
@@ -437,6 +528,7 @@ fn execute(requests: Sender<Request>, code: &str, limits: Limits) -> Finished {
         kind: d.kind.name().to_owned(),
         message: d.message_lossy(),
         location: d.location,
+        in_library: false,
     });
     Finished { result, logs }
 }
@@ -460,6 +552,75 @@ fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
         ("center", HostValue::from(layout_function("center", center))),
     ]);
     vec![("canvas", HostValue::object(canvas)), ("layout", layout)]
+}
+
+/// "memory": get, set, delete and all over a JSON object the drawing keeps between runs. It needs
+/// no drawing, so it works on the worker thread directly.
+fn memory_object(memory: Arc<Mutex<Map<String, Value>>>) -> HostValue {
+    let key = |args: &[HostValue]| -> Result<String, HostValue> {
+        args.first()
+            .and_then(HostValue::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| HostError::located("TypeError", "memory: give a key as a string"))
+    };
+    let get = {
+        let memory = memory.clone();
+        HostFunction::new(move |args: Vec<HostValue>, _: &Call| -> HostResult {
+            let key = key(&args)?;
+            let map = memory
+                .lock()
+                .map_err(|_| HostError::located("Error", "memory is unavailable"))?;
+            Ok(map.get(&key).map_or(HostValue::Null, HostValue::from_json))
+        })
+    };
+    let set = {
+        let memory = memory.clone();
+        HostFunction::new(move |args: Vec<HostValue>, _: &Call| -> HostResult {
+            let key = key(&args)?;
+            let value = args
+                .get(1)
+                .and_then(HostValue::to_json)
+                .ok_or_else(|| HostError::located("TypeError", "memory.set: give a JSON value"))?;
+            let mut map = memory
+                .lock()
+                .map_err(|_| HostError::located("Error", "memory is unavailable"))?;
+            let old = map.insert(key.clone(), value.clone());
+            let size = serde_json::to_vec(&*map).map_or(usize::MAX, |b| b.len());
+            if size > MAX_MEMORY_BYTES {
+                match old {
+                    Some(old) => map.insert(key, old),
+                    None => map.remove(&key),
+                };
+                return Err(HostError::located(
+                    "RangeError",
+                    format!("memory may hold at most {MAX_MEMORY_BYTES} bytes of JSON"),
+                ));
+            }
+            Ok(HostValue::from_json(&value))
+        })
+    };
+    let delete = {
+        let memory = memory.clone();
+        HostFunction::new(move |args: Vec<HostValue>, _: &Call| -> HostResult {
+            let key = key(&args)?;
+            let mut map = memory
+                .lock()
+                .map_err(|_| HostError::located("Error", "memory is unavailable"))?;
+            Ok(HostValue::from(map.remove(&key).is_some()))
+        })
+    };
+    let all = HostFunction::new(move |_: Vec<HostValue>, _: &Call| -> HostResult {
+        let map = memory
+            .lock()
+            .map_err(|_| HostError::located("Error", "memory is unavailable"))?;
+        Ok(HostValue::from_json(&Value::Object(map.clone())))
+    });
+    HostValue::object([
+        ("get", HostValue::from(get)),
+        ("set", HostValue::from(set)),
+        ("delete", HostValue::from(delete)),
+        ("all", HostValue::from(all)),
+    ])
 }
 
 /// Sends a request and waits for its answer. A thrown error is the `Error` the program catches.
@@ -695,7 +856,13 @@ mod tests {
     }
 
     fn go(draft: &mut Draft, code: &str) -> ScriptOutcome {
-        run_with(draft, code, &mut Recorder::default(), limits())
+        run_with(
+            draft,
+            code,
+            &Context::default(),
+            &mut Recorder::default(),
+            limits(),
+        )
     }
 
     #[test]
@@ -827,6 +994,53 @@ mod tests {
     }
 
     #[test]
+    fn a_library_runs_first_and_errors_keep_the_programs_own_lines() {
+        let mut d = empty();
+        let context = Context {
+            library: "function double(x) {
+  return x * 2
+}"
+            .into(),
+            memory: Map::new(),
+        };
+        let mut host = super::super::testing::Recorder::default();
+        let out = run_in(
+            &mut d,
+            "memory.set('n', double(21));
+return memory.get('n')",
+            &context,
+            &mut host,
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.value, json!(42));
+        assert_eq!(out.memory["n"], json!(42));
+        // An error on the program's second line is reported on line 2, not after the library.
+        let out = run_in(
+            &mut d,
+            "const a = 1;
+nope();",
+            &context,
+            &mut host,
+        );
+        let error = out.error.unwrap();
+        assert_eq!(error["location"]["line"], 2, "{error}");
+        assert!(
+            error["message"].as_str().unwrap().contains("<program>:2"),
+            "{error}"
+        );
+        // An error inside the library says so.
+        let broken = Context {
+            library: "const x = 1;
+missing();"
+                .into(),
+            memory: Map::new(),
+        };
+        let out = run_in(&mut d, "return 1", &broken, &mut host);
+        let error = out.error.unwrap();
+        assert_eq!(error["in"], "library", "{error}");
+    }
+
+    #[test]
     fn every_answer_has_a_warnings_list() {
         let mut d = empty();
         let out = go(
@@ -857,6 +1071,7 @@ mod tests {
             &mut d,
             "canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [10, 10] }] });
              while (true) {}",
+            &Context::default(),
             &mut Recorder::default(),
             quick(),
         );

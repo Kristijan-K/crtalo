@@ -30,6 +30,11 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - `revise` move, scale and rotate carry the colour areas (`fill`) of the outlines they change, and `replace` reshapes a colour area that filled exactly the replaced closed outline; one filled from several strokes gets a `stale_fill` warning. Colour used to stay behind.
 - A change that would make several names both an element id and a group name names them all in one refusal.
 - `export` accepts `scope: "scenes"` with `pages: "scenes"` (the slide deck), and the refusal for other scopes says what to send.
+- `script` takes `library`: helper code kept with the drawing and run before every later program (error lines stay the program's own), and programs get `memory` (get, set, delete, all), JSON kept with the drawing. Both change only when a run succeeds.
+- `text_clipped` is not reported for arrow and line labels, which have no box to size.
+- `fill` with `fills` takes `color`, `style`, `angle`, `size`, `opacity` and `hand` beside the list as every item's default.
+- A `draw`, `fill` or `shapes` answer past 60 new elements lists the rest in `more_ids`.
+- `wait` shows the exported PNG once there is one, instead of the last look.
 - `finish` takes `accept`, warning codes kept on purpose (such as `off_canvas` for a background that bleeds off the page), so a drawing can finish with them.
 - `export` with only `width` or only `height` works out the other side from the target's shape.
 - `look` answers `scale_reduced` when the picture cannot reach the scale asked for.

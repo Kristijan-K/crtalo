@@ -200,7 +200,7 @@ Colours a region that is already drawn.
 | `angle` | Hatch direction in degrees. |
 | `opacity` | Opacity of the colour. |
 | `stage` | The stage of the fill, for example `colour` or `shade`. |
-| `fills` | Several fills in one call, each with its own `region`, `color`, `style`, `angle` and `opacity`. |
+| `fills` | Several fills in one call, each with its own `region`, `color`, `style`, `angle` and `opacity`. A `color`, `style`, `angle`, `size`, `opacity` or `hand` given beside `fills` is the default for every item that does not set its own. |
 
 Use either the top-level `region` and `color`, or `fills`. A path region takes the group whose strokes it lies inside or matches; with none, the answer names the new group.
 
