@@ -125,7 +125,7 @@ pub(super) fn chrome(
                                 .key("settings")
                                 .label("Settings")
                                 .help(shortcut_label(
-                                    "Settings (Ctrl+,) — theme, AI model & OpenCode connection",
+                                    "Settings (Ctrl+,) — theme, AI model & agent connections",
                                 ))
                                 .on_press(|s: &mut AppState| s.open_settings()),
                         ),

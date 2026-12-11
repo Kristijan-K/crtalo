@@ -1070,13 +1070,13 @@ fn text(v: Value) -> Value {
 fn tool_error(e: &str) -> Value {
     json!({"isError":true,"content":[{"type":"text","text":e}]})
 }
-fn tool_call(s: &Service, params: &Value) -> Value {
+fn tool_call(s: &Service, params: &Value, client: &str) -> Value {
     let args = params
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-    if let Some(result) = staged::tool(s, name, &args) {
+    if let Some(result) = staged::tool_as(s, name, &args, client) {
         return result;
     }
     match name {
@@ -1131,12 +1131,21 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
             )
             .into_response(),
         };
+    // The chat that draws here is labelled by the agent that sent the request (see agents.rs).
+    let client = crate::agents::holder_label(
+        headers
+            .get(crate::agents::CLIENT_HEADER)
+            .and_then(|v| v.to_str().ok()),
+        headers
+            .get(header::USER_AGENT)
+            .and_then(|v| v.to_str().ok()),
+    );
     let answer = move || {
         let server = canvas_api::rpc::Server {
             name: "crtalo-headless",
             profile: canvas_api::Profile::Headless,
         };
-        canvas_api::rpc::respond(&server, &request, |params| tool_call(&s, params))
+        canvas_api::rpc::respond(&server, &request, |params| tool_call(&s, params, &client))
     };
     match tokio::task::spawn_blocking(answer).await {
         Ok(Some(reply)) => Json(reply).into_response(),

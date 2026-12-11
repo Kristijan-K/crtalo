@@ -35,7 +35,7 @@ const LOG_FILE: &str = "service.log";
 /// Commands that register or start a service are given this long before they are abandoned.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const SCRATCH_NOTE: &str = "scratch home: not registered with the system";
-const NO_TOKEN: &str = "No service token yet. Create one in Crtalo: Settings > OpenCode connection, or run `crtalo service install --create-token`.";
+const NO_TOKEN: &str = "No service token yet. Create one in Crtalo: Settings > Agent connections, or run `crtalo service install --create-token`.";
 const NOT_INSTALLED: &str = "The service is not installed. Run `crtalo service install` first.";
 const USAGE: &str = "Usage: crtalo service install [--port N] [--create-token] | uninstall | restart | start | stop | status";
 
@@ -133,6 +133,28 @@ impl Runner for SystemRunner {
             stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         })
     }
+}
+
+/// The port the installed service listens on, read from its definition. None when nothing is
+/// installed or the definition names no port. `crtalo mcp` uses it to find the service.
+pub fn installed_port(dirs: &Dirs) -> Option<u16> {
+    let text = read_definition(&definition_path(Kind::current(), dirs))
+        .ok()
+        .flatten()?;
+    port_argument(&text)
+}
+
+/// The number that follows `--port` in a definition. Tags and quotes count as spaces, so a
+/// LaunchAgent's `<string>--port</string><string>7332</string>` reads like a systemd ExecStart.
+fn port_argument(text: &str) -> Option<u16> {
+    let spaced = text.replace(['<', '>', '"'], " ");
+    let mut words = spaced.split_whitespace();
+    while let Some(word) = words.next() {
+        if word == "--port" {
+            return words.take(3).find_map(|w| w.parse().ok());
+        }
+    }
+    None
 }
 
 /// The service's current state, read from its definition and from the service manager.
@@ -1721,5 +1743,30 @@ WantedBy=default.target\n";
     fn command_line_quotes_arguments_with_spaces() {
         let call = call("schtasks", &["/TN", "Crtalo Headless", "/F"]);
         assert_eq!(command_line(&call), "schtasks /TN \"Crtalo Headless\" /F");
+    }
+
+    #[test]
+    fn the_installed_port_is_read_from_each_kind_of_definition() {
+        let spec = ServiceSpec {
+            launcher: PathBuf::from("/home/t/.local/bin/crtalo"),
+            port: 7444,
+            token_file: PathBuf::from("/home/t/.config/crtalo/service-token"),
+            log_file: PathBuf::from("/home/t/.local/state/crtalo/service.log"),
+            user: None,
+        };
+        assert_eq!(port_argument(&exec_start(&spec)), Some(7444));
+        assert_eq!(
+            port_argument(&definition_text(Kind::Systemd, &spec)),
+            Some(7444)
+        );
+        assert_eq!(
+            port_argument(&definition_text(Kind::Launchd, &spec)),
+            Some(7444)
+        );
+        assert_eq!(
+            port_argument(&definition_text(Kind::ScheduledTask, &spec)),
+            Some(7444)
+        );
+        assert_eq!(port_argument("ExecStart=/bin/crtalo --serve"), None);
     }
 }

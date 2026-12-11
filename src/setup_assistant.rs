@@ -2000,9 +2000,7 @@ fn live_window_check() -> Check {
         CheckStatus::NotApplicable,
         "Off by default; setup does not change it.",
     )
-    .detail(
-        "Turning on Let OpenCode chats draw in this window remains a separate, explicit setting.",
-    )
+    .detail("Turning on Let agent chats draw in this window remains a separate, explicit setting.")
 }
 
 // ---------------------------------------------------------------------------
@@ -2178,7 +2176,7 @@ fn preview_for(
             "The editor's private MCP stays on 127.0.0.1:{}. Chats connect to the separate external service on 127.0.0.1:{}.",
             options.editor_port, options.external_port
         ),
-        "Live window access (Let OpenCode chats draw in this window) remains off by default; this setup does not change it.".into(),
+        "Live window access (Let agent chats draw in this window) remains off by default; this setup does not change it.".into(),
         "The token is read through OpenCode's {file:...} reference. Never paste its value into the configuration, a chat or a log.".into(),
         "Do not use a bare opencode mcp add --url command: the CLI flags do not set oauth, codemode or protocol. Merge the previewed fragment instead.".into(),
         "These checks call no model and use no credits.".into(),

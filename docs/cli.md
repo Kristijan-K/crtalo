@@ -34,6 +34,8 @@ These run without a window and without a display. See [Installing Crtalo](instal
 | `crtalo uninstall [--remove-data] [--yes]` | Remove the program and its launcher, icon, skill links and shared skill copy, and service. Keeps your settings and data unless `--remove-data` is given. Drawings are not in those folders and are never removed |
 | `crtalo doctor [--json]` | Check the paths, installed and data versions, the service, the skill for each present agent and the OpenCode entry, and say what to fix |
 | `crtalo service install [--port N] [--create-token]`, `uninstall`, `start`, `stop`, `restart`, `status` | Manage the background service for OpenCode chats: a systemd user unit on Linux, a LaunchAgent on macOS, a logon task on Windows. The service always runs the installed launcher |
+| `crtalo mcp [--port N] [--token-file PATH]` | Stdio MCP bridge for agents that start a command (Claude Code, Codex, Antigravity, Gemini CLI). Reads newline-delimited JSON-RPC from standard input and forwards it to the background service on `127.0.0.1` with the token from the token file, which is never printed. Default port: the installed service's port, else 7332. Agents run it; you normally do not |
+| `crtalo connect --agent <slug>\|all [--dry-run]` | Register the bridge with an agent by running that agent's own add command (`claude`, `codex`, `agy`, `gemini`), for one agent or every agent on PATH. `--dry-run` prints the commands and runs nothing. OpenCode has no add command, so its setup entry is printed instead |
 | `crtalo migrate [--status] [--dry-run] [--json]` | Show or apply upgrades of the settings files. This normally happens by itself at start; the snapshot is kept under `backups/` |
 
 ## Pictures and exports (no window)

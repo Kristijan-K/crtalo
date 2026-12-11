@@ -1412,7 +1412,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         ],
         steps: &[
             "Open Settings with the gear beside AI.",
-            "Under OpenCode connection, turn live drawing On.",
+            "Under Agent connections, turn live drawing On.",
             "A chat's drawing is staged here as one undo step when it finishes.",
             "Turn it off any time to stop chats drawing in this window.",
         ],

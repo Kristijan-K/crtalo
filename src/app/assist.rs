@@ -162,6 +162,8 @@ impl AppState {
                 None => Area::Whole,
             },
         };
+        // The chat is labelled by the agent that asked (e.g. "Claude Code chat"); see agents.rs.
+        let label = client.clone();
         let claim = match self.claims.request(
             &base,
             Holder::Chat {
@@ -169,7 +171,7 @@ impl AppState {
                 client,
             },
             area.clone(),
-            "OpenCode chat",
+            &label,
             false,
         ) {
             Ok(claim) => claim,
@@ -187,6 +189,7 @@ impl AppState {
             }
         };
         let mut job = Job::new(claim, JobHolder::Chat, ai::Mode::Draw, String::new(), area);
+        job.label = label.clone();
         job.session = Some(draft_id);
         job.base = Some(base.clone());
         job.state = JobState::Running;
@@ -194,7 +197,7 @@ impl AppState {
         job.progress = "Drawing…".into();
         self.jobs.push(job);
         self.ai_panel.open = true;
-        self.status = "OpenCode chat is drawing".into();
+        self.status = format!("{label} is drawing");
         self.error = None;
         Ok(LiveScene {
             document: base,
@@ -338,6 +341,8 @@ impl AppState {
         // New themes installed since the window started are listed when Settings opens.
         self.themes.reload();
         self.modal = Modal::Settings;
+        // Which agents are on PATH is read here, so the Settings view does not look it up each frame.
+        self.setup.refresh_agents();
         // A headless render and the tests never probe the network or ask for models.
         if !self.snapshot_only {
             self.refresh_models();
@@ -580,6 +585,9 @@ impl AppState {
         if self.poll_setup() {
             changed = true;
         }
+        if self.poll_agent_connect() {
+            changed = true;
+        }
         if !self.snapshot_only {
             tx.wake_after(Duration::from_millis(120));
         }
@@ -590,12 +598,11 @@ impl AppState {
 /// A claim as a chat is told about it. Rects go out as x, y, width, height.
 fn claim_info(claim: &crate::claims::Claim) -> crate::canvas_api::live::ClaimInfo {
     crate::canvas_api::live::ClaimInfo {
-        holder: match claim.holder {
-            Holder::Chat { .. } => "OpenCode chat",
-            Holder::Run { .. } => "AI run",
-            Holder::Headless { .. } => "AI chat",
-        }
-        .to_owned(),
+        holder: match &claim.holder {
+            Holder::Chat { client, .. } => client.clone(),
+            Holder::Run { .. } => "AI run".to_owned(),
+            Holder::Headless { .. } => "AI chat".to_owned(),
+        },
         label: claim.label.clone(),
         rect: claim.area.rect().map(|[l, t, r, b]| [l, t, r - l, b - t]),
     }

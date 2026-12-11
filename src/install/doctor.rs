@@ -4,7 +4,7 @@
 use super::exec::{Exec, ServiceCommands};
 use super::integrate;
 use super::manifest::{self, Channel, Manifest};
-use crate::agents::{self, Agent};
+use crate::agents::{self, Agent, SERVER_NAME};
 use crate::migrate;
 use crate::paths::{self, Dirs};
 use crate::service_manager::{self, Status as ServiceStatus};
@@ -85,13 +85,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// Every check, in the order the report shows them. Programs run only through `exec`.
+/// Every check, in the order the report shows them. Programs run only through `exec`, and the agents
+/// on this computer are asked through `SystemAgentProbe`.
 pub fn checks(dirs: &Dirs, exec: &dyn Exec) -> Vec<Check> {
-    checks_with(dirs, exec, &|agent: Agent| agent.on_path())
+    checks_with(dirs, exec, &SystemAgentProbe)
 }
 
-/// `checks`, with the PATH lookup for agents passed in, so tests do not depend on the real PATH.
-pub fn checks_with(dirs: &Dirs, exec: &dyn Exec, on_path: &dyn Fn(Agent) -> bool) -> Vec<Check> {
+/// `checks`, with the agent probe passed in, so tests never run an agent.
+pub fn checks_with(dirs: &Dirs, exec: &dyn Exec, agents: &dyn AgentProbe) -> Vec<Check> {
     let mut out = vec![check(
         "build",
         Level::Ok,
@@ -102,9 +103,95 @@ pub fn checks_with(dirs: &Dirs, exec: &dyn Exec, on_path: &dyn Fn(Agent) -> bool
     out.push(data_check(dirs));
     out.push(service_check(dirs, exec));
     out.push(service_version_check(dirs));
-    skill_checks(dirs, on_path, &mut out);
+    skill_checks(dirs, &|agent| agents.on_path(agent), &mut out);
     out.push(opencode_check(dirs));
+    out.extend(agent_checks(agents));
     out.extend(disk_checks(dirs));
+    out
+}
+
+/// What `doctor` asks about the agents on this computer. Tests pass a fake, so no agent runs.
+pub trait AgentProbe {
+    /// Whether the agent's program is on PATH.
+    fn on_path(&self, agent: Agent) -> bool;
+    /// The output of the agent's read-only MCP list command.
+    fn mcp_list(&self, agent: Agent) -> Result<String, String>;
+}
+
+/// Asks the real agents. The list command is read-only and has a short timeout.
+pub struct SystemAgentProbe;
+
+impl AgentProbe for SystemAgentProbe {
+    fn on_path(&self, agent: Agent) -> bool {
+        let path = std::env::var_os("PATH");
+        setup_assistant::find_program(path.as_deref(), agent.program()).is_some()
+    }
+
+    fn mcp_list(&self, agent: Agent) -> Result<String, String> {
+        let command = agent.mcp_list_command();
+        let mut process = std::process::Command::new(command[0]);
+        process
+            .args(&command[1..])
+            .stdin(std::process::Stdio::null());
+        let output = crate::ai::output_with_timeout(&mut process, AGENT_LIST_TIMEOUT)?;
+        // Some agents print their server list to standard error, so both are read.
+        Ok(format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ))
+    }
+}
+
+/// How long an agent's MCP list command may take before `doctor` gives up on it.
+const AGENT_LIST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The check id for one agent, so every agent's line has its own id in `--json`.
+fn agent_check_id(agent: Agent) -> &'static str {
+    match agent {
+        Agent::OpenCode => "agent_opencode",
+        Agent::Claude => "agent_claude",
+        Agent::Codex => "agent_codex",
+        Agent::Agy => "agent_agy",
+        Agent::Gemini => "agent_gemini",
+    }
+}
+
+/// One line per agent on PATH: whether it has the Crtalo bridge registered. An agent whose list
+/// command fails is left out rather than reported as broken.
+fn agent_checks(agents: &dyn AgentProbe) -> Vec<Check> {
+    let mut out = Vec::new();
+    for agent in Agent::ALL {
+        if !agents.on_path(agent) {
+            continue;
+        }
+        let Ok(listing) = agents.mcp_list(agent) else {
+            continue;
+        };
+        let id = agent_check_id(agent);
+        if listing.contains(SERVER_NAME) {
+            out.push(check(
+                id,
+                Level::Ok,
+                format!("{} has the Crtalo MCP server registered", agent.name()),
+                None,
+            ));
+        } else {
+            let hint = format!(
+                "Connect it: crtalo connect --agent {}, or Settings > Agent connections.",
+                agent.slug()
+            );
+            out.push(check(
+                id,
+                Level::Warn,
+                format!(
+                    "{} does not have the Crtalo MCP server registered",
+                    agent.name()
+                ),
+                Some(&hint),
+            ));
+        }
+    }
     out
 }
 
@@ -418,7 +505,7 @@ fn opencode_check(dirs: &Dirs) -> Check {
             "opencode",
             Level::Warn,
             "OpenCode has no config that names Crtalo",
-            Some("Connect OpenCode from Crtalo: Settings, OpenCode connection."),
+            Some("Connect OpenCode from Crtalo: Settings, Agent connections."),
         );
     };
     let text = fs::read_to_string(file).unwrap_or_default();
@@ -437,7 +524,7 @@ fn opencode_check(dirs: &Dirs) -> Check {
                     "opencode",
                     Level::Warn,
                     format!("{} does not name the Crtalo MCP server", file.display()),
-                    Some("Connect OpenCode from Crtalo: Settings, OpenCode connection."),
+                    Some("Connect OpenCode from Crtalo: Settings, Agent connections."),
                 )
             }
         }
@@ -564,7 +651,7 @@ mod tests {
             ..PathEnv::default()
         };
         let dirs = paths::resolve(&env, Platform::Linux).expect("resolve");
-        let checks = checks(&dirs, &Nothing);
+        let checks = checks_with(&dirs, &Nothing, &NoAgents);
         let value = to_json(&checks);
         let list = value["checks"].as_array().expect("checks array");
         assert_eq!(
@@ -596,6 +683,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Pretends no agent is installed, so no agent is asked anything.
+    struct NoAgents;
+
+    impl AgentProbe for NoAgents {
+        fn on_path(&self, _agent: Agent) -> bool {
+            false
+        }
+        fn mcp_list(&self, _agent: Agent) -> Result<String, String> {
+            Err("not asked".into())
+        }
+    }
+
+    /// Pretends some agents are on PATH, and gives each a fixed MCP list (or an error).
+    struct Agents(Vec<(Agent, Result<String, String>)>);
+
+    impl AgentProbe for Agents {
+        fn on_path(&self, agent: Agent) -> bool {
+            self.0.iter().any(|(a, _)| *a == agent)
+        }
+        fn mcp_list(&self, agent: Agent) -> Result<String, String> {
+            self.0
+                .iter()
+                .find(|(a, _)| *a == agent)
+                .map(|(_, listing)| listing.clone())
+                .unwrap_or_else(|| Err("not on PATH".into()))
+        }
+    }
+
+    #[test]
+    fn each_agent_on_the_path_says_whether_the_bridge_is_registered() {
+        let probe = Agents(vec![
+            (
+                Agent::Claude,
+                Ok("crtalo-headless: /home/t/.local/bin/crtalo mcp - Connected".into()),
+            ),
+            (Agent::Codex, Ok("no servers configured".into())),
+            (Agent::Gemini, Err("mcp list is not supported".into())),
+        ]);
+        let checks = agent_checks(&probe);
+        let line = |id: &str| checks.iter().find(|c| c.id == id).cloned();
+
+        let claude = line("agent_claude").expect("claude line");
+        assert_eq!(claude.level, Level::Ok);
+        assert!(claude.summary.contains("Claude Code"));
+
+        let codex = line("agent_codex").expect("codex line");
+        assert_eq!(codex.level, Level::Warn);
+        assert_eq!(
+            codex.hint.as_deref(),
+            Some("Connect it: crtalo connect --agent codex, or Settings > Agent connections.")
+        );
+
+        // An agent whose list fails is skipped, and an agent that is not on PATH never appears.
+        assert!(line("agent_gemini").is_none());
+        assert!(line("agent_opencode").is_none());
+        assert!(line("agent_agy").is_none());
+        assert_eq!(checks.len(), 2);
+    }
+
+    #[test]
+    fn no_agent_on_the_path_adds_no_agent_lines() {
+        assert!(agent_checks(&NoAgents).is_empty());
+    }
+
     /// Dirs in a scratch home, so no real agent folder or PATH entry is read.
     fn scratch_dirs(name: &str) -> (std::path::PathBuf, Dirs) {
         let root =
@@ -614,7 +765,7 @@ mod tests {
     #[test]
     fn with_no_agent_present_one_line_says_no_skill_is_needed() {
         let (root, dirs) = scratch_dirs("none");
-        let checks = checks_with(&dirs, &Nothing, &|_| false);
+        let checks = checks_with(&dirs, &Nothing, &NoAgents);
         let skill: Vec<&Check> = checks
             .iter()
             .filter(|c| c.id.starts_with("skill"))
@@ -632,14 +783,14 @@ mod tests {
         std::fs::create_dir_all(dirs.agent_home.join(".claude")).unwrap();
         let shared = crate::install::integrate::install_skill(&dirs).unwrap();
         let claude_line = |dirs: &Dirs| {
-            checks_with(dirs, &Nothing, &|_| false)
+            checks_with(dirs, &Nothing, &NoAgents)
                 .into_iter()
                 .find(|c| c.id == "skill_claude")
                 .expect("a line for the present Claude Code")
         };
         // Codex is not present, so it gets no line at all.
         assert!(
-            checks_with(&dirs, &Nothing, &|_| false)
+            checks_with(&dirs, &Nothing, &NoAgents)
                 .iter()
                 .all(|c| c.id != "skill_codex")
         );

@@ -4326,6 +4326,24 @@ fn wheel_over_a_short_card_or_empty_canvas_pans_as_before() {
 }
 
 #[test]
+fn settings_has_a_connect_button_for_each_agent_on_the_path_and_none_for_opencode() {
+    // Only the detected agents get a row. Nothing is pressed, so no agent command can run here.
+    let mut rt = rt_for({
+        let mut s = state();
+        s.guide.testing = false;
+        s.modal = Modal::Settings;
+        s.setup.agents = vec![crate::agents::Agent::Claude, crate::agents::Agent::Codex];
+        s
+    });
+    rt.frame(0.016);
+    assert!(on_screen(&rt, "connect-claude"));
+    assert!(on_screen(&rt, "connect-codex"));
+    assert!(!on_screen(&rt, "connect-gemini"));
+    assert!(!on_screen(&rt, "connect-opencode"));
+    assert!(on_screen(&rt, "live-switch"));
+}
+
+#[test]
 fn the_wheel_scrolls_an_open_dialog_and_leaves_the_canvas_still() {
     let mut s = wheel_state();
     s.modal = Modal::Settings;
@@ -7190,7 +7208,8 @@ fn a_chat_scope_becomes_its_claim_and_an_overlapping_scope_is_refused() {
         let (reply, answer) = sync_channel::<Result<LiveScene, String>>(1);
         s.handle_live(LiveEvent::Open {
             draft_id: id.into(),
-            client: "test".into(),
+            // The service always sends the holder label: an OpenCode client reads "OpenCode chat".
+            client: "OpenCode chat".into(),
             scope: Some(ChatScope::Region(region)),
             wait: false,
             reply,

@@ -68,7 +68,7 @@ pub enum ChatScope {
 /// A claim as a chat is told about it: who holds it, what it is called, and where it is.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ClaimInfo {
-    /// "AI run" or "OpenCode chat".
+    /// "AI run", or the chat's agent label such as "Claude Code chat".
     pub holder: String,
     pub label: String,
     /// x, y, w, h in world units; None for the whole drawing.

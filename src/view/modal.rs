@@ -1,6 +1,7 @@
 //! Dialogs.
 use super::updates::last_checked_text;
 use super::{Palette, button, centred, guide, panel, scroll_body, small, title};
+use crate::agents::Agent;
 use crate::app::{AppState, Modal};
 use crate::shortcut_text::shortcut_label;
 use crate::themes::Row as ThemeRow;
@@ -119,7 +120,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .child(title(p, "AI & model"))
                 .child(ai_summary(s, p))
                 .child(divider(p))
-                .child(title(p, "OpenCode connection"))
+                .child(title(p, "Agent connections"))
                 .child(
                     row()
                         .w_full()
@@ -130,7 +131,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                                 .gap(2.0)
                                 .grow(1.0)
                                 .child(
-                                    text("Let OpenCode chats draw here")
+                                    text("Let agent chats draw in this window")
                                         .font(type_::BODY)
                                         .color(p.ink),
                                 )
@@ -146,10 +147,11 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                                 s.live.is_some(),
                             )
                             .key("live-switch")
-                            .label("Allow OpenCode chats to draw here")
+                            .label("Allow agent chats to draw in this window")
                             .on_press(|s: &mut AppState| s.toggle_live()),
                         ),
                 )
+                .child(agent_connections(s, p))
                 .child(divider(p))
                 .child(title(p, "Tools & setup"))
                 .child(
@@ -594,6 +596,57 @@ fn divider(p: &Palette) -> El {
 }
 
 /// The switch for the check on launch, with the day of the last check under it.
+/// The agents on PATH that Settings can connect, one row each, with the exact command and a Connect
+/// button. The press runs the command; nothing runs before it.
+fn agent_connections(s: &AppState, p: &Palette) -> El {
+    let mut list = col().gap(10.0).w_full();
+    if s.setup.agents.is_empty() {
+        list = list.child(small(
+            p,
+            "No other agent was found on PATH. Install Claude Code, Codex, Antigravity or Gemini CLI, then reopen Settings.",
+        ));
+    }
+    for agent in s.setup.agents.iter().copied() {
+        list = list.child(agent_row(s, p, agent));
+    }
+    if let Some(message) = &s.setup.agent_message {
+        list = list.child(small(p, message.clone()));
+    }
+    list
+}
+
+fn agent_row(s: &AppState, p: &Palette, agent: Agent) -> El {
+    let busy = s.setup.agent_busy == Some(agent);
+    let command = crate::connect::shown_command(agent, &crate::paths::launcher_path());
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(
+            col()
+                .gap(2.0)
+                .grow(1.0)
+                .child(text(agent.name()).font(type_::BODY).color(p.ink))
+                .child(small(p, command)),
+        )
+        .child(
+            button(p, if busy { "Connecting…" } else { "Connect" }, true)
+                .key(agent_key(agent))
+                .on_press(move |s: &mut AppState| s.connect_agent(agent)),
+        )
+}
+
+/// A stable key per agent, so each row's button can be found by the tests and the UI.
+fn agent_key(agent: Agent) -> &'static str {
+    match agent {
+        Agent::OpenCode => "connect-opencode",
+        Agent::Claude => "connect-claude",
+        Agent::Codex => "connect-codex",
+        Agent::Agy => "connect-agy",
+        Agent::Gemini => "connect-gemini",
+    }
+}
+
 fn update_check_row(s: &AppState, p: &Palette) -> El {
     let on = s.settings.update_check_on_launch;
     let now = std::time::SystemTime::now()

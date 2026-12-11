@@ -87,7 +87,7 @@ impl Job {
     ) -> Self {
         let label = match holder {
             JobHolder::Run => label_for(&prompt),
-            JobHolder::Chat => "OpenCode chat".to_owned(),
+            JobHolder::Chat => crate::agents::Agent::chat_label(None),
         };
         Self {
             claim,

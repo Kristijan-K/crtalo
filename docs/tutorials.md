@@ -753,7 +753,7 @@ Run the local service so chats can create drawings.
 Let chats draw in the open window, only when you allow it.
 
 1. Open Settings with the gear beside AI.
-2. Under OpenCode connection, turn live drawing On.
+2. Under Agent connections, turn live drawing On.
 3. A chat's drawing is staged here as one undo step when it finishes.
 4. Turn it off any time to stop chats drawing in this window.
 
