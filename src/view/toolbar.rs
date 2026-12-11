@@ -1169,6 +1169,7 @@ pub(super) fn file_menu(
     scenes: bool,
     auto_advance: bool,
     controls: crate::scene::PresentControls,
+    intro_speed: f32,
     intro: bool,
     intro_duration: f32,
     intro_pencil: bool,
@@ -1304,6 +1305,17 @@ pub(super) fn file_menu(
             .on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.toggle_slide_intro();
+            }),
+        )
+        .child(
+            item(
+                "menu-slide-intro-speed",
+                &format!("Intro speed: {:.1}×", intro_speed),
+                "",
+            )
+            .on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.cycle_slide_intro_speed();
             }),
         )
         .child(

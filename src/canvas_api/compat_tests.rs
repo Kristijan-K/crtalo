@@ -94,3 +94,19 @@ fn an_editing_call_on_an_ordinary_drawing_is_not_refused_for_features() {
         result.value
     );
 }
+
+#[test]
+fn scenes_dispatch_accepts_presentation_intro_settings() {
+    let mut draft = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+    let result = call(
+        &mut draft,
+        "scenes",
+        &json!({"slides": {"intro": true, "intro_speed": 2.0, "intro_duration": 3.0, "intro_pencil": false}}),
+        &mut Recorder::default(),
+    );
+    assert!(!result.error, "{}", result.value);
+    assert_eq!(result.value["slides"]["intro"], true);
+    assert_eq!(result.value["slides"]["intro_speed"], 2.0);
+    assert_eq!(result.value["slides"]["intro_duration"], 3.0);
+    assert_eq!(result.value["slides"]["intro_pencil"], false);
+}

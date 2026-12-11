@@ -95,3 +95,5 @@ For a database use `kind: "database"`. For an ERD use `kind: "erd_table"`, `labe
 ## Charts
 
 `place` takes `chart` as source text or a JSON object (bar, line, area, pie, donut, scatter, plot). Example: `{"chart":{"type":"bar","categories":["Q1","Q2"],"series":[{"name":"2026","values":[120,135]}]},"at":[80,80]}`. Edit with `chart_edit`. `callouts`, arrows and `pins` take a data point with `on` the chart and `mark` the id. A hand-styled chart replays with the pen unless it says `look clean`. See `charts.md`.
+
+Presentation intros can be configured through `scenes` without adding camera scenes: `canvas.scenes({slides:{intro:true,intro_duration:3,intro_speed:2,intro_pencil:true}})`. The effective intro duration is the base duration divided by the speed multiplier, clamped to 0.35–12 seconds. Defaults are intro off, 3 seconds, 1× and visible pencil. The assigned slide elements animate transiently; auto-advance begins the full `show_for` hold only after the intro.

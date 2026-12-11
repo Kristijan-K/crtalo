@@ -277,3 +277,8 @@ return { changed: hits };
 - One program per logical step: build, then style, then look.
 - If a program fails, read `error.message` and `error.location`, fix that line, and send only the part that had not run (with `kept: true` the rest is already there).
 - Read `warnings` in every answer, and `look` before you `finish`.
+
+
+### Presentation slide introductions
+
+Use `canvas.scenes({slides:{intro:true,intro_duration:3,intro_speed:2,intro_pencil:true}})` to configure drawing-wide presentation intros. The intro duration is the base duration divided by speed, clamped to 0.35–12 seconds; values default to `intro:false`, 3 seconds, 1×, visible pencil. Existing drawings therefore retain their normal still-slide behavior. The `slides` object also accepts `show_for`, `auto_advance`, `loop`, and `controls`.

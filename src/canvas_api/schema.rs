@@ -546,7 +546,7 @@ fn scenes() -> Tool {
         title: "Replay scenes",
         read_only: false,
         destructive: false,
-        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop, controls, intro, intro_speed, intro_pencil, intro_duration}. Example: {"set":[{"at":[40,40],"box":[480,300],"label":"Ink"}]} or {"suggest":"preview"}"##,
+        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop, controls, intro, intro_speed, intro_pencil, intro_duration}. Intro duration is divided by intro_speed (then clamped to 0.35–12s); controls are saved, and H cycles the presenter bar at runtime. Example: {"slides":{"intro":true,"intro_duration":3,"intro_speed":2,"intro_pencil":true}} or {"suggest":"preview"}"##,
         schema: object(
             &[],
             json!({
@@ -1202,17 +1202,26 @@ mod tests {
         // folder on list, and the sentence that asks for folder in canvas_open's description. It grew
         // by about 80 bytes more for folder on create_drawing, and by about 70 more for scenes
         // order starting at 1 and canvas_open resizing an existing page, by about 60 more for
-        // finish accept, and by about 50 more for align on each shapes item (left, center or right).
+        // finish accept, and by about 50 more for align on each shapes item (left, center or right),
+        // and about 500 bytes for the saved presentation intro settings and guidance.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 38_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 45_100,
+            size(Profile::Headless) <= 46_000,
             "{}",
             size(Profile::Headless)
         );
         for tool in tools(Profile::Headless) {
             assert_eq!(tool["inputSchema"]["type"], "object");
             assert!(tool["annotations"]["openWorldHint"] == false);
+        }
+        let scenes = tools(Profile::Headless)
+            .into_iter()
+            .find(|tool| tool["name"] == "scenes")
+            .unwrap();
+        let props = &scenes["inputSchema"]["properties"]["slides"]["properties"];
+        for field in ["intro", "intro_speed", "intro_pencil", "intro_duration"] {
+            assert!(props.get(field).is_some(), "missing scenes.slides.{field}");
         }
     }
 

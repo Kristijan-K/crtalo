@@ -6,6 +6,7 @@ use super::gesture::laser_point_is_far;
 use super::{AppState, Modal};
 use crate::camera::{breathing, ease, glide, viewport_for};
 use crate::geometry;
+use crate::replay::{ReplayPace, ReplayPlan};
 use crate::scene::{Document, Element, PresentControls, SlideSettings, Transition, Viewport};
 use crate::scenes;
 use rune::{Drag, Key, KeyEvent, Phase, Tx};
@@ -41,6 +42,49 @@ pub struct Slide {
     pub transition: Transition,
     /// The scene's own slide time, when it sets one. None means the drawing's default.
     pub show_for: Option<f32>,
+}
+
+/// The currently running visit of a cached slide intro. The plan itself is built once and cached
+/// per slide for the lifetime of the presentation.
+pub struct PresentationIntro {
+    pub slide: usize,
+    pub started: Instant,
+}
+
+/// A prebuilt replay of just one slide's assigned content.
+pub(super) struct PresentationIntroPlan {
+    source: Document,
+    plan: ReplayPlan,
+    duration: Duration,
+    show_tip: bool,
+}
+
+/// Select only the content assigned to a slide. Scenes and frames are camera metadata, not content.
+fn intro_document(document: &Document, index: usize, rect: [f32; 4]) -> Document {
+    let found = scenes::scenes(document);
+    let mut out = document.clone();
+    if found.is_empty() {
+        let index = geometry::Index::new(document);
+        out.elements.retain(|e| {
+            if matches!(e.kind.as_str(), "scene" | "frame") {
+                return false;
+            }
+            let bounds = geometry::bounds(&index, e);
+            let [l, t, r, b] = bounds;
+            let (x, y) = ((l + r) * 0.5, (t + b) * 0.5);
+            x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3]
+        });
+    } else {
+        let assigned = scenes::assign(document, &found);
+        let mut i = 0;
+        out.elements.retain(|e| {
+            let keep = !matches!(e.kind.as_str(), "scene" | "frame")
+                && assigned.get(i).copied().flatten() == Some(index);
+            i += 1;
+            keep
+        });
+    }
+    out
 }
 
 /// The slides of a drawing in presentation order: its scenes (frames stand in when there are no
@@ -308,6 +352,8 @@ impl AppState {
             controls,
             hidden_hint_at: (controls == PresentControls::None).then_some(now),
         });
+        self.presentation_intro_cache.clear();
+        self.begin_slide_intro(index, now);
         self.sync_clock(now);
         self.status = "Presenting · Esc to stop".into();
     }
@@ -326,6 +372,9 @@ impl AppState {
     /// was before the presentation began. Full screen is left only when the presentation entered it.
     pub fn stop_presenting(&mut self, tx: &mut Tx) {
         if let Some(p) = self.slideshow.take() {
+            self.presentation_intro = None;
+            self.presentation_intro_cache.clear();
+            self.presentation_frame = None;
             if !p.was_full_screen {
                 tx.set_full_screen(false);
             }
@@ -385,6 +434,7 @@ impl AppState {
             controls: current.controls,
             hidden_hint_at: current.hidden_hint_at,
         });
+        self.begin_slide_intro(index, now);
         self.sync_clock(now);
     }
 
@@ -440,7 +490,11 @@ impl AppState {
             return false;
         };
         let slides = self.store.document.meta.slides.clone().unwrap_or_default();
-        if !slides.auto_advance || p.paused || self.modal == Modal::Replay {
+        if !slides.auto_advance
+            || p.paused
+            || self.modal == Modal::Replay
+            || self.presentation_intro.is_some()
+        {
             return false;
         }
         if p.laser_at.is_some_and(|at| now < at + LASER_RESUME) {
@@ -512,8 +566,10 @@ impl AppState {
             // One slide with Loop on: it starts again in place.
             if let Some(p) = self.slideshow.as_mut() {
                 p.remaining = None;
-                p.wait_from = Some(now);
+                p.wait_from = None;
             }
+            self.begin_slide_intro(0, now);
+            self.sync_clock(now);
         } else if looping {
             self.move_to(0, now, true);
         } else if let Some(p) = self.slideshow.as_mut() {
@@ -541,6 +597,26 @@ impl AppState {
             p.remaining = None;
             p.wait_from = None;
         }
+        if let Some(active) = self.presentation_intro.as_ref() {
+            let elapsed = now.saturating_duration_since(active.started);
+            let finished = self
+                .presentation_intro_cache
+                .get(&active.slide)
+                .is_none_or(|intro| elapsed >= intro.duration);
+            if finished {
+                self.presentation_intro = None;
+                self.presentation_frame = None;
+                out.changed = true;
+            } else if let Some(intro) = self.presentation_intro_cache.get(&active.slide) {
+                self.presentation_frame = Some(intro.plan.moment(
+                    &intro.source,
+                    elapsed.as_secs_f32(),
+                    intro.show_tip,
+                ));
+                out.wake = Some(Duration::from_millis(33));
+                out.changed = true;
+            }
+        }
         self.sync_clock(now);
         if self.deadline().is_some_and(|d| now >= d) {
             self.advance_at(now);
@@ -558,6 +634,69 @@ impl AppState {
             }
         }
         out
+    }
+
+    fn begin_slide_intro(&mut self, index: usize, now: Instant) {
+        self.presentation_intro = None;
+        self.presentation_frame = None;
+        let settings = self.store.document.meta.slides.clone().unwrap_or_default();
+        if !settings.intro {
+            return;
+        }
+        if !self.presentation_intro_cache.contains_key(&index) {
+            let Some(intro) = Self::build_slide_intro_plan(
+                &self.store.document,
+                index,
+                &settings,
+                self.mine_hand.as_ref(),
+                self.dark.get(),
+            ) else {
+                return;
+            };
+            self.presentation_intro_cache.insert(index, intro);
+        }
+        let Some(intro) = self.presentation_intro_cache.get(&index) else {
+            return;
+        };
+        self.presentation_frame = Some(intro.plan.moment(&intro.source, 0.0, intro.show_tip));
+        self.presentation_intro = Some(PresentationIntro {
+            slide: index,
+            started: now,
+        });
+    }
+
+    fn build_slide_intro_plan(
+        document: &Document,
+        index: usize,
+        settings: &SlideSettings,
+        mine: Option<&crate::ink::HandProfile>,
+        dark: bool,
+    ) -> Option<PresentationIntroPlan> {
+        let slide = slide_list(document).get(index)?.clone();
+        let source = intro_document(document, index, slide.rect);
+        if source.elements.is_empty() {
+            return None;
+        }
+        let speed = if settings.intro_speed.is_finite() {
+            settings.intro_speed.clamp(0.25, 4.0)
+        } else {
+            1.0
+        };
+        let base = if settings.intro_duration.is_finite() {
+            settings.intro_duration.clamp(0.5, 12.0)
+        } else {
+            3.0
+        };
+        let target = (base / speed).clamp(0.35, 12.0);
+        let plan =
+            ReplayPlan::only_themed_pace(&source, ReplayPace::Duration(target), mine, None, dark);
+        let (seconds, _) = plan.schedule()?;
+        (seconds.is_finite() && seconds > 0.0).then(|| PresentationIntroPlan {
+            source,
+            plan,
+            duration: Duration::from_secs_f32(seconds),
+            show_tip: settings.intro_pencil,
+        })
     }
 
     /// Changes the drawing's slide settings as one undo step, and re-syncs a running presentation.
@@ -611,6 +750,9 @@ impl AppState {
 
     /// Toggle automatic slide introductions.
     pub fn toggle_slide_intro(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
         let on = !self
             .store
             .document
@@ -623,6 +765,9 @@ impl AppState {
 
     /// Cycle bounded intro durations: 1.5, 3 and 6 seconds.
     pub fn cycle_slide_intro_duration(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
         let current = self
             .store
             .document
@@ -640,15 +785,40 @@ impl AppState {
         self.edit_slides(|s| s.intro_duration = next);
     }
 
+    /// Cycle bounded intro pace presets; duration is the base target divided by this multiplier.
+    pub fn cycle_slide_intro_speed(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let current = self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .map_or(1.0, |s| s.intro_speed);
+        let next = if current < 0.75 {
+            1.0
+        } else if current < 1.5 {
+            2.0
+        } else {
+            0.5
+        };
+        self.edit_slides(|s| s.intro_speed = next);
+    }
+
     /// Toggle the visible intro pencil.
     pub fn toggle_slide_intro_pencil(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
         let on = !self
             .store
             .document
             .meta
             .slides
             .as_ref()
-            .is_some_and(|s| s.intro_pencil);
+            .map_or(true, |s| s.intro_pencil);
         self.edit_slides(|s| s.intro_pencil = on);
     }
 
@@ -978,7 +1148,20 @@ impl AppState {
                 .elements
                 .retain(|_| assigned.next().unwrap_or(false));
         }
-        self.open_replay_document(document);
+        // Manual R takes ownership of the canvas until replay closes. Drop the automatic
+        // presentation intro; the existing replay-close path restarts the full slide hold.
+        self.presentation_intro = None;
+        self.presentation_frame = None;
+        let speed = self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .map_or(1.0, |settings| settings.intro_speed);
+        self.open_replay_document(document, super::Speed::nearest(speed));
+        // Integration hook: feed settings.intro_pencil to the future ReplayBar show-tip setter
+        // here once that option is merged; this worktree does not depend on its unmerged field.
         // The replay holds the clock until it closes, when the slide's time starts again in full.
         if self.modal == Modal::Replay {
             if let Some(p) = self.slideshow.as_mut() {
@@ -1844,6 +2027,220 @@ mod tests {
         assert!(s.slideshow.as_ref().unwrap().paused);
         s.present_key(&key(Key::Text("p".into())));
         assert!(!s.slideshow.as_ref().unwrap().paused);
+    }
+
+    fn enable_intro(s: &mut AppState, duration: f32, speed: f32) {
+        s.store.document.meta.slides = Some(SlideSettings {
+            intro: true,
+            intro_duration: duration,
+            intro_speed: speed,
+            auto_advance: true,
+            show_for: Some(2.0),
+            ..Default::default()
+        });
+    }
+
+    fn intro_scene_deck() -> AppState {
+        let mut a = scene("a", 1, 0.0, 0.0, None, Transition::Cut);
+        let mut b = scene("b", 2, 400.0, 0.0, None, Transition::Glide);
+        a.scene.as_mut().unwrap().show_for = Some(3.0);
+        b.scene.as_mut().unwrap().show_for = Some(4.0);
+        let mut s = state();
+        let mut outside = rect_at("outside", 900.0, 500.0);
+        outside.label = Some("not assigned".into());
+        s.store = Store::new(Document {
+            elements: vec![
+                a,
+                rect_at("first-content", 20.0, 20.0),
+                b,
+                rect_at("second-content", 420.0, 20.0),
+                outside,
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        s.canvas_size = [1200.0, 800.0];
+        s
+    }
+
+    #[test]
+    fn intro_is_transient_slide_assigned_and_ends_before_full_slide_hold() {
+        let mut s = intro_scene_deck();
+        enable_intro(&mut s, 1.0, 2.0);
+        s.start_presenting(&mut Tx::default());
+        let intro = s.presentation_intro.as_ref().unwrap();
+        let started = intro.started;
+        assert_eq!(s.presentation_intro_cache[&intro.slide].duration, secs(0.5));
+        let ids: Vec<_> = s.presentation_intro_cache[&intro.slide]
+            .source
+            .elements
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["first-content"],
+            "other slide content must not flash"
+        );
+        assert!(s.presentation_frame.is_some());
+        let before = s.store.document.clone();
+        assert!(s.tick_presentation(started + secs(0.499)).wake.is_some());
+        assert!(s.presentation_intro.is_some());
+        assert!(s.presentation_frame.is_some());
+        assert_eq!(
+            s.store.document, before,
+            "animation never mutates the document"
+        );
+        s.tick_presentation(started + secs(0.5));
+        assert!(s.presentation_intro.is_none());
+        assert!(s.presentation_frame.is_none());
+        assert_eq!(
+            s.slideshow.as_ref().unwrap().wait_from,
+            Some(started + secs(0.5))
+        );
+        assert_eq!(
+            s.deadline(),
+            Some(started + secs(3.5)),
+            "full scene-specific three-second hold starts after intro"
+        );
+        s.tick_presentation(started + secs(3.5));
+        assert_eq!(s.slideshow.as_ref().unwrap().slide, 1);
+        assert_eq!(
+            s.presentation_intro.as_ref().unwrap().started,
+            started + secs(3.5)
+        );
+    }
+
+    #[test]
+    fn manual_navigation_during_intro_replaces_plan_at_cut_or_glide_destination() {
+        let mut s = intro_scene_deck();
+        enable_intro(&mut s, 3.0, 1.0);
+        s.start_presenting(&mut Tx::default());
+        let first = s.presentation_intro.as_ref().unwrap().started;
+        let moved = first + secs(0.2);
+        s.present_go_at(1, moved);
+        let next = s.presentation_intro.as_ref().unwrap();
+        assert_eq!(next.started, moved);
+        assert_eq!(s.slideshow.as_ref().unwrap().slide, 1);
+        assert!(
+            s.presentation_intro_cache[&next.slide]
+                .source
+                .elements
+                .iter()
+                .any(|e| e.id == "second-content")
+        );
+        assert!(
+            !s.presentation_intro_cache[&next.slide]
+                .source
+                .elements
+                .iter()
+                .any(|e| e.id == "first-content" || e.id == "outside")
+        );
+        // Previous is also a fresh visit, and the first slide's Cut lands immediately.
+        let back_at = moved + secs(0.2);
+        s.present_go_at(0, back_at);
+        assert_eq!(s.presentation_intro.as_ref().unwrap().started, back_at);
+        assert_eq!(s.slideshow.as_ref().unwrap().landed, back_at);
+    }
+
+    #[test]
+    fn empty_slides_skip_intro_and_one_slide_loop_replays_intro_each_visit() {
+        let mut empty = state();
+        empty.store = Store::new(Document {
+            elements: vec![scene("empty", 1, 0.0, 0.0, None, Transition::Cut)],
+            ..Default::default()
+        })
+        .unwrap();
+        enable_intro(&mut empty, 1.0, 1.0);
+        empty.start_presenting(&mut Tx::default());
+        assert!(empty.presentation_intro.is_none());
+        assert!(empty.presentation_frame.is_none());
+        assert!(
+            empty.tick_presentation(Instant::now()).wake.is_some(),
+            "empty slides retain the ordinary show_for clock"
+        );
+
+        let mut looped = intro_scene_deck();
+        looped
+            .store
+            .document
+            .elements
+            .retain(|e| e.id == "a" || e.id == "first-content");
+        enable_intro(&mut looped, 0.5, 1.0);
+        looped.store.document.meta.slides.as_mut().unwrap().looping = true;
+        looped.start_presenting(&mut Tx::default());
+        let started = looped.presentation_intro.as_ref().unwrap().started;
+        let cached_plan = &looped.presentation_intro_cache[&0].plan as *const _;
+        looped.tick_presentation(started + secs(0.5));
+        let hold_started = looped.slideshow.as_ref().unwrap().wait_from.unwrap();
+        let hold_duration = looped.slide_wait(0);
+        looped.tick_presentation(hold_started + hold_duration);
+        assert_eq!(looped.slideshow.as_ref().unwrap().slide, 0);
+        assert!(
+            looped.presentation_intro.is_some(),
+            "loop starts a fresh intro"
+        );
+        assert_eq!(
+            looped.presentation_intro.as_ref().unwrap().started,
+            hold_started + hold_duration
+        );
+        assert_eq!(
+            &looped.presentation_intro_cache[&0].plan as *const _, cached_plan,
+            "a loop reuses its prebuilt ReplayPlan"
+        );
+    }
+
+    #[test]
+    fn disabled_intro_keeps_the_existing_full_slide_render_and_clock() {
+        let mut s = intro_scene_deck();
+        s.store.document.meta.slides = Some(SlideSettings {
+            auto_advance: true,
+            show_for: Some(2.0),
+            ..Default::default()
+        });
+        s.start_presenting(&mut Tx::default());
+        assert!(s.presentation_intro.is_none());
+        assert!(s.presentation_frame.is_none());
+        assert_eq!(s.slideshow.as_ref().unwrap().wait_from, Some(landed(&s)));
+    }
+
+    #[test]
+    fn exiting_during_intro_discards_the_transient_plan_and_frame() {
+        let mut s = intro_scene_deck();
+        enable_intro(&mut s, 3.0, 1.0);
+        s.start_presenting(&mut Tx::default());
+        assert!(s.presentation_intro.is_some());
+        assert!(s.presentation_frame.is_some());
+        s.stop_presenting(&mut Tx::default());
+        assert!(s.presentation_intro.is_none());
+        assert!(s.presentation_frame.is_none());
+        assert!(!s.presenting());
+    }
+
+    #[test]
+    fn manual_r_uses_the_saved_intro_speed_and_cancels_the_transient_intro() {
+        let mut s = intro_scene_deck();
+        enable_intro(&mut s, 3.0, 2.0);
+        s.start_presenting(&mut Tx::default());
+        assert!(s.presentation_intro.is_some());
+        s.replay_slide();
+        assert!(s.presentation_intro.is_none());
+        assert!(s.presentation_frame.is_none());
+        assert_eq!(
+            s.replay_bar.as_ref().unwrap().speed,
+            super::super::Speed::Two
+        );
+        assert_eq!(s.modal, Modal::Replay);
+    }
+
+    #[test]
+    fn default_intro_pencil_toggle_flips_from_its_true_legacy_default() {
+        let mut s = state();
+        assert!(s.store.document.meta.slides.is_none());
+        s.toggle_slide_intro_pencil();
+        assert!(!s.store.document.meta.slides.as_ref().unwrap().intro_pencil);
+        s.toggle_slide_intro_pencil();
+        assert!(s.store.document.meta.slides.as_ref().unwrap().intro_pencil);
     }
 
     #[test]

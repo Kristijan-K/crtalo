@@ -24,10 +24,12 @@ pub const EMBEDDED_VERSION: u32 = 3;
 /// Whenever a document uses the field, [`required_features`] adds the tag to `requires`, so an
 /// older build refuses to edit the drawing instead of losing data. Everything that predates slides
 /// is baseline, which older builds keep intact.
-pub const KNOWN_FEATURES: &[&str] = &[SLIDES_FEATURE];
+pub const KNOWN_FEATURES: &[&str] = &[SLIDES_FEATURE, SLIDE_INTROS_FEATURE];
 
-/// The tag for slide settings: a scene's `show_for` and the drawing's `meta.slides`.
+/// The tag for slide timing and presenter-bar settings: a scene's `show_for` and `meta.slides`.
 pub const SLIDES_FEATURE: &str = "scene-slides";
+/// Saved per-presentation intro controls, understood only by builds that animate slide intros.
+pub const SLIDE_INTROS_FEATURE: &str = "scene-slide-intros";
 
 /// The feature tags a document needs because it uses a field that an older build would drop. This
 /// is the only place those tags are computed, and the save path adds them to `requires`. A drawing
@@ -38,11 +40,16 @@ pub fn required_features(document: &Document) -> BTreeSet<String> {
             .elements
             .iter()
             .any(|e| e.scene.as_ref().is_some_and(|s| s.show_for.is_some()));
+    let mut features = BTreeSet::new();
     if uses_slides {
-        BTreeSet::from([SLIDES_FEATURE.to_string()])
-    } else {
-        BTreeSet::new()
+        features.insert(SLIDES_FEATURE.to_string());
     }
+    if document.meta.slides.as_ref().is_some_and(|s| {
+        s.intro || s.intro_speed != 1.0 || !s.intro_pencil || s.intro_duration != 3.0
+    }) {
+        features.insert(SLIDE_INTROS_FEATURE.to_string());
+    }
+    features
 }
 
 /// The tags in a document's `requires` that this build does not know. A drawing with any of them
@@ -1766,10 +1773,13 @@ mod timeline_serde_tests {
             intro_duration: 6.0,
             ..Default::default()
         });
-        let saved = serde_json::to_string(&document).unwrap();
+        let bytes = crate::persistence::document_bytes(&document).unwrap();
+        let saved = String::from_utf8(bytes).unwrap();
         let loaded: Document = serde_json::from_str(&saved).unwrap();
         assert_eq!(loaded.meta.slides, document.meta.slides);
-        assert!(required_features(&loaded).contains(&SLIDES_FEATURE.to_owned()));
+        assert!(loaded.requires.contains(SLIDES_FEATURE));
+        assert!(loaded.requires.contains(SLIDE_INTROS_FEATURE));
+        assert!(KNOWN_FEATURES.contains(&SLIDE_INTROS_FEATURE));
     }
 
     #[test]

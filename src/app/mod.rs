@@ -270,6 +270,11 @@ pub struct AppState {
     pub menu_thumbs_seen: u64,
     /// The presentation running, if any: its slide and camera. See present.rs.
     pub slideshow: Option<present::Presenting>,
+    /// Ephemeral, per-slide replay plan and frame for a presentation intro. Never saved/undone.
+    pub presentation_intro: Option<present::PresentationIntro>,
+    /// Lazily built once per slide, retained for loops/revisits without per-frame plan work.
+    presentation_intro_cache: HashMap<usize, present::PresentationIntroPlan>,
+    pub presentation_frame: Option<Document>,
     /// Named versions of this drawing: the History panel and a preview. See history.rs.
     pub versions: history::VersionState,
     /// What the last AI run changed, until the next edit. See changes.rs.
@@ -586,6 +591,9 @@ impl AppState {
             menu_thumbs: None,
             menu_thumbs_seen: 0,
             slideshow: None,
+            presentation_intro: None,
+            presentation_intro_cache: HashMap::new(),
+            presentation_frame: None,
             versions: Default::default(),
             changes: Default::default(),
             recovery: Default::default(),
@@ -886,6 +894,9 @@ impl AppState {
     pub fn drawn_document(&self) -> &Document {
         if let Some(bar) = &self.replay_bar {
             return &bar.frame;
+        }
+        if let Some(frame) = &self.presentation_frame {
+            return frame;
         }
         if let Some((_, document)) = &self.versions.preview {
             return document;
