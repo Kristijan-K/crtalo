@@ -40,6 +40,7 @@ export type RunInput = {
   code: string
   library?: string | null
   reset?: boolean
+  keep?: boolean
   session?: string | null
   memory?: Record<string, unknown>
   timeout_ms?: number
@@ -56,6 +57,7 @@ export function runLine(id: string, input: RunInput): string {
     code: input.code,
     library: input.library ?? null,
     reset: input.reset ?? false,
+    keep: input.keep ?? false,
     session: input.session ?? null,
     memory: input.memory ?? {},
     timeout_ms: input.timeout_ms ?? 2000,

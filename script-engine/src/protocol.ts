@@ -7,6 +7,8 @@ export const ENGINE_VERSION = "0.17.1"
 export const TOOLS = [
   "draw", "fill", "letter", "shapes", "revise", "place", "pins", "scenes", "callouts", "layout_align",
   "tidy", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "get_state", "look",
+  // Answered by Crtalo through revise: deletes by ids or by a rectangle.
+  "erase",
 ] as const
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
@@ -18,6 +20,8 @@ export type RunRequest = {
   code: string
   library: string | null
   reset: boolean
+  /** On an uncaught error keep the session as the failed cell left it, and send it with the failure. */
+  keep: boolean
   session: string | null
   memory: { [key: string]: Json }
   timeout_ms: number
@@ -46,7 +50,16 @@ export type Outgoing =
   | { type: "ready"; engine: string; version: string }
   | { type: "call"; run: RunId; call: number; tool: string; args: Json }
   | { type: "done"; run: RunId; ok: true; value: Json; logs: string[]; memory: { [key: string]: Json }; session: string }
-  | { type: "done"; run: RunId; ok: false; error: Diagnostic; logs: string[] }
+  | {
+      type: "done"
+      run: RunId
+      ok: false
+      error: Diagnostic
+      logs: string[]
+      /** With keep: the session and memory as the failed cell left them. */
+      memory?: { [key: string]: Json }
+      session?: string
+    }
 
 /** A run id as Crtalo sends it: a string or a whole number. It is echoed back unchanged. */
 export type RunId = string | number
@@ -113,6 +126,7 @@ function parseRun(raw: Record_): Parsed {
     library = raw.library
   }
   if (raw.reset !== undefined && typeof raw.reset !== "boolean") return bad("reset must be a boolean")
+  if (raw.keep !== undefined && typeof raw.keep !== "boolean") return bad("keep must be a boolean")
   let session: string | null = null
   if (raw.session !== undefined && raw.session !== null) {
     if (typeof raw.session !== "string") return bad("session must be a string or null")
@@ -136,6 +150,7 @@ function parseRun(raw: Record_): Parsed {
       code: raw.code,
       library,
       reset: raw.reset === true,
+      keep: raw.keep === true,
       session,
       memory,
       timeout_ms: timeout,

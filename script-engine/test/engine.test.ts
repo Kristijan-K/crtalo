@@ -127,6 +127,21 @@ describe("sessions", () => {
     expect(after.value).toBe(1)
   })
 
+  test("with keep, a failed run sends the session as it stopped, and the next run goes on from there", async () => {
+    const h = harness()
+    const one = await run(h, { code: "let n = 1" })
+    const failing = await run(h, {
+      code: "function wall() { return 'wall' }\nn = 2\nmemory.set('done', 'wall')\nthrow new Error('half way')",
+      session: one.session,
+      keep: true,
+    })
+    expect(failing.ok).toBe(false)
+    expect(typeof failing.session).toBe("string")
+    expect(failing.memory).toEqual({ done: "wall" })
+    const after = await run(h, { code: "return [n, wall()]", session: failing.session })
+    expect(after.value).toEqual([2, "wall"])
+  })
+
   test("a run that continues the live session sees its changes", async () => {
     const h = harness()
     const one = await run(h, { code: "let n = 1" })

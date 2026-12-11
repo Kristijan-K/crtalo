@@ -26512,7 +26512,8 @@ var TOOLS = [
   "timeline_edit",
   "chart_edit",
   "get_state",
-  "look"
+  "look",
+  "erase"
 ];
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
 var DEFAULT_TIMEOUT_MS = 20000;
@@ -26576,6 +26577,8 @@ function parseRun(raw) {
   }
   if (raw.reset !== undefined && typeof raw.reset !== "boolean")
     return bad("reset must be a boolean");
+  if (raw.keep !== undefined && typeof raw.keep !== "boolean")
+    return bad("keep must be a boolean");
   let session = null;
   if (raw.session !== undefined && raw.session !== null) {
     if (typeof raw.session !== "string")
@@ -26603,6 +26606,7 @@ function parseRun(raw) {
       code: raw.code,
       library,
       reset: raw.reset === true,
+      keep: raw.keep === true,
       session,
       memory,
       timeout_ms: timeout,
@@ -26862,6 +26866,20 @@ function createEngine(io, log = () => {}) {
         const result = await session.eval(request.code);
         logs.push(...result.logs ?? []);
         if (!result.ok) {
+          if (request.keep) {
+            const bytes = toBytes(session.save());
+            keep(request.key, { session, digest: sha256(bytes), limits });
+            io.send({
+              type: "done",
+              run: request.run,
+              ok: false,
+              error: { ...result.error },
+              logs,
+              memory: Object.fromEntries(run.memory),
+              session: Buffer2.from(bytes).toString("base64")
+            });
+            return;
+          }
           failed(request, { ...result.error }, logs);
           return;
         }

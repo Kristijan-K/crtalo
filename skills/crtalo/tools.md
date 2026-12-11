@@ -610,7 +610,7 @@ Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the 
 
 ### `script`
 
-Experimental. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas`. It is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. The whole program is one transaction: its edits are saved together with one new revision, or, after an uncaught error or a limit, none are. See `scripting.md` for the API and examples.
+Experimental. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas`. It is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. Its edits are saved together with one new revision. After an uncaught error what ran before it is kept by default (`on_error: "keep"`); `on_error: "rollback"` makes the call all or nothing. `canvas.erase({ids})` or `canvas.erase({in: [x, y, w, h]})` deletes by id, group or rectangle. See `scripting.md` for the API and examples.
 
 | Argument | Meaning |
 |---|---|
@@ -619,6 +619,6 @@ Experimental. Runs a JavaScript program against one drawing, with the drawing to
 
 Answer on success: `ok` true, `value` (what the program returned; `null` when nothing), `logs` (the `console.log` lines), `calls` (tool calls made), `warnings` (each `{call, tool, warning}`, with the same codes as the tools in the table above) and `revision` (use it for the next call).
 
-Answer on failure: `isError` true, `ok` false, `rolled_back` true, and `error` with `kind`, `message` and `location` (`line`, `column`). `failed_call` says which tool call failed. `revision` is unchanged, and nothing was saved.
+Answer on failure: `isError` true, `ok` false, and `error` with `kind`, `message` and `location` (`line`, `column`). `failed_call` says which tool call failed. With `kept: true` the work before the error was saved and `revision` is the new one; with `rolled_back: true` nothing was saved and `revision` is unchanged.
 
 A program cannot call `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy` or `open_in_editor`. A drawing open in a live window is refused: use the normal tools for it.

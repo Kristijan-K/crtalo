@@ -19,7 +19,7 @@ Freehand drawing: a program may draw one stage, but you must still `look` betwee
 ## The workflow
 
 1. `canvas_open` (a normal tool). Keep the `id` and the `revision`.
-2. `script` with `id`, `revision` and `code`. The program is one transaction: all its edits are saved together, or none are.
+2. `script` with `id`, `revision` and `code`. Its edits are saved together with one new revision. If it fails half way, what ran before the error is kept by default (see "When something fails").
 3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one.
 4. Look: at the end of the program, call `canvas.look({ crop: "all" })`, or use the normal `look` tool.
 5. Fix with another `script` (or `revise`). When it is right, call `finish` and `export` with the normal tools. Those two are not available inside a program.
@@ -34,7 +34,7 @@ Success:
 
 Failure:
 
-- `isError` is set, `ok: false` and `rolled_back: true`. Nothing was saved, so the `revision` is the same as before. Use that revision again after you fix the program.
+- `isError` is set and `ok: false`. With `kept: true` (the default) what ran before the error was saved: take the new `revision` and run only the rest. With `rolled_back: true` (`on_error: "rollback"`) nothing was saved and the `revision` is the same as before.
 - `error.message` says what failed, for example `revise: No element zz`. `error.location` gives the `line` and `column` in your program. `failed_call` says which tool call failed and, when the tool refused its arguments, lists each one as `problems: [{path, problem}]` (the message names them too, e.g. `scenes: 1 problem; nothing was changed. … set[0].order: must be 1–10000`).
 
 ## The program
@@ -87,16 +87,19 @@ Each slot is `{ at: [x, y], box: [w, h] }`. Pass `slot.at` and `slot.box` as a s
 - 200,000 characters of source.
 - 64 KiB of logs and of the returned value.
 
-### Transactions
+### When something fails
 
-- An uncaught error, or a limit, rolls back every edit in the program. Nothing is saved.
-- A tool error is a normal `Error`, so you can catch it and carry on:
+- By default (`on_error: "keep"`) an uncaught error **keeps what ran before it**: the drawing edits, `memory` and the session's declarations are saved, and the answer has `ok: false`, `kept: true`, the new `revision`, `error.message`, `error.location` (the line it stopped on) and `failed_call`. Do not start over: fix that line and send **only the rest** of the program with the new revision. Your functions and variables are still there.
+- `on_error: "rollback"` makes a call all or nothing: an uncaught error undoes everything that call did (`rolled_back: true`, same revision). Use it for a risky change you want to try as a whole.
+- `try { ... } catch (e) { ... }` around a call lets a program carry on past a refused call; `e.message` starts with the tool's name and names each wrong argument.
 
-```js
-try { canvas.revise({ delete: ["old_note"] }) } catch (e) { console.log(e.message) }
-```
+## Work in large chunks, then correct
 
-- A read sees the program's own earlier edits.
+1. **Build a lot per call.** One script per stage or per group of slides: all the outlines of a picture, or all five slides with their scenes. Keep ids and positions in top-level variables (`const slides = [...]`, `const ids = {}`) so later calls can refer to them.
+2. **Look** at the end of the script (`canvas.look(...)`, up to six pictures).
+3. **Correct, do not redraw.** Fix what the look shows with small edits in the next call: `canvas.erase({ ids: ['bucket', 'arm2'] })` or `canvas.erase({ in: [x, y, w, h] })` to rub something out, then draw just that part again; `canvas.revise({ move, scale, rotate, replace, style })` to adjust in place. Erase answers the ids it removed.
+4. **If a call fails half way,** read `error.location`, fix that line, and run only what had not run yet.
+5. Repeat 2–4 until it looks right, then `finish` and `export` with the normal tools.
 
 ## Keep helpers and data between scripts
 
@@ -114,7 +117,7 @@ canvas.draw({ group: 'eyes', strokes: [dot('glint1', 410, 300, 6, '#ffffff'), do
 made.push('glint1', 'glint2')
 ```
 
-- The session changes only when a run succeeds, like the drawing: a program that fails leaves both as they were, so a binding it changed before failing is back to its old value.
+- The session is saved with the drawing after every call, including a failed one that kept its work (`kept: true`). With `on_error: "rollback"` a failed call leaves both the drawing and the session as they were.
 - A top-level `const` or `function` may be declared again in a later call; the new one replaces it.
 - `reset: true` starts a fresh session (the library, if any, runs again).
 - The answer says `engine: "ts"` and `session: true`. If it says `engine: "rust"` (no JavaScript runtime on this computer), declarations do not carry over: use `library` and `memory` below.
@@ -218,5 +221,5 @@ return { changed: hits };
 - Give every element an `id`. Arrows and later calls need them. Names such as `step0` are fine.
 - Return a small summary, such as the ids you made. Do not return the whole state.
 - One program per logical step: build, then style, then look.
-- If a program fails, read `error.message` and `error.location`, fix that line, and send the whole program again. Nothing was saved.
+- If a program fails, read `error.message` and `error.location`, fix that line, and send only the part that had not run (with `kept: true` the rest is already there).
 - Read `warnings` in every answer, and `look` before you `finish`.

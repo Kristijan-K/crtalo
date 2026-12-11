@@ -1469,6 +1469,13 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         ));
     }
     // A fresh session drops the top-level declarations kept from earlier runs.
+    // A failing run keeps what it did before the error unless it asks to be all or nothing.
+    let keep = match rest.get("on_error") {
+        None | Some(Value::Null) => true,
+        Some(Value::String(mode)) if mode == "keep" => true,
+        Some(Value::String(mode)) if mode == "rollback" => false,
+        Some(_) => return Err(failure("on_error must be keep or rollback")),
+    };
     let reset = match rest.get("reset") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(on)) => *on,
@@ -1535,10 +1542,11 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         reset,
         library_given: library.is_some(),
         key: id.clone(),
+        keep,
     };
-    // On failure the run has already put the draft back, so nothing below saves.
+    // A failed run has put the draft back, unless it kept what it did (on_error "keep"); then that is saved.
     let outcome = script::run_in(&mut draft, code, &context, &mut host);
-    if outcome.ok {
+    if outcome.ok || outcome.kept {
         if revision != draft.revision {
             commit(s, &dir, &mut job, &draft, &before)?;
         }
@@ -4960,7 +4968,7 @@ mod tests {
         let failed = f
             .call(
                 "script",
-                json!({"revision": used["revision"], "library": "function box() { return 1 }", "code": "memory.set('made', []); throw new Error('no')"}),
+                json!({"revision": used["revision"], "library": "function box() { return 1 }", "code": "memory.set('made', []); throw new Error('no')", "on_error": "rollback"}),
             )
             .unwrap_err();
         assert_eq!(failed["rolled_back"], true, "{failed}");
@@ -5003,6 +5011,28 @@ mod tests {
     }
 
     #[test]
+    fn by_default_a_script_that_throws_keeps_and_saves_what_ran_before() {
+        let f = JobFixture::new();
+        script::force_enabled(Some(true));
+        script::force_engine(Some("rust"));
+        let before = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let code = "canvas.shapes({shapes:[{id:'kept', kind:'rect', at:[0,0], box:[80,50]}]}); throw new Error('boom')";
+        let err = f
+            .call("script", json!({"revision": before, "code": code}))
+            .unwrap_err();
+        assert_eq!(err["kept"], true, "{err}");
+        assert_eq!(err["rolled_back"], false);
+        let revision = err["revision"].as_u64().unwrap();
+        assert!(revision > before);
+        let saved = fs::read_to_string(&f.path).unwrap();
+        assert!(saved.contains("\"kept\""), "the kept shape is on disk");
+        script::force_engine(None);
+        script::force_enabled(None);
+    }
+
+    #[test]
     fn a_script_that_throws_saves_nothing() {
         let f = JobFixture::new();
         script::force_enabled(Some(true));
@@ -5012,7 +5042,10 @@ mod tests {
         let bytes = fs::read(&f.path).unwrap();
         let code = "canvas.shapes({shapes:[{id:'rolled-back', kind:'rect', at:[0,0], box:[80,50]}]}); throw new Error('boom')";
         let err = f
-            .call("script", json!({"revision": before, "code": code}))
+            .call(
+                "script",
+                json!({"revision": before, "code": code, "on_error": "rollback"}),
+            )
             .unwrap_err();
         assert_eq!(err["ok"], false, "{err}");
         assert_eq!(err["rolled_back"], true);
@@ -5050,7 +5083,7 @@ mod tests {
         let failed = f
             .call(
                 "script",
-                json!({"revision": first["revision"], "code": "fail"}),
+                json!({"revision": first["revision"], "code": "fail", "on_error": "rollback"}),
             )
             .unwrap_err();
         assert_eq!(failed["rolled_back"], true, "{failed}");

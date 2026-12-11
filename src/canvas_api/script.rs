@@ -36,6 +36,8 @@ pub const TOOLS: &[&str] = &[
     "chart_edit",
     "get_state",
     "look",
+    // Not a tool of its own: deletes by id, group or rectangle through revise (Progress::erase).
+    "erase",
 ];
 
 /// The longest program accepted, in characters.
@@ -101,6 +103,8 @@ pub struct Context {
     pub library_given: bool,
     /// The drawing's id: the engine keeps one session per key.
     pub key: String,
+    /// On an uncaught error keep what ran before it (drawing, memory and session) instead of rolling back.
+    pub keep: bool,
 }
 
 /// What one run did.
@@ -128,6 +132,8 @@ pub struct ScriptOutcome {
     pub engine: &'static str,
     /// Why the default engine did not run, for the answer.
     pub note: Option<String>,
+    /// A failed run whose edits before the error were kept (on_error "keep").
+    pub kept: bool,
 }
 
 /// The limits of a run, docs/next/script-tool.md section 5.
@@ -262,10 +268,14 @@ fn run_with(
         }),
         Err(mut failure) => {
             failure.relocate(offset);
+            failure.partial = Some(Partial {
+                memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
+                session: None,
+            });
             Err(failure)
         }
     };
-    conclude(progress, draft, before, result, logs, "rust")
+    conclude(progress, draft, before, result, logs, "rust", context.keep)
 }
 
 /// The outcome of a program longer than MAX_SOURCE, refused before anything runs.
@@ -300,6 +310,7 @@ pub(super) fn conclude(
     result: Result<Completed, Failure>,
     logs: Vec<String>,
     engine: &'static str,
+    keep: bool,
 ) -> ScriptOutcome {
     let calls = progress.calls;
     match result {
@@ -316,7 +327,15 @@ pub(super) fn conclude(
             ..ScriptOutcome::default()
         },
         Err(failure) => {
-            *draft = before;
+            // Keep what ran before the error, unless the run asked to be all or nothing or nothing ran.
+            let kept = keep && (draft.document != before.document || failure.partial.is_some());
+            if !kept {
+                *draft = before;
+            }
+            let (memory, session) = match (kept, &failure.partial) {
+                (true, Some(partial)) => (partial.memory.clone(), partial.session.clone()),
+                _ => (Map::new(), None),
+            };
             // The uncaught error is the failed tool call's when it carries that call's message.
             let failed_call = progress
                 .last_error
@@ -337,6 +356,9 @@ pub(super) fn conclude(
                 pictures: progress.pictures,
                 error: Some(failure.to_json()),
                 engine,
+                kept,
+                memory,
+                session,
                 ..ScriptOutcome::default()
             }
         }
@@ -357,7 +379,7 @@ pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
     } else {
         let mut body = json!({
             "ok": false,
-            "rolled_back": true,
+            "rolled_back": !outcome.kept,
             "error": outcome.error.clone().unwrap_or(Value::Null),
             "logs": outcome.logs,
             "calls": outcome.calls,
@@ -365,6 +387,12 @@ pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
         });
         if let Some(failed) = &outcome.failed_call {
             body["failed_call"] = failed.clone();
+        }
+        if outcome.kept {
+            body["kept"] = json!(true);
+            body["say"] = json!(
+                "What ran before the error is kept and saved: the drawing, memory and the session's declarations. Fix the failing line and run only the rest with the new revision; erase or revise anything wrong rather than starting over."
+            );
         }
         body
     };
@@ -390,6 +418,7 @@ impl Finished {
                 message: message.into(),
                 location: None,
                 in_library: false,
+                partial: None,
             }),
             logs: Vec::new(),
         }
@@ -403,6 +432,14 @@ pub(super) struct Failure {
     pub(super) location: Option<(u32, u32)>,
     /// Whether it happened in the library rather than the program.
     pub(super) in_library: bool,
+    /// What the run left before it failed, for on_error "keep": its memory and the engine's session.
+    pub(super) partial: Option<Partial>,
+}
+
+/// What a failed run had made of memory and its session when it stopped.
+pub(super) struct Partial {
+    pub(super) memory: Map<String, Value>,
+    pub(super) session: Option<Vec<u8>>,
 }
 
 impl Failure {
@@ -413,6 +450,7 @@ impl Failure {
             message: message.into(),
             location: None,
             in_library: false,
+            partial: None,
         }
     }
 }
@@ -514,6 +552,7 @@ impl Progress {
     /// Does one piece of work a program asked for, and says what the program gets back.
     pub(super) fn work(&mut self, draft: &mut Draft, host: &mut dyn Host, work: Work) -> Reply {
         match work {
+            Work::Tool { name, args } if name == "erase" => self.erase(draft, host, &args),
             Work::Tool { name, args } => self.tool(draft, host, &name, &args),
             Work::Element { id } => {
                 if draft.element(&id).is_some() {
@@ -541,6 +580,68 @@ impl Progress {
                 json!(ids)
             }),
         }
+    }
+
+    /// `canvas.erase({ids})` or `canvas.erase({in: [x, y, w, h], kinds?})`: deletes those elements (ids or group
+    /// names), or every element lying wholly inside the rectangle, through revise. One call; answers the ids.
+    fn erase(&mut self, draft: &mut Draft, host: &mut dyn Host, args: &Value) -> Reply {
+        let mut ids: Vec<String> = Vec::new();
+        if let Some(names) = args.get("ids") {
+            match names {
+                Value::String(one) => ids.push(one.clone()),
+                Value::Array(list) => {
+                    ids.extend(list.iter().filter_map(|v| v.as_str().map(str::to_owned)))
+                }
+                _ => {
+                    return Err(
+                        "erase: ids must be a string or a list of ids and group names".into(),
+                    );
+                }
+            }
+        }
+        if let Some(area) = args.get("in") {
+            let rect: Vec<f32> = area
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_f64().map(|f| f as f32))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let [x, y, w, h] = rect.as_slice() else {
+                return Err("erase: in must be [x, y, w, h]".into());
+            };
+            let kinds: Vec<&str> = args
+                .get("kinds")
+                .and_then(Value::as_array)
+                .map(|k| k.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            let area = [*x, *y, *w, *h];
+            ids.extend(
+                draft
+                    .document
+                    .elements
+                    .iter()
+                    .filter(|e| e.kind != "scene" && !e.locked)
+                    .filter(|e| kinds.is_empty() || kinds.contains(&e.kind.as_str()))
+                    .filter(|e| {
+                        let b = super::geometry::element_bounds(&draft.document, e);
+                        super::geometry::inside(b, area, 0.5)
+                    })
+                    .map(|e| e.id.clone()),
+            );
+        }
+        if args.get("ids").is_none() && args.get("in").is_none() {
+            return Err("erase: give ids (ids or group names) or in: [x, y, w, h]".into());
+        }
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() {
+            return self.start().map(|_| json!({"deleted": [], "warnings": []}));
+        }
+        let mut value = self.tool(draft, host, "revise", &json!({"delete": ids}))?;
+        value["deleted"] = json!(ids);
+        Ok(value)
     }
 
     /// Runs one tool call and records its warnings, pictures or error.
@@ -665,6 +766,7 @@ fn execute(
         message: d.message_lossy(),
         location: d.location,
         in_library: false,
+        partial: None,
     });
     Finished { result, logs }
 }
@@ -1195,6 +1297,56 @@ missing();"
         );
         assert!(out.ok, "{:?}", out.error);
         assert!(out.value.is_number(), "{}", out.value);
+    }
+
+    #[test]
+    fn with_keep_a_failure_keeps_what_ran_before_it() {
+        let mut d = empty();
+        let context = Context {
+            keep: true,
+            ..Context::default()
+        };
+        let out = run_with(
+            &mut d,
+            "canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [10, 10] }] });\nmemory.set('made', 'a');\nthrow new Error('half way')",
+            &context,
+            &mut Recorder::default(),
+            limits(),
+        );
+        assert!(!out.ok);
+        assert!(out.kept);
+        assert_eq!(ids_of(&d), ["a"]);
+        assert_eq!(out.memory["made"], "a");
+        let answer = tool_result(&out, 3);
+        assert_eq!(answer.value["rolled_back"], false);
+        assert_eq!(answer.value["kept"], true);
+        assert!(answer.error);
+    }
+
+    #[test]
+    fn erase_deletes_by_id_group_and_rectangle() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "canvas.shapes({ shapes: [
+               { id: 'a', kind: 'rect', at: [0, 0], box: [10, 10] },
+               { id: 'b', kind: 'rect', at: [100, 0], box: [10, 10] },
+               { id: 'c', kind: 'rect', at: [100, 100], box: [10, 10] },
+               { id: 'd', kind: 'rect', at: [300, 300], box: [10, 10] }] });
+             const one = canvas.erase({ ids: 'a' }).deleted;
+             const area = canvas.erase({ in: [90, -10, 40, 200] }).deleted;
+             const none = canvas.erase({ in: [1000, 1000, 5, 5] }).deleted;
+             return [one, area, none, canvas.ids()]",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.value, json!([["a"], ["b", "c"], [], ["d"]]));
+        let bad = go(&mut d, "canvas.erase({})");
+        assert!(
+            bad.error.unwrap()["message"]
+                .as_str()
+                .unwrap()
+                .contains("erase: give ids")
+        );
     }
 
     #[test]

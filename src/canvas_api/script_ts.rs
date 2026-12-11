@@ -3,7 +3,9 @@
 //! tool calls (script.rs answers them with the same Progress as the Rust engine); this module moves the messages,
 //! starts and stops the child, and stops one that goes silent.
 
-use super::script::{self, Completed, Context, Failure, Progress, ScriptOutcome, Work, conclude};
+use super::script::{
+    self, Completed, Context, Failure, Partial, Progress, ScriptOutcome, Work, conclude,
+};
 use super::{Draft, Host};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
@@ -279,6 +281,7 @@ pub(super) fn run(
                 Err(failure),
                 Vec::new(),
                 ENGINE,
+                context.keep,
             );
         }
     };
@@ -299,7 +302,7 @@ pub(super) fn run(
         process.stop();
     }
     drop(guard);
-    conclude(progress, draft, before, result, logs, ENGINE)
+    conclude(progress, draft, before, result, logs, ENGINE, context.keep)
 }
 
 /// Sends the run, answers its calls until its done line, and returns the result, the logs, and whether the engine
@@ -386,6 +389,7 @@ fn run_message(run: u64, code: &str, context: &Context, timing: &Timing) -> Valu
         "code": code,
         "library": library,
         "reset": reset,
+        "keep": context.keep,
         "session": session,
         "memory": context.memory,
         "timeout_ms": timing.timeout_ms,
@@ -444,7 +448,16 @@ fn finished(message: &Value) -> Result<Completed, Failure> {
             (Some(line), Some(column)) => Some((line as u32, column as u32)),
             _ => None,
         };
+        // A run that kept what it did (on_error "keep") sends its memory and session with the failure.
+        let partial = message["session"]
+            .as_str()
+            .and_then(|text| STANDARD.decode(text).ok())
+            .map(|session| Partial {
+                memory: message["memory"].as_object().cloned().unwrap_or_default(),
+                session: Some(session),
+            });
         return Err(Failure {
+            partial,
             kind: error["kind"].as_str().unwrap_or("Internal").to_owned(),
             message: error["message"]
                 .as_str()
@@ -712,6 +725,21 @@ mod tests {
             "{:?}",
             reset.error
         );
+        // With keep, a failure keeps the shape and the declarations made before it.
+        context.reset = false;
+        context.keep = true;
+        context.session = reset.session.clone();
+        let half = script::run_in(
+            &mut d,
+            "function wall() { return 'wall' }\ncanvas.shapes({ shapes: [{ id: 'w', kind: 'rect', at: [0, 200], box: [40, 30] }] })\nthrow new Error('half way')",
+            &context,
+            &mut host,
+        );
+        assert!(!half.ok && half.kept, "{:?}", half.error);
+        assert!(ids_of(&d).contains(&"w".to_owned()));
+        context.session = half.session.clone();
+        let next = script::run_in(&mut d, "return wall()", &context, &mut host);
+        assert_eq!(next.value, serde_json::json!("wall"), "{:?}", next.error);
         unpoint();
     }
 

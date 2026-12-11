@@ -7,7 +7,7 @@ description: Draw, sketch, illustrate, diagram, chart or annotate with Crtalo, t
 
 Crtalo keeps each drawing on this computer as an editable document. You work on it through the `crtalo-headless` MCP tools: open a drawing, add strokes or shapes in calls, look at the picture, fix what is wrong, finish, export. Each call that changes a drawing takes the `revision` from the previous answer. Each answer lists measured bounds, coverage and warnings. Read the warnings before you go on.
 
-If the server lists a `script` tool (it appears only when the server runs with `CRTALO_SCRIPT=1`), prefer it for multi-step work: many shapes and arrows, slide decks, grids, bulk restyling, or reading the drawing and acting on it. One `script` call is one transaction and one revision. Read `scripting.md` before you use it. Keep single edits on the normal tools.
+If the server lists a `script` tool (it appears only when the server runs with `CRTALO_SCRIPT=1`), prefer it for multi-step work: many shapes and arrows, slide decks, grids, bulk restyling, or reading the drawing and acting on it. Build large chunks per `script` call, look, then correct with small edits (`canvas.erase`, `canvas.revise`) rather than starting over; a call that fails half way keeps what ran before the error. Read `scripting.md` before you use it. Keep single edits on the normal tools.
 
 ## Pick the reference
 

@@ -154,6 +154,21 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
         const result = await session.eval(request.code)
         logs.push(...(result.logs ?? []))
         if (!result.ok) {
+          if (request.keep) {
+            // Keep what the cell declared and changed before it failed, as Crtalo keeps the drawing.
+            const bytes = toBytes(session.save())
+            keep(request.key, { session, digest: sha256(bytes), limits })
+            io.send({
+              type: "done",
+              run: request.run,
+              ok: false,
+              error: { ...result.error },
+              logs,
+              memory: Object.fromEntries(run.memory),
+              session: Buffer.from(bytes).toString("base64"),
+            })
+            return
+          }
           failed(request, { ...result.error }, logs)
           return
         }
