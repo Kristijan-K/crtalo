@@ -42,6 +42,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - `crtalo doctor` checks the skill once per agent it finds: linked to this build, stale, missing, or shadowed by your own folder.
 - A chat that draws in a window is labelled by the agent that sent it, such as "Claude Code chat", instead of always "OpenCode chat". A client Crtalo does not recognise is "Agent chat".
 - Settings > OpenCode connection is now Settings > Agent connections, and its switch reads "Let agent chats draw in this window". It is still off by default.
+- `fill` stacks colour areas by size: a larger area lies under a smaller one, so a window filled inside a building lies on top of it, and a background filled last goes behind the colour it contains instead of covering it. A colour area never covers a pen stroke drawn before it, and a solid colour that hides colour areas or pen strokes gets a `covers_ink` warning. Ink lines still show over all colour.
 
 ### Upgrade notes
 
