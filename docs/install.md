@@ -110,9 +110,9 @@ If `crtalo` is still not found, add the folder yourself:
 
 The installer prints the exact folder when it is not on your PATH yet.
 
-## Optional: the background service for OpenCode chats
+## Optional: the background service for agent chats
 
-OpenCode chats can draw through a small local service that runs in the background. You do not need it to use Crtalo itself. Skip this section if you only draw in the app. [AI and agents](agents.md) has the full setup, including the OpenCode configuration entry.
+Agent chats can draw through a small local service that runs in the background: OpenCode, Claude Code, Codex, Antigravity and Gemini CLI. You do not need it to use Crtalo itself. Skip this section if you only draw in the app. [AI and agents](agents.md) has the full setup, including the OpenCode configuration entry and [Connect any agent](agents.md#connect-any-agent) for the others.
 
 On Windows, open a new terminal after the installer has updated your PATH (see [Running `crtalo` in a terminal on Windows](#running-crtalo-in-a-terminal-on-windows)). If the folder is not on PATH, use the full path to `crtalo.com`, which is in `%LOCALAPPDATA%\Programs\Crtalo`.
 
@@ -124,9 +124,9 @@ On Windows, open a new terminal after the installer has updated your PATH (see [
 
    On Linux this writes a systemd user unit. On macOS it writes a LaunchAgent. On Windows it creates a logon task, so the service starts when you sign in. Nothing starts at login until you run this command.
 
-2. Open Crtalo, go to **Settings > OpenCode connection**, and copy the MCP entry shown there. It contains the address (`http://127.0.0.1:7332/mcp`) and the path to your token file. Paste it into OpenCode's configuration, under the `mcp` section. Crtalo never edits your OpenCode configuration for you.
+2. Connect the agents you use. For OpenCode, open Crtalo, go to **Settings > Agent connections**, and copy the MCP entry shown there. It contains the address (`http://127.0.0.1:7332/mcp`) and the path to your token file. Paste it into OpenCode's configuration, under the `mcp` section. For Claude Code, Codex, Antigravity or Gemini CLI, press **Connect** beside the agent in **Settings > Agent connections**, or run `crtalo connect --agent <slug>` (`claude`, `codex`, `agy`, `gemini`, or `all`). Crtalo never edits an agent's configuration file itself, and no token goes into any agent's configuration.
 
-3. In OpenCode, run `/reload`, then check the connection with `opencode mcp list`.
+3. In OpenCode, run `/reload`, then check the connection with `opencode mcp list`. For the other agents, start a new chat.
 
 Other service commands:
 

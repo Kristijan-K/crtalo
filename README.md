@@ -81,7 +81,7 @@ Two separate connections, both optional. [docs/agents.md](docs/agents.md) has th
 crtalo service install --create-token
 ```
 
-Then open **Settings > OpenCode connection**, copy the MCP entry and merge it into `opencode.json` under `mcp`. It points at `http://127.0.0.1:7332/mcp` and your token file. Run `/reload` in OpenCode, then check it with `opencode mcp list`. Chats that were already open keep their old tool list until you reload.
+Then open **Settings > Agent connections**, copy the MCP entry and merge it into `opencode.json` under `mcp`. Other agents (Claude Code, Codex, Antigravity, Gemini CLI) connect with `crtalo connect`; see [AI and agents](docs/agents.md#connect-any-agent). It points at `http://127.0.0.1:7332/mcp` and your token file. Run `/reload` in OpenCode, then check it with `opencode mcp list`. Chats that were already open keep their old tool list until you reload.
 
 ## Build from source
 

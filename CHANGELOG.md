@@ -8,6 +8,24 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
+## Unreleased
+
+### Added
+
+- `crtalo mcp` is a stdio bridge to the background service, so agents that start a command rather than read a URL can draw too: Claude Code, Codex, Antigravity and Gemini CLI. It reads the token file itself, so no token goes into an agent's configuration or command line.
+- `crtalo connect --agent <slug>|all [--dry-run]` registers the bridge with each agent by running that agent's own add command. `--dry-run` only prints the commands.
+- Settings > Agent connections lists the agents on this computer, each with its command and a **Connect** button. Pressing it runs that command.
+- `crtalo doctor` reports, for each agent on this computer, whether the Crtalo MCP server is registered.
+
+### Changed
+
+- A chat that draws in a window is labelled by the agent that sent it, such as "Claude Code chat", instead of always "OpenCode chat". A client Crtalo does not recognise is "Agent chat".
+- Settings > OpenCode connection is now Settings > Agent connections, and its switch reads "Let agent chats draw in this window". It is still off by default.
+
+### Upgrade notes
+
+- Nothing to do. OpenCode keeps its current entry. Other agents connect when you choose: from Settings > Agent connections, or with `crtalo connect`.
+
 ## [0.5.1] - 2026-12-10
 
 ### Fixed

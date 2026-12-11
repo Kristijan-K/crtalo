@@ -43,7 +43,7 @@ crtalo service uninstall
 
 The service binds **only** `127.0.0.1` and needs a bearer token on every route. The address, port and token path never change between updates, so an entry you paste into OpenCode keeps working.
 
-**Connect OpenCode.** Open Crtalo, go to **Settings > OpenCode connection**, and copy the MCP entry shown there. It contains the address (`http://127.0.0.1:7332/mcp`) and the path to your token file. Merge this fragment into the OpenCode V2 configuration, replacing `/home/YOU` with your absolute home path:
+**Connect OpenCode.** Open Crtalo, go to **Settings > Agent connections**, and copy the MCP entry shown there. Other agents are covered in [Connect any agent](#connect-any-agent). It contains the address (`http://127.0.0.1:7332/mcp`) and the path to your token file. Merge this fragment into the OpenCode V2 configuration, replacing `/home/YOU` with your absolute home path:
 
 ```jsonc
 {
@@ -74,7 +74,7 @@ mkdir -p "$HOME/.config/crtalo"
 
 **After an update.** After installing a new build, restart the service and reconnect OpenCode to it; chats that were already open keep their old tool list. An editor and headless drawings are separate: the service draws independent drawings while the editor is open or closed, and it never changes the open window's document.
 
-**Live drawing from chats.** OpenCode chats draw in an open window only when **Let OpenCode chats draw in this window** (Settings > OpenCode connection) is on. It is **off** by default, and you can turn it off at any time. The AI panel only runs when you send a prompt.
+**Live drawing from chats.** Agent chats draw in an open window only when **Let agent chats draw in this window** (Settings > Agent connections) is on. A chat is labelled in the window by its agent, such as "Claude Code chat". It is **off** by default, and you can turn it off at any time. The AI panel only runs when you send a prompt.
 
 ### Drawing from a chat
 
@@ -99,6 +99,33 @@ A drawing made without `folder` stays in that job folder, and the result warns t
 ### Editor and headless drawings
 
 Headless drawings and editor windows are not automatically synchronized. If an editor saves the editable file, headless detects the mismatch and refuses to overwrite either version. Preserve the file with `open_in_editor` and Save As, along with `canvas.json` and any `baseline-<revision>-<digest>.rune-canvas.json` files. After the owner explicitly chooses the file, `canvas_open` with `id`, `accept_external: true`, the recorded `revision` and the exact `external_digest` from the conflict error validates and adopts it, backs up the old record and a reopenable copy with images embedded, and returns a new revision. The digest binds the approval to those exact bytes: if the file changes between review and approval, the call is refused and reports the new digest, so ask the owner again. This is not a merge. Each recorded version also keeps a self-contained baseline in the job folder with its images embedded, so the previous version can be preserved after an editor prunes its shared image cache. Interrupted saves can leave an exact `drawing-before-save-<id>.rune-canvas.json` backup; for a legacy version 2 file (one with a `drawing.assets` folder), copy that folder to `drawing-before-save-<id>.assets` before opening that backup. Cooperating Crtalo processes serialize saves with a persistent hidden lock file; other programs must not remove that lock file or write concurrently. Use one service process per data folder. Before upgrading, stop or quiesce any older Crtalo service or editor build that does not take that lock: a non-cooperating writer can still change a file after a check, and the service can report that only as a later conflict, never as a merge.
+
+## Connect any agent
+
+Claude Code, Codex, Antigravity (`agy`) and Gemini CLI start a command rather than reading a URL, so they connect through `crtalo mcp`. It is a small stdio bridge: the agent runs it, it reads the service token from your token file, and it forwards each MCP message to the background service on `127.0.0.1`. The token is in no agent's configuration and on no command line, so an agent's config can be shared or committed without exposing it.
+
+Start the service first (see [Installing Crtalo](install.md#optional-the-background-service-for-agent-chats)). Then connect each agent once:
+
+| Agent | Command that registers the bridge |
+|---|---|
+| Claude Code | `claude mcp add --scope user crtalo-headless -- <crtalo> mcp` |
+| Codex | `codex mcp add crtalo-headless -- <crtalo> mcp` |
+| Antigravity (`agy`) | `agy mcp add crtalo-headless -- <crtalo> mcp` |
+| Gemini CLI | `gemini mcp add --scope user crtalo-headless <crtalo> mcp` |
+
+`<crtalo>` is the installed launcher (`~/.local/bin/crtalo` on Linux). The exact commands for your machine come from:
+
+```bash
+crtalo connect --agent all --dry-run    # print the commands for the agents on PATH
+crtalo connect --agent claude           # run one agent's command
+crtalo connect --agent all              # run them for every agent on PATH
+```
+
+Crtalo runs the agent's own command and never writes its config file itself. Settings > Agent connections lists the agents on PATH, each with its command and a **Connect** button; the press is your approval. `crtalo doctor` says, for each agent on PATH, whether the bridge is registered.
+
+`crtalo mcp` takes `--port N` (default: the installed service's port, else 7332) and `--token-file PATH` (default: the service's token file). If the service is not running it answers each request with an error that says `crtalo service start`, and a rejected token gets an error that says what to do. Chats that were already open keep their tool list until the agent reloads.
+
+OpenCode keeps its HTTP entry above; the bridge works for it as well.
 
 ## Headless HTTP API
 
