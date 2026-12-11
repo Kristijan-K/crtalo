@@ -281,6 +281,8 @@ impl AppState {
         let mut bar = ReplayBar::new(document, speed, None, self.mine_hand, self.dark.get(), None);
         bar.playing = true;
         bar.last = Some(Instant::now());
+        bar.original = self.store.document.viewport.clone();
+        bar.baseline = bar.original.clone();
         self.replay_bar = Some(bar);
         self.modal = Modal::Replay;
         self.status = "Replaying the slide".into();

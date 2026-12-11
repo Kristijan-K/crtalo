@@ -59,6 +59,12 @@ pub(super) struct PresentationIntroPlan {
     show_tip: bool,
 }
 
+fn blank_like(document: &Document) -> Document {
+    let mut blank = document.clone();
+    blank.elements.clear();
+    blank
+}
+
 /// Select only the content assigned to a slide. Scenes and frames are camera metadata, not content.
 fn intro_document(document: &Document, index: usize, rect: [f32; 4]) -> Document {
     let found = scenes::scenes(document);
@@ -353,7 +359,18 @@ impl AppState {
             hidden_hint_at: (controls == PresentControls::None).then_some(now),
         });
         self.presentation_intro_cache.clear();
-        self.begin_slide_intro(index, now);
+        if self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .is_some_and(|settings| settings.intro)
+        {
+            self.presentation_frame = Some(blank_like(&self.store.document));
+        }
+        let landed = self.slideshow.as_ref().unwrap().landed;
+        self.begin_slide_intro(index, landed, now);
         self.sync_clock(now);
         self.status = "Presenting · Esc to stop".into();
     }
@@ -411,6 +428,27 @@ impl AppState {
         let shown = &found[current.slide.min(found.len() - 1)];
         let from = camera(&current, shown, size, now);
         let cut = force_cut || found[index].transition == Transition::Cut;
+        let intro_enabled = self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .is_some_and(|settings| settings.intro);
+        if intro_enabled {
+            // During a glide retain what the presenter was just seeing, never the destination's
+            // finished elements. An active intro keeps its partial frame; a completed slide uses
+            // its assigned finished content.
+            if self.presentation_frame.is_none() {
+                self.presentation_frame = Some(intro_document(
+                    &self.store.document,
+                    current.slide,
+                    shown.rect,
+                ));
+            }
+        } else {
+            self.presentation_frame = None;
+        }
         self.laser_trail.clear();
         self.slideshow = Some(Presenting {
             slide: index,
@@ -434,7 +472,8 @@ impl AppState {
             controls: current.controls,
             hidden_hint_at: current.hidden_hint_at,
         });
-        self.begin_slide_intro(index, now);
+        let landed = self.slideshow.as_ref().unwrap().landed;
+        self.begin_slide_intro(index, landed, now);
         self.sync_clock(now);
     }
 
@@ -568,7 +607,7 @@ impl AppState {
                 p.remaining = None;
                 p.wait_from = None;
             }
-            self.begin_slide_intro(0, now);
+            self.begin_slide_intro(0, now, now);
             self.sync_clock(now);
         } else if looping {
             self.move_to(0, now, true);
@@ -599,11 +638,13 @@ impl AppState {
         }
         if let Some(active) = self.presentation_intro.as_ref() {
             let elapsed = now.saturating_duration_since(active.started);
-            let finished = self
+            if now < active.started {
+                out.wake = Some(active.started - now);
+            } else if self
                 .presentation_intro_cache
                 .get(&active.slide)
-                .is_none_or(|intro| elapsed >= intro.duration);
-            if finished {
+                .is_none_or(|intro| elapsed >= intro.duration)
+            {
                 self.presentation_intro = None;
                 self.presentation_frame = None;
                 out.changed = true;
@@ -616,6 +657,15 @@ impl AppState {
                 out.wake = Some(Duration::from_millis(33));
                 out.changed = true;
             }
+        }
+        // An empty slide has no intro plan. Keep the prior frame only until its camera lands,
+        // then return to the ordinary full-document presentation.
+        if self.presentation_intro.is_none()
+            && self.presentation_frame.is_some()
+            && self.slideshow.as_ref().is_some_and(|p| now >= p.landed)
+        {
+            self.presentation_frame = None;
+            out.changed = true;
         }
         self.sync_clock(now);
         if self.deadline().is_some_and(|d| now >= d) {
@@ -636,9 +686,8 @@ impl AppState {
         out
     }
 
-    fn begin_slide_intro(&mut self, index: usize, now: Instant) {
+    fn begin_slide_intro(&mut self, index: usize, started: Instant, now: Instant) {
         self.presentation_intro = None;
-        self.presentation_frame = None;
         let settings = self.store.document.meta.slides.clone().unwrap_or_default();
         if !settings.intro {
             return;
@@ -651,6 +700,9 @@ impl AppState {
                 self.mine_hand.as_ref(),
                 self.dark.get(),
             ) else {
+                if now >= started {
+                    self.presentation_frame = None;
+                }
                 return;
             };
             self.presentation_intro_cache.insert(index, intro);
@@ -658,10 +710,12 @@ impl AppState {
         let Some(intro) = self.presentation_intro_cache.get(&index) else {
             return;
         };
-        self.presentation_frame = Some(intro.plan.moment(&intro.source, 0.0, intro.show_tip));
+        if now >= started {
+            self.presentation_frame = Some(intro.plan.moment(&intro.source, 0.0, intro.show_tip));
+        }
         self.presentation_intro = Some(PresentationIntro {
             slide: index,
-            started: now,
+            started,
         });
     }
 
@@ -2107,21 +2161,47 @@ mod tests {
         assert_eq!(s.slideshow.as_ref().unwrap().slide, 1);
         assert_eq!(
             s.presentation_intro.as_ref().unwrap().started,
-            started + secs(3.5)
+            started + secs(3.5) + super::MOVE,
+            "the next intro starts at the end of its glide"
+        );
+        assert!(
+            s.presentation_frame
+                .as_ref()
+                .unwrap()
+                .elements
+                .iter()
+                .any(|e| e.id == "first-content"),
+            "the previous slide is held throughout the glide"
+        );
+        assert!(
+            !s.presentation_frame
+                .as_ref()
+                .unwrap()
+                .elements
+                .iter()
+                .any(|e| e.id == "second-content")
         );
     }
 
     #[test]
-    fn manual_navigation_during_intro_replaces_plan_at_cut_or_glide_destination() {
+    fn manual_navigation_during_intro_waits_for_glide_then_cut_previous_restarts_at_once() {
         let mut s = intro_scene_deck();
         enable_intro(&mut s, 3.0, 1.0);
         s.start_presenting(&mut Tx::default());
         let first = s.presentation_intro.as_ref().unwrap().started;
         let moved = first + secs(0.2);
+        s.tick_presentation(moved);
+        let previous_frame = s.presentation_frame.clone().unwrap();
         s.present_go_at(1, moved);
         let next = s.presentation_intro.as_ref().unwrap();
-        assert_eq!(next.started, moved);
+        let landing = moved + super::MOVE;
+        assert_eq!(next.started, landing);
         assert_eq!(s.slideshow.as_ref().unwrap().slide, 1);
+        assert_eq!(
+            s.presentation_frame.as_ref(),
+            Some(&previous_frame),
+            "a glide keeps the precise current partial frame"
+        );
         assert!(
             s.presentation_intro_cache[&next.slide]
                 .source
@@ -2136,11 +2216,92 @@ mod tests {
                 .iter()
                 .any(|e| e.id == "first-content" || e.id == "outside")
         );
-        // Previous is also a fresh visit, and the first slide's Cut lands immediately.
-        let back_at = moved + secs(0.2);
+        s.tick_presentation(landing - Duration::from_millis(1));
+        assert_eq!(
+            s.presentation_frame.as_ref(),
+            Some(&previous_frame),
+            "the previous partial frame remains until the camera lands"
+        );
+        s.tick_presentation(landing);
+        assert_eq!(s.presentation_intro.as_ref().unwrap().started, landing);
+        assert!(
+            !s.presentation_frame
+                .as_ref()
+                .unwrap()
+                .elements
+                .iter()
+                .any(|e| e.id == "first-content" || e.id == "outside")
+        );
+
+        // The destination is Glide, but navigating back targets a Cut and starts its intro now.
+        let back_at = landing + secs(0.2);
         s.present_go_at(0, back_at);
         assert_eq!(s.presentation_intro.as_ref().unwrap().started, back_at);
         assert_eq!(s.slideshow.as_ref().unwrap().landed, back_at);
+        assert!(
+            s.presentation_frame
+                .as_ref()
+                .unwrap()
+                .elements
+                .iter()
+                .all(|e| e.id == "first-content")
+        );
+    }
+
+    #[test]
+    fn initial_short_intro_starts_only_after_glide_and_gets_a_full_hold() {
+        let mut s = intro_scene_deck();
+        s.store.document.elements[0]
+            .scene
+            .as_mut()
+            .unwrap()
+            .transition = Transition::Glide;
+        enable_intro(&mut s, 0.5, 2.0); // 0.25s target is safely clamped to 0.35s.
+        s.start_presenting(&mut Tx::default());
+        let active = s.presentation_intro.as_ref().unwrap();
+        let landed = s.slideshow.as_ref().unwrap().landed;
+        assert_eq!(active.started, landed);
+        assert_eq!(s.presentation_intro_cache[&0].duration, secs(0.35));
+        assert!(
+            s.presentation_frame.as_ref().unwrap().elements.is_empty(),
+            "initial glide must not reveal finished destination content"
+        );
+        s.tick_presentation(landed - Duration::from_millis(1));
+        assert!(s.presentation_intro.is_some());
+        assert!(s.presentation_frame.as_ref().unwrap().elements.is_empty());
+        s.tick_presentation(landed);
+        assert!(s.presentation_intro.is_some());
+        s.tick_presentation(landed + secs(0.349));
+        assert!(s.presentation_intro.is_some());
+        let finished = landed + secs(0.35);
+        s.tick_presentation(finished);
+        assert!(s.presentation_intro.is_none());
+        assert_eq!(s.slideshow.as_ref().unwrap().wait_from, Some(finished));
+        assert_eq!(s.deadline(), Some(finished + s.slide_wait(0)));
+    }
+
+    #[test]
+    fn navigating_during_glide_keeps_the_current_frame_and_resets_the_landing_deadline() {
+        let mut s = intro_scene_deck();
+        enable_intro(&mut s, 2.0, 1.0);
+        s.start_presenting(&mut Tx::default());
+        let t = s.presentation_intro.as_ref().unwrap().started + secs(0.1);
+        s.present_go_at(1, t);
+        let second_landing = s.slideshow.as_ref().unwrap().landed;
+        let interrupted = t + secs(0.2);
+        s.present_go_at(0, interrupted);
+        assert_eq!(s.slideshow.as_ref().unwrap().landed, interrupted);
+        assert_eq!(s.presentation_intro.as_ref().unwrap().started, interrupted);
+        assert!(
+            s.presentation_frame
+                .as_ref()
+                .unwrap()
+                .elements
+                .iter()
+                .all(|e| e.id == "first-content"),
+            "the interrupted glide carries only its current slide frame"
+        );
+        assert!(second_landing > interrupted);
     }
 
     #[test]
@@ -2220,6 +2381,12 @@ mod tests {
     #[test]
     fn manual_r_uses_the_saved_intro_speed_and_cancels_the_transient_intro() {
         let mut s = intro_scene_deck();
+        let original_view = crate::scene::Viewport {
+            pan_x: -321.0,
+            pan_y: 87.0,
+            zoom: 1.75,
+        };
+        s.store.document.viewport = original_view.clone();
         enable_intro(&mut s, 3.0, 2.0);
         s.start_presenting(&mut Tx::default());
         assert!(s.presentation_intro.is_some());
@@ -2231,6 +2398,11 @@ mod tests {
             super::super::Speed::Two
         );
         assert_eq!(s.modal, Modal::Replay);
+        s.close_replay();
+        assert_eq!(
+            s.store.document.viewport, original_view,
+            "closing manual R restores the editor camera"
+        );
     }
 
     #[test]
