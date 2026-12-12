@@ -757,8 +757,13 @@ fn inspect_is_routed_by_the_service_and_finish_revalidates_it() {
     // until it is fixed or explicitly accepted.
     let refused = f.call("finish", json!({})).unwrap();
     assert_eq!(refused["finished"], false, "{refused}");
-    assert!(refused["warnings"].to_string().contains("text_clipped"), "{refused}");
-    let kept = f.call("finish", json!({"accept": ["text_clipped"]})).unwrap();
+    assert!(
+        refused["warnings"].to_string().contains("text_clipped"),
+        "{refused}"
+    );
+    let kept = f
+        .call("finish", json!({"accept": ["text_clipped"]}))
+        .unwrap();
     assert_eq!(kept["finished"], true, "{kept}");
 }
 

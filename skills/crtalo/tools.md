@@ -520,7 +520,7 @@ Checks the whole drawing deterministically and changes nothing: clipped or awkwa
 | `export_width`, `export_height` | The export pixel size the detail checks assume (default: a 1600px long-side still). |
 | `theme` | `light` or `dark`: judge contrast in that look. Absent follows the drawing. |
 
-Answer: `page`, `export_scale`, `elements_checked`, `blank`, `summary` (`total`, `blocking`, `warning`, `info`, `by_code`, `truncated`), `findings`, `returned`, `offset`, `limit` and `next_offset` (null when nothing follows). Each finding has `code`, `severity`, `ids`, `at`, `rect`, `say`, `fix` and `details`. A `fix` is a ready tool call (`{"tool": "revise", ...}` with ordinary arguments minus `id` and `revision`, or a `scenes` or `layout_align` call) or `{"action": "..."}` in words. Findings sort by severity, code, then place.
+Answer: `page`, `export_scale`, `elements_checked`, `blank`, `summary` (`total`, `blocking`, `warning`, `info`, `by_code`, `truncated`, `advisory_truncated`), `findings`, `returned`, `offset`, `limit` and `next_offset` (null when nothing follows). Each finding has `code`, `severity`, `ids`, `at`, `rect`, `say`, `fix` and `details`. A `fix` is a ready tool call (`{"tool": "revise", ...}` with ordinary arguments minus `id` and `revision`, or a `scenes` or `layout_align` call) or `{"action": "..."}` in words. Findings sort by severity, code, then place.
 
 ### `finish`
 

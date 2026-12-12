@@ -1237,9 +1237,9 @@ mod tests {
         // more for the inspect tool (quality findings with paging) and its finish accept
         // on the editor side.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 41_000, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 41_500, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 48_000,
+            size(Profile::Headless) <= 50_000,
             "{}",
             size(Profile::Headless)
         );

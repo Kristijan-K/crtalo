@@ -77,8 +77,13 @@ In canvas_api::inspect:
 
 ## Limits
 
-- Findings are capped at 2000 and elements considered at 5000 (document order); crossing
-  checks share a 300k segment-test budget. Caps set truncated in the summary.
+- Advisory findings are capped at 2000 (blocking findings never are, so a blocker is
+  never lost to the cap); summary.advisory_truncated says when that happened. Pair
+  checks cover the first 5000 elements (document order) and crossings share a 300k
+  segment-test budget. Per-element blocking checks (text clipping, off-page, broken
+  bindings) always cover every element. When pair checks could not cover everything,
+  summary.truncated is set and finish refuses a clean finish unless the caller accepts
+  inspection_incomplete.
 - Label rectangles ignore element rotation; shape bounds include it.
 - Contrast over pictures is skipped (their pixels are not sampled); text over a picture
   is not judged.

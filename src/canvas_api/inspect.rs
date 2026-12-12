@@ -8,20 +8,21 @@
 //! Report::page) instead of receiving unbounded output. Everything is measured with
 //! the renderer's own text placement, so a label the renderer would cut is the label
 //! reported here. Costs are bounded: element pairs come from a sweep over bounding
-//! boxes, connector segment tests share one budget, and findings are capped.
+//! boxes, connector segment tests share one budget, and advisory findings are
+//! capped (blocking findings never are).
 
 use super::args::{Object, Problems};
 use super::geometry::{self, Point, Rect};
 use super::{Draft, Mode, Outcome, ToolResult};
 use crate::render::Theme;
 use crate::render::text::{self, Type};
-use crate::scene::{Document, Element, FillStyle};
+use crate::scene::{Align, Document, Element, FillStyle};
 use rune::Color;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// The most findings one inspection reports. Generation stops there (in a fixed order)
-/// and the report says so, rather than spending unbounded time and memory.
+/// The most advisory findings one inspection reports. Blocking findings always
+/// land past this cap; advisory overflow is disclosed as advisory_truncated.
 pub const MAX_FINDINGS: usize = 2_000;
 /// The most elements one inspection considers, in document order.
 const MAX_ELEMENTS: usize = 5_000;
@@ -179,8 +180,14 @@ pub struct Report {
     pub total: usize,
     /// Whether the document has no visible content at all.
     pub blank: bool,
-    /// Whether a work cap stopped the inspection early.
+    /// Whether a blocking-relevant check could not cover every element: pair
+    /// checks (overlaps) are capped, so some blocking finding may be missing.
+    /// finish refuses a clean finish over an inspection like this unless the
+    /// caller accepts inspection_incomplete.
     pub truncated: bool,
+    /// Whether advisory (warning/info) findings were capped. Blocking findings
+    /// are never capped, so this alone never blocks a finish.
+    pub advisory_truncated: bool,
     pub elements_checked: usize,
     /// The page rectangle findings were measured against.
     pub page: Rect,
@@ -242,6 +249,7 @@ impl Report {
                 "info": self.count(Severity::Info),
                 "by_code": by_code,
                 "truncated": self.truncated,
+                "advisory_truncated": self.advisory_truncated,
             },
             "findings": page.iter().map(|f| f.to_json()).collect::<Vec<_>>(),
             "returned": page.len(),
@@ -287,13 +295,17 @@ struct Ctx<'a> {
     labels: HashMap<usize, LabelInfo>,
     budget: usize,
     truncated: bool,
+    advisory_truncated: bool,
     findings: Vec<Finding>,
 }
 
 impl<'a> Ctx<'a> {
     fn push(&mut self, finding: Finding) {
-        if self.findings.len() >= MAX_FINDINGS {
-            self.truncated = true;
+        // Blocking findings are never capped away: once the cap is reached only
+        // advisory findings are dropped, and that is disclosed separately. A
+        // blocker generated late (overlaps come after labels) must still land.
+        if finding.severity != Severity::Blocking && self.findings.len() >= MAX_FINDINGS {
+            self.advisory_truncated = true;
             return;
         }
         self.findings.push(finding);
@@ -377,7 +389,7 @@ fn hex7(c: Color) -> String {
 /// Element pairs whose boxes can interact, from a sweep on the left edge. pad widens
 /// the reach so near misses (for spacing) are candidates too. Pairs are document-index
 /// ordered and de-duplicated.
-fn sweep_pairs(items: &[(usize, Rect)], pad: f32) -> Vec<(usize, usize)> {
+fn sweep_pairs(items: &[(usize, Rect)], pad: f32) -> (Vec<(usize, usize)>, bool) {
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by(|&i, &j| {
         items[i].1[0]
@@ -385,6 +397,7 @@ fn sweep_pairs(items: &[(usize, Rect)], pad: f32) -> Vec<(usize, usize)> {
             .then_with(|| items[i].0.cmp(&items[j].0))
     });
     let mut active: Vec<usize> = Vec::new();
+    let mut incomplete = false;
     let mut out: Vec<(usize, usize)> = Vec::new();
     for &cur in &order {
         let left = items[cur].1[0];
@@ -398,11 +411,15 @@ fn sweep_pairs(items: &[(usize, Rect)], pad: f32) -> Vec<(usize, usize)> {
         }
         if active.len() < 4096 {
             active.push(cur);
+        } else {
+            // Too many boxes overlap at once to pair them all: say so, so a
+            // blocking caller can refuse a clean bill instead of guessing.
+            incomplete = true;
         }
     }
     out.sort_unstable();
     out.dedup();
-    out
+    (out, incomplete)
 }
 
 /// The proper crossing point of segments ab and cd, strictly inside both. Touching at
@@ -484,10 +501,11 @@ pub fn inspect_document(document: &Document, page: Rect, options: &InspectOption
         labels: HashMap::new(),
         budget: SEGMENT_BUDGET,
         truncated: considered < document.elements.len(),
+        advisory_truncated: false,
         findings: Vec::new(),
     };
-    let export_scale = export_scale_of(page, options);
-    let blank = !(0..considered).any(|i| ctx.visible(i));
+    let export_scale = export_scale_of(document, page, options);
+    let blank = !(0..document.elements.len()).any(|i| ctx.visible(i));
     if blank {
         ctx.push(Finding {
             code: "blank_result".into(),
@@ -501,17 +519,19 @@ pub fn inspect_document(document: &Document, page: Rect, options: &InspectOption
             details: Value::Null,
         });
     }
-    build_labels(&mut ctx, considered);
-    check_tables(&mut ctx, considered);
+    // Per-element checks cover every element: they are linear in the document,
+    // and text clipping among them is blocking, so no cap may hide one.
+    build_labels(&mut ctx);
+    check_tables(&mut ctx);
     if options.off_page {
-        check_off_page(&mut ctx, considered);
+        check_off_page(&mut ctx);
     }
     check_overlaps(&mut ctx, considered);
     check_crossings(&mut ctx, considered);
     check_spacing(&mut ctx, considered);
     check_contrast(&mut ctx, considered);
-    check_scenes(&mut ctx, considered);
-    check_bindings(&mut ctx, considered);
+    check_scenes(&mut ctx);
+    check_bindings(&mut ctx);
     check_detail(&mut ctx, considered, export_scale, page);
     let mut findings = ctx.findings;
     sort_findings(&mut findings);
@@ -522,6 +542,7 @@ pub fn inspect_document(document: &Document, page: Rect, options: &InspectOption
         total,
         blank,
         truncated: ctx.truncated,
+        advisory_truncated: ctx.advisory_truncated,
         elements_checked: considered,
         page,
         export_scale,
@@ -540,7 +561,7 @@ pub fn inspect_draft(draft: &Draft, options: &InspectOptions) -> Report {
     inspect_document(&draft.document, draft.canvas, &opts)
 }
 
-fn export_scale_of(page: Rect, options: &InspectOptions) -> f32 {
+fn export_scale_of(document: &Document, page: Rect, options: &InspectOptions) -> f32 {
     let (w, h) = (page[2].abs().max(1.0), page[3].abs().max(1.0));
     let mut scale: Option<f32> = None;
     if let Some(ew) = options.export_width {
@@ -549,7 +570,18 @@ fn export_scale_of(page: Rect, options: &InspectOptions) -> f32 {
     if let Some(eh) = options.export_height {
         scale = Some(scale.map_or(eh / h, |s: f32| s.min(eh / h)));
     }
-    scale.unwrap_or_else(|| (DEFAULT_EXPORT_LONG / w.max(h)).min(1.0))
+    scale.unwrap_or_else(|| {
+        // With no export size named, a drawing with scenes is exported a scene
+        // at a time (slides, per-scene crops), so judge detail at the largest
+        // scene rather than the whole strip of slides.
+        let scene_dims = crate::scenes::scenes(document)
+            .iter()
+            .map(|s| ((s.rect[2] - s.rect[0]).abs(), (s.rect[3] - s.rect[1]).abs()))
+            .filter(|(sw, sh)| *sw > 0.0 && *sh > 0.0)
+            .max_by(|a, b| a.0.max(a.1).total_cmp(&b.0.max(b.1)));
+        let (w, h) = scene_dims.unwrap_or((w, h));
+        (DEFAULT_EXPORT_LONG / w.max(h).max(1.0)).min(1.0)
+    })
 }
 
 fn sort_findings(findings: &mut [Finding]) {
@@ -608,8 +640,8 @@ fn apply_filters(findings: &mut Vec<Finding>, options: &InspectOptions) {
 
 /// Measure every label the way the renderer places it, recording its world rectangle
 /// for the overlap and contrast checks, and reporting clipped or awkward wrapping.
-fn build_labels(ctx: &mut Ctx, considered: usize) {
-    for i in 0..considered {
+fn build_labels(ctx: &mut Ctx) {
+    for i in 0..ctx.doc.elements.len() {
         if !ctx.visible(i) {
             continue;
         }
@@ -661,10 +693,26 @@ fn build_labels(ctx: &mut Ctx, considered: usize) {
         };
         let look = placed.look;
         let whole = text::wrap(content, look, placed.width, 1000);
+        // The label rectangle is the glyphs themselves, not the whole line box
+        // the renderer allows them: a centred one-word label in a wide box is
+        // narrow, and judging by the box would invent overlaps.
+        let glyph_w = placed
+            .lines
+            .iter()
+            .map(|l| text::advance(l, look))
+            .fold(0.0_f32, f32::max)
+            .min(placed.width);
+        let glyph_x = e.x
+            + placed.at[0]
+            + match crate::geometry::align(e) {
+                Align::Left => 0.0,
+                Align::Center => (placed.width - glyph_w) / 2.0,
+                Align::Right => placed.width - glyph_w,
+            };
         let label_rect: Rect = [
-            e.x + placed.at[0],
+            glyph_x,
             e.y + placed.at[1],
-            placed.width,
+            glyph_w.max(1.0),
             placed.height(),
         ];
         let lines_shown = placed.lines.len();
@@ -819,8 +867,8 @@ fn connector_label(ctx: &mut Ctx, i: usize, e: &Element, content: &str, centre: 
 
 /// Table and ERD cells whose words need more lines than the row height the renderer
 /// squeezes them into. Uses the renderer's own layout edges and paddings.
-fn check_tables(ctx: &mut Ctx, considered: usize) {
-    for i in 0..considered {
+fn check_tables(ctx: &mut Ctx) {
+    for i in 0..ctx.doc.elements.len() {
         if !ctx.visible(i) {
             continue;
         }
@@ -901,7 +949,8 @@ fn check_tables(ctx: &mut Ctx, considered: usize) {
 
 /// Visible content reaching outside the page, as one aggregated finding (the code the
 /// older off-canvas warning used), with a per-element move fix.
-fn check_off_page(ctx: &mut Ctx, considered: usize) {
+fn check_off_page(ctx: &mut Ctx) {
+    let considered = ctx.doc.elements.len();
     let page_r = ctx.page[0] + ctx.page[2];
     let page_b = ctx.page[1] + ctx.page[3];
     let mut offenders: Vec<(usize, [f32; 4], [f32; 2])> = Vec::new();
@@ -1055,7 +1104,11 @@ fn check_overlaps(ctx: &mut Ctx, considered: usize) {
         })
         .map(|i| (i, to_rect(ctx.bounds[i])))
         .collect();
-    for (a, b) in sweep_pairs(&boxes, 0.0) {
+    let (box_pairs, box_incomplete) = sweep_pairs(&boxes, 0.0);
+    if box_incomplete {
+        ctx.truncated = true;
+    }
+    for (a, b) in box_pairs {
         let (ea, eb) = (&ctx.doc.elements[a], &ctx.doc.elements[b]);
         if ctx.related(a, b) {
             continue;
@@ -1124,11 +1177,15 @@ fn check_overlaps(ctx: &mut Ctx, considered: usize) {
         });
     }
     // Two pictures covering each other (a picture under annotation marks is fine).
-    let images: Vec<usize> = (0..considered)
+    let image_items: Vec<(usize, Rect)> = (0..considered)
         .filter(|&i| ctx.visible(i) && ctx.doc.elements[i].kind == "image")
+        .map(|i| (i, to_rect(ctx.bounds[i])))
         .collect();
-    for w in images.windows(2) {
-        let (a, b) = (w[0], w[1]);
+    let (image_pairs, image_incomplete) = sweep_pairs(&image_items, 0.0);
+    if image_incomplete {
+        ctx.truncated = true;
+    }
+    for (a, b) in image_pairs {
         let (ra, rb) = (to_rect(ctx.bounds[a]), to_rect(ctx.bounds[b]));
         let smaller = geometry::area(ra).min(geometry::area(rb));
         if smaller <= 0.0 {
@@ -1165,7 +1222,11 @@ fn check_overlaps(ctx: &mut Ctx, considered: usize) {
         .map(|(&i, label)| (i, label.rect))
         .collect();
     label_items.sort_by_key(|&(i, _)| i);
-    for (a, b) in sweep_pairs(&label_items, 0.0) {
+    let (label_pairs, label_incomplete) = sweep_pairs(&label_items, 0.0);
+    if label_incomplete {
+        ctx.truncated = true;
+    }
+    for (a, b) in label_pairs {
         if a == b || ctx.related(a, b) {
             continue;
         }
@@ -1221,6 +1282,21 @@ fn check_overlaps(ctx: &mut Ctx, considered: usize) {
             }
             if geometry::overlap_area(label.rect, r) / area < 0.35 {
                 continue;
+            }
+            // The same collision as a label-against-label overlap is one
+            // defect, not two findings.
+            let (owner_id, shape_id) = (
+                ctx.doc.elements[owner].id.clone(),
+                ctx.doc.elements[j].id.clone(),
+            );
+            if ctx.findings.iter().any(|f| {
+                f.code == "label_overlap"
+                    && f.severity == Severity::Blocking
+                    && f.details["reason"] == "label_label"
+                    && f.ids.contains(&owner_id)
+                    && f.ids.contains(&shape_id)
+            }) {
+                break;
             }
             ctx.push(Finding {
                 code: "label_overlap".into(),
@@ -1306,7 +1382,7 @@ fn check_crossings(ctx: &mut Ctx, considered: usize) {
                     for (si, sa) in la.windows(2).enumerate() {
                         for sb in lb.windows(2) {
                             if ctx.budget == 0 {
-                                ctx.truncated = true;
+                                ctx.advisory_truncated = true;
                                 break 'pairs;
                             }
                             ctx.budget -= 1;
@@ -1420,7 +1496,7 @@ fn check_crossings(ctx: &mut Ctx, considered: usize) {
             for (li, line) in conn.lines.iter().enumerate() {
                 for (si, seg) in line.windows(2).enumerate() {
                     if ctx.budget == 0 {
-                        ctx.truncated = true;
+                        ctx.advisory_truncated = true;
                         break 'boxes;
                     }
                     ctx.budget -= 1;
@@ -1511,7 +1587,11 @@ fn check_spacing(ctx: &mut Ctx, considered: usize) {
         })
         .map(|i| (i, to_rect(ctx.bounds[i])))
         .collect();
-    for (a, b) in sweep_pairs(&items, 8.0) {
+    let (tight_pairs, tight_incomplete) = sweep_pairs(&items, 8.0);
+    if tight_incomplete {
+        ctx.advisory_truncated = true;
+    }
+    for (a, b) in tight_pairs {
         let (ra, rb) = (to_rect(ctx.bounds[a]), to_rect(ctx.bounds[b]));
         let dx = if ra[0] + ra[2] < rb[0] {
             rb[0] - (ra[0] + ra[2])
@@ -1606,65 +1686,78 @@ fn uneven_axis(ctx: &mut Ctx, items: &[(usize, Rect)], horizontal: bool) {
                 .0
                 .total_cmp(&proj(&to_rect(ctx.bounds[b])).0)
         });
-        let mut gaps: Vec<f32> = Vec::new();
-        let mut widest: Option<(f32, usize)> = None;
+        // Split the row at chapter-scale gaps and at breaks in cross overlap:
+        // elements that far apart are separate groups, not uneven spacing
+        // within one row.
+        let mut runs: Vec<Vec<usize>> = Vec::new();
+        let mut run: Vec<usize> = vec![ordered[0]];
         for pair in ordered.windows(2) {
             let (pa, pb) = (
                 proj(&to_rect(ctx.bounds[pair[0]])),
                 proj(&to_rect(ctx.bounds[pair[1]])),
             );
             let cross_overlap = (pa.2 + pa.3).min(pb.2 + pb.3) - pa.2.max(pb.2);
-            if cross_overlap < pa.3.min(pb.3) * 0.4 {
-                gaps.clear();
-                widest = None;
-                break;
-            }
             let gap = pb.0 - (pa.0 + pa.1);
-            if gap < 0.0 {
-                gaps.clear();
-                widest = None;
-                break;
+            if cross_overlap < pa.3.min(pb.3) * 0.4 || !(0.0..=600.0).contains(&gap) {
+                runs.push(std::mem::replace(&mut run, vec![pair[1]]));
+            } else {
+                run.push(pair[1]);
             }
-            if widest.is_none_or(|(g, _)| gap > g) {
-                widest = Some((gap, gaps.len()));
+        }
+        runs.push(run);
+        for ordered in &runs {
+            if ordered.len() < 3 {
+                continue;
             }
-            gaps.push(gap);
+            let mut gaps: Vec<f32> = Vec::new();
+            let mut widest: Option<(f32, usize)> = None;
+            for pair in ordered.windows(2) {
+                let (pa, pb) = (
+                    proj(&to_rect(ctx.bounds[pair[0]])),
+                    proj(&to_rect(ctx.bounds[pair[1]])),
+                );
+                let gap = pb.0 - (pa.0 + pa.1);
+                if widest.is_none_or(|(g, _)| gap > g) {
+                    widest = Some((gap, gaps.len()));
+                }
+                gaps.push(gap);
+            }
+            if gaps.len() < 2 {
+                continue;
+            }
+            let min_gap = gaps.iter().copied().fold(f32::INFINITY, f32::min);
+            let max_gap = gaps.iter().copied().fold(0.0_f32, f32::max);
+            if max_gap <= 2.5 * min_gap + 16.0 {
+                continue;
+            }
+            let (_, at_gap) = widest.unwrap();
+            let (pa, pb) = (
+                proj(&to_rect(ctx.bounds[ordered[at_gap]])),
+                proj(&to_rect(ctx.bounds[ordered[at_gap + 1]])),
+            );
+            let along_mid = (pa.0 + pa.1 + pb.0) / 2.0;
+            let cross_mid = (pa.2 + pa.3 / 2.0 + pb.2 + pb.3 / 2.0) / 2.0;
+            let at = if horizontal {
+                [along_mid, cross_mid]
+            } else {
+                [cross_mid, along_mid]
+            };
+            let ids: Vec<String> = ordered
+                .iter()
+                .take(12)
+                .map(|&i| ctx.doc.elements[i].id.clone())
+                .collect();
+            ctx.push(Finding {
+                code: "spacing_uneven".into(),
+                severity: Severity::Info,
+                ids: ids.clone(),
+                at: Some(at),
+                rect: Some(to_rect(ctx.bounds[ordered[at_gap]])),
+                say: "These elements form a row or column with uneven gaps between them. Distribute them evenly.".into(),
+                fix: json!({"tool": "layout_align", "ids": ids, "mode": if horizontal { "distribute_h" } else { "distribute_v" }}),
+                details: json!({"gaps": gaps.iter().map(|g| r2(*g)).collect::<Vec<_>>()}),
+            });
         }
-        if gaps.len() < 2 {
-            continue;
-        }
-        let min_gap = gaps.iter().copied().fold(f32::INFINITY, f32::min);
-        let max_gap = gaps.iter().copied().fold(0.0_f32, f32::max);
-        if max_gap <= 2.5 * min_gap + 16.0 {
-            continue;
-        }
-        let (_, at_gap) = widest.unwrap();
-        let (pa, pb) = (
-            proj(&to_rect(ctx.bounds[ordered[at_gap]])),
-            proj(&to_rect(ctx.bounds[ordered[at_gap + 1]])),
-        );
-        let along_mid = (pa.0 + pa.1 + pb.0) / 2.0;
-        let cross_mid = (pa.2 + pa.3 / 2.0 + pb.2 + pb.3 / 2.0) / 2.0;
-        let at = if horizontal {
-            [along_mid, cross_mid]
-        } else {
-            [cross_mid, along_mid]
-        };
-        let ids: Vec<String> = ordered
-            .iter()
-            .take(12)
-            .map(|&i| ctx.doc.elements[i].id.clone())
-            .collect();
-        ctx.push(Finding {
-            code: "spacing_uneven".into(),
-            severity: Severity::Info,
-            ids: ids.clone(),
-            at: Some(at),
-            rect: Some(to_rect(ctx.bounds[ordered[at_gap]])),
-            say: "These elements form a row or column with uneven gaps between them. Distribute them evenly.".into(),
-            fix: json!({"tool": "layout_align", "ids": ids, "mode": if horizontal { "distribute_h" } else { "distribute_v" }}),
-            details: json!({"gaps": gaps.iter().map(|g| r2(*g)).collect::<Vec<_>>()}),
-        });
     }
 }
 
@@ -1763,7 +1856,8 @@ fn bg_under(ctx: &Ctx, owner: usize, centre: Point) -> Option<Color> {
 }
 
 /// Elements in no scene (when the drawing has scenes), and scenes framing nothing.
-fn check_scenes(ctx: &mut Ctx, considered: usize) {
+fn check_scenes(ctx: &mut Ctx) {
+    let considered = ctx.doc.elements.len();
     if !ctx.doc.elements.iter().any(|e| e.kind == "scene") {
         return;
     }
@@ -1836,8 +1930,8 @@ fn check_scenes(ctx: &mut Ctx, considered: usize) {
 
 /// Bindings to missing or hidden elements, parents that no longer exist, pins whose
 /// host is gone, and connectors with no length to draw.
-fn check_bindings(ctx: &mut Ctx, considered: usize) {
-    for i in 0..considered {
+fn check_bindings(ctx: &mut Ctx) {
+    for i in 0..ctx.doc.elements.len() {
         let e = &ctx.doc.elements[i];
         if e.hidden || e.kind == "scene" {
             continue;
@@ -2482,6 +2576,128 @@ mod tests {
                 .any(|f| f.code == "excessive_detail" && f.details["reason"] == "tiny_text"),
             "{tiny:?}"
         );
+    }
+
+    #[test]
+    fn clipped_text_beyond_the_pair_cap_is_found_and_finish_says_so() {
+        let mut document = Document::default();
+        for i in 0..5001 {
+            let mut e = Element::new("rect", 0.0, 0.0);
+            e.id = format!("r{i}");
+            (e.x, e.y, e.w, e.h) = (
+                (i % 80) as f32 * 300.0,
+                (i / 80) as f32 * 300.0,
+                100.0,
+                60.0,
+            );
+            if i == 5000 {
+                e.id = "last".into();
+                (e.w, e.h) = (160.0, 30.0);
+                e.label = Some("Quarterly results".into());
+                e.style.font_size = Some(40.0);
+            }
+            document.elements.push(e);
+        }
+        let page = [0.0, 0.0, 24_000.0, 18_900.0];
+        let report = inspect_document(&document, page, &InspectOptions::default());
+        assert!(report.truncated, "pair checks are capped at 5000 elements");
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == "text_clipped" && f.ids == ["last"]),
+            "clipped text on the very last element is still found: {:?}",
+            report
+                .findings
+                .iter()
+                .filter(|f| f.code == "text_clipped")
+                .count()
+        );
+        let mut d = Draft::new(document, 0, Profile::Headless, Mode::Diagram);
+        d.canvas = page;
+        d.looks = 1;
+        let refused = run(&mut d, "finish", json!({}));
+        assert_eq!(refused["finished"], false, "{refused}");
+        assert!(
+            refused["warnings"]
+                .to_string()
+                .contains("inspection_incomplete"),
+            "an incomplete inspection is disclosed, not a clean bill: {refused}"
+        );
+        let kept = run(
+            &mut d,
+            "finish",
+            json!({"accept": ["inspection_incomplete", "text_clipped"]}),
+        );
+        assert_eq!(kept["finished"], true, "{kept}");
+    }
+
+    #[test]
+    fn advisory_cap_never_drops_a_late_blocker() {
+        let mut document = Document::default();
+        for i in 0..2050 {
+            let mut e = Element::new("rect", (i % 50) as f32 * 200.0, (i / 50) as f32 * 200.0);
+            e.id = format!("w{i}");
+            (e.w, e.h) = (80.0, 120.0);
+            e.label = Some("CONSTANTINOPLE".into());
+            e.style.font_size = Some(16.0);
+            document.elements.push(e);
+        }
+        let mut a = Element::new("rect", 90_000.0, 90_000.0);
+        a.id = "oa".into();
+        (a.w, a.h) = (200.0, 100.0);
+        let mut b = Element::new("rect", 90_060.0, 90_010.0);
+        b.id = "ob".into();
+        (b.w, b.h) = (200.0, 100.0);
+        document.elements.push(a);
+        document.elements.push(b);
+        let report = inspect_document(
+            &document,
+            [0.0, 0.0, 100_000.0, 100_000.0],
+            &InspectOptions::default(),
+        );
+        assert!(report.advisory_truncated, "advisory findings were capped");
+        assert!(!report.truncated, "every blocking check was complete");
+        assert!(
+            report.total > MAX_FINDINGS,
+            "blockers land past the advisory cap: {}",
+            report.total
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == "text_awkward_wrap"),
+            "the awkward wraps that filled the cap are present"
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == "shapes_overlap" && f.severity == Severity::Blocking),
+            "the late blocking overlap is not lost to the advisory cap"
+        );
+    }
+
+    #[test]
+    fn a_label_buried_under_a_labelled_shape_is_one_finding() {
+        let mut d = headless(Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"id": "card", "kind": "ui_card", "at": [400, 150], "box": [400, 400], "label": "Card"},
+                {"id": "password", "kind": "ui_input", "at": [440, 322], "box": [320, 48], "label": "Password"},
+            ]}),
+        );
+        let report = inspect(&mut d);
+        let overlaps: Vec<&Value> = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["code"] == "label_overlap")
+            .collect();
+        assert_eq!(overlaps.len(), 1, "one collision, one finding: {report}");
     }
 
     #[test]

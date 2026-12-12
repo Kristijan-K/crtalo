@@ -273,7 +273,11 @@ pub fn marker_budget(draft: &Draft, ids: &[String]) -> Vec<Value> {
 /// elements it added or changed, so pre-existing faults elsewhere do not block
 /// unrelated work. A blank result counts when the run changed anything (or always,
 /// headless). Unresolved text_clipped, meaningful overlaps and off-page content are
-/// blocking; the caller may keep a code on purpose through finish accept.
+/// blocking; the caller may keep a code on purpose through finish accept. When the
+/// inspection itself could not cover every element (report truncated), that is
+/// disclosed as a blocking inspection_incomplete finding rather than a clean bill:
+/// per-element blocking checks always cover everything, but pair checks are
+/// capped, so an overlap among the rest cannot be ruled out.
 fn blocking_findings(draft: &Draft) -> Vec<Value> {
     use std::collections::{HashMap, HashSet};
     let report = super::inspect::inspect_draft(draft, &InspectOptions::default());
@@ -299,7 +303,7 @@ fn blocking_findings(draft: &Draft) -> Vec<Value> {
             .map(|e| e.id.as_str())
             .collect()
     };
-    report
+    let mut findings: Vec<Value> = report
         .blocking()
         .into_iter()
         .filter(|f| {
@@ -308,7 +312,18 @@ fn blocking_findings(draft: &Draft) -> Vec<Value> {
                     && (draft.profile == Profile::Headless || draft.changed()))
         })
         .map(|f| f.to_warning())
-        .collect()
+        .collect();
+    if report.truncated && (draft.profile == Profile::Headless || draft.changed()) {
+        findings.push(json!({
+            "code": "inspection_incomplete",
+            "severity": "blocking",
+            "ids": [],
+            "say": format!("The quality inspection could not check every element: pair checks cover {} of {} elements, so some overlaps cannot be ruled out. Call inspect to see what was checked, or finish with accept [\"inspection_incomplete\"] to accept the unchecked rest.", report.elements_checked, draft.document.elements.len()),
+            "fix": {"action": "Narrow the drawing or your scope so inspection covers everything, or accept inspection_incomplete at finish."},
+            "details": {"elements_checked": report.elements_checked, "elements": draft.document.elements.len()},
+        }));
+    }
+    findings
 }
 
 /// What a careful artist would still fix before stopping.
