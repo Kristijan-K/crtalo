@@ -35,7 +35,8 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         .and_then(Value::as_str)
     {
         let has_program = matches!(rest.get("code"), Some(Value::String(text)) if !text.trim().is_empty())
-            || matches!(rest.get("library"), Some(Value::String(text)) if !text.is_empty());
+            || matches!(rest.get("library"), Some(Value::String(text)) if !text.is_empty())
+            || matches!(rest.get("clear"), Some(Value::Array(items)) if !items.is_empty());
         if has_program {
             return Err(failure(
                 "apply_preview cannot be combined with code or library; apply the token alone, or run a program alone",
@@ -77,6 +78,35 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         Some(Value::Bool(on)) => *on,
         Some(_) => return Err(failure("reset must be true or false")),
     };
+    // Granular clears, saved with this run's checkpoint: "memory" empties the saved memory,
+    // "library" drops the saved library, "declarations" starts a fresh session (as reset).
+    // A rolled-back failure leaves all three untouched, like the drawing itself. A preview
+    // run stages them in its token instead (applied sidecars ride the checkpoint).
+    let mut clear: Vec<String> = Vec::new();
+    match rest.get("clear") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(items)) => {
+            for item in items {
+                match item.as_str() {
+                    Some(name @ ("memory" | "library" | "declarations")) => {
+                        if !clear.iter().any(|held| held == name) {
+                            clear.push(name.to_owned());
+                        }
+                    }
+                    Some(other) => {
+                        return Err(failure(format!(
+                            "clear: \"{other}\" is not one of memory, library, declarations"
+                        )));
+                    }
+                    None => return Err(failure("clear must be a list of strings")),
+                }
+            }
+        }
+        Some(_) => return Err(failure("clear must be a list such as [\"memory\"]")),
+    }
+    let clear_memory = clear.iter().any(|c| c == "memory");
+    let clear_library = clear.iter().any(|c| c == "library");
+    let clear_declarations = clear.iter().any(|c| c == "declarations");
     // A library given here replaces the drawing's; "" clears it. With a library, code may be left out.
     let library = match rest.get("library") {
         None | Some(Value::Null) => None,
@@ -93,7 +123,7 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
     };
     let code = match rest.get("code") {
         Some(Value::String(code)) => code.as_str(),
-        None | Some(Value::Null) if library.is_some() => "",
+        None | Some(Value::Null) if library.is_some() || !clear.is_empty() => "",
         _ => {
             return Err(failure(
                 "code is required: the JavaScript program to run, as a string",
@@ -106,6 +136,13 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             script::MAX_SOURCE
         )));
     }
+    if clear_library && library.as_deref().is_some_and(|text| !text.is_empty()) {
+        return Err(failure(
+            "library and clear: [\"library\"] conflict: give one or the other",
+        ));
+    }
+    // Per-drawing lock (plus the document file lock below) serializes this drawing;
+    // the TS worker pool serializes a key on top, so other drawings still run in parallel.
     let lock = s.drawing_lock(&id).map_err(failure)?;
     let _guard = lock.lock().map_err(|_| failure("Drawing unavailable"))?;
     let dir = dir(s, &id).map_err(failure)?;
@@ -143,7 +180,10 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         memory: saved.memory.clone(),
         session: saved.session.clone(),
         reset,
-        library_given: library.is_some(),
+        library_given: library.is_some() || clear_library,
+        clear_memory,
+        clear_library,
+        clear_declarations,
         key: begun.as_ref().map_or_else(
             || id.clone(),
             |begun| format!("{id}:preview:{}", begun.hash),
@@ -166,6 +206,7 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             &before_doc,
             begun.as_ref(),
             before_render,
+            &clear,
         );
     }
     if outcome.ok || outcome.kept {
@@ -173,7 +214,11 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         // Recovery uses the checked drawing revision to choose the old or new
         // checkpoint, so a failed write or service restart cannot mix them.
         let next = script::Context {
-            library: library.clone().unwrap_or_else(|| saved.library.clone()),
+            library: if clear_library {
+                String::new()
+            } else {
+                library.clone().unwrap_or_else(|| saved.library.clone())
+            },
             memory: outcome.memory.clone(),
             // A Rust run cannot update a TS session: discard it rather than
             // later restoring declarations from before the Rust run.
@@ -229,8 +274,16 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
     if outcome.session.is_some() {
         answer.value["session"] = json!(true);
     }
+    if !clear.is_empty() {
+        answer.value["clear"] = json!(clear);
+        answer.value["clear_persisted"] = json!(outcome.ok || outcome.kept);
+    }
     if outcome.ok {
-        let kept = library.unwrap_or(saved.library);
+        let kept = if clear_library {
+            String::new()
+        } else {
+            library.unwrap_or(saved.library)
+        };
         if !kept.is_empty() {
             answer.value["library_lines"] = json!(kept.lines().count());
         }
@@ -259,6 +312,7 @@ fn preview_outcome(
     before_doc: &crate::scene::Document,
     begun: Option<&super::preview::Begun>,
     before_render: Option<Result<Picture, String>>,
+    clear: &[String],
 ) -> Result<Value, Value> {
     let Some(begun) = begun else {
         return Err(failure("preview was not begun"));
@@ -269,6 +323,10 @@ fn preview_outcome(
         answer.value["engine"] = json!(outcome.engine);
         if let Some(note) = &outcome.note {
             answer.value["note"] = json!(note);
+        }
+        if !clear.is_empty() {
+            answer.value["clear"] = json!(clear);
+            answer.value["clear_persisted"] = json!(false);
         }
         super::preview::decorate(
             &mut answer.value,
@@ -286,8 +344,13 @@ fn preview_outcome(
         );
         return Ok(answer.to_mcp());
     }
+    let clear_library = clear.iter().any(|c| c == "library");
     let next = script::Context {
-        library: library.clone().unwrap_or_else(|| saved.library.clone()),
+        library: if clear_library {
+            String::new()
+        } else {
+            library.clone().unwrap_or_else(|| saved.library.clone())
+        },
         memory: outcome.memory.clone(),
         session: outcome.session.clone(),
         ..script::Context::default()
@@ -368,13 +431,23 @@ fn preview_outcome(
     if outcome.session.is_some() {
         answer.value["session"] = json!(true);
     }
-    let kept_library = library.clone().unwrap_or_else(|| saved.library.clone());
+    let kept_library = if clear_library {
+        String::new()
+    } else {
+        library.clone().unwrap_or_else(|| saved.library.clone())
+    };
     if !kept_library.is_empty() {
         answer.value["library_lines"] = json!(kept_library.lines().count());
     }
     if !outcome.memory.is_empty() {
         let keys: Vec<&String> = outcome.memory.keys().take(100).collect();
         answer.value["memory_keys"] = json!(keys);
+    }
+    if !clear.is_empty() {
+        answer.value["clear"] = json!(clear);
+        // Nothing is saved by a preview; the clear rides the token's checkpoint and
+        // persists only when that preview is applied.
+        answer.value["clear_persisted"] = json!(false);
     }
     super::preview::decorate(
         &mut answer.value,

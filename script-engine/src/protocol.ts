@@ -3,6 +3,9 @@
 export const ENGINE = "psychoscript-ts"
 export const ENGINE_VERSION = "0.17.1"
 
+/** The host/engine protocol version: v2 adds `max_session_bytes` to a run and `api` to ready. */
+export const PROTOCOL_VERSION = 2
+
 // The drawing tools a program may call as canvas.<name>(args): TOOLS in src/canvas_api/script.rs.
 export const TOOLS = [
   "draw", "fill", "letter", "shapes", "revise", "place", "pins", "scenes", "callouts", "layout_align",
@@ -30,6 +33,8 @@ export type RunRequest = {
   memory: { [key: string]: Json }
   timeout_ms: number
   max_output_bytes: number
+  /** The most bytes a saved session may hold; a larger save fails the run as SessionTooLarge. */
+  max_session_bytes: number
 }
 
 export type ReplyMessage = {
@@ -51,7 +56,7 @@ export type Diagnostic = {
 }
 
 export type Outgoing =
-  | { type: "ready"; engine: string; version: string }
+  | { type: "ready"; engine: string; version: string; api: number }
   | { type: "call"; run: RunId; call: number; tool: string; args: Json }
   | { type: "done"; run: RunId; ok: true; value: Json; logs: string[]; memory: { [key: string]: Json }; session: string }
   | {
@@ -74,6 +79,7 @@ export type Parsed = { ok: true; message: Incoming } | { ok: false; reason: stri
 
 const DEFAULT_TIMEOUT_MS = 20000
 const DEFAULT_MAX_OUTPUT_BYTES = 65536
+const DEFAULT_MAX_SESSION_BYTES = 64 * 1024 * 1024
 
 type Record_ = { [key: string]: unknown }
 
@@ -145,6 +151,8 @@ function parseRun(raw: Record_): Parsed {
   if (timeout === undefined) return bad("timeout_ms must be a positive number")
   const maxOutput = positive(raw.max_output_bytes, DEFAULT_MAX_OUTPUT_BYTES)
   if (maxOutput === undefined) return bad("max_output_bytes must be a positive number")
+  const maxSession = positive(raw.max_session_bytes, DEFAULT_MAX_SESSION_BYTES)
+  if (maxSession === undefined) return bad("max_session_bytes must be a positive number")
   return {
     ok: true,
     message: {
@@ -159,6 +167,7 @@ function parseRun(raw: Record_): Parsed {
       memory,
       timeout_ms: timeout,
       max_output_bytes: maxOutput,
+      max_session_bytes: maxSession,
     },
   }
 }

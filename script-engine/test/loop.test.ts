@@ -20,7 +20,7 @@ describe("the stdio loop", () => {
       },
       (text) => logs.push(text),
     )
-    expect(written[0]).toEqual({ type: "ready", engine: "psychoscript-ts", version: "0.17.1" })
+    expect(written[0]).toEqual({ type: "ready", engine: "psychoscript-ts", version: "0.17.1", api: 2 })
     expect(written.find((m) => m.type === "call").tool).toBe("ids")
     expect(written.find((m) => m.type === "done")).toMatchObject({ ok: true, value: { echoed: "ids" } })
     expect(logs.some((l) => l.includes("ignored"))).toBe(true)
