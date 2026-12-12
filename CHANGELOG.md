@@ -10,6 +10,15 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Fixed
+
+- **Pen taps and tiny marks are no longer lost.** A tap now commits as a one-point freehand stroke (one undo step, cancelled drags still commit nothing), pen points are filtered by screen distance at the current zoom instead of one world unit, so a tiny mark drawn zoomed in keeps its points.
+- **Hold-to-shape is opt-in and off by default.** Pausing at the end of a pen stroke no longer turns it into a shape unless **Hold to shape** is turned on under Settings → Drawing & input (persisted as `hold_to_shape`, separate from smart snap). When on, release converts a recognised line, rectangle or ellipse and returns to the Pen tool. A partially erased freehand stroke now keeps each fragment's recorded pressure, times and tilts aligned with its points.
+
+### Upgrade notes
+
+- Nothing to do. A settings file written before `hold_to_shape` existed means off, so held strokes stay freehand until the opt-in is turned on.
+
 ## [0.9.0] - 2026-12-12
 
 This is the drawing-quality and automation release: a deterministic quality inspector, automatic layout and connector routing, reusable components, first-class PsychoScript in the editor, dry-run previews for agents, and one registry behind every MCP tool list. Nothing in a drawing, recipe, template or script file runs on its own; every execution still starts from an explicit action by you or by an agent you invoked.
