@@ -22,21 +22,36 @@ result reaches the canvas only through the commit the caller already had.
 
 ## Turning it on
 
-Off by default. The owner enables scripting for the process that will run it:
+Two gates, because the two kinds of scoped session are not the same surface:
 
-    CRTALO_SCRIPT=1 crtalo        # the editor / window process
-
-- Editor Ask AI: the editor process is the MCP server, so CRTALO_SCRIPT=1 there both
-  lists the tool and allows the call.
-- Live: both processes must allow it. The headless service lists the (headless-shaped)
-  script tool when its own CRTALO_SCRIPT=1 is set; the window rechecks its own process
-  setting at call time and refuses when it is off. Fail closed, never queue.
-- While off, neither profile lists a script tool (the editor agent's permission list
-  still names crtalo_script, which Rust's EDITOR_TOOLS force; the server simply does
-  not offer the tool, and a direct call is refused with "not enabled").
+- **Agent sessions — on by default.** The in-app Ask AI run and live window chats
+  are agent sessions (`ScopedScriptSession::for_agent`): `scoped_script::agent_enabled()`
+  is true unless CRTALO_SCRIPT is set to an explicit off value (`0`, `false`, `off`,
+  `no`) in the editor/window process. The editor agent's tool list is script-first:
+  it offers only `get_state`/`look`/`inspect` (read between stages), `generate_image`,
+  `read_skill`, `set_mode`, `finish` and the scoped `script` tool — every edit goes
+  through `canvas.<tool>(args)` inside a program, one program per stage. The editor
+  agent's permission list names every `crtalo_*` tool (Rust's EDITOR_TOOLS force),
+  which is what authorizes those inner calls and hard-coded direct calls alike;
+  dispatch accepts direct calls by name, but they are no longer advertised. The
+  legacy `canvas_*` schemas are retired from every listing (dispatch still
+  accepts the names).
+- **Plain sessions — the Automation panel's free scripts — keep the opt-in.**
+  `scoped_script::enabled()` is exactly `script::enabled()`: off unless the editor
+  process was launched with CRTALO_SCRIPT=1 (`CRTALO_SCRIPT=1 crtalo`). Defaulting
+  agents on must not reopen that surface: the panel stays hidden
+  (SHOW_AUTOMATION_UI), and its Run still refuses while the opt-in is absent.
+  Recipes never needed the variable.
+- **Headless stays opt-in** on the service (CRTALO_SCRIPT=1 lists its `script`
+  tool). A headless script call on a window drawing delegates to the window's
+  scoped runner, which rechecks the *agent* gate at call time: on by default,
+  refused at once (never queued) when CRTALO_SCRIPT is set to an off value there.
 
 There is no per-drawing switch and no setting stored in the drawing. A drawing file
 cannot turn scripting on, and opening one never runs anything stored beside it.
+Turning agent scripting off (explicit off value) removes the tool from the
+editor/live lists and from the editor agent's system prompt; the direct perception
+tools remain, and dispatch still answers hard-coded calls.
 
 ## The call
 
@@ -66,12 +81,17 @@ Editor/live shape (no id):
 
 The program surface is the headless one minus the doors a scoped draft must not open:
 canvas.shapes/revise/draw/fill/letter/place/pins/scenes/callouts/layout_align/tidy/
-diagram/picture/edit_content/timeline_edit/chart_edit/get_state/look, plus
-canvas.state/element/query/ids, canvas.erase, the layout helpers (row/column/grid/center/
-stack/wrap/flow/tree/graph/radial/fit/distribute/measureText/avoidCollisions/
-routeOrthogonal, docs/features/jshelpers.md), canvas.auto_layout, memory
-and console.log. There is no canvas.script (no recursion: it is simply not defined),
-no canvas.finish/canvas_open/export, and no canvas.generate_image.
+diagram/picture/edit_content/timeline_edit/chart_edit/components/get_state/look/
+inspect/stamps, plus canvas.state/element/query/ids, canvas.erase, the layout helpers
+(row/column/grid/center/stack/wrap/flow/tree/graph/radial/fit/distribute/measureText/
+avoidCollisions/routeOrthogonal, docs/features/jshelpers.md), canvas.auto_layout,
+memory and console.log. That is the whole editor editing surface: every EDITOR_TOOLS
+name is either listed directly for the editor agent (get_state, look, inspect,
+generate_image, read_skill, set_mode, finish) or callable here — a schema test
+pins that parity, and the Rust and TypeScript engine tool lists must both match it.
+There is no canvas.script (no recursion: it is simply not defined),
+no canvas.finish/canvas_open/export, and no canvas.generate_image (generate with
+the direct tool, then place the returned asset from a script).
 
 ## Safety contract
 
@@ -87,7 +107,7 @@ no canvas.finish/canvas_open/export, and no canvas.generate_image.
   be read inside a scoped script"), even though the headless host allows them and the
   editor host could be given a file-capable variant later. Image bytes and assets
   already in the drawing still work, as do saved stamps (the app's own catalogue,
-  offered to direct editor/live tools too).
+  via canvas.stamps/canvas.place in a script).
 - No generation or export: generate_image and export on the script host always error,
   even in the editor where a direct generate_image call uses the run's AI settings.
   They are also absent from the script tool surface, so this is defence in depth.
@@ -123,7 +143,8 @@ going through MCP:
     let mut draft = scoped_draft(document, revision, &selection, &owned, region);
     draft.brief = brief;
     draft.selection = selection.clone();          // scoped_draft already sets this
-    let mut session = ScopedScriptSession::new(job_key);
+    let mut session = ScopedScriptSession::new(job_key).for_agent();  // Ask AI / live only;
+    // a plain session (Automation panel) is ScopedScriptSession::new(job_key) alone.
     let mut host = LocalHost::new(dir, assets, &draft.assets);  // files off, ai None
 
     // One MCP-shaped call:
@@ -135,14 +156,16 @@ going through MCP:
 
 Signatures:
 
-    ScopedScriptSession::new(key) -> Self            // fresh, in-memory only
+    ScopedScriptSession::new(key) -> Self            // fresh, in-memory only (plain gate)
     ScopedScriptSession::default() -> Self           // fresh unique key
+    .for_agent() -> Self                             // agent gate: on unless explicitly off
     .run(&mut self, draft, arguments: &Value, host) -> ToolResult
     .run_code(&mut self, draft, code: &str, host) -> ToolResult
     .run_console(&mut self, draft, code, host, console: &mut dyn FnMut(&str)) -> ScopedRun
          ScopedRun { result: ToolResult, ok: bool, kept: bool, logs: Vec<String> }
     .library() / .memory_keys() / .set_library(String) / .forget()
-    scoped_script::enabled() -> bool                 // the gate described above
+    scoped_script::enabled() -> bool                 // plain gate: CRTALO_SCRIPT=1 opt-in
+    scoped_script::agent_enabled() -> bool           // agent gate: on unless explicitly off
     scoped_script::run_scoped_script(&mut session, draft, arguments, host) -> ToolResult
     scoped_script::scoped_draft(document, revision, selection, owned, region) -> Draft
 
@@ -168,24 +191,26 @@ window it delegates with live::call(window, id, "script", rest), exactly like
 drawing_call delegates ordinary tools, and drops the window registration if the
 call errors at the transport. It does not add "script" to drawing_call's list.
 rest carries revision/code/library/reset/on_error/clear from the headless-shaped
-call; the window rechecks scripting enabled in its own process, the revision,
-claim scope and locks, and refuses file/generation access. Its in-memory
-per-draft session never touches the drawing's script sidecars.
+call; the window rechecks its agent gate (on unless CRTALO_SCRIPT is an off
+value there), the revision, claim scope and locks, and refuses file/generation
+access. Its in-memory per-draft session never touches the drawing's script sidecars.
 
 Two refusals happen at the headless gate before any delegation, so a preview can
 never become a real window run: preview:true gets the same "not supported for a
 drawing open in a window" refusal previews get elsewhere, and an apply_preview /
 preview_token gets the headless-only apply refusal. preview:false is stripped
 from rest and delegated as an ordinary call. Scripting off in the service means
-the script tool is not even routed; scripting off in the window means the
-delegated call is refused there and the draft survives.
+the script tool is not even routed; agent scripting explicitly off in the window
+means the delegated call is refused there and the draft survives.
 
 ## Tests
 
 - src/canvas_api/scoped_script.rs: disabled/enabled, success + announcement flush,
   default rollback (draft, session, announcements), on_error keep, scope/region/locks,
   stale revision, headless/finished refusal, recursion/finish/generate/export/open
-  absence, file-path refusal, bad arguments, oversized memory, console helper.
+  absence, file-path refusal, bad arguments, oversized memory, console helper,
+  agent sessions on by default while plain sessions still need the opt-in (and an
+  explicit off refusing agents), inspect/stamps/components inside a script.
 - src/mcp.rs (editor boundary): script draws and previews, finish commits as one undo
   step, disabled/failed/stale/recursive/out-of-scope/generation/file calls change and
   announce nothing.
@@ -199,5 +224,7 @@ delegated call is refused there and the draft survives.
   refused before delegation, preview:false delegates normally, and disabling
   scripting in the window refuses the delegated call while the draft and its job
   memory survive.
-- src/canvas_api/schema.rs: scoped tool listed for editor/live only when enabled, no
-  id field, honest wait wording.
+- src/canvas_api/schema.rs: the editor lists exactly the script-first eight tools
+  and every EDITOR_TOOLS capability is listed or callable inside script, the
+  scoped tool follows each profile's gate (agents on by default, headless opt-in),
+  no id field, honest wait wording.

@@ -28,10 +28,12 @@ editor process was launched with CRTALO_SCRIPT=1:
   console, and nothing is claimed or changed.
 - Recipes (built-in and saved) do not need it and do not need the headless
   service: Preview on canvas is itself the explicit opt-in for that one
-  resolved program. (Ask AI's script tool and the headless service have their
-  own gates: in both cases the process must be launched with CRTALO_SCRIPT=1
-  in its own environment — a terminal setting only affects processes started
-  from that terminal — after which the chat's tool list is reloaded.)
+  resolved program. (The gates differ by surface: Ask AI agent scripts are on
+  by default unless `CRTALO_SCRIPT` is set to an off value in the editor
+  process — the panel's free scripts are the ones keeping this opt-in — and
+  the headless service keeps its own `CRTALO_SCRIPT=1` opt-in; see
+  docs/features/scoped.md. Settings → Scripting & Automation shows the
+  copyable opt-in instructions, which never enable anything by being copied.)
 
 ## Scopes: selection, region, whole
 
@@ -166,8 +168,10 @@ thread.
 
 ## Limitations
 
-- Free scripts need CRTALO_SCRIPT=1 in the editor process (recipes do not);
-  there is no in-window switch, by design (see Settings).
+- Panel free scripts need CRTALO_SCRIPT=1 in the editor process (recipes do
+  not, and neither do Ask AI agent scripts, which are on unless the variable
+  is set to an off value); there is no in-window switch, by design (see
+  Settings).
 - Recipe thumbnails are tiles in the bundled SVG's colours, not re-renders
   of the current parameters; the canvas preview after Preview is the real
   render.

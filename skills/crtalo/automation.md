@@ -4,8 +4,8 @@ Use this reference when one step would take many calls: a diagram built from a l
 
 ## First: is there a script tool?
 
-- `script` exists only when the server lists it (the headless service runs with `CRTALO_SCRIPT=1`). If it is not listed, do not invent it: batch with the normal tools instead (below).
-- `script` works on headless drawings, and - when scripting is also enabled in that process (`CRTALO_SCRIPT=1`) - through the scoped runner on a drawing open in a window (live chat) and in the editor Ask AI agent. Both processes must allow it; a disabled window refuses at once and never queues. Scoped runs default to `on_error: "rollback"`, keep state in memory for the job only, and cannot read files. See `live-editing.md` and `scripting.md`.
+- `script` exists only when the server lists it (the headless service runs with `CRTALO_SCRIPT=1`; the in-app editor agent always lists it unless `CRTALO_SCRIPT` is set to an off value in the editor process). If it is not listed, do not invent it: batch with the normal tools instead (below) — except in the editor agent, whose only editing surface is `script`, so there it is always listed.
+- `script` works on headless drawings, and - when agent scripting is allowed in that process (on by default; off only with an explicit `CRTALO_SCRIPT=0`/`false`/`off`) - through the scoped runner on a drawing open in a window (live chat) and in the editor Ask AI agent. A turned-off window refuses at once and never queues. Scoped runs default to `on_error: "rollback"`, keep state in memory for the job only, and cannot read files. See `live-editing.md` and `scripting.md`.
 - A script is one transaction per call, not a session with the person. You still `look` between stages, especially for freehand work: never draw a whole picture in one program with no look.
 
 ## Batch without script (normal tools)
