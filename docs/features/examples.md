@@ -23,7 +23,7 @@ python3 -m unittest discover -s bench -p 'test_*.py'
   per example in the summary JSON.
 - Each run uses a fresh isolated service (own token, data dir, ports and
   project folders under a scratch root), a fake `opencode` shim that
-  fails the run if a model is called, and a generated `$image` picture.
+  fails the run if a model is called, and a `$image` picture staged into the scratch root: the PNG the example declares as `image` in `bench/expectations.json` (a plain file name under `bench/fixtures/`), else a generated tiny block picture. `screenshot-pins-callouts` declares `app-screenshot.png`, a real Crtalo app window staged offscreen from a scratch drawing (see `bench/fixtures/stage-app-screenshot.py`: no user files, accounts or windows). For a screenshot of your own, replace `$image` with its absolute path and re-measure the example's fractions and pin centres from the grid look.
 - Ordinary examples run with scripting off, exactly as a default service
   behaves. Examples whose calls use the `script` tool opt that isolated
   service into `CRTALO_SCRIPT=1` explicitly; the run fails if the tool is
@@ -43,6 +43,7 @@ python3 -m unittest discover -s bench -p 'test_*.py'
 | `expected_failures` | `[{index, contains}]`: that call MUST fail and its failure must contain the substring (for example a script `kept` checkpoint or a `rolled_back` attempt). The runner takes the new revision from a kept failure so later calls continue in sequence. Undeclared failures fail the run; a declared failure that succeeds also fails it |
 | `engine` | `"ts"`/`"rust"` forces a script engine; portable script examples leave it null and are checked through `meta.script_engines` if needed |
 | `requires_script` | Set on script examples; the runner verifies the service listed the `script` tool |
+| `image` | Plain .png file name under `bench/fixtures/` supplied as `$image` (copied into the scratch run root); absent means the generated tiny block picture. Validated as a plain PNG file name that exists and is a PNG |
 | `reference` | `{png, pixel_tolerance, max_differing_share}` under `bench/references/` |
 
 Fixtures in `bench/fixtures/` use the same fields plus their own
@@ -69,10 +70,10 @@ font/renderer variation through their tolerance, not a changed picture.
 | File | Shows |
 |---|---|
 | `presentation-five-slides.json` | Five differently designed slides, scene timing/transitions/notes, slide intros (`slides.intro`), per-scene looks, PNG + one-page-per-scene PDF |
-| `dashboard-linked-charts.json` | Table linked by `data_from` to a bar and a line chart; `edit_content` moves both; KPI cards corrected; callout bound to a data point |
-| `timeline-milestones.json` | Milestone callouts/pin/arrow bound to timeline diamonds; `timeline_edit` adds a milestone in place |
-| `screenshot-pins-callouts.json` | Native `pins` and `callouts` on a picture (no hand-drawn note boxes) |
-| `script-restyle-existing.json` | Existing drawing restyled by layer via portable `canvas.query` + `canvas.revise` |
+| `dashboard-linked-charts.json` | Table linked by `data_from` to a bar and a line chart (no bar value labels); `edit_content` moves both; KPI cards corrected; callout arrow bound to the edited bar data point and to a note box in the clear band under the KPI cards |
+| `timeline-milestones.json` | Milestone callouts bound to timeline diamonds; a pin with its note on an unlabelled milestone (no label covered); `timeline_edit` promotes an event to a meaningful third milestone in place |
+| `screenshot-pins-callouts.json` | Native `pins` and `callouts` on a real app-window screenshot fixture (no hand-drawn note boxes); fractions measured from the fixture, re-measured from the grid look for your own screenshot |
+| `script-restyle-existing.json` | Existing fully-connected drawing (queue -> worker -> cache) restyled by layer via portable `canvas.query` + `canvas.revise`, queue layer included |
 | `large-document-bulk-edit.json` | Document over the 120000-byte page budget: `get_state` paging (`page.total`/`next_offset`) and a script bulk edit proving every Pending match was reached |
 | `script-rollback-recovery.json` | Portable recovery: `library` + `memory`, kept-checkpoint failure then recovery, `on_error: "rollback"` undone whole (both declared in `expected_failures`) |
 

@@ -1,40 +1,40 @@
 {
   "title": "Screenshot annotated with native pins and callouts",
-  "about": "Annotate mode with the native annotation elements only: numbered pins bound to the picture (on, with world centres) and callouts bound to fractions of the picture box, sent in one call so their notes keep clear. No hand-drawn note boxes: moving or cropping the picture later carries or re-anchors every mark. Compare examples/annotate-screenshot.json, which draws the same kind of review by hand.",
+  "about": "Annotate mode with the native annotation elements only: numbered pins bound to the picture (on, with world centres) and callouts bound to fractions of the picture box, sent in one call so their notes keep clear. The picture is a real Crtalo app window (bench/fixtures/app-screenshot.png, staged offscreen from a scratch drawing by bench/fixtures/stage-app-screenshot.py: no user files, accounts or private paths). The fractions and pin centres below are measured from that fixture; for a screenshot of your own, keep the grid look, read the same features off the grid, and re-measure from its box before pinning. Compare examples/annotate-screenshot.json, which draws the same kind of review by hand.",
   "calls": [
     {
       "note": "Annotate mode. The brief asks for numbered notes, so words are allowed.",
       "tool": "canvas_open",
       "arguments": {
         "folder": "$folder",
-        "title": "Screenshot review",
+        "title": "App screenshot review",
         "mode": "annotate",
-        "brief": "annotate the screenshot with numbered pins and callouts: pin the dark block centre and corner, call out its top, left and bottom-right edges",
+        "brief": "annotate the Crtalo app screenshot: pin the API service box and the Orders DB cylinder in the staged diagram, call out the floating toolbar, the Crtalo/File pill and the zoom pill",
         "size": [
-          1200,
-          800
+          1400,
+          980
         ],
         "paper": "#fbf8f1",
         "theme": "light"
       }
     },
     {
-      "note": "Place the picture at a known position and width, named for the marks. $image is the absolute path the person gave.",
+      "note": "Place the picture at a known position and width, named for the marks. $image is the absolute path of the screenshot the person gave (the bench runner supplies bench/fixtures/app-screenshot.png); the fixture is 1120x700, so at this width the picture is 1200x750.",
       "tool": "place",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
         "image": "$image",
         "at": [
-          80,
-          120
+          100,
+          110
         ],
-        "box": 640,
+        "box": 1200,
         "element_id": "shot"
       }
     },
     {
-      "note": "Look at the picture with a grid to read exact world positions before pinning.",
+      "note": "Look at the picture with a grid to read exact world positions before pinning. For a different screenshot, measure its features from this grid instead of copying the numbers below.",
       "tool": "look",
       "arguments": {
         "id": "$drawing",
@@ -46,7 +46,7 @@
       }
     },
     {
-      "note": "Native numbered pins on the picture itself: each pin belongs to the picture and moves with it (world centres, in picture space the block spans x 272-528, y 232-392).",
+      "note": "Native numbered pins on the picture itself: each pin belongs to the picture and moves with it. Centres measured from the fixture and set in empty corners of the staged boxes so no staged label is covered: the API service box top-right corner is at fraction 0.527,0.314 of the picture box and the Orders DB cylinder rim at 0.527,0.593; placed at [100,110] with width 1200 those are [732,346] and [732,555]. The pin notes sit in empty canvas to the right of each box.",
       "tool": "pins",
       "arguments": {
         "id": "$drawing",
@@ -55,26 +55,26 @@
           {
             "on": "shot",
             "at": [
-              400,
-              312
+              732,
+              346
             ],
-            "note": "Centre of the dark block",
-            "color": "#e03131"
+            "note": "API service box in the staged diagram",
+            "color": "#c92a2a"
           },
           {
             "on": "shot",
             "at": [
-              528,
-              392
+              732,
+              555
             ],
-            "note": "Block ends here",
-            "color": "#e03131"
+            "note": "Orders DB cylinder under it",
+            "color": "#c92a2a"
           }
         ]
       }
     },
     {
-      "note": "Native callouts on the picture, sent together so their notes keep clear of each other. at is a fraction of the picture box.",
+      "note": "Native callouts on the picture, sent together so their notes keep clear of each other. at is a fraction of the picture box, measured from the fixture: the Crtalo/File pill (top left), the shapes icon in the floating toolbar (top centre) and the Fit button in the zoom pill (bottom left). For your own screenshot, re-measure these fractions from the grid look.",
       "tool": "callouts",
       "arguments": {
         "id": "$drawing",
@@ -83,35 +83,35 @@
           {
             "on": "shot",
             "at": [
-              0.5,
-              0.29
+              0.036,
+              0.046
             ],
-            "note": "Top edge of the dark block",
+            "note": "Crtalo pill: File menu and the drawing name",
             "color": "#1971c2"
           },
           {
             "on": "shot",
             "at": [
-              0.3,
-              0.5
+              0.397,
+              0.06
             ],
-            "note": "Left edge of the block",
+            "note": "Floating toolbar: draw, shapes, text and Insert",
             "color": "#1971c2"
           },
           {
             "on": "shot",
             "at": [
-              0.7,
-              0.71
+              0.168,
+              0.951
             ],
-            "note": "Bottom-right corner",
+            "note": "Zoom pill: percentage, Fit, undo, Layers and Map",
             "color": "#1971c2"
           }
         ]
       }
     },
     {
-      "note": "Check every pin and callout lands on the same pixel it was placed on.",
+      "note": "Check every pin and callout lands on the feature it names and no note covers the feature it explains.",
       "tool": "look",
       "arguments": {
         "id": "$drawing",
@@ -125,7 +125,7 @@
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
-        "summary": "Screenshot annotated with native pins and picture callouts"
+        "summary": "App screenshot annotated with native pins and picture callouts"
       }
     },
     {
@@ -135,7 +135,7 @@
         "id": "$drawing",
         "format": "png",
         "crop": "page",
-        "width": 1200,
+        "width": 1400,
         "theme": "light"
       }
     }
