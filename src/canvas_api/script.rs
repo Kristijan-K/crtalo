@@ -512,6 +512,8 @@ pub(super) enum Work {
     Tool { name: String, args: Value },
     /// `canvas.element(id)`: that element, or null when there is none.
     Element { id: String },
+    /// `canvas.query(filters)`: every element matching the filters, against the draft itself.
+    Query { args: Value },
     /// `canvas.ids()`: every element id.
     Ids,
 }
@@ -559,19 +561,30 @@ impl Progress {
         match work {
             Work::Tool { name, args } if name == "erase" => self.erase(draft, host, &args),
             Work::Tool { name, args } => self.tool(draft, host, &name, &args),
-            Work::Element { id } => {
-                if draft.element(&id).is_some() {
-                    let args = json!({"ids": [id], "detail": "full"});
-                    self.tool(draft, host, "get_state", &args).map(|value| {
-                        value
-                            .get("full_elements")
-                            .and_then(|list| list.get(0))
-                            .cloned()
-                            .unwrap_or(Value::Null)
-                    })
-                } else {
-                    // Counted as a call, as the shorthand is one; a missing element is simply null.
-                    self.start().map(|_| Value::Null)
+            Work::Element { id } => self.start().map(|_| {
+                self.last_error = None;
+                // Straight to the element: the old path ran a whole get_state (summary, bounds
+                // and a serialization of every element up to the byte cap) to fetch one. A
+                // missing element is still simply null, and still counted as a call.
+                match draft.document.elements.iter().find(|e| e.id == id) {
+                    Some(e) => super::query::full_element(draft, e, true, None),
+                    None => Value::Null,
+                }
+            }),
+            Work::Query { args } => {
+                let call = self.start()?;
+                match super::query::script_query(draft, &args) {
+                    Ok(value) => {
+                        self.last_error = None;
+                        Ok(value)
+                    }
+                    Err(problems) => {
+                        let text = format!("query: {problems}");
+                        let list = problems.to_json()["problems"].clone();
+                        self.last_error =
+                            Some((call, "query".to_owned(), text.clone(), Some(list)));
+                        Err(text)
+                    }
                 }
             }
             Work::Ids => self.start().map(|_| {
@@ -813,6 +826,7 @@ fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
         HostValue::from(tool_function(tx.clone(), "get_state")),
     ));
     canvas.push(("element", HostValue::from(element_function(tx.clone()))));
+    canvas.push(("query", HostValue::from(query_function(tx.clone()))));
     canvas.push(("ids", HostValue::from(ids_function(tx.clone()))));
     let layout = HostValue::object([
         ("row", HostValue::from(layout_function("row", row))),
@@ -962,6 +976,23 @@ fn ids_function(tx: Sender<Request>) -> HostFunction {
     HostFunction::new(move |_args: Vec<HostValue>, _call: &Call| -> HostResult {
         let value = ask(&tx, |reply| Request {
             work: Work::Ids,
+            reply,
+        })?;
+        Ok(HostValue::from_json(&value))
+    })
+}
+
+/// `canvas.query(filters)`: undefined is {}, as for the other shorthands.
+fn query_function(tx: Sender<Request>) -> HostFunction {
+    HostFunction::new(move |args: Vec<HostValue>, _call: &Call| -> HostResult {
+        let arguments = plain(args.first()).ok_or_else(|| {
+            HostError::located(
+                "TypeError",
+                "canvas.query: the filters must be an object of plain data",
+            )
+        })?;
+        let value = ask(&tx, |reply| Request {
+            work: Work::Query { args: arguments },
             reply,
         })?;
         Ok(HostValue::from_json(&value))
@@ -1169,6 +1200,116 @@ mod tests {
         assert!(out.ok, "{:?}", out.error);
         assert_eq!(out.value, json!([1, "rect", null, ["a"]]));
         assert_eq!(out.calls, 5);
+    }
+
+    #[test]
+    fn query_finds_all_600_pending_rects_and_a_bulk_edit_reaches_them_all() {
+        use crate::scene::{Document, Element};
+        let mut doc = Document::default();
+        for i in 0..600 {
+            let mut e = Element::new("rect", i as f32 * 10.0, 0.0);
+            e.id = format!("p{i}");
+            e.label = Some(format!("Pending {i}"));
+            doc.elements.push(e);
+        }
+        let mut done = Element::new("ellipse", 0.0, 500.0);
+        done.id = "done".into();
+        done.label = Some("Done".into());
+        doc.elements.push(done);
+        let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Draw);
+        // The full set is larger than the old 120 KB full-view cap, which dropped whatever did
+        // not fit. A query returns all of it, because it pages internally against the draft.
+        let full = super::super::query::script_query(
+            &d,
+            &json!({"kind": "rect", "label_prefix": "Pending", "projection": "full"}),
+        )
+        .unwrap();
+        assert_eq!(full.as_array().unwrap().len(), 600);
+        assert!(serde_json::to_string(&full).unwrap().len() > 120_000);
+        let out = go(
+            &mut d,
+            "const pending = canvas.query({ kind: 'rect', label_prefix: 'Pending', projection: 'ids' });
+             const before = pending.length;
+             for (let i = 0; i < pending.length; i += 100) {
+               canvas.revise({ style: [{ ids: pending.slice(i, i + 100), fill: '#112233' }] });
+             }
+             const after = canvas.query({ kind: 'rect', style: { fill: '#112233' }, projection: 'ids' });
+             const still = canvas.query({ kind: 'rect', style: { fill: '#eeebff' }, projection: 'ids' });
+             const other = canvas.query({ kind: 'ellipse', projection: 'ids' });
+             [before, after.length, still.length, other]",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.value, json!([600, 600, 0, ["done"]]), "{}", out.value);
+        assert_eq!(out.calls, 10, "one query, six chunked edits, three checks");
+        let rects: Vec<&Element> = d
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "rect")
+            .collect();
+        assert_eq!(rects.len(), 600);
+        assert!(rects.iter().all(|e| e.style.fill == "#112233"));
+        assert_eq!(d.element("done").unwrap().style.fill, "#eeebff");
+    }
+
+    #[test]
+    fn query_pages_by_hand_and_bad_filters_throw_a_named_error() {
+        let mut d = empty();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"id": "r0", "kind": "rect", "at": [0, 0], "box": [10, 10]},
+                {"id": "r1", "kind": "rect", "at": [20, 0], "box": [10, 10]},
+                {"id": "r2", "kind": "rect", "at": [40, 0], "box": [10, 10]},
+                {"id": "r3", "kind": "rect", "at": [60, 0], "box": [10, 10]},
+                {"id": "r4", "kind": "rect", "at": [80, 0], "box": [10, 10]},
+            ]}),
+        );
+        let out = go(
+            &mut d,
+            "const p1 = canvas.query({ kind: 'rect', projection: 'ids', limit: 2 });
+             const p2 = canvas.query({ kind: 'rect', projection: 'ids', limit: 2, offset: p1.next_offset });
+             let message = '';
+             try { canvas.query({ kind: 'round' }); } catch (e) { message = String(e.message ?? e); }
+             [p1.total, p1.returned, p1.has_more, p2.elements, message.includes('query.kind')]",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(
+            out.value,
+            json!([5, 2, true, ["r2", "r3"], true]),
+            "{}",
+            out.value
+        );
+    }
+
+    #[test]
+    fn query_marks_an_oversized_element_instead_of_dropping_it() {
+        use crate::scene::{Document, Element, MarkdownData};
+        let mut doc = Document::default();
+        let mut big = Element::new("markdown", 0.0, 0.0);
+        big.id = "big".into();
+        big.markdown = Some(MarkdownData {
+            text: "x".repeat(150_000),
+            plain: false,
+        });
+        doc.elements.push(big);
+        let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Draw);
+        let out = go(
+            &mut d,
+            "const all = canvas.query({ kind: 'markdown', projection: 'full' });
+             const one = canvas.element('big');
+             [all.length, all[0].oversized, all[0].omitted.includes('markdown'), one.markdown.text.length, one.oversized]",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        // The query answer is trimmed and marked; fetching the element itself still gives it
+        // whole, unmarked, as one explicit request for one element.
+        assert_eq!(
+            out.value,
+            json!([1, true, true, 150_000, null]),
+            "{}",
+            out.value
+        );
     }
 
     #[test]

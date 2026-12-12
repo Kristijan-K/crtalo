@@ -26978,6 +26978,7 @@ function canvasGlobals(call) {
     return call("element", { id });
   });
   canvas.ids = fn(() => call("ids", {}));
+  canvas.query = fn((args) => call("query", args[0] === undefined ? {} : args[0]));
   return canvas;
 }
 function layoutGlobals() {

@@ -274,6 +274,9 @@ function canvasGlobals(call: (tool: string, args: Json) => Json): { [name: strin
     return call("element", { id })
   })
   canvas.ids = Host.fn(() => call("ids", {}))
+  // canvas.query(filters): Crtalo matches it against the draft itself and pages internally, so
+  // a program gets every match in one call. Undefined filters are {} (every element).
+  canvas.query = Host.fn((args) => call("query", args[0] === undefined ? {} : args[0]))
   return canvas
 }
 
