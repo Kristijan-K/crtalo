@@ -36,7 +36,7 @@ For a large or tangled diagram, stop nudging boxes one by one and let the determ
 
 ## Combining closed shapes (editor)
 
-In the app, two or more closed shapes (rectangle, ellipse, diamond, closed freehand) can be combined with Union, Intersect, Subtract or XOR — selection-bar buttons, the context menu, or Alt+Shift+U / I / S / O. The first selected shape is the subject: the others cut away from it in Subtract, and its style and label carry to the result, which is one editable closed freehand element per connected piece, holes included. There is no MCP boolean tool: an agent should treat such a piece as an ordinary closed freehand outline (it can be filled, moved and combined again), not redraw it as the shapes it came from.
+In the app, two or more closed shapes (rectangle, ellipse, diamond, closed freehand) can be combined with Union, Intersect, Subtract or XOR — selection-bar buttons, the context menu, or Alt+Shift+U / I / S / O. The first selected shape is the subject: the others cut away from it in Subtract, and its style and label carry to the result, which is one editable closed freehand element per connected piece, holes included. Over MCP the same ops are a `revise` step (`revise {boolean: [{op: "union", ids: ["a", "b"]}]}`, ops union/intersect/subtract/xor, atomic per call): an agent should treat such a piece as an ordinary closed freehand outline (it can be filled, moved and combined again), not redraw it as the shapes it came from.
 
 ## Checking the composition
 

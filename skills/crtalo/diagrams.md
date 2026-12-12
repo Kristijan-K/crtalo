@@ -45,7 +45,7 @@ When the boxes already exist but their places fight the arrows, `auto_layout` pl
 
 ## Combining closed shapes (editor)
 
-Two or more closed shapes — rectangle, ellipse, diamond or closed freehand, including an earlier result — combine in the app into Union, Intersect, Subtract or XOR (selection-bar buttons, context menu, or Alt+Shift+U / I / S / O). The first selected shape is the subject: the rest cut away from it in Subtract, and its style and label carry to the result, one editable closed freehand piece per connected part, holes kept as holes. There is no MCP boolean tool, so over MCP treat such a piece as an ordinary closed freehand outline.
+Two or more closed shapes — rectangle, ellipse, diamond or closed freehand, including an earlier result — combine in the app into Union, Intersect, Subtract or XOR (selection-bar buttons, context menu, or Alt+Shift+U / I / S / O). The first selected shape is the subject: the rest cut away from it in Subtract, and its style and label carry to the result, one editable closed freehand piece per connected part, holes kept as holes. Over MCP the same ops are a `revise` step (`revise {boolean: [{op: "subtract", ids: ["c", "d"]}]}`), so treat such a piece as an ordinary closed freehand outline.
 
 ## Sequence diagrams
 
