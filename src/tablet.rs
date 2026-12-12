@@ -358,7 +358,8 @@ pub fn is_eraser(name: &str) -> bool {
 #[cfg(any(target_os = "linux", test))]
 /// Whether an XInput2 device name identifies a pen/stylus tool at all (tip or eraser). A tablet
 /// digitizer's mouse or touchpad cousin carries pressure on some drivers, but it is not a pen and
-/// must not verify.
+/// must not verify. Note the XWayland eraser tool is named "<tablet> eraser" with no
+/// "pen"/"stylus" in it, so `verify_devices` also accepts `is_eraser` names (see below).
 fn is_pen_tool(name: &str) -> bool {
     let lowered = name.to_ascii_lowercase();
     lowered.contains("stylus") || lowered.contains("pen")
@@ -388,7 +389,7 @@ pub fn verify_devices(devices: &[Device], labels: Labels) -> Vec<StylusDevice> {
         .iter()
         .filter(|d| d.enabled)
         .filter(|d| matches!(d.role, DeviceRole::Slave | DeviceRole::Floating))
-        .filter(|d| is_pen_tool(&d.name))
+        .filter(|d| is_pen_tool(&d.name) || is_eraser(&d.name))
         .filter_map(|d| {
             let pressure = axis(d, labels.pressure)?;
             // Absolute X/Y are part of the identity of a tablet tool, even though the coherent
