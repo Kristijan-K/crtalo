@@ -644,19 +644,6 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         String::new()
     };
     let model_status = s.model_message.clone();
-    let model_caption = s
-        .models
-        .get(s.model_index)
-        .map(|model| {
-            format!(
-                "{} of {} · {} · {}",
-                s.model_index + 1,
-                s.models.len(),
-                model.name,
-                model.id
-            )
-        })
-        .unwrap_or_default();
     let mcp_status = s.setup.mcp_status();
     let fragment = s.setup.fragment();
     let start_info = if s.setup.service_started() {
@@ -683,7 +670,10 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         agents_found: &s.setup_agents_found,
         opencode_status: &opencode,
         model_status: &model_status,
-        model_caption: &model_caption,
+        models: &s.models,
+        default_model: s.default_model.as_ref(),
+        model_picker_open: s.model_picker_open,
+        model_search: &s.model_search,
         model_ready,
         mcp_status: &mcp_status,
         mcp_preview: &fragment,
@@ -696,15 +686,15 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         notice: &notice,
         show_manual: s.setup.show_manual,
         actions: setup_wizard::Actions {
-            edit_model: setup_edit_model,
+            edit_model_search: setup_edit_model_search,
             edit_server: setup_edit_server,
             cycle_agent: AppState::setup_cycle_agent,
+            toggle_model_picker: AppState::setup_toggle_model_picker,
+            pick_model: AppState::setup_pick_model,
+            pick_custom_model: AppState::setup_pick_custom_model,
+            pick_variant: AppState::setup_pick_variant,
             refresh_models: AppState::setup_refresh_models,
             default_model: AppState::setup_default_model,
-            select_model: AppState::setup_select_model,
-            previous_model: AppState::setup_previous_model,
-            next_model: AppState::setup_next_model,
-            next_variant: AppState::setup_next_variant,
             save_settings: AppState::setup_save_settings,
             check_mcp: AppState::setup_check_connection,
             review_start: AppState::setup_review_start,
@@ -724,8 +714,8 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     setup_wizard::view(w, h, p, &wizard)
 }
 
-fn setup_edit_model(s: &mut AppState) -> &mut rune::TextEdit {
-    &mut s.settings_model
+fn setup_edit_model_search(s: &mut AppState) -> &mut rune::TextEdit {
+    &mut s.model_search
 }
 
 fn setup_edit_server(s: &mut AppState) -> &mut rune::TextEdit {

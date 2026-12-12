@@ -80,7 +80,6 @@ pub(crate) fn state() -> AppState {
         model_search: TextEdit::new(""),
         models: Vec::new(),
         default_model: None,
-        model_index: 0,
         model_message: String::new(),
         settings: Settings::default(),
         ai_panel: AiPanel::default(),

@@ -258,13 +258,12 @@ pub struct AppState {
     pub settings_agent: crate::agents::Agent,
     /// The agents whose program is on PATH, found when the setup guide opened. Empty until then.
     pub setup_agents_found: Vec<crate::agents::Agent>,
-    /// Whether the Settings dialog's model picker is expanded.
+    /// Whether the setup guide's model picker dropdown is expanded.
     pub model_picker_open: bool,
-    /// The filter typed into the Settings model picker.
+    /// The filter or custom model name typed into the setup guide's model picker.
     pub model_search: TextEdit,
     pub models: Vec<ai::Model>,
     pub default_model: Option<ai::Model>,
-    pub model_index: usize,
     pub model_message: String,
     pub settings: Settings,
     /// Where stamps are kept; `None` uses `stamps::dir`.
@@ -626,7 +625,6 @@ impl AppState {
             model_search: TextEdit::new(""),
             models: Vec::new(),
             default_model: None,
-            model_index: 0,
             model_message: String::new(),
             settings,
             ai_panel: AiPanel::default(),
