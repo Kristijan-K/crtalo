@@ -55,6 +55,38 @@ pub const FILES: &[File] = &[
         text: include_str!("../../skills/crtalo/tools.md"),
     },
     File {
+        path: "composition.md",
+        text: include_str!("../../skills/crtalo/composition.md"),
+    },
+    File {
+        path: "typography.md",
+        text: include_str!("../../skills/crtalo/typography.md"),
+    },
+    File {
+        path: "layout.md",
+        text: include_str!("../../skills/crtalo/layout.md"),
+    },
+    File {
+        path: "presentations.md",
+        text: include_str!("../../skills/crtalo/presentations.md"),
+    },
+    File {
+        path: "automation.md",
+        text: include_str!("../../skills/crtalo/automation.md"),
+    },
+    File {
+        path: "quality-review.md",
+        text: include_str!("../../skills/crtalo/quality-review.md"),
+    },
+    File {
+        path: "live-editing.md",
+        text: include_str!("../../skills/crtalo/live-editing.md"),
+    },
+    File {
+        path: "performance.md",
+        text: include_str!("../../skills/crtalo/performance.md"),
+    },
+    File {
         path: "examples/README.md",
         text: include_str!("../../skills/crtalo/examples/README.md"),
     },

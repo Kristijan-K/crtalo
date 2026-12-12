@@ -1167,12 +1167,6 @@ fn recent_row(p: &Palette, i: usize, preview: &Preview, thumbs: Option<&Assets>,
 pub(super) fn file_menu(
     p: &Palette,
     scenes: bool,
-    auto_advance: bool,
-    controls: crate::scene::PresentControls,
-    intro_speed: f32,
-    intro: bool,
-    intro_duration: f32,
-    intro_pencil: bool,
     previews: &[Preview],
     thumbs: Option<&Assets>,
     w: f32,
@@ -1258,91 +1252,11 @@ pub(super) fn file_menu(
             }),
         )
         .child(
-            item(
-                "menu-auto-advance",
-                if auto_advance {
-                    "✓ Auto-advance"
-                } else {
-                    "Auto-advance"
+            item("menu-presentation-settings", "Presentation settings…", "").on_press(
+                |s: &mut AppState| {
+                    s.open_presentation_settings();
                 },
-                "",
-            )
-            .on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.toggle_auto_advance();
-            }),
-        )
-        .child(
-            item(
-                "menu-present-controls",
-                &format!("Presenter bar: {}", controls.label()),
-                "",
-            )
-            .on_press(|s: &mut AppState| {
-                s.popover = None;
-                let next = s
-                    .store
-                    .document
-                    .meta
-                    .slides
-                    .as_ref()
-                    .map(|slides| slides.controls)
-                    .unwrap_or_default()
-                    .cycled();
-                s.set_present_controls(next);
-            }),
-        )
-        .child(
-            item(
-                "menu-slide-intro",
-                if intro {
-                    "✓ Slide intro"
-                } else {
-                    "Slide intro"
-                },
-                "",
-            )
-            .on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.toggle_slide_intro();
-            }),
-        )
-        .child(
-            item(
-                "menu-slide-intro-speed",
-                &format!("Intro speed: {:.1}×", intro_speed),
-                "",
-            )
-            .on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.cycle_slide_intro_speed();
-            }),
-        )
-        .child(
-            item(
-                "menu-slide-intro-duration",
-                &format!("Intro length: {:.1}s", intro_duration),
-                "",
-            )
-            .on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.cycle_slide_intro_duration();
-            }),
-        )
-        .child(
-            item(
-                "menu-slide-intro-pencil",
-                if intro_pencil {
-                    "Intro pencil: visible"
-                } else {
-                    "Intro pencil: hidden"
-                },
-                "",
-            )
-            .on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.toggle_slide_intro_pencil();
-            }),
+            ),
         )
         .child(el().h(1.0).fill(p.border))
         .child(

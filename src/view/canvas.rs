@@ -573,6 +573,12 @@ fn snap_guides(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport
                     .fill(p.accent)
                     .live_offset(s.camera.snap_h_offset())
                     .live_opacity(s.camera.snap_h_opacity()),
+            )
+            .child(
+                el().key("snap-spacing")
+                    .absolute(0.0, 0.0)
+                    .size(w, h)
+                    .live_shape(s.camera.snap_spacing()),
             );
     }
     if s.snap_guides.is_empty() {

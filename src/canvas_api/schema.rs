@@ -546,7 +546,7 @@ fn scenes() -> Tool {
         title: "Replay scenes",
         read_only: false,
         destructive: false,
-        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop, controls, intro, intro_speed, intro_pencil, intro_duration}. Intro duration is divided by intro_speed (then clamped to 0.35–12s); controls are saved, and H cycles the presenter bar at runtime. Example: {"slides":{"intro":true,"intro_duration":3,"intro_speed":2,"intro_pencil":true}} or {"suggest":"preview"}"##,
+        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for, notes), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop, controls, intro, intro_speed, intro_pencil, intro_duration, show_notes}. notes: private speaker notes ("" clears), never exported. Intro duration is divided by intro_speed (then clamped to 0.35–12s); controls are saved, and H cycles the presenter bar at runtime. Example: {"slides":{"intro":true,"intro_duration":3,"intro_speed":2,"intro_pencil":true}} or {"suggest":"preview"}"##,
         schema: object(
             &[],
             json!({
@@ -559,6 +559,7 @@ fn scenes() -> Tool {
                     "speed": {"type":"number","minimum":0.25,"maximum":10,"description":"Speed; 1 natural"},
                     "transition": choice(&["glide", "cut"]),
                     "show_for": {"type":"number","minimum":0.5,"maximum":120,"description":"Seconds on screen as a slide"},
+                    "notes": {"type":"string","maxLength":4000,"description":"Private speaker notes; empty clears"},
                     "order": {"type":"integer","minimum":1,"description":"1 is the first scene"},
                 }))},
                 "order": {"type":"array","items":{"type":"string"}},
@@ -574,6 +575,7 @@ fn scenes() -> Tool {
                     "intro_speed": {"type":"number","minimum":0.25,"maximum":4,"description":"Intro drawing pace multiplier"},
                     "intro_pencil": {"type":"boolean","description":"Show the pencil cursor during slide introductions"},
                     "intro_duration": {"type":"number","minimum":0.5,"maximum":12,"description":"Target maximum intro duration in seconds"},
+                    "show_notes": {"type":"boolean","description":"Start presentations showing speaker notes"},
                 })),
             }),
         ),
@@ -634,13 +636,17 @@ fn get_state() -> Tool {
         title: "Read the canvas",
         read_only: true,
         destructive: false,
-        description: r##"Read the frozen canvas: what you may change, what the person sees, selection, pointer, groups and elements. Summary by default; ids or region give full elements, with world lines when ids are given. Example: {} or {"ids":["head"]} or {"region":[0,0,600,400]}"##,
+        description: r##"Read the frozen canvas: what you may change, what the person sees, selection, pointer, groups, slide preferences and elements. Summary by default; ids, region, detail full or a query give one page of elements (page.next_offset walks the rest; a page is at most limit elements and 120000 serialized bytes, and one oversized element comes whole on its own page), with world lines when ids are given or a full query asks. A query filters by kind/type, group, scene (id, number or none), parent, style (stroke, fill, ...), text, label_prefix, hidden/locked/visible, region/bounds, inside, bound, bound_to and related_to, with projection ids, brief or full. Example: {} or {"ids":["head"]} or {"query":{"kind":"rect","label_prefix":"Pending"},"offset":250,"limit":250} or {"query":{"kind":"rect","projection":"ids"},"limit":1000}"##,
         schema: object(
             &[],
             json!({
                 "detail": choice(&["summary", "full"]),
                 "ids": ids(),
                 "region": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4},
+                "query": {"type":"object","description":"Filters, all optional and combined with AND: kind/type (string or list), group, scene (id, 1-based number, or none), parent, style {stroke,fill,text_color,stroke_width,corner_radius,opacity,font_size,fill_style,dash,route,font,align}, text (label and card text, case-insensitive), label_prefix, hidden, locked, visible, region/bounds [x,y,w,h], inside, bound, bound_to, related_to; plus offset, limit, projection (ids, brief, full). Null group/parent/scene means none."},
+                "offset": {"type":"integer","minimum":0,"description":"Page offset into the matched elements, in document order"},
+                "limit": {"type":"integer","minimum":1,"maximum":1000,"description":"Most elements in this page; the page may stop sooner at the byte budget, with next_offset set"},
+                "projection": choice(&["ids", "brief", "full"]),
                 "pictures": {"type":"boolean","description":"Include the attached canvas pictures"},
             }),
         ),
@@ -926,7 +932,7 @@ fn script_tool() -> Value {
     json!({
         "name": "script",
         "title": "Run a script against a drawing",
-        "description": r##"Run a JavaScript program against a drawing in one call, one save. Work in large chunks (a whole stage or slide set per call), then look and correct with small edits. The program calls the drawing tools as functions on `canvas` with the same arguments minus id and revision (canvas.shapes({shapes:[...]}), canvas.revise({...}), canvas.scenes({...}), canvas.get_state({...}), canvas.look({...}), and draw, fill, letter, place, pins, callouts, layout_align, tidy, diagram, picture, edit_content, timeline_edit, chart_edit), each returning that tool's result and throwing a catchable Error on failure. Shorthands: canvas.state(), canvas.element(id), canvas.ids(). layout.row/column/grid({count, at, size, gap}) and layout.center({box, in}) return slots {at, box}. console.log lines come back in logs; return a value to get it back. canvas.erase({ids}) or canvas.erase({in:[x,y,w,h]}) deletes by id, group or rectangle. An uncaught program error keeps a consistent checkpoint when available (drawing, memory, TS declarations); use its new revision and run the rest. Library or engine failures without a checkpoint roll back; on_error:"rollback" always rolls back. No timers, fetch or imports; 20 s, 2000 calls. library (JavaScript, kept with the drawing, run when a session is built; "" clears it) holds helpers, and memory.get/set/delete/all keeps JSON between calls; both follow successful or kept checkpoints. With the default engine, top-level let, const, function and class persist between calls for the drawing; reset:true clears them. canvas_open, finish and export stay separate tools. Example: layout.row({count:3,at:[0,0],size:[400,240],gap:60}).forEach((s,i)=>canvas.shapes({shapes:[{id:'b'+i,kind:'rect',at:s.at,box:s.box,label:'Step '+(i+1)}]}))"##,
+        "description": r##"Run a JavaScript program against a drawing in one call, one save. Work in large chunks (a whole stage or slide set per call), then look and correct with small edits. The program calls the drawing tools as functions on `canvas` with the same arguments minus id and revision (canvas.shapes({shapes:[...]}), canvas.revise({...}), canvas.scenes({...}), canvas.get_state({...}), canvas.look({...}), and draw, fill, letter, place, pins, callouts, layout_align, tidy, diagram, picture, edit_content, timeline_edit, chart_edit), each returning that tool's result and throwing a catchable Error on failure. Shorthands: canvas.state(), canvas.element(id), canvas.ids(), canvas.query(filters) (every match as a list, brief by default; projection ids or full; limit/offset returns one page object). layout.row/column/grid({count, at, size, gap}) and layout.center({box, in}) return slots {at, box}. console.log lines come back in logs; return a value to get it back. canvas.erase({ids}) or canvas.erase({in:[x,y,w,h]}) deletes by id, group or rectangle. An uncaught program error keeps a consistent checkpoint when available (drawing, memory, TS declarations); use its new revision and run the rest. Library or engine failures without a checkpoint roll back; on_error:"rollback" always rolls back. No timers, fetch or imports; 20 s, 2000 calls. library (JavaScript, kept with the drawing, run when a session is built; "" clears it) holds helpers, and memory.get/set/delete/all keeps JSON between calls; both follow successful or kept checkpoints. With the default engine, top-level let, const, function and class persist between calls for the drawing; reset:true clears them. canvas_open, finish and export stay separate tools. Example: layout.row({count:3,at:[0,0],size:[400,240],gap:60}).forEach((s,i)=>canvas.shapes({shapes:[{id:'b'+i,kind:'rect',at:s.at,box:s.box,label:'Step '+(i+1)}]}))"##,
         "inputSchema": object(&["id", "revision"], json!({
             "id": text("Drawing id"),
             "revision": {"type":"integer","description":"Latest revision"},
@@ -1204,12 +1210,14 @@ mod tests {
         // by about 80 bytes more for folder on create_drawing, and by about 70 more for scenes
         // order starting at 1 and canvas_open resizing an existing page, by about 60 more for
         // finish accept, and by about 50 more for align on each shapes item (left, center or right),
-        // and about 500 bytes for the saved presentation intro settings and guidance.
-        // The caps then grew for auto_layout (its schema is built in auto_layout.rs).
+        // and about 500 bytes for the saved presentation intro settings and guidance. The caps
+        // grew by about 1,000 bytes for get_state query paging and canvas.query in the script
+        // tool (the query filters, offset, limit and projection), and then for auto_layout
+        // (its schema is built in auto_layout.rs).
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 41_000, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 42_500, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 49_000,
+            size(Profile::Headless) <= 51_000,
             "{}",
             size(Profile::Headless)
         );

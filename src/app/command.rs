@@ -370,6 +370,8 @@ pub enum Command {
     ZoomBy(f32),
     /// Show or hide the bottom-right minimap.
     ToggleMinimap,
+    /// Turn smart neighbour snapping on or off. The choice is persisted.
+    ToggleSmartSnap,
 }
 
 impl AppState {
@@ -432,7 +434,8 @@ impl AppState {
             Command::Fit { .. }
             | Command::ZoomTo(_)
             | Command::ZoomBy(_)
-            | Command::ToggleMinimap => !busy,
+            | Command::ToggleMinimap
+            | Command::ToggleSmartSnap => !busy,
         }
     }
 
@@ -497,6 +500,7 @@ impl AppState {
             Command::ZoomTo(z) => self.zoom_to(z),
             Command::ZoomBy(f) => self.zoom_by(f),
             Command::ToggleMinimap => self.toggle_minimap(),
+            Command::ToggleSmartSnap => self.toggle_smart_snap(),
         }
     }
 

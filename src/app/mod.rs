@@ -30,6 +30,7 @@ pub mod region;
 mod replay_bar;
 mod scene_edit;
 mod selection;
+mod snapping;
 mod setup;
 pub mod style;
 pub mod table;
@@ -78,6 +79,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popover {
     FileMenu,
+    PresentationSettings,
     DiagramMenu,
     BrushFlyout,
     PaletteSets,
@@ -206,6 +208,10 @@ pub struct AppState {
     pub scenes_layer: bool,
     /// The scenes Suggest scenes proposes, shown as ghosts until they are applied or discarded.
     pub scene_suggestions: Option<Vec<[f32; 4]>>,
+    /// The slide the Presentation settings preview is showing, by scene id. Window state only.
+    pub presentation_preview: Option<String>,
+    /// The speaker-notes text being typed for a scene, by scene id (see presentation_settings).
+    pub scene_notes_edit: Option<(String, TextEdit)>,
     /// Whether the style panel's "More" group is open.
     pub style_more: bool,
     paste_intent: PasteIntent,
@@ -552,6 +558,8 @@ impl AppState {
             minimap_shown_last_view: Cell::new(false),
             scenes_layer: false,
             scene_suggestions: None,
+            presentation_preview: None,
+            scene_notes_edit: None,
             style_more: false,
             paste_intent: PasteIntent::default(),
             copied: Vec::new(),

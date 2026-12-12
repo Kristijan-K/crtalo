@@ -1,0 +1,133 @@
+{
+  "id": "ordinary-chart",
+  "title": "Ordinary chart fixture",
+  "about": "Places a bar+line chart, edits one value in place with chart_edit, looks, finishes and exports PNG.",
+  "engine": null,
+  "calls": [
+    {
+      "note": "Open diagram canvas",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Bench chart",
+        "mode": "diagram",
+        "brief": "quarterly sales chart fixture",
+        "size": [
+          1200,
+          800
+        ]
+      }
+    },
+    {
+      "note": "Place the chart",
+      "tool": "place",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "element_id": "sales",
+        "at": [
+          140,
+          120
+        ],
+        "box": [
+          760,
+          480
+        ],
+        "chart": {
+          "type": "bar",
+          "title": "Sales by Quarter",
+          "y": {
+            "title": "USD thousands",
+            "min": 0
+          },
+          "categories": [
+            "Q1",
+            "Q2"
+          ],
+          "series": [
+            {
+              "name": "2026",
+              "values": [
+                140,
+                160
+              ],
+              "colour": "#1971c2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "note": "Edit Q2 in place",
+      "tool": "chart_edit",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "element_id": "sales",
+        "ops": [
+          {
+            "op": "set_value",
+            "series": "2026",
+            "category": "Q2",
+            "value": 210
+          }
+        ]
+      }
+    },
+    {
+      "note": "Look",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Bench chart fixture"
+      }
+    },
+    {
+      "note": "PNG export (reference-compared, generous tolerance for font variance)",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "theme": "light"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "path": "meta.elements",
+      "op": "ge",
+      "value": 1
+    },
+    {
+      "path": "meta.tool_counts.chart_edit",
+      "op": "eq",
+      "value": 1
+    },
+    {
+      "path": "meta.failed_calls",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "path": "results[-1].result.status",
+      "op": "eq",
+      "value": "succeeded"
+    }
+  ],
+  "reference": {
+    "png": "ordinary-chart.png",
+    "pixel_tolerance": 16,
+    "max_differing_share": 0.05
+  }
+}

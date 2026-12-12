@@ -7,7 +7,7 @@ description: Draw, sketch, illustrate, diagram, chart or annotate with Crtalo, t
 
 Crtalo keeps each drawing on this computer as an editable document. You work on it through the `crtalo-headless` MCP tools: open a drawing, add strokes or shapes in calls, look at the picture, fix what is wrong, finish, export. Each call that changes a drawing takes the `revision` from the previous answer. Each answer lists measured bounds, coverage and warnings. Read the warnings before you go on.
 
-If the server lists a `script` tool (it appears only when the server runs with `CRTALO_SCRIPT=1`), prefer it for multi-step work: many shapes and arrows, slide decks, grids, bulk restyling, or reading the drawing and acting on it. Build large chunks per `script` call, look, then correct with small edits (`canvas.erase`, `canvas.revise`) rather than starting over; a call that fails half way keeps what ran before the error. Read `scripting.md` before you use it. Keep single edits on the normal tools.
+If the server lists a `script` tool (it appears only when the server runs with `CRTALO_SCRIPT=1`), prefer it for multi-step work: many shapes and arrows, slide decks, grids, bulk restyling, or reading the drawing and acting on it. Build large chunks per `script` call, look, then correct with small edits (`canvas.erase`, `canvas.revise`) rather than starting over; a failed call may keep what ran before the error — check `kept` versus `rolled_back` and the returned revision before continuing (see `scripting.md` and `automation.md`). Read `scripting.md` before you use it. Keep single edits on the normal tools.
 
 ## Pick the reference
 
@@ -16,6 +16,9 @@ Read only what the task needs.
 | Task | Read |
 |---|---|
 | Hand drawing of an animal, person, object or scene | `hand-drawing.md`, then `examples/fox-sleeping.json` |
+| Where things go: focal point, balance, margins, depth, reading path (any kind of drawing) | `composition.md` |
+| Words: lettering vs typeset text, hierarchy, fitting labels in boxes | `typography.md` |
+| Grids, gaps, alignment, lanes/frames placement, `layout_align` vs `tidy` | `layout.md` |
 | Flowchart, sequence, boxes and arrows, UI wireframe | `diagrams.md` |
 | Swimlanes, database cylinder, ERD tables and cardinalities, Mermaid or SQL import | `architecture.md` |
 | Lanes, tracks and events over time: a life, a project history, a clock replay | `timeline.md` |
@@ -25,6 +28,11 @@ Read only what the task needs.
 | Several edits in one program: many boxes and arrows, slide decks, grids, bulk changes (only when a `script` tool is listed) | `scripting.md` |
 | Exact arguments, result fields, errors, warnings and recovery | `tools.md` |
 | A scene-tracked replay (feature tour) or full-screen presentation | `export-and-replay.md`, then `examples/feature-tour-scenes.json` |
+| Slide decks and presenting: one message per slide, framing scenes, timing, rehearsal | `presentations.md` |
+| Several edits batched, and what a failed batch kept (`kept` vs `rolled_back`) | `automation.md`, then `scripting.md` |
+| Checking the work before `finish`: the look/warnings/fix loop and per-kind checks | `quality-review.md` |
+| Drawing in an open window: editor agent scope/modes, live chats, claims, `read_skill`/`set_mode` | `live-editing.md` |
+| Keeping a drawing cheap: stroke/element budgets, batching, fill/export costs | `performance.md` |
 | Complete call sequences to copy | `examples/README.md` and the JSON files in `examples/` |
 
 If your client reads MCP resources instead of this folder, the same files are at `crtalo://skill/<file>`, for example `crtalo://skill/hand-drawing.md` or `crtalo://skill/examples/fox-sleeping.json`.

@@ -1,0 +1,150 @@
+{
+  "kind": "perf",
+  "schema": "crtalo-bench/1",
+  "machine": "Linux-7.3.6-11-omarchy-x86_64-with-glibc2.44",
+  "binary": "/home/kkosu/.local/share/../bin/crtalo",
+  "binary_version": "crtalo 0.8.0 (5af45ca, linux-x86_64)",
+  "results": {
+    "100": {
+      "elements": 100,
+      "elements_seen": 199,
+      "canvas": [
+        2030,
+        960
+      ],
+      "repeats": 2,
+      "build_ms": {
+        "median": 9.43,
+        "min": 8.85,
+        "samples": [
+          10.02,
+          8.85
+        ]
+      },
+      "get_state_ms": {
+        "median": 2.43,
+        "min": 2.26,
+        "samples": [
+          2.61,
+          2.26
+        ]
+      },
+      "export_ms": {
+        "median": 191.41,
+        "min": 108.34,
+        "samples": [
+          274.48,
+          108.34
+        ]
+      },
+      "export_ok": true,
+      "document_bytes": 88231
+    },
+    "500": {
+      "elements": 500,
+      "elements_seen": 999,
+      "canvas": [
+        4280,
+        2060
+      ],
+      "repeats": 2,
+      "build_ms": {
+        "median": 119.98,
+        "min": 111.0,
+        "samples": [
+          128.97,
+          111.0
+        ]
+      },
+      "get_state_ms": {
+        "median": 11.79,
+        "min": 11.72,
+        "samples": [
+          11.86,
+          11.72
+        ]
+      },
+      "export_ms": {
+        "median": 117.15,
+        "min": 116.72,
+        "samples": [
+          117.59,
+          116.72
+        ]
+      },
+      "export_ok": true,
+      "document_bytes": 445454
+    },
+    "1000": {
+      "elements": 1000,
+      "elements_seen": 1999,
+      "canvas": [
+        5930,
+        2940
+      ],
+      "repeats": 2,
+      "build_ms": {
+        "median": 494.45,
+        "min": 493.23,
+        "samples": [
+          493.23,
+          495.66
+        ]
+      },
+      "get_state_ms": {
+        "median": 34.31,
+        "min": 34.14,
+        "samples": [
+          34.14,
+          34.48
+        ]
+      },
+      "export_ms": {
+        "median": 137.88,
+        "min": 132.75,
+        "samples": [
+          132.75,
+          143.02
+        ]
+      },
+      "export_ok": true,
+      "document_bytes": 892203
+    },
+    "5000": {
+      "elements": 5000,
+      "elements_seen": 9999,
+      "canvas": [
+        7580,
+        11080
+      ],
+      "repeats": 2,
+      "build_ms": {
+        "median": 15528.09,
+        "min": 15352.17,
+        "samples": [
+          15352.17,
+          15704.01
+        ]
+      },
+      "get_state_ms": {
+        "median": 744.63,
+        "min": 718.57,
+        "samples": [
+          718.57,
+          770.69
+        ]
+      },
+      "export_ms": {
+        "median": 361.11,
+        "min": 358.21,
+        "samples": [
+          364.01,
+          358.21
+        ]
+      },
+      "export_ok": true,
+      "document_bytes": 4488584
+    }
+  },
+  "note": "Generated with: bench/run.py perf --repeat 2 --update-baseline bench/baselines/perf.json on the machine in \"machine\". Timings are machine-specific; compare warns when machines differ. export_ms includes headless-process startup, so use --repeat 3+ for export-sensitive comparisons."
+}

@@ -1,0 +1,624 @@
+//! Presentation settings: the dedicated home for everything a presentation does, reached from
+//! File, from the Scenes panel's Settings button, and from a scene's Speaker notes button.
+//! Every control here writes the drawing's saved slide settings (one undo step each, through the
+//! same AppState methods the presenter HUD and the Scenes panel use), so the live preview below
+//! is simply the current state re-read. Speaker notes are private authoring data: they are
+//! edited here, saved on the scene, never painted or exported, and shown during a presentation
+//! only when the presenter deliberately turns them on (saved default, or N / the HUD button).
+use super::scenes::scene_thumb;
+use super::{Palette, button, centred, panel, scroll_body, small, title};
+use crate::app::AppState;
+use crate::scene::{PresentControls, SlideSettings, Transition};
+use crate::scenes;
+use rune::{Color, El, Key, col, el, row, text};
+
+fn heading(p: &Palette, label: &str) -> El {
+    small(p, label).key(format!(
+        "presentation-section-{}",
+        label.to_lowercase().replace(' ', "-")
+    ))
+}
+
+fn toggle(p: &Palette, key: &'static str, label: &str, help: &'static str, on: bool) -> El {
+    button(
+        p,
+        if on {
+            format!("\u{2713} {label}")
+        } else {
+            label.to_owned()
+        },
+        on,
+    )
+    .key(key)
+    .label(label)
+    .help(help)
+}
+
+/// The slide the live preview shows: the remembered preview scene, else the first scene.
+fn preview_index(s: &AppState) -> Option<usize> {
+    let found = scenes::scenes(&s.store.document);
+    if found.is_empty() {
+        return None;
+    }
+    let wanted = s
+        .presentation_preview
+        .as_ref()
+        .and_then(|id| found.iter().position(|sc| &sc.id == id));
+    Some(wanted.unwrap_or(0))
+}
+
+fn summary_line(
+    _s: &AppState,
+    settings: &SlideSettings,
+    show_for: f32,
+    transition: Transition,
+    hold: f32,
+    speed: Option<f32>,
+) -> String {
+    let intro = if settings.intro {
+        format!(
+            "Intro {:.1}s at {:.1}\u{d7}",
+            settings.intro_duration, settings.intro_speed
+        )
+    } else {
+        "No intro".to_owned()
+    };
+    format!(
+        "{} \u{b7} {}s per slide \u{b7} hold {:.1}s \u{b7} speed {} \u{b7} {intro}",
+        match transition {
+            Transition::Glide => "Glide",
+            Transition::Cut => "Cut",
+        },
+        show_for,
+        hold,
+        speed
+            .map(|v| format!("{v}\u{d7}"))
+            .unwrap_or_else(|| "1\u{d7}".into()),
+    )
+}
+
+pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+    let slides = s.store.document.meta.slides.clone().unwrap_or_default();
+    let found = scenes::scenes(&s.store.document);
+    let default_time = scenes::slide_default(&s.store.document);
+    let shown_time = scenes::slide_seconds(None, None, default_time);
+    let preview = preview_index(s).and_then(|i| found.get(i));
+
+    // Live preview: reads the very state the controls below change, so every press repaints it.
+    let mut preview_card = col().key("presentation-live-preview").gap(6.0).w_full();
+    if let Some((i, scene)) = preview_index(s).zip(preview) {
+        let name = scene
+            .label
+            .clone()
+            .unwrap_or_else(|| format!("Scene {}", i + 1));
+        let notes = scene
+            .notes
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
+        preview_card = preview_card.child(
+            row()
+                .gap(10.0)
+                .items_center()
+                .w_full()
+                .child(scene_thumb(s, &scene.id, 160.0, 100.0, p))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(3.0)
+                        .child(
+                            text(format!("Slide {} \u{b7} {name}", i + 1))
+                                .font(p.font_title())
+                                .color(p.ink)
+                                .truncate(),
+                        )
+                        .child(small(
+                            p,
+                            summary_line(
+                                s,
+                                &slides,
+                                scene.effective_show_for(None, default_time),
+                                scene.transition,
+                                scene.hold.unwrap_or(scenes::DEFAULT_HOLD),
+                                scene.speed,
+                            ),
+                        ))
+                        .child(small(
+                            p,
+                            match notes {
+                                Some(_) => "Speaker notes saved (private)",
+                                None => "No speaker notes",
+                            },
+                        ))
+                        .child(small(
+                            p,
+                            if slides.show_notes {
+                                "Notes will show while presenting"
+                            } else {
+                                "Notes hidden while presenting (N shows them)"
+                            },
+                        )),
+                ),
+        );
+    } else {
+        preview_card = preview_card.child(small(p, "No scenes yet. Use the Scene tool or Suggest scenes in the Scenes panel; Present then shows the whole drawing as one slide."));
+    }
+    let preview_buttons = row()
+        .gap(6.0)
+        .items_center()
+        .w_full()
+        .child(
+            button(p, "Preview slide", false)
+                .key("presentation-preview-play")
+                .label("Present from the previewed slide")
+                .help("Present from the previewed slide")
+                .opacity(if preview.is_none() { 0.4 } else { 1.0 })
+                .on_press_tx(move |s: &mut AppState, tx| {
+                    if let Some(i) = preview_index(s) {
+                        s.start_presenting_at(i, tx);
+                    }
+                }),
+        )
+        .child(
+            button(p, "Present (F5)", true)
+                .key("presentation-present")
+                .label("Present from the first slide")
+                .help("Present from the first slide (F5)")
+                .on_press_tx(|s: &mut AppState, tx| s.start_presenting(tx)),
+        );
+    preview_card = preview_card.child(preview_buttons);
+
+    // Timing.
+    let controls_row = row()
+        .gap(4.0)
+        .items_center()
+        .child(small(
+            p,
+            format!("Presenter bar: {}", slides.controls.label()),
+        ))
+        .child(el().grow(1.0))
+        .child(
+            button(p, "Full", slides.controls == PresentControls::Full)
+                .key("presentation-controls-full")
+                .label("Full presenter bar")
+                .on_press(|s: &mut AppState| s.set_present_controls(PresentControls::Full)),
+        )
+        .child(
+            button(p, "Pages", slides.controls == PresentControls::Pages)
+                .key("presentation-controls-pages")
+                .label("Slide navigation only")
+                .on_press(|s: &mut AppState| s.set_present_controls(PresentControls::Pages)),
+        )
+        .child(
+            button(p, "Hidden", slides.controls == PresentControls::None)
+                .key("presentation-controls-none")
+                .label("No presenter bar")
+                .on_press(|s: &mut AppState| s.set_present_controls(PresentControls::None)),
+        );
+    let timing =
+        col()
+            .gap(6.0)
+            .w_full()
+            .child(heading(p, "TIMING"))
+            .child(
+                row()
+                    .gap(4.0)
+                    .items_center()
+                    .child(small(p, "Slide time"))
+                    .child(el().grow(1.0))
+                    .child(
+                        button(p, "\u{2212}", false)
+                            .key("presentation-slide-time-less")
+                            .label("Shorter slide time")
+                            .on_press(|s: &mut AppState| s.step_slide_show_for(-1)),
+                    )
+                    .child(col().w(52.0).center().child(
+                        small(p, format!("{shown_time:.1} s")).key("presentation-slide-time"),
+                    ))
+                    .child(
+                        button(p, "+", false)
+                            .key("presentation-slide-time-more")
+                            .label("Longer slide time")
+                            .on_press(|s: &mut AppState| s.step_slide_show_for(1)),
+                    )
+                    .child(
+                        button(p, "Auto", default_time.is_none())
+                            .key("presentation-slide-time-reset")
+                            .label("Use the default slide time")
+                            .help("Five seconds unless changed")
+                            .on_press(|s: &mut AppState| s.reset_slide_show_for()),
+                    ),
+            )
+            .child(
+                row()
+                    .gap(4.0)
+                    .items_center()
+                    .child(
+                        toggle(
+                            p,
+                            "presentation-auto-advance",
+                            "Auto-advance",
+                            "Presentation moves on by itself after each slide's time",
+                            slides.auto_advance,
+                        )
+                        .on_press(|s: &mut AppState| s.toggle_auto_advance()),
+                    )
+                    .child(
+                        toggle(
+                            p,
+                            "presentation-loop",
+                            "Loop",
+                            "After the last slide, start again from the first",
+                            slides.looping,
+                        )
+                        .on_press(|s: &mut AppState| s.toggle_loop()),
+                    ),
+            )
+            .child(controls_row);
+
+    // Intro and transitions.
+    let mut intro_section = col()
+        .gap(6.0)
+        .w_full()
+        .child(heading(p, "INTRO AND TRANSITIONS"))
+        .child(
+            row()
+                .gap(4.0)
+                .items_center()
+                .child(
+                    toggle(
+                        p,
+                        "presentation-intro",
+                        "Slide intro",
+                        "Draw each slide's assigned elements when it is shown",
+                        slides.intro,
+                    )
+                    .on_press(|s: &mut AppState| s.toggle_slide_intro()),
+                )
+                .child(
+                    toggle(
+                        p,
+                        "presentation-intro-pencil",
+                        if slides.intro_pencil {
+                            "Intro pencil visible"
+                        } else {
+                            "Intro pencil hidden"
+                        },
+                        "Show the animated pencil during slide intros",
+                        slides.intro_pencil,
+                    )
+                    .on_press(|s: &mut AppState| s.toggle_slide_intro_pencil()),
+                ),
+        )
+        .child(
+            row()
+                .gap(4.0)
+                .items_center()
+                .child(
+                    button(
+                        p,
+                        format!("Intro length: {:.1}s", slides.intro_duration),
+                        false,
+                    )
+                    .key("presentation-intro-duration")
+                    .label("Cycle intro length")
+                    .help("Cycle intro target length: 1.5s, 3s, 6s")
+                    .on_press(|s: &mut AppState| s.cycle_slide_intro_duration()),
+                )
+                .child(
+                    button(
+                        p,
+                        format!("Intro speed: {:.1}\u{d7}", slides.intro_speed),
+                        false,
+                    )
+                    .key("presentation-intro-speed")
+                    .label("Cycle intro speed")
+                    .help("Cycle intro pace: 0.5\u{d7}, 1\u{d7}, 2\u{d7}")
+                    .on_press(|s: &mut AppState| s.cycle_slide_intro_speed()),
+                ),
+        );
+    if let Some((i, scene)) = preview_index(s).zip(preview) {
+        let id = scene.id.clone();
+        let _ = i;
+        intro_section = intro_section.child(
+            row()
+                .gap(4.0)
+                .items_center()
+                .child(small(p, "This slide's transition"))
+                .child(
+                    button(
+                        p,
+                        match scene.transition {
+                            Transition::Glide => "Glide",
+                            Transition::Cut => "Cut",
+                        },
+                        false,
+                    )
+                    .key("presentation-selected-transition")
+                    .label("Toggle transition")
+                    .on_press(move |s: &mut AppState| s.toggle_scene_transition(&id)),
+                ),
+        );
+    }
+
+    // Speaker notes for the previewed slide.
+    let mut notes_section = col().gap(6.0).w_full()
+        .child(heading(p, "SPEAKER NOTES"))
+        .child(small(p, "Private presenter notes for each slide. They are saved with the drawing, never painted or exported, and stay hidden while presenting unless you show them deliberately."))
+        .child(row().gap(4.0).items_center()
+            .child(toggle(p, "presentation-show-notes", "Show notes while presenting", "Start presentations with speaker notes showing on this screen (off by default; N toggles them for one presentation, unsaved)", slides.show_notes).on_press(|s: &mut AppState| s.toggle_show_notes())));
+    if let Some((i, scene)) = preview_index(s).zip(preview) {
+        let id = scene.id.clone();
+        let name = scene
+            .label
+            .clone()
+            .unwrap_or_else(|| format!("Scene {}", i + 1));
+        notes_section =
+            notes_section.child(small(p, format!("Notes for slide {} \u{b7} {name}", i + 1)));
+        if let Some((eid, edit)) = s.scene_notes_edit.as_ref().filter(|(eid, _)| eid == &id) {
+            let _ = eid;
+            notes_section = notes_section.child(
+                col()
+                    .key("presentation-notes-scroll")
+                    .w_full()
+                    .min_h(56.0)
+                    .max_h(96.0)
+                    .radius(7.0)
+                    .fill(p.wash)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(
+                        rune::text_input(edit, p.font_body())
+                            .key("presentation-notes-input")
+                            .label("Speaker notes")
+                            .on_edit(|s: &mut AppState| {
+                                &mut s
+                                    .scene_notes_edit
+                                    .as_mut()
+                                    .expect("notes field only while a slide is previewed")
+                                    .1
+                            })
+                            .on_submit(|s: &mut AppState, _| s.save_scene_notes_edit())
+                            .placeholder("What to say on this slide\u{2026}", p.muted)
+                            .caret(p.accent, p.accent.alpha(0.3))
+                            .color(p.ink)
+                            .w_full()
+                            .padding(8.0)
+                            .reveal_caret_on_focus(true),
+                    ),
+            );
+        }
+        notes_section = notes_section.child(
+            row()
+                .gap(6.0)
+                .items_center()
+                .child(
+                    button(p, "Save notes", true)
+                        .key("presentation-notes-save")
+                        .label("Save speaker notes")
+                        .on_press(|s: &mut AppState| s.save_scene_notes_edit()),
+                )
+                .child(
+                    button(p, "Clear notes", false)
+                        .key("presentation-notes-clear")
+                        .label("Clear speaker notes")
+                        .on_press(move |s: &mut AppState| {
+                            s.set_scene_notes(&id, "");
+                            s.select_presentation_preview(&id);
+                        }),
+                ),
+        );
+    }
+
+    // Every slide, in order.
+    let mut slides_list = col()
+        .key("presentation-slides")
+        .gap(6.0)
+        .w_full()
+        .child(heading(p, "SLIDES"));
+    if found.is_empty() {
+        slides_list = slides_list.child(small(p, "No scenes yet."));
+    }
+    for (i, scene) in found.iter().enumerate() {
+        let n = i + 1;
+        let id = scene.id.clone();
+        let name = scene.label.clone().unwrap_or_else(|| format!("Scene {n}"));
+        let has_notes = scene.notes.as_deref().is_some_and(|x| !x.trim().is_empty());
+        let author = scene.author.as_deref().unwrap_or("");
+        let (sel_id, up_id, down_id, present_id) = (id.clone(), id.clone(), id.clone(), id.clone());
+        let selected = preview_index(s) == Some(i);
+        slides_list = slides_list.child(
+            row()
+                .key(format!("presentation-slide-{n}"))
+                .gap(8.0)
+                .items_center()
+                .w_full()
+                .px(6.0)
+                .py(4.0)
+                .radius(6.0)
+                .fill(if selected { p.wash } else { Color::TRANSPARENT })
+                .child(scene_thumb(s, &id, 64.0, 40.0, p))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(1.0)
+                        .child(
+                            text(format!("{n} \u{b7} {name}"))
+                                .font(p.font_title())
+                                .color(p.ink)
+                                .truncate(),
+                        )
+                        .child(
+                            small(
+                                p,
+                                format!(
+                                    "{} \u{b7} {:.1}s \u{b7} {author}{}",
+                                    match scene.transition {
+                                        Transition::Glide => "Glide",
+                                        Transition::Cut => "Cut",
+                                    },
+                                    scene.effective_show_for(None, default_time),
+                                    if has_notes { " \u{b7} notes" } else { "" }
+                                ),
+                            )
+                            .truncate(),
+                        ),
+                )
+                .child(
+                    button(p, "Preview", selected)
+                        .key(format!("presentation-slide-preview-{n}"))
+                        .label("Preview this slide")
+                        .on_press(move |s: &mut AppState| s.select_presentation_preview(&sel_id)),
+                )
+                .child(
+                    button(p, "\u{2191}", false)
+                        .key(format!("presentation-slide-up-{n}"))
+                        .label("Move slide up")
+                        .on_press(move |s: &mut AppState| s.move_scene(&up_id, -1)),
+                )
+                .child(
+                    button(p, "\u{2193}", false)
+                        .key(format!("presentation-slide-down-{n}"))
+                        .label("Move slide down")
+                        .on_press(move |s: &mut AppState| s.move_scene(&down_id, 1)),
+                )
+                .child(
+                    button(p, "Present", false)
+                        .key(format!("presentation-slide-present-{n}"))
+                        .label("Present from here")
+                        .on_press_tx(move |s: &mut AppState, tx| s.start_presenting_at(n - 1, tx)),
+                ),
+        );
+        let _ = present_id;
+    }
+
+    let content = col()
+        .gap(12.0)
+        .w_full()
+        .child(small(p, "PRESENTATION"))
+        .child(preview_card)
+        .child(el().h(1.0).fill(p.border))
+        .child(timing)
+        .child(el().h(1.0).fill(p.border))
+        .child(intro_section)
+        .child(el().h(1.0).fill(p.border))
+        .child(notes_section)
+        .child(el().h(1.0).fill(p.border))
+        .child(slides_list);
+    let width = 800.0_f32.min((w - 32.0).max(300.0));
+    let card = panel(p)
+        .key("presentation-settings-dialog")
+        .w(width)
+        .max_h((h - 32.0).max(0.0))
+        .padding(20.0)
+        .gap(10.0)
+        .on_key_preview(|s: &mut AppState, ev: &rune::KeyEvent, _tx| {
+            if matches!(ev.key, Key::Escape) {
+                s.popover = None;
+                true
+            } else {
+                false
+            }
+        })
+        .child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .w_full()
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .child(title(p, "Presentation settings")),
+                )
+                .child(
+                    button(p, "Close", false)
+                        .key("presentation-settings-close")
+                        .label("Close presentation settings")
+                        .on_press(|s: &mut AppState| s.popover = None),
+                ),
+        )
+        .child(scroll_body("presentation-settings-scroll", content));
+    let shade = el()
+        .key("presentation-settings-shade")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .fill(Color::BLACK.alpha(0.30))
+        .on_press(|_: &mut AppState| {});
+    col()
+        .key("presentation-settings")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .child(shade)
+        .child(centred(w, h, card))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::{Element, SceneSettings};
+
+    fn deck() -> AppState {
+        let mut s = AppState::new();
+        for (id, order, x, notes) in [
+            ("a", 1, 0.0, Some("Welcome everyone")),
+            ("b", 2, 400.0, None),
+        ] {
+            let mut e = Element::new("scene", x, 0.0);
+            e.id = id.into();
+            e.w = 300.0;
+            e.h = 200.0;
+            e.label = Some(format!("Slide {order}"));
+            e.author = Some(crate::scene::Author::Ai);
+            e.scene = Some(SceneSettings {
+                order,
+                notes: notes.map(str::to_owned),
+                ..Default::default()
+            });
+            s.store.document.elements.push(e);
+        }
+        s.open_presentation_settings();
+        s
+    }
+
+    #[test]
+    fn opening_previews_the_first_slide_and_its_notes() {
+        let s = deck();
+        assert_eq!(preview_index(&s), Some(0));
+        assert_eq!(
+            s.scene_notes_edit.as_ref().map(|(id, _)| id.as_str()),
+            Some("a")
+        );
+        assert_eq!(s.scene_notes("a").as_deref(), Some("Welcome everyone"));
+        assert_eq!(s.scene_notes("b"), None);
+    }
+
+    #[test]
+    fn selecting_another_slide_moves_the_preview_and_notes_field() {
+        let mut s = deck();
+        s.select_presentation_preview("b");
+        assert_eq!(preview_index(&s), Some(1));
+        assert_eq!(
+            s.scene_notes_edit.as_ref().map(|(id, _)| id.as_str()),
+            Some("b")
+        );
+        assert_eq!(s.scene_notes_edit.as_ref().unwrap().1.text, "");
+    }
+
+    #[test]
+    fn notes_hide_by_default_and_save_as_one_undo_step() {
+        let mut s = deck();
+        assert!(!s.saved_show_notes());
+        s.set_scene_notes("b", "  Second point  ");
+        assert_eq!(s.scene_notes("b").as_deref(), Some("Second point"));
+        s.run(crate::app::Command::Undo, &mut rune::Tx::default());
+        assert_eq!(s.scene_notes("b"), None);
+        s.run(crate::app::Command::Redo, &mut rune::Tx::default());
+        assert_eq!(s.scene_notes("b").as_deref(), Some("Second point"));
+        s.set_scene_notes("b", "   ");
+        assert_eq!(s.scene_notes("b"), None);
+    }
+}

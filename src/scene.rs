@@ -24,12 +24,17 @@ pub const EMBEDDED_VERSION: u32 = 3;
 /// Whenever a document uses the field, [`required_features`] adds the tag to `requires`, so an
 /// older build refuses to edit the drawing instead of losing data. Everything that predates slides
 /// is baseline, which older builds keep intact.
-pub const KNOWN_FEATURES: &[&str] = &[SLIDES_FEATURE, SLIDE_INTROS_FEATURE];
+pub const KNOWN_FEATURES: &[&str] = &[SLIDES_FEATURE, SLIDE_INTROS_FEATURE, SPEAKER_NOTES_FEATURE];
 
 /// The tag for slide timing and presenter-bar settings: a scene's `show_for` and `meta.slides`.
 pub const SLIDES_FEATURE: &str = "scene-slides";
 /// Saved per-presentation intro controls, understood only by builds that animate slide intros.
 pub const SLIDE_INTROS_FEATURE: &str = "scene-slide-intros";
+/// Speaker notes on a scene, and the saved "show notes while presenting" default: an older build
+/// would drop the text when it writes the drawing back, so it must refuse to edit instead.
+pub const SPEAKER_NOTES_FEATURE: &str = "scene-speaker-notes";
+/// The most characters one scene's speaker notes may hold.
+pub const MAX_SCENE_NOTES: usize = 4000;
 
 /// The feature tags a document needs because it uses a field that an older build would drop. This
 /// is the only place those tags are computed, and the save path adds them to `requires`. A drawing
@@ -48,6 +53,16 @@ pub fn required_features(document: &Document) -> BTreeSet<String> {
         s.intro || s.intro_speed != 1.0 || !s.intro_pencil || s.intro_duration != 3.0
     }) {
         features.insert(SLIDE_INTROS_FEATURE.to_string());
+    }
+    let uses_notes = document.meta.slides.as_ref().is_some_and(|s| s.show_notes)
+        || document.elements.iter().any(|e| {
+            e.scene
+                .as_ref()
+                .and_then(|s| s.notes.as_deref())
+                .is_some_and(|n| !n.trim().is_empty())
+        });
+    if uses_notes {
+        features.insert(SPEAKER_NOTES_FEATURE.to_string());
     }
     features
 }
@@ -191,6 +206,11 @@ pub struct SceneSettings {
     /// Absent means the drawing's default (`Meta::slides`), then five seconds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_for: Option<f32>,
+    /// The presenter's private notes for this slide. Never painted, never exported, and never
+    /// shown in a presentation unless the presenter deliberately turns notes on (N, or the
+    /// saved default below). Absent means no notes, exactly as in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
 }
 
 /// How a drawing's slides behave: the defaults for every scene and the presentation's controls.
@@ -228,6 +248,11 @@ pub struct SlideSettings {
         skip_serializing_if = "is_intro_duration"
     )]
     pub intro_duration: f32,
+    /// Whether a presentation starts by showing speaker notes. Off by default: notes are
+    /// private unless the presenter deliberately shows them. The presenter can still toggle
+    /// them for this presentation only (N); that change is not saved.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub show_notes: bool,
 }
 
 fn default_intro_speed() -> f32 {
@@ -257,6 +282,7 @@ impl Default for SlideSettings {
             intro_speed: 1.0,
             intro_pencil: true,
             intro_duration: 3.0,
+            show_notes: false,
         }
     }
 }
@@ -1781,6 +1807,41 @@ mod timeline_serde_tests {
         assert!(loaded.requires.contains(SLIDES_FEATURE));
         assert!(loaded.requires.contains(SLIDE_INTROS_FEATURE));
         assert!(KNOWN_FEATURES.contains(&SLIDE_INTROS_FEATURE));
+    }
+
+    #[test]
+    fn speaker_notes_round_trip_gate_the_file_and_old_files_have_none() {
+        // An old file: a scene with no notes field, and slides with no show_notes.
+        let old = r##"{"version":2,"meta":{"title":"","slides":{"show_for":8}},"elements":[{"id":"s","kind":"scene","x":0.0,"y":0.0,"w":100.0,"h":80.0,"scene":{"order":1}}]}"##;
+        let document: Document = serde_json::from_str(old).unwrap();
+        assert_eq!(document.elements[0].scene.as_ref().unwrap().notes, None);
+        assert!(!document.meta.slides.as_ref().unwrap().show_notes);
+        assert!(!required_features(&document).contains(SPEAKER_NOTES_FEATURE));
+        // With notes (and showing them by default) the tag is required, so an older build
+        // refuses to edit rather than dropping the text.
+        let mut noted = document.clone();
+        noted.elements[0].scene.as_mut().unwrap().notes = Some("Say hello".into());
+        noted.meta.slides.as_mut().unwrap().show_notes = true;
+        assert!(required_features(&noted).contains(SPEAKER_NOTES_FEATURE));
+        assert!(KNOWN_FEATURES.contains(&SPEAKER_NOTES_FEATURE));
+        let bytes = crate::persistence::document_bytes(&noted).unwrap();
+        let saved = String::from_utf8(bytes).unwrap();
+        assert!(saved.contains("scene-speaker-notes"), "{saved}");
+        let loaded: Document = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.meta, noted.meta);
+        assert_eq!(loaded.elements, noted.elements);
+        // Notes alone (default hidden) still gate the file.
+        let mut hidden = Document::default();
+        let mut e = Element::new("scene", 0.0, 0.0);
+        e.scene = Some(SceneSettings {
+            notes: Some("x".into()),
+            ..Default::default()
+        });
+        hidden.elements.push(e);
+        assert!(required_features(&hidden).contains(SPEAKER_NOTES_FEATURE));
+        // Blank notes gate nothing and write nothing.
+        hidden.elements[0].scene.as_mut().unwrap().notes = Some("  ".into());
+        assert!(!required_features(&hidden).contains(SPEAKER_NOTES_FEATURE));
     }
 
     #[test]
