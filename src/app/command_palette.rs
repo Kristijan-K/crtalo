@@ -8,11 +8,11 @@
 //! 'palette_key' and 'execute_selected', and a section in the view.
 use super::action_registry::{Action, availability, search};
 use super::drawing_search::{SearchHit, SearchOptions, SearchScope};
-use super::{AppState, Modal};
+use super::{AppState, Modal, Tool};
 use rune::{Key, KeyEvent, TextEdit, Tx};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The palette's three modes. Tab cycles them, and the palette actions open a chosen one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,6 +74,8 @@ impl PaletteRow {
 pub enum TemplateRowKind {
     Builtin(&'static str),
     User(String),
+    /// A project-shared template, by slug in the current project's library.
+    Shared(String),
 }
 
 /// One row of the templates list.
@@ -105,6 +107,26 @@ pub struct CommandPaletteState {
     /// The name being typed when saving the selection as a template.
     pub template_name: TextEdit,
     pub save_template_armed: bool,
+    /// Save through the name field into the project library instead of My templates.
+    pub template_dest_shared: bool,
+    /// The name slug whose existing shared template a second Save press replaces.
+    pub shared_overwrite_slug: Option<String>,
+    /// The slug whose existing project copy a second Copy press replaces.
+    pub copy_overwrite_slug: Option<String>,
+    /// The project's shared templates, as last listed. See templates::shared.
+    pub shared_templates: Vec<super::templates::SharedTemplate>,
+    /// An explicitly chosen project for shared templates; None follows the drawing.
+    pub shared_project: Option<PathBuf>,
+    /// The resolved project's label ("Shared · folder"), for the templates view.
+    pub shared_project_label: Option<String>,
+    /// Why the shared library could not be listed, when that happened.
+    pub shared_error: Option<String>,
+    /// The project resolved at the last shared-library refresh, cached so the
+    /// blank-canvas quick starts never touch the filesystem to decide context.
+    pub shared_project_resolved: Option<PathBuf>,
+    /// Templates actually inserted in this app, most recent first (bounded,
+    /// persisted beside the quick-start dismissal). See RecentTemplate.
+    pub recent_templates: Vec<RecentTemplate>,
     /// A one-line explanation: why an action is disabled, what a replace did, and so on.
     pub status: Option<String>,
 }
@@ -123,6 +145,15 @@ impl Default for CommandPaletteState {
             selected: 0,
             template_name: TextEdit::new("My template"),
             save_template_armed: false,
+            template_dest_shared: false,
+            shared_overwrite_slug: None,
+            copy_overwrite_slug: None,
+            shared_templates: Vec::new(),
+            shared_project: None,
+            shared_project_label: None,
+            shared_error: None,
+            shared_project_resolved: None,
+            recent_templates: load_recent_templates(),
             status: None,
         }
     }
@@ -144,36 +175,178 @@ pub fn quick_start_path() -> Option<PathBuf> {
 #[serde(default)]
 struct QuickStartRecord {
     dismissed: bool,
+    /// Templates the person actually inserted, most recent first. Absent in
+    /// records written before recent templates were kept.
+    recent_templates: Vec<RecentTemplate>,
 }
 
-/// Whether the person has ever dismissed the blank-canvas quick starts.
-pub fn load_quick_start_dismissed() -> bool {
+/// How many recent templates are kept at all; the quick-start card shows three.
+pub const MAX_RECENT_TEMPLATES: usize = 12;
+
+/// One template the person inserted, remembered for the blank-canvas quick starts.
+/// Recorded only on a successful insert, never from merely listing a library.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RecentTemplate {
+    /// "builtin", "user" or "shared".
+    pub kind: String,
+    /// The built-in id, or the slug in its library.
+    pub key: String,
+    /// The name as it was when inserted, for the button label.
+    pub name: String,
+    /// The project folder for a shared template; its context when shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<PathBuf>,
+    /// The shared library's owner label ("Shared · folder"), when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_label: Option<String>,
+}
+
+impl RecentTemplate {
+    pub fn builtin(id: &str, name: &str) -> Self {
+        Self {
+            kind: "builtin".into(),
+            key: id.into(),
+            name: name.into(),
+            project: None,
+            owner_label: None,
+        }
+    }
+
+    pub fn user(slug: &str, name: &str) -> Self {
+        Self {
+            kind: "user".into(),
+            key: slug.into(),
+            name: name.into(),
+            project: None,
+            owner_label: None,
+        }
+    }
+
+    pub fn shared(slug: &str, name: &str, project: &Path, owner_label: &str) -> Self {
+        Self {
+            kind: "shared".into(),
+            key: slug.into(),
+            name: name.into(),
+            project: Some(project.to_path_buf()),
+            owner_label: Some(owner_label.into()),
+        }
+    }
+
+    fn same_place(&self, other: &RecentTemplate) -> bool {
+        self.kind == other.kind && self.key == other.key && self.project == other.project
+    }
+}
+
+fn clean_recent_text(text: &str, max: usize) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// One stored recent template, checked and bounded, or None when it cannot be
+/// trusted (unknown kind, unbounded key, a shared entry without a project).
+fn clean_recent_template(entry: RecentTemplate) -> Option<RecentTemplate> {
+    if !matches!(entry.kind.as_str(), "builtin" | "user" | "shared") {
+        return None;
+    }
+    let key = clean_recent_text(&entry.key, 80);
+    if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return None;
+    }
+    let mut name = clean_recent_text(&entry.name, 120);
+    if name.is_empty() {
+        name = key.clone();
+    }
+    let project = match entry.project {
+        Some(path) if path.is_absolute() => Some(path),
+        Some(_) => None,
+        None => None,
+    };
+    if entry.kind == "shared" && project.is_none() {
+        return None;
+    }
+    let owner_label = entry
+        .owner_label
+        .as_deref()
+        .map(|label| clean_recent_text(label, 80))
+        .filter(|label| !label.is_empty());
+    Some(RecentTemplate {
+        kind: entry.kind,
+        key,
+        name,
+        project,
+        owner_label,
+    })
+}
+
+/// Stored recent templates, cleaned, de-duplicated (newest wins) and bounded.
+pub fn bounded_recent_templates(entries: Vec<RecentTemplate>) -> Vec<RecentTemplate> {
+    let mut out: Vec<RecentTemplate> = Vec::new();
+    for entry in entries {
+        let Some(entry) = clean_recent_template(entry) else {
+            continue;
+        };
+        if out.iter().any(|kept| kept.same_place(&entry)) {
+            continue;
+        }
+        out.push(entry);
+        if out.len() >= MAX_RECENT_TEMPLATES {
+            break;
+        }
+    }
+    out
+}
+
+fn load_quick_start_record() -> QuickStartRecord {
     let Some(path) = quick_start_path() else {
-        return false;
+        return QuickStartRecord::default();
     };
     std::fs::read(&path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<QuickStartRecord>(&bytes).ok())
-        .map(|record| record.dismissed)
-        .unwrap_or(false)
+        .unwrap_or_default()
 }
 
-fn save_quick_start_dismissed(dismissed: bool) {
+fn store_quick_start_record(record: &QuickStartRecord) {
     let Some(path) = quick_start_path() else {
         return;
     };
-    let record = QuickStartRecord { dismissed };
-    if let Ok(bytes) = serde_json::to_vec_pretty(&record) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(record) {
         let _ = crate::persistence::atomic_write(&path, &bytes);
     }
 }
 
+/// Whether the person has ever dismissed the blank-canvas quick starts.
+pub fn load_quick_start_dismissed() -> bool {
+    load_quick_start_record().dismissed
+}
+
+/// The recently inserted templates, as stored (cleaned and bounded). Read once
+/// when a window's palette state is built, never per frame.
+pub fn load_recent_templates() -> Vec<RecentTemplate> {
+    bounded_recent_templates(load_quick_start_record().recent_templates)
+}
+
+fn save_quick_start_dismissed(dismissed: bool) {
+    // Keep the recent templates that share this small record.
+    let mut record = load_quick_start_record();
+    record.dismissed = dismissed;
+    record.recent_templates = bounded_recent_templates(record.recent_templates);
+    store_quick_start_record(&record);
+}
+
 impl AppState {
     /// Whether the blank-canvas quick starts should show: a truly blank canvas, no tour, no
-    /// dialog, and never after the person dismissed them.
+    /// dialog, and never after the person dismissed them. Picking a drawing tool
+    /// (Draw, Annotate, or the P/K keys) also hides the card: it sits over the middle
+    /// of the canvas, and the person who picked a tool is there to draw.
     pub fn quick_start_visible(&self) -> bool {
         self.store.document.elements.is_empty()
             && self.modal == Modal::None
+            && self.tool == Tool::Select
             && self.guide.tour.is_none()
             && !self.quick_start_dismissed
             && !self.presenting()
@@ -191,6 +364,88 @@ impl AppState {
     pub fn show_quick_start(&mut self) {
         self.quick_start_dismissed = false;
         save_quick_start_dismissed(false);
+    }
+
+    fn store_recent_templates(&self) {
+        store_quick_start_record(&QuickStartRecord {
+            dismissed: self.quick_start_dismissed,
+            recent_templates: self.command_palette.recent_templates.clone(),
+        });
+    }
+
+    /// Remembers a template that was just inserted successfully, most recent
+    /// first, bounded. The only writer of the recent list: listing a library
+    /// or opening its rows records nothing.
+    pub fn record_recent_template(&mut self, entry: RecentTemplate) {
+        let Some(entry) = clean_recent_template(entry) else {
+            return;
+        };
+        let palette = &mut self.command_palette;
+        palette
+            .recent_templates
+            .retain(|kept| !kept.same_place(&entry));
+        palette.recent_templates.insert(0, entry);
+        palette.recent_templates.truncate(MAX_RECENT_TEMPLATES);
+        self.store_recent_templates();
+    }
+
+    /// Forgets one recent template (its file is gone or no longer inserts),
+    /// keeping the rest. Persisted only when something actually changed.
+    pub fn prune_recent_template(&mut self, kind: &str, key: &str, project: Option<&Path>) {
+        let before = self.command_palette.recent_templates.len();
+        self.command_palette.recent_templates.retain(|entry| {
+            !(entry.kind == kind && entry.key == key && entry.project.as_deref() == project)
+        });
+        if self.command_palette.recent_templates.len() != before {
+            self.store_recent_templates();
+        }
+    }
+
+    /// Drops every recent template the predicate rejects, as library refreshes
+    /// do for entries that are no longer in the library they belong to.
+    pub fn prune_recent_templates(&mut self, keep: impl Fn(&RecentTemplate) -> bool) {
+        let before = self.command_palette.recent_templates.len();
+        self.command_palette.recent_templates.retain(keep);
+        if self.command_palette.recent_templates.len() != before {
+            self.store_recent_templates();
+        }
+    }
+
+    /// The recent templates the blank-canvas card may offer, most recent first,
+    /// at most three. Decided from cached state only — the recorded list, the
+    /// built-in table, and the project resolved at the last library refresh
+    /// (falling back to this drawing's lexical project) — so drawing the card
+    /// never reads a template file. Stored entries for another project are
+    /// kept, just not offered here; entries pruned by a refresh or a failed
+    /// insert are gone for good.
+    pub fn quick_start_recent_templates(&self) -> Vec<RecentTemplate> {
+        let current = self
+            .command_palette
+            .shared_project_resolved
+            .clone()
+            .or_else(|| {
+                self.file
+                    .as_deref()
+                    .and_then(super::templates::shared::project_for_file)
+            });
+        let mut out = Vec::new();
+        for entry in &self.command_palette.recent_templates {
+            let offered = match entry.kind.as_str() {
+                "builtin" => super::templates::BUILTIN
+                    .iter()
+                    .any(|def| def.id == entry.key),
+                "user" => true,
+                "shared" => current.is_some() && entry.project == current,
+                _ => false,
+            };
+            if offered {
+                out.push(entry.clone());
+                if out.len() >= 3 {
+                    break;
+                }
+            }
+        }
+        out
     }
 
     /// The palette is open while its modal is showing.
@@ -214,13 +469,41 @@ impl AppState {
     }
 
     /// Opens Templates mode armed to save: the name field is focused and prefilled.
+    /// Saving goes to My templates, as it always has.
     pub fn open_save_template_mode(&mut self) {
         self.open_palette(PaletteMode::Templates);
         self.command_palette.save_template_armed = true;
+        self.command_palette.template_dest_shared = false;
+        self.command_palette.shared_overwrite_slug = None;
+        self.command_palette.copy_overwrite_slug = None;
         if self.command_palette.template_name.text.trim().is_empty() {
             self.command_palette.template_name = TextEdit::new("My template");
         }
         self.focus_template_name();
+    }
+
+    /// Opens Templates mode armed to save into the project library instead.
+    pub fn open_save_shared_template_mode(&mut self) {
+        self.open_save_template_mode();
+        self.command_palette.template_dest_shared = true;
+    }
+
+    /// Switches where the armed save will go. Any replace armed for the old
+    /// destination is forgotten, so a second press can never replace by surprise.
+    pub fn toggle_template_destination(&mut self) {
+        let palette = &mut self.command_palette;
+        palette.template_dest_shared = !palette.template_dest_shared;
+        palette.shared_overwrite_slug = None;
+        palette.copy_overwrite_slug = None;
+        let shared = palette.template_dest_shared;
+        palette.status = Some(
+            if shared {
+                "Saving to the project library (Shared) — anyone with this project can read the file"
+            } else {
+                "Saving to My templates"
+            }
+            .into(),
+        );
     }
 
     fn open_palette(&mut self, mode: PaletteMode) {
@@ -233,6 +516,7 @@ impl AppState {
         self.popover = None;
         self.context_menu = None;
         self.refresh_user_templates();
+        self.refresh_shared_templates();
         let palette = &mut self.command_palette;
         palette.mode = mode;
         palette.selected = 0;
@@ -276,6 +560,9 @@ impl AppState {
         self.command_palette.selected = 0;
         self.command_palette.status = None;
         self.command_palette.save_template_armed = false;
+        self.command_palette.template_dest_shared = false;
+        self.command_palette.shared_overwrite_slug = None;
+        self.command_palette.copy_overwrite_slug = None;
         self.focus_find_query();
         if mode == PaletteMode::Find {
             self.refresh_find_hits();
@@ -316,7 +603,8 @@ impl AppState {
             .collect()
     }
 
-    /// The templates list for the current query: built-ins first, then the person's own.
+    /// The templates list for the current query: built-ins first, then the person's
+    /// own, then the project's shared templates under their owner label.
     pub fn template_rows(&self) -> Vec<TemplateRow> {
         let query = self.command_palette.query.text.trim().to_lowercase();
         let refusal = crate::scene::read_only_refusal(&self.store.document);
@@ -348,6 +636,25 @@ impl AppState {
                     title: user.name.clone(),
                     sub: format!("My template · {} elements", user.elements),
                     reason: refusal.clone(),
+                });
+            }
+        }
+        for shared in &self.command_palette.shared_templates {
+            if matches(&[
+                shared.name.clone(),
+                shared.owner_label.clone(),
+                "shared template".into(),
+                "project".into(),
+                shared.slug.clone(),
+            ]) {
+                rows.push(TemplateRow {
+                    kind: TemplateRowKind::Shared(shared.slug.clone()),
+                    title: shared.name.clone(),
+                    sub: format!(
+                        "{} · {} elements · .crtalo/templates",
+                        shared.owner_label, shared.elements
+                    ),
+                    reason: refusal.clone().or_else(|| shared.blocked.clone()),
                 });
             }
         }
@@ -506,10 +813,16 @@ impl AppState {
     }
 
     /// Saves the selection (or whole drawing) under the typed template name.
+    /// To My templates it behaves as always; to the project it refuses a taken
+    /// name until the person presses Save again with the warning showing.
     pub fn confirm_save_template(&mut self) {
         let name = self.command_palette.template_name.text.trim().to_owned();
         if name.is_empty() {
             self.command_palette.status = Some("Give the template a name first".into());
+            return;
+        }
+        if self.command_palette.template_dest_shared {
+            self.confirm_save_shared_template(&name);
             return;
         }
         match self.save_as_user_template(&name) {
@@ -523,6 +836,120 @@ impl AppState {
             }
             Err(error) => {
                 self.command_palette.status = Some(error);
+            }
+        }
+    }
+
+    fn confirm_save_shared_template(&mut self, name: &str) {
+        let slug = crate::stamps::slug_of(name);
+        let Some(project) = self.shared_project() else {
+            self.command_palette.status = Some(
+                self.command_palette
+                    .shared_error
+                    .clone()
+                    .unwrap_or_else(|| {
+                        "No project for shared templates: open a drawing kept in a project’s .crtalo/drawings folder, or choose a project first".into()
+                    }),
+            );
+            return;
+        };
+        let label = self
+            .command_palette
+            .shared_project_label
+            .clone()
+            .unwrap_or_else(|| super::templates::shared::owner_label(&project));
+        let armed = self.command_palette.shared_overwrite_slug.as_deref() == Some(slug.as_str());
+        if !armed && super::templates::shared::template_exists(&project, &slug) {
+            self.command_palette.shared_overwrite_slug = Some(slug.clone());
+            self.command_palette.status = Some(format!(
+                "“{name}” already exists in {label} (.crtalo/templates) — press Save again to replace it"
+            ));
+            return;
+        }
+        match self.save_as_shared_template(name, armed) {
+            Ok(saved) => {
+                self.command_palette.save_template_armed = false;
+                self.command_palette.shared_overwrite_slug = None;
+                self.command_palette.status = Some(format!(
+                    "Saved shared template “{name}” in {label} ({saved})"
+                ));
+                self.focus_find_query();
+                self.command_palette.mode = PaletteMode::Templates;
+                self.command_palette.query.focused = true;
+                self.command_palette.template_name.focused = false;
+            }
+            Err(error) => {
+                self.command_palette.status = Some(error);
+            }
+        }
+    }
+
+    /// Copies the selected template row to the other library: My template to the
+    /// project, shared template to My templates. Copying to the project refuses
+    /// a taken name until pressed again with the warning showing; copying to My
+    /// templates never replaces, it takes the next free name.
+    pub fn copy_selected_template(&mut self) {
+        let rows = self.template_rows();
+        self.clamp_selected(rows.len());
+        let Some(row) = rows.get(self.command_palette.selected).cloned() else {
+            self.command_palette.status = Some("No template selected to copy".into());
+            return;
+        };
+        match &row.kind {
+            TemplateRowKind::Builtin(_) => {
+                self.command_palette.status = Some(
+                    "Built-in templates have no file to copy; insert one, select it, then Save to project"
+                        .into(),
+                );
+            }
+            TemplateRowKind::User(slug) => {
+                let slug = slug.clone();
+                let Some(project) = self.shared_project() else {
+                    self.command_palette.status = Some(
+                        self.command_palette.shared_error.clone().unwrap_or_else(|| {
+                            "No project for shared templates: open a drawing kept in a project’s .crtalo/drawings folder, or choose a project first".into()
+                        }),
+                    );
+                    return;
+                };
+                let label = self
+                    .command_palette
+                    .shared_project_label
+                    .clone()
+                    .unwrap_or_else(|| super::templates::shared::owner_label(&project));
+                let dest = crate::stamps::slug_of(&row.title);
+                let armed =
+                    self.command_palette.copy_overwrite_slug.as_deref() == Some(dest.as_str());
+                if !armed && super::templates::shared::template_exists(&project, &dest) {
+                    self.command_palette.copy_overwrite_slug = Some(dest);
+                    self.command_palette.status = Some(format!(
+                        "“{}” already exists in {label} (.crtalo/templates) — press Copy again to replace the project copy",
+                        row.title
+                    ));
+                    return;
+                }
+                match self.copy_user_template_to_shared(&slug, armed) {
+                    Ok(saved) => {
+                        self.command_palette.copy_overwrite_slug = None;
+                        self.command_palette.status =
+                            Some(format!("Copied “{}” to {label} ({saved})", row.title));
+                    }
+                    Err(error) => {
+                        self.command_palette.status = Some(error);
+                    }
+                }
+            }
+            TemplateRowKind::Shared(slug) => {
+                let slug = slug.clone();
+                match self.copy_shared_template_to_mine(&slug) {
+                    Ok(saved) => {
+                        self.command_palette.status =
+                            Some(format!("Copied “{}” to My templates ({saved})", row.title));
+                    }
+                    Err(error) => {
+                        self.command_palette.status = Some(error);
+                    }
+                }
             }
         }
     }
@@ -576,6 +1003,10 @@ impl AppState {
                         let slug = slug.clone();
                         self.insert_user_template(&slug);
                     }
+                    TemplateRowKind::Shared(slug) => {
+                        let slug = slug.clone();
+                        self.insert_shared_template(&slug);
+                    }
                 }
             }
             PaletteMode::Find => {
@@ -599,6 +1030,28 @@ impl AppState {
             self.close_command_palette();
             return true;
         }
+        // Alt+S switches the save destination; Alt+C copies the selected template
+        // to the other library. Both only in Templates mode.
+        if self.command_palette.mode == PaletteMode::Templates && ev.mods.alt && !cmd {
+            let letter = match &ev.key {
+                Key::Command(c) => Some(c.to_ascii_lowercase()),
+                Key::Text(c) if c.chars().count() == 1 => {
+                    c.chars().next().map(|c| c.to_ascii_lowercase())
+                }
+                _ => None,
+            };
+            match letter {
+                Some('s') => {
+                    self.toggle_template_destination();
+                    return true;
+                }
+                Some('c') => {
+                    self.copy_selected_template();
+                    return true;
+                }
+                _ => {}
+            }
+        }
         match self.command_palette.mode {
             PaletteMode::Find => self.find_key(ev, tx),
             PaletteMode::Commands | PaletteMode::Templates => self.list_key(ev, tx),
@@ -612,8 +1065,7 @@ impl AppState {
         };
         match &ev.key {
             Key::Up => {
-                self.command_palette.selected =
-                    self.command_palette.selected.saturating_sub(1);
+                self.command_palette.selected = self.command_palette.selected.saturating_sub(1);
                 true
             }
             Key::Down => {
@@ -665,6 +1117,9 @@ impl AppState {
                 };
                 self.command_palette.selected = 0;
                 self.command_palette.save_template_armed = false;
+                self.command_palette.template_dest_shared = false;
+                self.command_palette.shared_overwrite_slug = None;
+                self.command_palette.copy_overwrite_slug = None;
                 self.focus_find_query();
                 if self.command_palette.mode == PaletteMode::Find {
                     self.refresh_find_hits();
@@ -943,5 +1398,378 @@ mod tests {
             !s.quick_start_visible(),
             "a non-blank canvas never shows them"
         );
+    }
+
+    #[test]
+    fn picking_a_drawing_tool_hides_the_quick_start_card() {
+        let mut s = crate::app::tests::state();
+        assert!(s.quick_start_visible());
+        s.tool = Tool::Pen;
+        assert!(!s.quick_start_visible(), "Draw picked: the card makes way");
+        s.tool = Tool::Callout;
+        assert!(
+            !s.quick_start_visible(),
+            "Annotate picked: the card makes way"
+        );
+        s.tool = Tool::Select;
+        assert!(
+            s.quick_start_visible(),
+            "back to Select on a blank canvas, the card returns"
+        );
+    }
+
+    #[test]
+    fn recent_templates_stay_bounded_deduped_and_prunable() {
+        // Pure cleaning: unknown kinds, relative projects and duplicates go.
+        let cleaned = bounded_recent_templates(vec![
+            RecentTemplate::user("mine", "Mine"),
+            RecentTemplate {
+                kind: "mystery".into(),
+                key: "x".into(),
+                name: "X".into(),
+                project: None,
+                owner_label: None,
+            },
+            RecentTemplate::user("mine", "Mine again"),
+            RecentTemplate {
+                kind: "shared".into(),
+                key: "team".into(),
+                name: "Team".into(),
+                project: Some(PathBuf::from("relative/proj")),
+                owner_label: None,
+            },
+        ]);
+        assert_eq!(cleaned.len(), 1);
+        assert_eq!(cleaned[0].name, "Mine", "the first (newest) spelling wins");
+
+        let mut s = crate::app::tests::state();
+        s.command_palette.recent_templates.clear();
+        s.record_recent_template(RecentTemplate::user("mine", "Mine"));
+        s.record_recent_template(RecentTemplate::builtin("flowchart", "Flowchart"));
+        s.record_recent_template(RecentTemplate::user("mine", "Mine, again"));
+        let recents = &s.command_palette.recent_templates;
+        assert_eq!(recents.len(), 2, "re-inserting moves, never duplicates");
+        assert_eq!(recents[0].key, "mine");
+        assert_eq!(recents[0].name, "Mine, again");
+        for n in 0..20 {
+            s.record_recent_template(RecentTemplate::user(&format!("u{n}"), "U"));
+        }
+        assert_eq!(
+            s.command_palette.recent_templates.len(),
+            MAX_RECENT_TEMPLATES,
+            "the stored list is bounded"
+        );
+        assert_eq!(s.command_palette.recent_templates[0].key, "u19");
+        s.prune_recent_template("user", "u19", None);
+        assert_eq!(s.command_palette.recent_templates[0].key, "u18");
+        s.prune_recent_template("user", "not-there", None);
+        assert_eq!(
+            s.command_palette.recent_templates.len(),
+            MAX_RECENT_TEMPLATES - 1,
+            "pruning an absent entry changes nothing"
+        );
+    }
+
+    #[test]
+    fn quick_start_recents_respect_the_current_project_without_reading_files() {
+        let mut s = crate::app::tests::state();
+        let proj_a = PathBuf::from("/work/proj-a");
+        let proj_b = PathBuf::from("/work/proj-b");
+        s.file = Some(proj_a.join(".crtalo/drawings/demo.rune-canvas.json"));
+        s.command_palette.recent_templates = vec![
+            RecentTemplate::builtin("flowchart", "Flowchart"),
+            RecentTemplate::builtin("nope", "Gone starter"),
+            RecentTemplate::user("mine", "Mine"),
+            RecentTemplate::shared("team", "Team", &proj_a, "Shared · proj-a"),
+            RecentTemplate::shared("team", "Team", &proj_b, "Shared · proj-b"),
+            RecentTemplate::user("second", "Second"),
+        ];
+        let offered = s.quick_start_recent_templates();
+        let keys: Vec<(&str, &str)> = offered
+            .iter()
+            .map(|e| (e.kind.as_str(), e.key.as_str()))
+            .collect();
+        assert_eq!(
+            keys,
+            vec![
+                ("builtin", "flowchart"),
+                ("user", "mine"),
+                ("shared", "team"),
+            ],
+            "unknown starters and other projects' templates are not offered, capped at three"
+        );
+        // The cached resolution (last library refresh) wins over the lexical path.
+        s.command_palette.shared_project_resolved = Some(proj_b.clone());
+        let offered = s.quick_start_recent_templates();
+        assert_eq!(offered.len(), 3);
+        assert_eq!(
+            offered[2].project.as_deref(),
+            Some(proj_b.as_path()),
+            "the resolved project decides shared context"
+        );
+    }
+
+    fn shared_project(name: &str) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "crtalo-palette-shared-{name}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let project = root.join("proj");
+        std::fs::create_dir_all(project.join(".crtalo").join("drawings")).expect("project made");
+        project
+    }
+
+    fn shared_template(
+        slug: &str,
+        blocked: Option<String>,
+    ) -> crate::app::templates::SharedTemplate {
+        crate::app::templates::SharedTemplate {
+            slug: slug.into(),
+            name: "Team starter".into(),
+            elements: 3,
+            project: std::path::PathBuf::from("/work/proj"),
+            dir: std::path::PathBuf::from("/work/proj/.crtalo/templates"),
+            owner_label: "Shared · proj".into(),
+            blocked,
+        }
+    }
+
+    #[test]
+    fn template_rows_list_shared_templates_after_mine_with_their_owner() {
+        let mut s = state_with_text();
+        s.user_templates = vec![super::super::templates::UserTemplate {
+            slug: "mine".into(),
+            name: "Mine".into(),
+            elements: 2,
+        }];
+        s.command_palette.shared_templates = vec![
+            shared_template("team", None),
+            shared_template("blocked", Some("Uses a component reference".into())),
+        ];
+        let rows = s.template_rows();
+        let user_at = rows
+            .iter()
+            .position(|r| r.kind == TemplateRowKind::User("mine".into()))
+            .expect("my template listed");
+        let shared: Vec<&TemplateRow> = rows
+            .iter()
+            .skip(user_at + 1)
+            .filter(|r| matches!(r.kind, TemplateRowKind::Shared(_)))
+            .collect();
+        assert_eq!(shared.len(), 2, "shared rows follow my templates");
+        assert!(shared[0].sub.contains("Shared · proj"), "{}", shared[0].sub);
+        assert!(
+            shared[0].sub.contains(".crtalo/templates"),
+            "{}",
+            shared[0].sub
+        );
+        assert!(shared[0].reason.is_none());
+        assert!(
+            shared[1]
+                .reason
+                .as_deref()
+                .unwrap_or("")
+                .contains("component"),
+            "a blocked shared template explains itself in the row"
+        );
+        // The owner and the library name are searchable, like the other rows.
+        s.command_palette.query = TextEdit::new("shared proj");
+        let rows = s.template_rows();
+        assert!(
+            !rows.is_empty()
+                && rows
+                    .iter()
+                    .all(|r| matches!(r.kind, TemplateRowKind::Shared(_))),
+            "searching the owner lists only shared templates"
+        );
+    }
+
+    #[test]
+    fn saving_to_the_project_warns_once_then_replaces() {
+        let project = shared_project("save");
+        let mut s = state_with_text();
+        s.file = Some(
+            project
+                .join(".crtalo")
+                .join("drawings")
+                .join("demo.rune-canvas.json"),
+        );
+        s.selected = vec!["a".into()];
+        s.open_save_shared_template_mode();
+        assert!(s.command_palette.template_dest_shared);
+        s.command_palette.template_name = TextEdit::new("Team starter");
+        s.confirm_save_template();
+        assert!(
+            s.command_palette
+                .status
+                .as_deref()
+                .unwrap_or("")
+                .contains("Saved shared template"),
+            "{:?}",
+            s.command_palette.status
+        );
+
+        s.store.document.elements[0].label = Some("Changed".into());
+        s.open_save_shared_template_mode();
+        s.command_palette.template_name = TextEdit::new("Team starter");
+        s.confirm_save_template();
+        assert!(
+            s.command_palette
+                .status
+                .as_deref()
+                .unwrap_or("")
+                .contains("already exists"),
+            "first press only warns: {:?}",
+            s.command_palette.status
+        );
+        let loaded =
+            super::super::templates::shared::load_shared(&project, "team-starter").expect("loads");
+        assert_eq!(
+            loaded.document.elements[0].label.as_deref(),
+            Some("The quick brown Fox")
+        );
+
+        s.confirm_save_template();
+        assert!(
+            s.command_palette
+                .status
+                .as_deref()
+                .unwrap_or("")
+                .contains("Saved shared template"),
+            "second press replaces: {:?}",
+            s.command_palette.status
+        );
+        assert_eq!(s.command_palette.shared_overwrite_slug, None);
+        let loaded =
+            super::super::templates::shared::load_shared(&project, "team-starter").expect("loads");
+        assert_eq!(
+            loaded.document.elements[0].label.as_deref(),
+            Some("Changed")
+        );
+        let _ = std::fs::remove_dir_all(project.parent().unwrap());
+    }
+
+    #[test]
+    fn alt_s_switches_destination_and_alt_c_copies_the_selected_row() {
+        let mut s = state_with_text();
+        s.open_templates_mode();
+        let mut tx = rune::Tx::default();
+        let alt = |c: char| KeyEvent {
+            key: Key::Command(c),
+            mods: rune::Mods {
+                alt: true,
+                ..Default::default()
+            },
+        };
+        assert!(s.palette_key(&alt('s'), &mut tx));
+        assert!(
+            s.command_palette.template_dest_shared,
+            "Alt+S to the project"
+        );
+        assert!(s.palette_key(&alt('s'), &mut tx));
+        assert!(
+            !s.command_palette.template_dest_shared,
+            "Alt+S back to mine"
+        );
+        // The first row is a built-in: copying explains instead of acting.
+        s.command_palette.selected = 0;
+        assert!(s.palette_key(&alt('c'), &mut tx));
+        assert!(
+            s.command_palette
+                .status
+                .as_deref()
+                .unwrap_or("")
+                .contains("Built-in templates have no file to copy"),
+            "{:?}",
+            s.command_palette.status
+        );
+    }
+
+    #[test]
+    fn copying_a_mine_template_to_the_project_warns_then_replaces() {
+        let project = shared_project("copy");
+        let root = project.parent().unwrap().to_path_buf();
+        let mine_dir = root.join("mine");
+        let mut s = state_with_text();
+        s.file = Some(
+            project
+                .join(".crtalo")
+                .join("drawings")
+                .join("demo.rune-canvas.json"),
+        );
+        s.template_dir = Some(mine_dir);
+        s.selected = vec!["a".into()];
+        s.save_as_user_template("Shared name")
+            .expect("my template saved");
+        // The project already has one under that name, with other contents.
+        let mut other = Element::new("rect", 0.0, 0.0);
+        other.id = "other".into();
+        other.label = Some("Project version".into());
+        super::super::templates::shared::save_shared(
+            &project,
+            "Shared name",
+            vec![other],
+            &s.assets,
+            false,
+        )
+        .expect("project template seeded");
+        s.refresh_shared_templates();
+        s.refresh_user_templates();
+
+        let rows = s.template_rows();
+        s.command_palette.selected = rows
+            .iter()
+            .position(|r| matches!(r.kind, TemplateRowKind::User(_)))
+            .expect("my row listed");
+        s.copy_selected_template();
+        assert!(
+            s.command_palette
+                .status
+                .as_deref()
+                .unwrap_or("")
+                .contains("already exists"),
+            "first copy press only warns: {:?}",
+            s.command_palette.status
+        );
+        assert_eq!(
+            s.command_palette.copy_overwrite_slug.as_deref(),
+            Some("shared-name")
+        );
+
+        s.copy_selected_template();
+        assert!(
+            s.command_palette
+                .status
+                .as_deref()
+                .unwrap_or("")
+                .contains("Copied “Shared name” to Shared · proj"),
+            "{:?}",
+            s.command_palette.status
+        );
+        let loaded =
+            super::super::templates::shared::load_shared(&project, "shared-name").expect("loads");
+        assert_eq!(
+            loaded.document.elements[0].label.as_deref(),
+            Some("The quick brown Fox"),
+            "the deliberate second press replaced the project copy"
+        );
+
+        // Copying the shared row back never replaces a mine template.
+        let rows = s.template_rows();
+        s.command_palette.selected = rows
+            .iter()
+            .position(|r| matches!(r.kind, TemplateRowKind::Shared(_)))
+            .expect("shared row listed");
+        s.copy_selected_template();
+        assert!(
+            s.command_palette
+                .status
+                .as_deref()
+                .unwrap_or("")
+                .contains("Copied “Shared name” to My templates (shared-name-2)"),
+            "{:?}",
+            s.command_palette.status
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -81,7 +81,8 @@ pub enum ActionKind {
     InsertShape(Tool),
     /// Open the structured insert dialog for lanes, ERD, table or timeline.
     ConfigureInsert(InsertKind),
-    /// A built-in template id, or "user:" plus a saved template's slug.
+    /// A built-in template id, "user:" plus a saved template's slug, or "shared:"
+    /// plus a project-shared template's slug.
     Template(String),
     /// A recent drawing by path.
     Recent(std::path::PathBuf),
@@ -111,6 +112,7 @@ pub enum UiAction {
     Templates,
     Find,
     SaveAsTemplate,
+    SaveAsSharedTemplate,
     ComponentPicker,
     Stamps,
     ToggleLayers,
@@ -799,6 +801,14 @@ pub fn builtin_actions() -> Vec<Action> {
             None,
             U(UiAction::SaveAsTemplate),
         ),
+        Action::plain(
+            "canvas.save-shared-template",
+            "Save selection as project template",
+            "Templates",
+            "library reuse starter shared project team .crtalo/templates collaborators save",
+            None,
+            U(UiAction::SaveAsSharedTemplate),
+        ),
         // Tools: pick
         Action::plain(
             "tool.select",
@@ -1080,6 +1090,22 @@ pub fn all_actions(s: &AppState) -> Vec<Action> {
             ActionKind::Template(format!("user:{}", user.slug)),
         ));
     }
+    for shared in &s.command_palette.shared_templates {
+        list.push(Action::new(
+            format!("template.shared:{}", shared.slug),
+            format!(
+                "Insert shared template: {} ({})",
+                shared.name, shared.owner_label
+            ),
+            "Templates",
+            format!(
+                "shared project reusable starter {} elements {} .crtalo/templates",
+                shared.owner_label, shared.elements
+            ),
+            None,
+            ActionKind::Template(format!("shared:{}", shared.slug)),
+        ));
+    }
     for item in &s.recents.files {
         let name = super::files::recent_name(item);
         list.push(Action::new(
@@ -1214,6 +1240,20 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
                 Err("Close the current dialog first".into())
             } else if s.store.document.elements.is_empty() {
                 Err("Nothing to save as a template yet".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::SaveAsSharedTemplate => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if s.store.document.elements.is_empty() {
+                Err("Nothing to save as a template yet".into())
+            } else if s.shared_project().is_none() {
+                Err(
+                    "No project here: open a drawing in a project’s .crtalo/drawings folder first"
+                        .into(),
+                )
             } else {
                 Ok(())
             }
@@ -1446,7 +1486,10 @@ pub fn execute(s: &mut AppState, action: &Action, tx: &mut Tx) {
             s.configure_insert(kind);
         }
         ActionKind::Template(target) => {
-            if let Some(slug) = target.strip_prefix("user:") {
+            if let Some(slug) = target.strip_prefix("shared:") {
+                let slug = slug.to_owned();
+                s.insert_shared_template(&slug);
+            } else if let Some(slug) = target.strip_prefix("user:") {
                 let slug = slug.to_owned();
                 s.insert_user_template(&slug);
             } else {
@@ -1487,6 +1530,7 @@ fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::Templates => s.open_templates_mode(),
         UiAction::Find => s.open_find_mode(),
         UiAction::SaveAsTemplate => s.open_save_template_mode(),
+        UiAction::SaveAsSharedTemplate => s.open_save_shared_template_mode(),
         UiAction::ComponentPicker => {
             if s.modal == Modal::None {
                 s.modal = Modal::Picker;
@@ -1714,5 +1758,46 @@ mod tests {
         assert!(all.iter().any(|a| a.id == "template.flowchart"));
         assert!(all.iter().any(|a| a.id == "template.user:mine"));
         assert!(all.iter().any(|a| a.category == "Templates"));
+    }
+
+    #[test]
+    fn shared_template_actions_carry_their_owner_and_join_the_save_command() {
+        let mut s = crate::app::tests::state();
+        s.command_palette.shared_templates = vec![super::super::templates::SharedTemplate {
+            slug: "team".into(),
+            name: "Team starter".into(),
+            elements: 2,
+            project: std::path::PathBuf::from("/work/proj"),
+            dir: std::path::PathBuf::from("/work/proj/.crtalo/templates"),
+            owner_label: "Shared · proj".into(),
+            blocked: None,
+        }];
+        let all = all_actions(&s);
+        let shared = all
+            .iter()
+            .find(|a| a.id == "template.shared:team")
+            .expect("the shared template is a palette action");
+        assert!(
+            shared.title.contains("Shared · proj"),
+            "the owner travels with the action: {}",
+            shared.title
+        );
+        assert_eq!(
+            availability(&s, shared),
+            Ok(()),
+            "a listed shared template can be inserted"
+        );
+        let save = all
+            .iter()
+            .find(|a| a.id == "canvas.save-shared-template")
+            .expect("save-to-project is in the registry");
+        assert_eq!(save.category, "Templates");
+        // With an empty drawing it explains itself instead of opening a save.
+        assert!(
+            availability(&s, save)
+                .unwrap_err()
+                .contains("Nothing to save"),
+            "availability names the empty drawing"
+        );
     }
 }
