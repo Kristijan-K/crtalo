@@ -129,7 +129,13 @@ A slideshow video (MP4 or GIF with scenes) skips the pen: the finished drawing s
 
 ## Stamps
 
-Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are reusable pieces you can place again from the stamps panel. They are stored in your data folder (see [Files and folders](files.md)).
+Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are reusable pieces you can place again from the stamps panel. They are stored in your data folder (see [Files and folders](files.md)). A placed stamp is an independent snapshot: it keeps the saved look, group and connections between its own elements, but no link to a component master or named style — even when the stamp was saved from a component instance. Later edits to the original never change a placed stamp.
+
+## Reusable components
+
+A **component** is the linked version of reuse. Select parts, press Ctrl+Alt+Shift+M (or use **Components & library**, Ctrl+Alt+Shift+L), and they become a master stored in the drawing with a linked instance in their place. Insert more instances from the panel; each instance has its own parameter values (such as its label) and its own overrides for the parts you deliberately changed, while everything else follows the master. Editing an instance changes only that instance — its manual edits become overrides on the next update — and only **Update master from instance** (adopt) writes an instance back into the master so every instance follows. **Update component from master** (Ctrl+Alt+Shift+U) refreshes the selected instances, **Update all components** (Ctrl+Alt+Shift+A) refreshes the whole drawing, and **Detach** (Ctrl+Alt+Shift+D) unlinks an instance while keeping its shapes. Masters also carry named connection points, and the same panel manages design tokens and named styles that instances reference with `$token` colours.
+
+Masters live in one drawing. To reuse them elsewhere, export a library file and import it there — a manual snapshot (pictures travel in the sibling `.assets` folder), not an automatic sync; the two drawings then evolve independently. If an imported master has the same name but a different id as one already here, Replace refuses it: choose Keep both or Keep existing instead. See [Components](features/components.md) and the [panel contract](features/project.md).
 
 ## Export
 
@@ -149,7 +155,7 @@ Save As and every export need a new path, so they never replace an unrelated fil
 
 ## AI in the app
 
-Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the AI panel. There is one prompt and one agent: it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. While runs are working the AI button counts them (`AI · 2`) and lights up.
+Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the AI panel. There is one prompt and one agent: it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. While runs are working the AI button counts them (`AI · 2`) and lights up. For components the same scope decides what is shared: a scoped run may change component instances inside its selection or region, but creating or adopting a master, changing a token or named style, or updating every instance needs the whole canvas — the run stops instead of silently widening a selection or region.
 
 Tidy without AI (snap, level, space, straighten) is the **Tidy** button on the region bar, and on the bar that appears when two or more elements are selected. It needs no model and gives the same result every time.
 
