@@ -1098,7 +1098,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
             }),
         )
         .child(
-            item("diagram-auto-layout", "Auto-layout…", "Alt+Shift+L").on_press(
+            item("diagram-auto-layout", "Auto-layout", "Alt+Shift+L").on_press(
                 |s: &mut AppState| {
                     s.popover = None;
                     s.open_auto_layout();

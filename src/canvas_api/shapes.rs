@@ -431,7 +431,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             });
             if let Some(End::Element(id, _)) = &end
                 && !made_ids.contains(id)
-                && doc_by_id.get(id.as_str()).is_none()
+                && !doc_by_id.contains_key(id.as_str())
             {
                 let known = made_ids
                     .iter()

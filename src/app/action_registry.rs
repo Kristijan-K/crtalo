@@ -20,6 +20,8 @@
 use super::command::{Align2, Command, Tool};
 use super::insert::InsertKind;
 use super::{AppState, Modal};
+use crate::boolean_ops::BooleanOp;
+use crate::export::spec::ExportScope;
 use crate::scene::LaneOrientation;
 use rune::Tx;
 
@@ -119,6 +121,9 @@ pub enum UiAction {
     ShowQuickStart,
     StopAiJobs,
     CancelGesture,
+    PresentationSettings,
+    SettingsAppearance,
+    ExportCurrentScene,
 }
 
 /// Adds or replaces an action by id. The registration hook other features call when they build
@@ -210,6 +215,70 @@ pub fn builtin_actions() -> Vec<Action> {
             "slideshow start here F5",
             Some("Shift+F5"),
             U(UiAction::PresentFromSelection),
+        ),
+        Action::plain(
+            "view.presentation-settings",
+            "Presentation settings",
+            "View",
+            "slideshow notes timing transitions presenter bar intro preview scenes timing",
+            None,
+            U(UiAction::PresentationSettings),
+        ),
+        Action::plain(
+            "view.inspect",
+            "Quality inspector",
+            "Inspect",
+            "drawing quality findings text clipped overlaps contrast inspect check",
+            Some("Alt+I"),
+            C(Command::ToggleInspect),
+        ),
+        Action::plain(
+            "view.inspect-next",
+            "Next quality finding",
+            "Inspect",
+            "inspector jump next problem finding",
+            Some("Alt+J"),
+            C(Command::InspectNext),
+        ),
+        Action::plain(
+            "view.inspect-prev",
+            "Previous quality finding",
+            "Inspect",
+            "inspector jump previous problem finding",
+            Some("Alt+K"),
+            C(Command::InspectPrev),
+        ),
+        Action::plain(
+            "layout.auto",
+            "Auto-layout panel",
+            "Layout",
+            "arrange flow graph tree grid diagram layout engines preview",
+            Some("Alt+Shift+L"),
+            C(Command::ToggleAutoLayout),
+        ),
+        Action::plain(
+            "layout.reroute",
+            "Reroute connectors around boxes",
+            "Layout",
+            "routing connectors obstacles orthogonal reroute only",
+            Some("Alt+Shift+R"),
+            C(Command::RerouteConnectors),
+        ),
+        Action::plain(
+            "app.settings-appearance",
+            "Appearance and theme settings",
+            "App",
+            "jump theme colours appearance settings section",
+            Some("Ctrl+,"),
+            U(UiAction::SettingsAppearance),
+        ),
+        Action::plain(
+            "file.export-scene",
+            "Export current scene",
+            "File",
+            "export scene slide picture png only this scene",
+            Some("Ctrl+Shift+E"),
+            U(UiAction::ExportCurrentScene),
         ),
         Action::plain(
             "ai.ask",
@@ -416,7 +485,7 @@ pub fn builtin_actions() -> Vec<Action> {
             "edit.chart-this",
             "Chart this table",
             "Edit",
-            "linked chart data graph",
+            "linked chart data graph convert table to chart",
             Some("Alt+Shift+C"),
             C(Command::ChartThis),
         ),
@@ -693,6 +762,38 @@ pub fn builtin_actions() -> Vec<Action> {
             None,
             C(Command::MoveLane { later: true }),
         ),
+        Action::plain(
+            "arrange.boolean-union",
+            "Union shapes",
+            "Arrange",
+            "boolean combine merge shapes union",
+            Some("Alt+Shift+U"),
+            C(Command::Boolean(BooleanOp::Union)),
+        ),
+        Action::plain(
+            "arrange.boolean-intersect",
+            "Intersect shapes",
+            "Arrange",
+            "boolean overlap common shapes intersect",
+            Some("Alt+Shift+I"),
+            C(Command::Boolean(BooleanOp::Intersect)),
+        ),
+        Action::plain(
+            "arrange.boolean-subtract",
+            "Subtract shapes",
+            "Arrange",
+            "boolean cut away shapes subtract difference",
+            Some("Alt+Shift+S"),
+            C(Command::Boolean(BooleanOp::Subtract)),
+        ),
+        Action::plain(
+            "arrange.boolean-xor",
+            "XOR shapes",
+            "Arrange",
+            "boolean exclusive shapes xor",
+            Some("Alt+Shift+O"),
+            C(Command::Boolean(BooleanOp::Xor)),
+        ),
         // View
         Action::plain(
             "view.fit",
@@ -741,6 +842,14 @@ pub fn builtin_actions() -> Vec<Action> {
             "overview map thumbnail small",
             Some("Alt+M"),
             C(Command::ToggleMinimap),
+        ),
+        Action::plain(
+            "view.smart-snap",
+            "Toggle smart snap",
+            "View",
+            "snapping guides spacing neighbours magnet alignment guides",
+            Some("Alt+Shift+N"),
+            C(Command::ToggleSmartSnap),
         ),
         Action::plain(
             "view.layers",
@@ -1157,6 +1266,7 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
         UiAction::New
         | UiAction::Open
         | UiAction::Settings
+        | UiAction::SettingsAppearance
         | UiAction::Help
         | UiAction::TutorialLibrary
         | UiAction::GuidedTour
@@ -1214,6 +1324,26 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
                 Err("Close the current dialog first".into())
             } else if s.store.document.elements.is_empty() {
                 Err("Nothing to save as a template yet".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::PresentationSettings => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::ExportCurrentScene => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if let Some(message) = crate::scene::read_only_refusal(&s.store.document) {
+                Err(message)
+            } else if current_scene_id(s).is_none() {
+                Err("No scenes to export".into())
+            } else if s.working_jobs() > 0 {
+                Err("Wait for the AI job to finish".into())
             } else {
                 Ok(())
             }
@@ -1410,7 +1540,35 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
         | Command::PasteInPlace
         | Command::ZoomTo(_)
         | Command::ZoomBy(_)
-        | Command::ToggleMinimap => None,
+        | Command::ToggleMinimap
+        | Command::ToggleSmartSnap
+        | Command::ToggleInspect => None,
+        Command::Boolean(_) => (!s.can_boolean()).then(|| {
+            if selected.len() < 2 {
+                "Select at least two closed shapes".into()
+            } else {
+                "Select at least two unlocked closed shapes".into()
+            }
+        }),
+        Command::InspectNext | Command::InspectPrev => {
+            if !s.inspect.open {
+                Some("Open the quality inspector first (Alt+I)".into())
+            } else if s.inspect_filtered().is_empty() {
+                Some("No findings in the current inspector filter".into())
+            } else {
+                None
+            }
+        }
+        Command::ToggleAutoLayout => {
+            (s.versions.preview.is_some()).then(|| "Close the version preview first".into())
+        }
+        Command::RerouteConnectors => (!s.can_reroute_connectors()).then(|| {
+            if s.versions.preview.is_some() {
+                "Close the version preview first".into()
+            } else {
+                "No bound connectors to reroute".into()
+            }
+        }),
     }
 }
 
@@ -1463,6 +1621,28 @@ pub fn execute(s: &mut AppState, action: &Action, tx: &mut Tx) {
     }
 }
 
+/// The scene "Export current scene" scopes to: the selected scene when there is one, else
+/// the scene the Presentation settings preview holds, else the first scene in replay order.
+fn current_scene_id(s: &AppState) -> Option<String> {
+    let scenes = crate::scenes::scenes(&s.store.document);
+    if scenes.is_empty() {
+        return None;
+    }
+    if let Some(id) = s
+        .selected
+        .iter()
+        .find(|id| scenes.iter().any(|sc| &sc.id == *id))
+    {
+        return Some(id.clone());
+    }
+    if let Some(id) = &s.presentation_preview
+        && scenes.iter().any(|sc| &sc.id == id)
+    {
+        return Some(id.clone());
+    }
+    scenes.into_iter().next().map(|sc| sc.id)
+}
+
 fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
     match ui {
         UiAction::New => s.new_document(),
@@ -1475,6 +1655,18 @@ fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::PresentFromSelection => s.start_presenting_from_selection(tx),
         UiAction::AskAi => s.show_prompt(),
         UiAction::Settings => s.open_settings(),
+        UiAction::SettingsAppearance => {
+            s.open_settings();
+            tx.scroll_key_to("settings-section-appearance", 0.0);
+        }
+        UiAction::PresentationSettings => s.open_presentation_settings(),
+        UiAction::ExportCurrentScene => {
+            let scene = current_scene_id(s);
+            s.open_export(crate::canvas_api::ExportFormat::Png);
+            if let Some(id) = scene {
+                s.set_export_scope(ExportScope::Scene(id));
+            }
+        }
         UiAction::Help => {
             if s.modal == Modal::None {
                 s.modal = Modal::Help;

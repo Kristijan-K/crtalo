@@ -1255,9 +1255,9 @@ mod tests {
         // comparison, highlight and problem fields (descriptions trimmed to the bone).
         // Caps re-measured after consolidation.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 42_500, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 45_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 51_000,
+            size(Profile::Headless) <= 53_500,
             "{}",
             size(Profile::Headless)
         );

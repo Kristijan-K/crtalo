@@ -543,8 +543,10 @@ mod tests {
             deduped.sort();
             deduped.dedup();
             assert_eq!(ids.len(), deduped.len(), "{} has unique local ids", def.id);
-            let mut doc = Document::default();
-            doc.elements = elements;
+            let doc = Document {
+                elements,
+                ..Default::default()
+            };
             doc.validate()
                 .unwrap_or_else(|e| panic!("{} is not a valid drawing: {e}", def.id));
             assert!(builtin_elements(def.id).is_some());

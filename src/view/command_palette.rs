@@ -140,6 +140,14 @@ fn list_box(h: f32, p: &Palette, visible_rows: usize, row_h: f32, body: El) -> E
     col().w_full().h(height).child(body)
 }
 
+/// How many rows of `row_h` fit in the list's height budget at this window height.
+/// The windowed lists must stop there: their box is height-capped, but a column of
+/// taller content draws straight past the cap (and past the card) instead of clipping.
+fn fitting_rows(h: f32, p: &Palette, row_h: f32, cap: usize) -> usize {
+    let fit = ((list_max_h(h, p) - 8.0) / row_h).floor().max(1.0) as usize;
+    fit.min(cap)
+}
+
 fn commands(s: &AppState, p: &Palette, h: f32) -> El {
     let rows = s.palette_rows();
     let selected = s.command_palette.selected.min(rows.len().saturating_sub(1));
@@ -147,7 +155,7 @@ fn commands(s: &AppState, p: &Palette, h: f32) -> El {
     if rows.is_empty() {
         body = body.child(small(p, "No actions match that search."));
     }
-    let (from, to) = window_range(rows.len(), selected, 12);
+    let (from, to) = window_range(rows.len(), selected, fitting_rows(h, p, 34.0, 12));
     for (index, entry) in rows.iter().enumerate().skip(from).take(to - from) {
         let disabled = !entry.enabled();
         let mut line = row()
@@ -241,7 +249,11 @@ fn find(s: &AppState, p: &Palette, h: f32) -> El {
         )
     };
     let mut list = col().key("palette-hits").w_full().padding(4.0).gap(1.0);
-    let (from, to) = window_range(hits.len(), s.command_palette.current_hit, 9);
+    let (from, to) = window_range(
+        hits.len(),
+        s.command_palette.current_hit,
+        fitting_rows(h, p, 36.0, 9),
+    );
     for (index, hit) in hits.iter().enumerate().skip(from).take(to - from) {
         let mut line = row()
             .key(format!("palette-hit-{index}-{}", hit.element_id))
@@ -395,7 +407,7 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
     if rows.is_empty() {
         body = body.child(small(p, "No templates match that search."));
     }
-    let (from, to) = window_range(rows.len(), selected, 8);
+    let (from, to) = window_range(rows.len(), selected, fitting_rows(h, p, 52.0, 8));
     for (index, entry) in rows.iter().enumerate().skip(from).take(to - from) {
         let disabled = entry.reason.is_some();
         let mut line = row()
@@ -652,6 +664,77 @@ mod tests {
             assert!(!rt.state.palette_open(), "running Fit closes the palette");
             assert_eq!(rt.state.modal, Modal::None);
         }
+    }
+
+    #[test]
+    fn palette_rows_stay_inside_the_dialog_at_920x640() {
+        let mut rt = rt_sized(labelled(), 920.0, 640.0);
+        send_key(&mut rt, cmd_key('p', true));
+        assert!(rt.state.palette_open());
+        let dialog = rect_of(&rt, "palette-dialog");
+        let inside = |r: [f32; 4]| {
+            r[0] >= dialog[0]
+                && r[1] >= dialog[1]
+                && r[0] + r[2] <= dialog[0] + dialog[2]
+                && r[1] + r[3] <= dialog[1] + dialog[3]
+        };
+        let mut rows = 0;
+        for e in rt.elements() {
+            if e.key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("palette-action-"))
+            {
+                rows += 1;
+                assert!(
+                    inside(e.rect),
+                    "row {:?} {:?} escapes the dialog {dialog:?}",
+                    e.key,
+                    e.rect
+                );
+            }
+        }
+        assert!(rows >= 3, "some rows are drawn, got {rows}");
+        // Find and Templates modes fit the same height: every hit/template row stays
+        // inside the dialog too.
+        rt.update(|s, _| s.open_find_mode());
+        rt.frame(0.02);
+        assert_eq!(rt.state.command_palette.mode, PaletteMode::Find);
+        let dialog = rect_of(&rt, "palette-dialog");
+        for e in rt.elements() {
+            if e.key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("palette-hit-"))
+            {
+                assert!(
+                    inside(e.rect),
+                    "hit row {:?} {:?} escapes {dialog:?}",
+                    e.key,
+                    e.rect
+                );
+            }
+        }
+        rt.update(|s, _| s.open_templates_mode());
+        rt.frame(0.02);
+        assert_eq!(rt.state.command_palette.mode, PaletteMode::Templates);
+        let dialog = rect_of(&rt, "palette-dialog");
+        let mut templates = 0;
+        for e in rt.elements() {
+            if e.key.as_deref().is_some_and(|k| {
+                k.starts_with("palette-template-")
+                    && k != "palette-template-query"
+                    && k != "palette-template-name"
+                    && k != "palette-template-save"
+            }) {
+                templates += 1;
+                assert!(
+                    inside(e.rect),
+                    "template row {:?} {:?} escapes {dialog:?}",
+                    e.key,
+                    e.rect
+                );
+            }
+        }
+        assert!(templates >= 1, "template rows drawn, got {templates}");
     }
 
     #[test]
