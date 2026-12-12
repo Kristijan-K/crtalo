@@ -3514,6 +3514,7 @@ fn the_hand_tool_pans_the_viewport_without_touching_the_document() {
 #[test]
 fn the_laser_leaves_a_fading_trail_without_touching_the_document() {
     let mut s = state();
+    s.quick_start_dismissed = true;
     s.tool = Tool::Laser;
     let revision = s.store.revision;
     let mut rt = rt_for(s);
@@ -3529,6 +3530,7 @@ fn the_laser_leaves_a_fading_trail_without_touching_the_document() {
 #[test]
 fn the_laser_pointer_leaves_a_trail_without_panning_the_view() {
     let mut s = state();
+    s.quick_start_dismissed = true;
     s.tool = Tool::Laser;
     let view = s.store.document.viewport.clone();
     let revision = s.store.revision;
