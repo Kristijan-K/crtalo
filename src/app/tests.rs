@@ -47,6 +47,7 @@ pub(crate) fn state() -> AppState {
         style_drag: None,
         renaming: None,
         layers_panel: false,
+        inspect: Default::default(),
         minimap_visible: None,
         minimap_dragging: false,
         minimap_shown_last_view: Cell::new(false),

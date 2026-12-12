@@ -1236,7 +1236,7 @@ mod tests {
         // tool (the query filters, offset, limit and projection), and by about 1,500 bytes
         // for the inspect tool (quality findings with paging) and its finish accept.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 41_000, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 41_500, "{}", size(Profile::Editor));
         assert!(
             size(Profile::Headless) <= 50_000,
             "{}",

@@ -18,6 +18,14 @@ pub(super) fn chrome(
     // The AI button shows how many jobs are working, so the count is visible at a glance, and
     // it lights up while any of them is running.
     let working = s.working_jobs();
+    let blocking = s.inspect.report.as_ref().map_or(0, |r| {
+        r.count(crate::canvas_api::inspect::Severity::Blocking)
+    });
+    let inspect_label = if blocking > 0 {
+        format!("Inspect {blocking}")
+    } else {
+        "Inspect".to_owned()
+    };
     let ai_label = match working {
         0 => "AI".to_owned(),
         n => format!("AI · {n}"),
@@ -106,6 +114,18 @@ pub(super) fn chrome(
                                 .h(p.sp(18.0).max(14.0))
                                 .mx(p.sp(2.0).max(1.0))
                                 .fill(p.border),
+                        )
+                        .child(
+                            // The quality inspector lives here, not in the bottom-left pill:
+                            // that pill's width is reserved by the replay bar's layout.
+                            chrome_button(p, &inspect_label, s.inspect.open)
+                                .px(p.sp(7.0).max(5.0))
+                                .key("inspect-toggle")
+                                .label("Quality inspector")
+                                .help(shortcut_label(
+                                    "Quality inspector (Alt+I) \u{2014} findings by severity, with fixes",
+                                ))
+                                .on_press(|s: &mut AppState| s.toggle_inspect_panel()),
                         )
                         .child(
                             chrome_button(p, "?", false)

@@ -370,6 +370,12 @@ pub enum Command {
     ZoomBy(f32),
     /// Show or hide the bottom-right minimap.
     ToggleMinimap,
+    /// Show or hide the quality inspector panel, scanning when it opens stale.
+    ToggleInspect,
+    /// Preview and focus the next quality finding in the inspector's filter.
+    InspectNext,
+    /// Preview and focus the previous quality finding in the inspector's filter.
+    InspectPrev,
     /// Turn smart neighbour snapping on or off. The choice is persisted.
     ToggleSmartSnap,
 }
@@ -436,6 +442,10 @@ impl AppState {
             | Command::ZoomBy(_)
             | Command::ToggleMinimap
             | Command::ToggleSmartSnap => !busy,
+            Command::ToggleInspect => !busy,
+            Command::InspectNext | Command::InspectPrev => {
+                !busy && self.inspect.open && !self.inspect_filtered().is_empty()
+            }
         }
     }
 
@@ -501,6 +511,9 @@ impl AppState {
             Command::ZoomBy(f) => self.zoom_by(f),
             Command::ToggleMinimap => self.toggle_minimap(),
             Command::ToggleSmartSnap => self.toggle_smart_snap(),
+            Command::ToggleInspect => self.toggle_inspect_panel(),
+            Command::InspectNext => self.inspect_next(),
+            Command::InspectPrev => self.inspect_prev(),
         }
     }
 

@@ -19,6 +19,7 @@ pub mod hand;
 pub mod headless;
 pub mod history;
 mod insert;
+pub mod inspect;
 mod keys;
 mod lease;
 pub mod palette;
@@ -195,6 +196,8 @@ pub struct AppState {
     pub renaming: Option<(String, TextEdit)>,
     /// Whether the layers/object list panel is open.
     pub layers_panel: bool,
+    /// The quality inspector panel and its last report. Window state only, never saved. See inspect.rs.
+    pub inspect: inspect::InspectState,
     /// Minimap visibility preference: `None` auto-shows when content extends past the viewport or
     /// the document has at least 20 elements; `Some(v)` records an explicit user toggle.
     pub minimap_visible: Option<bool>,
@@ -553,6 +556,7 @@ impl AppState {
             style_drag: None,
             renaming: None,
             layers_panel: false,
+            inspect: Default::default(),
             minimap_visible: None,
             minimap_dragging: false,
             minimap_shown_last_view: Cell::new(false),
