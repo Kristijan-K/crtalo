@@ -272,13 +272,41 @@ pub(super) fn finish(draft: &mut Draft, arguments: &Value) -> Outcome {
             "say": if unseen { "Look at the result first, fix what is wrong, then call finish again." } else { "Fix these if they matter, then call finish again." },
         })));
     }
+    // The one look is asked for once; after it the actual document is revalidated.
+    // Blocking inspector findings (clipped text, meaningful overlaps, a blank
+    // result, off-page content, broken bindings) keep the drawing unfinished
+    // until they are fixed or named in accept, however often finish is called.
+    let blocking = |code: &str| accept.iter().any(|a| a == code);
+    let unresolved: Vec<Value> = warnings
+        .iter()
+        .filter(|w| {
+            w.get("severity").and_then(Value::as_str) == Some("blocking")
+                && !w.get("code").and_then(Value::as_str).is_some_and(&blocking)
+        })
+        .cloned()
+        .collect();
+    if !unresolved.is_empty() {
+        return Ok(ToolResult::ok(json!({
+            "finished": false,
+            "warnings": warnings,
+            "blocking": unresolved,
+            "say": "These blocking problems remain in the drawing. Fix them (inspect shows the suggested change for each), or call finish again naming their codes in accept to keep them on purpose.",
+        })));
+    }
+    let (accepted, warnings): (Vec<Value>, Vec<Value>) = warnings
+        .into_iter()
+        .partition(|w| w.get("code").and_then(Value::as_str).is_some_and(&blocking));
     draft.finished = Some(summary);
-    Ok(ToolResult::ok(json!({
+    let mut answer = json!({
         "finished": true,
         "counts": draft.counts(),
         "warnings": warnings,
         "say": "Finished. End your turn now.",
-    })))
+    });
+    if !accepted.is_empty() {
+        answer["accepted"] = json!(accepted);
+    }
+    Ok(ToolResult::ok(answer))
 }
 
 pub(super) fn legacy_get_state(draft: &mut Draft, arguments: &Value) -> Outcome {

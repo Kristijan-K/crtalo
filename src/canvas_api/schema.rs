@@ -613,18 +613,14 @@ fn finish(profile: Profile) -> Tool {
         read_only: false,
         destructive: false,
         description: if profile == Profile::Headless {
-            r##"Final check: colours asked for, size, off-page strokes, whether you looked. Example: {"summary":"Fox in marker"}"##
+            r##"Final check: colours asked for, size, off-page strokes, whether you looked, and the quality inspector's blocking findings (clipped text, meaningful overlaps, blank result). Example: {"summary":"Fox in marker"}"##
         } else {
-            r##"End the drawing. Everything is committed as one undo step. Example: {"summary":"Added a second fish"}"##
+            r##"End the drawing. Everything is committed as one undo step. Blocking quality findings (see inspect) keep it unfinished until fixed or named in accept. Example: {"summary":"Added a second fish"}"##
         },
-        schema: if profile == Profile::Headless {
-            object(
-                &[],
-                json!({"summary":{"type":"string"},"accept":{"type":"array","items":{"type":"string"},"description":"Warning codes kept on purpose"}}),
-            )
-        } else {
-            object(&[], json!({"summary":{"type":"string"}}))
-        },
+        schema: object(
+            &[],
+            json!({"summary":{"type":"string"},"accept":{"type":"array","items":{"type":"string"},"description":"Warning or finding codes kept on purpose, e.g. text_clipped"}}),
+        ),
     }
 }
 
@@ -657,6 +653,30 @@ fn layout_align() -> Tool {
         schema: object(
             &["ids", "mode"],
             json!({"ids":ids(),"mode":choice(&["grid","row","column","left","right","top","bottom","center_h","center_v","distribute_h","distribute_v"]),"gap":number()}),
+        ),
+    }
+}
+
+fn inspect_tool() -> Tool {
+    Tool {
+        name: "inspect",
+        title: "Inspect drawing quality",
+        read_only: true,
+        destructive: false,
+        description: r##"Deterministic quality check of the whole drawing: clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, connector crossings, tight or uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail that vanishes at export size. Each finding names its elements, place, severity and a suggested fix; results are paged. Example: {"limit":50,"offset":0} or {"codes":["text_clipped"],"export_width":1600}"##,
+        schema: object(
+            &[],
+            json!({
+                "limit": {"type":"integer","minimum":1,"maximum":200,"description":"Findings per page, default 50"},
+                "offset": {"type":"integer","minimum":0,"description":"Findings to skip"},
+                "codes": {"type":"array","items":{"type":"string"},"description":"Keep only these finding codes"},
+                "min_severity": choice(&["info", "warning", "blocking"]),
+                "ids": ids(),
+                "region": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"World [x,y,w,h] to keep findings in"},
+                "export_width": {"type":"integer","minimum":16,"maximum":8192,"description":"Export pixels wide the detail checks assume"},
+                "export_height": {"type":"integer","minimum":16,"maximum":8192,"description":"Export pixels tall the detail checks assume"},
+                "theme": choice(&["light", "dark"]),
+            }),
         ),
     }
 }
@@ -737,6 +757,7 @@ fn headless() -> Vec<Tool> {
         stamps(),
         layout_align(),
         tidy(),
+        inspect_tool(),
         finish(Profile::Headless),
         Tool {
             name: "export",
@@ -966,6 +987,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             stamps(),
             layout_align(),
             tidy(),
+            inspect_tool(),
             timeline_edit(profile),
             chart_edit(profile),
             finish(profile),
@@ -1204,10 +1226,12 @@ mod tests {
         // order starting at 1 and canvas_open resizing an existing page, by about 60 more for
         // finish accept, and by about 50 more for align on each shapes item (left, center or right),
         // and about 500 bytes for the saved presentation intro settings and guidance.
+        // The editor and headless caps grew by about 1,500 bytes for the inspect tool
+        // (quality findings with paging) and its finish accept on the editor side.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 38_000, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 40_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 46_000,
+            size(Profile::Headless) <= 48_000,
             "{}",
             size(Profile::Headless)
         );

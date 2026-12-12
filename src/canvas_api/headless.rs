@@ -854,8 +854,10 @@ pub(super) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Op
         "import_copy" => result(import_copy(s, args)),
         "script" if script::enabled() => result(script_call(s, args)),
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins" | "scenes"
-        | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "diagram" | "picture"
-        | "edit_content" | "timeline_edit" | "chart_edit" => result(drawing_call(s, name, args)),
+        | "callouts" | "finish" | "get_state" | "inspect" | "layout_align" | "tidy" | "diagram"
+        | "picture" | "edit_content" | "timeline_edit" | "chart_edit" => {
+            result(drawing_call(s, name, args))
+        }
         _ => return None,
     })
 }
@@ -3392,6 +3394,44 @@ mod tests {
         for id in ["headless", "editor-change", "after-recovery"] {
             assert!(doc.elements.iter().any(|e| e.id == id), "{id} was lost");
         }
+    }
+
+    #[test]
+    fn inspect_is_routed_by_the_service_and_finish_revalidates_it() {
+        let f = JobFixture::new();
+        let made = f
+            .call(
+                "shapes",
+                json!({"revision": 0, "shapes": [{"id": "tiny", "kind": "rect", "at": [40, 40], "box": [160, 30], "label": "Quarterly results", "font_size": 40}]}),
+            )
+            .unwrap();
+        assert_eq!(made["revision"], 1, "{made}");
+        // The direct tool routes through the service (not only canvas_api::call) and
+        // reads the saved drawing, without needing a revision.
+        let report = f.call("inspect", json!({})).unwrap();
+        let clipped = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|finding| finding["code"] == "text_clipped")
+            .expect("clipped text finding through the service");
+        assert_eq!(clipped["severity"], "blocking", "{clipped}");
+        assert_eq!(clipped["ids"], json!(["tiny"]), "{clipped}");
+        let paged = f.call("inspect", json!({"limit": 1, "offset": 0})).unwrap();
+        assert_eq!(paged["returned"], 1, "{paged}");
+        assert!(paged["summary"]["total"].as_u64().unwrap() >= 1, "{paged}");
+        // Finish revalidates the actual document and refuses around the finding
+        // until it is fixed or explicitly accepted.
+        let refused = f.call("finish", json!({})).unwrap();
+        assert_eq!(refused["finished"], false, "{refused}");
+        assert!(
+            refused["warnings"].to_string().contains("text_clipped"),
+            "{refused}"
+        );
+        let kept = f
+            .call("finish", json!({"accept": ["text_clipped"]}))
+            .unwrap();
+        assert_eq!(kept["finished"], true, "{kept}");
     }
 
     #[test]
