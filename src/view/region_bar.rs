@@ -4,7 +4,7 @@ use super::{Palette, button, panel, small};
 use crate::app::{AppState, Modal, Tool};
 use rune::{El, row};
 
-const BAR_W: f32 = 412.0;
+const BAR_W: f32 = 472.0;
 const BAR_H: f32 = 48.0;
 
 /// Mounts the bar under the region or selection (above it when there is no room), or returns
@@ -55,7 +55,9 @@ fn placement(
     } else {
         8.0
     };
-    let right_edge = if s.ai_panel.open {
+    let right_edge = if s.layoutui.open {
+        w - super::layoutui::panel_width(w, p.scale) - 20.0 - 8.0
+    } else if s.ai_panel.open {
         w - super::ai_panel::panel_width(w, p.scale) - 20.0 - 8.0
     } else if s.layers_panel {
         w - super::layers::panel_width(p.scale) - 20.0 - 8.0
@@ -111,6 +113,10 @@ fn region_panel(s: &AppState, at: [f32; 4], p: &Palette) -> El {
         .unwrap_or_else(|| "Region · 0 objects".to_owned());
     let empty = s.region_ids().is_empty();
     let mut tidy = button(p, "Tidy", false).key("region-tidy");
+    let layout = button(p, "Layout", false)
+        .key("region-layout")
+        .label("Auto-layout the region")
+        .on_press(|s: &mut AppState| s.open_auto_layout());
     let make_scene = button(p, "Make scene", false)
         .key("region-make-scene")
         .label("Make the marked region a scene")
@@ -130,6 +136,7 @@ fn region_panel(s: &AppState, at: [f32; 4], p: &Palette) -> El {
             .h_full()
             .child(small(p, name).key("region-label").truncate().grow(1.0))
             .child(tidy)
+            .child(layout)
             .child(make_scene)
             .child(ask)
             .child(
@@ -146,6 +153,10 @@ fn selection_panel(s: &AppState, at: [f32; 4], p: &Palette) -> El {
     let tidy = button(p, "Tidy", false)
         .key("selection-tidy")
         .on_press(|s: &mut AppState| s.tidy_scope());
+    let layout = button(p, "Layout", false)
+        .key("selection-layout")
+        .label("Auto-layout the selection")
+        .on_press(|s: &mut AppState| s.open_auto_layout());
     let ask = button(p, "Ask AI", true)
         .key("selection-ai")
         .on_press(|s: &mut AppState| s.ask_ai_in_scope());
@@ -159,6 +170,7 @@ fn selection_panel(s: &AppState, at: [f32; 4], p: &Palette) -> El {
             .h_full()
             .child(small(p, name).key("selection-label").truncate().grow(1.0))
             .child(tidy)
+            .child(layout)
             .child(ask)
             .child(
                 button(p, "×", false)

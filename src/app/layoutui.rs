@@ -1,0 +1,1129 @@
+//! Auto-layout panel state: engines, scopes and options for the native layout
+//! engines in crate::canvas_api::auto_layout, with a live preview on the real
+//! canvas and one-step undo. Window state only: never saved, never undone.
+//!
+//! The panel is a distinct module hooked into the editor in a few small places:
+//! AppState::layoutui, the Tidy/selection/region bars and the diagram menu open
+//! it, Alt+Shift+L toggles it, Alt+Shift+R reroutes connectors only, and the
+//! command palette can call open_auto_layout / reroute_connectors_only /
+//! Command::ToggleAutoLayout / Command::RerouteConnectors directly.
+//!
+//! Performance: a layout is computed only when the panel opens or an option
+//! changes (a button press, a gap submit, a scope change), never during a
+//! render. The computed document is cached in preview_doc together with a
+//! PreviewKey (store revision, captured scope ids and every option); the view
+//! only reads the cached summary. Any commit elsewhere discards the preview,
+//! and Apply always plans fresh from the current document, so a stale cache
+//! can never be applied.
+use super::{AppState, Modal};
+use crate::canvas_api::auto_layout::{
+    Direction, LayoutKind, LayoutOptions, is_layout_box, layout_document, reroute_document,
+};
+use crate::scene::Document;
+use rune::TextEdit;
+
+/// Inclusive gap range the panel offers, matching the engine's 0 to 1000.
+pub const GAP_MIN: f32 = 0.0;
+pub const GAP_MAX: f32 = 1_000.0;
+/// The step one press of a gap stepper applies.
+pub const LAYOUT_GAP_STEP: f32 = 8.0;
+
+/// The width the view gives the auto-layout panel in a window of this size.
+/// Mirrors view::layoutui::panel_width at the window's UI scale, so opening
+/// the panel can pan the preview clear of where the panel will sit.
+pub fn layout_panel_width(w: f32, h: f32) -> f32 {
+    let scale = (w / 1200.0).min(h / 760.0).clamp(0.76, 1.0);
+    (300.0 * scale)
+        .round()
+        .clamp(232.0, 300.0)
+        .min((w - 24.0).max(200.0))
+}
+
+/// What a layout acts on. Captured when the panel opens or the scope chip is
+/// pressed, so moving the selection later does not silently retarget a preview.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LayoutScope {
+    #[default]
+    Selection,
+    Region,
+    Drawing,
+}
+
+/// Whether the root picker applies to this engine kind.
+pub fn root_relevant(kind: LayoutKind) -> bool {
+    matches!(
+        kind,
+        LayoutKind::Auto
+            | LayoutKind::Tree
+            | LayoutKind::MindMap
+            | LayoutKind::Radial
+            | LayoutKind::Sequence
+    )
+}
+
+/// Whether the columns stepper applies to this engine kind.
+pub fn columns_relevant(kind: LayoutKind) -> bool {
+    matches!(
+        kind,
+        LayoutKind::Auto | LayoutKind::Grid | LayoutKind::Masonry
+    )
+}
+
+/// One computed plan, as the panel summarises it. Built with the plan, never
+/// during a render.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutSummary {
+    pub kind: LayoutKind,
+    pub direction: Direction,
+    /// Elements whose stored form differs from the current document.
+    pub changed: usize,
+    pub moved: usize,
+    pub rerouted: usize,
+    pub warnings: Vec<String>,
+}
+
+impl LayoutSummary {
+    /// One line for the panel and the status bar.
+    pub fn line(&self) -> String {
+        let kind = match self.kind {
+            LayoutKind::Auto => "Auto-layout".to_owned(),
+            other => other.name().to_owned(),
+        };
+        let dir = match self.direction {
+            Direction::TopDown => "top-down",
+            Direction::LeftRight => "left-right",
+            Direction::RightLeft => "right-left",
+            Direction::BottomUp => "bottom-up",
+        };
+        if self.changed == 0 {
+            format!("{kind} ({dir}) — already laid out")
+        } else {
+            format!(
+                "{kind} ({dir}) — {moved} moved, {rerouted} rerouted",
+                moved = self.moved,
+                rerouted = self.rerouted,
+            )
+        }
+    }
+}
+
+/// Identity of a cached preview: the revision it was planned from, the captured
+/// scope and every option that affects the plan.
+#[derive(Clone, Debug, PartialEq)]
+struct PreviewKey {
+    revision: u64,
+    ids: Vec<String>,
+    region: Option<[f32; 4]>,
+    kind: LayoutKind,
+    direction: Option<Direction>,
+    h_gap: f32,
+    v_gap: f32,
+    columns: Option<usize>,
+    root: Option<String>,
+    route: bool,
+}
+
+/// The auto-layout panel and its preview. Window state only.
+pub struct LayoutUi {
+    /// Whether the panel is shown.
+    pub open: bool,
+    pub scope: LayoutScope,
+    /// Element ids captured for the current scope.
+    pub scope_ids: Vec<String>,
+    /// The marked region at capture time, for Region scope.
+    pub scope_region: Option<[f32; 4]>,
+    /// Why the captured scope is empty, when it is.
+    pub scope_note: Option<String>,
+    pub kind: LayoutKind,
+    /// None follows the kind default (graph and ERD left-to-right, the rest top-down).
+    pub direction: Option<Direction>,
+    pub h_gap: f32,
+    pub v_gap: f32,
+    pub h_gap_text: TextEdit,
+    pub v_gap_text: TextEdit,
+    /// Grid and masonry columns. None derives them from the scope width.
+    pub columns: Option<usize>,
+    pub root: Option<String>,
+    /// Box elements in scope that can be the root, in document order.
+    pub root_candidates: Vec<String>,
+    /// Display names parallel to root_candidates.
+    pub root_labels: Vec<String>,
+    /// Reroute bound connectors around boxes after placing nodes.
+    pub route_connectors: bool,
+    /// Whether the canvas shows the preview document.
+    pub preview_on: bool,
+    /// The planned document, shown on the canvas while previewing.
+    pub preview_doc: Option<Document>,
+    /// The store revision the preview was planned from.
+    pub preview_revision: Option<u64>,
+    preview_key: Option<PreviewKey>,
+    /// The last computed plan's summary.
+    pub summary: Option<LayoutSummary>,
+    /// The last refused input, shown in the panel.
+    pub error: Option<String>,
+}
+
+impl Default for LayoutUi {
+    fn default() -> Self {
+        Self {
+            open: false,
+            scope: LayoutScope::Selection,
+            scope_ids: Vec::new(),
+            scope_region: None,
+            scope_note: None,
+            kind: LayoutKind::Auto,
+            direction: None,
+            h_gap: 48.0,
+            v_gap: 48.0,
+            h_gap_text: TextEdit::new("48"),
+            v_gap_text: TextEdit::new("48"),
+            columns: None,
+            root: None,
+            root_candidates: Vec::new(),
+            root_labels: Vec::new(),
+            route_connectors: true,
+            preview_on: true,
+            preview_doc: None,
+            preview_revision: None,
+            preview_key: None,
+            summary: None,
+            error: None,
+        }
+    }
+}
+
+fn format_gap(value: f32) -> String {
+    if value.fract() == 0.0 {
+        format!("{}", value as i32)
+    } else {
+        let text = format!("{value:.1}");
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
+/// A display name for a root candidate: its label when it has one, else its id.
+fn root_label(e: &crate::scene::Element) -> String {
+    match e.label.as_deref().map(str::trim) {
+        Some(label) if !label.is_empty() => label.to_owned(),
+        _ => e.id.clone(),
+    }
+}
+
+impl AppState {
+    /// Whether a modal, a drag, a presentation or a read-only version preview
+    /// blocks layout work right now, with the reason left in the status line.
+    fn layout_blocked(&mut self) -> bool {
+        if self.modal != Modal::None {
+            return true;
+        }
+        if self.gesture.is_some() {
+            self.status = "Finish the current drag before using auto-layout".into();
+            return true;
+        }
+        if self.presenting() {
+            self.status = "Auto-layout is not available while presenting".into();
+            return true;
+        }
+        if self.versions.preview.is_some() {
+            self.status = "Close the version preview to use auto-layout".into();
+            return true;
+        }
+        false
+    }
+
+    fn blur_layout_fields(&mut self) {
+        self.layoutui.h_gap_text.focused = false;
+        self.layoutui.v_gap_text.focused = false;
+    }
+
+    /// Captures the scope's element ids and root candidates from the current
+    /// document, region and selection.
+    fn capture_layout_scope(&mut self, scope: LayoutScope) {
+        let document = &self.store.document;
+        let (ids, region, note) = match scope {
+            LayoutScope::Selection => (
+                self.selected.clone(),
+                None,
+                (!self.selected.is_empty()).then_some(String::new()),
+            ),
+            LayoutScope::Region => match self.region {
+                Some(rect) => (
+                    self.pickable_ids_in(document, rect),
+                    Some(rect),
+                    None,
+                ),
+                None => (
+                    Vec::new(),
+                    None,
+                    Some("No region is marked. Press Z and drag a rectangle, or choose Selection or Drawing.".to_owned()),
+                ),
+            },
+            LayoutScope::Drawing => (
+                document.elements.iter().map(|e| e.id.clone()).collect(),
+                None,
+                None,
+            ),
+        };
+        let wanted: std::collections::BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+        let mut candidates = Vec::new();
+        let mut labels = Vec::new();
+        for e in &document.elements {
+            if wanted.contains(e.id.as_str()) && is_layout_box(&e.kind) {
+                candidates.push(e.id.clone());
+                labels.push(root_label(e));
+            }
+        }
+        let ui = &mut self.layoutui;
+        ui.scope = scope;
+        ui.scope_ids = ids;
+        ui.scope_region = region;
+        ui.root_candidates = candidates;
+        ui.root_labels = labels;
+        if ui
+            .root
+            .as_ref()
+            .is_some_and(|root| !ui.root_candidates.contains(root))
+        {
+            ui.root = None;
+        }
+        ui.scope_note = match note {
+            Some(text) if !text.is_empty() => Some(text),
+            _ if ui.scope_ids.is_empty() => Some(match scope {
+                LayoutScope::Selection => {
+                    "Nothing is selected. Select elements, mark a region, or choose Drawing."
+                        .to_owned()
+                }
+                LayoutScope::Region => "This region holds no objects.".to_owned(),
+                LayoutScope::Drawing => "The drawing is empty.".to_owned(),
+            }),
+            _ => None,
+        };
+    }
+
+    /// The engine options the panel currently describes.
+    fn layout_options(&self) -> LayoutOptions {
+        let ui = &self.layoutui;
+        LayoutOptions {
+            kind: ui.kind,
+            direction: ui.direction,
+            h_gap: ui.h_gap,
+            v_gap: ui.v_gap,
+            columns: ui.columns,
+            origin: match ui.scope {
+                LayoutScope::Region => ui.scope_region.map(|r| [r[0], r[1]]),
+                _ => None,
+            },
+            width: match ui.scope {
+                LayoutScope::Region => ui.scope_region.map(|r| r[2] - r[0]),
+                _ => None,
+            },
+            root: ui.root.clone(),
+            lane_order: Vec::new(),
+            route_connectors: ui.route_connectors,
+        }
+    }
+
+    fn current_preview_key(&self) -> PreviewKey {
+        let ui = &self.layoutui;
+        PreviewKey {
+            revision: self.store.revision,
+            ids: ui.scope_ids.clone(),
+            region: ui.scope_region,
+            kind: ui.kind,
+            direction: ui.direction,
+            h_gap: ui.h_gap,
+            v_gap: ui.v_gap,
+            columns: ui.columns,
+            root: ui.root.clone(),
+            route: ui.route_connectors,
+        }
+    }
+
+    /// Computes the preview now, when previewing is on and the cached plan does
+    /// not already match the current key. Called only from option changes, never
+    /// from the view, so a render never pays for a layout.
+    fn recompute_layout_preview(&mut self) {
+        if !self.layoutui.preview_on || self.layoutui.scope_ids.is_empty() {
+            self.layoutui.preview_doc = None;
+            self.layoutui.preview_revision = None;
+            self.layoutui.preview_key = None;
+            if self.layoutui.scope_ids.is_empty() {
+                self.layoutui.summary = None;
+            }
+            return;
+        }
+        let key = self.current_preview_key();
+        if self.layoutui.preview_key.as_ref() == Some(&key) && self.layoutui.preview_doc.is_some() {
+            return;
+        }
+        let ids = self.layoutui.scope_ids.clone();
+        let opts = self.layout_options();
+        let laid = layout_document(&self.store.document, &ids, &opts);
+        let changed = laid
+            .document
+            .elements
+            .iter()
+            .zip(&self.store.document.elements)
+            .filter(|(a, b)| a != b)
+            .count();
+        let summary = LayoutSummary {
+            kind: laid.kind,
+            direction: laid.direction,
+            changed,
+            moved: laid.moved.len(),
+            rerouted: laid.rerouted.len(),
+            warnings: laid.warnings,
+        };
+        let line = summary.line();
+        let ui = &mut self.layoutui;
+        ui.summary = Some(summary);
+        ui.preview_revision = Some(self.store.revision);
+        ui.preview_key = Some(key);
+        ui.preview_doc = Some(laid.document);
+        if ui.open {
+            self.status = format!("Auto-layout \u{00b7} {line}");
+        }
+        self.ensure_layout_preview_visible();
+    }
+
+    /// Drops the preview document, leaving the last summary in place. Any commit
+    /// elsewhere calls this, so a preview never outlives the document it was
+    /// planned from.
+    pub fn discard_layout_preview(&mut self) {
+        let ui = &mut self.layoutui;
+        ui.preview_doc = None;
+        ui.preview_revision = None;
+        ui.preview_key = None;
+        ui.preview_on = false;
+    }
+
+    /// Whether the canvas is showing a layout preview.
+    pub fn layout_preview_active(&self) -> bool {
+        self.layoutui.preview_doc.is_some()
+    }
+
+    /// Pans the view just enough that a fresh preview sits clear of the panel
+    /// on the right and the status bar at the bottom. A no-op when the plan
+    /// already fits, so option changes only move the view when the new plan
+    /// would otherwise hide behind the panel. A plain pan, like Fit, never
+    /// enters the undo history.
+    fn ensure_layout_preview_visible(&mut self) {
+        let [w, h] = self.canvas_size;
+        if w < 200.0 || h < 120.0 {
+            return;
+        }
+        let Some(doc) = self.layoutui.preview_doc.as_ref() else {
+            return;
+        };
+        let ids: std::collections::BTreeSet<&str> =
+            self.layoutui.scope_ids.iter().map(String::as_str).collect();
+        let Some(bounds) = crate::geometry::content_bounds(doc, |e| ids.contains(e.id.as_str()))
+        else {
+            return;
+        };
+        let avail_w = (w - layout_panel_width(w, h) - 36.0).max(160.0);
+        let viewport = &self.store.document.viewport;
+        let zoom = viewport.zoom;
+        if !zoom.is_finite() || zoom <= 0.0 {
+            return;
+        }
+        let mut pan_x = viewport.pan_x;
+        let mut pan_y = viewport.pan_y;
+        // content_bounds is [left, top, right, bottom].
+        let bw = (bounds[2] - bounds[0]) * zoom;
+        if bw <= avail_w {
+            let left = bounds[0] * zoom + pan_x;
+            if left < 8.0 {
+                pan_x += 8.0 - left;
+            } else if left + bw > 8.0 + avail_w {
+                pan_x -= left + bw - (8.0 + avail_w);
+            }
+        }
+        let avail_h = (h - 84.0).max(120.0);
+        let bh = (bounds[3] - bounds[1]) * zoom;
+        if bh <= avail_h {
+            let top = bounds[1] * zoom + pan_y;
+            if top < 8.0 {
+                pan_y += 8.0 - top;
+            } else if top + bh > 8.0 + avail_h {
+                pan_y -= top + bh - (8.0 + avail_h);
+            }
+        }
+        if pan_x != viewport.pan_x || pan_y != viewport.pan_y {
+            self.store.document.viewport.pan_x = pan_x;
+            self.store.document.viewport.pan_y = pan_y;
+            self.tiles.set_panning(false);
+            self.overview_tiles.set_panning(false);
+            self.overview_tiles.clear();
+            self.camera.snap_tile_zoom(&self.store.document.viewport);
+        }
+    }
+
+    /// Opens the auto-layout panel on the region when one is marked, else the
+    /// selection, else the whole drawing, and previews the layout on the canvas.
+    /// Closes the Ask AI, Layers and History panels so the preview stays visible.
+    pub fn open_auto_layout(&mut self) {
+        if self.layout_blocked() || self.layoutui.open {
+            return;
+        }
+        self.popover = None;
+        self.context_menu = None;
+        if self.ai_panel.open {
+            self.close_ai_panel();
+        }
+        self.layers_panel = false;
+        if self.versions.open {
+            self.close_history();
+        }
+        let scope = if self.region.is_some() {
+            LayoutScope::Region
+        } else if !self.selected.is_empty() {
+            LayoutScope::Selection
+        } else {
+            LayoutScope::Drawing
+        };
+        self.capture_layout_scope(scope);
+        self.layoutui.open = true;
+        self.layoutui.preview_on = true;
+        self.recompute_layout_preview();
+        self.status = match &self.layoutui.summary {
+            Some(summary) => format!("Auto-layout · {}", summary.line()),
+            None => self
+                .layoutui
+                .scope_note
+                .clone()
+                .unwrap_or_else(|| "Auto-layout".to_owned()),
+        };
+    }
+
+    /// Closes the panel, discarding any preview. The drawing is untouched.
+    pub fn close_auto_layout(&mut self) {
+        self.discard_layout_preview();
+        self.layoutui.open = false;
+        self.blur_layout_fields();
+    }
+
+    /// Toggles the panel: opens it on the current scope, or closes it and
+    /// discards the preview. Bound to Alt+Shift+L and Command::ToggleAutoLayout.
+    pub fn toggle_auto_layout(&mut self) {
+        if self.layoutui.open {
+            self.close_auto_layout();
+        } else {
+            self.open_auto_layout();
+        }
+    }
+
+    /// Turns the canvas preview on or off. Turning it on plans the layout now;
+    /// turning it off restores the drawing exactly as it was.
+    pub fn set_layout_preview(&mut self, on: bool) {
+        if self.layout_blocked() {
+            return;
+        }
+        self.layoutui.preview_on = on;
+        if on {
+            self.recompute_layout_preview();
+        } else {
+            self.discard_layout_preview();
+        }
+    }
+
+    /// Switches the captured scope and re-plans. Region needs a marked region.
+    pub fn set_layout_scope(&mut self, scope: LayoutScope) {
+        if self.layout_blocked() {
+            return;
+        }
+        self.capture_layout_scope(scope);
+        self.layoutui.error = None;
+        self.recompute_layout_preview();
+    }
+
+    /// Switches the engine and re-plans.
+    pub fn set_layout_kind(&mut self, kind: LayoutKind) {
+        if self.layout_blocked() {
+            return;
+        }
+        self.layoutui.kind = kind;
+        self.layoutui.error = None;
+        self.recompute_layout_preview();
+    }
+
+    /// Switches the direction (None follows the kind default) and re-plans.
+    pub fn set_layout_direction(&mut self, direction: Option<Direction>) {
+        if self.layout_blocked() {
+            return;
+        }
+        self.layoutui.direction = direction;
+        self.recompute_layout_preview();
+    }
+
+    /// Turns connector rerouting after placement on or off, and re-plans.
+    pub fn toggle_layout_route(&mut self) {
+        if self.layout_blocked() {
+            return;
+        }
+        self.layoutui.route_connectors = !self.layoutui.route_connectors;
+        self.recompute_layout_preview();
+    }
+
+    /// Steps one gap by the panel step (clamped to 0 to 1000) and re-plans.
+    pub fn step_layout_gap(&mut self, horizontal: bool, delta: f32) {
+        if self.layout_blocked() {
+            return;
+        }
+        self.layoutui.error = None;
+        if horizontal {
+            let next = (self.layoutui.h_gap + delta).clamp(GAP_MIN, GAP_MAX);
+            self.layoutui.h_gap = next;
+            self.layoutui.h_gap_text = TextEdit::new(format_gap(next));
+        } else {
+            let next = (self.layoutui.v_gap + delta).clamp(GAP_MIN, GAP_MAX);
+            self.layoutui.v_gap = next;
+            self.layoutui.v_gap_text = TextEdit::new(format_gap(next));
+        }
+        self.recompute_layout_preview();
+    }
+
+    /// Applies a typed gap now. Typing alone never re-plans; Enter (or leaving
+    /// the field through the stepper) does, so a render never pays for a layout.
+    pub fn submit_layout_gap(&mut self, horizontal: bool) {
+        if self.layout_blocked() {
+            return;
+        }
+        let text = if horizontal {
+            self.layoutui.h_gap_text.text.clone()
+        } else {
+            self.layoutui.v_gap_text.text.clone()
+        };
+        let parsed = text
+            .trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= GAP_MIN && *v <= GAP_MAX);
+        match parsed {
+            Some(value) => {
+                self.layoutui.error = None;
+                if horizontal {
+                    self.layoutui.h_gap = value;
+                    self.layoutui.h_gap_text = TextEdit::new(format_gap(value));
+                } else {
+                    self.layoutui.v_gap = value;
+                    self.layoutui.v_gap_text = TextEdit::new(format_gap(value));
+                }
+                self.recompute_layout_preview();
+            }
+            None => {
+                self.layoutui.error = Some("Gap must be a number from 0 to 1000.".to_owned());
+                let current = if horizontal {
+                    self.layoutui.h_gap
+                } else {
+                    self.layoutui.v_gap
+                };
+                if horizontal {
+                    self.layoutui.h_gap_text = TextEdit::new(format_gap(current));
+                } else {
+                    self.layoutui.v_gap_text = TextEdit::new(format_gap(current));
+                }
+            }
+        }
+    }
+
+    /// Steps the grid/masonry column count. Zero steps back to Auto.
+    pub fn step_layout_columns(&mut self, delta: isize) {
+        if self.layout_blocked() {
+            return;
+        }
+        let current = self.layoutui.columns.unwrap_or(0) as isize;
+        let next = (current + delta).clamp(0, 100);
+        self.layoutui.columns = if next == 0 { None } else { Some(next as usize) };
+        self.recompute_layout_preview();
+    }
+
+    /// Cycles the root through the scope's boxes, wrapping at both ends.
+    pub fn cycle_layout_root(&mut self, delta: isize) {
+        if self.layout_blocked() {
+            return;
+        }
+        let candidates = self.layoutui.root_candidates.clone();
+        if candidates.is_empty() {
+            self.layoutui.root = None;
+            return;
+        }
+        let len = candidates.len() as isize;
+        let next = match self
+            .layoutui
+            .root
+            .as_ref()
+            .and_then(|root| candidates.iter().position(|c| c == root))
+        {
+            Some(index) => (index as isize + delta).rem_euclid(len) as usize,
+            None if delta < 0 => candidates.len() - 1,
+            None => 0,
+        };
+        self.layoutui.root = Some(candidates[next].clone());
+        self.recompute_layout_preview();
+    }
+
+    /// Clears the chosen root so the engine infers it again.
+    pub fn clear_layout_root(&mut self) {
+        if self.layout_blocked() {
+            return;
+        }
+        self.layoutui.root = None;
+        self.recompute_layout_preview();
+    }
+
+    /// The label shown for the current root choice.
+    pub fn layout_root_name(&self) -> Option<String> {
+        let root = self.layoutui.root.as_ref()?;
+        let index = self.layoutui.root_candidates.iter().position(|c| c == root);
+        match index {
+            Some(i) => Some(
+                self.layoutui
+                    .root_labels
+                    .get(i)
+                    .cloned()
+                    .unwrap_or_else(|| root.clone()),
+            ),
+            None => Some(root.clone()),
+        }
+    }
+
+    /// Applies the planned layout as one undo step and closes the panel.
+    /// Always plans fresh from the current document, so it never applies a
+    /// stale cache. Locked and rotated elements, parents, groups, bindings
+    /// and scene frames are preserved by the engine, and claims are enforced
+    /// by commit exactly as for any other edit.
+    pub fn apply_auto_layout(&mut self) {
+        if self.layout_blocked() || !self.layoutui.open {
+            return;
+        }
+        if self.layoutui.scope_ids.is_empty() {
+            self.status = self
+                .layoutui
+                .scope_note
+                .clone()
+                .unwrap_or_else(|| "Nothing to lay out here".to_owned());
+            return;
+        }
+        let ids = self.layoutui.scope_ids.clone();
+        let opts = self.layout_options();
+        let laid = layout_document(&self.store.document, &ids, &opts);
+        let changed = laid
+            .document
+            .elements
+            .iter()
+            .zip(&self.store.document.elements)
+            .filter(|(a, b)| a != b)
+            .count();
+        let summary = LayoutSummary {
+            kind: laid.kind,
+            direction: laid.direction,
+            changed,
+            moved: laid.moved.len(),
+            rerouted: laid.rerouted.len(),
+            warnings: laid.warnings.clone(),
+        };
+        if changed == 0 {
+            self.layoutui.summary = Some(summary);
+            self.discard_layout_preview();
+            self.status = "Already laid out — nothing moved".to_owned();
+            return;
+        }
+        self.discard_layout_preview();
+        if self.commit(laid.document) {
+            self.layoutui.open = false;
+            self.layoutui.summary = Some(summary.clone());
+            self.blur_layout_fields();
+            self.status = format!(
+                "Laid out · {moved} moved, {rerouted} rerouted · Ctrl+Z undo",
+                moved = summary.moved,
+                rerouted = summary.rerouted,
+            );
+        } else {
+            // A claim, a lock from a newer build, or another refusal kept the
+            // drawing as it was. Show the plan again so the person can cancel
+            // or narrow the scope.
+            self.layoutui.summary = Some(summary);
+            self.layoutui.preview_on = true;
+            self.recompute_layout_preview();
+            if self.error.is_none() {
+                self.status = "Layout was not applied".to_owned();
+            }
+        }
+    }
+
+    /// The ids a standalone reroute acts on when the panel is not holding a
+    /// captured scope: the region's, else the selection's, else the drawing's.
+    fn live_layout_scope_ids(&self) -> Vec<String> {
+        if let Some(rect) = self.region {
+            self.pickable_ids_in(&self.store.document, rect)
+        } else if !self.selected.is_empty() {
+            self.selected.clone()
+        } else {
+            self.store
+                .document
+                .elements
+                .iter()
+                .map(|e| e.id.clone())
+                .collect()
+        }
+    }
+
+    /// Whether the standalone reroute command would have anything to consider:
+    /// idle, not presenting, and at least one bound connector exists.
+    pub fn can_reroute_connectors(&self) -> bool {
+        self.modal == Modal::None
+            && !self.gesture_active()
+            && !self.presenting()
+            && self.versions.preview.is_none()
+            && self
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| matches!(e.kind.as_str(), "line" | "arrow") && e.bindings.is_some())
+    }
+
+    /// Reroutes only the bound connectors in scope orthogonally around the
+    /// boxes, without moving any box, as one undo step. The scope is the
+    /// panel's captured scope while it is open, else the region, the
+    /// selection, or the whole drawing. Bound to Alt+Shift+R and
+    /// Command::RerouteConnectors; the palette can call this directly.
+    pub fn reroute_connectors_only(&mut self) {
+        if self.layout_blocked() {
+            return;
+        }
+        self.discard_layout_preview();
+        let ids = if self.layoutui.open && !self.layoutui.scope_ids.is_empty() {
+            self.layoutui.scope_ids.clone()
+        } else {
+            self.live_layout_scope_ids()
+        };
+        let out = reroute_document(&self.store.document, &ids);
+        if out.candidates == 0 {
+            self.status = "No bound connectors in this scope to reroute".to_owned();
+            return;
+        }
+        if out.rerouted.is_empty() {
+            self.status = match out.warnings.first() {
+                Some(warning) => warning.clone(),
+                None => "Connectors already routed around boxes".to_owned(),
+            };
+            return;
+        }
+        let n = out.routes.len();
+        if self.commit(out.document) {
+            self.status = format!(
+                "Rerouted {n} connector{plural} around boxes · Ctrl+Z undo",
+                plural = if n == 1 { "" } else { "s" },
+            );
+            // The panel, if open, plans again from the new document next time
+            // an option changes; its old summary described the pre-reroute plan.
+            self.layoutui.summary = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::state;
+    use crate::scene::{Bindings, Element};
+
+    fn boxed(id: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = Element::new("rect", x, y);
+        e.id = id.into();
+        e.x = x;
+        e.y = y;
+        e.w = w;
+        e.h = h;
+        e
+    }
+
+    fn bound(id: &str, from: &str, to: &str) -> Element {
+        let mut e = Element::new("arrow", 0.0, 0.0);
+        e.id = id.into();
+        e.points = vec![[0.0, 0.0], [10.0, 0.0]];
+        e.bindings = Some(Bindings {
+            start_id: Some(from.into()),
+            end_id: Some(to.into()),
+            ..Default::default()
+        });
+        e
+    }
+
+    fn el<'a>(s: &'a AppState, id: &str) -> &'a Element {
+        s.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap_or_else(|| panic!("{id} missing"))
+    }
+
+    fn preview_el<'a>(s: &'a AppState, id: &str) -> &'a Element {
+        s.layoutui
+            .preview_doc
+            .as_ref()
+            .expect("a preview is showing")
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap_or_else(|| panic!("{id} missing from preview"))
+    }
+
+    /// A messy left-to-right chain with a blocker box between a and b.
+    fn messy() -> AppState {
+        let mut s = state();
+        s.store.document.elements = vec![
+            boxed("a", 600.0, 420.0, 140.0, 60.0),
+            boxed("b", 40.0, 40.0, 140.0, 60.0),
+            boxed("c", 320.0, 240.0, 140.0, 60.0),
+            boxed("block", 220.0, 130.0, 90.0, 80.0),
+            bound("ab", "a", "b"),
+            bound("bc", "b", "c"),
+        ];
+        s
+    }
+
+    #[test]
+    fn opening_previews_on_the_canvas_without_touching_the_drawing() {
+        let mut s = messy();
+        s.selected = vec!["a".into(), "b".into(), "c".into()];
+        let before = s.store.document.clone();
+        let revision = s.store.revision;
+        s.open_auto_layout();
+        assert!(s.layoutui.open);
+        assert_eq!(s.layoutui.scope, LayoutScope::Selection);
+        assert!(s.layout_preview_active(), "the canvas shows the plan");
+        assert_eq!(s.store.document, before, "nothing is applied yet");
+        assert_eq!(s.store.revision, revision, "preview spends no revision");
+        assert!(!s.store.can_undo(), "preview is not an undo step");
+        let summary = s.layoutui.summary.clone().expect("a summary");
+        assert!(summary.changed >= 3, "{summary:?}");
+        assert_eq!(
+            s.drawn_document().elements.len(),
+            before.elements.len(),
+            "the preview document replaces the drawing on screen"
+        );
+        // a is a predecessor of b, so in the auto plan it sits before b.
+        let a = preview_el(&s, "a").clone();
+        let b = preview_el(&s, "b").clone();
+        assert!(
+            a.y < b.y || a.x < b.x,
+            "predecessors sit before successors: a={a:?} b={b:?}"
+        );
+    }
+
+    #[test]
+    fn apply_is_one_undo_step_and_cancel_discards_the_preview() {
+        let mut s = messy();
+        s.selected = vec!["a".into(), "b".into(), "c".into()];
+        let before = s.store.document.clone();
+        s.open_auto_layout();
+        s.apply_auto_layout();
+        assert!(!s.layoutui.open, "apply closes the panel");
+        assert!(!s.layout_preview_active());
+        assert_ne!(s.store.document, before, "applied");
+        assert!(s.store.undo(), "one undo step");
+        assert_eq!(s.store.document, before, "undo restores the exact drawing");
+
+        let mut s = messy();
+        s.selected = vec!["a".into(), "b".into(), "c".into()];
+        let before = s.store.document.clone();
+        s.open_auto_layout();
+        assert!(s.layout_preview_active());
+        s.close_auto_layout();
+        assert!(!s.layoutui.open);
+        assert!(!s.layout_preview_active(), "cancel drops the preview");
+        assert_eq!(s.store.document, before);
+        assert!(!s.store.can_undo(), "cancel leaves no undo step behind");
+    }
+
+    #[test]
+    fn region_scope_only_plans_inside_the_region_and_drawing_scope_takes_all() {
+        let mut s = messy();
+        s.store
+            .document
+            .elements
+            .push(boxed("far", 900.0, 600.0, 120.0, 60.0));
+        s.set_region([0.0, 0.0, 500.0, 500.0]);
+        let before = s.store.document.clone();
+        s.open_auto_layout();
+        assert_eq!(s.layoutui.scope, LayoutScope::Region);
+        let moved = s.layoutui.summary.clone().unwrap().moved;
+        assert!(moved >= 2, "region boxes move in the preview");
+        let far_before = el(&s, "far").clone();
+        assert_eq!(
+            preview_el(&s, "far"),
+            &far_before,
+            "far stays in the preview"
+        );
+        s.close_auto_layout();
+        // Opening may pan the view to show the preview; the elements are the drawing.
+        assert_eq!(s.store.document.elements, before.elements);
+
+        let mut s = messy();
+        s.open_auto_layout();
+        assert_eq!(s.layoutui.scope, LayoutScope::Drawing);
+        assert!(
+            s.layoutui.scope_ids.contains(&"block".to_owned()),
+            "drawing scope captures every element"
+        );
+        s.apply_auto_layout();
+        assert_ne!(el(&s, "c").x, 320.0, "drawing scope laid out far boxes");
+    }
+
+    #[test]
+    fn locks_scenes_parents_and_bindings_survive_apply() {
+        let mut s = messy();
+        let mut locked = boxed("pin-box", 800.0, 100.0, 120.0, 60.0);
+        locked.locked = true;
+        let locked_before = locked.clone();
+        let mut scene = Element::new("scene", 50.0, 50.0);
+        scene.id = "scene-1".into();
+        scene.x = 50.0;
+        scene.y = 50.0;
+        scene.w = 400.0;
+        scene.h = 300.0;
+        s.store.document.elements.push(locked);
+        s.store.document.elements.push(scene);
+        s.selected = vec![
+            "a".into(),
+            "b".into(),
+            "c".into(),
+            "pin-box".into(),
+            "scene-1".into(),
+        ];
+        s.open_auto_layout();
+        assert_eq!(
+            preview_el(&s, "pin-box"),
+            &locked_before,
+            "locked never previews a move"
+        );
+        s.apply_auto_layout();
+        assert_eq!(
+            el(&s, "pin-box"),
+            &locked_before,
+            "locked keeps its exact box"
+        );
+        let scene_after = el(&s, "scene-1");
+        assert_eq!(scene_after.kind, "scene");
+        assert_eq!(
+            (scene_after.x, scene_after.y, scene_after.w, scene_after.h),
+            (50.0, 50.0, 400.0, 300.0),
+            "scene frames never move"
+        );
+        let ab = el(&s, "ab");
+        assert_eq!(ab.bindings.as_ref().unwrap().start_id.as_deref(), Some("a"));
+        assert_eq!(ab.bindings.as_ref().unwrap().end_id.as_deref(), Some("b"));
+        assert_eq!(el(&s, "a").kind, "rect", "still an editable box");
+    }
+
+    #[test]
+    fn reroute_only_redraws_bound_connectors_and_leaves_boxes() {
+        let mut s = state();
+        s.store.document.elements = vec![
+            boxed("a", 0.0, 0.0, 100.0, 60.0),
+            boxed("b", 400.0, 0.0, 100.0, 60.0),
+            boxed("block", 170.0, -20.0, 60.0, 100.0),
+            bound("call", "a", "b"),
+        ];
+        let mut loose = Element::new("arrow", 10.0, 200.0);
+        loose.id = "loose".into();
+        loose.points = vec![[0.0, 0.0], [200.0, 0.0]];
+        loose.w = 200.0;
+        let loose_before = loose.clone();
+        s.store.document.elements.push(loose);
+        s.selected = vec!["a".into(), "b".into()];
+        let before = s.store.document.clone();
+        assert!(s.can_reroute_connectors());
+        s.reroute_connectors_only();
+        assert_eq!(el(&s, "a").x, 0.0, "boxes never move");
+        assert_eq!(el(&s, "b").x, 400.0);
+        assert_eq!(
+            el(&s, "loose"),
+            &loose_before,
+            "unbound connectors untouched"
+        );
+        let call = el(&s, "call");
+        assert!(call.points.len() >= 2);
+        assert_ne!(
+            *call,
+            bound("call", "a", "b"),
+            "the bound connector was redrawn"
+        );
+        assert!(s.store.can_undo(), "reroute is one undo step");
+        assert!(s.store.undo());
+        assert_eq!(s.store.document, before);
+        // Already routed now: a second command on the restored drawing routes again,
+        // and on its own output it is a stable no-op.
+        s.reroute_connectors_only();
+        let routed = s.store.document.clone();
+        s.reroute_connectors_only();
+        assert_eq!(
+            s.store.document, routed,
+            "rerouting its own output changes nothing"
+        );
+    }
+
+    #[test]
+    fn kind_direction_gaps_and_columns_change_the_cached_plan() {
+        let mut s = messy();
+        s.selected = vec!["a".into(), "b".into(), "c".into()];
+        s.open_auto_layout();
+        s.set_layout_kind(LayoutKind::Grid);
+        s.step_layout_columns(2);
+        assert_eq!(s.layoutui.columns, Some(2));
+        let first = preview_el(&s, "a").clone();
+        // Typing a gap without submitting must not re-plan: the preview is cached.
+        s.layoutui.h_gap_text = TextEdit::new("400");
+        assert_eq!(preview_el(&s, "a"), &first, "no recompute while typing");
+        s.submit_layout_gap(true);
+        assert_eq!(s.layoutui.h_gap, 400.0);
+        let wider = preview_el(&s, "b");
+        assert!(
+            wider.x != first.x || s.layoutui.summary.as_ref().unwrap().changed >= 2,
+            "a submitted gap re-plans"
+        );
+        s.step_layout_gap(false, -LAYOUT_GAP_STEP);
+        assert_eq!(s.layoutui.v_gap, 40.0);
+        s.set_layout_direction(Some(Direction::LeftRight));
+        s.set_layout_kind(LayoutKind::Graph);
+        let a = preview_el(&s, "a").clone();
+        let b = preview_el(&s, "b").clone();
+        assert!(a.x < b.x, "graph LR: predecessor left of successor");
+        s.layoutui.h_gap_text = TextEdit::new("junk");
+        s.submit_layout_gap(true);
+        assert!(
+            s.layoutui.error.is_some(),
+            "a bad gap is refused in the panel"
+        );
+        assert_eq!(s.layoutui.h_gap, 400.0, "the last good gap is kept");
+    }
+
+    #[test]
+    fn a_claim_keeps_apply_from_touching_claimed_work() {
+        let mut s = messy();
+        s.selected = vec!["a".into(), "b".into(), "c".into()];
+        let before = s.store.document.clone();
+        crate::app::tests::start_job_in(&mut s, "ses_layout", crate::claims::Area::Whole);
+        s.open_auto_layout();
+        s.apply_auto_layout();
+        assert_eq!(s.store.document, before, "claimed work is not laid out");
+        assert!(s.layoutui.open, "the panel stays open after a refusal");
+        assert!(s.error.is_some(), "the refusal is shown: {:?}", s.error);
+    }
+
+    #[test]
+    fn an_empty_drawing_opens_with_a_note_and_applies_nothing() {
+        let mut s = state();
+        s.open_auto_layout();
+        assert!(s.layoutui.open);
+        assert_eq!(s.layoutui.scope, LayoutScope::Drawing);
+        assert!(s.layoutui.summary.is_none(), "nothing to plan");
+        assert!(!s.layout_preview_active());
+        s.apply_auto_layout();
+        assert!(!s.store.can_undo(), "nothing was committed");
+    }
+}

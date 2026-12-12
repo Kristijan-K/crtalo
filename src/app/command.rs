@@ -370,6 +370,11 @@ pub enum Command {
     ZoomBy(f32),
     /// Show or hide the bottom-right minimap.
     ToggleMinimap,
+    /// Toggle the auto-layout panel (opening previews the layout on the canvas).
+    /// Alt+Shift+L. See layoutui.rs.
+    ToggleAutoLayout,
+    /// Reroute bound connectors around boxes without moving any box. Alt+Shift+R.
+    RerouteConnectors,
 }
 
 impl AppState {
@@ -433,6 +438,10 @@ impl AppState {
             | Command::ZoomTo(_)
             | Command::ZoomBy(_)
             | Command::ToggleMinimap => !busy,
+            Command::ToggleAutoLayout => {
+                !busy && !self.presenting() && self.versions.preview.is_none()
+            }
+            Command::RerouteConnectors => self.can_reroute_connectors(),
         }
     }
 
@@ -497,6 +506,8 @@ impl AppState {
             Command::ZoomTo(z) => self.zoom_to(z),
             Command::ZoomBy(f) => self.zoom_by(f),
             Command::ToggleMinimap => self.toggle_minimap(),
+            Command::ToggleAutoLayout => self.toggle_auto_layout(),
+            Command::RerouteConnectors => self.reroute_connectors_only(),
         }
     }
 

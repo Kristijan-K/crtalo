@@ -11,6 +11,7 @@ mod history;
 mod image_tools;
 mod inline_text;
 mod layers;
+mod layoutui;
 mod lease;
 mod minimap;
 mod modal;
@@ -254,6 +255,7 @@ const CHROME_KEYS: &[&str] = &[
     "layers-panel",
     "history-panel",
     "ai-panel",
+    "layout-panel",
     "region-bar",
     "image-tools",
     "table-bar",
@@ -436,6 +438,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = layers::panel_view(root, s, h, minimap_shown, &p);
     root = history::panel_view(root, s, w, h, minimap_shown, &p);
     root = ai_panel::panel_view(root, s, w, h, minimap_shown, &p);
+    root = layoutui::panel_view(root, s, w, h, minimap_shown, &p);
     root = region_bar::bar(root, s, w, h, minimap_shown, &p);
     root = recovery::banner(root, s, w, &p);
     root = lease::banner(root, s, w, &p);

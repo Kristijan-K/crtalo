@@ -20,6 +20,7 @@ pub mod headless;
 pub mod history;
 mod insert;
 mod keys;
+pub mod layoutui;
 mod lease;
 pub mod palette;
 pub mod paste;
@@ -54,6 +55,8 @@ pub use document::{ExportFormat, close, close_request};
 pub use export::{ExportPaceMode, ExportSizeMode, ExportState};
 pub use insert::{InsertKind, InsertOptions};
 pub use keys::on_key;
+#[allow(unused_imports)]
+pub use layoutui::{LayoutScope, LayoutSummary, LayoutUi};
 #[allow(unused_imports)]
 pub use selection::{HANDLES, Handle, HandleSet, Order, handles_for};
 
@@ -172,6 +175,8 @@ pub struct AppState {
     pub chart_edit: chart::ChartEditor,
     /// The in-place ordinary table cell editor. Window state only: never saved or undone.
     pub table_edit: table::TableEditor,
+    /// The auto-layout panel, its captured scope and its canvas preview. Window state only: never saved or undone. See layoutui.rs.
+    pub layoutui: layoutui::LayoutUi,
     draft_text: Option<Element>,
     /// The one small dropdown open at a time (file menu, brush flyout, ...).
     pub popover: Option<Popover>,
@@ -537,6 +542,7 @@ impl AppState {
             timeline_edit: timeline::TimelineEditor::default(),
             chart_edit: chart::ChartEditor::default(),
             table_edit: table::TableEditor::default(),
+            layoutui: layoutui::LayoutUi::default(),
             draft_text: None,
             popover: None,
             context_menu: None,
@@ -692,7 +698,10 @@ impl AppState {
     /// showing the drawing itself. Replays, presentations, previews and canvas-only pictures keep
     /// the full renderer, which draws exactly to the window.
     pub fn tiled_view(&self) -> bool {
-        self.editor_view() && self.replay.is_none() && self.preview.is_none()
+        self.editor_view()
+            && self.replay.is_none()
+            && self.preview.is_none()
+            && self.layoutui.preview_doc.is_none()
     }
 
     /// Whether a Move or Pan gesture (including a Space pan or minimap drag) is currently in flight.
@@ -901,6 +910,9 @@ impl AppState {
         if let Some((_, document)) = &self.versions.preview {
             return document;
         }
+        if let Some(document) = &self.layoutui.preview_doc {
+            return document;
+        }
         self.preview.as_ref().unwrap_or(&self.store.document)
     }
 
@@ -950,6 +962,9 @@ impl AppState {
             self.error = Some(message);
             return false;
         }
+        // Any other commit is a new document than the layout preview was planned
+        // from, so the preview goes. Applying a layout discards it first itself.
+        self.discard_layout_preview();
         // Any edit ends the chooser; choosing again re-opens it after its own commit.
         self.paste_choice = None;
         // A crop waiting for Enter refers to the picture as it was.

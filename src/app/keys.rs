@@ -145,6 +145,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Welcome => s.welcome_skip(),
             Modal::None if s.popover.take().is_some() => {}
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
+            // Escape first drops a layout preview, then closes its panel.
+            Modal::None if s.layoutui.open && s.layoutui.preview_doc.is_some() => {
+                s.discard_layout_preview()
+            }
+            Modal::None if s.layoutui.open => s.close_auto_layout(),
             Modal::None if s.presenting() => s.stop_presenting(tx),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.region.is_some() => s.clear_region(),
@@ -558,6 +563,14 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.run(Command::Align(Align2::CenterV), tx);
                 true
             }
+            "l" => {
+                s.run(Command::ToggleAutoLayout, tx);
+                true
+            }
+            "r" => {
+                s.run(Command::RerouteConnectors, tx);
+                true
+            }
             "x" => {
                 s.run(Command::DistributeHorizontal, tx);
                 true
@@ -772,6 +785,8 @@ impl AppState {
             || self.stroke_hex.borrow().focused
             || self.fill_hex.borrow().focused
             || self.stamp_name.focused
+            || self.layoutui.h_gap_text.focused
+            || self.layoutui.v_gap_text.focused
             || self.settings_model.focused
             || self.settings_server.focused
             || self.tutorials.query.focused

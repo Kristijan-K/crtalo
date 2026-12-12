@@ -37,6 +37,7 @@ pub(crate) fn state() -> AppState {
         timeline_edit: timeline::TimelineEditor::default(),
         chart_edit: chart::ChartEditor::default(),
         table_edit: table::TableEditor::default(),
+        layoutui: super::layoutui::LayoutUi::default(),
         draft_text: None,
         popover: None,
         context_menu: None,
