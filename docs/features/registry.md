@@ -40,16 +40,17 @@ Every `get_state` answer includes `capabilities`:
 {
   "version": "0.9.0",
   "profile": "headless",
+  "connection_profile": "headless",
   "mode": "draw",
-  "mcp": {"profile": "full", "compact_requested": false, "fingerprint": "<sha256>", "tools": ["canvas_open", "..."]},
-  "script": {"enabled": true, "api_version": 2, "engine": "ts", "runtime": "bun", "persistent": true, "tools": ["draw", "..."], "extras": ["erase", "state", "element", "ids", "query"]},
+  "mcp": {"profile": "full", "compact_requested": false, "fingerprint": "<sha256 of the advertised list>", "full_fingerprint": "<sha256 of the full list>", "tools": ["canvas_open", "..."], "full_tools": ["canvas_open", "..."]},
+  "script": {"enabled": true, "usable": true, "gateway_enabled": true, "window_enabled": null, "blocked_by": null, "executor": "service", "api_version": 2, "engine": "ts", "runtime": "bun", "persistent": true, "session_lifetime": "file-sidecar", "tools": ["draw", "..."], "bound_tools": ["draw", "...", "erase"], "allowed_tools": ["draw", "..."], "extras": ["erase", "state", "element", "ids", "query"]},
   "persistence": {"kind": "file", "locking": "per-drawing", "revision_checked": true},
   "limits": {"script_calls": 2000, "script_seconds": 20, "script_source_chars": 200000, "script_library_chars": 100000, "script_memory_bytes": 262144, "script_pictures": 6, "get_state_page_bytes": 120000, "get_state_page_limit": 1000}
 }
 ```
 
-- `mcp.fingerprint` is the sha256 of the canonical JSON of the profile's **full** tool list (the same digest `crtalo --tools-digest`-style reporting and `version::tools_digest` use for headless). It does not change when the compact profile is in effect, so a client can tell its cached list is stale exactly when the full list changed. (The headless fingerprint follows the scripting gate, since the `script` tool itself is part of the list only while scripting is on.)
-- `script.engine` is the effective engine (`ts`, `rust`, or `none` when scripting is off for this profile), `script.runtime` the JavaScript runtime binary name when the TS engine is effective, and `script.persistent` whether top-level declarations persist between runs (TS only). `script.api_version` is `script::SCRIPT_API_VERSION` (currently 2); the TypeScript engine receives it as `script_api` with every run.
+- `mcp.fingerprint` is the sha256 of the canonical JSON of the **actually advertised** `tools/list` (compact list in compact mode, full list otherwise; the `script` tool itself is present only while scripting is on, so toggling scripting or compact/full changes it — compare it with a cached list to detect staleness). `mcp.full_fingerprint` is the digest of the full (never compact) list: stable across the compact selection, still following the scripting gate. `version::tools_digest` reports the advertised fingerprint, inheriting the caller's environment. A live drawing delegated to a window reports the gateway advertisement with the window's engine facts overlaid (`connection_profile` stays `"headless"` while `profile` is `"live"`).
+- `script.enabled`/`usable` is the end-to-end answer for this connection (`gateway_enabled` and, for live drawings, the window's `window_enabled`; `blocked_by` names the refusing gate). `script.engine`/`runtime` always describe the executor process (`service`, `editor`, `window`); `session_lifetime` is `file-sidecar` (headless TS), `job` (editor/live TS, in-memory only) or `none` (Rust fallback). `script.tools` keeps its historic meaning; `bound_tools` is what the engines actually bind (including `erase`), and `allowed_tools` narrows that by the profile/mode gates a direct call would meet. `script.api_version` is `script::SCRIPT_API_VERSION` (currently 2); the TypeScript engine receives it as `script_api` with every run.
 - `persistence.kind` is `file` (headless), `draft` (editor) or `window` (live).
 
 ## Regenerating the TypeScript engine bundle
@@ -66,7 +67,7 @@ Commit the rebuilt bundle with the source change; a stale bundle is caught by th
 ## Drift corrections made with the registry
 
 - `revise.replace` schema now lists the supported `at`, `box`, `pressure` and `style`.
-- `fill` schema now lists `size`, `hand`, `d`, `points`, `group` and `id` (the shared defaults beside `fills` included `size`/`hand` already).
+- `fill` schema now lists `size`, `hand`, `d`, `points`, `group`, `id` and its `element_id` alias (the shared defaults beside `fills` included `size`/`hand` already); scripts use `element_id` for the new colour area.
 - `letter` advertises only the `hand` font (others are refused at runtime) and lists `hand`, `stage` and, outside headless, `id`.
 - `canvas_open.wait`: `wait:false` without `live:true` is accepted as a no-op; only `wait:true` is refused, and the schema says so.
 - `draw` strokes list `pressure`/`label`; `shapes` items list `x`/`y`/`w`/`h`, `rotation`, `corner_radius`, `points`, and arrows list `via`; the `create_drawing` plan lists the common element fields (`rotation`, `group`, `closed`, `brush`, `hand`, `stage`, style `opacity`/`fill_style`).

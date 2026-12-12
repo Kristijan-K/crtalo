@@ -172,7 +172,7 @@ Reads the drawing without changing it.
 | `limit` | Most elements in one page, 1 to 1000 (default 200). |
 | `projection` | `ids`, `brief` or `full`: how much of each matched element comes back. |
 
-Answer: `canvas` (`content` bounds, `elements`, `groups`, `kinds`, `scenes`, `total`), `mode`, `revision`, `selected`, `view`, `slides` (the drawing slide preferences with defaults filled in), and `capabilities` (build `version`, `profile` and `mode`, the effective MCP profile and tool-list `fingerprint`, scripting `enabled`/`engine`/`runtime`/`persistent` and its `api_version`, `persistence`, and `limits`). Compare `capabilities.mcp.fingerprint` with your cached tool list: a mismatch means the list changed and the chat needs a reload. With `full` (or `ids`/`region`/`query`/paging), `full_elements` lists one page of the matched elements and `page` says `total`, `offset`, `limit`, `returned`, `next_offset`, `has_more`, `bytes` and `oversized`: a page carries at most `limit` elements and 120000 serialized bytes, and one element too big for the budget comes whole on its own page, named in `page.oversized`, so following `next_offset` reaches every match with none dropped. With a `query` and no `projection`, elements come back in the `brief` projection. An ERD table shows as kind `table` with `table.rows` and `table.row_ids`; a chart includes `chart_summary` (`type`, `title`, `categories`, `series`, `axes`, `data_from`, `datums`, `datum_count`, `datums_truncated`). In a script, `canvas.query(filters)` applies the same filters directly against the draft and returns every match at once (see scripting.md).
+Answer: `canvas` (`content` bounds, `elements`, `groups`, `kinds`, `scenes`, `total`), `mode`, `revision`, `selected`, `view`, `slides` (the drawing slide preferences with defaults filled in), and `capabilities` (build `version`, `profile`/`connection_profile` and `mode`, the effective MCP profile, the actually advertised tool list with its `fingerprint` plus the full list with `full_fingerprint`, scripting gates (`enabled`/`usable`, `gateway_enabled`, `window_enabled`, `blocked_by`, `executor`), `engine`/`runtime`, `session_lifetime` (`file-sidecar` headless, `job` editor/live, `none` Rust), `bound_tools`/`allowed_tools`/`extras` and its `api_version`, `persistence`, and `limits`). Compare `capabilities.mcp.fingerprint` with your cached `tools/list`: a mismatch means the advertised list changed and the chat needs a reload (switching compact/full or toggling scripting changes it; `full_fingerprint` stays stable across the compact selection). With `full` (or `ids`/`region`/`query`/paging), `full_elements` lists one page of the matched elements and `page` says `total`, `offset`, `limit`, `returned`, `next_offset`, `has_more`, `bytes` and `oversized`: a page carries at most `limit` elements and 120000 serialized bytes, and one element too big for the budget comes whole on its own page, named in `page.oversized`, so following `next_offset` reaches every match with none dropped. With a `query` and no `projection`, elements come back in the `brief` projection. An ERD table shows as kind `table` with `table.rows` and `table.row_ids`; a chart includes `chart_summary` (`type`, `title`, `categories`, `series`, `axes`, `data_from`, `datums`, `datum_count`, `datums_truncated`). In a script, `canvas.query(filters)` applies the same filters directly against the draft and returns every match at once (see scripting.md).
 
 ### `draw`
 
@@ -212,6 +212,7 @@ Colours a region that is already drawn.
 | `d` / `points` | Trace the region with an SVG path or an outline instead of naming strokes. |
 | `group` | Group name for the new colour area. |
 | `id` | Id for the new colour area. |
+| `element_id` | Alias of `id`: names the new colour area (use this name inside scripts, where top-level `id` is the drawing). |
 | `stage` | The stage of the fill, for example `colour` or `shade`. |
 | `fills` | Several fills in one call, each with its own `region`, `color`, `style`, `angle` and `opacity`. A `color`, `style`, `angle`, `size`, `opacity` or `hand` given beside `fills` is the default for every item that does not set its own. |
 
@@ -579,7 +580,7 @@ Reusable masters (saved definitions, not on the canvas), linked instances (concr
 
 | Argument | Meaning |
 |---|---|
-| `id`, `revision` | Required (the drawing id, and for element ops `element_id` names the element). |
+| `id`, `revision` | Required (the drawing id, and for element ops `element_id` names the element). Editor/live direct calls may use `id` for the element; scripts always use `element_id`. |
 | `op` | `list`, `get`, `create`, `insert`, `update`, `set_param`, `reset`, `detach`, `adopt`, `rename_master`, `delete_master`, `add_port`, `rename_port`, `move_port`, `remove_port`, `bind_port`, `define_token`, `set_token`, `rename_token`, `delete_token`, `define_style`, `update_style`, `apply_style`, `remove_style`, `clear_style`, `propagate`, `export_library`, `import_library`. |
 | `master` | Master id or name: `insert`, the port ops, `rename_master`, `delete_master`, `get` by master, and names in `masters` for export. |
 | `name` | By op: the new component name (`create`), a parameter name (`set_param`), a port name, a token name, or a style name (`define_style`). |
@@ -754,7 +755,7 @@ Commits exactly the edit a preview returned, without running the tool or script 
 
 ### `tool_reference`
 
-Compact profile only. Returns the complete reference for the headless tools — every full tool definition with its nested argument schemas, the script bindings and the registry tables — so a compact client can look a tool up before calling it through `script` (drawing tools) or directly (the compact session and job tools). The `fingerprint` is the same stable fingerprint `get_state` reports in `capabilities`, computed over the full (non-compact) list.
+Compact profile only. Returns the complete reference for the headless tools — every full tool definition with its nested argument schemas, the script bindings and the registry tables — so a compact client can look a tool up before calling it through `script` (drawing tools) or directly (the compact session and job tools). The answer carries both the advertised-list `fingerprint` (matching `capabilities.mcp.fingerprint`) and the stable `full_fingerprint` (matching `capabilities.mcp.full_fingerprint`).
 
 | Argument | Meaning |
 |---|---|

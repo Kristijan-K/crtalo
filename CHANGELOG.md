@@ -13,8 +13,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Added
 
 - **Unified MCP tool registry and capability discovery.** A typed table (`src/canvas_api/registry.rs`) drives the tool lists, dispatch, mode permissions, headless revision requirements and script bindings. Schema builders remain the authority for argument shapes. `get_state` reports the effective tool list and its fingerprint, scripting availability, engine and limits.
-- **Compact MCP profile.** With `CRTALO_MCP_PROFILE=compact` and `CRTALO_SCRIPT=1`, the headless server advertises the lifecycle and inspection tools, plus `script` and `tool_reference`; other drawing tools are available through scripts. The profile keeps the direct tools that cannot be called inside a script. It falls back to the full profile when scripting is off.
-- **Inspection inside scripts.** `canvas.inspect(...)` runs the same read-only quality checks as the direct `inspect` tool, on the current draft. Findings remain suggestions; edits still require normal drawing calls and obey scope and locks.
+- **Compact MCP profile.** With `CRTALO_MCP_PROFILE=compact` and `CRTALO_SCRIPT=1`, the headless server advertises 16 tools — `canvas_open`, `import_copy`, `get_state`, `look`, `stamps`, `inspect`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `apply_preview`, `create_drawing`, `get_drawing`, `script` and `tool_reference` — the read tools and every session/job tool directly, plus discovery; other drawing tools are available through scripts (including read-only `canvas.inspect`). It falls back to the full profile when scripting is off.
+- **Inspection inside scripts.** `canvas.inspect(...)` runs the same read-only quality checks as the direct `inspect` tool, on the current draft. Findings remain suggestions; edits still require normal drawing calls and obey scope and locks. Host tool calls are bounded by the 2,000-call count and per-tool limits, not by one end-to-end clock: a long call is not cut off by the 20-second program budget.
 
 ### Fixed
 
@@ -23,7 +23,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Upgrade notes
 
-Restart the headless service and reload agent chats (`/reload` in OpenCode): the tool-list fingerprint changed (a new `tool_reference` tool in the compact profile, corrected schemas), so cached tool lists are stale — compare `capabilities.mcp.fingerprint` in `get_state` to the fingerprint your client cached. Nothing in a drawing changes; no migration.
+Restart the headless service and reload agent chats (`/reload` in OpenCode): the tool-list fingerprint now tracks the actually advertised list, so switching compact/full or toggling scripting changes `capabilities.mcp.fingerprint` (compare it with the cached `tools/list`; `capabilities.mcp.full_fingerprint` stays stable across the compact selection). Inside scripts, name element targets with `element_id` (including `fill` and `components`); headless direct calls still use drawing `id` plus `element_id` for the element. Nothing in a drawing changes; no migration.
 
 ## [0.9.0] - 2026-12-12
 
