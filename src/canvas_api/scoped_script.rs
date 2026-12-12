@@ -23,10 +23,11 @@
 //! with scoped_draft (or set scope/selection on a Draft::new), keep one
 //! ScopedScriptSession for the life of the panel job, and call run/run_console.
 
-#![allow(dead_code)]
-//! The struct updates below keep defaulting script::Context fields this module does not
-//! set, so a newer Context field defaults instead of breaking this module.
-#![allow(clippy::needless_update)]
+//! A few `script::Context` literals below use `..script::Context::default()` for the
+//! fields this module does not set, so a newer Context field defaults instead of
+//! breaking this module. Session APIs the Automation panel will call
+//! (`run_console`, `scoped_draft`, `forget`, …) carry targeted `dead_code` allows
+//! until that panel lands; everything else must earn its keep here.
 
 use super::args::{Problems, closest};
 use super::geometry::Rect;
@@ -311,6 +312,7 @@ impl ScopedScriptSession {
 
 /// Runs one scoped program: the free-function form of ScopedScriptSession::run, for
 /// callers that hold the session beside the draft.
+#[allow(dead_code)]
 pub fn run_scoped_script(
     session: &mut ScopedScriptSession,
     draft: &mut Draft,

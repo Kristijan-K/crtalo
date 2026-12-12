@@ -198,6 +198,9 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         )));
     }
     let revision = draft.revision;
+    // The pre-run snapshot is shared, not copied: tools stage a fresh document on
+    // accept, so this Arc keeps naming the exact pre-run document (and pointer
+    // equality against it later is exactly "nothing changed").
     let before_doc = draft.document.clone();
     let mut host = drawing_host(&dir, &draft.assets);
     host.files = true;
@@ -344,7 +347,7 @@ fn preview_outcome(
     host: &mut dyn Host,
     outcome: &script::ScriptOutcome,
     revision: u64,
-    before_doc: &crate::scene::Document,
+    before_doc: &std::sync::Arc<crate::scene::Document>,
     begun: Option<&super::preview::Begun>,
     before_render: Option<Result<Picture, String>>,
     clear: &[String],
@@ -404,7 +407,7 @@ fn preview_outcome(
     let after_checkpoint = ScriptCheckpoint::from_context(&next);
     let sidecar_changed = super::preview::checkpoint_hash(&before_checkpoint)
         != super::preview::checkpoint_hash(&after_checkpoint);
-    let document_changed = draft.document != *before_doc;
+    let document_changed = !std::sync::Arc::ptr_eq(&draft.document, before_doc);
     let mut after_revision = draft.revision;
     if after_revision == revision && sidecar_changed {
         after_revision += 1;
