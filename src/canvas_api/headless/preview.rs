@@ -265,7 +265,7 @@ pub(super) fn build(
         before_sidecar: pending.before,
         before_sidecar_hash: before_hash,
         after_sidecar: pending.after,
-        document: draft.document.clone(),
+        document: draft.stage(),
         canvas: draft.canvas,
         mode: draft.mode.name().into(),
         dark: draft.dark,

@@ -159,14 +159,19 @@ fn pool() -> &'static Pool {
 
 impl Pool {
     /// Claims a free slot, creating one while under the bound; waits while every slot is busy.
-    /// The caller owns the slot until `release`.
-    fn acquire(&self) -> (usize, Arc<Mutex<Option<EngineProcess>>>) {
+    /// The returned guard owns the slot: dropping it frees the slot and wakes the waiters,
+    /// including on unwind, so a panicking host can never strand a busy slot.
+    fn acquire(&self) -> SlotGuard {
         let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if let Some(at) = busy.iter().position(|b| !*b) {
                 busy[at] = true;
                 let slot = self.slots.lock().unwrap_or_else(PoisonError::into_inner)[at].clone();
-                return (at, slot);
+                return SlotGuard {
+                    at,
+                    slot,
+                    settled: std::cell::Cell::new(false),
+                };
             }
             if busy.len() < pool_max() {
                 let at = busy.len();
@@ -176,7 +181,11 @@ impl Pool {
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(Arc::new(Mutex::new(None)));
                 let slot = self.slots.lock().unwrap_or_else(PoisonError::into_inner)[at].clone();
-                return (at, slot);
+                return SlotGuard {
+                    at,
+                    slot,
+                    settled: std::cell::Cell::new(false),
+                };
             }
             busy = self.free.wait(busy).unwrap_or_else(PoisonError::into_inner);
         }
@@ -190,6 +199,34 @@ impl Pool {
         }
         drop(busy);
         self.free.notify_all();
+    }
+}
+
+/// One claimed pool slot. The run settles the guard once its outcome is complete and any
+/// broken worker handled; dropping an unsettled guard (unwind, or any path that abandons
+/// the run mid-talk) stops the half-used worker first, so the next run on this key starts
+/// a fresh engine instead of talking to one whose protocol state is unknown.
+struct SlotGuard {
+    at: usize,
+    slot: Arc<Mutex<Option<EngineProcess>>>,
+    settled: std::cell::Cell<bool>,
+}
+
+impl SlotGuard {
+    fn settle(&self) {
+        self.settled.set(true);
+    }
+}
+
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        if !self.settled.get() {
+            let mut held = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(process) = held.take() {
+                process.stop();
+            }
+        }
+        pool().release(self.at);
     }
 }
 
@@ -210,8 +247,18 @@ fn key_locks() -> &'static KeyLocks {
     })
 }
 
+/// One claimed key. Dropping it releases the key and wakes its waiters, including on
+/// unwind, so a panicking host can never strand a drawing's key for later runs.
+struct KeyGuard(String);
+
+impl Drop for KeyGuard {
+    fn drop(&mut self) {
+        release_key(&self.0);
+    }
+}
+
 /// Claims a key, waiting while another run holds it.
-fn acquire_key(key: &str) {
+fn acquire_key(key: &str) -> KeyGuard {
     let locks = key_locks();
     let mut held = locks.held.lock().unwrap_or_else(PoisonError::into_inner);
     loop {
@@ -222,7 +269,7 @@ fn acquire_key(key: &str) {
                 .unwrap_or_else(PoisonError::into_inner);
         } else {
             held.insert(key.to_owned(), true);
-            return;
+            return KeyGuard(key.to_owned());
         }
     }
 }
@@ -526,10 +573,11 @@ pub(super) fn run(
     // Same-key runs serialize on their key lock; independent keys run in parallel on the
     // bounded pool. Queue time is both waits together.
     let key_started = Instant::now();
-    acquire_key(&context.key);
+    let _key_guard = acquire_key(&context.key);
     let key_wait = key_started.elapsed();
     let worker_started = Instant::now();
-    let (slot_at, slot) = pool().acquire();
+    let slot_guard = pool().acquire();
+    let slot = &slot_guard.slot;
     let queue_ms = (key_wait + worker_started.elapsed()).as_millis() as u64;
     let mut progress = Progress::default();
     let (mut outcome, pid, peak_rss) = {
@@ -560,8 +608,13 @@ pub(super) fn run(
         outcome.engine_version = engine_version;
         (outcome, pid, peak)
     };
-    pool().release(slot_at);
-    release_key(&context.key);
+    // The run is complete and any broken worker already stopped above: settle the
+    // slot guard so its drop only frees the slot. The guards release the slot and
+    // then the key at scope exit; on unwind they do so immediately (dropping a
+    // half-used worker first), never stranding either.
+    slot_guard.settle();
+    drop(slot_guard);
+    drop(_key_guard);
     outcome.worker_pid = pid;
     outcome.peak_rss_bytes = peak_rss;
     script::enrich(&mut outcome, context, started, queue_ms);
@@ -1051,6 +1104,29 @@ mod tests {
             max_output_bytes: 64 * 1024,
             max_session_bytes: script::MAX_SESSION_BYTES,
         }
+    }
+
+    #[test]
+    fn an_unwind_releases_the_key_and_worker_slot() {
+        let key = "test-unwind-releases-key-and-worker";
+        let slot_index = std::cell::Cell::new(None);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _key = acquire_key(key);
+            let slot = pool().acquire();
+            slot_index.set(Some(slot.at));
+            panic!("simulated host panic");
+        }));
+        assert!(result.is_err());
+        assert!(
+            !key_locks()
+                .held
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_key(key)
+        );
+        let at = slot_index.get().expect("the slot was acquired");
+        assert!(!pool().busy.lock().unwrap_or_else(PoisonError::into_inner)[at]);
+        let _same_key = acquire_key(key);
     }
 
     /// The committed engine bundle, run for real: both sides must agree on the protocol.
