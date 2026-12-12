@@ -54,19 +54,27 @@ where fit.json taps open-ai then fit; Payments stays left of the AI panel.
 
 Settings (gear button or Ctrl+,) is organised into sections, in order:
 **Appearance**, **Drawing & input**, **AI & models**, **Agent connections**,
-**Files & recovery**, **Updates**, **Advanced & scripting**. The fields scroll
-inside the card; Cancel, Save settings and the guided-tour button stay in the
-footer. On a short window the card padding and the theme list shrink, and a
-hint under the title says more sections are below.
+**Files & recovery**, **Updates**, **Advanced & scripting**. The title and a
+compact **Jump to:** row (one chip per section, `settings-jump-*`, wrapping rather
+than shrinking so every name stays whole) stay fixed above the fields; pressing a
+chip scrolls that section (`settings-section-*`) to the top of the scroll viewport.
+The fields scroll inside the card; Cancel, Save settings and the guided-tour button
+stay in the footer, reachable at any window size. On a short window the card
+padding and the theme list shrink.
 
 - **Appearance** — the theme list (Auto, System, named themes) with swatches.
   The chosen theme carries a visible Current marker, and a line above the
   list names the resolved theme and whether it is dark or light. Choosing a
   theme saves at once, as before.
-- **Drawing & input** — whether a calibrated handwriting profile is loaded,
-  the starting width/opacity/stroke colour for new strokes, shapes and
-  connectors (brush, colour, fill and hand themselves remain in the style
-  panel/toolbar), and the Handwriting calibration flow (settings-calibrate).
+- **Drawing & input** — the Smart snap switch (settings-smart-snap: the same
+  persisted setting Alt+Shift+N toggles, saving at once; the guidance under it
+  names the per-drag bypasses — Alt during a move for a free move, Ctrl/Cmd
+  during a move for grid snap instead, Shift/Alt/Ctrl/Cmd off for a resize or
+  shape draw; see docs/features/snap.md), whether a calibrated handwriting
+  profile is loaded, the starting width/opacity/stroke colour for new strokes,
+  shapes and connectors (brush, colour, fill and hand themselves remain in the
+  style panel/toolbar), and the Handwriting calibration flow
+  (settings-calibrate).
 - **AI & models** — the configured agent, model and server, read-only, with
   AI & chat setup... (settings-setup) opening the guided setup, as before.
 - **Agent connections** — the agent-chats-may-draw-here switch (live-switch)
@@ -82,11 +90,24 @@ hint under the title says more sections are below.
   check-on-launch switch with its last-checked line (settings-auto-update),
   and a note when a version has been skipped.
 - **Advanced & scripting** — the running build and the local agent port
-  (settings-build), Keyboard shortcuts... (settings-shortcuts, opens the
-  Help reference with the tutorial library), and Fit to visible area
-  (settings-fit-view, closes Settings and fits the drawing clear of every
-  open panel using the unobstructed rect above).
+  (settings-build); the experimental scripting status, read-only
+  (settings-scripting-status: whether CRTALO_SCRIPT is on in this editor
+  process and its CRTALO_SCRIPT_ENGINE setting — which enables nothing here,
+  because the script tool is offered by the separate headless service only when
+  that service starts with CRTALO_SCRIPT=1; see docs/agents.md), runtime and
+  session guidance (settings-scripting-guidance: TypeScript engine by default
+  with Bun 1.4+/Node 24+ or CRTALO_SCRIPT_RUNTIME and a Rust fallback,
+  per-drawing library/memory and reset:true, one-save runs with kept
+  checkpoints, not a sandbox, headless drawings only), platform opt-in
+  instructions for the service (settings-scripting-instructions, and Copy
+  service instructions / settings-copy-scripting-instructions putting the same
+  text on the clipboard — it enables nothing by itself); Keyboard
+  shortcuts... (settings-shortcuts, opens the Help reference with the tutorial
+  library), and Fit to visible area (settings-fit-view, closes Settings and
+  fits the drawing clear of every open panel using the unobstructed rect above).
 
-Saving works as before: theme, live-agent and update-check choices already
-take effect (and save) when pressed; Save settings persists the
-agent/model/server selection held by the setup flow.
+Saving works as before: theme, live-agent, update-check and smart-snap choices
+already take effect (and save) when pressed; Save settings persists the
+agent/model/server selection held by the setup flow. The scripting status is
+never a switch: opting in happens in the headless service's own environment,
+with a service restart and a tool-list reload in the chat app.
