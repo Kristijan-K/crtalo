@@ -52,6 +52,8 @@ pub(crate) fn state() -> AppState {
         minimap_shown_last_view: Cell::new(false),
         scenes_layer: false,
         scene_suggestions: None,
+        presentation_preview: None,
+        scene_notes_edit: None,
         style_more: false,
         paste_intent: PasteIntent::default(),
         copied: Vec::new(),
@@ -8528,6 +8530,7 @@ pub(crate) fn slide_deck() -> crate::scene::Document {
             speed: None,
             transition: Transition::Glide,
             show_for: None,
+            notes: None,
         });
         e
     };

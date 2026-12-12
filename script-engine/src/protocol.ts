@@ -9,6 +9,8 @@ export const TOOLS = [
   "tidy", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "get_state", "look",
   // Answered by Crtalo through revise: deletes by ids or by a rectangle.
   "erase",
+  // Not tools: the canvas.state, canvas.element, canvas.ids and canvas.query shorthands travel
+  // as "get_state", "element", "ids" and "query" calls (see engine.ts).
 ] as const
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }

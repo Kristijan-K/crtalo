@@ -45,6 +45,10 @@ pub struct Scene {
     pub transition: Transition,
     /// Seconds the scene stays on screen in Slides style, when the scene sets one explicitly.
     pub show_for: Option<f32>,
+    /// The presenter's private speaker notes for this scene, when it has any. Never painted.
+    pub notes: Option<String>,
+    /// Who made the scene element (user, ai or import), when the file says.
+    pub author: Option<String>,
     /// True when the scene is a frame used as a scene because the drawing has no scene elements.
     pub from_frame: bool,
 }
@@ -123,6 +127,7 @@ pub fn scenes(doc: &Document) -> Vec<Scene> {
                     speed: None,
                     transition: Transition::Glide,
                     show_for: None,
+                    notes: None,
                 };
                 (order, index, scene_of(e, settings, true))
             })
@@ -142,6 +147,15 @@ fn scene_of(e: &Element, settings: SceneSettings, from_frame: bool) -> Scene {
         speed: settings.speed,
         transition: settings.transition,
         show_for: settings.show_for,
+        notes: settings.notes.clone().filter(|n| !n.trim().is_empty()),
+        author: e.author.map(|a| {
+            match a {
+                crate::scene::Author::User => "user",
+                crate::scene::Author::Ai => "ai",
+                crate::scene::Author::Import => "import",
+            }
+            .to_owned()
+        }),
         from_frame,
     }
 }
@@ -403,6 +417,7 @@ mod tests {
             speed: None,
             transition: Transition::Glide,
             show_for: None,
+            notes: None,
         });
         e
     }
@@ -752,6 +767,8 @@ mod tests {
             speed: None,
             transition: Transition::Glide,
             show_for,
+            notes: None,
+            author: None,
             from_frame: false,
         }
     }

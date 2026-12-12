@@ -1,0 +1,742 @@
+{
+  "annotate-screenshot": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.draw",
+        "value": 1
+      }
+    ],
+    "min_elements": 3,
+    "min_looks": 1,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "annotate-screenshot.png"
+    }
+  },
+  "checkout-plan": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.create_drawing",
+        "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "results[-1].result.status",
+        "value": "succeeded"
+      }
+    ],
+    "min_elements": 5,
+    "min_looks": 0,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": false,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "checkout-plan.png"
+    }
+  },
+  "cloud-architecture": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "ge",
+        "path": "meta.looks",
+        "value": 2
+      }
+    ],
+    "labels_present": [
+      "Browser",
+      "Orders DB"
+    ],
+    "min_elements": 12,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "cloud-architecture.png"
+    }
+  },
+  "dashboard-linked-charts": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.edit_content",
+        "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.callouts",
+        "value": 1
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].label",
+        "value": "Q4 sales - 210k"
+      },
+      {
+        "op": "contains",
+        "path": "results[8].result.full_elements[*].chart_summary.datums[*]",
+        "value": "2026/Q4"
+      }
+    ],
+    "labels_present": [
+      "Q4 sales - 210k"
+    ],
+    "min_elements": 8,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "dashboard-linked-charts.png"
+    }
+  },
+  "feature-tour-scenes": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.scenes",
+        "value": 2
+      }
+    ],
+    "labels_present": [
+      "Event Stream",
+      "Warehouse"
+    ],
+    "min_elements": 7,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "feature-tour-scenes.png"
+    }
+  },
+  "fox-sleeping": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "ge",
+        "path": "meta.looks",
+        "value": 2
+      }
+    ],
+    "min_elements": 20,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.05,
+      "pixel_tolerance": 16,
+      "png": "fox-sleeping.png"
+    }
+  },
+  "import-diagrams": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.place",
+        "value": 3
+      }
+    ],
+    "min_elements": 6,
+    "min_looks": 1,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "import-diagrams.png"
+    }
+  },
+  "large-document-bulk-edit": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "ge",
+        "path": "meta.document_bytes",
+        "value": 120000
+      },
+      {
+        "op": "eq",
+        "path": "results[1].result.value.built",
+        "value": 384
+      },
+      {
+        "op": "eq",
+        "path": "results[2].result.page.total",
+        "value": 288
+      },
+      {
+        "op": "eq",
+        "path": "results[2].result.page.next_offset",
+        "value": 50
+      },
+      {
+        "op": "eq",
+        "path": "results[3].result.value.found",
+        "value": 288
+      },
+      {
+        "op": "eq",
+        "path": "results[3].result.value.restyled",
+        "value": 288
+      },
+      {
+        "op": "eq",
+        "path": "results[3].result.value.pendingLeft",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "results[3].result.value.done",
+        "value": 96
+      }
+    ],
+    "labels_present": [
+      "Pending task",
+      "Done task 0"
+    ],
+    "min_elements": 384,
+    "min_looks": 1,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "large-document-bulk-edit.png"
+    },
+    "requires_script": true
+  },
+  "login-sequence": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      }
+    ],
+    "labels_present": [
+      "Auth service",
+      "Database"
+    ],
+    "min_elements": 15,
+    "min_looks": 1,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "login-sequence.png"
+    }
+  },
+  "login-wireframe": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      }
+    ],
+    "labels_present": [
+      "Sign in"
+    ],
+    "min_elements": 7,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "login-wireframe.png"
+    }
+  },
+  "orders-erd": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.diagram",
+        "value": 1
+      }
+    ],
+    "labels_present": [
+      "Customers",
+      "Order items"
+    ],
+    "min_elements": 7,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "orders-erd.png"
+    }
+  },
+  "presentation-five-slides": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.slides.intro",
+        "value": true
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.slides.intro_speed",
+        "value": 2
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.slides.show_notes",
+        "value": true
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.scenes",
+        "value": 2
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].label",
+        "value": "Faster quotes, fewer stalls"
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].label",
+        "value": "Approve the pilot this week"
+      },
+      {
+        "op": "eq",
+        "path": "results[-1].result.status",
+        "value": "succeeded"
+      }
+    ],
+    "labels_present": [
+      "Faster quotes",
+      "Approve the pilot"
+    ],
+    "min_elements": 40,
+    "min_looks": 5,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "presentation-five-slides.png"
+    }
+  },
+  "sales-chart": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.chart_edit",
+        "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.callouts",
+        "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.pins",
+        "value": 1
+      }
+    ],
+    "min_elements": 2,
+    "min_looks": 1,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.05,
+      "pixel_tolerance": 16,
+      "png": "sales-chart.png"
+    }
+  },
+  "screenshot-pins-callouts": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.pins",
+        "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.callouts",
+        "value": 1
+      }
+    ],
+    "labels_present": [
+      "Centre of the dark block",
+      "Top edge of the dark block"
+    ],
+    "min_elements": 8,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "screenshot-pins-callouts.png"
+    }
+  },
+  "script-restyle-existing": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "results[3].result.ok",
+        "value": true
+      },
+      {
+        "op": "contains",
+        "path": "results[3].result.value.services",
+        "value": "api"
+      },
+      {
+        "op": "contains",
+        "path": "results[3].result.value.data",
+        "value": "orders_db"
+      },
+      {
+        "op": "contains",
+        "path": "results[4].result.full_elements[*].style.fill",
+        "value": "#e7f5ff"
+      }
+    ],
+    "labels_present": [
+      "API service",
+      "Orders DB"
+    ],
+    "min_elements": 9,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "script-restyle-existing.png"
+    },
+    "requires_script": true
+  },
+  "script-rollback-recovery": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 2
+      },
+      {
+        "op": "eq",
+        "path": "results[2].error.kept",
+        "value": true
+      },
+      {
+        "op": "eq",
+        "path": "results[4].error.rolled_back",
+        "value": true
+      },
+      {
+        "op": "eq",
+        "path": "results[5].result.value.hasBeta",
+        "value": true
+      },
+      {
+        "op": "eq",
+        "path": "results[5].result.value.hasDoomed",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "results[5].result.value.stage",
+        "value": "gamma"
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].label",
+        "value": "Gamma"
+      }
+    ],
+    "expected_failures": [
+      {
+        "contains": "kept",
+        "index": 2
+      },
+      {
+        "contains": "rolled_back",
+        "index": 4
+      }
+    ],
+    "labels_present": [
+      "Alpha",
+      "Beta",
+      "Gamma"
+    ],
+    "min_elements": 3,
+    "min_looks": 1,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "script-rollback-recovery.png"
+    },
+    "requires_script": true
+  },
+  "teapot-still-life": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "ge",
+        "path": "meta.looks",
+        "value": 2
+      }
+    ],
+    "min_elements": 8,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.05,
+      "pixel_tolerance": 16,
+      "png": "teapot-still-life.png"
+    }
+  },
+  "timeline-milestones": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.callouts",
+        "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.pins",
+        "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.timeline_edit",
+        "value": 1
+      }
+    ],
+    "labels_present": [
+      "Two careers",
+      "Remote-work year"
+    ],
+    "min_elements": 4,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "timeline-milestones.png"
+    }
+  }
+}

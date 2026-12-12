@@ -1,0 +1,281 @@
+"""Offline unit tests for the benchmark harness (no service, no model).
+
+Run: python3 -m unittest discover -s bench -p 'test_*.py' -v
+"""
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(HERE))
+
+from crtalo_bench import assertions, images, perf, quality, runner, scorecard  # noqa: E402
+from crtalo_bench.service import corrections, substitute  # noqa: E402
+
+
+class SubstituteTest(unittest.TestCase):
+    def test_placeholders(self):
+        ctx = {"drawing": "d1", "job": "j1", "folder": "/tmp/proj", "image": "/tmp/a.png", "revision": 7}
+        out = substitute({"id": "$drawing", "revision": "$revision", "folder": "$folder",
+                          "image": "$image", "nested": ["$job", "x-$drawing-y"]}, ctx)
+        self.assertEqual(out, {"id": "d1", "revision": 7, "folder": "/tmp/proj",
+                               "image": "/tmp/a.png", "nested": ["j1", "x-d1-y"]})
+
+
+class AssertionsTest(unittest.TestCase):
+    CTX = {"document": {"elements": [{"label": "Browser"}, {"label": "Web API"}]},
+           "results": [{"result": {"engine": "ts", "value": {"count": 5}}}],
+           "meta": {"looks": 2, "model_called": False}}
+
+    def check(self, items):
+        return assertions.check_assertions(items, self.CTX)
+
+    def test_ops(self):
+        results = self.check([
+            {"path": "document.elements[*].label", "op": "contains", "value": "Browser"},
+            {"path": "results[0].result.engine", "op": "eq", "value": "ts"},
+            {"path": "results[0].result.value.count", "op": "ge", "value": 5},
+            {"path": "results[-1].result.value.count", "op": "eq", "value": 5},
+            {"path": "meta.looks", "op": "is_type", "value": "integer"},
+            {"path": "meta.model_called", "op": "eq", "value": False},
+            {"path": "meta.nope", "op": "exists"},
+            {"path": "meta.nope", "op": "not_exists"},
+        ])
+        self.assertEqual([r["passed"] for r in results], [True] * 6 + [False, True])
+
+    def test_bad_assertion_is_a_failure_not_a_crash(self):
+        results = self.check([{"path": "meta.looks", "op": "frobnicate"}, {"bogus": 1}])
+        self.assertEqual([r["passed"] for r in results], [False, False])
+
+
+class ImagesTest(unittest.TestCase):
+    def test_tiny_png_roundtrip_and_compare(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = pathlib.Path(tmp) / "a.png"
+            b = pathlib.Path(tmp) / "b.png"
+            images.write_tiny_png(a)
+            images.write_tiny_png(b)
+            same = images.compare_png(a, b)
+            self.assertEqual(same["differing_share"], 0.0)
+            self.assertTrue(images.is_png(a))
+            stats = images.png_stats(a)
+            self.assertGreater(stats["ink_coverage"], 0.05)
+            self.assertFalse(stats["blank"])
+            images.write_tiny_png(b, block=(250, 250, 250))
+            different = images.compare_png(a, b)
+            self.assertGreater(different["differing_share"], 0.05)
+            self.assertLessEqual(different["differing_share"], 1.0)
+
+    def test_size_mismatch_is_total_difference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = pathlib.Path(tmp) / "a.png"; b = pathlib.Path(tmp) / "b.png"
+            images.write_tiny_png(a, width=10, height=10)
+            images.write_tiny_png(b, width=20, height=10)
+            result = images.compare_png(a, b)
+            self.assertFalse(result["same_size"])
+            self.assertEqual(result["differing_share"], 1.0)
+
+
+class ExamplesValidationTest(unittest.TestCase):
+    EXPECTED = {
+        "annotate-screenshot", "checkout-plan", "cloud-architecture",
+        "dashboard-linked-charts", "feature-tour-scenes", "fox-sleeping",
+        "import-diagrams", "large-document-bulk-edit", "login-sequence",
+        "login-wireframe", "orders-erd", "presentation-five-slides",
+        "sales-chart", "screenshot-pins-callouts", "script-restyle-existing",
+        "script-rollback-recovery", "teapot-still-life", "timeline-milestones",
+    }
+
+    def test_all_shipped_examples_supply_folder(self):
+        examples = runner.load_json_dir(ROOT / "skills/crtalo/examples")
+        self.assertEqual(set(examples), self.EXPECTED)
+        expectations = json.loads((HERE / "expectations.json").read_text())
+        self.assertEqual(runner.validate_examples(examples, expectations, references_dir=HERE / "references"), [])
+        for name, spec in examples.items():
+            creating = [c for c in spec["calls"] if c["tool"] in ("canvas_open", "create_drawing")
+                        and "id" not in c.get("arguments", {})]
+            self.assertTrue(creating, name)
+            self.assertEqual(creating[0]["arguments"].get("folder"), "$folder", name)
+            # folder must never ride along on a continuing call
+            for call in spec["calls"][1:]:
+                self.assertNotIn("folder", call.get("arguments", {}), (name, call["tool"]))
+
+    def test_missing_folder_is_reported(self):
+        spec = {"title": "t", "about": "a", "calls": [
+            {"note": "n", "tool": "canvas_open", "arguments": {"title": "x"}}]}
+        problems = runner.placeholder_problems(spec, "demo")
+        self.assertTrue(any("$folder" in p for p in problems), problems)
+
+
+class ExampleReferencesTest(unittest.TestCase):
+    def test_every_example_declares_a_compact_reference(self):
+        expectations = json.loads((HERE / "expectations.json").read_text())
+        for name, expect in expectations.items():
+            ref = expect.get("reference") or {}
+            path = HERE / "references" / ref.get("png", "")
+            self.assertTrue(path.exists(), f"{name}: {path} missing")
+            self.assertTrue(images.is_png(path), f"{name}: not a PNG")
+            self.assertLessEqual(path.stat().st_size, runner.MAX_REFERENCE_BYTES, name)
+
+    def test_missing_reference_is_reported(self):
+        spec = {"title": "t", "about": "a", "calls": [
+            {"note": "n", "tool": "canvas_open", "arguments": {"folder": "$folder"}}]}
+        expect = {"reference": {"png": "nope.png"}}
+        problems = runner._validate_expectation_bits("demo", spec, expect, references_dir=HERE / "references")
+        self.assertTrue(any("missing" in p for p in problems), problems)
+
+    def test_bad_expected_failure_index_is_reported(self):
+        spec = {"calls": [{"tool": "canvas_open"}]}
+        expect = {"reference": {"png": "x.png"}, "expected_failures": [{"index": 9}]}
+        problems = runner._validate_expectation_bits("demo", spec, expect)
+        self.assertTrue(any("expected_failures" in p for p in problems), problems)
+
+
+class ExpectedFailuresTest(unittest.TestCase):
+    def _record(self, calls):
+        return {"meta": {"elements": 3, "looks": 0, "model_called": False, "script_tool_listed": True},
+                "document": {"elements": []}, "exports": [], "calls": calls}
+
+    def _call(self, index, ok, error=None):
+        return {"index": index, "tool": "script", "ok": ok, "error": error,
+                "result": None if error else {}, "skipped": False}
+
+    def test_declared_failure_passes_and_undeclared_fails(self):
+        expect = {"expected_failures": [{"index": 1, "contains": "kept"}]}
+        record = self._record([self._call(0, True), self._call(1, False, {"kept": True})])
+        self.assertEqual(runner._check_expectations("demo", expect, record), [])
+        undeclared = self._record([self._call(0, False, {"boom": 1})])
+        failures = runner._check_expectations("demo", expect, undeclared)
+        self.assertTrue(any("failed" in f for f in failures), failures)
+        succeeded = self._record([self._call(0, True), self._call(1, True)])
+        failures = runner._check_expectations("demo", expect, succeeded)
+        self.assertTrue(any("did not happen" in f for f in failures), failures)
+
+    def test_script_calls_require_the_listed_tool(self):
+        record = self._record([self._call(0, True)])
+        record["meta"]["script_tool_listed"] = False
+        failures = runner._check_expectations("demo", {}, record)
+        self.assertTrue(any("CRTALO_SCRIPT" in f for f in failures), failures)
+
+
+class BaselineTest(unittest.TestCase):
+    def test_committed_baseline_has_no_absolute_binary_path(self):
+        baseline = json.loads((HERE / "baselines" / "perf.json").read_text())
+        self.assertFalse(pathlib.Path(baseline["binary"]).is_absolute(), baseline["binary"])
+        self.assertNotIn("/home/", baseline["binary"])
+        self.assertIn("N shapes + N-1 connectors", baseline["workload"])
+
+    def test_binary_label_strips_directories(self):
+        self.assertEqual(perf.binary_label("/home/someone/bin/crtalo"), "crtalo")
+        self.assertEqual(perf.binary_label("crtalo"), "crtalo")
+
+
+class FixturesValidationTest(unittest.TestCase):
+    def test_fixtures_validate_and_cover_both_engines(self):
+        specs = runner.load_fixtures(HERE / "fixtures")
+        self.assertEqual(runner.validate_fixtures(specs), [])
+        engines = {s.get("engine") for s in specs}
+        self.assertTrue({None, "ts", "rust"} <= engines, engines)
+        for spec in specs:
+            self.assertTrue(spec.get("assertions"), spec["_name"])
+            self.assertTrue(spec.get("reference"), spec["_name"])
+
+
+class PromptsTest(unittest.TestCase):
+    def test_prompts_are_fixed_and_valid(self):
+        prompts = quality.load_prompts(HERE / "prompts.json")
+        self.assertEqual(quality.validate_prompts(prompts), [])
+        self.assertGreaterEqual(len(prompts), 8)
+        categories = {p["category"] for p in prompts}
+        self.assertTrue({"hand-drawing", "diagram", "chart"} <= categories)
+
+    def test_plan_spends_nothing_and_scores_nothing(self):
+        prompts = quality.load_prompts(HERE / "prompts.json")[:1]
+        card = quality.plan_scorecard(prompts, model_label="demo")
+        entry = card["entries"][0]
+        self.assertEqual(entry["status"], "planned")
+        self.assertIsNone(entry["tokens"])
+        self.assertFalse(entry["tokens_available"])
+        self.assertIsNone(entry["completeness"])
+
+
+class CompletenessTest(unittest.TestCase):
+    def test_scoring(self):
+        document = {"elements": [
+            {"kind": "rect", "label": "Browser"}, {"kind": "database", "label": "Orders DB"},
+            {"kind": "rect", "label": "Web API"}]}
+        expect = {"labels": ["browser", "Orders DB", "Missing"],
+                  "kinds_min": {"database": 1, "rect": 2}, "element_min": 3,
+                  "tools_min": {"shapes": 1}, "looks_min": 1, "export": "png"}
+        meta = {"tool_counts": {"shapes": 1}, "looks": 1,
+                "exports": [{"format": "png", "exists": True}]}
+        result = scorecard.completeness(expect, document, meta)
+        self.assertAlmostEqual(result["parts"]["labels"]["score"], 2 / 3, places=3)
+        self.assertEqual(result["parts"]["kinds"]["score"], 1.0)
+        self.assertEqual(result["parts"]["process"]["score"], 1.0)
+        self.assertAlmostEqual(result["score"], 0.5 * 2 / 3 + 0.3 + 0.2, places=3)
+        self.assertIn("Missing", result["parts"]["labels"]["missing"])
+
+
+class RubricTest(unittest.TestCase):
+    def test_merge_and_validation(self):
+        template = {"a": {"label": "A", "score": None, "note": ""}, "b": {"label": "B", "score": None, "note": ""}}
+        merged, mean = scorecard.merge_rubric(template, {"a": 5, "b": {"score": 3, "note": "ok"}})
+        self.assertEqual(mean, 4.0)
+        self.assertEqual(merged["b"]["note"], "ok")
+        with self.assertRaises(ValueError):
+            scorecard.merge_rubric(template, {"a": 9})
+        with self.assertRaises(ValueError):
+            scorecard.merge_rubric(template, {"zzz": 3})
+
+
+class CorrectionsTest(unittest.TestCase):
+    def test_edits_after_first_look(self):
+        seq = ["canvas_open", "shapes", "look", "revise", "draw", "look", "finish"]
+        self.assertEqual(corrections(seq), 2)
+        self.assertEqual(corrections(["shapes", "draw"]), 0)
+
+
+class PerfTest(unittest.TestCase):
+    def test_workload_sizes(self):
+        for n in (100, 500, 1000, 5000):
+            canvas, shapes, arrows = perf.workload(n)
+            self.assertEqual(len(shapes), n)
+            self.assertEqual(len(arrows), n - 1)
+            self.assertEqual(len({s["id"] for s in shapes}), n)
+            self.assertGreater(canvas[0], 0)
+            self.assertGreater(canvas[1], 0)
+
+    def test_perf_regression_compare(self):
+        old = {"kind": "perf", "machine": "m", "results": {"100": {"build_ms": {"median": 100.0}}}}
+        new = {"kind": "perf", "machine": "m", "results": {"100": {"build_ms": {"median": 200.0}}}}
+        comparison = scorecard.compare_perf(old, new)
+        self.assertEqual(comparison["verdict"], "regression")
+        same = scorecard.compare_perf(old, old)
+        self.assertEqual(same["verdict"], "ok")
+
+
+class CompareTest(unittest.TestCase):
+    def _entry(self, score, seconds, warnings):
+        return {"prompt_id": "p", "completeness": {"score": score},
+                "seconds": seconds, "warning_count": warnings, "visual": {}}
+
+    def test_scorecard_regression(self):
+        old = {"kind": "scorecard", "entries": [self._entry(0.9, 10.0, 0)]}
+        new = {"kind": "scorecard", "entries": [self._entry(0.7, 20.0, 4)]}
+        comparison = scorecard.compare_scorecards(old, new)
+        self.assertEqual(comparison["verdict"], "regression")
+        metrics = {d["metric"] for d in comparison["regressions"]}
+        self.assertTrue({"completeness", "seconds", "warnings"} <= metrics)
+
+    def test_no_regression(self):
+        old = {"kind": "scorecard", "entries": [self._entry(0.9, 10.0, 1)]}
+        new = {"kind": "scorecard", "entries": [self._entry(0.92, 11.0, 1)]}
+        self.assertEqual(scorecard.compare_scorecards(old, new)["verdict"], "ok")
+
+
+if __name__ == "__main__":
+    unittest.main()

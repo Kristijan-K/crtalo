@@ -54,6 +54,7 @@ pub fn new_scene(order: u32, rect: [f32; 4]) -> Element {
         speed: None,
         transition: Transition::Glide,
         show_for: None,
+        notes: None,
     });
     e
 }
@@ -292,11 +293,8 @@ impl AppState {
         else {
             return;
         };
-        let zoom = self.store.document.viewport.zoom;
-        let [w, h] = self.canvas_size;
-        let viewport = &mut self.store.document.viewport;
-        viewport.pan_x = w / 2.0 - cx * zoom;
-        viewport.pan_y = h / 2.0 - cy * zoom;
+        // Centre in the unobstructed rect, so the scene is not jumped to under a panel.
+        self.center_on_world([cx, cy]);
         self.camera.snap_tile_zoom(&self.store.document.viewport);
     }
 
@@ -461,6 +459,101 @@ impl AppState {
         }
         e.scene.get_or_insert_with(SceneSettings::default).speed = speed;
         self.commit(next);
+    }
+
+    /// Sets (or clears, with blank text) one scene's speaker notes as one undo step. Notes are
+    /// private authoring data: they live on the scene element, which is never painted or
+    /// exported, and a presentation shows them only when the presenter turns them on.
+    pub fn set_scene_notes(&mut self, id: &str, notes: &str) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let trimmed = notes.trim();
+        let value = (!trimmed.is_empty()).then(|| {
+            trimmed
+                .chars()
+                .take(crate::scene::MAX_SCENE_NOTES)
+                .collect::<String>()
+        });
+        let mut next = self.store.document.clone();
+        let Some(e) = next
+            .elements
+            .iter_mut()
+            .find(|e| e.id == id && e.kind == "scene")
+        else {
+            return;
+        };
+        let settings = e.scene.get_or_insert_with(SceneSettings::default);
+        if settings.notes == value {
+            return;
+        }
+        settings.notes = value;
+        self.commit(next);
+    }
+
+    /// The notes a scene currently holds, when any.
+    pub fn scene_notes(&self, id: &str) -> Option<String> {
+        self.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.scene.as_ref())
+            .and_then(|s| s.notes.clone())
+            .filter(|n| !n.trim().is_empty())
+    }
+
+    /// Opens Presentation settings previewing the selected scene when there is one, else the
+    /// first, and starts its notes field. Window state only.
+    pub fn open_presentation_settings(&mut self) {
+        let id = self
+            .selected
+            .first()
+            .filter(|id| {
+                self.store
+                    .document
+                    .elements
+                    .iter()
+                    .any(|e| &e.id == *id && e.kind == "scene")
+            })
+            .cloned()
+            .or_else(|| {
+                scenes::scenes(&self.store.document)
+                    .first()
+                    .map(|sc| sc.id.clone())
+            });
+        match id {
+            Some(id) => self.preview_scene_in_presentation(&id),
+            None => {
+                self.presentation_preview = None;
+                self.scene_notes_edit = None;
+                self.popover = Some(super::Popover::PresentationSettings);
+            }
+        }
+    }
+
+    /// Shows a scene in the Presentation settings live preview (without changing the popover).
+    pub fn select_presentation_preview(&mut self, id: &str) {
+        self.presentation_preview = Some(id.to_owned());
+        let notes = self.scene_notes(id).unwrap_or_default();
+        self.scene_notes_edit = Some((id.to_owned(), rune::TextEdit::new(notes)));
+    }
+
+    /// Saves the speaker-notes text currently being typed for its scene, as one undo step.
+    pub fn save_scene_notes_edit(&mut self) {
+        if let Some((id, edit)) = self.scene_notes_edit.as_ref() {
+            let (id, text) = (id.clone(), edit.text.clone());
+            self.set_scene_notes(&id, &text);
+        }
+    }
+
+    /// Opens the Presentation settings popover previewing the given scene, and starts its notes
+    /// field from what the scene holds. Window state only.
+    pub fn preview_scene_in_presentation(&mut self, id: &str) {
+        self.presentation_preview = Some(id.to_owned());
+        let notes = self.scene_notes(id).unwrap_or_default();
+        self.scene_notes_edit = Some((id.to_owned(), rune::TextEdit::new(notes)));
+        self.popover = Some(super::Popover::PresentationSettings);
     }
 
     /// Deletes a scene. The scenes after it move up one number.

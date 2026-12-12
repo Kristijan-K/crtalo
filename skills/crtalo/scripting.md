@@ -56,6 +56,7 @@ Shorthands:
 | `canvas.state(opts)` | `canvas.get_state(opts)`; with no argument, the summary |
 | `canvas.element(id)` | the element with that id, or `null` |
 | `canvas.ids()` | the ids of every element |
+| `canvas.query(filters)` | every element matching the filters, as a list (brief by default; `projection: "ids"` or `"full"`; with `limit`/`offset`, one page object). Filters: kind/type, group, scene, parent, style, text, label_prefix, hidden/locked/visible, region/bounds, inside, bound, bound_to, related_to. Paged internally, so no match is lost to a response cap; a single full element over 100 KB comes trimmed and marked `oversized`, never dropped. See the query docs in the repo (docs/features/query.md). |
 
 What the reads return (the two forms use different geometry fields):
 

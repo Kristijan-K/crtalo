@@ -42,6 +42,8 @@ pub struct Slide {
     pub transition: Transition,
     /// The scene's own slide time, when it sets one. None means the drawing's default.
     pub show_for: Option<f32>,
+    /// The presenter's private speaker notes for this slide, when the scene sets any.
+    pub notes: Option<String>,
 }
 
 /// The currently running visit of a cached slide intro. The plan itself is built once and cached
@@ -106,6 +108,7 @@ pub fn slide_list(document: &Document) -> Vec<Slide> {
                 label: s.label,
                 transition: s.transition,
                 show_for: s.show_for,
+                notes: s.notes.clone(),
             })
             .collect();
     }
@@ -116,6 +119,7 @@ pub fn slide_list(document: &Document) -> Vec<Slide> {
             label: None,
             transition: Transition::Glide,
             show_for: None,
+            notes: None,
         })
         .into_iter()
         .collect()
@@ -221,6 +225,9 @@ pub struct Presenting {
     /// Which presenter bar this presentation shows. H cycles it for this presentation only; the
     /// drawing's saved mode is only the one it starts with.
     pub controls: PresentControls,
+    /// Whether speaker notes are showing in this presentation. Starts from the drawing's saved
+    /// default; N or the HUD Notes button flips it for this presentation only (never saved).
+    pub show_notes: bool,
     /// When the "Presenter bar hidden" hint last appeared while the bar is hidden. It fades like
     /// the HUD.
     hidden_hint_at: Option<Instant>,
@@ -239,6 +246,10 @@ pub struct HudClock {
     pub own_time: bool,
     /// How much of the current slide's time is left, from 0 to 1. None when no time is running.
     pub progress: Option<f32>,
+    /// Whether this presentation is showing speaker notes (N flips it, unsaved).
+    pub show_notes: bool,
+    /// Whether the current slide has speaker notes to show.
+    pub has_notes: bool,
 }
 
 /// What one tick of the clock did, and when the next one is due.
@@ -330,6 +341,13 @@ impl AppState {
             .as_ref()
             .map(|s| s.controls)
             .unwrap_or_default();
+        let show_notes = self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .is_some_and(|s| s.show_notes);
         self.popover = None;
         self.context_menu = None;
         self.selected.clear();
@@ -356,6 +374,7 @@ impl AppState {
             lasering: false,
             ended: false,
             controls,
+            show_notes,
             hidden_hint_at: (controls == PresentControls::None).then_some(now),
         });
         self.presentation_intro_cache.clear();
@@ -470,6 +489,7 @@ impl AppState {
             lasering: current.lasering,
             ended: false,
             controls: current.controls,
+            show_notes: current.show_notes,
             hidden_hint_at: current.hidden_hint_at,
         });
         let landed = self.slideshow.as_ref().unwrap().landed;
@@ -491,6 +511,60 @@ impl AppState {
         // Showing the bar again (or the hint that it is hidden) wakes the HUD at once.
         p.hud_at = Some(now);
         p.hidden_hint_at = (p.controls == PresentControls::None).then_some(now);
+    }
+
+    /// N and the HUD Notes button: show or hide speaker notes for this presentation only.
+    /// Notes are private by default, so this is the deliberate act that reveals them; it makes
+    /// no undo step and saves nothing. Wakes the HUD so the button can be seen to change.
+    pub fn toggle_present_notes(&mut self) {
+        let now = Instant::now();
+        if let Some(p) = self.slideshow.as_mut() {
+            p.show_notes = !p.show_notes;
+            p.hud_at = Some(now);
+        }
+    }
+
+    /// The current slide's speaker notes, when it has any. Shown only while the presenter has
+    /// deliberately turned notes on for this presentation (or saved that as the default).
+    pub fn current_slide_notes(&self) -> Option<String> {
+        let p = self.slideshow.as_ref()?;
+        slide_list(&self.store.document)
+            .get(p.slide)
+            .and_then(|s| s.notes.clone())
+            .filter(|n| !n.trim().is_empty())
+    }
+
+    /// Whether speaker notes are showing in the running presentation.
+    pub fn presenting_notes_shown(&self) -> bool {
+        self.slideshow.as_ref().is_some_and(|p| p.show_notes)
+    }
+
+    /// Presentation settings: the saved default for showing speaker notes while presenting.
+    /// One undo step, like the other slide settings. The running presentation keeps its own
+    /// choice until it is restarted.
+    pub fn toggle_show_notes(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let on = !self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .is_some_and(|s| s.show_notes);
+        self.edit_slides(|s| s.show_notes = on);
+    }
+
+    /// Whether a presentation starts by showing speaker notes (the saved default).
+    #[cfg(test)]
+    pub fn saved_show_notes(&self) -> bool {
+        self.store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .is_some_and(|s| s.show_notes)
     }
 
     /// Whether a presentation is running with its presenter bar hidden.
@@ -966,6 +1040,8 @@ impl AppState {
             seconds: budget,
             own_time: self.own_time_scene(p.slide).is_some(),
             progress,
+            show_notes: p.show_notes,
+            has_notes: self.current_slide_notes().is_some(),
         })
     }
 
@@ -1097,6 +1173,7 @@ impl AppState {
             Key::Text(c) if c == "r" => self.replay_slide(),
             Key::Text(c) if c == "p" || c == "P" => self.toggle_pause(),
             Key::Text(c) if c == "h" || c == "H" => self.cycle_present_controls(),
+            Key::Text(c) if c == "n" || c == "N" => self.toggle_present_notes(),
             Key::Text(c) if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() => {
                 let n = c.parse::<usize>().unwrap_or(1);
                 if (1..=9).contains(&n) {
@@ -1261,6 +1338,7 @@ mod tests {
             speed: None,
             transition,
             show_for: None,
+            notes: None,
         });
         e
     }
@@ -1349,6 +1427,7 @@ mod tests {
             speed: None,
             transition: Transition::Glide,
             show_for: None,
+            notes: None,
         });
         s.store.document.elements.push(scene);
         assert_eq!(
@@ -2610,6 +2689,40 @@ mod tests {
         assert_eq!(doc.meta.slides.as_ref().unwrap().show_for, Some(4.0));
         assert_eq!(doc.elements[1].scene.as_ref().unwrap().show_for, None);
         assert_eq!(doc.elements[0].scene.as_ref().unwrap().show_for, Some(9.0));
+    }
+
+    #[test]
+    fn speaker_notes_are_private_until_the_presenter_shows_them() {
+        let mut a = scene("a", 1, 0.0, 0.0, None, Transition::Glide);
+        a.scene.as_mut().unwrap().notes = Some("Tell the funding story".into());
+        let mut s = scene_deck(vec![a, scene("b", 2, 400.0, 0.0, None, Transition::Glide)]);
+        // Default: hidden, even though the slide has notes and the HUD reports them.
+        s.start_presenting(&mut Tx::default());
+        assert!(!s.presenting_notes_shown());
+        assert_eq!(
+            s.current_slide_notes().as_deref(),
+            Some("Tell the funding story")
+        );
+        let hud = s.hud_clock(Instant::now()).unwrap();
+        assert!(!hud.show_notes && hud.has_notes);
+        // N shows them for this presentation only; nothing is saved or undone.
+        let revision = s.store.revision;
+        s.present_key(&key(Key::Text("n".into())));
+        assert!(s.presenting_notes_shown());
+        assert_eq!(s.store.revision, revision);
+        assert!(!s.saved_show_notes());
+        s.present_key(&key(Key::Text("N".into())));
+        assert!(!s.presenting_notes_shown());
+        s.stop_presenting(&mut Tx::default());
+        // The saved default makes the next presentation start showing them.
+        s.toggle_show_notes();
+        assert!(s.saved_show_notes());
+        s.start_presenting(&mut Tx::default());
+        assert!(s.presenting_notes_shown());
+        // Slide 2 has no notes: nothing to show, and the HUD says so.
+        s.present_next();
+        assert_eq!(s.current_slide_notes(), None);
+        assert!(!s.hud_clock(Instant::now()).unwrap().has_notes);
     }
 
     #[test]

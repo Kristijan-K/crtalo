@@ -1,7 +1,7 @@
 //! The camera shared by presentation, the replay and export. World rectangles are
 //! `[left, top, right, bottom]`; a viewport maps world points to window points.
 use crate::scene::Viewport;
-use rune::{Color, Live, LiveShape, LiveText, Shape};
+use rune::{Color, LineCap, Live, LiveShape, LiveText, Shape};
 use std::cell::Cell;
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
@@ -360,6 +360,8 @@ pub struct InteractiveCamera {
     snap_h_offset: Live<[f32; 2]>,
     /// Live opacity of the horizontal snap guide line (`1.0` when active, `0.0` when hidden).
     snap_h_opacity: Live<f32>,
+    /// Live equal-spacing segments in window points, rebuilt in place per move frame.
+    snap_spacing: LiveShape,
     /// Live viewport indicator rectangle drawn over the minimap's cached schematic without a view
     /// rebuild on pan/zoom.
     minimap_viewport: LiveShape,
@@ -406,6 +408,7 @@ impl InteractiveCamera {
             snap_v_opacity: Live::new(0.0),
             snap_h_offset: Live::new([0.0, 0.0]),
             snap_h_opacity: Live::new(0.0),
+            snap_spacing: LiveShape::default(),
             minimap_viewport: LiveShape::default(),
             minimap_transform: Cell::new(None),
             minimap_canvas_size: Cell::new([1200.0, 800.0]),
@@ -505,6 +508,11 @@ impl InteractiveCamera {
     /// Live opacity of the horizontal snap guide line.
     pub fn snap_h_opacity(&self) -> &Live<f32> {
         &self.snap_h_opacity
+    }
+
+    /// Live equal-spacing segments in window points.
+    pub fn snap_spacing(&self) -> &LiveShape {
+        &self.snap_spacing
     }
 
     /// Live viewport indicator shape painted over the minimap's cached schematic.
@@ -779,6 +787,40 @@ impl InteractiveCamera {
     pub fn clear_snap_guides(&self) {
         self.snap_v_opacity.set(0.0);
         self.snap_h_opacity.set(0.0);
+        self.clear_snap_spacing();
+    }
+
+    /// Rebuilds the live equal-spacing segments from window-space point pairs, with a
+    /// short tick at each end. Pink, to tell spacing feedback from the accent alignment
+    /// guides. An empty slice draws nothing.
+    pub fn set_snap_spacing(&self, segments: &[([f32; 2], [f32; 2])]) {
+        let colour = rune::color::hex("#d6336c").unwrap_or(Color::WHITE);
+        self.snap_spacing.update(|_| {
+            let mut shape = Shape::new();
+            for &(a, b) in segments {
+                shape = shape.line(a, b, 1.5, LineCap::Round, colour);
+                let tick = if (b[0] - a[0]).abs() >= (b[1] - a[1]).abs() {
+                    [0.0, 5.0]
+                } else {
+                    [5.0, 0.0]
+                };
+                for p in [a, b] {
+                    shape = shape.line(
+                        [p[0] - tick[0], p[1] - tick[1]],
+                        [p[0] + tick[0], p[1] + tick[1]],
+                        1.5,
+                        LineCap::Round,
+                        colour,
+                    );
+                }
+            }
+            shape
+        });
+    }
+
+    /// Hides the live equal-spacing segments.
+    pub fn clear_snap_spacing(&self) {
+        self.snap_spacing.update(|_| Shape::new());
     }
 
     /// Where `world` lands on screen through the live bindings alone. `pan + world *
