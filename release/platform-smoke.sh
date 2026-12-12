@@ -14,8 +14,11 @@
 # a scratch home), service status in scratch, scratch install with
 # --skip-integration, opening a drawing from a path with spaces and Unicode
 # (SVG export), PNG export, and the headless MCP tool lists with the script
-# tool off (default) and on (CRTALO_SCRIPT=1): the script tool appears and
-# every common tool keeps the identical input schema.
+# tool explicitly off (CRTALO_SCRIPT=0, whatever the ambient environment
+# says) and on (CRTALO_SCRIPT=1, CRTALO_SCRIPT_ENGINE=rust): the script
+# tool appears, every common tool keeps the identical input schema, and a
+# small real script evaluation runs against the Rust engine while the
+# off service refuses the same call as an unknown tool.
 #
 # Exit code 1 when any check failed. SKIP is reported, not hidden, when a
 # helper (python3, curl) or the fixture drawing is unavailable.
@@ -203,8 +206,12 @@ path.write_text(secrets.token_hex(32))
 path.chmod(0o600)
 PY
     RUN_N=0
-    fetch_tools_run() {
-        OUT=$1; shift
+    # Start the isolated service with the given env assignments, save its
+    # tools/list to $1, then (while it is still up) run one real script
+    # evaluation and save the script call's text result to $2. curl is
+    # bounded so a hung service cannot hang the kit.
+    fetch_and_eval() {
+        OUT=$1; EVAL_OUT=$2; shift 2
         RUN_N=$((RUN_N+1))
         PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
         env "$@" "$BIN" --serve --token-file "$SCRATCH/service/token" --port "$PORT" \
@@ -213,19 +220,49 @@ PY
         TOKEN=$(cat "$SCRATCH/service/token")
         READY=0; TRIES=0
         while [ "$TRIES" -lt 50 ]; do
-            if curl -s -o "$OUT" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            if curl -s --max-time 10 --connect-timeout 5 -o "$OUT" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
                 -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
                 "http://127.0.0.1:$PORT/mcp" 2>/dev/null && grep -q '"tools"' "$OUT"; then
                 READY=1; break
             fi
             sleep 0.2; TRIES=$((TRIES+1))
         done
+        if [ "$READY" -eq 1 ]; then
+            python3 - "$PORT" "$TOKEN" "$SCRATCH/service-proj" "$EVAL_OUT" <<'PY' || true
+import json, os, sys, urllib.request
+port, token, folder, out = sys.argv[1:5]
+os.makedirs(folder, exist_ok=True)
+def call(name, arguments):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": name, "arguments": arguments}}).encode()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/mcp", data=body,
+        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=10) as response:
+        return json.load(response)
+try:
+    opened = call("canvas_open", {"title": "Smoke", "brief": "platform smoke", "folder": folder})
+    info = json.loads(opened["result"]["content"][0]["text"])
+    code = ("canvas.shapes({ shapes: [{ id: 'smoke-box', kind: 'rect', at: [10, 10], "
+            "box: [120, 80], label: 'Smoke' }] }); "
+            "return [canvas.element('smoke-box').kind, canvas.ids().length]")
+    result = call("script", {"id": info["id"], "revision": info["revision"],
+                             "code": code, "on_error": "rollback"})
+    text = result["result"]["content"][0]["text"]
+except Exception as error:
+    text = f"helper-error: {error}"
+open(out, "w", encoding="utf-8").write(text)
+PY
+        fi
         kill "$SERVICE_PID" 2>/dev/null
         wait "$SERVICE_PID" 2>/dev/null
         SERVICE_PID=""
         [ "$READY" -eq 1 ]
     }
-    if fetch_tools_run "$SCRATCH/tools-noscript.json" && fetch_tools_run "$SCRATCH/tools-script.json" CRTALO_SCRIPT=1; then
+    # CRTALO_SCRIPT=0 is explicit: an ambient CRTALO_SCRIPT=1 in the
+    # launcher environment must not turn the off service on.
+    if fetch_and_eval "$SCRATCH/tools-noscript.json" "$SCRATCH/eval-off.txt" CRTALO_SCRIPT=0 \
+        && fetch_and_eval "$SCRATCH/tools-script.json" "$SCRATCH/eval-on.txt" CRTALO_SCRIPT=1 CRTALO_SCRIPT_ENGINE=rust; then
         PARITY=$(python3 - "$SCRATCH/tools-noscript.json" "$SCRATCH/tools-script.json" <<'PY' 2>/dev/null || echo "parse-error"
 import json, sys
 def tools(path):
@@ -235,7 +272,7 @@ off = tools(sys.argv[1])
 on = tools(sys.argv[2])
 problems = []
 if "script" in off:
-    problems.append("script tool present without CRTALO_SCRIPT=1")
+    problems.append("script tool present with CRTALO_SCRIPT=0")
 if "script" not in on:
     problems.append("script tool missing with CRTALO_SCRIPT=1")
 extra = sorted(set(on) - set(off) - {"script"})
@@ -254,12 +291,39 @@ PY
             "off="*) ok "service tools/list + script fallback parity" "$PARITY" ;;
             *) bad "service tools/list + script fallback parity" "$PARITY" ;;
         esac
+        EVAL=$(python3 - "$SCRATCH/eval-off.txt" "$SCRATCH/eval-on.txt" <<'PY' 2>/dev/null || echo "parse-error"
+import json, sys
+off = open(sys.argv[1], encoding="utf-8").read().strip()
+problems = []
+if off != "Unknown tool":
+    problems.append(f"off script call answered {off[:80]!r}, expected 'Unknown tool'")
+try:
+    on = json.load(open(sys.argv[2], encoding="utf-8"))
+except Exception as error:
+    problems.append(f"on script result is not JSON: {error}")
+else:
+    if on.get("ok") is not True:
+        problems.append(f"script run not ok: {on!r}")
+    if on.get("engine") != "rust":
+        problems.append(f"script engine is {on.get('engine')!r}, expected 'rust'")
+    if on.get("value") != ["rect", 1]:
+        problems.append(f"script value is {on.get('value')!r}, expected ['rect', 1]")
+print("PROBLEMS: " + "; ".join(problems) if problems else "rust-engine evaluation returned ['rect', 1]; off service refused the call")
+PY
+)
+        case "$EVAL" in
+            "rust-engine"*) ok "script evaluation (Rust engine) + off fallback" "$EVAL" ;;
+            *) bad "script evaluation (Rust engine) + off fallback" "$EVAL" ;;
+        esac
     else
         bad "service tools/list + script fallback parity" \
+            "isolated service did not answer tools/list (see $SCRATCH/logs/service-*.log)"
+        bad "script evaluation (Rust engine) + off fallback" \
             "isolated service did not answer tools/list (see $SCRATCH/logs/service-*.log)"
     fi
 else
     skip "service tools/list + script fallback parity" "needs python3 and curl"
+    skip "script evaluation (Rust engine) + off fallback" "needs python3 and curl"
 fi
 
 echo "== $PASS passed, $FAIL failed, $SKIP skipped"

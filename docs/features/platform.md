@@ -79,8 +79,11 @@ $env:CRTALO_EXPECT_VERSION = '0.9.0'; .\release\platform-smoke.ps1
 Binary discovery: `crtalo` on PATH, then the per-user install location
 (`~/.local/bin/crtalo` on Linux, `~/Applications/Crtalo.app/...` or
 `/Applications/Crtalo.app/...` on macOS, `%LOCALAPPDATA%\Programs\Crtalo\`
-on Windows), or `--binary`/`-Binary`. The macOS script is bash-3.2
-compatible (the stock `/bin/bash`).
+on Windows), or `--binary`/`-Binary`. On Windows the `crtalo.com`
+console shim is preferred for CLI commands whenever it sits beside
+`crtalo.exe` (PATHEXT picks `.com` first for the same reason: the GUI
+exe does not wait in a terminal); see `src/bin/crtalo-cli.rs`. The
+macOS script is bash-3.2 compatible (the stock `/bin/bash`).
 
 Isolation guarantees, on both scripts:
 
@@ -89,6 +92,12 @@ Isolation guarantees, on both scripts:
 - The background service runs only as a child process (`crtalo --serve`) on
   an ephemeral loopback port with a scratch token file in the scratch
   folder. No service is installed, started or stopped on the real system.
+  Every service request is time-bounded (curl `--max-time 10` in bash,
+  a 10 s timeout in PowerShell), so a hung service cannot hang the kit.
+  The PowerShell script restores the caller's original `CRTALO_HOME` on
+  exit, prefers the `crtalo.com` console shim for CLI commands (see
+  below), quotes service arguments that contain spaces, and stops the
+  whole process tree so a shim-started server is not left listening.
 - No GUI window is opened; drawing/PNG checks use the headless export path.
 - The scratch folder is deleted afterwards (`--keep`/`-Keep` retains it and
   prints its path, including per-check logs).
@@ -113,14 +122,24 @@ Checks, in order (PASS / FAIL / SKIP each; exit 1 if any FAIL):
 7. The same drawing exports to PNG; the PNG signature and IHDR dimensions
    are verified (1200x800 at the default size).
 8. The isolated service answers MCP `tools/list` twice: with the script tool
-   off (default) and on (`CRTALO_SCRIPT=1`). The `script` tool must be
+   explicitly off (`CRTALO_SCRIPT=0`, set by the kit itself so an ambient
+   `CRTALO_SCRIPT=1` in the launcher environment cannot turn the off
+   service on) and on (`CRTALO_SCRIPT=1` with `CRTALO_SCRIPT_ENGINE=rust`,
+   so no external JavaScript runtime is needed). The `script` tool must be
    absent, then present; no other tool may appear or disappear; and every
-   common tool must keep a byte-identical `inputSchema`. This is the
-   script-fallback and profile-schema parity check that can be exercised
-   externally. The Editor and Live profiles are not reachable from the CLI;
-   their tool lists are covered by the Rust tests
-   (`each_server_lists_its_tools_compactly` in `src/canvas_api/schema.rs`)
-   and the headless list is pinned by the digest in check 2.
+   common tool must keep a byte-identical `inputSchema`.
+9. While those same two services are up, a small real script evaluation
+   runs through the `script` tool (open a scratch drawing, add a rectangle
+   with `canvas.shapes`, read it back): on the Rust engine it returns
+   `['rect', 1]`; on the off service the identical call is refused as an
+   unknown tool. Checks 8-9 are the script-fallback and profile-schema
+   parity checks that can be exercised externally. The Editor and Live
+   profiles are not reachable from the CLI; their tool lists are covered
+   by the Rust tests (`each_server_lists_its_tools_compactly` in
+   `src/canvas_api/schema.rs`), and the headless list is pinned by the
+   digest in check 2 (the digest reflects the current environment: with
+   `CRTALO_SCRIPT=1` ambient it includes the `script` tool, so check 2
+   verifies shape, not a fixed value).
 
 When a helper is missing (`python3`, `curl` on Unix) the affected check is
 SKIP, loudly. On a machine without a GPU/driver the PNG check may fail while
@@ -196,12 +215,15 @@ installed build on the development Linux PC (`crtalo 0.8.0 (5af45ca,
 linux-x86_64)`, `~/.local/bin/crtalo`). No global configuration was changed;
 all runs used scratch `CRTALO_HOME` folders.
 
-- `platform-smoke.sh`: **8 passed, 0 failed, 0 skipped** — version, digest,
-  doctor (17 checks, 0 fail, 12 warn in scratch), scratch service status,
-  scratch install, Unicode-path SVG open, PNG 1200x800, and service parity
-  (`off=28 on=29 schemas-identical`). A deliberately wrong
-  `CRTALO_EXPECT_VERSION=0.9.0` correctly produced 1 failure and exit 1,
-  and a missing `--binary` correctly exited 2.
+- `platform-smoke.sh`: **9 passed, 0 failed, 0 skipped** — version, digest,
+  doctor (17 checks, 0 fail, warnings only in scratch), scratch service
+  status, scratch install, Unicode-path SVG open, PNG 1200x800, service
+  parity (`off=28 on=29 schemas-identical`), and the Rust-engine script
+  evaluation with the off service refusing the same call. The same run
+  with `CRTALO_SCRIPT=1` already set in the environment also passes 9/9:
+  the kit sets `CRTALO_SCRIPT=0` explicitly for its off service. A
+  deliberately wrong `CRTALO_EXPECT_VERSION=0.9.0` correctly produced
+  1 failure and exit 1, and a missing `--binary` correctly exited 2.
 - `validate-assets.py --self-test`: all cases pass (synthetic complete set,
   glibc floor via `.gnu.version_r`, tampered checksum detected, glibc 2.41
   rejected, PE32+/AMD64 and PE32/i386 parsing, Mach-O arm64 parsing).
@@ -217,7 +239,10 @@ Not exercised here, and still owed at v0.9.0:
 
 - `platform-smoke.ps1` on Windows (no Windows or PowerShell on the build
   machine; the script is pure ASCII for Windows PowerShell 5.1 encoding
-  safety and mirrors the bash checks step for step). First run is the proof.
+  safety and mirrors the bash checks step for step, including the
+  explicit `CRTALO_SCRIPT=0`, the Rust-engine evaluation, `.com`-shim-first
+  CLI commands, quoted service arguments and process-tree stop). First
+  run is the proof.
 - DMG mount, app bundle and codesign checks on a real Mac (validator SKIP
   off macOS by design).
 - The manual UI checklist above (by design: no GUI automation).
