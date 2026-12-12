@@ -1318,7 +1318,20 @@ mod tests {
         // script's instance-targeting components call names its element
         // element_id in every profile; the legacy editor/live id stays, and
         // neither target is required (the op decides whether one is needed).
-        for profile in [Profile::Editor, Profile::Live] {
+        // The script-first editor lists no direct editing tools: components is
+        // reached as canvas.components inside script (the parity test pins the
+        // binding), while live still lists it directly.
+        assert!(
+            !tools(Profile::Editor)
+                .iter()
+                .any(|t| t["name"] == "components"),
+            "the script-first editor lists no direct components tool"
+        );
+        assert!(
+            crate::canvas_api::registry::script_names().contains(&"components"),
+            "canvas.components covers the editor"
+        );
+        for profile in [Profile::Live] {
             let tool = tools(profile)
                 .into_iter()
                 .find(|tool| tool["name"] == "components")
