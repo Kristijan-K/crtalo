@@ -33,6 +33,7 @@ mod revise;
 pub mod rpc;
 pub mod scenes;
 mod schema;
+pub mod scoped_script;
 pub mod script;
 pub(crate) mod script_ts;
 pub mod segments;
@@ -90,6 +91,7 @@ pub const EDITOR_TOOLS: &[&str] = &[
     "auto_layout",
     "timeline_edit",
     "chart_edit",
+    "script",
     "finish",
     "read_skill",
     "set_mode",
@@ -199,6 +201,7 @@ impl Mode {
                 "picture",
                 "timeline_edit",
                 "chart_edit",
+                "script",
                 "finish",
             ],
             Mode::Annotate => &[
@@ -212,6 +215,7 @@ impl Mode {
                 "diagram",
                 "pins",
                 "callouts",
+                "script",
                 "finish",
             ],
             Mode::Diagram => &[
@@ -235,6 +239,7 @@ impl Mode {
                 "chart_edit",
                 "draw",
                 "fill",
+                "script",
                 "finish",
             ],
             Mode::Tidy => &[
@@ -253,6 +258,7 @@ impl Mode {
                 "fill",
                 "letter",
                 "look",
+                "script",
                 "finish",
             ],
         }
@@ -566,6 +572,11 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "timeline_edit" => timeline_edit::timeline_edit(draft, &arguments, host),
         "chart_edit" => chart_edit::chart_edit(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),
+        // Scoped scripts are dispatched by the editor MCP and live boundaries, which own
+        // the per-job session; a direct call here has no session to run them in.
+        "script" => Ok(ToolResult::error(
+            "script runs through the scoped editor/live runner (ScopedScriptSession), not through call directly; nothing was changed",
+        )),
         "finish" => state::finish(draft, &arguments),
         "canvas_get_state" => state::legacy_get_state(draft, &arguments),
         "canvas_layout_align" => shapes::layout_align(draft, &arguments, host, false),
