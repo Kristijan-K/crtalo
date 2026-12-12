@@ -229,7 +229,7 @@ def _update_ctx(ctx, tool, parsed):
         ctx["document_path"] = ctx.get("document_path")
 
 
-def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep_images=False):
+def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep_images=False, expected_failures=None):
     """Replay example/fixture calls, substituting placeholders from ctx.
 
     Returns a record: {calls:[{index,tool,note,ok,seconds,result,error,skipped,
@@ -240,6 +240,7 @@ def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep
     records = []
     warnings = []
     exports = []
+    expected = set(expected_failures or [])
     started_all = time.time()
     for index, call in enumerate(calls or []):
         tool = call.get("tool")
@@ -264,6 +265,13 @@ def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep
             if is_error:
                 rec["ok"] = False
                 rec["error"] = parsed
+                if index in expected:
+                    # A declared failure (for example a script checkpoint that
+                    # keeps its work) still advances the drawing revision:
+                    # take it from the error answer so the next call in the
+                    # sequence uses the current revision, not a stale one.
+                    rec["expected_failure"] = True
+                    _update_ctx(ctx, tool, parsed)
             else:
                 rec["result"] = parsed
                 _update_ctx(ctx, tool, parsed)
@@ -337,7 +345,18 @@ def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep
             content = res.get("content")
             if isinstance(content, list):
                 script_looks += sum(1 for b in content if isinstance(b, dict) and b.get("type") == "image")
+    document_bytes = 0
+    if ctx.get("document_path") and pathlib.Path(ctx["document_path"]).exists():
+        document_bytes = pathlib.Path(ctx["document_path"]).stat().st_size
+    script_engines = []
+    for r in records:
+        if r["tool"] == "script":
+            src = r.get("result") or r.get("error")
+            if isinstance(src, dict) and isinstance(src.get("engine"), str):
+                script_engines.append(src["engine"])
     meta = {
+        "document_bytes": document_bytes,
+        "script_engines": script_engines,
         "tool_counts": tool_counts,
         "tools": sum(tool_counts.values()),
         "looks": tool_counts.get("look", 0),

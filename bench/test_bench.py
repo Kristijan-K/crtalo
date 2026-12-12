@@ -80,11 +80,20 @@ class ImagesTest(unittest.TestCase):
 
 
 class ExamplesValidationTest(unittest.TestCase):
+    EXPECTED = {
+        "annotate-screenshot", "checkout-plan", "cloud-architecture",
+        "dashboard-linked-charts", "feature-tour-scenes", "fox-sleeping",
+        "import-diagrams", "large-document-bulk-edit", "login-sequence",
+        "login-wireframe", "orders-erd", "presentation-five-slides",
+        "sales-chart", "screenshot-pins-callouts", "script-restyle-existing",
+        "script-rollback-recovery", "teapot-still-life", "timeline-milestones",
+    }
+
     def test_all_shipped_examples_supply_folder(self):
         examples = runner.load_json_dir(ROOT / "skills/crtalo/examples")
-        self.assertEqual(len(examples), 11)
+        self.assertEqual(set(examples), self.EXPECTED)
         expectations = json.loads((HERE / "expectations.json").read_text())
-        self.assertEqual(runner.validate_examples(examples, expectations), [])
+        self.assertEqual(runner.validate_examples(examples, expectations, references_dir=HERE / "references"), [])
         for name, spec in examples.items():
             creating = [c for c in spec["calls"] if c["tool"] in ("canvas_open", "create_drawing")
                         and "id" not in c.get("arguments", {})]
@@ -99,6 +108,69 @@ class ExamplesValidationTest(unittest.TestCase):
             {"note": "n", "tool": "canvas_open", "arguments": {"title": "x"}}]}
         problems = runner.placeholder_problems(spec, "demo")
         self.assertTrue(any("$folder" in p for p in problems), problems)
+
+
+class ExampleReferencesTest(unittest.TestCase):
+    def test_every_example_declares_a_compact_reference(self):
+        expectations = json.loads((HERE / "expectations.json").read_text())
+        for name, expect in expectations.items():
+            ref = expect.get("reference") or {}
+            path = HERE / "references" / ref.get("png", "")
+            self.assertTrue(path.exists(), f"{name}: {path} missing")
+            self.assertTrue(images.is_png(path), f"{name}: not a PNG")
+            self.assertLessEqual(path.stat().st_size, runner.MAX_REFERENCE_BYTES, name)
+
+    def test_missing_reference_is_reported(self):
+        spec = {"title": "t", "about": "a", "calls": [
+            {"note": "n", "tool": "canvas_open", "arguments": {"folder": "$folder"}}]}
+        expect = {"reference": {"png": "nope.png"}}
+        problems = runner._validate_expectation_bits("demo", spec, expect, references_dir=HERE / "references")
+        self.assertTrue(any("missing" in p for p in problems), problems)
+
+    def test_bad_expected_failure_index_is_reported(self):
+        spec = {"calls": [{"tool": "canvas_open"}]}
+        expect = {"reference": {"png": "x.png"}, "expected_failures": [{"index": 9}]}
+        problems = runner._validate_expectation_bits("demo", spec, expect)
+        self.assertTrue(any("expected_failures" in p for p in problems), problems)
+
+
+class ExpectedFailuresTest(unittest.TestCase):
+    def _record(self, calls):
+        return {"meta": {"elements": 3, "looks": 0, "model_called": False, "script_tool_listed": True},
+                "document": {"elements": []}, "exports": [], "calls": calls}
+
+    def _call(self, index, ok, error=None):
+        return {"index": index, "tool": "script", "ok": ok, "error": error,
+                "result": None if error else {}, "skipped": False}
+
+    def test_declared_failure_passes_and_undeclared_fails(self):
+        expect = {"expected_failures": [{"index": 1, "contains": "kept"}]}
+        record = self._record([self._call(0, True), self._call(1, False, {"kept": True})])
+        self.assertEqual(runner._check_expectations("demo", expect, record), [])
+        undeclared = self._record([self._call(0, False, {"boom": 1})])
+        failures = runner._check_expectations("demo", expect, undeclared)
+        self.assertTrue(any("failed" in f for f in failures), failures)
+        succeeded = self._record([self._call(0, True), self._call(1, True)])
+        failures = runner._check_expectations("demo", expect, succeeded)
+        self.assertTrue(any("did not happen" in f for f in failures), failures)
+
+    def test_script_calls_require_the_listed_tool(self):
+        record = self._record([self._call(0, True)])
+        record["meta"]["script_tool_listed"] = False
+        failures = runner._check_expectations("demo", {}, record)
+        self.assertTrue(any("CRTALO_SCRIPT" in f for f in failures), failures)
+
+
+class BaselineTest(unittest.TestCase):
+    def test_committed_baseline_has_no_absolute_binary_path(self):
+        baseline = json.loads((HERE / "baselines" / "perf.json").read_text())
+        self.assertFalse(pathlib.Path(baseline["binary"]).is_absolute(), baseline["binary"])
+        self.assertNotIn("/home/", baseline["binary"])
+        self.assertIn("N shapes + N-1 connectors", baseline["workload"])
+
+    def test_binary_label_strips_directories(self):
+        self.assertEqual(perf.binary_label("/home/someone/bin/crtalo"), "crtalo")
+        self.assertEqual(perf.binary_label("crtalo"), "crtalo")
 
 
 class FixturesValidationTest(unittest.TestCase):

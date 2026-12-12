@@ -1,0 +1,200 @@
+{
+  "title": "Restyle an existing drawing through the script tool",
+  "about": "Starts from a finished grey architecture drawn with ordinary tools, looks, then restyles it by layer in one portable script program: canvas.query finds every rect and database, labels classify services, clients and data stores, and canvas.revise applies a fill, stroke and corner radius per layer. A get_state read-back verifies the styles, then look, finish and export. Requires the script tool (CRTALO_SCRIPT=1 on the service); the program declares everything it uses, so it runs unchanged on the TS and Rust engines.",
+  "calls": [
+    {
+      "note": "Open a diagram canvas whose drawing will be restyled in place",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Architecture to restyle",
+        "brief": "messy architecture diagram in greys that will be restyled by layer",
+        "mode": "diagram",
+        "size": [
+          1400,
+          800
+        ],
+        "theme": "light"
+      }
+    },
+    {
+      "note": "The existing drawing: six grey boxes and three bound arrows, as an earlier session left it",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "web",
+            "kind": "rect",
+            "at": [
+              80,
+              180
+            ],
+            "box": [
+              220,
+              90
+            ],
+            "label": "Web client",
+            "color": "#868e96",
+            "fill": "#f1f3f5"
+          },
+          {
+            "id": "api",
+            "kind": "rect",
+            "at": [
+              420,
+              180
+            ],
+            "box": [
+              220,
+              90
+            ],
+            "label": "API service",
+            "color": "#868e96",
+            "fill": "#f1f3f5"
+          },
+          {
+            "id": "worker",
+            "kind": "rect",
+            "at": [
+              420,
+              420
+            ],
+            "box": [
+              220,
+              90
+            ],
+            "label": "Worker service",
+            "color": "#868e96",
+            "fill": "#f1f3f5"
+          },
+          {
+            "id": "queue",
+            "kind": "rect",
+            "at": [
+              760,
+              180
+            ],
+            "box": [
+              220,
+              90
+            ],
+            "label": "Queue",
+            "color": "#868e96",
+            "fill": "#f1f3f5"
+          },
+          {
+            "id": "orders_db",
+            "kind": "database",
+            "at": [
+              80,
+              420
+            ],
+            "box": [
+              220,
+              90
+            ],
+            "label": "Orders DB",
+            "color": "#868e96",
+            "fill": "#f1f3f5"
+          },
+          {
+            "id": "cache",
+            "kind": "database",
+            "at": [
+              760,
+              420
+            ],
+            "box": [
+              220,
+              90
+            ],
+            "label": "Cache DB",
+            "color": "#868e96",
+            "fill": "#f1f3f5"
+          }
+        ],
+        "arrows": [
+          {
+            "id": "r1",
+            "from": "web",
+            "to": "api",
+            "label": "HTTPS"
+          },
+          {
+            "id": "r2",
+            "from": "api",
+            "to": "queue",
+            "label": "publish"
+          },
+          {
+            "id": "r3",
+            "from": "api",
+            "to": "orders_db",
+            "label": "SQL"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Look at the grey original",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Restyle every layer through one script program: query rects and databases, classify by label, revise style per layer. Needs the script tool (CRTALO_SCRIPT=1); the program is portable: it declares everything it uses, so it runs the same on both engines.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "const rects = canvas.query({ kind: 'rect', projection: 'brief' });\nconst dbs = canvas.query({ kind: 'database', projection: 'brief' });\nfunction byLabel(items, needle) { return items.filter(function (e) { return e.label && e.label.indexOf(needle) >= 0; }).map(function (e) { return e.id; }); }\nconst services = byLabel(rects, 'service');\nconst clients = byLabel(rects, 'client');\nconst dataIds = dbs.map(function (e) { return e.id; });\nif (services.length === 0) throw new Error('no service rects found to restyle');\ncanvas.revise({ style: [{ ids: services, fill: '#e7f5ff', color: '#1971c2', corner_radius: 10 }] });\ncanvas.revise({ style: [{ ids: clients, fill: '#fff4e6', color: '#e8833a', corner_radius: 10 }] });\ncanvas.revise({ style: [{ ids: dataIds, fill: '#ebfbee', color: '#2f9e44', corner_radius: 6 }] });\nreturn { rects: rects.length, databases: dbs.length, services: services, clients: clients, data: dataIds };"
+      }
+    },
+    {
+      "note": "Read the key boxes back at full detail to verify the new fills and strokes",
+      "tool": "get_state",
+      "arguments": {
+        "id": "$drawing",
+        "ids": [
+          "api",
+          "web",
+          "orders_db"
+        ]
+      }
+    },
+    {
+      "note": "Look at the restyled drawing",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Existing architecture restyled by layer through one script program"
+      }
+    },
+    {
+      "note": "Export the page",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "width": 1400,
+        "theme": "light"
+      }
+    }
+  ]
+}

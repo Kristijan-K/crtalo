@@ -1,0 +1,1013 @@
+{
+  "title": "Five-slide presentation with intros and speaker notes",
+  "about": "Builds a five-slide deck on one wide canvas, each slide designed differently (dark title, problem with stat cards, plan flow, evidence bars, decision close). Frames one scene per slide with its own timing, transition and private speaker notes, turns slide introductions on so each slide draws itself in during presentation, checks every slide by scene and the slides preferences by get_state, then exports a capped-width PNG still and a one-page-per-scene PDF.",
+  "calls": [
+    {
+      "note": "Open a very wide diagram canvas: five 1280x720 slides side by side with gaps",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Faster quotes pilot",
+        "brief": "five-slide presentation: faster quotes pilot for the operations review",
+        "mode": "diagram",
+        "size": [
+          6800,
+          800
+        ],
+        "paper": "#f8f9fa",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Build all five distinctly designed slides in one shapes call: dark title, problem with stat cards, plan flow, evidence bars, dark-green decision",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "s1_bg",
+            "kind": "rect",
+            "at": [
+              40,
+              40
+            ],
+            "box": [
+              1280,
+              720
+            ],
+            "label": "",
+            "fill": "#12263a",
+            "color": "#12263a"
+          },
+          {
+            "id": "s1_title",
+            "kind": "text",
+            "at": [
+              130,
+              280
+            ],
+            "box": [
+              1100,
+              90
+            ],
+            "label": "Faster quotes, fewer stalls",
+            "font_size": 56,
+            "text_color": "#ffffff"
+          },
+          {
+            "id": "s1_sub",
+            "kind": "text",
+            "at": [
+              130,
+              380
+            ],
+            "box": [
+              1100,
+              60
+            ],
+            "label": "A one-team pilot for the spring release",
+            "font_size": 28,
+            "text_color": "#ffffff"
+          },
+          {
+            "id": "s1_pill",
+            "kind": "rect",
+            "at": [
+              130,
+              160
+            ],
+            "box": [
+              340,
+              48
+            ],
+            "label": "Review - spring operations",
+            "fill": "#f2b134",
+            "color": "#12263a",
+            "text_color": "#12263a"
+          },
+          {
+            "id": "s1_strip",
+            "kind": "rect",
+            "at": [
+              40,
+              724
+            ],
+            "box": [
+              1280,
+              36
+            ],
+            "label": "",
+            "fill": "#f2b134",
+            "color": "#f2b134"
+          },
+          {
+            "id": "s1_foot",
+            "kind": "text",
+            "at": [
+              130,
+              640
+            ],
+            "box": [
+              900,
+              40
+            ],
+            "label": "Prepared for the operations review",
+            "font_size": 20,
+            "text_color": "#ffffff"
+          },
+          {
+            "id": "s2_bg",
+            "kind": "rect",
+            "at": [
+              1400,
+              40
+            ],
+            "box": [
+              1280,
+              720
+            ],
+            "label": "",
+            "fill": "#ffffff",
+            "color": "#ced4da"
+          },
+          {
+            "id": "s2_title",
+            "kind": "text",
+            "at": [
+              1470,
+              100
+            ],
+            "box": [
+              1100,
+              70
+            ],
+            "label": "Quotes take days, not minutes",
+            "font_size": 40
+          },
+          {
+            "id": "s2_b1",
+            "kind": "text",
+            "at": [
+              1470,
+              230
+            ],
+            "box": [
+              640,
+              50
+            ],
+            "label": "- Buyers wait for a price before they commit",
+            "font_size": 24
+          },
+          {
+            "id": "s2_b2",
+            "kind": "text",
+            "at": [
+              1470,
+              300
+            ],
+            "box": [
+              640,
+              50
+            ],
+            "label": "- Every quote is typed by hand, in email",
+            "font_size": 24
+          },
+          {
+            "id": "s2_b3",
+            "kind": "text",
+            "at": [
+              1470,
+              370
+            ],
+            "box": [
+              640,
+              50
+            ],
+            "label": "- Two competitors already answer same-day",
+            "font_size": 24
+          },
+          {
+            "id": "s2_card1",
+            "kind": "rect",
+            "at": [
+              2180,
+              210
+            ],
+            "box": [
+              420,
+              150
+            ],
+            "label": "",
+            "fill": "#fff4e6",
+            "color": "#e8833a"
+          },
+          {
+            "id": "s2_num1",
+            "kind": "text",
+            "at": [
+              2210,
+              262
+            ],
+            "box": [
+              360,
+              70
+            ],
+            "label": "3.2 days",
+            "font_size": 44
+          },
+          {
+            "id": "s2_card2",
+            "kind": "rect",
+            "at": [
+              2180,
+              400
+            ],
+            "box": [
+              420,
+              150
+            ],
+            "label": "",
+            "fill": "#ffe3e3",
+            "color": "#e03131"
+          },
+          {
+            "id": "s2_num2",
+            "kind": "text",
+            "at": [
+              2210,
+              452
+            ],
+            "box": [
+              360,
+              70
+            ],
+            "label": "18 percent",
+            "font_size": 44
+          },
+          {
+            "id": "s3_bg",
+            "kind": "rect",
+            "at": [
+              2760,
+              40
+            ],
+            "box": [
+              1280,
+              720
+            ],
+            "label": "",
+            "fill": "#e7f5ff",
+            "color": "#1971c2"
+          },
+          {
+            "id": "s3_title",
+            "kind": "text",
+            "at": [
+              2830,
+              100
+            ],
+            "box": [
+              1100,
+              70
+            ],
+            "label": "One pilot, four steps",
+            "font_size": 40
+          },
+          {
+            "id": "s3_step0",
+            "kind": "rect",
+            "at": [
+              2830,
+              340
+            ],
+            "box": [
+              240,
+              110
+            ],
+            "label": "",
+            "fill": "#ffffff",
+            "color": "#1971c2"
+          },
+          {
+            "id": "s3_num0",
+            "kind": "text",
+            "at": [
+              2850,
+              290
+            ],
+            "box": [
+              60,
+              50
+            ],
+            "label": "1",
+            "font_size": 32
+          },
+          {
+            "id": "s3_step1",
+            "kind": "rect",
+            "at": [
+              3130,
+              340
+            ],
+            "box": [
+              240,
+              110
+            ],
+            "label": "",
+            "fill": "#d0ebff",
+            "color": "#1971c2"
+          },
+          {
+            "id": "s3_num1",
+            "kind": "text",
+            "at": [
+              3150,
+              290
+            ],
+            "box": [
+              60,
+              50
+            ],
+            "label": "2",
+            "font_size": 32
+          },
+          {
+            "id": "s3_step2",
+            "kind": "rect",
+            "at": [
+              3430,
+              340
+            ],
+            "box": [
+              240,
+              110
+            ],
+            "label": "",
+            "fill": "#b2d8ff",
+            "color": "#1971c2"
+          },
+          {
+            "id": "s3_num2",
+            "kind": "text",
+            "at": [
+              3450,
+              290
+            ],
+            "box": [
+              60,
+              50
+            ],
+            "label": "3",
+            "font_size": 32
+          },
+          {
+            "id": "s3_step3",
+            "kind": "rect",
+            "at": [
+              3730,
+              340
+            ],
+            "box": [
+              240,
+              110
+            ],
+            "label": "",
+            "fill": "#a5d8ff",
+            "color": "#1971c2"
+          },
+          {
+            "id": "s3_num3",
+            "kind": "text",
+            "at": [
+              3750,
+              290
+            ],
+            "box": [
+              60,
+              50
+            ],
+            "label": "4",
+            "font_size": 32
+          },
+          {
+            "id": "s3_note",
+            "kind": "text",
+            "at": [
+              2830,
+              560
+            ],
+            "box": [
+              1100,
+              50
+            ],
+            "label": "Same templates the team already uses - no new tool to learn",
+            "font_size": 24
+          },
+          {
+            "id": "s4_bg",
+            "kind": "rect",
+            "at": [
+              4120,
+              40
+            ],
+            "box": [
+              1280,
+              720
+            ],
+            "label": "",
+            "fill": "#ffffff",
+            "color": "#ced4da"
+          },
+          {
+            "id": "s4_title",
+            "kind": "text",
+            "at": [
+              4190,
+              100
+            ],
+            "box": [
+              1100,
+              70
+            ],
+            "label": "Pilot teams replied four times faster",
+            "font_size": 40
+          },
+          {
+            "id": "s4_bar0",
+            "kind": "rect",
+            "at": [
+              4260,
+              184
+            ],
+            "box": [
+              170,
+              416
+            ],
+            "label": "",
+            "fill": "#868e96",
+            "color": "#868e96"
+          },
+          {
+            "id": "s4_val0",
+            "kind": "text",
+            "at": [
+              4260,
+              132
+            ],
+            "box": [
+              170,
+              44
+            ],
+            "label": "3.2 days",
+            "font_size": 26
+          },
+          {
+            "id": "s4_bar1",
+            "kind": "rect",
+            "at": [
+              4560,
+              353
+            ],
+            "box": [
+              170,
+              247
+            ],
+            "label": "",
+            "fill": "#74c0fc",
+            "color": "#74c0fc"
+          },
+          {
+            "id": "s4_val1",
+            "kind": "text",
+            "at": [
+              4560,
+              301
+            ],
+            "box": [
+              170,
+              44
+            ],
+            "label": "1.9 days",
+            "font_size": 26
+          },
+          {
+            "id": "s4_bar2",
+            "kind": "rect",
+            "at": [
+              4860,
+              457
+            ],
+            "box": [
+              170,
+              143
+            ],
+            "label": "",
+            "fill": "#4dabf7",
+            "color": "#4dabf7"
+          },
+          {
+            "id": "s4_val2",
+            "kind": "text",
+            "at": [
+              4860,
+              405
+            ],
+            "box": [
+              170,
+              44
+            ],
+            "label": "1.1 days",
+            "font_size": 26
+          },
+          {
+            "id": "s4_bar3",
+            "kind": "rect",
+            "at": [
+              5160,
+              496
+            ],
+            "box": [
+              170,
+              104
+            ],
+            "label": "",
+            "fill": "#1971c2",
+            "color": "#1971c2"
+          },
+          {
+            "id": "s4_val3",
+            "kind": "text",
+            "at": [
+              5160,
+              444
+            ],
+            "box": [
+              170,
+              44
+            ],
+            "label": "0.8 days",
+            "font_size": 26
+          },
+          {
+            "id": "s4_note",
+            "kind": "text",
+            "at": [
+              4190,
+              650
+            ],
+            "box": [
+              1100,
+              44
+            ],
+            "label": "Median first-quote time, pilot team only",
+            "font_size": 22
+          },
+          {
+            "id": "s5_bg",
+            "kind": "rect",
+            "at": [
+              5480,
+              40
+            ],
+            "box": [
+              1280,
+              720
+            ],
+            "label": "",
+            "fill": "#123332",
+            "color": "#123332"
+          },
+          {
+            "id": "s5_title",
+            "kind": "text",
+            "at": [
+              5550,
+              110
+            ],
+            "box": [
+              1100,
+              80
+            ],
+            "label": "Approve the pilot this week",
+            "font_size": 44,
+            "text_color": "#ffffff"
+          },
+          {
+            "id": "s5_r1",
+            "kind": "rect",
+            "at": [
+              5550,
+              250
+            ],
+            "box": [
+              1000,
+              84
+            ],
+            "label": "1  Name the pilot owner",
+            "fill": "#1d4b4a",
+            "color": "#63e6be",
+            "text_color": "#ffffff"
+          },
+          {
+            "id": "s5_r2",
+            "kind": "rect",
+            "at": [
+              5550,
+              360
+            ],
+            "box": [
+              1000,
+              84
+            ],
+            "label": "2  Confirm the template library",
+            "fill": "#1d4b4a",
+            "color": "#63e6be",
+            "text_color": "#ffffff"
+          },
+          {
+            "id": "s5_r3",
+            "kind": "rect",
+            "at": [
+              5550,
+              470
+            ],
+            "box": [
+              1000,
+              84
+            ],
+            "label": "3  Book the week-6 review",
+            "fill": "#1d4b4a",
+            "color": "#63e6be",
+            "text_color": "#ffffff"
+          },
+          {
+            "id": "s5_pill",
+            "kind": "rect",
+            "at": [
+              5550,
+              610
+            ],
+            "box": [
+              420,
+              54
+            ],
+            "label": "Decision needed by Friday",
+            "fill": "#63e6be",
+            "color": "#123332",
+            "text_color": "#123332"
+          },
+          {
+            "id": "s2_card1_t",
+            "kind": "text",
+            "at": [
+              810,
+              222
+            ],
+            "box": [
+              360,
+              36
+            ],
+            "label": "Median quote time",
+            "font_size": 20
+          },
+          {
+            "id": "s2_card2_t",
+            "kind": "text",
+            "at": [
+              810,
+              412
+            ],
+            "box": [
+              360,
+              36
+            ],
+            "label": "Leave after a slow reply",
+            "font_size": 20
+          },
+          {
+            "id": "s3_name0",
+            "kind": "text",
+            "at": [
+              2846,
+              374
+            ],
+            "box": [
+              208,
+              44
+            ],
+            "label": "Pick one team",
+            "font_size": 20
+          },
+          {
+            "id": "s3_name1",
+            "kind": "text",
+            "at": [
+              3146,
+              374
+            ],
+            "box": [
+              208,
+              44
+            ],
+            "label": "Template library",
+            "font_size": 20
+          },
+          {
+            "id": "s3_name2",
+            "kind": "text",
+            "at": [
+              3446,
+              374
+            ],
+            "box": [
+              208,
+              44
+            ],
+            "label": "Measure weekly",
+            "font_size": 20
+          },
+          {
+            "id": "s3_name3",
+            "kind": "text",
+            "at": [
+              3746,
+              374
+            ],
+            "box": [
+              208,
+              44
+            ],
+            "label": "Review at week 6",
+            "font_size": 20
+          },
+          {
+            "id": "s4_cat0",
+            "kind": "text",
+            "at": [
+              4260,
+              604
+            ],
+            "box": [
+              170,
+              36
+            ],
+            "label": "Before",
+            "font_size": 22
+          },
+          {
+            "id": "s4_cat1",
+            "kind": "text",
+            "at": [
+              4560,
+              604
+            ],
+            "box": [
+              170,
+              36
+            ],
+            "label": "Week 2",
+            "font_size": 22
+          },
+          {
+            "id": "s4_cat2",
+            "kind": "text",
+            "at": [
+              4860,
+              604
+            ],
+            "box": [
+              170,
+              36
+            ],
+            "label": "Week 4",
+            "font_size": 22
+          },
+          {
+            "id": "s4_cat3",
+            "kind": "text",
+            "at": [
+              5160,
+              604
+            ],
+            "box": [
+              170,
+              36
+            ],
+            "label": "Week 6",
+            "font_size": 22
+          }
+        ],
+        "arrows": [
+          {
+            "id": "s3_a0",
+            "from": "s3_step0",
+            "to": "s3_step1"
+          },
+          {
+            "id": "s3_a1",
+            "from": "s3_step1",
+            "to": "s3_step2"
+          },
+          {
+            "id": "s3_a2",
+            "from": "s3_step2",
+            "to": "s3_step3"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Frame one scene per slide, in order, with per-slide timing, transitions and private speaker notes",
+      "tool": "scenes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "set": [
+          {
+            "id": "slide1",
+            "at": [
+              40,
+              40
+            ],
+            "box": [
+              1280,
+              720
+            ],
+            "label": "Title - faster quotes",
+            "show_for": 4,
+            "transition": "glide",
+            "notes": "Open with the promise, not the process. Faster quotes, fewer stalls: the pilot in one sentence, then move on."
+          },
+          {
+            "id": "slide2",
+            "at": [
+              1400,
+              40
+            ],
+            "box": [
+              1280,
+              720
+            ],
+            "label": "The problem",
+            "show_for": 7,
+            "transition": "cut",
+            "notes": "Name the cost of waiting: 3.2 days median and 18 percent of buyers gone. If challenged, the medians are from last quarter, pilot team excluded."
+          },
+          {
+            "id": "slide3",
+            "at": [
+              2760,
+              40
+            ],
+            "box": [
+              1280,
+              720
+            ],
+            "label": "The plan",
+            "show_for": 7,
+            "transition": "glide",
+            "notes": "Four steps only. Stress step 2: the templates already exist, so setup is days of curation, not a software project."
+          },
+          {
+            "id": "slide4",
+            "at": [
+              4120,
+              40
+            ],
+            "box": [
+              1280,
+              720
+            ],
+            "label": "Evidence from the pilot",
+            "show_for": 8,
+            "transition": "glide",
+            "notes": "Walk the bars left to right and pause on week 6. The claim is speed at pilot scale; company-wide rollout needs the week-6 review."
+          },
+          {
+            "id": "slide5",
+            "at": [
+              5480,
+              40
+            ],
+            "box": [
+              1280,
+              720
+            ],
+            "label": "Decision",
+            "show_for": 6,
+            "transition": "cut",
+            "notes": "Close with one ask: approve this week, owner named Friday. Stop talking after the ask and take questions."
+          }
+        ],
+        "order": [
+          "slide1",
+          "slide2",
+          "slide3",
+          "slide4",
+          "slide5"
+        ]
+      }
+    },
+    {
+      "note": "Turn slide introductions on (each slide draws itself in, with the pencil) and start presentations showing the speaker notes",
+      "tool": "scenes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "slides": {
+          "intro": true,
+          "intro_duration": 3,
+          "intro_speed": 2,
+          "intro_pencil": true,
+          "show_notes": true,
+          "controls": "full",
+          "show_for": 6,
+          "auto_advance": false,
+          "loop": false
+        }
+      }
+    },
+    {
+      "note": "Read back the slide preferences with get_state: its slides object should report intro true and show_for 6",
+      "tool": "get_state",
+      "arguments": {
+        "id": "$drawing"
+      }
+    },
+    {
+      "note": "Check slide 1 framing exactly as the audience will see it",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "slide1",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Check slide 2 framing exactly as the audience will see it",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "slide2",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Check slide 3 framing exactly as the audience will see it",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "slide3",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Check slide 4 framing exactly as the audience will see it",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "slide4",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Check slide 5 framing exactly as the audience will see it",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "slide5",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish the deck",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Five-slide pilot deck with intros, notes and per-slide timing"
+      }
+    },
+    {
+      "note": "Export a compact still of the whole deck (width capped so the reference stays a thumbnail)",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "width": 2400,
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Export the deck as a PDF, one page per scene in slide order",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "pdf",
+        "pages": "scenes"
+      }
+    }
+  ]
+}

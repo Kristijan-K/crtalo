@@ -134,6 +134,34 @@ pub const FILES: &[File] = &[
         path: "examples/feature-tour-scenes.json",
         text: include_str!("../../skills/crtalo/examples/feature-tour-scenes.json"),
     },
+    File {
+        path: "examples/presentation-five-slides.json",
+        text: include_str!("../../skills/crtalo/examples/presentation-five-slides.json"),
+    },
+    File {
+        path: "examples/dashboard-linked-charts.json",
+        text: include_str!("../../skills/crtalo/examples/dashboard-linked-charts.json"),
+    },
+    File {
+        path: "examples/timeline-milestones.json",
+        text: include_str!("../../skills/crtalo/examples/timeline-milestones.json"),
+    },
+    File {
+        path: "examples/script-restyle-existing.json",
+        text: include_str!("../../skills/crtalo/examples/script-restyle-existing.json"),
+    },
+    File {
+        path: "examples/screenshot-pins-callouts.json",
+        text: include_str!("../../skills/crtalo/examples/screenshot-pins-callouts.json"),
+    },
+    File {
+        path: "examples/large-document-bulk-edit.json",
+        text: include_str!("../../skills/crtalo/examples/large-document-bulk-edit.json"),
+    },
+    File {
+        path: "examples/script-rollback-recovery.json",
+        text: include_str!("../../skills/crtalo/examples/script-rollback-recovery.json"),
+    },
 ];
 
 /// The file at this path inside the skill folder.
@@ -180,9 +208,22 @@ mod tests {
     }
 
     fn headless_tool(name: &str) -> Option<Value> {
-        tools(Profile::Headless)
+        let found = tools(Profile::Headless)
             .into_iter()
-            .find(|tool| tool["name"] == name)
+            .find(|tool| tool["name"] == name);
+        if found.is_some() || name != "script" {
+            return found;
+        }
+        // The script tool is listed only while CRTALO_SCRIPT is on (off by
+        // default), but script examples must still schema-check in a plain
+        // `cargo test`: borrow its definition with scripting forced on for
+        // this thread, then hand the setting back.
+        crate::canvas_api::script::force_enabled(Some(true));
+        let found = tools(Profile::Headless)
+            .into_iter()
+            .find(|tool| tool["name"] == name);
+        crate::canvas_api::script::force_enabled(None);
+        found
     }
 
     /// Every file under a folder, as paths relative to it with / separators.
@@ -409,6 +450,10 @@ mod tests {
     #[test]
     fn tools_md_documents_every_tool_and_argument() {
         let doc = file("tools.md").expect("tools.md").text;
+        // Check the script tool's section too, even though a default server
+        // (and a plain `cargo test`) runs with scripting off: force it on
+        // for this thread so its arguments are documented either way.
+        crate::canvas_api::script::force_enabled(Some(true));
         for tool in tools(Profile::Headless) {
             let name = tool["name"].as_str().expect("tool name");
             let heading = format!("### \u{60}{name}\u{60}");
@@ -427,6 +472,7 @@ mod tests {
                 );
             }
         }
+        crate::canvas_api::script::force_enabled(None);
     }
 
     #[test]
@@ -482,6 +528,14 @@ mod tests {
         for (name, spec) in examples() {
             let mut draft: Option<Draft> = None;
             let mut host = Recorder::default();
+            // Per-call script state for this example, kept the way the
+            // headless service keeps a drawing's library, memory and (TS)
+            // session between script calls.
+            let mut script_library = String::new();
+            let mut script_memory = serde_json::Map::new();
+            let mut script_session: Option<Vec<u8>> = None;
+            let mut script_failures = 0usize;
+            let mut script_recovered = false;
             for (i, call) in spec["calls"].as_array().expect("calls").iter().enumerate() {
                 let tool = call["tool"].as_str().expect("tool");
                 let revision = draft.as_ref().map_or(0, |draft| draft.revision);
@@ -503,9 +557,77 @@ mod tests {
                         let result = run(current, tool, &arguments, &mut host);
                         assert!(!result.error, "{name} call {i} ({tool}): {}", result.value);
                     }
+                    "script" => {
+                        let current = draft.as_mut().unwrap_or_else(|| {
+                            panic!("{name} call {i}: script before canvas_open")
+                        });
+                        if let Some(map) = arguments.as_object_mut() {
+                            map.remove("id");
+                            map.remove("revision");
+                        }
+                        let library_given = arguments
+                            .get("library")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                        let code = arguments
+                            .get("code")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        let keep =
+                            arguments.get("on_error").and_then(Value::as_str) != Some("rollback");
+                        let reset = arguments
+                            .get("reset")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let library_now = library_given
+                            .clone()
+                            .unwrap_or_else(|| script_library.clone());
+                        let context = crate::canvas_api::script::Context {
+                            library: library_now.clone(),
+                            memory: script_memory.clone(),
+                            session: if reset || library_given.is_some() {
+                                None
+                            } else {
+                                script_session.clone()
+                            },
+                            reset,
+                            library_given: library_given.is_some(),
+                            key: name.to_owned(),
+                            keep,
+                        };
+                        let outcome =
+                            crate::canvas_api::script::run_in(current, &code, &context, &mut host);
+                        if outcome.ok {
+                            if script_failures > 0 {
+                                script_recovered = true;
+                            }
+                            script_library = library_now;
+                            script_memory = outcome.memory.clone();
+                            script_session = outcome.session.clone();
+                        } else if outcome.kept {
+                            // A kept checkpoint is a demonstrated recovery
+                            // step, not a test failure: the example must go
+                            // on to a successful script call (checked below)
+                            // and the bench service tests pin down which
+                            // call index fails and how.
+                            script_failures += 1;
+                            script_library = library_now;
+                            script_memory = outcome.memory.clone();
+                            script_session = outcome.session.clone();
+                        } else {
+                            // Rolled back whole: drawing, library and memory
+                            // are as they were before the call.
+                            script_failures += 1;
+                        }
+                    }
                     _ => {}
                 }
             }
+            assert!(
+                script_failures == 0 || script_recovered,
+                "{name}: a script call failed (kept or rolled back) but no later script call succeeded to recover"
+            );
         }
     }
 

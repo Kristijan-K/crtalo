@@ -1,0 +1,81 @@
+{
+  "title": "Large document: paged query and full bulk edit",
+  "about": "Builds a 384-task board whose saved document is well over the 120000-byte budget of a single get_state page, so a naive full listing would silently stop early. Shows the two safe readings side by side: ordinary get_state query paging (page.total counts every Pending match, page.next_offset walks the rest) and, in a portable script program, canvas.query returning all 288 Pending ids at once, chunked revise restyling every one, and follow-up queries proving none was missed and Done tasks were untouched. Requires the script tool (CRTALO_SCRIPT=1).",
+  "calls": [
+    {
+      "note": "Open a diagram canvas for a large backlog board (384 tasks; the saved document passes the 120 KB page budget of one get_state answer)",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Backlog board",
+        "brief": "large backlog board of pending and done tasks to query and bulk-edit",
+        "mode": "diagram",
+        "size": [
+          1400,
+          1100
+        ],
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Build the board in batches through one script program. Needs the script tool (CRTALO_SCRIPT=1); portable on both engines.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "const total = 384;\nconst cols = 16;\nconst all = [];\nfor (let i = 0; i < total; i++) {\n  const c = i % cols;\n  const r = Math.floor(i / cols);\n  const pending = (i % 4) !== 0;\n  all.push({ id: 'task' + i, kind: 'rect', at: [40 + c * 82, 40 + r * 44], box: [74, 36], label: (pending ? 'Pending task ' : 'Done task ') + i, fill: pending ? '#eeebff' : '#ebfbee', color: pending ? '#5541bf' : '#2f9e44', font_size: 11 });\n}\nfor (let i = 0; i < all.length; i += 48) canvas.shapes({ shapes: all.slice(i, i + 48) });\nreturn { built: all.length };"
+      }
+    },
+    {
+      "note": "Query one bounded page with ordinary get_state: page.total counts all 288 Pending matches even though this page carries 50 (walk page.next_offset to reach the rest).",
+      "tool": "get_state",
+      "arguments": {
+        "id": "$drawing",
+        "query": {
+          "kind": "rect",
+          "label_prefix": "Pending",
+          "projection": "ids"
+        },
+        "limit": 50
+      }
+    },
+    {
+      "note": "Bulk-edit every Pending task, not just the first page: canvas.query pages internally and returns all matches, then chunked revise calls restyle them all.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "const pending = canvas.query({ kind: 'rect', label_prefix: 'Pending', projection: 'ids' });\nif (!Array.isArray(pending)) throw new Error('query did not return every match as a list');\nfor (let i = 0; i < pending.length; i += 60) canvas.revise({ style: [{ ids: pending.slice(i, i + 60), fill: '#112233', color: '#0b7285' }] });\nconst restyled = canvas.query({ kind: 'rect', style: { fill: '#112233' }, projection: 'ids' });\nconst pendingLeft = canvas.query({ kind: 'rect', label_prefix: 'Pending', style: { fill: '#eeebff' }, projection: 'ids' });\nconst done = canvas.query({ kind: 'rect', label_prefix: 'Done', projection: 'ids' });\nreturn { found: pending.length, restyled: restyled.length, pendingLeft: pendingLeft.length, done: done.length };"
+      }
+    },
+    {
+      "note": "Look at the board: every third task stays green (Done), the rest are restyled dark teal",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Backlog board over the 120 KB page budget: all Pending tasks found by paging and restyled in bulk"
+      }
+    },
+    {
+      "note": "Export the page",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "width": 1400,
+        "theme": "light"
+      }
+    }
+  ]
+}

@@ -8,7 +8,7 @@ Full how-to: `bench/README.md`.
 
 ```sh
 python3 bench/run.py validate                                   # offline checks
-python3 bench/run.py examples --skip-video [--only a,b]         # 11 skill examples, isolated service
+python3 bench/run.py examples --skip-video [--only a,b]         # 18 skill examples, isolated service
 python3 bench/run.py fixtures [--update-references]             # deterministic fixtures + reference PNGs
 python3 bench/run.py perf [--sizes 100,500,1000,5000] [--repeat N]
       [--compare-baseline bench/baselines/perf.json --strict]
@@ -71,6 +71,6 @@ learn in the app; no key names are introduced.
   `fixtures --update-references` after intended render changes.
 - Deterministic visual proxies detect blank/broken output only; aesthetic
   quality is the human rubric.
-- The TS script fixture is skipped when neither bun nor node is on PATH.
+- TS-engine examples/fixtures are explicit SKIPs (counted, with reason) when neither bun nor node is on PATH; ordinary examples run with scripting off. Reference PNGs live in bench/references/ (examples, capped at 600000 bytes) and bench/fixtures/references/ (fixtures). Perf workloads are N shapes + N-1 connectors; the committed baseline records the binary by base name only.
 - Selected-model runs measure whatever the user's transport drove; the
   harness neither chooses a model nor calls one itself.

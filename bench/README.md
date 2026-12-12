@@ -15,15 +15,16 @@ for every run: if anything tried to call a model, the run is marked failed.
 python3 bench/run.py validate
 python3 -m unittest discover -s bench -p 'test_*.py'
 
-# Replay the 11 shipped skill examples on a real isolated service
+# Replay the 18 shipped skill examples on a real isolated service
 python3 bench/run.py examples --skip-video            # add --only fox-sleeping,login-sequence
+python3 bench/run.py examples --update-references --only sales-chart   # regenerate one reference PNG
 
 # Deterministic fixtures (ordinary tools + script tool on both engines),
 # with reference-PNG comparison
 python3 bench/run.py fixtures
 python3 bench/run.py fixtures --update-references      # regenerate references after an intended render change
 
-# Workload/perf baselines: 100 / 500 / 1000 / 5000 elements
+# Workload/perf baselines: N shapes + N-1 connectors at N = 100 / 500 / 1000 / 5000
 python3 bench/run.py perf --repeat 2
 python3 bench/run.py perf --sizes 100,500 --compare-baseline bench/baselines/perf.json --strict
 python3 bench/run.py perf --update-baseline bench/baselines/perf.json   # regenerate (machine-specific)
@@ -52,10 +53,11 @@ output. Exit codes: 0 pass, 1 check/regression failure, 2 refused opt-in run.
 | `crtalo_bench/assertions.py` | JSON assertion mini-language over `{document, results, meta}` |
 | `crtalo_bench/images.py` | Pure-stdlib PNG decode/compare, tiny fixture picture, ink/colour stats |
 | `crtalo_bench/scorecard.py` | Completeness scoring, human rubric merge, visual proxies, regression comparison |
-| `crtalo_bench/perf.py` | 100/500/1000/5000 workloads, build/read/render timings, baselines |
+| `crtalo_bench/perf.py` | N shapes + N-1 connectors workloads (N=100/500/1000/5000), build/read/render timings, baselines (binary recorded by base name only) |
 | `crtalo_bench/quality.py` | Prompt catalogue handling, opt-in transport runs, transcript scoring |
 | `prompts.json` | Fixed representative prompts (10) with deterministic expectations + human rubrics |
-| `expectations.json` | Per-example invariants for the 11 skill examples |
+| `expectations.json` | Per-example invariants for the 18 skill examples: counts, labels, assertions, expected failures, engine, reference |
+| `references/*.png` | Compact rendered reference PNG for every skill example (regenerate with `examples --update-references`) |
 | `fixtures/*.json` + `fixtures/references/*.png` | Offline deterministic scenarios (ordinary diagram/hand/chart; script on TS and Rust engines) |
 | `baselines/perf.json` | Perf baseline generated on one machine (see its `note`) |
 
@@ -94,6 +96,23 @@ itself only if the transport did not), and scores deterministically.
 A worked fake (non-model) transport is just any script that drives the
 service the same way and prints a transcript.
 
+## Examples and fixtures: expectations, engines, expected failures
+
+An expectations entry (or a fixture) may carry `assertions` (the mini
+language over document/results/meta/exports), `expected_failures`
+(`[{index, contains}]`: that call must fail and its failure must contain
+the substring; undeclared failures fail, declared non-failures fail),
+`engine` (`ts`/`rust` to force a script engine; a `ts` item with no
+bun/node runtime is an explicit SKIP with a reason, counted in the
+summary) and `reference` (`{png, pixel_tolerance, max_differing_share}`;
+examples resolve under `bench/references/`, fixtures under
+`bench/fixtures/references/`). Every example declares a reference;
+`validate` fails on a missing or >600000-byte reference PNG, and
+`examples`/`fixtures` compare renders unless `--skip-reference` is given
+(recorded as skipped, never silent). Script examples are recognised by
+their calls and opt the isolated service into `CRTALO_SCRIPT=1`; ordinary
+examples run with scripting off.
+
 ## Fixture format
 
 Same call format as `skills/crtalo/examples/*.json` (title/about/calls,
@@ -112,5 +131,7 @@ Same call format as `skills/crtalo/examples/*.json` (title/about/calls,
 - Visual proxies (ink coverage, colour variety) detect blank/broken renders;
   they do not judge quality — that is the human rubric's job.
 - `corrections` is a heuristic over the transcript tool sequence.
-- The TS script fixture is skipped (not failed) when neither bun nor node
-  is on PATH.
+- TS-engine examples/fixtures are reported as explicit SKIPs (counted in
+  the summary, with the reason) when neither bun nor node is on PATH;
+  they are never silently passed. Ordinary examples run with scripting
+  off; script examples opt the isolated service into CRTALO_SCRIPT=1.
