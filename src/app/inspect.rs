@@ -2912,6 +2912,9 @@ mod tests {
             summary: "t".into(),
             delete_ids: Vec::new(),
             upsert_elements: vec![far],
+            components: None,
+            tokens: None,
+            named_styles: None,
         };
         let err = scope.apply(&doc, &patch).unwrap_err();
         assert!(
@@ -2926,6 +2929,9 @@ mod tests {
             summary: "t".into(),
             delete_ids: Vec::new(),
             upsert_elements: vec![tiny],
+            components: None,
+            tokens: None,
+            named_styles: None,
         };
         assert!(
             scope.apply(&doc, &patch).is_ok(),
