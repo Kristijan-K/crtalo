@@ -72,6 +72,7 @@ fn finding_row(s: &AppState, finding: &Finding, index: usize, p: &Palette) -> El
     let locked = locked_ids(s, finding);
     let claimed = s.claims.blocking_ids(&finding.ids).map(|c| c.label.clone());
     let fixable = s.inspect_fixable(index);
+    let ai_blocker = s.inspect_ai_blocker(index);
     let ids = if finding.ids.is_empty() {
         "the whole drawing".to_owned()
     } else {
@@ -147,7 +148,8 @@ fn finding_row(s: &AppState, finding: &Finding, index: usize, p: &Palette) -> El
     }
     // A verified preview shows the actual geometry it would change, element
     // by element; a refused fix shows its reason as advice instead of a
-    // confirm action. (A later Ask-AI action sits beside this place.)
+    // confirm action. Beside Apply sits Ask AI to fix, with its own reason
+    // when it cannot run.
     if armed
         && let Some(preview) = s
             .inspect_preview()
@@ -186,6 +188,12 @@ fn finding_row(s: &AppState, finding: &Finding, index: usize, p: &Palette) -> El
                 .key(format!("inspect-refused-{index}")),
         );
     }
+    if let Some(reason) = &ai_blocker {
+        body = body.child(
+            small(p, format!("Ask AI to fix unavailable: {reason}"))
+                .key(format!("inspect-ai-blocked-{index}")),
+        );
+    }
     let mut actions = row().gap(p.sp(6.0).max(4.0)).items_center();
     actions = actions.child(
         button(p, "Go to", previewed)
@@ -217,6 +225,20 @@ fn finding_row(s: &AppState, finding: &Finding, index: usize, p: &Palette) -> El
             .on_press(move |s: &mut AppState| {
                 s.inspect_apply(index);
             }),
+        );
+    }
+    if ai_blocker.is_none() {
+        actions = actions.child(
+            button(p, "Ask AI to fix", false)
+                .key(format!("inspect-ai-fix-{index}"))
+                .label("Ask AI to fix this problem within its local repair area")
+                .help(
+                    "Start an AI repair confined to this problem's elements and their \
+                     attached dependents; it never widens to the whole drawing",
+                )
+                .on_press(move |s: &mut AppState| {
+                    s.request_inspect_fix(index, &mut rune::Tx::default());
+                }),
         );
     }
     if armed {
@@ -682,6 +704,83 @@ mod tests {
         }
         click(&mut rt, "inspect-severity");
         assert!(has(&rt, "inspect-truncated"), "truncation is disclosed");
+    }
+
+    fn ai_button_state(client: bool) -> AppState {
+        let mut s = clipped_state();
+        s.store
+            .document
+            .elements
+            .push(rect_at("far1", 3000.0, 1500.0));
+        s.store
+            .document
+            .elements
+            .push(rect_at("far2", 100.0, 1800.0));
+        if client {
+            s.client = Some(crate::ai::Client::dummy_for_test());
+        }
+        s
+    }
+
+    #[test]
+    fn ask_ai_fix_button_sits_beside_apply_and_queues_a_scoped_job() {
+        let mut s = ai_button_state(true);
+        // Overlaps the repair area without owning `tiny`: the job queues.
+        s.claims
+            .request(
+                &s.store.document,
+                crate::claims::Holder::Run {
+                    session: "blocker".into(),
+                },
+                crate::claims::Area::Region([-100.0, -100.0, 0.0, 0.0]),
+                "blocker",
+                false,
+            )
+            .unwrap();
+        let mut rt = rt_sized(s, 1200.0, 800.0);
+        click(&mut rt, "inspect-toggle");
+        let index = clipped_row(&rt);
+        assert!(
+            has(&rt, &format!("inspect-apply-{index}")),
+            "deterministic fix beside it"
+        );
+        assert!(
+            has(&rt, &format!("inspect-ai-fix-{index}")),
+            "Ask AI to fix beside Apply"
+        );
+        click(&mut rt, &format!("inspect-ai-fix-{index}"));
+        assert_eq!(rt.state.jobs.len(), 1, "one job queued");
+        let job = &rt.state.jobs[0];
+        assert!(
+            matches!(job.area, crate::claims::Area::Elements { .. }),
+            "scoped to the finding, not the whole drawing: {:?}",
+            job.area
+        );
+        let tag = job
+            .inspect_fix
+            .as_ref()
+            .expect("job tagged with its finding");
+        assert_eq!(tag.allowlist, vec!["tiny".to_string()]);
+    }
+
+    #[test]
+    fn ask_ai_fix_is_hidden_with_a_reason_when_offline_or_locked() {
+        // Offline: no client, the button is hidden and the reason shows.
+        let mut rt = rt_sized(ai_button_state(false), 1200.0, 800.0);
+        click(&mut rt, "inspect-toggle");
+        let index = clipped_row(&rt);
+        assert!(!has(&rt, &format!("inspect-ai-fix-{index}")));
+        assert!(has(&rt, &format!("inspect-ai-blocked-{index}")));
+        // Locked: still navigable, but neither fix can run.
+        let mut s = ai_button_state(true);
+        s.store.document.elements[0].locked = true;
+        let mut rt = rt_sized(s, 1200.0, 800.0);
+        click(&mut rt, "inspect-toggle");
+        let index = clipped_row(&rt);
+        assert!(has(&rt, &format!("inspect-locked-{index}")));
+        assert!(!has(&rt, &format!("inspect-ai-fix-{index}")));
+        assert!(has(&rt, &format!("inspect-ai-blocked-{index}")));
+        assert!(has(&rt, &format!("inspect-go-{index}")), "still navigable");
     }
 
     #[test]

@@ -92,6 +92,19 @@ impl Scope {
         self
     }
 
+    /// The same scope, but existing elements may change only if they are in
+    /// `ids`. An inspector AI-repair job narrows whatever scope its session
+    /// was given to its explicit allowlist with this before committing, so a
+    /// repair can never widen its permissions to make a patch pass.
+    pub fn restricted_to(mut self, ids: &[String]) -> Self {
+        let allowed: HashSet<String> = ids.iter().cloned().collect();
+        self.edit = match self.edit {
+            Edit::All => Edit::Only(allowed),
+            Edit::Only(current) => Edit::Only(current.intersection(&allowed).cloned().collect()),
+        };
+        self
+    }
+
     /// Whether an element's bounds (`[x, y, w, h]`) lie inside the region, if there is one.
     pub fn allows_bounds(&self, bounds: Rect) -> bool {
         let Some([left, top, right, bottom]) = self.region else {

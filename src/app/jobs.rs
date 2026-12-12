@@ -5,6 +5,7 @@
 //! The canvas shows the drawing plus every running job's work; a person's edit may not touch what
 //! a claim owns (see `claim_refusal`).
 use super::assist::{PendingCommit, RunView};
+use super::inspect::InspectFix;
 use super::{AppState, Tool};
 use crate::ai::{self, Scope};
 use crate::canvas_api::geometry::element_bounds;
@@ -77,6 +78,12 @@ pub struct Job {
     pub colour_index: usize,
     /// The last progress line the job sent.
     pub progress: String,
+    /// Set only for an inspector "Ask AI to fix" job: the finding identity
+    /// and target it repairs, and the explicit edit allowlist (the affected
+    /// editable elements plus disclosed dependents). The job's claim may own
+    /// more than this (everything inside its area rectangle); editing is
+    /// confined to the allowlist, enforced at start and again at commit.
+    pub inspect_fix: Option<InspectFix>,
 }
 
 impl Job {
@@ -107,6 +114,7 @@ impl Job {
             state: JobState::Queued,
             colour_index: claim as usize % PALETTE_SIZE,
             progress: String::new(),
+            inspect_fix: None,
         }
     }
 
@@ -334,12 +342,13 @@ impl AppState {
 
     /// Takes a claim for a new job and starts it, or queues it behind the claims it overlaps.
     /// Returns the claim's ID.
-    fn queue_job(
+    pub(super) fn queue_job(
         &mut self,
         mode: ai::Mode,
         text: String,
         area: Area,
         model: String,
+        inspect_fix: Option<InspectFix>,
     ) -> Option<u64> {
         let claim = self
             .claims
@@ -359,6 +368,7 @@ impl AppState {
             .is_some_and(|c| c.state == ClaimState::Running);
         let mut job = Job::new(claim, JobHolder::Run, mode, text, area);
         job.model = model;
+        job.inspect_fix = inspect_fix;
         job.state = JobState::Queued;
         self.jobs.push(job);
         if running {
@@ -376,14 +386,37 @@ impl AppState {
             return;
         };
         let job = &self.jobs[index];
-        let (mode, text, area, session, model) = (
+        let (mode, text, area, session, model, inspect_fix) = (
             job.mode,
             job.prompt.clone(),
             job.area.clone(),
             job.session.clone(),
             job.model.clone(),
+            job.inspect_fix.clone(),
         );
+        // An inspector repair is revalidated when its job actually starts:
+        // a job that queued behind another claim may start against a drawing
+        // where the finding is gone or its elements are no longer editable.
+        // A stale job ends failed here and changes nothing.
+        if let Some(tag) = &inspect_fix
+            && let Err(reason) = self.revalidate_inspect_fix_start(tag, claim)
+        {
+            self.end_job(
+                claim,
+                JobState::Failed {
+                    at: Instant::now(),
+                    message: reason,
+                },
+            );
+            return;
+        }
         let mut request = self.request_for_area(&area, mode, text);
+        if let Some(tag) = &inspect_fix {
+            // The session scope is built from the request selection: for a
+            // repair that is the explicit allowlist, not the broader set the
+            // claim owns inside the area rectangle.
+            request.selection = tag.allowlist.clone();
+        }
         // Fresh asks carry their per-ask model; follow-ups keep the session's own model.
         if session.is_none() {
             request.model = model;
@@ -435,8 +468,13 @@ impl AppState {
     /// longer overlap a running one start.
     pub(super) fn end_job(&mut self, claim: u64, state: JobState) {
         let promoted = self.claims.release(claim);
+        let inspect_fix = self
+            .jobs
+            .iter()
+            .find(|j| j.claim == claim)
+            .and_then(|j| j.inspect_fix.clone());
         if let Some(job) = self.jobs.iter_mut().find(|j| j.claim == claim) {
-            job.state = state;
+            job.state = state.clone();
             job.base = None;
             job.run = RunView::default();
             job.preview_patch = None;
@@ -446,6 +484,11 @@ impl AppState {
         }
         self.clear_stale_guard_warning();
         self.settle_preview();
+        // An inspector repair reports against its finding, not merely that
+        // a job ended: resolved, still present, no change, or failed.
+        if let Some(tag) = inspect_fix {
+            self.report_inspect_fix(&tag, &state);
+        }
     }
 
     /// The guard's warning was about a claim; once no claim is held it no longer applies.
@@ -494,7 +537,7 @@ impl AppState {
         }
         let area = self.area_for_ai();
         let model = self.ai_panel.ask_model.trim().to_owned();
-        if self.queue_job(mode, text, area, model).is_some() {
+        if self.queue_job(mode, text, area, model, None).is_some() {
             // The request owns what it was about: the selection does not outlive it.
             self.selected.clear();
             self.prompt = TextEdit::new("");
@@ -564,6 +607,9 @@ impl AppState {
         job.claim = claim;
         job.mode = mode;
         job.area = area;
+        // A follow-up is a new, ordinary request reusing this job slot: it
+        // does not inherit the inspector repair's identity or allowlist.
+        job.inspect_fix = None;
         job.prompt = text;
         job.label = label;
         job.holder = JobHolder::Run;
@@ -714,10 +760,12 @@ impl AppState {
             let job = &self.jobs[i];
             match &job.preview_patch {
                 Some(patch) => {
-                    if let Ok(next) = self
-                        .scope_of(job.session.as_deref())
-                        .apply(&document, patch)
-                    {
+                    let scope = self.scope_of(job.session.as_deref());
+                    let scope = match &job.inspect_fix {
+                        Some(tag) => scope.restricted_to(&tag.allowlist),
+                        None => scope,
+                    };
+                    if let Ok(next) = scope.apply(&document, patch) {
                         document = next;
                     }
                 }
@@ -837,6 +885,12 @@ impl AppState {
             .as_ref()
             .map(|client| client.scope(&session))
             .unwrap_or_default();
+        // Belt and braces at commit: an inspector repair's patch is checked
+        // against its allowlist even if its session scope somehow widened.
+        let scope = match &self.jobs[index].inspect_fix {
+            Some(tag) => scope.restricted_to(&tag.allowlist),
+            None => scope,
+        };
         let pending = PendingCommit {
             claim,
             scope,
