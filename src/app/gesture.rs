@@ -2219,6 +2219,7 @@ impl AppState {
                 .and_then(|id| anchor_at(&self.store.document, id, end)),
             start_id,
             end_id,
+            ..Bindings::default()
         });
         e.author = Some(Author::User);
         let (colour, width) = self.defaults.connector_look();

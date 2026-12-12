@@ -394,6 +394,7 @@ mod tests {
             start_anchor: Some(Anchor::Mark("Sales/Jan".into())),
             end_id: None,
             end_anchor: None,
+            ..Bindings::default()
         });
         d.document.elements.push(pin);
         let before = d.document.clone();

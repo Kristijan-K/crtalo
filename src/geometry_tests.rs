@@ -1182,6 +1182,7 @@ fn spatial_document() -> Document {
         start_anchor: Some(Anchor::Mark("job".into())),
         end_id: None,
         end_anchor: None,
+        ..Bindings::default()
     });
     elements.push(pin);
 

@@ -2981,6 +2981,9 @@ mod timeline_replay_tests {
             },
             viewport: crate::scene::Viewport::default(),
             elements: vec![e],
+            components: Vec::new(),
+            tokens: Vec::new(),
+            named_styles: Vec::new(),
         }
     }
 
@@ -3111,6 +3114,7 @@ mod milestone_replay_tests {
                 end_id: Some("shot".into()),
                 start_anchor: Some(Anchor::Mark("job".into())),
                 end_anchor: None,
+                ..Bindings::default()
             });
             elements.push(arrow);
         }
@@ -3251,6 +3255,7 @@ mod milestone_replay_tests {
             start_anchor: Some(Anchor::Mark("job".into())),
             end_id: Some("shot".into()),
             end_anchor: None,
+            ..Bindings::default()
         });
         Document {
             elements: vec![life, shot, arrow],
@@ -3858,6 +3863,7 @@ mod chart_replay_tests {
             start_anchor: Some(Anchor::Mark("q2".into())),
             end_id: None,
             end_anchor: None,
+            ..Bindings::default()
         });
         // A stale stored place, far from the data point it is bound to.
         (pin.x, pin.y) = (0.0, 0.0);

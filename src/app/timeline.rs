@@ -403,6 +403,7 @@ mod tests {
             end_id: Some("tl1".into()),
             start_anchor: None,
             end_anchor: Some(crate::scene::Anchor::Mark("job".into())),
+            ..Bindings::default()
         });
         s.store.document.elements.push(arrow);
         s.selected = vec!["tl1".into()];
@@ -548,6 +549,7 @@ mod tests {
             start_anchor: Some(crate::scene::Anchor::Mark("job".into())),
             end_id: None,
             end_anchor: None,
+            ..Bindings::default()
         });
         s.store.document.elements.push(pin);
         let before = source(&s);

@@ -76,6 +76,7 @@ pub(super) fn pins(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
                 start_anchor: Some(Anchor::Mark(mark.clone())),
                 end_id: None,
                 end_anchor: None,
+                ..Bindings::default()
             });
         }
         e.author = Some(Author::Ai);

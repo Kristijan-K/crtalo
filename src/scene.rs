@@ -24,12 +24,15 @@ pub const EMBEDDED_VERSION: u32 = 3;
 /// Whenever a document uses the field, [`required_features`] adds the tag to `requires`, so an
 /// older build refuses to edit the drawing instead of losing data. Everything that predates slides
 /// is baseline, which older builds keep intact.
-pub const KNOWN_FEATURES: &[&str] = &[SLIDES_FEATURE, SLIDE_INTROS_FEATURE];
+pub const KNOWN_FEATURES: &[&str] = &[SLIDES_FEATURE, SLIDE_INTROS_FEATURE, COMPONENTS_FEATURE];
 
 /// The tag for slide timing and presenter-bar settings: a scene's `show_for` and `meta.slides`.
 pub const SLIDES_FEATURE: &str = "scene-slides";
 /// Saved per-presentation intro controls, understood only by builds that animate slide intros.
 pub const SLIDE_INTROS_FEATURE: &str = "scene-slide-intros";
+/// Reusable component masters, linked instances, design tokens and named styles
+/// (see components.rs): an older build would drop the masters and links on save.
+pub const COMPONENTS_FEATURE: &str = "components";
 
 /// The feature tags a document needs because it uses a field that an older build would drop. This
 /// is the only place those tags are computed, and the save path adds them to `requires`. A drawing
@@ -48,6 +51,9 @@ pub fn required_features(document: &Document) -> BTreeSet<String> {
         s.intro || s.intro_speed != 1.0 || !s.intro_pencil || s.intro_duration != 3.0
     }) {
         features.insert(SLIDE_INTROS_FEATURE.to_string());
+    }
+    if crate::components::uses_components(document) {
+        features.insert(COMPONENTS_FEATURE.to_string());
     }
     features
 }
@@ -324,6 +330,15 @@ pub struct Document {
     /// [`KNOWN_FEATURES`]. Absent for a drawing that uses no feature.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub requires: BTreeSet<String>,
+    /// Reusable component masters (not canvas elements). Absent means none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub components: Vec<crate::components::ComponentMaster>,
+    /// Design tokens colours and text can reference. Absent means none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tokens: Vec<crate::components::DesignToken>,
+    /// Reusable named styles. Absent means none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named_styles: Vec<crate::components::NamedStyle>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -379,6 +394,9 @@ impl Default for Document {
             embed_assets: false,
             embedded_assets: BTreeMap::new(),
             requires: BTreeSet::new(),
+            components: Vec::new(),
+            tokens: Vec::new(),
+            named_styles: Vec::new(),
         }
     }
 }
@@ -467,6 +485,12 @@ pub struct Element {
     /// A chart's source, in the format `crate::chart` parses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chart: Option<ChartData>,
+    /// The component master template this element is an instance of, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component: Option<crate::components::ComponentLink>,
+    /// The named style this element's concrete style was resolved from, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style_ref: Option<String>,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -699,6 +723,12 @@ pub struct Bindings {
     pub start_anchor: Option<Anchor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_anchor: Option<Anchor>,
+    /// The named connection point of the start target this end is bound to, if any.
+    /// The anchor then holds the point as an ordinary fraction anchor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_port: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_port: Option<String>,
 }
 
 /// Where on its target a connector attaches. Without one it meets the nearest edge.
@@ -909,6 +939,7 @@ impl Document {
                 }
             }
         }
+        crate::components::validate_components(self)?;
         Ok(())
     }
 
@@ -1628,6 +1659,7 @@ mod tests {
             start_anchor: Some(Anchor::Mark("q2".into())),
             end_id: None,
             end_anchor: None,
+            ..Bindings::default()
         });
         let text = serde_json::to_string(&pin).unwrap();
         let back: Element = serde_json::from_str(&text).unwrap();
@@ -1686,6 +1718,9 @@ mod timeline_serde_tests {
             },
             viewport: Viewport::default(),
             elements: vec![e],
+            components: Vec::new(),
+            tokens: Vec::new(),
+            named_styles: Vec::new(),
         };
         assert!(document.validate().is_err());
     }

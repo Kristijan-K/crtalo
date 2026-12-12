@@ -190,6 +190,7 @@ pub fn connect<'a>(
         end_anchor: end.as_ref().and_then(|b| anchor(b, last)),
         start_id: start.map(|b| b.id.to_owned()),
         end_id: end.map(|b| b.id.to_owned()),
+        ..Bindings::default()
     };
     let (r, local) = bounds(&points);
     let e = canvas.add("arrow", r);
