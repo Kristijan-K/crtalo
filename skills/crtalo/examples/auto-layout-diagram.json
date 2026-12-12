@@ -1,0 +1,939 @@
+{
+  "title": "Large architecture arranged by auto_layout",
+  "about": "A 29-component shop platform in seven colour-coded layers (clients, edge, APIs, core services, domain, settlement, data). The components start deliberately scrambled, bound arrows crossing everywhere. A preview auto_layout (flow, top-down) plans the layered placement and obstacle-avoiding routes without changing anything or spending a revision; the same call without preview applies it, moving the boxes and rerouting every bound connector around them. A look before and after shows the tangle and the result; the diagram stays editable throughout.",
+  "calls": [
+    {
+      "note": "Diagram mode on a large page: 29 components in 9 dependency ranks need the room. Keep the request as brief so labels are allowed.",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Shop platform architecture",
+        "mode": "diagram",
+        "brief": "large shop platform software architecture: clients, edge, APIs, services, payments and databases",
+        "size": [
+          1760,
+          1240
+        ]
+      }
+    },
+    {
+      "note": "Title and tier labels first (they stay put: auto_layout is given only the 29 component ids). Then the components in dependency order but placed on a reversed grid, so the arrows cross in a tangle, and every dependency as a bound arrow. Colours carry the layer: blue clients, orange edge, teal APIs, violet core, indigo domain, rose settlement, green data.",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "title",
+            "kind": "text",
+            "at": [
+              60,
+              26
+            ],
+            "box": [
+              900,
+              48
+            ],
+            "label": "Shop platform architecture",
+            "font_size": 36
+          },
+          {
+            "id": "subtitle",
+            "kind": "text",
+            "at": [
+              60,
+              84
+            ],
+            "box": [
+              1300,
+              32
+            ],
+            "label": "29 components, placed from a tangle by auto_layout: clients flow down through edge and APIs to data stores.",
+            "font_size": 20
+          },
+          {
+            "id": "tier_0",
+            "kind": "text",
+            "at": [
+              16,
+              169
+            ],
+            "box": [
+              132,
+              24
+            ],
+            "label": "Clients",
+            "font_size": 15,
+            "text_color": "#495057"
+          },
+          {
+            "id": "tier_1",
+            "kind": "text",
+            "at": [
+              16,
+              397
+            ],
+            "box": [
+              132,
+              24
+            ],
+            "label": "Edge",
+            "font_size": 15,
+            "text_color": "#495057"
+          },
+          {
+            "id": "tier_2",
+            "kind": "text",
+            "at": [
+              16,
+              625
+            ],
+            "box": [
+              132,
+              24
+            ],
+            "label": "APIs",
+            "font_size": 15,
+            "text_color": "#495057"
+          },
+          {
+            "id": "tier_3",
+            "kind": "text",
+            "at": [
+              16,
+              739
+            ],
+            "box": [
+              132,
+              24
+            ],
+            "label": "Core services",
+            "font_size": 15,
+            "text_color": "#495057"
+          },
+          {
+            "id": "tier_4",
+            "kind": "text",
+            "at": [
+              16,
+              853
+            ],
+            "box": [
+              132,
+              24
+            ],
+            "label": "Domain",
+            "font_size": 15,
+            "text_color": "#495057"
+          },
+          {
+            "id": "tier_5",
+            "kind": "text",
+            "at": [
+              16,
+              967
+            ],
+            "box": [
+              132,
+              24
+            ],
+            "label": "Settlement",
+            "font_size": 15,
+            "text_color": "#495057"
+          },
+          {
+            "id": "tier_6",
+            "kind": "text",
+            "at": [
+              16,
+              1091
+            ],
+            "box": [
+              132,
+              24
+            ],
+            "label": "Data & ops",
+            "font_size": 15,
+            "text_color": "#495057"
+          },
+          {
+            "id": "web_app",
+            "kind": "rect",
+            "at": [
+              1168,
+              910
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Web app",
+            "color": "#1971c2",
+            "fill": "#e7f5ff"
+          },
+          {
+            "id": "mobile_app",
+            "kind": "rect",
+            "at": [
+              896,
+              910
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Mobile app",
+            "color": "#1971c2",
+            "fill": "#e7f5ff"
+          },
+          {
+            "id": "partner_app",
+            "kind": "rect",
+            "at": [
+              624,
+              910
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Partner portal",
+            "color": "#1971c2",
+            "fill": "#e7f5ff"
+          },
+          {
+            "id": "cdn",
+            "kind": "rect",
+            "at": [
+              352,
+              910
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "CDN edge",
+            "color": "#e8590c",
+            "fill": "#fff4e6"
+          },
+          {
+            "id": "waf",
+            "kind": "rect",
+            "at": [
+              80,
+              910
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "WAF",
+            "color": "#e8590c",
+            "fill": "#fff4e6"
+          },
+          {
+            "id": "gateway",
+            "kind": "rect",
+            "at": [
+              1440,
+              725
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "API gateway",
+            "color": "#e8590c",
+            "fill": "#fff4e6"
+          },
+          {
+            "id": "customer_api",
+            "kind": "rect",
+            "at": [
+              1168,
+              725
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Customer API",
+            "color": "#0ca678",
+            "fill": "#e6fcf5"
+          },
+          {
+            "id": "partner_api",
+            "kind": "rect",
+            "at": [
+              896,
+              725
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Partner API",
+            "color": "#0ca678",
+            "fill": "#e6fcf5"
+          },
+          {
+            "id": "admin_api",
+            "kind": "rect",
+            "at": [
+              624,
+              725
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Admin API",
+            "color": "#0ca678",
+            "fill": "#e6fcf5"
+          },
+          {
+            "id": "identity",
+            "kind": "rect",
+            "at": [
+              352,
+              725
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Identity",
+            "color": "#5f3dc4",
+            "fill": "#f3f0ff"
+          },
+          {
+            "id": "catalog",
+            "kind": "rect",
+            "at": [
+              80,
+              725
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Catalog",
+            "color": "#5f3dc4",
+            "fill": "#f3f0ff"
+          },
+          {
+            "id": "pricing",
+            "kind": "rect",
+            "at": [
+              1440,
+              540
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Pricing",
+            "color": "#5f3dc4",
+            "fill": "#f3f0ff"
+          },
+          {
+            "id": "cart",
+            "kind": "rect",
+            "at": [
+              1168,
+              540
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Cart",
+            "color": "#5f3dc4",
+            "fill": "#f3f0ff"
+          },
+          {
+            "id": "search",
+            "kind": "rect",
+            "at": [
+              896,
+              540
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Search",
+            "color": "#5f3dc4",
+            "fill": "#f3f0ff"
+          },
+          {
+            "id": "media",
+            "kind": "rect",
+            "at": [
+              624,
+              540
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Media",
+            "color": "#5f3dc4",
+            "fill": "#f3f0ff"
+          },
+          {
+            "id": "orders",
+            "kind": "rect",
+            "at": [
+              352,
+              540
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Orders",
+            "color": "#3b5bdb",
+            "fill": "#edf2ff"
+          },
+          {
+            "id": "inventory",
+            "kind": "rect",
+            "at": [
+              80,
+              540
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Inventory",
+            "color": "#3b5bdb",
+            "fill": "#edf2ff"
+          },
+          {
+            "id": "recommendations",
+            "kind": "rect",
+            "at": [
+              1440,
+              355
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Recommendations",
+            "color": "#3b5bdb",
+            "fill": "#edf2ff"
+          },
+          {
+            "id": "reviews",
+            "kind": "rect",
+            "at": [
+              1168,
+              355
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Reviews",
+            "color": "#3b5bdb",
+            "fill": "#edf2ff"
+          },
+          {
+            "id": "payments",
+            "kind": "rect",
+            "at": [
+              896,
+              355
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Payments",
+            "color": "#d6336c",
+            "fill": "#fff0f6"
+          },
+          {
+            "id": "fulfillment",
+            "kind": "rect",
+            "at": [
+              624,
+              355
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Fulfillment",
+            "color": "#d6336c",
+            "fill": "#fff0f6"
+          },
+          {
+            "id": "notifications",
+            "kind": "rect",
+            "at": [
+              352,
+              355
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Notifications",
+            "color": "#d6336c",
+            "fill": "#fff0f6"
+          },
+          {
+            "id": "fraud",
+            "kind": "rect",
+            "at": [
+              80,
+              355
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Fraud & risk",
+            "color": "#d6336c",
+            "fill": "#fff0f6"
+          },
+          {
+            "id": "identity_db",
+            "kind": "database",
+            "at": [
+              1440,
+              170
+            ],
+            "box": [
+              200,
+              72
+            ],
+            "label": "Identity DB",
+            "color": "#2f9e44",
+            "fill": "#ebfbee"
+          },
+          {
+            "id": "catalog_db",
+            "kind": "database",
+            "at": [
+              1168,
+              170
+            ],
+            "box": [
+              200,
+              72
+            ],
+            "label": "Catalog DB",
+            "color": "#2f9e44",
+            "fill": "#ebfbee"
+          },
+          {
+            "id": "orders_db",
+            "kind": "database",
+            "at": [
+              896,
+              170
+            ],
+            "box": [
+              200,
+              72
+            ],
+            "label": "Orders DB",
+            "color": "#2f9e44",
+            "fill": "#ebfbee"
+          },
+          {
+            "id": "ledger_db",
+            "kind": "database",
+            "at": [
+              624,
+              170
+            ],
+            "box": [
+              200,
+              72
+            ],
+            "label": "Payments DB",
+            "color": "#2f9e44",
+            "fill": "#ebfbee"
+          },
+          {
+            "id": "audit_log",
+            "kind": "database",
+            "at": [
+              352,
+              170
+            ],
+            "box": [
+              200,
+              72
+            ],
+            "label": "Audit log",
+            "color": "#495057",
+            "fill": "#f1f3f5"
+          },
+          {
+            "id": "event_bus",
+            "kind": "rect",
+            "at": [
+              80,
+              170
+            ],
+            "box": [
+              200,
+              62
+            ],
+            "label": "Event bus",
+            "color": "#f08c00",
+            "fill": "#fff9db"
+          }
+        ],
+        "arrows": [
+          {
+            "id": "e01",
+            "from": "web_app",
+            "to": "cdn",
+            "label": "HTTPS"
+          },
+          {
+            "id": "e02",
+            "from": "mobile_app",
+            "to": "cdn"
+          },
+          {
+            "id": "e03",
+            "from": "partner_app",
+            "to": "cdn"
+          },
+          {
+            "id": "e04",
+            "from": "cdn",
+            "to": "waf"
+          },
+          {
+            "id": "e05",
+            "from": "waf",
+            "to": "gateway"
+          },
+          {
+            "id": "e06",
+            "from": "gateway",
+            "to": "customer_api",
+            "label": "REST"
+          },
+          {
+            "id": "e07",
+            "from": "gateway",
+            "to": "partner_api"
+          },
+          {
+            "id": "e08",
+            "from": "gateway",
+            "to": "admin_api"
+          },
+          {
+            "id": "e09",
+            "from": "customer_api",
+            "to": "identity"
+          },
+          {
+            "id": "e10",
+            "from": "customer_api",
+            "to": "catalog"
+          },
+          {
+            "id": "e11",
+            "from": "customer_api",
+            "to": "pricing"
+          },
+          {
+            "id": "e12",
+            "from": "customer_api",
+            "to": "cart"
+          },
+          {
+            "id": "e13",
+            "from": "customer_api",
+            "to": "search"
+          },
+          {
+            "id": "e14",
+            "from": "partner_api",
+            "to": "catalog"
+          },
+          {
+            "id": "e15",
+            "from": "partner_api",
+            "to": "media"
+          },
+          {
+            "id": "e16",
+            "from": "admin_api",
+            "to": "pricing"
+          },
+          {
+            "id": "e17",
+            "from": "admin_api",
+            "to": "media"
+          },
+          {
+            "id": "e18",
+            "from": "identity",
+            "to": "orders"
+          },
+          {
+            "id": "e19",
+            "from": "cart",
+            "to": "orders"
+          },
+          {
+            "id": "e20",
+            "from": "catalog",
+            "to": "inventory"
+          },
+          {
+            "id": "e21",
+            "from": "catalog",
+            "to": "recommendations"
+          },
+          {
+            "id": "e22",
+            "from": "pricing",
+            "to": "recommendations"
+          },
+          {
+            "id": "e23",
+            "from": "catalog",
+            "to": "reviews"
+          },
+          {
+            "id": "e24",
+            "from": "orders",
+            "to": "payments"
+          },
+          {
+            "id": "e25",
+            "from": "orders",
+            "to": "fulfillment"
+          },
+          {
+            "id": "e26",
+            "from": "inventory",
+            "to": "fulfillment"
+          },
+          {
+            "id": "e27",
+            "from": "orders",
+            "to": "notifications"
+          },
+          {
+            "id": "e28",
+            "from": "reviews",
+            "to": "notifications"
+          },
+          {
+            "id": "e29",
+            "from": "orders",
+            "to": "fraud"
+          },
+          {
+            "id": "e30",
+            "from": "identity",
+            "to": "identity_db"
+          },
+          {
+            "id": "e31",
+            "from": "fraud",
+            "to": "identity_db"
+          },
+          {
+            "id": "e32",
+            "from": "catalog",
+            "to": "catalog_db"
+          },
+          {
+            "id": "e33",
+            "from": "fulfillment",
+            "to": "catalog_db"
+          },
+          {
+            "id": "e34",
+            "from": "orders",
+            "to": "orders_db"
+          },
+          {
+            "id": "e35",
+            "from": "payments",
+            "to": "orders_db",
+            "label": "writes"
+          },
+          {
+            "id": "e36",
+            "from": "payments",
+            "to": "ledger_db"
+          },
+          {
+            "id": "e37",
+            "from": "payments",
+            "to": "audit_log"
+          },
+          {
+            "id": "e38",
+            "from": "notifications",
+            "to": "audit_log"
+          },
+          {
+            "id": "e39",
+            "from": "orders",
+            "to": "event_bus"
+          },
+          {
+            "id": "e40",
+            "from": "fulfillment",
+            "to": "event_bus"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Look at the tangle before layout: components are reversed, databases sit among clients, and arrows cross the page.",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Preview the flow layout: top-down ranks from the arrows, starting at [160,150] clear of the tier labels, gaps 48 by 52, connectors rerouted around boxes. Preview returns positions and routes and changes nothing: the revision in its answer is still the shapes revision.",
+      "tool": "auto_layout",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "ids": [
+          "web_app",
+          "mobile_app",
+          "partner_app",
+          "cdn",
+          "waf",
+          "gateway",
+          "customer_api",
+          "partner_api",
+          "admin_api",
+          "identity",
+          "catalog",
+          "pricing",
+          "cart",
+          "search",
+          "media",
+          "orders",
+          "inventory",
+          "recommendations",
+          "reviews",
+          "payments",
+          "fulfillment",
+          "notifications",
+          "fraud",
+          "identity_db",
+          "catalog_db",
+          "orders_db",
+          "ledger_db",
+          "audit_log",
+          "event_bus"
+        ],
+        "kind": "flow",
+        "direction": "tb",
+        "at": [
+          160,
+          150
+        ],
+        "h_gap": 48,
+        "v_gap": 52,
+        "route_connectors": true,
+        "preview": true
+      }
+    },
+    {
+      "note": "Apply exactly the previewed layout. It spends one revision, moves the components into their colour layers, and reroutes the bound connectors orthogonally around the boxes; bindings, labels and sizes are unchanged.",
+      "tool": "auto_layout",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "ids": [
+          "web_app",
+          "mobile_app",
+          "partner_app",
+          "cdn",
+          "waf",
+          "gateway",
+          "customer_api",
+          "partner_api",
+          "admin_api",
+          "identity",
+          "catalog",
+          "pricing",
+          "cart",
+          "search",
+          "media",
+          "orders",
+          "inventory",
+          "recommendations",
+          "reviews",
+          "payments",
+          "fulfillment",
+          "notifications",
+          "fraud",
+          "identity_db",
+          "catalog_db",
+          "orders_db",
+          "ledger_db",
+          "audit_log",
+          "event_bus"
+        ],
+        "kind": "flow",
+        "direction": "tb",
+        "at": [
+          160,
+          150
+        ],
+        "h_gap": 48,
+        "v_gap": 52,
+        "route_connectors": true,
+        "preview": false
+      }
+    },
+    {
+      "note": "Look at the result: seven layers top to bottom, the client funnel through CDN, WAF and gateway, and data stores in the bottom row. Check no connector cuts through a box and no label is clipped.",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish: a clean finish means nothing is off-canvas or overlapping after the move.",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Shop platform architecture: 29 components auto-laid out in flow layers with obstacle-routed connectors"
+      }
+    },
+    {
+      "note": "Export the page at a capped width so the reference stays a compact thumbnail.",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "width": 1600,
+        "theme": "light"
+      }
+    }
+  ]
+}

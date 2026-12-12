@@ -38,6 +38,7 @@ For a multi-call script example covering persistent helpers and recovery after a
 | `fox-sleeping.json` | A hand drawing of an animal in stages, with two looks, marker colour, shade, a png and a replay mp4 |
 | `teapot-still-life.json` | An object: pencil construction, one group per part, a fill by group name, highlights |
 | `cloud-architecture.json` | Horizontal swimlanes, a database cylinder, arrows across lanes, `layout_align` |
+| `auto-layout-diagram.json` | A 29-component architecture placed by `auto_layout`: a preview that changes nothing, then the same flow layout applied with obstacle-routed bound connectors |
 | `orders-erd.json` | Four ERD tables with field ids, cardinalities, and a `diagram` edit that keeps relationships |
 | `login-sequence.json` | A sequence diagram: boxes, dashed lifelines, arrows between points |
 | `login-wireframe.json` | UI kinds: navbar, card, inputs, button, text; `layout_align` in a column |
@@ -76,12 +77,11 @@ New examples are added **after** the API they show exists and is documented in `
 6. Add an entry to `bench/expectations.json`: minimum elements/looks, exports that must produce files, a `reference` (PNG name under `bench/references/`, tolerance and max differing share), meaningful `assertions` over document/results/meta (for `script` examples also set `"requires_script": true`; for deliberate failures set `expected_failures` as above, never just let a call fail), and `engine` only when the example is engine-specific (`"ts"`/`"rust"`; portable script examples leave it null). Generate the reference with `bench/run.py examples --only <name> --update-references`, eyeball the PNG, then run `bench/run.py validate` plus `bench/run.py examples --only <name>` without update flags.
 7. Prefer ordinary tools in examples. A `script` example is welcome when the script tool is the point (bulk query/edit, restyling, recovery): keep the program portable (declare helpers in the program or the drawing `library`, progress in `memory`; do not rely on TS-only persistent declarations in a shipped example), say `CRTALO_SCRIPT=1` in its `about`, and put engine-specific variants in `bench/fixtures/` (which carry their own assertions and reference images under `bench/fixtures/references/`).
 
-### Reserved: the next three examples
+### Reserved: the next two examples
 
-Three more skill examples are planned after the API wave that adds their features; they are not stubs to fill in early. When their APIs exist and are documented, add them in exactly this format (same JSON shape above, one file each, registered in `src/canvas_api/skill.rs`, row in the table, expectations entry with reference + assertions, reference PNG generated and eyeballed):
+Two more skill examples are planned after the API wave that adds their features; they are not stubs to fill in early. When their APIs exist and are documented, add them in exactly this format (same JSON shape above, one file each, registered in `src/canvas_api/skill.rs`, row in the table, expectations entry with reference + assertions, reference PNG generated and eyeballed):
 
 | Reserved file | Will show |
 |---|---|
-| `auto-layout-diagram.json` | The auto-layout API arranging a diagram, with a look before/after and bound arrows still attached |
 | `component-library.json` | Placing saved/components repeatedly (stamps or the component API) and editing instances without disturbing siblings |
 | `inspector-repair.json` | Reading a drawing with `get_state`, finding the defect the inspector reports, and repairing it in place |
