@@ -2766,6 +2766,144 @@ pub fn export_library_file_full(
     write_library_file(document, master_ids, file, asset_source, &text)
 }
 
+/// Reads a plain regular file of at most `max` bytes, refusing links, folders
+/// and anything larger. The file is opened without following a final link
+/// (where the platform offers it), so what was checked is what is read.
+fn plain_file_bytes(path: &Path, max: u64) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let meta =
+        std::fs::symlink_metadata(path).map_err(|e| format!("No such file: {e}"))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("That is not a plain file".into());
+    }
+    if meta.len() > max {
+        return Err("That file is too large".into());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(0o400000); // O_NOFOLLOW
+    }
+    let file = options.open(path).map_err(|e| e.to_string())?;
+    let opened = file.metadata().map_err(|e| e.to_string())?;
+    if !opened.is_file() || opened.len() > max {
+        return Err("That is not a plain file of a sensible size".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > max {
+        return Err("That file is too large".into());
+    }
+    Ok(bytes)
+}
+
+/// Reads a component library file: a plain regular file of at most
+/// [`MAX_LIBRARY_BYTES`], never a link or a folder. Callers that preview a
+/// library keep the returned text and import that identical text, so what was
+/// previewed is what lands (see [`import_library_text`]).
+pub fn read_library_file(file: &Path) -> Result<String, String> {
+    let bytes = plain_file_bytes(file, MAX_LIBRARY_BYTES)
+        .map_err(|e| format!("No such library file: {e}"))?;
+    String::from_utf8(bytes).map_err(|_| "That library file is not UTF-8 text".into())
+}
+
+/// Whether `path` is absent (false), a plain folder (true), or something a
+/// library import/export must not follow: a link, a file, or an unreadable
+/// entry. Asset folders are never followed through a link.
+fn real_assets_folder(path: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                Err(format!(
+                    "The assets folder {} is not a plain folder",
+                    path.display()
+                ))
+            } else {
+                Ok(true)
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// The validated bytes of asset `name` in `folder`, when a plain file is
+/// there: None when absent, an error when present but a link, not a file, too
+/// large, undecodable, or not the bytes its content-addressed name promises.
+/// The name is checked first, so it can never walk out of the folder.
+pub(crate) fn asset_bytes_at(folder: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+    if !crate::scene::valid_asset(name) {
+        return Err(format!("{name:?} is not a valid picture name"));
+    }
+    let path = folder.join(name);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!("Picture {name} is not a plain file"));
+    }
+    if meta.len() > crate::assets::MAX_BYTES {
+        return Err(format!("Picture {name} is too large"));
+    }
+    let bytes = plain_file_bytes(&path, crate::assets::MAX_BYTES)
+        .map_err(|e| format!("Picture {name}: {e}"))?;
+    check_asset_bytes(name, &bytes)?;
+    Ok(Some(bytes))
+}
+
+/// Checks asset bytes against the name: the hash in the name must be the
+/// bytes' hash, and the bytes must sniff as the format the name claims.
+fn check_asset_bytes(name: &str, bytes: &[u8]) -> Result<(), String> {
+    if !crate::assets::matches_name(name, bytes) {
+        return Err(format!("Picture {name} does not match its name"));
+    }
+    let (extension, _) = crate::assets::sniff(bytes)
+        .map_err(|e| format!("Picture {name} cannot be used: {e}"))?;
+    let claimed = name.rsplit('.').next().unwrap_or("");
+    if claimed != extension {
+        return Err(format!(
+            "Picture {name} holds a {extension} picture, not a {claimed} one"
+        ));
+    }
+    Ok(())
+}
+
+/// Writes asset bytes as a new file only (mode 600 where offered), never over
+/// an existing entry. An entry that appeared meanwhile is accepted only when
+/// it already holds exactly these bytes.
+fn write_new_asset(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    match options.open(folder.join(name)) {
+        Ok(mut file) => {
+            file.write_all(bytes).map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            match asset_bytes_at(folder, name)? {
+                Some(existing) if existing == bytes => Ok(()),
+                _ => Err(format!(
+                    "Picture {name} already exists there with different contents"
+                )),
+            }
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn write_library_file(
     document: &Document,
     master_ids: &[String],
@@ -2773,13 +2911,10 @@ fn write_library_file(
     asset_source: Option<&Path>,
     text: &str,
 ) -> Result<usize, String> {
-    if let Some(parent) = file.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        crate::canvas_api::render::private_directory(parent)?;
-    }
-    crate::canvas_api::render::replace_private(file, text.as_bytes())?;
-    let mut copied = 0;
+    // Every picture is loaded and checked before anything is written, so a
+    // library that cannot be exported whole leaves no half-written file and
+    // no silently skipped picture behind.
+    let mut assets: Vec<(String, Vec<u8>)> = Vec::new();
     if let Some(source) = asset_source {
         let masters: Vec<ComponentMaster> = if master_ids.is_empty() {
             document.components.clone()
@@ -2789,43 +2924,81 @@ fn write_library_file(
                 .filter_map(|id| master(document, id).cloned())
                 .collect()
         };
-        let names = library_assets(&masters);
-        if !names.is_empty() {
-            let folder = assets_folder_of(file);
-            std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-            for name in &names {
-                if !crate::scene::valid_asset(name) {
-                    continue;
+        for name in library_assets(&masters) {
+            if !crate::scene::valid_asset(&name) {
+                return Err(format!(
+                    "Cannot export picture {name:?}: not a valid picture name"
+                ));
+            }
+            let bytes = crate::assets::load_from(&[source.to_path_buf()], &name)
+                .map_err(|e| format!("Cannot export picture {name}: {e}"))?;
+            check_asset_bytes(&name, &bytes)?;
+            assets.push((name, bytes));
+        }
+    }
+    let mut copied = 0;
+    if !assets.is_empty() {
+        let folder = assets_folder_of(file);
+        if !real_assets_folder(&folder)? {
+            std::fs::create_dir_all(&folder)
+                .map_err(|e| format!("Cannot make the library assets folder: {e}"))?;
+            if !real_assets_folder(&folder)? {
+                return Err("The library assets folder is not a plain folder".into());
+            }
+        }
+        for (name, bytes) in &assets {
+            match std::fs::symlink_metadata(folder.join(name)) {
+                Ok(meta) => {
+                    if meta.file_type().is_symlink() || !meta.is_file() {
+                        return Err(format!("Picture {name} there is not a plain file"));
+                    }
+                    let existing = plain_file_bytes(
+                        &folder.join(name),
+                        crate::assets::MAX_BYTES,
+                    )
+                    .map_err(|e| format!("Picture {name}: {e}"))?;
+                    check_asset_bytes(name, &existing)?;
+                    if existing != *bytes {
+                        return Err(format!(
+                            "Picture {name} already exists there with different contents"
+                        ));
+                    }
                 }
-                let from = source.join(name);
-                if from.is_file() {
-                    std::fs::copy(&from, folder.join(name)).map_err(|e| e.to_string())?;
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    write_new_asset(&folder, name, bytes)?;
                     copied += 1;
                 }
+                Err(e) => return Err(e.to_string()),
             }
         }
     }
+    if let Some(parent) = file.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        crate::canvas_api::render::private_directory(parent)?;
+    }
+    crate::canvas_api::render::replace_private(file, text.as_bytes())?;
     Ok(copied)
 }
 
-/// Reads a library file written by export_library_file (or export_library),
-/// copies any pictures its masters use from the sibling assets folder into the
-/// target folder, and imports it. Fails before changing the document when a
-/// picture a master needs is in neither place.
-pub fn import_library_file(
+/// Imports the library in `text` — the exact JSON a preview showed — taking
+/// its pictures from the sibling assets folder of `library_file` when that is
+/// given. Every picture the imported masters need is checked (plain file,
+/// valid name, size, bytes matching the name) before anything is copied or
+/// the document changes, and a picture already in the target folder is never
+/// overwritten with different bytes: any failure leaves the document and the
+/// existing assets untouched. With [`ImportConflict::Replace`] the same
+/// checks run before the existing definition is touched.
+pub fn import_library_text(
     document: &mut Document,
-    file: &Path,
+    text: &str,
+    library_file: Option<&Path>,
     asset_target: Option<&Path>,
     conflict: ImportConflict,
 ) -> Result<ImportReport, String> {
-    let meta = std::fs::metadata(file).map_err(|e| format!("No such library file: {e}"))?;
-    if !meta.is_file() || meta.len() > MAX_LIBRARY_BYTES {
-        return Err("That library file is not a plain file of a sensible size".into());
-    }
-    let text = std::fs::read_to_string(file).map_err(|e| e.to_string())?;
     let mut next = document.clone();
-    let report = import_library(&mut next, &text, conflict)?;
-    let sibling = assets_folder_of(file);
+    let report = import_library(&mut next, text, conflict)?;
+    let sibling = library_file.map(assets_folder_of);
     let needed: Vec<String> = {
         let added: Vec<ComponentMaster> = next
             .components
@@ -2835,16 +3008,55 @@ pub fn import_library_file(
             .collect();
         library_assets(&added)
     };
+    if needed.is_empty() {
+        *document = next;
+        return Ok(report);
+    }
+    if let Some(sibling) = &sibling {
+        real_assets_folder(sibling)?;
+    }
+    if let Some(target) = asset_target {
+        real_assets_folder(target)?;
+    }
+    // Stage first: validate every picture and collect the copies to make,
+    // without writing anything or touching the document.
+    let mut copies: Vec<(String, Vec<u8>)> = Vec::new();
     let mut missing: Vec<String> = Vec::new();
     for name in &needed {
-        let have_sibling = sibling.join(name).is_file();
-        let have_target = asset_target.is_some_and(|t| t.join(name).is_file());
-        let have_doc = document
-            .elements
-            .iter()
-            .any(|e| e.image.as_ref().is_some_and(|i| i.asset == *name));
-        if !have_sibling && !have_target && !have_doc {
-            missing.push(name.clone());
+        if !crate::scene::valid_asset(name) {
+            return Err(format!(
+                "A component picture name {name:?} is not a valid picture name"
+            ));
+        }
+        let from_sibling = match &sibling {
+            Some(folder) => asset_bytes_at(folder, name)?,
+            None => None,
+        };
+        let in_target = match asset_target {
+            Some(folder) => asset_bytes_at(folder, name)?,
+            None => None,
+        };
+        if let (Some(from), Some(here)) = (&from_sibling, &in_target)
+            && from != here
+        {
+            return Err(format!(
+                "Picture {name} already exists in this drawing's pictures with different contents"
+            ));
+        }
+        match (from_sibling, in_target) {
+            (Some(bytes), None) => copies.push((name.clone(), bytes)),
+            (Some(_), Some(_)) | (None, Some(_)) => {}
+            (None, None) => {
+                // A picture this drawing already uses needs no copy: its name
+                // is its content hash, and its bytes are the drawing's own.
+                let already_used = document
+                    .elements
+                    .iter()
+                    .any(|e| e.image.as_ref().is_some_and(|i| &i.asset == name));
+                if !already_used {
+                    missing.push(name.clone());
+                }
+            }
         }
     }
     if !missing.is_empty() {
@@ -2853,17 +3065,40 @@ pub fn import_library_file(
             missing.join(", ")
         ));
     }
-    if let Some(target) = asset_target {
-        for name in &needed {
-            let from = sibling.join(name);
-            if from.is_file() {
-                std::fs::create_dir_all(target).map_err(|e| e.to_string())?;
-                std::fs::copy(&from, target.join(name)).map_err(|e| e.to_string())?;
+    if let Some(target) = asset_target
+        && !copies.is_empty()
+    {
+        if !real_assets_folder(target)? {
+            std::fs::create_dir_all(target)
+                .map_err(|e| format!("Cannot make the pictures folder: {e}"))?;
+            if !real_assets_folder(target)? {
+                return Err("The pictures folder is not a plain folder".into());
             }
+        }
+        for (name, bytes) in &copies {
+            write_new_asset(target, name, bytes)?;
         }
     }
     *document = next;
     Ok(report)
+}
+
+/// Reads a library file written by export_library_file (or export_library),
+/// copies any pictures its masters use from the sibling assets folder into the
+/// target folder, and imports it. The file must be a plain regular file (not
+/// a link) of a sensible size, and every picture is checked as in
+/// [`import_library_text`] before the document changes. Callers that preview
+/// a file should import through [`import_library_text`] with the previewed
+/// text, so a file changed since the preview cannot slip different contents
+/// in.
+pub fn import_library_file(
+    document: &mut Document,
+    file: &Path,
+    asset_target: Option<&Path>,
+    conflict: ImportConflict,
+) -> Result<ImportReport, String> {
+    let text = read_library_file(file)?;
+    import_library_text(document, &text, Some(file), asset_target, conflict)
 }
 
 /// Validates every component structure in a document. Called by

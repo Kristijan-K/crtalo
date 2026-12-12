@@ -24,6 +24,10 @@ fn templatable(kind: &str) -> bool {
 pub struct PendingLibraryImport {
     /// The chosen library file.
     pub path: PathBuf,
+    /// The exact JSON text read for the preview. Applying imports this text,
+    /// and refuses (asking for a fresh preview) when the file on disk no
+    /// longer holds it.
+    pub text: String,
     /// The parsed library, as the preview shows it.
     pub library: components::ComponentLibrary,
     /// Pictures the imported masters need that are in neither the sibling assets
@@ -1062,25 +1066,12 @@ impl AppState {
     /// large, or names pictures that are nowhere to be found is refused here
     /// with the reason; the import itself is apply_component_library_import.
     pub fn begin_component_library_import(&mut self, path: PathBuf) {
-        let meta = match std::fs::symlink_metadata(&path) {
-            Ok(meta) => meta,
-            Err(e) => {
-                self.error = Some(format!("No such library file: {e}"));
-                return;
-            }
-        };
-        if !meta.is_file() {
-            self.error = Some("That is not a regular file".into());
-            return;
-        }
-        if meta.len() > components::MAX_LIBRARY_BYTES {
-            self.error = Some("That library file is too large".into());
-            return;
-        }
-        let text = match std::fs::read_to_string(&path) {
+        // A plain regular file only (never a link or a folder), size-capped;
+        // the text read here is the text Apply imports, byte for byte.
+        let text = match components::read_library_file(&path) {
             Ok(text) => text,
             Err(e) => {
-                self.error = Some(e.to_string());
+                self.error = Some(e);
                 return;
             }
         };
@@ -1106,19 +1097,31 @@ impl AppState {
         let mut needed: Vec<String> = Vec::new();
         for master in &library.masters {
             for e in &master.elements {
-                if let Some(image) = &e.image
-                    && crate::scene::valid_asset(&image.asset)
-                    && !needed.contains(&image.asset)
-                {
-                    needed.push(image.asset.clone());
+                if let Some(image) = &e.image {
+                    if !crate::scene::valid_asset(&image.asset) {
+                        self.error = Some(format!(
+                            "A component picture name {:?} is not a valid picture name",
+                            image.asset
+                        ));
+                        return;
+                    }
+                    if !needed.contains(&image.asset) {
+                        needed.push(image.asset.clone());
+                    }
                 }
             }
         }
+        // Usable means the validated bytes are actually there: a link, a
+        // folder, or bytes that do not match their name count as missing in
+        // the preview, and Apply then refuses with the precise reason.
+        let usable = |folder: &std::path::Path, name: &str| {
+            matches!(components::asset_bytes_at(folder, name), Ok(Some(_)))
+        };
         let missing_assets: Vec<String> = needed
             .into_iter()
             .filter(|name| {
-                !sibling.join(name).is_file()
-                    && !self.assets.folder().join(name).is_file()
+                !usable(&sibling, name)
+                    && !usable(self.assets.folder(), name)
                     && !self
                         .store
                         .document
@@ -1129,6 +1132,7 @@ impl AppState {
             .collect();
         self.components_panel.pending_import = Some(PendingLibraryImport {
             path,
+            text,
             library,
             missing_assets,
         });
@@ -1140,7 +1144,12 @@ impl AppState {
 
     /// Imports the previewed library as one undo step, resolving conflicts by
     /// the chosen policy and copying any pictures it needs from the sibling
-    /// assets folder. On failure the drawing is unchanged and the preview stays.
+    /// assets folder. The file on disk must still hold the exact text that
+    /// was previewed: when it changed (or cannot be read as a plain file),
+    /// the import refuses, the preview is dropped, and importing again
+    /// previews the new contents. Other failures (for example a picture
+    /// missing beside the file) keep the preview so it can be retried once
+    /// fixed; the drawing is unchanged in every failure case.
     pub fn apply_component_library_import(&mut self) {
         if self.gesture_active() || self.modal != Modal::None {
             return;
@@ -1148,11 +1157,28 @@ impl AppState {
         let Some(pending) = self.components_panel.pending_import.clone() else {
             return;
         };
+        match components::read_library_file(&pending.path) {
+            Ok(now) if now == pending.text => {}
+            Ok(_) => {
+                self.components_panel.pending_import = None;
+                self.error = Some(
+                    "That library file changed since its preview. Import it again to preview the new contents."
+                        .into(),
+                );
+                return;
+            }
+            Err(e) => {
+                self.components_panel.pending_import = None;
+                self.error = Some(e);
+                return;
+            }
+        }
         let mut next: Document = self.store.document.clone();
         let target = self.assets.folder().to_path_buf();
-        match components::import_library_file(
+        match components::import_library_text(
             &mut next,
-            &pending.path,
+            &pending.text,
+            Some(&pending.path),
             Some(&target),
             self.components_panel.import_conflict,
         ) {
