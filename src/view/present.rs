@@ -212,7 +212,7 @@ fn full_bar(
                 "present-notes-toggle",
                 clock.show_notes,
                 clock.has_notes,
-                "Show speaker notes on this screen only (N)",
+                "Show or hide speaker notes on this screen; the audience here can see them too (N)",
             )
             .on_press(|s: &mut AppState| s.toggle_present_notes()),
         )
@@ -278,9 +278,10 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
         root = root.child(matte);
     }
     // Speaker notes: private by default, shown only when the presenter deliberately turned
-    // them on for this presentation (N, the HUD Notes button, or the saved default). They sit
-    // on this screen only; they are never part of the slide, any export, or a recording of the
-    // slide area the audience sees beyond this deliberate choice.
+    // them on for this presentation (N, the HUD Notes button, or the saved default). They are
+    // drawn on this screen, so everyone on this screen, the audience included, can see them
+    // while they show; they are never part of the slide picture, any export or any recording
+    // of the slide, and this card says so where the presenter reads it.
     if s.presenting_notes_shown()
         && let Some(notes) = s.current_slide_notes()
     {
@@ -302,6 +303,7 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
                                 .font(type_::LABEL)
                                 .color(p.accent),
                         )
+                        .child(small(p, "Everyone on this screen can see these"))
                         .child(small(p, notes)),
                 ),
         );

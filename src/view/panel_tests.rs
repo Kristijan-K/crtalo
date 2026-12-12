@@ -3048,7 +3048,7 @@ fn the_scene_steppers_share_their_columns_on_every_row() {
 
 #[test]
 fn the_presenter_hud_keeps_every_control_inside_its_panel_at_narrow_widths() {
-    for (w, h) in [(800.0, 600.0), (1400.0, 900.0)] {
+    for (w, h) in [(800.0, 600.0), (900.0, 700.0), (1400.0, 900.0)] {
         let mut s = long_label_deck();
         s.start_presenting(&mut rune::Tx::default());
         let mut rt = rt_sized(s, w, h);
@@ -3064,6 +3064,7 @@ fn the_presenter_hud_keeps_every_control_inside_its_panel_at_narrow_widths() {
             "present-play",
             "present-time-less",
             "present-time-more",
+            "present-notes-toggle",
             "present-loop",
             "present-replay",
             "present-controls",
@@ -3077,7 +3078,7 @@ fn the_presenter_hud_keeps_every_control_inside_its_panel_at_narrow_widths() {
 
 #[test]
 fn the_pages_presenter_bar_shows_only_slide_navigation_and_the_cycle_button() {
-    for (w, h) in [(800.0, 600.0), (1400.0, 900.0)] {
+    for (w, h) in [(800.0, 600.0), (900.0, 700.0), (1400.0, 900.0)] {
         let mut s = long_label_deck();
         s.start_presenting(&mut rune::Tx::default());
         let mut rt = rt_sized(s, w, h);
@@ -3106,6 +3107,7 @@ fn the_pages_presenter_bar_shows_only_slide_navigation_and_the_cycle_button() {
             "present-play",
             "present-time-less",
             "present-time-more",
+            "present-notes-toggle",
             "present-loop",
             "present-replay",
             "present-exit",
@@ -3113,6 +3115,43 @@ fn the_pages_presenter_bar_shows_only_slide_navigation_and_the_cycle_button() {
             assert!(!has(&rt, key), "{w}: {key} is not in the Pages bar");
         }
     }
+}
+
+#[test]
+fn replay_motion_starts_the_inline_preview_of_the_previewed_slide() {
+    let mut s = long_label_deck();
+    s.open_presentation_settings();
+    // Tall enough for the slides list to sit inside the panel's scroll fold.
+    let mut rt = rt_sized(s, 1400.0, 1150.0);
+    rt.frame(0.02);
+    assert!(
+        has(&rt, "scene-thumb-s1"),
+        "the live preview is a real miniature"
+    );
+    assert!(
+        !has(&rt, "presentation-motion-status"),
+        "no motion preview before Replay motion"
+    );
+    click(&mut rt, "presentation-motion-play");
+    assert!(
+        rt.state.presentation_motion().is_some(),
+        "Replay motion starts the inline preview"
+    );
+    rt.frame(0.02);
+    assert!(
+        has(&rt, "presentation-motion-status"),
+        "the running preview says so in the panel"
+    );
+    // Choosing another slide stops it: the finished miniature takes the box back.
+    click(&mut rt, "presentation-slide-preview-2");
+    assert!(
+        rt.state.presentation_motion().is_none(),
+        "switching slides cancels the motion preview"
+    );
+    assert!(
+        !has(&rt, "presentation-motion-status"),
+        "and its status line goes with it"
+    );
 }
 
 #[test]

@@ -53,6 +53,7 @@ pub(crate) fn state() -> AppState {
         scenes_layer: false,
         scene_suggestions: None,
         presentation_preview: None,
+        presentation_motion: None,
         scene_notes_edit: None,
         style_more: false,
         paste_intent: PasteIntent::default(),

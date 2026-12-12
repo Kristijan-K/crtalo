@@ -22,6 +22,7 @@ mod presentation_settings;
 mod recovery;
 mod region_bar;
 mod replay_bar;
+mod scene_preview;
 mod scenes;
 mod setup_wizard;
 mod stamps;
@@ -434,7 +435,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let minimap_shown = s.minimap_is_shown(h);
     root = chrome::chrome(root, s, w, h, minimap_shown, &p);
     root = style_panel::panel_view(root, s, h, &p);
-    root = layers::panel_view(root, s, h, minimap_shown, &p);
+    root = layers::panel_view(root, s, h, minimap_shown, &p, context.canvas);
     root = history::panel_view(root, s, w, h, minimap_shown, &p);
     root = ai_panel::panel_view(root, s, w, h, minimap_shown, &p);
     root = region_bar::bar(root, s, w, h, minimap_shown, &p);
@@ -489,7 +490,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             ))
         }
         Some(Popover::PresentationSettings) => {
-            root = root.child(presentation_settings::popover(s, &p, w, h));
+            root = root.child(presentation_settings::popover(s, &p, w, h, context.canvas));
         }
         Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p, w, h)),
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p, w)),

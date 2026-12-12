@@ -537,6 +537,7 @@ impl AppState {
 
     /// Shows a scene in the Presentation settings live preview (without changing the popover).
     pub fn select_presentation_preview(&mut self, id: &str) {
+        self.presentation_motion = None;
         self.presentation_preview = Some(id.to_owned());
         let notes = self.scene_notes(id).unwrap_or_default();
         self.scene_notes_edit = Some((id.to_owned(), rune::TextEdit::new(notes)));
@@ -553,6 +554,7 @@ impl AppState {
     /// Opens the Presentation settings popover previewing the given scene, and starts its notes
     /// field from what the scene holds. Window state only.
     pub fn preview_scene_in_presentation(&mut self, id: &str) {
+        self.presentation_motion = None;
         self.presentation_preview = Some(id.to_owned());
         let notes = self.scene_notes(id).unwrap_or_default();
         self.scene_notes_edit = Some((id.to_owned(), rune::TextEdit::new(notes)));

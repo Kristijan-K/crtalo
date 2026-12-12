@@ -2,12 +2,14 @@
 //! the ghosts of Suggest scenes, and the Scenes section of the Layers panel. All of it is for
 //! editing only. It is drawn while the layer is shown, and never in a presentation, a replay, or a
 //! picture of the drawing (`canvas_only`).
+use super::scene_preview::{SlidePicture, scene_preview};
 use super::toolbar::icon;
 use super::{Palette, button, small};
 use crate::app::AppState;
-use crate::geometry::{Index, Point};
+use crate::geometry::Point;
 use crate::scene::{Element, Transition, Viewport};
 use crate::scenes::{self, DEFAULT_HOLD};
+use crate::themes::Chrome;
 use rune::tok::type_;
 use rune::{Color, El, LineCap, Shape, canvas, col, el, row, text};
 
@@ -164,61 +166,6 @@ pub(super) fn overlay(
     root
 }
 
-/// A schematic thumbnail of a scene: its assigned elements drawn as small blocks scaled into the
-/// box, so reorder and authoring rows show what each slide holds without rasterising the drawing.
-/// Editing only; a thumbnail is never part of the drawing, a presentation or an export.
-pub(super) fn scene_thumb(s: &AppState, scene_id: &str, w: f32, h: f32, p: &Palette) -> El {
-    let doc = &s.store.document;
-    let found = scenes::scenes(doc);
-    let Some((index, scene)) = found.iter().enumerate().find(|(_, sc)| sc.id == scene_id) else {
-        return el().key(format!("scene-thumb-{scene_id}")).w(w).h(h);
-    };
-    let assigned = scenes::assign(doc, &found);
-    let idx = Index::new(doc);
-    let [l, top, r, b] = scene.rect;
-    let pad = 3.0;
-    let iw = (w - 2.0 * pad).max(1.0);
-    let ih = (h - 2.0 * pad).max(1.0);
-    let sx = if r > l { iw / (r - l) } else { 0.0 };
-    let sy = if b > top { ih / (b - top) } else { 0.0 };
-    let scale = sx.min(sy);
-    let ox = pad + (iw - (r - l) * scale) / 2.0;
-    let oy = pad + (ih - (b - top) * scale) / 2.0;
-    let mut shape = Shape::new().fill(
-        vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]],
-        p.wash.alpha(0.7),
-    );
-    for (e, owner) in doc.elements.iter().zip(&assigned) {
-        if *owner != Some(index) {
-            continue;
-        }
-        let [el_, et, er, eb] = crate::geometry::bounds(&idx, e);
-        let x0 = ox + (el_ - l) * scale;
-        let y0 = oy + (et - top) * scale;
-        let x1 = (ox + (er - l) * scale).max(x0 + 1.0);
-        let y1 = (oy + (eb - top) * scale).max(y0 + 1.0);
-        shape = shape.fill(
-            vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]],
-            p.accent.alpha(0.55),
-        );
-    }
-    shape = shape.stroke(
-        vec![
-            [0.5, 0.5],
-            [w - 0.5, 0.5],
-            [w - 0.5, h - 0.5],
-            [0.5, h - 0.5],
-            [0.5, 0.5],
-        ],
-        1.0,
-        p.border,
-    );
-    canvas(shape)
-        .key(format!("scene-thumb-{scene_id}"))
-        .size(w, h)
-        .radius(4.0)
-}
-
 /// A small icon button in a scene's row.
 fn glyph_button(key: String, glyph: &str, help: &'static str, p: &Palette) -> El {
     row()
@@ -235,7 +182,7 @@ fn glyph_button(key: String, glyph: &str, help: &'static str, p: &Palette) -> El
 }
 
 /// The Scenes section of the Layers panel: Suggest scenes, then the scenes in replay order.
-pub(super) fn section(s: &AppState, p: &Palette) -> El {
+pub(super) fn section(s: &AppState, p: &Palette, canvas: Option<Chrome>) -> El {
     let mut body = col()
         .key("scenes-section")
         .gap(6.0)
@@ -295,9 +242,16 @@ pub(super) fn section(s: &AppState, p: &Palette) -> El {
             "No scenes yet. Use the Scene tool or Suggest scenes.",
         ));
     }
+    // One assignment pass for every row's miniature, so the panel stays cheap on big boards.
+    let found = scenes::scenes(&s.store.document);
+    let pics = SlidePicture::all(&s.store.document, &found);
     for (i, id) in ids.iter().enumerate() {
         if let Some(e) = s.store.document.elements.iter().find(|e| &e.id == id) {
-            body = body.child(scene_row(s, p, i + 1, e));
+            let pic = found
+                .iter()
+                .position(|sc| &sc.id == id)
+                .and_then(|at| pics.get(at));
+            body = body.child(scene_row(s, p, i + 1, e, canvas, pic));
         }
     }
     body
@@ -366,7 +320,14 @@ fn drawing_slide_time(s: &AppState, p: &Palette) -> El {
 
 /// One scene in the Scenes section: its name, reorder and delete buttons, and its transition and
 /// hold. Click selects and centres it; double-click renames it.
-fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
+fn scene_row(
+    s: &AppState,
+    p: &Palette,
+    n: usize,
+    e: &Element,
+    canvas: Option<Chrome>,
+    pic: Option<&SlidePicture>,
+) -> El {
     let id = e.id.clone();
     let settings = e.scene.clone().unwrap_or_default();
     let label = e.label.as_deref().map(str::trim).filter(|l| !l.is_empty());
@@ -411,7 +372,10 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
     let top = row()
         .gap(4.0)
         .items_center()
-        .child(scene_thumb(s, &id, 44.0, 28.0, p))
+        .child(match pic {
+            Some(pic) => scene_preview(s, &id, pic, 44.0, 28.0, p, canvas),
+            None => el().key(format!("scene-thumb-{id}")).w(44.0).h(28.0),
+        })
         .child(el().grow(1.0).min_w(0.0).child(name_el))
         .child(
             glyph_button(
@@ -558,7 +522,7 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
                     )
                     .key(format!("scene-notes-{n}"))
                     .label("Speaker notes")
-                    .help("Private presenter notes for this slide: never exported, shown only when you turn them on while presenting (N)")
+                    .help("Private presenter notes for this slide: never exported; shown while presenting only when you turn them on (N), on the presenting screen, where the audience there can see them too")
                     .on_press(move |s: &mut AppState| s.preview_scene_in_presentation(&note_id)),
                 )
         })
