@@ -873,3 +873,312 @@ fn cli_lists_shows_resolves_exports_and_imports_without_running() {
     let _ = std::fs::remove_dir_all(&out_dir);
     let _ = std::fs::remove_dir_all(&seed);
 }
+
+/// Estimated rendered width of a line of sans text: the Rust mirror of the
+/// __tw helper the templates size their gaps with.
+fn est_text_width(s: &str, size: f32) -> f32 {
+    let mut w = 0.0f32;
+    for c in s.chars() {
+        let f = match c {
+            ' ' | 'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '\'' | '!' | '|' => 0.30,
+            'm' | 'w' | 'M' | 'W' | '@' | '%' => 0.86,
+            'A'..='Z' => 0.68,
+            '0'..='9' => 0.60,
+            '-' | '/' | '_' | '(' | ')' | '+' => 0.38,
+            _ => 0.56,
+        };
+        w += f * size;
+    }
+    (w * 1.12).ceil()
+}
+
+/// Word-wrapped lines at an estimated width, mirroring __wrap.
+fn est_wrap_lines(s: &str, max_w: f32, size: f32) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for para in s.split('\n') {
+        let mut line = String::new();
+        for word0 in para.split(' ') {
+            if word0.is_empty() {
+                continue;
+            }
+            let mut word = word0.to_string();
+            while est_text_width(&word, size) > max_w && word.chars().count() > 1 {
+                let count = word.chars().count();
+                let mut cut = 1usize;
+                while cut < count
+                    && est_text_width(&word.chars().take(cut + 1).collect::<String>(), size)
+                        <= max_w
+                {
+                    cut += 1;
+                }
+                let split = word
+                    .char_indices()
+                    .nth(cut)
+                    .map(|(i, _)| i)
+                    .unwrap_or(word.len());
+                if !line.is_empty() {
+                    out.push(std::mem::take(&mut line));
+                }
+                out.push(word[..split].to_string());
+                word = word[split..].to_string();
+            }
+            if line.is_empty() {
+                line = word;
+            } else if est_text_width(&format!("{line} {word}"), size) <= max_w {
+                line = format!("{line} {word}");
+            } else {
+                out.push(std::mem::take(&mut line));
+                line = word;
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
+fn e_rect(e: &Element) -> (f32, f32, f32, f32) {
+    (e.x, e.y, e.w, e.h)
+}
+
+fn overlap_area(a: (f32, f32, f32, f32), b: (f32, f32, f32, f32)) -> f32 {
+    let w = (a.0 + a.2).min(b.0 + b.2) - a.0.max(b.0);
+    let h = (a.1 + a.3).min(b.1 + b.3) - a.1.max(b.1);
+    if w > 0.0 && h > 0.0 { w * h } else { 0.0 }
+}
+
+fn contains_rect(outer: (f32, f32, f32, f32), inner: (f32, f32, f32, f32)) -> bool {
+    inner.0 >= outer.0 - 1.0
+        && inner.1 >= outer.1 - 1.0
+        && inner.0 + inner.2 <= outer.0 + outer.2 + 1.0
+        && inner.1 + inner.3 <= outer.1 + outer.3 + 1.0
+}
+
+/// Layout problems in one inserted recipe document: boxes overlapping boxes
+/// (unless one contains the other, as a lane holds its services or a slide
+/// holds its cards), text lines crossing a box they are not inside, text
+/// lines crossing each other, multi-line titles where one line was asked
+/// for, and connector labels whose estimated rendered rectangle touches any
+/// box. Connector labels are drawn centred on the shaft midpoint, sized
+/// 13px and wrapped at 180px wide, as the renderer sets them.
+fn layout_problems(elements: &[Element], titles_one_line: bool) -> Vec<String> {
+    const BOXES: [&str; 8] = [
+        "rect", "database", "chart", "table", "timeline", "lane", "sticky", "ellipse",
+    ];
+    let mut problems = Vec::new();
+    let boxes: Vec<&Element> = elements
+        .iter()
+        .filter(|e| BOXES.contains(&e.kind.as_str()))
+        .collect();
+    let texts: Vec<&Element> = elements.iter().filter(|e| e.kind == "text").collect();
+    for (i, a) in boxes.iter().enumerate() {
+        for b in &boxes[i + 1..] {
+            let (ra, rb) = (e_rect(a), e_rect(b));
+            if overlap_area(ra, rb) > 1.0 && !contains_rect(ra, rb) && !contains_rect(rb, ra) {
+                problems.push(format!("boxes {} and {} overlap", a.id, b.id));
+            }
+        }
+    }
+    for t in &texts {
+        let size = t.style.font_size.unwrap_or(14.0);
+        let multi_line_body = t.label.as_deref().is_some_and(|s| s.contains('\n'));
+        if titles_one_line && !multi_line_body && t.h > size * 2.0 + 1.0 {
+            problems.push(format!(
+                "text {} wrapped to more than one line (h={})",
+                t.id, t.h
+            ));
+        }
+        for b in &boxes {
+            if overlap_area(e_rect(t), e_rect(b)) > 1.0 && !contains_rect(e_rect(b), e_rect(t)) {
+                problems.push(format!("text {} crosses box {}", t.id, b.id));
+            }
+        }
+    }
+    for (i, a) in texts.iter().enumerate() {
+        for b in &texts[i + 1..] {
+            if overlap_area(e_rect(a), e_rect(b)) > 1.0 {
+                problems.push(format!("texts {} and {} overlap", a.id, b.id));
+            }
+        }
+    }
+    for e in elements {
+        if e.kind != "arrow" {
+            continue;
+        }
+        let Some(label) = e.label.as_deref().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let mut lines = est_wrap_lines(label, 180.0, 13.0);
+        lines.truncate(8);
+        let lw = lines
+            .iter()
+            .map(|l| est_text_width(l, 13.0))
+            .fold(1.0f32, f32::max);
+        let lh = lines.len() as f32 * 13.0 * 1.4;
+        let cx = e.x + e.w / 2.0;
+        let cy = e.y + e.h / 2.0;
+        let label_rect = (cx - lw / 2.0, cy - lh / 2.0, lw, lh);
+        for b in &boxes {
+            if overlap_area(label_rect, e_rect(b)) > 1.0 {
+                problems.push(format!(
+                    "label of {} ({label:?}) touches box {}",
+                    e.id, b.id
+                ));
+            }
+        }
+    }
+    problems
+}
+
+#[test]
+fn default_recipe_layouts_keep_every_label_clear() {
+    for def in builtin_recipes() {
+        let document = if def.id == "selected-table-to-linked-chart" {
+            doc_with_table("sales", sales_rows())
+        } else {
+            Document::default()
+        };
+        let (run, draft) = insert_on(&def, &defaults(&def), "rust", document);
+        assert!(
+            run.ok,
+            "{} on rust: {}",
+            def.id,
+            run.error.clone().unwrap_or_default()
+        );
+        let problems = layout_problems(&draft.document.elements, true);
+        assert!(
+            problems.is_empty(),
+            "{} default layout:\n{}",
+            def.id,
+            problems.join("\n")
+        );
+    }
+}
+
+#[test]
+fn long_custom_labels_still_clear_their_neighbours() {
+    // Longer connector labels and a two-line title: the gaps and the
+    // title offset grow to fit, so nothing ends up touching.
+    let def = by_id("three-tier-application");
+    let params = with_overrides(
+        &def,
+        json!({
+            "title": "A considerably longer three-tier application title that wraps",
+            "client_link": "Secure HTTPS with client certificates",
+            "frontend_link": "Synchronous JSON requests over the internal RPC bus",
+            "backend_link": "Transactional SQL writes"
+        }),
+    );
+    let (run, draft) = insert_on(&def, &params, "rust", Document::default());
+    assert!(run.ok, "{}", run.error.clone().unwrap_or_default());
+    let problems = layout_problems(&draft.document.elements, false);
+    assert!(
+        problems.is_empty(),
+        "three-tier with long labels:\n{}",
+        problems.join("\n")
+    );
+
+    // A long slide title and subtitle wrap inside the slide, stacked clear.
+    let def = by_id("slide-title");
+    let params = with_overrides(
+        &def,
+        json!({
+            "title": "Quarterly review of results and the outlook for the coming year",
+            "subtitle": "What shipped, what it cost, and what we are doing about the gaps in every region this year"
+        }),
+    );
+    let (run, draft) = insert_on(&def, &params, "rust", Document::default());
+    assert!(run.ok, "{}", run.error.clone().unwrap_or_default());
+    let problems = layout_problems(&draft.document.elements, false);
+    assert!(
+        problems.is_empty(),
+        "slide-title with long text:\n{}",
+        problems.join("\n")
+    );
+    let slide = draft
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id.ends_with("root"))
+        .expect("slide root");
+    for e in &draft.document.elements {
+        if e.kind == "text" {
+            assert!(
+                e.x + e.w <= slide.x + slide.w + 1.0 && e.y + e.h <= slide.y + slide.h + 1.0,
+                "text {} escapes the slide",
+                e.id
+            );
+        }
+    }
+
+    // A long step body grows its card instead of being cut off.
+    let def = by_id("process-walkthrough");
+    let params = with_overrides(
+        &def,
+        json!({"steps": [
+            {"title": "Plan", "body": "Write down the goal, the budget, the owners, and the date by which everyone needs to agree before any work starts in earnest, and then review the whole plan together with the team leads before committing to it"},
+            {"title": "Build", "body": "Make the thing"},
+            {"title": "Ship", "body": "Send it out"}
+        ]}),
+    );
+    let (run, draft) = insert_on(&def, &params, "rust", Document::default());
+    assert!(run.ok, "{}", run.error.clone().unwrap_or_default());
+    let problems = layout_problems(&draft.document.elements, false);
+    assert!(
+        problems.is_empty(),
+        "process-walkthrough with long body:\n{}",
+        problems.join("\n")
+    );
+    let step = draft
+        .document
+        .elements
+        .iter()
+        .find(|e| e.kind == "rect")
+        .expect("first step card");
+    assert!(
+        step.h > 176.0,
+        "long body should grow the card, h={}",
+        step.h
+    );
+
+    // Five services still sit inside their lanes below the lane band.
+    let def = by_id("deployment-diagram");
+    let params = with_overrides(
+        &def,
+        json!({"services": ["Web", "API", "Worker", "Queue", "Scheduler"]}),
+    );
+    let (run, draft) = insert_on(&def, &params, "rust", Document::default());
+    assert!(run.ok, "{}", run.error.clone().unwrap_or_default());
+    let problems = layout_problems(&draft.document.elements, false);
+    assert!(
+        problems.is_empty(),
+        "deployment with five services:\n{}",
+        problems.join("\n")
+    );
+
+    // The linked-chart gap fits its (fixed) label with clear space.
+    let def = by_id("selected-table-to-linked-chart");
+    let (run, draft) = insert_on(
+        &def,
+        &defaults(&def),
+        "rust",
+        doc_with_table("sales", sales_rows()),
+    );
+    assert!(run.ok, "{}", run.error.clone().unwrap_or_default());
+    let chart = draft
+        .document
+        .elements
+        .iter()
+        .find(|e| e.kind == "chart")
+        .expect("chart");
+    assert!(
+        chart.x >= 40.0 + 360.0 + 170.0,
+        "chart starts at {} after a 360-wide table at 40",
+        chart.x
+    );
+    let problems = layout_problems(&draft.document.elements, false);
+    assert!(
+        problems.is_empty(),
+        "linked chart:\n{}",
+        problems.join("\n")
+    );
+}

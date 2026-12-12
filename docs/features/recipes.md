@@ -47,6 +47,47 @@ Ids, titles, categories, descriptions, parameter schemas (names, labels,
 kinds, defaults, bounds, help text) and templates are all editable data:
 built-ins are Rust data in builtin_recipes(), user recipes are JSON files.
 
+## Layout contract of the built-ins
+
+Every built-in lays itself out from its parameters, so the defaults (and
+longer custom wording) come out clear of every neighbouring box:
+
+- Connector gaps are sized from the label that sits in them. Templates use
+  the shared helpers below to estimate the rendered label at the connector
+  font size (13px, wrapped at 180px) and widen the gap with clear space on
+  both sides; vertical gaps grow by the label's wrapped line count.
+- Titles get an explicit wide, left-aligned text box instead of the
+  auto-fit box, whose tighter measurement wrapped titles like "Deployment
+  diagram" onto a second line over the content below. Everything under a
+  title starts after however many lines that title actually took.
+- Text inside slides and KPI cards sits in explicit boxes inside its card
+  or slide, so long custom text wraps inside the boundary (stepping down a
+  font size first where a card would overflow) instead of escaping it.
+  Labels themselves are never rewritten: templates measure with the helpers
+  below and keep the parameter text verbatim; the renderer wraps it.
+- Deployment lanes are vertical swimlanes, so the lane header band runs
+  along the top and the service boxes sit below it, not over the lane name.
+- The linked-chart recipe places its chart far enough from the table for
+  the "linked (data_from)" label to sit between them untouched.
+
+Shared template helpers (in the generated program's prelude, available to
+user recipes too): __pre, __csv, __num as before, plus __tw(text, size)
+(estimated rendered text width), __wrap(text, maxWidth, size) and
+__lines(text, maxWidth, size) (word wrap and its line count),
+__hgap(label, pad) and __vgap(label, pad) (a connector gap that fits the
+label plus padding), and __text(id, x, y, label, size, width, align,
+color) for a left-aligned text line in an explicit box.
+
+Regression coverage: `default_recipe_layouts_keep_every_label_clear` runs
+every built-in at its defaults on an isolated document and fails if any
+box overlaps another (containment such as a lane holding its services or a
+slide holding its cards is allowed), any text line crosses a box it is not
+inside, any two text lines cross, any default title wraps, or any
+connector label's estimated rectangle touches a box.
+`long_custom_labels_still_clear_their_neighbours` repeats the checks with
+long link labels, a wrapping slide title, a long process step body, five
+deployment services, and the linked-chart gap.
+
 ## Parameter kinds
 
 text (one line), textarea, number, integer, boolean, select (fixed options),
@@ -141,7 +182,8 @@ saves a user recipe file; try (params as a JSON object file):
 ParamDef fields: name, label, kind, default, required (default true), help,
 options (select), min, max, max_length, max_items, item_fields (object_list).
 The template reads P.<name> for every parameter, P._at for the corner, and
-may use P helpers __pre (fresh id prefixes), __csv and __num. thumbnail_svg
+may use the shared helpers listed under "Layout contract" above (__pre,
+__csv, __num, __tw, __wrap, __lines, __hgap, __vgap, __text). thumbnail_svg
 is optional and must parse as an SVG document.
 
 ## Exact editor hooks for the next builder
@@ -190,8 +232,13 @@ is optional and must parse as an SVG document.
   preview would need the script runner plus a look in the picker itself.
 - Recipes without a thumbnail (a user recipe that omits thumbnail_svg) show
   a title tile in the picker.
-- Card bodies (process steps, notes) are single labels in fixed-size boxes;
-  long text needs the editor's text fitting after insertion.
+- Card bodies are single labels kept verbatim; the templates measure them
+  to size cards and gaps, and the renderer wraps them inside the box. At
+  extreme custom lengths (a 200-character step body in a narrow card) the
+  card height is capped and the renderer's own fitting takes over.
+- Sizing estimates are per-character averages for the sans renderer font,
+  not font metrics; gaps carry padding on top of the estimate, and titles
+  get generous explicit boxes, so ordinary wording stays clear.
 - The linked-chart recipe links by data_from, so the chart needs its table
   in the same document; deleting the table later is refused by the existing
   document rules for linked charts.
