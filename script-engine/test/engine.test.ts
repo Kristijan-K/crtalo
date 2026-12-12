@@ -66,6 +66,18 @@ describe("runs", () => {
     expect(done.value).toEqual({ tool: "ids", args: {} })
   })
 
+  test("canvas.query carries its filters, and no argument is an empty filter", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "canvas.query({ kind: 'rect', labelPrefix: 'Pending', projection: 'ids' }); return canvas.query()",
+    })
+    expect(done.ok).toBe(true)
+    expect(callsOf(h).map((c) => [c.tool, c.args])).toEqual([
+      ["query", { kind: "rect", labelPrefix: "Pending", projection: "ids" }],
+      ["query", {}],
+    ])
+  })
+
   test("console.log lines are logs, and an empty program answers null", async () => {
     const h = harness()
     const done = await run(h, { code: "console.log('a', 1); return 2" })

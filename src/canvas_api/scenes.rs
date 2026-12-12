@@ -538,7 +538,7 @@ pub fn listing(document: &Document) -> Vec<Value> {
 }
 
 /// The drawing's slide settings as the tools report them, with the defaults filled in.
-fn slides_json(document: &Document) -> Value {
+pub(super) fn slides_json(document: &Document) -> Value {
     let slides = document.meta.slides.clone().unwrap_or_default();
     json!({
         "show_for": geometry::round(replay_scenes::slide_seconds(None, None, slides.show_for)),

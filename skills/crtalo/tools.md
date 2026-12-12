@@ -163,8 +163,12 @@ Reads the drawing without changing it.
 | `ids` | Element ids or group names to describe. With `full`, they come back as full elements with their world lines. |
 | `region` | `[x, y, w, h]`: the elements in that rectangle. |
 | `pictures` | `true` includes the attached pictures. |
+| `query` | Filters for the page: `kind`/`type`, `group`, `scene` (id, number or `none`), `parent`, `style` (stroke, fill, ...), `text`, `label_prefix`, `hidden`/`locked`/`visible`, `region`/`bounds`, `inside`, `bound`, `bound_to`, `related_to`; null group/parent/scene means none. See docs/features/query.md (in the repo) for the full list. |
+| `offset` | Page offset into the matched elements, in document order. |
+| `limit` | Most elements in one page, 1 to 1000 (default 200). |
+| `projection` | `ids`, `brief` or `full`: how much of each matched element comes back. |
 
-Answer: `canvas` (`content` bounds, `elements`, `groups`, `kinds`, `scenes`, `total`), `mode`, `revision`, `selected`, `view`. With `full` (or `ids`/`region`), `full_elements` lists each element with its kind, label, box and style. An ERD table shows as kind `table` with `table.rows` and `table.row_ids`; a chart includes `chart_summary` (`type`, `title`, `categories`, `series`, `axes`, `data_from`, `datums`, `datum_count`, `datums_truncated`).
+Answer: `canvas` (`content` bounds, `elements`, `groups`, `kinds`, `scenes`, `total`), `mode`, `revision`, `selected`, `view`, and `slides` (the drawing slide preferences with defaults filled in). With `full` (or `ids`/`region`/`query`/paging), `full_elements` lists one page of the matched elements and `page` says `total`, `offset`, `limit`, `returned`, `next_offset`, `has_more`, `bytes` and `oversized`: a page carries at most `limit` elements and 120000 serialized bytes, and one element too big for the budget comes whole on its own page, named in `page.oversized`, so following `next_offset` reaches every match with none dropped. With a `query` and no `projection`, elements come back in the `brief` projection. An ERD table shows as kind `table` with `table.rows` and `table.row_ids`; a chart includes `chart_summary` (`type`, `title`, `categories`, `series`, `axes`, `data_from`, `datums`, `datum_count`, `datums_truncated`). In a script, `canvas.query(filters)` applies the same filters directly against the draft and returns every match at once (see scripting.md).
 
 ### `draw`
 
