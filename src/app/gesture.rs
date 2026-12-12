@@ -3,6 +3,7 @@ use super::annotate;
 use super::command::Tool;
 use super::headless::fitted;
 use super::selection::{self, HANDLES, Handle};
+use super::snapping::{self, set_point_guides, snap_point};
 use super::{AppState, Modal};
 use crate::geometry::{self, Point};
 use crate::scene::{Author, Bindings, Brush, Document, Element, Viewport};
@@ -21,8 +22,8 @@ const ZOOM: std::ops::RangeInclusive<f32> = 0.00001..=4.0;
 const FIT_MARGIN: f32 = 100.0;
 /// Screen-point reach of a resize, rotate or connector-endpoint handle.
 const HANDLE_REACH: f32 = 10.0;
-/// World-unit reach used to snap a moved selection to a neighbour's edge or centre.
-const SNAP_REACH: f32 = 6.0;
+/// Smart-snap reach lives in snapping.rs as a screen-point constant; every gesture
+/// converts it with snapping::reach_for_zoom, so the reach tracks the zoom.
 /// How far (world units, counted along each axis) a connector press may travel and still count as a click.
 const CONNECTOR_DRAG: f32 = 5.0;
 /// How long a pause at the end of a pen stroke asks for hold-to-snap recognition.
@@ -63,6 +64,8 @@ pub(super) struct MoveCache {
     snap_x: SnapAxis,
     /// The same for the top, centre and bottom edges.
     snap_y: SnapAxis,
+    /// Candidate boxes for equal-spacing feedback, from the same drag-start query.
+    spacing: snapping::SpacingIndex,
     /// Whether a connector or pin is bound to a moving element (or this is an Alt-drag duplicate).
     /// Its route or mark then changes as the host moves, so a commit is needed per drag step.
     dependents: bool,
@@ -145,7 +148,7 @@ impl MoveCache {
             }
         }
         let dependents = !dependent_indices.is_empty();
-        let (snap_x, snap_y) = if let Some(rect) = visible_world {
+        let boxes = if let Some(rect) = visible_world {
             let query_rect = if moving.is_empty() {
                 rect
             } else {
@@ -160,16 +163,13 @@ impl MoveCache {
             let doc_cache =
                 DocCache::cached_for_key(document, (before_key != 0).then_some(before_key));
             doc_cache.query_rect(query_rect, &mut nearby);
-            (
-                SnapAxis::from_indices(document, &nearby, &moving_ids, scenes_on, false),
-                SnapAxis::from_indices(document, &nearby, &moving_ids, scenes_on, true),
-            )
+            snapping::candidate_boxes(document, &nearby, &moving_ids, scenes_on, &doc_cache)
         } else {
-            (
-                SnapAxis::new(document, &moving_ids, scenes_on, false),
-                SnapAxis::new(document, &moving_ids, scenes_on, true),
-            )
+            snapping::all_candidate_boxes(document, &moving_ids, scenes_on)
         };
+        let snap_x = SnapAxis::from_boxes(&boxes, false);
+        let snap_y = SnapAxis::from_boxes(&boxes, true);
+        let spacing = snapping::SpacingIndex::from_boxes(&boxes);
         Self {
             moving,
             moving_indices,
@@ -178,6 +178,7 @@ impl MoveCache {
             anchor,
             snap_x,
             snap_y,
+            spacing,
             dependents,
             selected_has_connector,
             alt_duplicate: false,
@@ -189,56 +190,27 @@ impl MoveCache {
 /// One axis of a move's snap targets: every neighbour's start, centre and end, sorted and
 /// deduplicated. Each coordinate keeps the place of the first neighbour that supplied it, so a
 /// tie between two equally close targets still picks the one the old scan over every element did.
-struct SnapAxis(Vec<(f32, u32)>);
+pub(super) struct SnapAxis(Vec<(f32, u32)>);
 
 /// A snap coordinate found for one axis.
 #[derive(Clone, Copy)]
-struct SnapHit {
-    delta: f32,
-    distance: f32,
-    order: u32,
+pub(super) struct SnapHit {
+    pub(super) delta: f32,
+    pub(super) distance: f32,
+    pub(super) order: u32,
 }
 
 impl SnapAxis {
-    fn new(document: &Document, moving: &HashSet<&str>, scenes_on: bool, vertical: bool) -> Self {
-        let mut at: Vec<(f32, u32)> = Vec::with_capacity(document.elements.len() * 3);
-        for (index, e) in document.elements.iter().enumerate() {
-            if moving.contains(e.id.as_str())
-                || e.hidden
-                || !super::scene_edit::can_pick_with(scenes_on, e)
-            {
-                continue;
-            }
-            let (start, size) = if vertical { (e.y, e.h) } else { (e.x, e.w) };
-            let place = (index * 3) as u32;
-            at.push((start, place));
-            at.push((start + size / 2.0, place + 1));
-            at.push((start + size, place + 2));
-        }
-        at.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-        at.dedup_by(|a, b| a.0.total_cmp(&b.0).is_eq());
-        Self(at)
-    }
-
-    fn from_indices(
-        document: &Document,
-        indices: &[usize],
-        moving: &HashSet<&str>,
-        scenes_on: bool,
-        vertical: bool,
-    ) -> Self {
-        let mut at: Vec<(f32, u32)> = Vec::with_capacity(indices.len() * 3);
-        for &index in indices {
-            let Some(e) = document.elements.get(index) else {
-                continue;
+    /// Builds an axis from candidate (index, AABB) pairs, as snapping::candidate_boxes returns.
+    /// The AABB is the rotated box where the element is rotated, unlike the stored box.
+    pub(super) fn from_boxes(boxes: &[(usize, [f32; 4])], vertical: bool) -> Self {
+        let mut at: Vec<(f32, u32)> = Vec::with_capacity(boxes.len() * 3);
+        for &(index, b) in boxes {
+            let (start, size) = if vertical {
+                (b[1], b[3] - b[1])
+            } else {
+                (b[0], b[2] - b[0])
             };
-            if moving.contains(e.id.as_str())
-                || e.hidden
-                || !super::scene_edit::can_pick_with(scenes_on, e)
-            {
-                continue;
-            }
-            let (start, size) = if vertical { (e.y, e.h) } else { (e.x, e.w) };
             let place = (index * 3) as u32;
             at.push((start, place));
             at.push((start + size / 2.0, place + 1));
@@ -249,9 +221,9 @@ impl SnapAxis {
         Self(at)
     }
 
-    /// The closest coordinate to `value`. A tie picks the coordinate whose neighbour comes
+    /// The closest coordinate to value. A tie picks the coordinate whose candidate comes
     /// first in the document, as the old full scan did.
-    fn nearest(&self, value: f32) -> Option<SnapHit> {
+    pub(super) fn nearest(&self, value: f32) -> Option<SnapHit> {
         let at = self
             .0
             .partition_point(|(target, _)| target.total_cmp(&value).is_lt());
@@ -274,11 +246,11 @@ impl SnapAxis {
             })
     }
 
-    /// The snap for one axis: the moving box's start, centre and end against the neighbours.
-    /// Returns how far to move, how close the match was, and which moving slot (`0`, `1`, `2`)
+    /// The snap for one axis: the moving box start, centre and end against the candidates.
+    /// Returns how far to move, how close the match was, and which moving slot (0, 1, 2)
     /// snapped. Ties keep the earliest target, then the earliest moving edge, matching the old
     /// nested scan exactly.
-    fn best(&self, values: [f32; 3], reach: f32) -> Option<(f32, f32, usize)> {
+    pub(super) fn best(&self, values: [f32; 3], reach: f32) -> Option<(f32, f32, usize)> {
         values
             .into_iter()
             .enumerate()
@@ -319,6 +291,8 @@ pub(super) enum Gesture {
     },
     Resize {
         before: Document,
+        snap_x: SnapAxis,
+        snap_y: SnapAxis,
         /// The elements to rescale, by index, with the copy each frame starts from.
         moving: Vec<(usize, Element)>,
         handle: Handle,
@@ -348,6 +322,8 @@ pub(super) enum Gesture {
         before: Document,
         id: String,
         start: [f32; 2],
+        snap_x: SnapAxis,
+        snap_y: SnapAxis,
     },
     Erase {
         before: Document,
@@ -879,6 +855,14 @@ impl AppState {
         }
         if let Some(kind) = self.tool.shape_kind() {
             let before = self.store.document.clone();
+            let excluded: HashSet<&str> = HashSet::new();
+            let boxes = self.snap_boxes_for(
+                &before,
+                Some([point[0], point[1], point[0], point[1]]),
+                &excluded,
+            );
+            let snap_x = SnapAxis::from_boxes(&boxes, false);
+            let snap_y = SnapAxis::from_boxes(&boxes, true);
             let mut element = self.defaults.element(kind, point[0], point[1]);
             element.author = Some(Author::User);
             let id = element.id.clone();
@@ -887,6 +871,8 @@ impl AppState {
                 before,
                 id,
                 start: point,
+                snap_x,
+                snap_y,
             });
             return;
         }
@@ -910,9 +896,15 @@ impl AppState {
             } else {
                 let ids = annotate::with_marks(&self.store.document, &self.selected);
                 let before = self.store.document.clone();
+                let excluded: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                let boxes = self.snap_boxes_for(&before, Some(set.bounds), &excluded);
+                let snap_x = SnapAxis::from_boxes(&boxes, false);
+                let snap_y = SnapAxis::from_boxes(&boxes, true);
                 self.gesture = Some(Gesture::Resize {
                     moving: moving_elements(&before, &ids),
                     before,
+                    snap_x,
+                    snap_y,
                     handle,
                     bounds0: set.bounds,
                     rotation0: set.rotation,
@@ -1091,6 +1083,7 @@ impl AppState {
     fn drag_move(&mut self, mods: rune::Mods, point: Point, tx: &mut rune::Tx) -> bool {
         self.snap_guides.clear();
         let scenes_on = self.scenes_layer;
+        let smart_snap = self.smart_snap();
         let mut live = false;
         match &mut self.gesture {
             Some(Gesture::Move { cache, origin, .. }) => {
@@ -1098,19 +1091,54 @@ impl AppState {
                 let zoom = self.store.document.viewport.zoom;
                 let (mut dx, mut dy) = (point[0] - origin[0], point[1] - origin[1]);
                 let mut snap_axes = (None, None);
+                let mut spacing_segments: Vec<([f32; 2], [f32; 2])> = Vec::new();
                 // The primary modifier (Ctrl, or Command on macOS) snaps the move to the grid.
                 if mods.cmd || mods.ctrl {
                     if let Some((x0, y0)) = cache.anchor {
                         dx = ((x0 + dx) / grid).round() * grid - x0;
                         dy = ((y0 + dy) / grid).round() * grid - y0;
                     }
+                } else if !smart_snap || mods.alt {
+                    // Smart snap off, or Alt pressed mid-drag: a free move. Alt at press
+                    // duplicates instead (see drag_down); pressed during the drag it only
+                    // bypasses the snap until released.
                 } else {
+                    let reach = snapping::reach_for_zoom(zoom);
                     let (sx, sy, guides, snap_x, snap_y) =
-                        snap_delta_with_axes(cache, dx, dy, SNAP_REACH / zoom);
+                        snap_delta_with_axes(cache, dx, dy, reach);
                     dx = sx;
                     dy = sy;
                     self.snap_guides = guides;
                     snap_axes = (snap_x, snap_y);
+                    // Equal spacing fills in on whichever axis did not align: the moving
+                    // box between two neighbours snaps to equal gaps, and the gap
+                    // segments show while it does.
+                    let moving_box = [
+                        cache.bounds[0] + dx,
+                        cache.bounds[1] + dy,
+                        cache.bounds[2] + dx,
+                        cache.bounds[3] + dy,
+                    ];
+                    let (adjusted, segments) = cache.spacing.adjust(
+                        moving_box,
+                        reach,
+                        (snap_axes.0.is_none(), snap_axes.1.is_none()),
+                    );
+                    dx += adjusted[0] - moving_box[0];
+                    dy += adjusted[1] - moving_box[1];
+                    for seg in &segments {
+                        self.snap_guides.push(*seg);
+                    }
+                    let pan_origin = self.camera.pan_origin();
+                    spacing_segments = segments
+                        .iter()
+                        .map(|s| {
+                            (
+                                [s[0] * zoom + pan_origin[0], s[1] * zoom + pan_origin[1]],
+                                [s[2] * zoom + pan_origin[0], s[3] * zoom + pan_origin[1]],
+                            )
+                        })
+                        .collect();
                 }
                 // Direct indexing, |selected| writes: no scan of the document or of its history.
                 for &(index, x0, y0) in &cache.moving {
@@ -1135,6 +1163,7 @@ impl AppState {
                         snap_axes.0.map(|wx| wx * zoom + pan_origin[0]),
                         snap_axes.1.map(|wy| wy * zoom + pan_origin[1]),
                     );
+                    self.camera.set_snap_spacing(&spacing_segments);
                 }
                 // A rigid move needs no commit even when snap guides fire: the tiles keep the
                 // drag-start document, the active layer holds the moving elements, snap guides
@@ -1155,16 +1184,36 @@ impl AppState {
                 handle,
                 bounds0,
                 rotation0,
+                snap_x,
+                snap_y,
                 ..
-            }) => resize_selection(
-                &mut self.store.document,
-                moving,
-                *handle,
-                *bounds0,
-                *rotation0,
-                point,
-                mods,
-            ),
+            }) => {
+                // A rotated or constrained resize does not have world-axis-aligned handles.
+                // Do not claim an alignment that the constraint subsequently moves away from.
+                let zoom = self.store.document.viewport.zoom;
+                let axes = handle.axes();
+                let (point, sx, sy) = if smart_snap
+                    && *rotation0 == 0.0
+                    && !mods.shift
+                    && !mods.alt
+                    && !mods.ctrl
+                    && !mods.cmd
+                {
+                    snap_point(point, axes, snap_x, snap_y, snapping::reach_for_zoom(zoom))
+                } else {
+                    (point, None, None)
+                };
+                set_point_guides(&mut self.snap_guides, &self.camera, zoom, *bounds0, sx, sy);
+                resize_selection(
+                    &mut self.store.document,
+                    moving,
+                    *handle,
+                    *bounds0,
+                    *rotation0,
+                    point,
+                    mods,
+                );
+            }
             Some(Gesture::Rotate {
                 moving,
                 pivot,
@@ -1233,9 +1282,34 @@ impl AppState {
             }
             Some(Gesture::Stroke(pen)) => pen.move_to(point),
             Some(Gesture::Connector { current, .. }) => *current = point,
-            Some(Gesture::ShapeDrag { id, start, .. }) => {
+            Some(Gesture::ShapeDrag {
+                id,
+                start,
+                snap_x,
+                snap_y,
+                ..
+            }) => {
                 let moved = (point[0] - start[0]).abs() + (point[1] - start[1]).abs();
                 let zoom = self.store.document.viewport.zoom;
+                let (point, sx, sy) =
+                    if smart_snap && !mods.alt && !mods.ctrl && !mods.cmd && moved > 3.0 / zoom {
+                        snap_point(
+                            point,
+                            (true, true),
+                            snap_x,
+                            snap_y,
+                            snapping::reach_for_zoom(zoom),
+                        )
+                    } else {
+                        (point, None, None)
+                    };
+                let span = [
+                    start[0].min(point[0]),
+                    start[1].min(point[1]),
+                    start[0].max(point[0]),
+                    start[1].max(point[1]),
+                ];
+                set_point_guides(&mut self.snap_guides, &self.camera, zoom, span, sx, sy);
                 if moved > 3.0 / zoom
                     && let Some(e) = self
                         .store
@@ -1301,6 +1375,7 @@ impl AppState {
 
     fn drag_up_gesture(&mut self, drag: &mut Drag, point: Point) {
         self.snap_guides.clear();
+        self.camera.clear_snap_guides();
         self.camera.clear_drag_offset();
         let gesture = self.gesture.take();
         // Rune ends a held drag early when a key repeats on a native window, and holding Space
@@ -1951,6 +2026,7 @@ impl AppState {
             self.store.document = before;
         }
         self.snap_guides.clear();
+        self.camera.clear_snap_guides();
     }
 
     pub fn gesture_points(&self) -> Option<Vec<[f32; 2]>> {
