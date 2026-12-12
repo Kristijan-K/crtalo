@@ -1,6 +1,6 @@
 # Tools
 
-These are the tools of the `crtalo-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. With `CRTALO_MCP_PROFILE=compact` and scripting on (`CRTALO_SCRIPT=1`), the server instead offers only the compact surface — `canvas_open`, `get_state`, `script`, `look`, `finish`, `export`, `wait`, `list`, `open_in_editor` and `tool_reference` — and the other tools are reached through `script`; without scripting the compact setting falls back to this full list.
+These are the tools of the `crtalo-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. With `CRTALO_MCP_PROFILE=compact` and scripting on (`CRTALO_SCRIPT=1`), the server instead offers only the compact surface — `canvas_open`, `import_copy`, `get_state`, `look`, `stamps`, `inspect`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `apply_preview`, `create_drawing`, `get_drawing`, `script` and `tool_reference` — the read tools and every session/job tool directly, and the other (drawing-edit) tools are reached through `script`; without scripting the compact setting falls back to this full list.
 
 Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `components`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `auto_layout`, `inspect`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `apply_preview`, `script` (experimental), `tool_reference` (compact profile).
 
@@ -11,7 +11,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 - An element id and a group name cannot be the same word. A change that would make one is refused with a message that says so; a clash the drawing already had is left as it is.
 - `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `components`, `layout_align`, `tidy`, `auto_layout`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A refused ordinary tool call reports problems with a `path` and a `problem` and changes nothing. A `script` error can keep preceding operations; check `kept` versus `rolled_back` and use the returned revision before continuing. See `scripting.md`.
-- Any editing tool and `script` accept `preview: true` to dry-run: nothing is saved (no drawing, sidecar, review, preview image or asset-cache change), and the answer adds `added`, `modified`, `deleted`, `warnings`, before/after pictures and a `preview_token` (also `commit_id`). Apply that exact result with `apply_preview`; see its section. `preview: true` is refused on tools that save nothing (`look`, `get_state`, `finish`) and on drawings open in a window.
+- Any editing tool and `script` accept `preview: true` to dry-run: nothing is saved (no drawing, sidecar, review, preview image or asset-cache change), and the answer adds `added`, `modified`, `deleted`, `warnings`, before/after pictures and a `preview_token` (also `commit_id`). Apply that exact result with `apply_preview`; see its section. `preview: true` is refused on tools that save nothing (`look`, `get_state`, `inspect`, `finish`) and on drawings open in a window.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
 - `folder` is given to `canvas_open` (for a new drawing, or with `file`), `create_drawing` and `list`. Other calls use the `id`; the drawing keeps its folder, so it is not repeated.
@@ -557,7 +557,7 @@ Answer: as for `draw`, plus `changed`, `preview`, `kind`, `direction`, `moved`, 
 
 ### `inspect`
 
-Checks the whole drawing deterministically and changes nothing: clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, connector crossings, tight or uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail that vanishes at export size. Call it before `finish`; `finish` refuses around its blocking findings (see there).
+Checks the whole drawing deterministically and changes nothing: clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, connector crossings, tight or uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail that vanishes at export size. Call it before `finish`; `finish` refuses around its blocking findings (see there). In a program, `canvas.inspect` is the same read-only call for the drawing as the earlier calls left it, and spends no revision; its `fix` suggestions are never applied for you.
 
 | Argument | Meaning |
 |---|---|
@@ -738,7 +738,7 @@ Answer on success: `ok` true, `value`, `logs`, `calls`, `warnings` and `revision
 
 Answer on failure: `isError` true, `ok` false, and `error` with `kind` and `message`; `location` (`line`, `column`), `failed_call`, `warnings` and `caught_errors` (tool errors the program caught) are included when known. Each warning is tagged `when`: `"current"` when it still describes the saved drawing (success or `kept`), `"historical"` when the run rolled back. With `kept: true` the work before the error was saved; use the returned `revision`. With `rolled_back: true` nothing was saved and `revision` is unchanged.
 
-A program cannot call `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy` or `open_in_editor`. A drawing open in a live window runs through that window's scoped runner instead (when scripting is enabled in the window process too): no sidecars are read or written, and `preview: true` / `apply_preview` on it are refused rather than delegated. A run that changes only the saved sidecars (library, memory or session) still moves the revision by one, so an edit based on the old revision is stale.
+A program cannot call `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy`, `open_in_editor`, `stamps`, `create_drawing`, `get_drawing`, `apply_preview`, `tool_reference` or `script` itself; those stay direct tools (every one except `script` is in the compact surface). A drawing open in a live window runs through that window's scoped runner instead (when scripting is enabled in the window process too): no sidecars are read or written, and `preview: true` / `apply_preview` on it are refused rather than delegated. A run that changes only the saved sidecars (library, memory or session) still moves the revision by one, so an edit based on the old revision is stale.
 
 ### `apply_preview`
 
@@ -754,7 +754,7 @@ Commits exactly the edit a preview returned, without running the tool or script 
 
 ### `tool_reference`
 
-Compact profile only. Returns the complete reference for the headless tools — every full tool definition with its nested argument schemas, the script bindings and the registry tables — so a compact client can look a tool up before calling it through `script`. The `fingerprint` is the same stable fingerprint `get_state` reports in `capabilities`, computed over the full (non-compact) list.
+Compact profile only. Returns the complete reference for the headless tools — every full tool definition with its nested argument schemas, the script bindings and the registry tables — so a compact client can look a tool up before calling it through `script` (drawing tools) or directly (the compact session and job tools). The `fingerprint` is the same stable fingerprint `get_state` reports in `capabilities`, computed over the full (non-compact) list.
 
 | Argument | Meaning |
 |---|---|

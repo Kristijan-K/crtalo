@@ -66,6 +66,28 @@ describe("runs", () => {
     expect(done.value).toEqual({ tool: "ids", args: {} })
   })
 
+  test("the bundled fallback binds canvas.inspect, stripped of id and revision", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "return [typeof canvas.inspect, canvas.inspect({ id: 'x', revision: 9, codes: ['text_clipped'] })]",
+    })
+    expect(done.ok).toBe(true)
+    expect(done.value[0]).toBe("function")
+    expect(done.value[1]).toEqual({ tool: "inspect", args: { codes: ["text_clipped"] } })
+    expect(callsOf(h).map((c) => c.tool)).toEqual(["inspect"])
+  })
+
+  test("a tools list sent with a run can bind canvas.inspect too", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "return typeof canvas.inspect",
+      tools: ["inspect"],
+      script_api: 2,
+    })
+    expect(done.ok).toBe(true)
+    expect(done.value).toBe("function")
+  })
+
   test("the tools list Crtalo sends with a run replaces the bundled fallback", async () => {
     const h = harness()
     const done = await run(h, {
