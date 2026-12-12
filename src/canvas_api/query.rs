@@ -231,8 +231,8 @@ pub fn parse(value: &Value, path: &str, problems: &mut Problems) -> QuerySpec {
     }
     match call.get("scene") {
         None => {}
-        Some(Value::Number(n)) => match n.as_u64() {
-            Some(number) => filters.scene = Some(SceneFilter::Number(number as u32)),
+        Some(Value::Number(n)) => match n.as_u64().and_then(|num| u32::try_from(num).ok()) {
+            Some(number) => filters.scene = Some(SceneFilter::Number(number)),
             None => problems.add(
                 call.path("scene"),
                 "expected a scene id, a scene number, or \"none\"",

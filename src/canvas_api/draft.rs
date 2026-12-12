@@ -1233,6 +1233,11 @@ fn validate_incremental(
     for e in &next.elements {
         *counts.entry(e.id.as_str()).or_default() += 1;
     }
+    if counts.len() != next.elements.len() {
+        return Err(Incremental::Invalid(
+            "Missing, duplicate, or overlong element ID".into(),
+        ));
+    }
     for &i in raw_changed {
         let e = &next.elements[i];
         if e.id.is_empty()
@@ -2388,5 +2393,25 @@ mod tests {
         let mut d = Draft::new(document, 0, Profile::Headless, Mode::Diagram);
         let ids = d.reserve_ids(2, &["s3".into()]);
         assert_eq!(ids, ["s4", "s5"]);
+    }
+
+    #[test]
+    fn incremental_validation_rejects_verbatim_duplicate_elements() {
+        let mut a = Element::new("rect", 10.0, 10.0);
+        a.id = "a".into();
+        let before = Document {
+            elements: vec![a.clone()],
+            ..Document::default()
+        };
+        let mut draft = Draft::new(before, 0, Profile::Headless, Mode::Diagram);
+        let next = Document {
+            elements: vec![a.clone(), a],
+            ..Document::default()
+        };
+        let err = draft
+            .accept(next, None, &mut Recorder::default())
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("duplicate"), "{err}");
     }
 }

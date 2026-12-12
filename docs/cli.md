@@ -21,6 +21,23 @@ Environment variables:
 | `CRTALO_BACKEND=x11` | Force XWayland (or X11) |
 | `CRTALO_BACKEND=wayland` | Keep native Wayland |
 | `CRTALO_PRESSURE=1` | Read stylus pressure, tilt and the eraser end from XInput2. Needs XWayland (or X11) and a tablet. Off by default |
+| `CRTALO_SCRIPT=1` | Enable the experimental headless `script` MCP tool (`1`, `true`, or `on`). Off by default |
+| `CRTALO_SCRIPT_ENGINE=ts\|rust` | Select the script engine explicitly (default: TS sidecar if Bun 1.4+ or Node 24+ is found, else Rust) |
+| `CRTALO_SCRIPT_RUNTIME=PATH` | Override the JS runtime executable used for the TS script engine |
+
+## Recipes
+
+Parameterized PsychoScript templates for common diagrams, slides and dashboards. See [recipes](features/recipes.md).
+
+| Command | Effect |
+|---|---|
+| `crtalo recipes list [--json]` | List built-in and user recipes |
+| `crtalo recipes show <id> [--json]` | Print a recipe's metadata, parameters and source |
+| `crtalo recipes defaults <id>` | Print a recipe's default parameter JSON |
+| `crtalo recipes validate [PATH]` | Validate built-in recipes or a user recipe file |
+| `crtalo recipes resolve <id> [--params JSON\|@FILE]` | Render a recipe with parameters into a runnable PsychoScript program |
+| `crtalo recipes thumbs [--out DIR]` | Export SVG preview thumbnails for recipes |
+| `crtalo recipes import <FILE>` | Install a user recipe into Crtalo's data folder |
 
 ## Installing, updating and services
 

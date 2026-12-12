@@ -173,7 +173,9 @@ pub fn combine(op: BooleanOp, operands: &[Compound]) -> Vec<Compound> {
     }
     let mut acc: Vec<Vec<Ring>> = vec![operands[0].clone()];
     for operand in &operands[1..] {
-        if acc.iter().all(|shape| shape.is_empty()) {
+        if matches!(op, BooleanOp::Intersect | BooleanOp::Subtract)
+            && acc.iter().all(|shape| shape.is_empty())
+        {
             break;
         }
         let clip: Vec<Vec<Ring>> = vec![operand.clone()];
@@ -267,7 +269,7 @@ pub fn apply(
     let mut result_ids: Vec<String> = Vec::new();
     let mut kept: Vec<Compound> = Vec::new();
     let mut kept_bounds: Vec<[f64; 4]> = Vec::new();
-    for (i, component) in components.iter().enumerate() {
+    for component in &components {
         let Some(outer) = component.first() else {
             continue;
         };
@@ -275,7 +277,7 @@ pub fn apply(
             continue;
         }
         let id = new_id();
-        let label = (i == 0).then(|| subject.label.clone()).flatten();
+        let label = results.is_empty().then(|| subject.label.clone()).flatten();
         results.push(component_element(subject, id.clone(), component, label));
         result_ids.push(id);
         kept.push(component.clone());
@@ -631,7 +633,7 @@ fn winding(point: [f64; 2], ring: &[[f64; 2]]) -> i32 {
     for (i, a) in ring.iter().enumerate() {
         let b = ring[(i + 1) % ring.len()];
         if (a[1] <= point[1]) != (b[1] <= point[1]) {
-            let x = a[0] + (point[1] - a[1]) / (b[1] - a[1]) * (point[0] - a[0]);
+            let x = a[0] + (point[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
             if x > point[0] {
                 winding += if b[1] > a[1] { 1 } else { -1 };
             }
@@ -1291,5 +1293,28 @@ mod tests {
         }
         assert_eq!(BooleanOp::parse("union "), None);
         assert_eq!(BooleanOp::Xor.label(), "XOR");
+    }
+
+    #[test]
+    fn winding_handles_slanted_edges_and_contains_point() {
+        // Diamond centered at (50, 50) with half-diagonals 50: vertices (50,0), (100,50), (50,100), (0,50).
+        let diamond = vec![[50.0, 0.0], [100.0, 50.0], [50.0, 100.0], [0.0, 50.0]];
+        assert_ne!(winding([50.0, 50.0], &diamond), 0, "center is inside");
+        assert_ne!(winding([70.0, 50.0], &diamond), 0, "right-of-center is inside");
+        assert_ne!(winding([30.0, 50.0], &diamond), 0, "left-of-center is inside");
+        assert_eq!(winding([10.0, 10.0], &diamond), 0, "top-left corner is outside");
+        assert_eq!(winding([90.0, 10.0], &diamond), 0, "top-right corner is outside");
+        assert_eq!(winding([90.0, 90.0], &diamond), 0, "bottom-right corner is outside");
+        assert_eq!(winding([10.0, 90.0], &diamond), 0, "bottom-left corner is outside");
+    }
+
+    #[test]
+    fn xor_of_three_operands_keeps_third_when_first_two_cancel() {
+        let a = vec![vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]]];
+        let b = a.clone();
+        let c = vec![vec![[100.0, 0.0], [140.0, 0.0], [140.0, 40.0], [100.0, 40.0]]];
+        let result = combine(BooleanOp::Xor, &[a, b, c]);
+        assert_eq!(result.len(), 1);
+        assert!((net_area(&result) - 1600.0).abs() < 1.0);
     }
 }

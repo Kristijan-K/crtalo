@@ -24,6 +24,7 @@ Every Crtalo page in one place. If you are new, start with [Installing Crtalo](i
 
 - [Privacy and security](privacy.md): what leaves your machine, how the service is protected, and what updates contact.
 - [Tutorial catalog](tutorials.md): the human-readable index of the in-app tutorial cards.
+- Feature deep dives (`docs/features/`): [auto-layout](features/layout.md), [boolean operations](features/boolean.md), [smart snapping](features/snap.md), [presentation settings](features/present.md), [viewport & settings](features/viewport.md), [query & paging](features/query.md), [recipes](features/recipes.md), [shipped examples](features/examples.md), [benchmark harness](features/bench.md), [platform release validation](features/platform.md).
 
 ## Developing
 

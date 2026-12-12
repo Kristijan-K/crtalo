@@ -65,6 +65,8 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Alt+Arrows | Align left / right / top / bottom (or move a single selected swimlane earlier / later) |
 | Alt+Shift+H / Alt+Shift+V | Align centre (H) / middle (V) |
 | Alt+Shift+X / Alt+Shift+Y | Distribute horizontally / vertically |
+| Alt+Shift+U / Alt+Shift+I / Alt+Shift+S / Alt+Shift+O | Boolean Union / Intersect / Subtract / XOR on selected closed shapes |
+| Alt+Shift+N | Toggle smart snapping guides |
 | Ctrl+Alt+W / Ctrl+Alt+H / Ctrl+Alt+M | Match width / height / size |
 | Alt+Enter / Alt+Shift+Enter | Insert swimlane after / before the selected lane |
 | Alt+Shift+C | Chart the selected table |
@@ -102,6 +104,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Drag | Laser pointer |
 | P | Pause or resume auto-advance (turns it on when it is off) |
 | H | Cycle the presenter bar: full, pages only, hidden |
+| N | Toggle speaker notes overlay |
 | Esc | Leave presentation |
 | **Replay bar** | |
 | Space | Play or pause |

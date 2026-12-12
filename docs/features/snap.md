@@ -39,7 +39,7 @@ Rotated selections do not smart-snap on resize (their handles are not world-axis
 
 - Keyboard: **Alt+Shift+N** toggles smart snapping and shows the result in the status line
   ("Smart snap on/off"). The same toggle is `Command::ToggleSmartSnap` for menus and the
-  command palette.
+  command palette, and it is also available in **Settings → Drawing & input → Smart snap**.
 - The choice persists in `settings.json` as `"smart_snap": false`. A settings file written
   before this key existed defaults to on. In snapshot/headless runs the toggle changes only
   that window.

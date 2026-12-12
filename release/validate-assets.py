@@ -119,7 +119,7 @@ def parse_pe(data: bytes) -> dict | None:
     machine, sections, _ts, _symtab, _nsyms, opt_size, _chars = struct.unpack_from(
         "<HHIIIHH", data, pe_offset + 4
     )
-    if pe_offset + 24 > len(data):
+    if pe_offset + 26 > len(data):
         return None
     (magic,) = struct.unpack_from("<H", data, pe_offset + 24)
     cert_size = 0
@@ -186,7 +186,8 @@ def elf_glibc_versions(data: bytes) -> tuple[list[tuple[int, int]], str]:
                         )
                         if vna_name < len(strings):
                             stop = strings.find(b"\0", vna_name)
-                            text = strings[vna_name:stop].decode("ascii", "replace")
+                            raw = strings[vna_name:] if stop < 0 else strings[vna_name:stop]
+                            text = raw.decode("ascii", "replace")
                             match = re.fullmatch(r"GLIBC_(\d+)\.(\d+)", text)
                             if match:
                                 versions.append((int(match[1]), int(match[2])))

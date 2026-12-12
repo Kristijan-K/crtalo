@@ -73,7 +73,7 @@ Tags are signed with your SSH key. You only do this once per machine.
 
    Only Linux is tested before a release. The workflow builds macOS and Windows but does not run them, so if someone uses one of them, ask them to report how `crtalo update` went. If a release turns out broken, fix it on `main` and cut the next patch release. Do not move a tag that friends may already have fetched.
 
-7. **Check the release, then tell the people who use it.** Wait for the workflow to finish and confirm the release has every asset and `SHA256SUMS.txt`. Point people at the Upgrade notes in the changelog section, and at `crtalo update`.
+7. **Check the release, then tell the people who use it.** Wait for the workflow to finish and confirm the release has every asset and `SHA256SUMS.txt`. You can validate downloaded release assets and run the manual platform smoke checks with the kit in `release/` (`validate-assets.py`, `platform-smoke.sh`, `platform-smoke.ps1`; see [docs/features/platform.md](features/platform.md)). Point people at the Upgrade notes in the changelog section, and at `crtalo update`.
 
 ## Testing an update locally first
 

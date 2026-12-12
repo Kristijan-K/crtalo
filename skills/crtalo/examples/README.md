@@ -31,7 +31,7 @@ Replace these as you go. They are not literal values.
 
 ## The examples
 
-For a multi-call script example covering persistent helpers and recovery after an error, see `../scripting.md` under **Worked session and recovery**. It requires the experimental script tool and the TS engine; the examples below use ordinary tools.
+For a multi-call script example covering persistent helpers and recovery after an error, see `../scripting.md` under **Worked session and recovery** (requires `CRTALO_SCRIPT=1` and the TS engine). Most examples below use ordinary tools; the last four exercise `script` (`CRTALO_SCRIPT=1`).
 
 | File | Shows |
 |---|---|
