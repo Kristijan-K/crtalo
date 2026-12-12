@@ -15,7 +15,7 @@ In short: sketch, ink, colour, then shade and highlights.
 5. **detail**: eyes, ears, folds, texture that follows the form.
 6. **colour**: marker passes over each region, under its lines (see Colour below).
 7. **shade**: one light source; a darker marker pass on the far side of each mass, and a loose pencil scribble for the cast shadow.
-8. **highlights** (optional, stage `finish`): a few short white strokes (`#ffffff`, `brush` `brush`, `size` 2–3) on the lit side.
+8. **highlights** (optional, stage `finish`): a few short white strokes (`#ffffff`, `brush` `ink`, `size` 5–6) on the lit side.
 9. **look** again, fix the two or three worst things, `finish`.
 
 Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a person 30–60. More strokes do not make it better; fur is clumps at the turns of the form, not a fringe everywhere.
@@ -32,7 +32,8 @@ Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a perso
 - One stroke is one pull of the pen. An outline is several strokes that meet end to start, not one endless loop.
 - A stroke has `d` or `points`, never both.
 - Vary `size`: 4–6 for the silhouette, 2–3 for inner lines, 1–1.5 for texture.
-- Brushes: `ink` lines, `pencil` construction and shading, `brush` bold outlines, `marker` colour areas, `highlighter` emphasis.
+- Brushes offered: `ink` lines and bold outlines, `pencil` construction and shading, `marker` colour areas, `highlighter` emphasis. (The retired `brush` value still loads from old files and draws as ink, but is not offered; never send it.)
+- Design references in the skill: `composition.md`, `typography.md`, `layout.md`, `presentations.md`, `automation.md`, `quality-review.md`, `live-editing.md`, `performance.md`.
 - Hands: pen strokes start `sketch`; shapes start `clean` (exact); `careful`/`loose` sit between; `mine` is the calibrated hand (Settings).
 - Stamps: `stamps` lists the person's saved stamps by name; `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts one down whole. Use one only when the person asks for it.
 - Markdown: `place` with `markdown` makes a card; `edit_content` changes existing cards and ordinary tables in place. ERD uses `diagram`.
