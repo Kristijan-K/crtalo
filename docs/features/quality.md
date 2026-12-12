@@ -1,0 +1,92 @@
+# Drawing quality inspection
+
+A deterministic inspector over a drawing, shared by the tools and (later) the editor UI.
+It measures the document as the renderer draws it and reports actionable findings, each
+with affected element ids, a world position and rectangle, a severity, measured details,
+and a suggested fix. It never changes the drawing.
+
+## What it checks
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| blank_result | blocking | No visible content at all |
+| text_clipped | blocking (warning for squeezed table cells) | A label needs more lines (or more height) than its box shows, measured with the renderer's own text placement at the drawn font size; table/ERD cells that need more lines than their squeezed row allows |
+| text_awkward_wrap | warning / info | A word split across lines, a lone short last line, or a label that only fits by being shrunk well below its font size |
+| shapes_overlap | blocking at 50% of the smaller shape, warning from 15% | Two boxes partly covering each other (pictures only against pictures) |
+| shape_hidden | blocking | A shape wholly covered by a later opaque shape |
+| label_overlap | blocking from 35% of the smaller label | Labels running together, or a label mostly buried under a later opaque shape |
+| connector_crossing | warning | Two connectors crossing away from any shared junction |
+| connector_crosses_shape | warning | A connector passing through a box it is not attached to |
+| spacing_tight | info | Top-level shapes nearer than 6 units apart |
+| spacing_uneven | info | A row or column of 3+ shapes whose gaps differ wildly |
+| low_contrast | warning | Label colour below 4.5:1 (3:1 for large text) against its fill, the paper, or the shape under it |
+| off_canvas | blocking | Visible content reaching outside the page (aggregate finding, per-element move fix) |
+| scene_unassigned | info | Elements in no scene when the drawing has scenes (they fall to the closing overview) |
+| scene_empty | info | A scene framing no elements |
+| broken_binding | blocking for a missing connector end, warning otherwise | A connector or pin bound to a missing or hidden element, or a zero-length connector |
+| orphan_parent | warning | An element whose parent no longer exists |
+| excessive_detail | warning / info | Text under 6 projected pixels at the assumed export size, hairline strokes that vanish, or strokes sampled far denser than their length |
+
+Intentional arrangements are skipped: frames and lanes as containers, parent/child
+nesting, a shape wholly inside a later-drawn panel it sits on, pictures under annotation
+marks, connectors meeting at their bound ends or inside their own boxes, shared junctions,
+and scrollable code/markdown cards (their clipped overflow is reachable by scrolling, by
+design).
+
+## The inspect tool
+
+Read-only; available in headless, editor and live runs, in every working mode.
+
+    inspect {}
+    inspect {"limit": 50, "offset": 50}
+    inspect {"codes": ["text_clipped", "shapes_overlap"]}
+    inspect {"min_severity": "blocking", "ids": ["title"]}
+    inspect {"region": [0, 0, 600, 400], "export_width": 1600}
+
+Returns the page, export scale, element count, tallies by severity and code, and one page
+of findings (default 50, at most 200) with next_offset when more follow. Findings sort
+deterministically: severity, code, then position. Each finding carries code, severity,
+ids, at, rect, say, fix and details. A fix is either a ready tool call
+({"tool": "revise", ...} with ordinary tool arguments minus id and revision, or a scenes /
+layout_align call) or {"action": "..."} in words when no tool call expresses it.
+
+The script tool does not expose inspect yet; that arrives with the inspector UI wave.
+
+## finish
+
+finish revalidates the actual document through the inspector. Blocking findings keep a
+drawing unfinished (headless: any final warning does, as before; editor/live: the look is
+asked once, then blocking findings refuse on every later call) until they are fixed or
+named in accept, e.g. finish {"accept": ["text_clipped", "off_canvas"]}. In an editor or
+live run only elements the run added or changed are finish-blocking, so pre-existing
+faults elsewhere do not block unrelated work; the inspect tool always reports the whole
+document. A blank result blocks only a run that changed something (headless: always).
+
+## Rust interface (for the later UI builder)
+
+In canvas_api::inspect:
+
+- inspect_document(document, page, &options) -> Report — page is [x, y, w, h] world units.
+- inspect_draft(draft, &options) -> Report — the draft's page/view and look; tidy runs
+  skip the off-page check.
+- Report { findings, total, blank, truncated, elements_checked, page, export_scale },
+  with count(severity), by_code(), blocking(), page(limit, offset) and to_json(limit, offset).
+- Finding { code, severity, ids, at, rect, say, fix, details } — plain data, no MCP types.
+- InspectOptions { dark, paper, export_width, export_height, codes, min_severity,
+  only_ids, region, off_page }.
+
+## Limits
+
+- Advisory findings are capped at 2000 (blocking findings never are, so a blocker is
+  never lost to the cap); summary.advisory_truncated says when that happened. Pair
+  checks cover the first 5000 elements (document order) and crossings share a 300k
+  segment-test budget. Per-element blocking checks (text clipping, off-page, broken
+  bindings) always cover every element. When pair checks could not cover everything,
+  summary.truncated is set and finish refuses a clean finish unless the caller accepts
+  inspection_incomplete.
+- Label rectangles ignore element rotation; shape bounds include it.
+- Contrast over pictures is skipped (their pixels are not sampled); text over a picture
+  is not judged.
+- Export detail assumes the given export size, else a 1600px long-side still.
+- Overlapping freehand drawing (the artist's overlapping_outlines warning) is unchanged
+  and separate from this inspector.

@@ -1,0 +1,2722 @@
+//! Deterministic drawing-quality inspection: clipped or awkward text, meaningful
+//! overlaps, connector crossings, spacing, contrast, off-page content, unassigned scene
+//! members, broken bindings and detail that vanishes at export size.
+//!
+//! The core is a plain function over a document and a page rectangle
+//! (inspect_document), so the editor UI can call it later without knowing about MCP.
+//! One report is a sorted, capped list of findings; callers paginate it (see
+//! Report::page) instead of receiving unbounded output. Everything is measured with
+//! the renderer's own text placement, so a label the renderer would cut is the label
+//! reported here. Costs are bounded: element pairs come from a sweep over bounding
+//! boxes, connector segment tests share one budget, and advisory findings are
+//! capped (blocking findings never are).
+
+use super::args::{Object, Problems};
+use super::geometry::{self, Point, Rect};
+use super::{Draft, Mode, Outcome, ToolResult};
+use crate::render::Theme;
+use crate::render::text::{self, Type};
+use crate::scene::{Align, Document, Element, FillStyle};
+use rune::Color;
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// The most advisory findings one inspection reports. Blocking findings always
+/// land past this cap; advisory overflow is disclosed as advisory_truncated.
+pub const MAX_FINDINGS: usize = 2_000;
+/// The most elements one inspection considers, in document order.
+const MAX_ELEMENTS: usize = 5_000;
+/// Segment-pair tests shared by every crossing check in one inspection.
+const SEGMENT_BUDGET: usize = 300_000;
+/// Page size assumed for a still export when the caller names none, on its long side.
+const DEFAULT_EXPORT_LONG: f32 = 1_600.0;
+/// Findings per page when a caller does not say.
+pub const DEFAULT_LIMIT: usize = 50;
+/// The most findings one page may ask for.
+pub const MAX_LIMIT: usize = 200;
+
+const BOX_KINDS: &[&str] = &[
+    "rect",
+    "ellipse",
+    "diamond",
+    "database",
+    "erd_table",
+    "sticky",
+    "ui_button",
+    "ui_input",
+    "ui_card",
+    "ui_modal",
+    "ui_navbar",
+    "table",
+    "code",
+    "markdown",
+    "timeline",
+    "chart",
+];
+
+/// How much a finding matters. Blocking findings are the ones finish refuses to close
+/// over (clipped text, meaningful overlaps, a blank result, off-page content and broken
+/// bindings); the rest are advice the caller may keep on purpose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Severity {
+    Info,
+    Warning,
+    Blocking,
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Info => "info",
+            Severity::Warning => "warning",
+            Severity::Blocking => "blocking",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Severity> {
+        match text {
+            "info" => Some(Severity::Info),
+            "warning" => Some(Severity::Warning),
+            "blocking" => Some(Severity::Blocking),
+            _ => None,
+        }
+    }
+}
+
+/// One thing a careful eye would fix, with the elements and place it involves and a
+/// concrete suggested change (fix) a caller can apply or offer as-is.
+#[derive(Clone, Debug)]
+pub struct Finding {
+    /// Stable machine name, e.g. text_clipped.
+    pub code: String,
+    pub severity: Severity,
+    /// Affected element ids, in document order.
+    pub ids: Vec<String>,
+    /// A point in world units the finding is about (its centre, or a crossing).
+    pub at: Option<Point>,
+    /// A world rectangle [x, y, w, h] the finding covers, when it has one.
+    pub rect: Option<Rect>,
+    /// What is wrong, in one sentence a person can act on.
+    pub say: String,
+    /// A suggested change: a tool call object such as {"tool":"revise", ...} using the
+    /// ordinary tool arguments (minus id and revision), or {"action":"..."} in words.
+    pub fix: Value,
+    /// Measured details behind the finding (ratios, needed sizes, counts).
+    pub details: Value,
+}
+
+impl Finding {
+    pub fn to_json(&self) -> Value {
+        let mut out = json!({
+            "code": self.code,
+            "severity": self.severity.as_str(),
+            "ids": self.ids,
+            "say": self.say,
+            "fix": self.fix,
+        });
+        if let Some(at) = self.at {
+            out["at"] = json!([geometry::round(at[0]), geometry::round(at[1])]);
+        }
+        if let Some(rect) = self.rect {
+            out["rect"] = json!(geometry::report(rect));
+        }
+        if !self.details.is_null() {
+            out["details"] = self.details.clone();
+        }
+        out
+    }
+
+    /// The same shape as a finish warning, so results can be treated uniformly.
+    pub fn to_warning(&self) -> Value {
+        self.to_json()
+    }
+}
+
+/// What an inspection should consider. Defaults inspect the whole document against a
+/// 1600px still export on the page's long side.
+#[derive(Clone, Debug)]
+pub struct InspectOptions {
+    /// Whether the drawing is judged in its dark look.
+    pub dark: bool,
+    /// Paper colour override; absent follows the document's paper.
+    pub paper: Option<String>,
+    /// Export pixel size the detail checks assume; absent uses the default still size.
+    pub export_width: Option<f32>,
+    pub export_height: Option<f32>,
+    /// Keep only these finding codes.
+    pub codes: Option<Vec<String>>,
+    /// Drop findings below this severity.
+    pub min_severity: Option<Severity>,
+    /// Keep only findings involving one of these element ids.
+    pub only_ids: Option<Vec<String>>,
+    /// Keep only findings at or overlapping this world rectangle [x, y, w, h].
+    pub region: Option<Rect>,
+    /// Whether content outside the page counts (a tidy run is exempt, as before).
+    pub off_page: bool,
+}
+
+impl Default for InspectOptions {
+    fn default() -> Self {
+        Self {
+            dark: false,
+            paper: None,
+            export_width: None,
+            export_height: None,
+            codes: None,
+            min_severity: None,
+            only_ids: None,
+            region: None,
+            off_page: true,
+        }
+    }
+}
+
+/// The result of one inspection: every finding found (capped), already filtered and
+/// sorted, plus the tallies a caller needs to page through them.
+#[derive(Clone, Debug)]
+pub struct Report {
+    pub findings: Vec<Finding>,
+    /// Findings after filtering (the generation cap still applies).
+    pub total: usize,
+    /// Whether the document has no visible content at all.
+    pub blank: bool,
+    /// Whether a blocking-relevant check could not cover every element: pair
+    /// checks (overlaps) are capped, so some blocking finding may be missing.
+    /// finish refuses a clean finish over an inspection like this unless the
+    /// caller accepts inspection_incomplete.
+    pub truncated: bool,
+    /// Whether advisory (warning/info) findings were capped. Blocking findings
+    /// are never capped, so this alone never blocks a finish.
+    pub advisory_truncated: bool,
+    pub elements_checked: usize,
+    /// The page rectangle findings were measured against.
+    pub page: Rect,
+    /// Pixels per world unit at the assumed export size.
+    pub export_scale: f32,
+}
+
+impl Report {
+    pub fn count(&self, severity: Severity) -> usize {
+        self.findings
+            .iter()
+            .filter(|f| f.severity == severity)
+            .count()
+    }
+
+    pub fn by_code(&self) -> BTreeMap<String, usize> {
+        let mut out: BTreeMap<String, usize> = BTreeMap::new();
+        for f in &self.findings {
+            *out.entry(f.code.clone()).or_default() += 1;
+        }
+        out
+    }
+
+    /// The blocking findings, in report order. These are what finish refuses.
+    pub fn blocking(&self) -> Vec<&Finding> {
+        self.findings
+            .iter()
+            .filter(|f| f.severity == Severity::Blocking)
+            .collect()
+    }
+
+    /// One page of findings and the offset of the next page, if any.
+    pub fn page(&self, limit: usize, offset: usize) -> (Vec<&Finding>, Option<usize>) {
+        let limit = limit.clamp(1, MAX_LIMIT);
+        let slice: Vec<&Finding> = self.findings.iter().skip(offset).take(limit).collect();
+        let next = offset + slice.len();
+        (slice, (next < self.findings.len()).then_some(next))
+    }
+
+    /// The report as the inspect tool returns it: one page of findings, tallies, and
+    /// where the next page starts.
+    pub fn to_json(&self, limit: usize, offset: usize) -> Value {
+        let limit = limit.clamp(1, MAX_LIMIT);
+        let (page, next) = self.page(limit, offset);
+        let by_code = self
+            .by_code()
+            .into_iter()
+            .map(|(code, count)| (code, Value::from(count)))
+            .collect::<serde_json::Map<_, _>>();
+        let mut out = json!({
+            "page": geometry::report(self.page),
+            "export_scale": r2(self.export_scale),
+            "elements_checked": self.elements_checked,
+            "blank": self.blank,
+            "summary": {
+                "total": self.total,
+                "blocking": self.count(Severity::Blocking),
+                "warning": self.count(Severity::Warning),
+                "info": self.count(Severity::Info),
+                "by_code": by_code,
+                "truncated": self.truncated,
+                "advisory_truncated": self.advisory_truncated,
+            },
+            "findings": page.iter().map(|f| f.to_json()).collect::<Vec<_>>(),
+            "returned": page.len(),
+            "offset": offset,
+            "limit": limit,
+        });
+        match next {
+            Some(next_offset) => {
+                out["next_offset"] = json!(next_offset);
+                out["hint"] = json!(format!(
+                    "More findings follow. Call inspect again with offset {}.",
+                    next_offset
+                ));
+            }
+            None => out["next_offset"] = Value::Null,
+        }
+        out
+    }
+}
+
+fn r2(n: f32) -> f32 {
+    (n * 100.0).round() / 100.0
+}
+
+fn r3(n: f32) -> f32 {
+    (n * 1000.0).round() / 1000.0
+}
+
+/// A label as the renderer places it, in world units.
+struct LabelInfo {
+    rect: Rect,
+    /// Drawn font size (the renderer may have shrunk it to fit).
+    size: f32,
+}
+
+struct Ctx<'a> {
+    doc: &'a Document,
+    page: Rect,
+    theme: Theme,
+    by_id: HashMap<&'a str, usize>,
+    /// [left, top, right, bottom] per element, rotation included.
+    bounds: Vec<[f32; 4]>,
+    labels: HashMap<usize, LabelInfo>,
+    budget: usize,
+    truncated: bool,
+    advisory_truncated: bool,
+    findings: Vec<Finding>,
+}
+
+impl<'a> Ctx<'a> {
+    fn push(&mut self, finding: Finding) {
+        // Blocking findings are never capped away: once the cap is reached only
+        // advisory findings are dropped, and that is disclosed separately. A
+        // blocker generated late (overlaps come after labels) must still land.
+        if finding.severity != Severity::Blocking && self.findings.len() >= MAX_FINDINGS {
+            self.advisory_truncated = true;
+            return;
+        }
+        self.findings.push(finding);
+    }
+
+    fn visible(&self, i: usize) -> bool {
+        let e = &self.doc.elements[i];
+        !e.hidden && e.kind != "scene"
+    }
+
+    fn related(&self, a: usize, b: usize) -> bool {
+        let (ea, eb) = (&self.doc.elements[a], &self.doc.elements[b]);
+        self.ancestor(&ea.id, b) || self.ancestor(&eb.id, a)
+    }
+
+    fn ancestor(&self, maybe_ancestor: &str, mut from: usize) -> bool {
+        let mut guard = 0;
+        while let Some(parent) = self.doc.elements[from].parent.as_deref() {
+            if parent == maybe_ancestor {
+                return true;
+            }
+            guard += 1;
+            if guard > 128 {
+                return false;
+            }
+            match self.by_id.get(parent) {
+                Some(&next) => from = next,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    fn centre(&self, i: usize) -> Point {
+        let b = self.bounds[i];
+        [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]
+    }
+}
+
+fn to_rect(b: [f32; 4]) -> Rect {
+    [b[0], b[1], (b[2] - b[0]).max(0.0), (b[3] - b[1]).max(0.0)]
+}
+
+fn centre_of(rect: Rect) -> Point {
+    [rect[0] + rect[2] / 2.0, rect[1] + rect[3] / 2.0]
+}
+
+fn paper_effective(theme: &Theme) -> Color {
+    if theme.paper.a > 0.5 {
+        theme.paper
+    } else if theme.dark {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    }
+}
+
+fn composite(over: Color, under: Color) -> Color {
+    let a = over.a.clamp(0.0, 1.0);
+    Color {
+        r: over.r * a + under.r * (1.0 - a),
+        g: over.g * a + under.g * (1.0 - a),
+        b: over.b * a + under.b * (1.0 - a),
+        a: 1.0,
+    }
+}
+
+fn contrast_ratio(a: Color, b: Color) -> f32 {
+    let (hi, lo) = if a.luminance() >= b.luminance() {
+        (a.luminance(), b.luminance())
+    } else {
+        (b.luminance(), a.luminance())
+    };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn hex7(c: Color) -> String {
+    c.hex()[..7].to_owned()
+}
+
+/// Element pairs whose boxes can interact, from a sweep on the left edge. pad widens
+/// the reach so near misses (for spacing) are candidates too. Pairs are document-index
+/// ordered and de-duplicated.
+fn sweep_pairs(items: &[(usize, Rect)], pad: f32) -> (Vec<(usize, usize)>, bool) {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by(|&i, &j| {
+        items[i].1[0]
+            .total_cmp(&items[j].1[0])
+            .then_with(|| items[i].0.cmp(&items[j].0))
+    });
+    let mut active: Vec<usize> = Vec::new();
+    let mut incomplete = false;
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for &cur in &order {
+        let left = items[cur].1[0];
+        active.retain(|&i| items[i].1[0] + items[i].1[2] >= left - pad);
+        for &i in &active {
+            let (a, b) = (&items[i].1, &items[cur].1);
+            if a[1] - pad <= b[1] + b[3] && b[1] - pad <= a[1] + a[3] {
+                let (x, y) = (items[i].0, items[cur].0);
+                out.push((x.min(y), x.max(y)));
+            }
+        }
+        if active.len() < 4096 {
+            active.push(cur);
+        } else {
+            // Too many boxes overlap at once to pair them all: say so, so a
+            // blocking caller can refuse a clean bill instead of guessing.
+            incomplete = true;
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    (out, incomplete)
+}
+
+/// The proper crossing point of segments ab and cd, strictly inside both. Touching at
+/// an endpoint (connectors sharing a junction) is not a crossing.
+fn seg_cross(a: Point, b: Point, c: Point, d: Point) -> Option<Point> {
+    let r = [b[0] - a[0], b[1] - a[1]];
+    let s = [d[0] - c[0], d[1] - c[1]];
+    let denom = r[0] * s[1] - r[1] * s[0];
+    if denom.abs() < 1e-9 {
+        return None;
+    }
+    let qp = [c[0] - a[0], c[1] - a[1]];
+    let t = (qp[0] * s[1] - qp[1] * s[0]) / denom;
+    let u = (qp[0] * r[1] - qp[1] * r[0]) / denom;
+    if (0.001..0.999).contains(&t) && (0.001..0.999).contains(&u) {
+        Some([a[0] + t * r[0], a[1] + t * r[1]])
+    } else {
+        None
+    }
+}
+
+/// Clips segment ab to a [left, top, right, bottom] rectangle, returning the parameter
+/// range of ab inside it.
+fn clip_segment(a: Point, b: Point, rect: [f32; 4]) -> Option<(f32, f32)> {
+    fn axis(start: f32, delta: f32, lo: f32, hi: f32, t0: &mut f32, t1: &mut f32) -> bool {
+        if delta.abs() < 1e-9 {
+            return start >= lo && start <= hi;
+        }
+        let mut ta = (lo - start) / delta;
+        let mut tb = (hi - start) / delta;
+        if ta > tb {
+            std::mem::swap(&mut ta, &mut tb);
+        }
+        *t0 = t0.max(ta);
+        *t1 = t1.min(tb);
+        *t0 <= *t1
+    }
+    let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
+    if axis(a[0], b[0] - a[0], rect[0], rect[2], &mut t0, &mut t1)
+        && axis(a[1], b[1] - a[1], rect[1], rect[3], &mut t0, &mut t1)
+    {
+        Some((t0, t1))
+    } else {
+        None
+    }
+}
+
+fn point_at(a: Point, b: Point, t: f32) -> Point {
+    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+}
+
+/// Inspect a whole document against a page rectangle [x, y, w, h] in world units.
+/// This is the callable interface for later UI builders: it has no MCP or draft state.
+pub fn inspect_document(document: &Document, page: Rect, options: &InspectOptions) -> Report {
+    let theme = Theme::on_paper(
+        options.paper.as_deref().or(document.meta.paper.as_deref()),
+        options.dark,
+    );
+    let index = crate::geometry::Index::new(document);
+    let considered = document.elements.len().min(MAX_ELEMENTS);
+    let mut by_id: HashMap<&str, usize> = HashMap::new();
+    for (i, e) in document.elements.iter().enumerate() {
+        by_id.entry(e.id.as_str()).or_insert(i);
+    }
+    let mut bounds: Vec<[f32; 4]> = Vec::with_capacity(document.elements.len());
+    for (i, e) in document.elements.iter().enumerate() {
+        bounds.push(if i < considered {
+            crate::geometry::bounds(&index, e)
+        } else {
+            [e.x, e.y, e.x + e.w, e.y + e.h]
+        });
+    }
+    let mut ctx = Ctx {
+        doc: document,
+        page,
+        theme,
+        by_id,
+        bounds,
+        labels: HashMap::new(),
+        budget: SEGMENT_BUDGET,
+        truncated: considered < document.elements.len(),
+        advisory_truncated: false,
+        findings: Vec::new(),
+    };
+    let export_scale = export_scale_of(document, page, options);
+    let blank = !(0..document.elements.len()).any(|i| ctx.visible(i));
+    if blank {
+        ctx.push(Finding {
+            code: "blank_result".into(),
+            severity: Severity::Blocking,
+            ids: Vec::new(),
+            at: Some(centre_of(page)),
+            rect: Some(page),
+            say: "The drawing has no visible content: nothing was drawn, or everything is hidden."
+                .into(),
+            fix: json!({"action": "Draw or place content. To finish an intentionally blank drawing, call finish with accept [\"blank_result\"]."}),
+            details: Value::Null,
+        });
+    }
+    // Per-element checks cover every element: they are linear in the document,
+    // and text clipping among them is blocking, so no cap may hide one.
+    build_labels(&mut ctx);
+    check_tables(&mut ctx);
+    if options.off_page {
+        check_off_page(&mut ctx);
+    }
+    check_overlaps(&mut ctx, considered);
+    check_crossings(&mut ctx, considered);
+    check_spacing(&mut ctx, considered);
+    check_contrast(&mut ctx, considered);
+    check_scenes(&mut ctx);
+    check_bindings(&mut ctx);
+    check_detail(&mut ctx, considered, export_scale, page);
+    let mut findings = ctx.findings;
+    sort_findings(&mut findings);
+    apply_filters(&mut findings, options);
+    let total = findings.len();
+    Report {
+        findings,
+        total,
+        blank,
+        truncated: ctx.truncated,
+        advisory_truncated: ctx.advisory_truncated,
+        elements_checked: considered,
+        page,
+        export_scale,
+    }
+}
+
+/// Inspect the document of a draft, judged on the draft's page (or view), in its look.
+/// A tidy run is exempt from the off-page check, as the older warning was.
+pub fn inspect_draft(draft: &Draft, options: &InspectOptions) -> Report {
+    let mut opts = options.clone();
+    opts.dark = draft.dark;
+    if opts.paper.is_none() {
+        opts.paper = draft.paper.clone();
+    }
+    opts.off_page = draft.mode != Mode::Tidy;
+    inspect_document(&draft.document, draft.canvas, &opts)
+}
+
+fn export_scale_of(document: &Document, page: Rect, options: &InspectOptions) -> f32 {
+    let (w, h) = (page[2].abs().max(1.0), page[3].abs().max(1.0));
+    let mut scale: Option<f32> = None;
+    if let Some(ew) = options.export_width {
+        scale = Some(scale.map_or(ew / w, |s: f32| s.min(ew / w)));
+    }
+    if let Some(eh) = options.export_height {
+        scale = Some(scale.map_or(eh / h, |s: f32| s.min(eh / h)));
+    }
+    scale.unwrap_or_else(|| {
+        // With no export size named, a drawing with scenes is exported a scene
+        // at a time (slides, per-scene crops), so judge detail at the largest
+        // scene rather than the whole strip of slides.
+        let scene_dims = crate::scenes::scenes(document)
+            .iter()
+            .map(|s| ((s.rect[2] - s.rect[0]).abs(), (s.rect[3] - s.rect[1]).abs()))
+            .filter(|(sw, sh)| *sw > 0.0 && *sh > 0.0)
+            .max_by(|a, b| a.0.max(a.1).total_cmp(&b.0.max(b.1)));
+        let (w, h) = scene_dims.unwrap_or((w, h));
+        (DEFAULT_EXPORT_LONG / w.max(h).max(1.0)).min(1.0)
+    })
+}
+
+fn sort_findings(findings: &mut [Finding]) {
+    findings.sort_by(|a, b| {
+        b.severity
+            .cmp(&a.severity)
+            .then_with(|| a.code.cmp(&b.code))
+            .then_with(|| {
+                let ay = a.at.map_or(f32::INFINITY, |p| p[1]);
+                let by = b.at.map_or(f32::INFINITY, |p| p[1]);
+                ay.total_cmp(&by)
+            })
+            .then_with(|| {
+                let ax = a.at.map_or(f32::INFINITY, |p| p[0]);
+                let bx = b.at.map_or(f32::INFINITY, |p| p[0]);
+                ax.total_cmp(&bx)
+            })
+            .then_with(|| a.ids.join(",").cmp(&b.ids.join(",")))
+    });
+}
+
+fn apply_filters(findings: &mut Vec<Finding>, options: &InspectOptions) {
+    if let Some(codes) = &options.codes {
+        findings.retain(|f| codes.iter().any(|c| c == &f.code));
+    }
+    if let Some(min) = options.min_severity {
+        findings.retain(|f| f.severity >= min);
+    }
+    if let Some(ids) = &options.only_ids
+        && !ids.is_empty()
+    {
+        let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        findings.retain(|f| f.ids.iter().any(|id| wanted.contains(id.as_str())));
+    }
+    if let Some(region) = options.region {
+        let rect = [
+            region[0],
+            region[1],
+            region[0] + region[2],
+            region[1] + region[3],
+        ];
+        findings.retain(|f| match (f.at, f.rect) {
+            (Some(p), _) => {
+                p[0] >= rect[0] && p[1] >= rect[1] && p[0] <= rect[2] && p[1] <= rect[3]
+            }
+            (None, Some(r)) => {
+                r[0] <= rect[2]
+                    && r[0] + r[2] >= rect[0]
+                    && r[1] <= rect[3]
+                    && r[1] + r[3] >= rect[1]
+            }
+            (None, None) => true,
+        });
+    }
+}
+
+/// Measure every label the way the renderer places it, recording its world rectangle
+/// for the overlap and contrast checks, and reporting clipped or awkward wrapping.
+fn build_labels(ctx: &mut Ctx) {
+    for i in 0..ctx.doc.elements.len() {
+        if !ctx.visible(i) {
+            continue;
+        }
+        let e = &ctx.doc.elements[i];
+        if e.pin {
+            continue;
+        }
+        let Some(content) = e.label.as_deref().filter(|t| !t.trim().is_empty()) else {
+            continue;
+        };
+        if matches!(
+            e.kind.as_str(),
+            "frame"
+                | "lane"
+                | "scene"
+                | "image"
+                | "code"
+                | "markdown"
+                | "timeline"
+                | "chart"
+                | "freehand"
+                | "table"
+                | "erd_table"
+        ) {
+            continue;
+        }
+        let centre = ctx.centre(i);
+        let rect = to_rect(ctx.bounds[i]);
+        if matches!(e.kind.as_str(), "arrow" | "line") {
+            connector_label(ctx, i, e, content, centre, rect);
+            continue;
+        }
+        let needed_height = text::height_needed(e);
+        let Some(placed) = text::place(e) else {
+            ctx.push(Finding {
+                code: "text_clipped".into(),
+                severity: Severity::Blocking,
+                ids: vec![e.id.clone()],
+                at: Some(centre),
+                rect: Some(rect),
+                say: format!(
+                    "The label of {} does not fit in its box at all: the box is shorter than one line, so nothing is drawn.",
+                    e.id
+                ),
+                fix: json!({"tool": "revise", "replace": [{"id": e.id, "box": [r2(e.w.max(1.0)), r2(needed_height.unwrap_or(e.h + crate::geometry::font_size(e) * 2.0))]}]}),
+                details: json!({"needed_height": needed_height.map(r2), "reason": "no_line_fits"}),
+            });
+            continue;
+        };
+        let look = placed.look;
+        let whole = text::wrap(content, look, placed.width, 1000);
+        // The label rectangle is the glyphs themselves, not the whole line box
+        // the renderer allows them: a centred one-word label in a wide box is
+        // narrow, and judging by the box would invent overlaps.
+        let glyph_w = placed
+            .lines
+            .iter()
+            .map(|l| text::advance(l, look))
+            .fold(0.0_f32, f32::max)
+            .min(placed.width);
+        let glyph_x = e.x
+            + placed.at[0]
+            + match crate::geometry::align(e) {
+                Align::Left => 0.0,
+                Align::Center => (placed.width - glyph_w) / 2.0,
+                Align::Right => placed.width - glyph_w,
+            };
+        let label_rect: Rect = [
+            glyph_x,
+            e.y + placed.at[1],
+            glyph_w.max(1.0),
+            placed.height(),
+        ];
+        let lines_shown = placed.lines.len();
+        if whole.lines.len() > lines_shown {
+            let line_h = look.size * text::LINE;
+            let fitted_height =
+                needed_height.unwrap_or(e.h + (whole.lines.len() - lines_shown) as f32 * line_h);
+            ctx.push(Finding {
+                code: "text_clipped".into(),
+                severity: Severity::Blocking,
+                ids: vec![e.id.clone()],
+                at: Some(centre),
+                rect: Some(rect),
+                say: format!(
+                    "The label of {} is cut: {} of {} lines show in its box. Give the box the needed height, or use a smaller font_size.",
+                    e.id,
+                    lines_shown,
+                    whole.lines.len()
+                ),
+                fix: json!({"tool": "revise", "replace": [{"id": e.id, "box": [r2(e.w), r2(fitted_height)]}]}),
+                details: json!({
+                    "needed_height": r2(fitted_height),
+                    "lines_shown": lines_shown,
+                    "lines_needed": whole.lines.len(),
+                    "font_size": r2(look.size),
+                }),
+            });
+        } else {
+            if whole.split {
+                let widest_word = content
+                    .split_whitespace()
+                    .map(|w| text::advance(w, look))
+                    .fold(0.0_f32, f32::max);
+                ctx.push(Finding {
+                    code: "text_awkward_wrap".into(),
+                    severity: Severity::Warning,
+                    ids: vec![e.id.clone()],
+                    at: Some(centre),
+                    rect: Some(label_rect),
+                    say: format!(
+                        "A long word in {} is split across lines to fit its box. Widen the box or shorten the word.",
+                        e.id
+                    ),
+                    fix: json!({"tool": "revise", "replace": [{"id": e.id, "box": [r2(e.w.max(widest_word + look.size * 2.0)), r2(e.h)]}]}),
+                    details: json!({"reason": "split_word", "widest_word": r2(widest_word)}),
+                });
+            }
+            let widow = placed.lines.len() >= 3
+                && placed.lines.last().is_some_and(|last| {
+                    !last.trim().is_empty()
+                        && !last.contains(' ')
+                        && text::advance(last, look) < placed.width * 0.3
+                });
+            if widow {
+                ctx.push(Finding {
+                    code: "text_awkward_wrap".into(),
+                    severity: Severity::Info,
+                    ids: vec![e.id.clone()],
+                    at: Some(centre),
+                    rect: Some(label_rect),
+                    say: format!(
+                        "The last line of {} is a single short word on its own. Reword slightly or widen the box a little.",
+                        e.id
+                    ),
+                    fix: json!({"action": format!("Widen {} a little, or reword its label so the last line is not a lone word.", e.id)}),
+                    details: json!({"reason": "widow_line", "lines": placed.lines.len()}),
+                });
+            }
+            let given = crate::geometry::font_size(e);
+            if look.size < given * 0.75 && given > 0.0 {
+                ctx.push(Finding {
+                    code: "text_awkward_wrap".into(),
+                    severity: Severity::Info,
+                    ids: vec![e.id.clone()],
+                    at: Some(centre),
+                    rect: Some(label_rect),
+                    say: format!(
+                        "The label of {} only fits by being drawn much smaller than its font size ({:.0} instead of {:.0}). Give the box more room, or set that smaller font_size on purpose.",
+                        e.id, look.size, given
+                    ),
+                    fix: json!({"tool": "revise", "style": [{"ids": [e.id], "font_size": r2(look.size)}]}),
+                    details: json!({"reason": "shrunk_to_fit", "font_size": r2(given), "drawn_size": r2(look.size)}),
+                });
+            }
+        }
+        ctx.labels.insert(
+            i,
+            LabelInfo {
+                rect: label_rect,
+                size: look.size,
+            },
+        );
+    }
+}
+
+fn connector_label(ctx: &mut Ctx, i: usize, e: &Element, content: &str, centre: Point, rect: Rect) {
+    let look = Type {
+        font: crate::geometry::font(e),
+        size: e.style.font_size.unwrap_or(13.0),
+        weight: 500.0,
+    };
+    let width = 180.0_f32.max(look.size * 8.0);
+    let Some(placed) = text::place_on_line_text(e, content, centre) else {
+        return;
+    };
+    let whole = text::wrap(content, look, width, 1000);
+    let label_rect: Rect = [placed.at[0], placed.at[1], placed.width, placed.height()];
+    if whole.lines.len() > placed.lines.len() {
+        ctx.push(Finding {
+            code: "text_clipped".into(),
+            severity: Severity::Blocking,
+            ids: vec![e.id.clone()],
+            at: Some(centre),
+            rect: Some(label_rect),
+            say: format!(
+                "The label on {} is cut: a connector label shows at most {} lines, but this one needs {}. Shorten the label.",
+                e.id,
+                placed.lines.len(),
+                whole.lines.len()
+            ),
+            fix: json!({"action": format!("Shorten the label on {} so it fits in {} lines, or split it across two connectors.", e.id, placed.lines.len())}),
+            details: json!({
+                "lines_shown": placed.lines.len(),
+                "lines_needed": whole.lines.len(),
+                "reason": "connector_label",
+            }),
+        });
+    } else if whole.split {
+        ctx.push(Finding {
+            code: "text_awkward_wrap".into(),
+            severity: Severity::Warning,
+            ids: vec![e.id.clone()],
+            at: Some(centre),
+            rect: Some(label_rect),
+            say: format!(
+                "A long word in the label on {} is split across lines. Shorten the word.",
+                e.id
+            ),
+            fix: json!({"action": format!("Shorten the long word in the label on {}.", e.id)}),
+            details: json!({"reason": "split_word"}),
+        });
+    }
+    ctx.labels.insert(
+        i,
+        LabelInfo {
+            rect: label_rect,
+            size: look.size,
+        },
+    );
+    let _ = rect;
+}
+
+/// Table and ERD cells whose words need more lines than the row height the renderer
+/// squeezes them into. Uses the renderer's own layout edges and paddings.
+fn check_tables(ctx: &mut Ctx) {
+    for i in 0..ctx.doc.elements.len() {
+        if !ctx.visible(i) {
+            continue;
+        }
+        let e = &ctx.doc.elements[i];
+        if !matches!(e.kind.as_str(), "table" | "erd_table") || e.table.is_none() {
+            continue;
+        }
+        let Some(layout) = crate::geometry::table_layout(e) else {
+            continue;
+        };
+        let Some(table) = e.table.as_ref() else {
+            continue;
+        };
+        let size = layout.font_size;
+        if size <= 0.0 {
+            continue;
+        }
+        let look = Type {
+            font: crate::geometry::font(e),
+            size,
+            weight: 450.0,
+        };
+        let mut clipped = 0_usize;
+        let mut worst: Option<(usize, usize, usize, usize)> = None;
+        let mut needed_total = 0.0_f32;
+        for (r, row) in table.rows.iter().enumerate() {
+            let spanning = r == 0 && table.header && row.len() == 1 && layout.columns.len() > 2;
+            let room = layout.rows.get(r + 1).map_or(0.0, |b| b - layout.rows[r]) - 4.0;
+            let most = ((room / (size * text::LINE)).floor() as usize).min(40);
+            let mut row_needed = 1_usize;
+            for (c, cell) in row.iter().enumerate() {
+                let (left, right) = if spanning {
+                    (layout.columns[0], layout.columns[layout.columns.len() - 1])
+                } else if c + 1 < layout.columns.len() {
+                    (layout.columns[c], layout.columns[c + 1])
+                } else {
+                    continue;
+                };
+                let pad = 10.0_f32.min((right - left) * 0.15);
+                let width = (right - left - pad * 2.0).max(0.0);
+                let need = text::wrap(cell, look, width, 1000).lines.len();
+                row_needed = row_needed.max(need);
+                if need > most.max(1) {
+                    clipped += 1;
+                    let score = need - most.max(1);
+                    if worst.is_none_or(|(_, _, _, s)| score >= s) {
+                        worst = Some((r, c, need, most));
+                    }
+                }
+            }
+            needed_total += row_needed as f32 * size * text::LINE + 4.0;
+        }
+        if clipped > 0 {
+            let needed_h = needed_total.max(e.h);
+            ctx.push(Finding {
+                code: "text_clipped".into(),
+                severity: Severity::Warning,
+                ids: vec![e.id.clone()],
+                at: Some(ctx.centre(i)),
+                rect: Some(to_rect(ctx.bounds[i])),
+                say: format!(
+                    "{} cell{} of {} will be cut off: the words need more lines than the squeezed row height allows. Give the table more height.",
+                    clipped,
+                    if clipped == 1 { "" } else { "s" },
+                    e.id
+                ),
+                fix: json!({"tool": "revise", "replace": [{"id": e.id, "box": [r2(e.w), r2(needed_h)]}]}),
+                details: json!({
+                    "reason": "table_cell",
+                    "cells": clipped,
+                    "needed_height": r2(needed_h),
+                    "worst": worst.map(|(r, c, need, most)| json!({"row": r, "column": c, "lines_needed": need, "lines_shown": most.max(1)})),
+                }),
+            });
+        }
+    }
+}
+
+/// Visible content reaching outside the page, as one aggregated finding (the code the
+/// older off-canvas warning used), with a per-element move fix.
+fn check_off_page(ctx: &mut Ctx) {
+    let considered = ctx.doc.elements.len();
+    let page_r = ctx.page[0] + ctx.page[2];
+    let page_b = ctx.page[1] + ctx.page[3];
+    let mut offenders: Vec<(usize, [f32; 4], [f32; 2])> = Vec::new();
+    for i in 0..considered {
+        if !ctx.visible(i) {
+            continue;
+        }
+        let e = &ctx.doc.elements[i];
+        let grow = (e.style.stroke_width.max(0.0) / 2.0 + 1.0).max(2.0);
+        let b = ctx.bounds[i];
+        let grown = [b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow];
+        if grown[0] >= ctx.page[0] - 2.0
+            && grown[1] >= ctx.page[1] - 2.0
+            && grown[2] <= page_r + 2.0
+            && grown[3] <= page_b + 2.0
+        {
+            continue;
+        }
+        let w = grown[2] - grown[0];
+        let h = grown[3] - grown[1];
+        let dx = if w <= ctx.page[2] {
+            if grown[0] < ctx.page[0] {
+                ctx.page[0] - grown[0]
+            } else if grown[2] > page_r {
+                page_r - grown[2]
+            } else {
+                0.0
+            }
+        } else {
+            (ctx.page[0] + ctx.page[2] / 2.0) - (grown[0] + w / 2.0)
+        };
+        let dy = if h <= ctx.page[3] {
+            if grown[1] < ctx.page[1] {
+                ctx.page[1] - grown[1]
+            } else if grown[3] > page_b {
+                page_b - grown[3]
+            } else {
+                0.0
+            }
+        } else {
+            (ctx.page[1] + ctx.page[3] / 2.0) - (grown[1] + h / 2.0)
+        };
+        offenders.push((i, grown, [dx, dy]));
+    }
+    if offenders.is_empty() {
+        return;
+    }
+    let first = offenders[0];
+    let mut elements: Vec<Value> = Vec::new();
+    let mut moves: Vec<Value> = Vec::new();
+    let mut union = to_rect(first.1);
+    for &(i, grown, by) in &offenders {
+        union = geometry::union(union, to_rect(grown));
+        if elements.len() < 50 {
+            elements.push(json!({
+                "id": ctx.doc.elements[i].id,
+                "rect": geometry::report(to_rect(grown)),
+                "move_by": [r2(by[0]), r2(by[1])],
+            }));
+        }
+        if moves.len() < 12 {
+            moves.push(json!({"ids": [ctx.doc.elements[i].id], "by": [r2(by[0]), r2(by[1])]}));
+        }
+    }
+    ctx.push(Finding {
+        code: "off_canvas".into(),
+        severity: Severity::Blocking,
+        ids: offenders
+            .iter()
+            .take(50)
+            .map(|&(i, _, _)| ctx.doc.elements[i].id.clone())
+            .collect(),
+        at: Some(centre_of(to_rect(first.1))),
+        rect: Some(union),
+        say: format!(
+            "{} element{} run off the page {:?}. Move them back inside, unless they are meant to bleed off the edge.",
+            offenders.len(),
+            if offenders.len() == 1 { "" } else { "s" },
+            geometry::report(ctx.page)
+        ),
+        fix: json!({"tool": "revise", "move": moves}),
+        details: json!({"count": offenders.len(), "elements": elements}),
+    });
+}
+
+fn fill_bg(ctx: &Ctx, e: &Element) -> Color {
+    let paper = paper_effective(&ctx.theme);
+    if e.style.fill_style == FillStyle::None {
+        return paper;
+    }
+    let fill = ctx.theme.fill(e);
+    let factor = if e.style.fill_style == FillStyle::Solid {
+        1.0
+    } else {
+        0.4
+    };
+    composite(
+        Color {
+            a: fill.a * factor * e.style.opacity,
+            ..fill
+        },
+        paper,
+    )
+}
+
+fn is_opaque(ctx: &Ctx, e: &Element) -> bool {
+    e.style.fill_style == FillStyle::Solid && ctx.theme.fill(e).a * e.style.opacity > 0.5
+}
+
+/// The smallest move of the second box that separates it from the first.
+fn separation(a: Rect, b: Rect) -> [f32; 2] {
+    let overlap_w = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]);
+    let overlap_h = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
+    let margin = 4.0;
+    if overlap_w < overlap_h {
+        let dir = if centre_of(b)[0] >= centre_of(a)[0] {
+            1.0
+        } else {
+            -1.0
+        };
+        [dir * (overlap_w.max(0.0) + margin), 0.0]
+    } else {
+        let dir = if centre_of(b)[1] >= centre_of(a)[1] {
+            1.0
+        } else {
+            -1.0
+        };
+        [0.0, dir * (overlap_h.max(0.0) + margin)]
+    }
+}
+
+fn points_json(points: &[Point]) -> Value {
+    json!(
+        points
+            .iter()
+            .map(|p| [r2(p[0]), r2(p[1])])
+            .collect::<Vec<_>>()
+    )
+}
+
+/// Meaningful overlaps: shapes covering shapes, labels covering labels, a label
+/// buried under a later opaque shape, and a shape wholly hidden behind a later one.
+/// Frames, lanes and panels as containers, parent-child nesting and pictures under
+/// annotations are intentional and skipped.
+fn check_overlaps(ctx: &mut Ctx, considered: usize) {
+    let boxes: Vec<(usize, Rect)> = (0..considered)
+        .filter(|&i| {
+            ctx.visible(i)
+                && !ctx.doc.elements[i].pin
+                && BOX_KINDS.contains(&ctx.doc.elements[i].kind.as_str())
+        })
+        .map(|i| (i, to_rect(ctx.bounds[i])))
+        .collect();
+    let (box_pairs, box_incomplete) = sweep_pairs(&boxes, 0.0);
+    if box_incomplete {
+        ctx.truncated = true;
+    }
+    for (a, b) in box_pairs {
+        let (ea, eb) = (&ctx.doc.elements[a], &ctx.doc.elements[b]);
+        if ctx.related(a, b) {
+            continue;
+        }
+        let ra = to_rect(ctx.bounds[a]);
+        let rb = to_rect(ctx.bounds[b]);
+        let shared = geometry::overlap_area(ra, rb);
+        let smaller = geometry::area(ra).min(geometry::area(rb));
+        if smaller <= 0.0 {
+            continue;
+        }
+        let share = shared / smaller;
+        let centre_small = if geometry::area(ra) <= geometry::area(rb) {
+            centre_of(ra)
+        } else {
+            centre_of(rb)
+        };
+        if share >= 0.985 {
+            let (small, large) = if geometry::area(ra) <= geometry::area(rb) {
+                (a, b)
+            } else {
+                (b, a)
+            };
+            if small < large && is_opaque(ctx, &ctx.doc.elements[large]) {
+                ctx.push(Finding {
+                    code: "shape_hidden".into(),
+                    severity: Severity::Blocking,
+                    ids: vec![
+                        ctx.doc.elements[small].id.clone(),
+                        ctx.doc.elements[large].id.clone(),
+                    ],
+                    at: Some(centre_small),
+                    rect: Some(to_rect(ctx.bounds[small])),
+                    say: format!(
+                        "{} is wholly covered by {} drawn over it, so it cannot be seen. Bring it forward or move the covering shape.",
+                        ctx.doc.elements[small].id, ctx.doc.elements[large].id
+                    ),
+                    fix: json!({"tool": "revise", "front": [ctx.doc.elements[small].id]}),
+                    details: json!({"reason": "covered_by_later_shape", "overlap_share": r3(share)}),
+                });
+            }
+            continue;
+        }
+        if share < 0.15 {
+            continue;
+        }
+        let by = separation(ra, rb);
+        ctx.push(Finding {
+            code: "shapes_overlap".into(),
+            severity: if share >= 0.5 {
+                Severity::Blocking
+            } else {
+                Severity::Warning
+            },
+            ids: vec![ea.id.clone(), eb.id.clone()],
+            at: Some(centre_small),
+            rect: Some(to_rect(ctx.bounds[a])),
+            say: format!(
+                "{} and {} partly cover each other ({}% of the smaller one). Move one apart.",
+                ea.id,
+                eb.id,
+                (share * 100.0).round()
+            ),
+            fix: json!({"tool": "revise", "move": [{"ids": [eb.id], "by": [r2(by[0]), r2(by[1])]}]}),
+            details: json!({"overlap_share": r3(share), "overlap_area": r2(shared)}),
+        });
+    }
+    // Two pictures covering each other (a picture under annotation marks is fine).
+    let image_items: Vec<(usize, Rect)> = (0..considered)
+        .filter(|&i| ctx.visible(i) && ctx.doc.elements[i].kind == "image")
+        .map(|i| (i, to_rect(ctx.bounds[i])))
+        .collect();
+    let (image_pairs, image_incomplete) = sweep_pairs(&image_items, 0.0);
+    if image_incomplete {
+        ctx.truncated = true;
+    }
+    for (a, b) in image_pairs {
+        let (ra, rb) = (to_rect(ctx.bounds[a]), to_rect(ctx.bounds[b]));
+        let smaller = geometry::area(ra).min(geometry::area(rb));
+        if smaller <= 0.0 {
+            continue;
+        }
+        let share = geometry::overlap_area(ra, rb) / smaller;
+        if (0.15..0.985).contains(&share) {
+            let by = separation(ra, rb);
+            ctx.push(Finding {
+                code: "shapes_overlap".into(),
+                severity: if share >= 0.5 {
+                    Severity::Blocking
+                } else {
+                    Severity::Warning
+                },
+                ids: vec![ctx.doc.elements[a].id.clone(), ctx.doc.elements[b].id.clone()],
+                at: Some(centre_of(ra)),
+                rect: Some(ra),
+                say: format!(
+                    "Pictures {} and {} overlap by {}% of the smaller one.",
+                    ctx.doc.elements[a].id,
+                    ctx.doc.elements[b].id,
+                    (share * 100.0).round()
+                ),
+                fix: json!({"tool": "revise", "move": [{"ids": [ctx.doc.elements[b].id], "by": [r2(by[0]), r2(by[1])]}]}),
+                details: json!({"reason": "image_image", "overlap_share": r3(share)}),
+            });
+        }
+    }
+    // Label against label.
+    let mut label_items: Vec<(usize, Rect)> = ctx
+        .labels
+        .iter()
+        .map(|(&i, label)| (i, label.rect))
+        .collect();
+    label_items.sort_by_key(|&(i, _)| i);
+    let (label_pairs, label_incomplete) = sweep_pairs(&label_items, 0.0);
+    if label_incomplete {
+        ctx.truncated = true;
+    }
+    for (a, b) in label_pairs {
+        if a == b || ctx.related(a, b) {
+            continue;
+        }
+        let la = &ctx.labels[&a];
+        let lb = &ctx.labels[&b];
+        let smaller = geometry::area(la.rect).min(geometry::area(lb.rect));
+        if smaller <= 0.0 {
+            continue;
+        }
+        let share = geometry::overlap_area(la.rect, lb.rect) / smaller;
+        if share < 0.15 {
+            continue;
+        }
+        let by = separation(la.rect, lb.rect);
+        ctx.push(Finding {
+            code: "label_overlap".into(),
+            severity: if share >= 0.35 {
+                Severity::Blocking
+            } else {
+                Severity::Warning
+            },
+            ids: vec![ctx.doc.elements[a].id.clone(), ctx.doc.elements[b].id.clone()],
+            at: Some(centre_of(lb.rect)),
+            rect: Some(lb.rect),
+            say: format!(
+                "The labels of {} and {} overlap, so their words run together.",
+                ctx.doc.elements[a].id, ctx.doc.elements[b].id
+            ),
+            fix: json!({"tool": "revise", "move": [{"ids": [ctx.doc.elements[b].id], "by": [r2(by[0]), r2(by[1])]}]}),
+            details: json!({"reason": "label_label", "overlap_share": r3(share)}),
+        });
+    }
+    // A label buried under a later opaque shape.
+    let label_owners: Vec<usize> = {
+        let mut owners: Vec<usize> = ctx.labels.keys().copied().collect();
+        owners.sort_unstable();
+        owners
+    };
+    for owner in label_owners {
+        let label = &ctx.labels[&owner];
+        let centre = centre_of(label.rect);
+        let area = geometry::area(label.rect);
+        if area <= 0.0 {
+            continue;
+        }
+        for &(j, r) in &boxes {
+            if j <= owner || ctx.related(owner, j) || !is_opaque(ctx, &ctx.doc.elements[j]) {
+                continue;
+            }
+            let b = ctx.bounds[j];
+            if centre[0] < b[0] || centre[0] > b[2] || centre[1] < b[1] || centre[1] > b[3] {
+                continue;
+            }
+            if geometry::overlap_area(label.rect, r) / area < 0.35 {
+                continue;
+            }
+            // The same collision as a label-against-label overlap is one
+            // defect, not two findings.
+            let (owner_id, shape_id) = (
+                ctx.doc.elements[owner].id.clone(),
+                ctx.doc.elements[j].id.clone(),
+            );
+            if ctx.findings.iter().any(|f| {
+                f.code == "label_overlap"
+                    && f.severity == Severity::Blocking
+                    && f.details["reason"] == "label_label"
+                    && f.ids.contains(&owner_id)
+                    && f.ids.contains(&shape_id)
+            }) {
+                break;
+            }
+            ctx.push(Finding {
+                code: "label_overlap".into(),
+                severity: Severity::Blocking,
+                ids: vec![
+                    ctx.doc.elements[owner].id.clone(),
+                    ctx.doc.elements[j].id.clone(),
+                ],
+                at: Some(centre),
+                rect: Some(label.rect),
+                say: format!(
+                    "The label of {} is mostly covered by {}, which is drawn over it.",
+                    ctx.doc.elements[owner].id, ctx.doc.elements[j].id
+                ),
+                fix: json!({"tool": "revise", "front": [ctx.doc.elements[owner].id]}),
+                details: json!({"reason": "label_under_shape"}),
+            });
+            break;
+        }
+    }
+}
+
+/// Connector-against-connector crossings and connectors passing through unrelated
+/// boxes. Both are warnings with a reroute fix; crossing at a shared junction or at
+/// a bound end's own box is expected and skipped.
+fn check_crossings(ctx: &mut Ctx, considered: usize) {
+    struct Conn {
+        idx: usize,
+        lines: Vec<Vec<Point>>,
+        bounds: [f32; 4],
+    }
+    let mut conns: Vec<Conn> = Vec::new();
+    for i in 0..considered {
+        if !ctx.visible(i) {
+            continue;
+        }
+        let e = &ctx.doc.elements[i];
+        if !matches!(e.kind.as_str(), "arrow" | "line") {
+            continue;
+        }
+        let lines: Vec<Vec<Point>> = geometry::lines(ctx.doc, e)
+            .into_iter()
+            .filter(|l| l.len() >= 2)
+            .collect();
+        if lines.is_empty() {
+            continue;
+        }
+        let mut b = ctx.bounds[i];
+        if let Some(first) = lines.iter().flatten().next() {
+            let (mut l, mut t, mut r, mut bt) = (first[0], first[1], first[0], first[1]);
+            for p in lines.iter().flatten() {
+                l = l.min(p[0]);
+                t = t.min(p[1]);
+                r = r.max(p[0]);
+                bt = bt.max(p[1]);
+            }
+            b = [l, t, r, bt];
+        }
+        conns.push(Conn {
+            idx: i,
+            lines,
+            bounds: b,
+        });
+    }
+    // Connector against connector.
+    'pairs: for x in 0..conns.len() {
+        for y in x + 1..conns.len() {
+            let (a, b) = (&conns[x], &conns[y]);
+            let group_a = ctx.doc.elements[a.idx].group.clone();
+            if group_a.is_some() && group_a == ctx.doc.elements[b.idx].group {
+                continue;
+            }
+            if a.bounds[2] < b.bounds[0]
+                || b.bounds[2] < a.bounds[0]
+                || a.bounds[3] < b.bounds[1]
+                || b.bounds[3] < a.bounds[1]
+            {
+                continue;
+            }
+            let mut found: Option<(Point, usize, usize, Point, Point)> = None;
+            for (li, la) in a.lines.iter().enumerate() {
+                for lb in &b.lines {
+                    for (si, sa) in la.windows(2).enumerate() {
+                        for sb in lb.windows(2) {
+                            if ctx.budget == 0 {
+                                ctx.advisory_truncated = true;
+                                break 'pairs;
+                            }
+                            ctx.budget -= 1;
+                            if let Some(at) = seg_cross(sa[0], sa[1], sb[0], sb[1]) {
+                                found = Some((at, li, si, sb[0], sb[1]));
+                                break;
+                            }
+                        }
+                        if found.is_some() {
+                            break;
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                if found.is_some() {
+                    break;
+                }
+            }
+            if let Some((at, li, si, bc, bd)) = found {
+                let line = &a.lines[li];
+                let near = if geometry::distance(at, bc) <= geometry::distance(at, bd) {
+                    bc
+                } else {
+                    bd
+                };
+                let far = if near == bc { bd } else { bc };
+                let dir = [near[0] - far[0], near[1] - far[1]];
+                let len = dir[0].hypot(dir[1]).max(0.001);
+                let via = [near[0] + dir[0] / len * 32.0, near[1] + dir[1] / len * 32.0];
+                let mut points: Vec<Point> = line[..=si].to_vec();
+                if geometry::distance(*points.last().unwrap(), via) > 0.5 {
+                    points.push(via);
+                }
+                points.extend_from_slice(&line[si + 1..]);
+                ctx.push(Finding {
+                    code: "connector_crossing".into(),
+                    severity: Severity::Warning,
+                    ids: vec![
+                        ctx.doc.elements[a.idx].id.clone(),
+                        ctx.doc.elements[b.idx].id.clone(),
+                    ],
+                    at: Some(at),
+                    rect: None,
+                    say: format!(
+                        "{} crosses {} here, so it is hard to tell which line goes where. Reroute one around the other's end.",
+                        ctx.doc.elements[a.idx].id, ctx.doc.elements[b.idx].id
+                    ),
+                    fix: json!({"tool": "revise", "replace": [{"id": ctx.doc.elements[a.idx].id, "points": points_json(&points)}]}),
+                    details: json!({"reason": "connector_connector"}),
+                });
+            }
+        }
+    }
+    // Connector through an unrelated box.
+    let boxes: Vec<usize> = (0..considered)
+        .filter(|&i| {
+            ctx.visible(i)
+                && !ctx.doc.elements[i].pin
+                && BOX_KINDS.contains(&ctx.doc.elements[i].kind.as_str())
+        })
+        .collect();
+    'boxes: for conn in &conns {
+        let e = &ctx.doc.elements[conn.idx];
+        let bound_ends: Vec<&str> = e
+            .bindings
+            .as_ref()
+            .map(|b| {
+                [b.start_id.as_deref(), b.end_id.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            })
+            .unwrap_or_default();
+        for &j in &boxes {
+            let other = &ctx.doc.elements[j];
+            if other.id == e.id
+                || bound_ends.contains(&other.id.as_str())
+                || ctx.related(conn.idx, j)
+            {
+                continue;
+            }
+            // A connector bound to something inside this box legitimately starts
+            // there and leaves (a control inside a panel, say), parent link or not.
+            let target_inside = bound_ends.iter().any(|id| {
+                ctx.by_id.get(id).is_some_and(|&t| {
+                    let c = ctx.centre(t);
+                    let b = ctx.bounds[j];
+                    c[0] >= b[0] && c[0] <= b[2] && c[1] >= b[1] && c[1] <= b[3]
+                })
+            });
+            if target_inside {
+                continue;
+            }
+            let b = ctx.bounds[j];
+            let shrunk = [
+                b[0] + ((b[2] - b[0]) * 0.12).max(2.0),
+                b[1] + ((b[3] - b[1]) * 0.12).max(2.0),
+                b[2] - ((b[2] - b[0]) * 0.12).max(2.0),
+                b[3] - ((b[3] - b[1]) * 0.12).max(2.0),
+            ];
+            if conn.bounds[2] < shrunk[0]
+                || conn.bounds[0] > shrunk[2]
+                || conn.bounds[3] < shrunk[1]
+                || conn.bounds[1] > shrunk[3]
+            {
+                continue;
+            }
+            let mut hit: Option<(usize, usize, Point, Point, f32)> = None;
+            for (li, line) in conn.lines.iter().enumerate() {
+                for (si, seg) in line.windows(2).enumerate() {
+                    if ctx.budget == 0 {
+                        ctx.advisory_truncated = true;
+                        break 'boxes;
+                    }
+                    ctx.budget -= 1;
+                    if let Some((t0, t1)) = clip_segment(seg[0], seg[1], shrunk) {
+                        let seg_len = geometry::distance(seg[0], seg[1]);
+                        let inside = (t1 - t0) * seg_len;
+                        if inside > 10.0 {
+                            hit = Some((
+                                li,
+                                si,
+                                point_at(seg[0], seg[1], t0),
+                                point_at(seg[0], seg[1], t1),
+                                inside,
+                            ));
+                            break;
+                        }
+                    }
+                }
+                if hit.is_some() {
+                    break;
+                }
+            }
+            if let Some((li, si, entry, _exit, inside)) = hit {
+                let line = &conn.lines[li];
+                let seg = (line[si], line[si + 1]);
+                let expanded = [b[0] - 24.0, b[1] - 24.0, b[2] + 24.0, b[3] + 24.0];
+                let (e0, e1) = clip_segment(seg.0, seg.1, expanded).unwrap_or((0.0, 1.0));
+                let detour_entry = point_at(seg.0, seg.1, e0);
+                let detour_exit = point_at(seg.0, seg.1, e1);
+                let horizontal = (seg.1[0] - seg.0[0]).abs() >= (seg.1[1] - seg.0[1]).abs();
+                let mid = point_at(seg.0, seg.1, (e0 + e1) / 2.0);
+                let box_centre = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+                let mut points: Vec<Point> = line[..=si].to_vec();
+                let push = |points: &mut Vec<Point>, p: Point| {
+                    if points
+                        .last()
+                        .is_none_or(|l| geometry::distance(*l, p) > 0.5)
+                    {
+                        points.push(p);
+                    }
+                };
+                push(&mut points, detour_entry);
+                if horizontal {
+                    let side_y = if mid[1] <= box_centre[1] {
+                        expanded[1]
+                    } else {
+                        expanded[3]
+                    };
+                    push(&mut points, [detour_entry[0], side_y]);
+                    push(&mut points, [detour_exit[0], side_y]);
+                } else {
+                    let side_x = if mid[0] <= box_centre[0] {
+                        expanded[0]
+                    } else {
+                        expanded[2]
+                    };
+                    push(&mut points, [side_x, detour_entry[1]]);
+                    push(&mut points, [side_x, detour_exit[1]]);
+                }
+                push(&mut points, detour_exit);
+                points.extend_from_slice(&line[si + 1..]);
+                ctx.push(Finding {
+                    code: "connector_crosses_shape".into(),
+                    severity: Severity::Warning,
+                    ids: vec![e.id.clone(), other.id.clone()],
+                    at: Some(entry),
+                    rect: Some(to_rect(b)),
+                    say: format!(
+                        "{} passes through {}, which it is not attached to. Reroute it around the box.",
+                        e.id, other.id
+                    ),
+                    fix: json!({"tool": "revise", "replace": [{"id": e.id, "points": points_json(&points)}]}),
+                    details: json!({"inside_length": r2(inside)}),
+                });
+            }
+        }
+    }
+}
+
+/// Near-touching top-level shapes, and rows or columns whose gaps are uneven.
+fn check_spacing(ctx: &mut Ctx, considered: usize) {
+    let items: Vec<(usize, Rect)> = (0..considered)
+        .filter(|&i| {
+            ctx.visible(i)
+                && !ctx.doc.elements[i].pin
+                && ctx.doc.elements[i].parent.is_none()
+                && BOX_KINDS.contains(&ctx.doc.elements[i].kind.as_str())
+        })
+        .map(|i| (i, to_rect(ctx.bounds[i])))
+        .collect();
+    let (tight_pairs, tight_incomplete) = sweep_pairs(&items, 8.0);
+    if tight_incomplete {
+        ctx.advisory_truncated = true;
+    }
+    for (a, b) in tight_pairs {
+        let (ra, rb) = (to_rect(ctx.bounds[a]), to_rect(ctx.bounds[b]));
+        let dx = if ra[0] + ra[2] < rb[0] {
+            rb[0] - (ra[0] + ra[2])
+        } else if rb[0] + rb[2] < ra[0] {
+            ra[0] - (rb[0] + rb[2])
+        } else {
+            0.0
+        };
+        let dy = if ra[1] + ra[3] < rb[1] {
+            rb[1] - (ra[1] + ra[3])
+        } else if rb[1] + rb[3] < ra[1] {
+            ra[1] - (rb[1] + rb[3])
+        } else {
+            0.0
+        };
+        if dx == 0.0 && dy == 0.0 {
+            continue;
+        }
+        let gap = if dx > 0.0 && dy > 0.0 {
+            dx.hypot(dy)
+        } else {
+            dx + dy
+        };
+        if gap <= 0.5 || gap > 6.0 {
+            continue;
+        }
+        let ca = centre_of(ra);
+        let cb = centre_of(rb);
+        let need = 16.0 - gap;
+        let by = if (cb[0] - ca[0]).abs() >= (cb[1] - ca[1]).abs() {
+            [if cb[0] >= ca[0] { need } else { -need }, 0.0]
+        } else {
+            [0.0, if cb[1] >= ca[1] { need } else { -need }]
+        };
+        ctx.push(Finding {
+            code: "spacing_tight".into(),
+            severity: Severity::Info,
+            ids: vec![ctx.doc.elements[a].id.clone(), ctx.doc.elements[b].id.clone()],
+            at: Some([(ca[0] + cb[0]) / 2.0, (ca[1] + cb[1]) / 2.0]),
+            rect: Some(geometry::union(ra, rb)),
+            say: format!(
+                "{} and {} nearly touch ({} units apart), which reads as one shape. Space them at least 16 units apart.",
+                ctx.doc.elements[a].id,
+                ctx.doc.elements[b].id,
+                gap.round()
+            ),
+            fix: json!({"tool": "revise", "move": [{"ids": [ctx.doc.elements[b].id], "by": [r2(by[0]), r2(by[1])]}]}),
+            details: json!({"gap": r2(gap)}),
+        });
+    }
+    uneven_axis(ctx, &items, true);
+    uneven_axis(ctx, &items, false);
+}
+
+fn uneven_axis(ctx: &mut Ctx, items: &[(usize, Rect)], horizontal: bool) {
+    let proj = |r: &Rect| -> (f32, f32, f32, f32) {
+        // (along_start, along_size, cross_start, cross_size)
+        if horizontal {
+            (r[0], r[2], r[1], r[3])
+        } else {
+            (r[1], r[3], r[0], r[2])
+        }
+    };
+    let mut sorted: Vec<usize> = items.iter().map(|&(i, _)| i).collect();
+    sorted.sort_by(|&a, &b| {
+        proj(&to_rect(ctx.bounds[a]))
+            .2
+            .total_cmp(&proj(&to_rect(ctx.bounds[b])).2)
+            .then_with(|| {
+                proj(&to_rect(ctx.bounds[a]))
+                    .0
+                    .total_cmp(&proj(&to_rect(ctx.bounds[b])).0)
+            })
+    });
+    let mut clusters: Vec<Vec<usize>> = Vec::new();
+    for i in sorted {
+        let cross = proj(&to_rect(ctx.bounds[i])).2;
+        match clusters.last_mut() {
+            Some(last) if cross - proj(&to_rect(ctx.bounds[*last.last().unwrap()])).2 <= 4.0 => {
+                last.push(i);
+            }
+            _ => clusters.push(vec![i]),
+        }
+    }
+    for cluster in clusters {
+        if cluster.len() < 3 {
+            continue;
+        }
+        let mut ordered = cluster.clone();
+        ordered.sort_by(|&a, &b| {
+            proj(&to_rect(ctx.bounds[a]))
+                .0
+                .total_cmp(&proj(&to_rect(ctx.bounds[b])).0)
+        });
+        // Split the row at chapter-scale gaps and at breaks in cross overlap:
+        // elements that far apart are separate groups, not uneven spacing
+        // within one row.
+        let mut runs: Vec<Vec<usize>> = Vec::new();
+        let mut run: Vec<usize> = vec![ordered[0]];
+        for pair in ordered.windows(2) {
+            let (pa, pb) = (
+                proj(&to_rect(ctx.bounds[pair[0]])),
+                proj(&to_rect(ctx.bounds[pair[1]])),
+            );
+            let cross_overlap = (pa.2 + pa.3).min(pb.2 + pb.3) - pa.2.max(pb.2);
+            let gap = pb.0 - (pa.0 + pa.1);
+            if cross_overlap < pa.3.min(pb.3) * 0.4 || !(0.0..=600.0).contains(&gap) {
+                runs.push(std::mem::replace(&mut run, vec![pair[1]]));
+            } else {
+                run.push(pair[1]);
+            }
+        }
+        runs.push(run);
+        for ordered in &runs {
+            if ordered.len() < 3 {
+                continue;
+            }
+            let mut gaps: Vec<f32> = Vec::new();
+            let mut widest: Option<(f32, usize)> = None;
+            for pair in ordered.windows(2) {
+                let (pa, pb) = (
+                    proj(&to_rect(ctx.bounds[pair[0]])),
+                    proj(&to_rect(ctx.bounds[pair[1]])),
+                );
+                let gap = pb.0 - (pa.0 + pa.1);
+                if widest.is_none_or(|(g, _)| gap > g) {
+                    widest = Some((gap, gaps.len()));
+                }
+                gaps.push(gap);
+            }
+            if gaps.len() < 2 {
+                continue;
+            }
+            let min_gap = gaps.iter().copied().fold(f32::INFINITY, f32::min);
+            let max_gap = gaps.iter().copied().fold(0.0_f32, f32::max);
+            if max_gap <= 2.5 * min_gap + 16.0 {
+                continue;
+            }
+            let (_, at_gap) = widest.unwrap();
+            let (pa, pb) = (
+                proj(&to_rect(ctx.bounds[ordered[at_gap]])),
+                proj(&to_rect(ctx.bounds[ordered[at_gap + 1]])),
+            );
+            let along_mid = (pa.0 + pa.1 + pb.0) / 2.0;
+            let cross_mid = (pa.2 + pa.3 / 2.0 + pb.2 + pb.3 / 2.0) / 2.0;
+            let at = if horizontal {
+                [along_mid, cross_mid]
+            } else {
+                [cross_mid, along_mid]
+            };
+            let ids: Vec<String> = ordered
+                .iter()
+                .take(12)
+                .map(|&i| ctx.doc.elements[i].id.clone())
+                .collect();
+            ctx.push(Finding {
+                code: "spacing_uneven".into(),
+                severity: Severity::Info,
+                ids: ids.clone(),
+                at: Some(at),
+                rect: Some(to_rect(ctx.bounds[ordered[at_gap]])),
+                say: "These elements form a row or column with uneven gaps between them. Distribute them evenly.".into(),
+                fix: json!({"tool": "layout_align", "ids": ids, "mode": if horizontal { "distribute_h" } else { "distribute_v" }}),
+                details: json!({"gaps": gaps.iter().map(|g| r2(*g)).collect::<Vec<_>>()}),
+            });
+        }
+    }
+}
+
+/// Text whose measured colour contrasts too little with what it is drawn on.
+fn check_contrast(ctx: &mut Ctx, considered: usize) {
+    let mut owners: Vec<usize> = ctx
+        .labels
+        .keys()
+        .copied()
+        .filter(|&i| i < considered)
+        .collect();
+    owners.sort_unstable();
+    for owner in owners {
+        let label = &ctx.labels[&owner];
+        let e = &ctx.doc.elements[owner];
+        let fg0 = ctx.theme.label(e);
+        let alpha = fg0.a * e.style.opacity;
+        if alpha < 0.05 {
+            continue;
+        }
+        let enclosed = !matches!(e.kind.as_str(), "text" | "arrow" | "line");
+        let bg = if enclosed {
+            Some(fill_bg(ctx, e))
+        } else {
+            bg_under(ctx, owner, centre_of(label.rect))
+        };
+        let Some(bg) = bg else {
+            continue;
+        };
+        let fg = composite(Color { a: alpha, ..fg0 }, bg);
+        let ratio = contrast_ratio(fg, bg);
+        let threshold = if label.size >= 24.0 { 3.0 } else { 4.5 };
+        if ratio >= threshold {
+            continue;
+        }
+        let suggested = ["#282839", "#ffffff"]
+            .into_iter()
+            .max_by(|&a, &b| {
+                contrast_ratio(ctx.theme.color(a), bg)
+                    .total_cmp(&contrast_ratio(ctx.theme.color(b), bg))
+            })
+            .unwrap_or("#282839")
+            .to_owned();
+        let style = if e.kind == "text" {
+            json!({"ids": [e.id], "color": suggested})
+        } else {
+            json!({"ids": [e.id], "text_color": suggested})
+        };
+        ctx.push(Finding {
+            code: "low_contrast".into(),
+            severity: Severity::Warning,
+            ids: vec![e.id.clone()],
+            at: Some(centre_of(label.rect)),
+            rect: Some(label.rect),
+            say: format!(
+                "The text of {} is hard to read (contrast {:.1} to 1, below {:.1}). Darken or lighten it against its background.",
+                e.id, ratio, threshold
+            ),
+            fix: json!({"tool": "revise", "style": [style]}),
+            details: json!({
+                "ratio": r2(ratio),
+                "threshold": threshold,
+                "text_color": hex7(fg),
+                "background": hex7(bg),
+                "suggested_color": suggested,
+            }),
+        });
+    }
+}
+
+fn bg_under(ctx: &Ctx, owner: usize, centre: Point) -> Option<Color> {
+    let paper = paper_effective(&ctx.theme);
+    let mut bg: Option<Color> = None;
+    let mut covered_by_image = false;
+    for (j, other) in ctx.doc.elements.iter().enumerate().take(owner) {
+        if other.hidden || matches!(other.kind.as_str(), "scene" | "frame" | "lane") {
+            continue;
+        }
+        let b = ctx.bounds[j];
+        if centre[0] < b[0] || centre[0] > b[2] || centre[1] < b[1] || centre[1] > b[3] {
+            continue;
+        }
+        if other.kind == "image" {
+            covered_by_image = true;
+            bg = None;
+            continue;
+        }
+        covered_by_image = false;
+        bg = Some(fill_bg(ctx, other));
+    }
+    if covered_by_image {
+        None
+    } else {
+        Some(bg.unwrap_or(paper))
+    }
+}
+
+/// Elements in no scene (when the drawing has scenes), and scenes framing nothing.
+fn check_scenes(ctx: &mut Ctx) {
+    let considered = ctx.doc.elements.len();
+    if !ctx.doc.elements.iter().any(|e| e.kind == "scene") {
+        return;
+    }
+    let scenes = crate::scenes::scenes(ctx.doc);
+    if scenes.is_empty() {
+        return;
+    }
+    let assigned = crate::scenes::assign(ctx.doc, &scenes);
+    let mut unassigned: Vec<usize> = Vec::new();
+    let mut per_scene = vec![0_usize; scenes.len()];
+    for i in 0..considered.min(assigned.len()) {
+        if !ctx.visible(i) || ctx.doc.elements[i].pin {
+            continue;
+        }
+        match assigned[i] {
+            Some(scene) => {
+                if scene < per_scene.len() {
+                    per_scene[scene] += 1;
+                }
+            }
+            None => unassigned.push(i),
+        }
+    }
+    if !unassigned.is_empty() {
+        let mut union = to_rect(ctx.bounds[unassigned[0]]);
+        for &i in &unassigned[1..] {
+            union = geometry::union(union, to_rect(ctx.bounds[i]));
+        }
+        ctx.push(Finding {
+            code: "scene_unassigned".into(),
+            severity: Severity::Info,
+            ids: unassigned
+                .iter()
+                .take(50)
+                .map(|&i| ctx.doc.elements[i].id.clone())
+                .collect(),
+            at: Some(centre_of(union)),
+            rect: Some(union),
+            say: format!(
+                "{} element{} belong to no scene, so in a scene replay or presentation they appear only in the closing overview.",
+                unassigned.len(),
+                if unassigned.len() == 1 { "" } else { "s" }
+            ),
+            fix: json!({"tool": "scenes", "suggest": "preview"}),
+            details: json!({"count": unassigned.len(), "rect": geometry::report(union)}),
+        });
+    }
+    for (si, scene) in scenes.iter().enumerate() {
+        if per_scene.get(si).copied().unwrap_or(0) > 0 {
+            continue;
+        }
+        ctx.push(Finding {
+            code: "scene_empty".into(),
+            severity: Severity::Info,
+            ids: vec![scene.id.clone()],
+            at: Some([
+                (scene.rect[0] + scene.rect[2]) / 2.0,
+                (scene.rect[1] + scene.rect[3]) / 2.0,
+            ]),
+            rect: Some(to_rect(scene.rect)),
+            say: format!(
+                "Scene {} frames no elements, so the camera rests on empty canvas.",
+                scene.id
+            ),
+            fix: json!({"tool": "scenes", "delete": [scene.id]}),
+            details: Value::Null,
+        });
+    }
+}
+
+/// Bindings to missing or hidden elements, parents that no longer exist, pins whose
+/// host is gone, and connectors with no length to draw.
+fn check_bindings(ctx: &mut Ctx) {
+    for i in 0..ctx.doc.elements.len() {
+        let e = &ctx.doc.elements[i];
+        if e.hidden || e.kind == "scene" {
+            continue;
+        }
+        let centre = ctx.centre(i);
+        if let Some(parent) = &e.parent
+            && !ctx.by_id.contains_key(parent.as_str())
+        {
+            ctx.push(Finding {
+                code: "orphan_parent".into(),
+                severity: Severity::Warning,
+                ids: vec![e.id.clone()],
+                at: Some(centre),
+                rect: Some(to_rect(ctx.bounds[i])),
+                say: format!(
+                    "{} belongs to {}, which is no longer in the drawing, so it will not move with it.",
+                    e.id, parent
+                ),
+                fix: json!({"action": format!("Remove {} from {} or attach it to an existing parent.", e.id, parent)}),
+                details: json!({"parent": parent}),
+            });
+        }
+        let is_connector = matches!(e.kind.as_str(), "arrow" | "line");
+        if !is_connector && !e.pin {
+            continue;
+        }
+        if let Some(bindings) = &e.bindings {
+            let ends: [(&str, &Option<String>); 2] =
+                [("start", &bindings.start_id), ("end", &bindings.end_id)];
+            for (end, target) in ends {
+                let Some(target_id) = target.as_deref() else {
+                    continue;
+                };
+                if e.pin && end == "end" {
+                    continue;
+                }
+                match ctx.by_id.get(target_id) {
+                    None => {
+                        let candidate = nearest_box(ctx, i, centre);
+                        let reason = if e.pin {
+                            "missing_pin_host"
+                        } else {
+                            "missing_end"
+                        };
+                        ctx.push(Finding {
+                            code: "broken_binding".into(),
+                            severity: if e.pin {
+                                Severity::Warning
+                            } else {
+                                Severity::Blocking
+                            },
+                            ids: vec![e.id.clone()],
+                            at: Some(centre),
+                            rect: Some(to_rect(ctx.bounds[i])),
+                            say: format!(
+                                "{} is bound to {}, which is no longer in the drawing, so that end draws from a stale place.",
+                                e.id, target_id
+                            ),
+                            fix: json!({"action": candidate.as_ref().map_or_else(
+                                || format!("Rebind {} to an existing element, or delete it.", e.id),
+                                |c| format!("Rebind {} to {}, or delete it.", e.id, c),
+                            )}),
+                            details: json!({
+                                "reason": reason,
+                                "end": end,
+                                "missing_id": target_id,
+                                "candidate_id": candidate,
+                            }),
+                        });
+                    }
+                    Some(&j) if ctx.doc.elements[j].hidden => {
+                        ctx.push(Finding {
+                            code: "broken_binding".into(),
+                            severity: Severity::Warning,
+                            ids: vec![e.id.clone()],
+                            at: Some(centre),
+                            rect: Some(to_rect(ctx.bounds[i])),
+                            say: format!(
+                                "{} points at {}, which is hidden, so its end floats over nothing drawn.",
+                                e.id, target_id
+                            ),
+                            fix: json!({"action": format!("Show {} again, or rebind {} to a visible element.", target_id, e.id)}),
+                            details: json!({
+                                "reason": "hidden_end",
+                                "end": end,
+                                "target_id": target_id,
+                            }),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if is_connector {
+            let lines = geometry::lines(ctx.doc, e);
+            let length: f32 = lines.iter().map(|l| geometry::measure(l).length).sum();
+            if !lines.is_empty() && length < 1.0 {
+                ctx.push(Finding {
+                    code: "broken_binding".into(),
+                    severity: Severity::Warning,
+                    ids: vec![e.id.clone()],
+                    at: Some(centre),
+                    rect: Some(to_rect(ctx.bounds[i])),
+                    say: format!(
+                        "{} has no length: both ends are in the same place, so nothing draws.",
+                        e.id
+                    ),
+                    fix: json!({"action": format!("Give {} two different ends, or delete it.", e.id)}),
+                    details: json!({"reason": "zero_length"}),
+                });
+            }
+        }
+    }
+}
+
+fn nearest_box(ctx: &Ctx, from: usize, centre: Point) -> Option<String> {
+    let mut best: Option<(f32, String)> = None;
+    for (j, other) in ctx.doc.elements.iter().enumerate() {
+        if j == from || other.hidden || !BOX_KINDS.contains(&other.kind.as_str()) {
+            continue;
+        }
+        let d = geometry::distance(centre, ctx.centre(j));
+        if d < 1500.0 && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
+            best = Some((d, other.id.clone()));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
+/// Detail that disappears or clogs at the assumed export size: text projected under
+/// six pixels, hairline strokes, and strokes sampled far denser than their length.
+fn check_detail(ctx: &mut Ctx, considered: usize, export_scale: f32, page: Rect) {
+    let page_long = page[2].abs().max(page[3].abs()).max(1.0);
+    for i in 0..considered {
+        if !ctx.visible(i) {
+            continue;
+        }
+        let e = &ctx.doc.elements[i];
+        let centre = ctx.centre(i);
+        if let Some(label) = ctx.labels.get(&i) {
+            let projected = label.size * export_scale;
+            if label.size > 0.0 && projected < 6.0 {
+                let suggested = (page_long * 6.0 / label.size).ceil();
+                ctx.push(Finding {
+                    code: "excessive_detail".into(),
+                    severity: Severity::Warning,
+                    ids: vec![e.id.clone()],
+                    at: Some(centre),
+                    rect: Some(label.rect),
+                    say: format!(
+                        "The text of {} will be only {:.1} pixels tall at this export size, too small to read. Export larger or raise its font size.",
+                        e.id, projected
+                    ),
+                    fix: json!({"action": format!("Export at least {} pixels on the long side, or raise the font size of {}.", suggested as i64, e.id)}),
+                    details: json!({
+                        "reason": "tiny_text",
+                        "font_size": r2(label.size),
+                        "projected_px": r2(projected),
+                        "suggested_export_long": suggested as i64,
+                    }),
+                });
+            }
+        }
+        if matches!(e.kind.as_str(), "line" | "arrow" | "freehand")
+            && e.style.stroke != "transparent"
+            && e.style.stroke_width > 0.05
+        {
+            let projected = e.style.stroke_width * export_scale;
+            if projected < 0.75 {
+                let suggested = ((0.75 / export_scale.max(0.001)) * 10.0).ceil() / 10.0;
+                ctx.push(Finding {
+                    code: "excessive_detail".into(),
+                    severity: Severity::Info,
+                    ids: vec![e.id.clone()],
+                    at: Some(centre),
+                    rect: Some(to_rect(ctx.bounds[i])),
+                    say: format!(
+                        "{} is drawn with a hairline that will vanish at this export size ({:.2} pixels).",
+                        e.id, projected
+                    ),
+                    fix: json!({"tool": "revise", "style": [{"ids": [e.id], "size": r2(suggested)}]}),
+                    details: json!({
+                        "reason": "hairline",
+                        "stroke_width": r2(e.style.stroke_width),
+                        "projected_px": r2(projected),
+                    }),
+                });
+            }
+        }
+        if matches!(e.kind.as_str(), "freehand" | "line") {
+            let lines = geometry::lines(ctx.doc, e);
+            let points: usize = lines.iter().map(Vec::len).sum();
+            let length: f32 = lines.iter().map(|l| geometry::measure(l).length).sum();
+            let average = length / points.max(1) as f32;
+            if points > 1200 && average > 0.0 && average < 1.5 {
+                ctx.push(Finding {
+                    code: "excessive_detail".into(),
+                    severity: Severity::Info,
+                    ids: vec![e.id.clone()],
+                    at: Some(centre),
+                    rect: Some(to_rect(ctx.bounds[i])),
+                    say: format!(
+                        "{} carries {} points along {:.0} units of line, far more detail than an export can show. Simplify it and the file shrinks too.",
+                        e.id, points, length
+                    ),
+                    fix: json!({"action": format!("Redraw {} with points no closer than a few units, or accept the detail that exports.", e.id)}),
+                    details: json!({"reason": "dense_points", "points": points}),
+                });
+            }
+        }
+    }
+}
+
+/// The direct inspect tool: read-only, whole document, one page of findings.
+pub(super) fn inspect_tool(draft: &mut Draft, arguments: &Value) -> Outcome {
+    let mut problems = Problems::default();
+    let call = Object::read(
+        arguments,
+        "",
+        &[
+            ("limit", &[]),
+            ("offset", &[]),
+            ("codes", &[]),
+            ("min_severity", &[]),
+            ("ids", &[]),
+            ("region", &[]),
+            ("export_width", &[]),
+            ("export_height", &[]),
+            ("theme", &[]),
+        ],
+        &mut problems,
+    );
+    let limit = call
+        .integer("limit", 1..=MAX_LIMIT as u64, &mut problems)
+        .unwrap_or(DEFAULT_LIMIT as u64) as usize;
+    let offset = call
+        .integer("offset", 0..=1_000_000, &mut problems)
+        .unwrap_or(0) as usize;
+    let codes = call
+        .has("codes")
+        .then(|| call.strings("codes", 50, &mut problems));
+    let min_severity = call.one_of(
+        "min_severity",
+        &["info", "warning", "blocking"],
+        Severity::parse,
+        &[],
+        &mut problems,
+    );
+    let only_ids = if call.has("ids") {
+        let names = call.strings("ids", 500, &mut problems);
+        Some(draft.resolve(&names, "ids", &mut problems))
+    } else {
+        None
+    };
+    let region = call.rect("region", &mut problems);
+    let export_width = call.number("export_width", 16.0..=8192.0, &mut problems);
+    let export_height = call.number("export_height", 16.0..=8192.0, &mut problems);
+    let theme = call.one_of(
+        "theme",
+        &["light", "dark"],
+        |word| match word {
+            "dark" => Some(true),
+            "light" => Some(false),
+            _ => None,
+        },
+        &[],
+        &mut problems,
+    );
+    problems.check()?;
+    let options = InspectOptions {
+        dark: theme.unwrap_or(draft.dark),
+        paper: draft.paper.clone(),
+        export_width,
+        export_height,
+        codes,
+        min_severity,
+        only_ids,
+        region,
+        off_page: draft.mode != Mode::Tidy,
+    };
+    let report = inspect_document(&draft.document, draft.canvas, &options);
+    Ok(ToolResult::ok(report.to_json(limit, offset)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::run;
+    use super::super::{Draft, Mode, Profile};
+    use super::*;
+    use crate::scene::Element;
+
+    fn headless(mode: Mode) -> Draft {
+        Draft::new(Document::default(), 0, Profile::Headless, mode)
+    }
+
+    fn find<'a>(report: &'a Value, code: &str) -> Option<&'a Value> {
+        report["findings"]
+            .as_array()?
+            .iter()
+            .find(|f| f["code"] == code)
+    }
+
+    fn find_ids<'a>(report: &'a Value, code: &str, ids: &[&str]) -> Option<&'a Value> {
+        report["findings"].as_array()?.iter().find(|f| {
+            f["code"] == code
+                && ids.iter().all(|id| {
+                    f["ids"]
+                        .as_array()
+                        .is_some_and(|l| l.iter().any(|v| v == id))
+                })
+        })
+    }
+
+    /// Apply a finding's suggested tool call (minus its tool name) and return the reply.
+    fn apply_fix(d: &mut Draft, finding: &Value) -> Value {
+        let mut args = finding["fix"].clone();
+        let tool = args["tool"].as_str().unwrap().to_owned();
+        args.as_object_mut().unwrap().remove("tool");
+        run(d, &tool, args)
+    }
+
+    fn inspect(d: &mut Draft) -> Value {
+        run(d, "inspect", json!({}))
+    }
+
+    #[test]
+    fn a_blank_drawing_blocks_finish_until_accepted() {
+        let mut d = headless(Mode::Draw);
+        let report = inspect(&mut d);
+        assert_eq!(report["blank"], true, "{report}");
+        let finding = find(&report, "blank_result").expect("blank finding");
+        assert_eq!(finding["severity"], "blocking", "{finding}");
+        let first = run(&mut d, "finish", json!({}));
+        assert_eq!(first["finished"], false, "{first}");
+        assert!(
+            first["warnings"].to_string().contains("blank_result"),
+            "{first}"
+        );
+        let kept = run(&mut d, "finish", json!({"accept": ["blank_result"]}));
+        assert_eq!(kept["finished"], true, "{kept}");
+    }
+
+    #[test]
+    fn clipped_text_is_measured_and_its_fix_makes_room() {
+        let mut d = headless(Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "tiny", "kind": "rect", "at": [40, 40], "box": [160, 30], "label": "Quarterly results", "font_size": 40}]}),
+        );
+        let report = inspect(&mut d);
+        let finding = find_ids(&report, "text_clipped", &["tiny"]).expect("clipped text");
+        assert_eq!(finding["severity"], "blocking", "{finding}");
+        assert!(
+            finding["details"]["needed_height"].as_f64().unwrap() > 30.0,
+            "{finding}"
+        );
+        let finding = finding.clone();
+        apply_fix(&mut d, &finding);
+        let report = inspect(&mut d);
+        assert!(
+            find_ids(&report, "text_clipped", &["tiny"]).is_none(),
+            "the suggested taller box fits the label: {report}"
+        );
+    }
+
+    #[test]
+    fn a_meaningful_overlap_carries_a_separating_move() {
+        let mut d = headless(Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"id": "a", "kind": "rect", "at": [0, 0], "box": [200, 100], "label": "A"},
+                {"id": "b", "kind": "rect", "at": [60, 10], "box": [200, 100], "label": "B"},
+            ]}),
+        );
+        let report = inspect(&mut d);
+        let finding = find_ids(&report, "shapes_overlap", &["a", "b"]).expect("overlap");
+        assert_eq!(finding["severity"], "blocking", "{finding}");
+        let finding = finding.clone();
+        apply_fix(&mut d, &finding);
+        let report = inspect(&mut d);
+        assert!(
+            find_ids(&report, "shapes_overlap", &["a", "b"]).is_none(),
+            "the suggested move separates them: {report}"
+        );
+    }
+
+    #[test]
+    fn low_contrast_text_gets_a_readable_suggested_colour() {
+        let mut d = headless(Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "card", "kind": "rect", "at": [40, 40], "box": [240, 80], "label": "Hello", "fill": "#ffffff", "text_color": "#ffffff"}]}),
+        );
+        let report = inspect(&mut d);
+        let finding = find_ids(&report, "low_contrast", &["card"]).expect("low contrast");
+        assert_eq!(
+            finding["details"]["suggested_color"], "#282839",
+            "{finding}"
+        );
+        let finding = finding.clone();
+        apply_fix(&mut d, &finding);
+        let report = inspect(&mut d);
+        assert!(
+            find_ids(&report, "low_contrast", &["card"]).is_none(),
+            "the suggested colour reads: {report}"
+        );
+    }
+
+    #[test]
+    fn a_connector_through_an_unrelated_box_is_rerouted_around_it() {
+        let mut d = headless(Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes": [
+                    {"id": "a", "kind": "rect", "at": [40, 300], "box": [120, 60]},
+                    {"id": "mid", "kind": "rect", "at": [320, 290], "box": [120, 80]},
+                    {"id": "b", "kind": "rect", "at": [600, 300], "box": [120, 60]},
+                ],
+                "arrows": [{"id": "rel", "from": "a", "to": "b"}],
+            }),
+        );
+        let report = inspect(&mut d);
+        let finding =
+            find_ids(&report, "connector_crosses_shape", &["rel", "mid"]).expect("crossing");
+        let finding = finding.clone();
+        apply_fix(&mut d, &finding);
+        let report = inspect(&mut d);
+        assert!(
+            find_ids(&report, "connector_crosses_shape", &["rel", "mid"]).is_none(),
+            "the suggested reroute clears the box: {report}"
+        );
+    }
+
+    #[test]
+    fn crossing_connectors_are_named_with_their_crossing_point() {
+        let mut d = headless(Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes": [
+                    {"id": "a", "kind": "rect", "at": [40, 40], "box": [120, 60]},
+                    {"id": "b", "kind": "rect", "at": [600, 400], "box": [120, 60]},
+                    {"id": "c", "kind": "rect", "at": [40, 400], "box": [120, 60]},
+                    {"id": "e", "kind": "rect", "at": [600, 40], "box": [120, 60]},
+                ],
+                "arrows": [
+                    {"id": "down", "from": "a", "to": "b"},
+                    {"id": "up", "from": "c", "to": "e"},
+                ],
+            }),
+        );
+        let report = inspect(&mut d);
+        let finding = find(&report, "connector_crossing").expect("crossing connectors");
+        assert!(
+            finding["at"].is_array(),
+            "the crossing point is reported: {finding}"
+        );
+        let finding = finding.clone();
+        apply_fix(&mut d, &finding);
+        let report = inspect(&mut d);
+        assert!(
+            find(&report, "connector_crossing").is_none(),
+            "the suggested reroute separates the connectors: {report}"
+        );
+    }
+
+    #[test]
+    fn off_page_content_and_a_binding_to_nothing_are_blocking() {
+        let mut d = headless(Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "edge", "kind": "rect", "at": [-100, 700], "box": [200, 100]}]}),
+        );
+        let report = inspect(&mut d);
+        let finding = find_ids(&report, "off_canvas", &["edge"]).expect("off page");
+        assert_eq!(finding["severity"], "blocking", "{finding}");
+        let finding = finding.clone();
+        apply_fix(&mut d, &finding);
+        let report = inspect(&mut d);
+        assert!(
+            find_ids(&report, "off_canvas", &["edge"]).is_none(),
+            "{report}"
+        );
+
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "lost".into();
+        arrow.points = vec![[200.0, 100.0], [400.0, 100.0]];
+        arrow.bindings = Some(crate::scene::Bindings {
+            start_id: Some("edge".into()),
+            end_id: Some("ghost".into()),
+            ..Default::default()
+        });
+        let mut document = d.document.clone();
+        document.elements.push(arrow);
+        let mut d = Draft::new(document, 0, Profile::Headless, Mode::Diagram);
+        let report = inspect(&mut d);
+        let finding = find_ids(&report, "broken_binding", &["lost"]).expect("broken binding");
+        assert_eq!(finding["severity"], "blocking", "{finding}");
+        assert_eq!(finding["details"]["missing_id"], "ghost", "{finding}");
+        let done = run(&mut d, "finish", json!({}));
+        assert_eq!(done["finished"], false, "{done}");
+    }
+
+    #[test]
+    fn editor_finish_revalidates_blocking_findings_until_accepted() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Editor, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"id": "a", "kind": "rect", "at": [0, 0], "box": [200, 100], "label": "A"},
+                {"id": "b", "kind": "rect", "at": [60, 10], "box": [200, 100], "label": "B"},
+            ]}),
+        );
+        run(&mut d, "look", json!({}));
+        let first = run(&mut d, "finish", json!({}));
+        assert_eq!(first["finished"], false, "{first}");
+        let second = run(&mut d, "finish", json!({}));
+        assert_eq!(second["finished"], false, "still blocking: {second}");
+        assert!(
+            second["warnings"].to_string().contains("shapes_overlap"),
+            "{second}"
+        );
+        let still = run(&mut d, "finish", json!({"accept": ["shapes_overlap"]}));
+        assert_eq!(
+            still["finished"], false,
+            "the buried label still blocks: {still}"
+        );
+        let kept = run(
+            &mut d,
+            "finish",
+            json!({"accept": ["shapes_overlap", "label_overlap"]}),
+        );
+        assert_eq!(kept["finished"], true, "{kept}");
+    }
+
+    #[test]
+    fn a_valid_diagram_and_a_nested_ui_card_are_quiet() {
+        let mut d = headless(Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes": [
+                    {"id": "panel", "kind": "ui_card", "at": [40, 40], "box": [480, 260], "label": "Panel"},
+                    {"id": "button", "kind": "ui_button", "at": [80, 120], "box": [160, 48], "label": "Open"},
+                    {"id": "store", "kind": "database", "at": [640, 120], "box": [180, 120], "label": "Store"},
+                ],
+                "arrows": [{"id": "rel", "from": "button", "to": "store"}],
+            }),
+        );
+        let report = inspect(&mut d);
+        assert_eq!(report["summary"]["blocking"], 0, "{report}");
+        assert_eq!(report["summary"]["total"], 0, "{report}");
+    }
+
+    #[test]
+    fn reports_page_and_filter_deterministically() {
+        let mut d = headless(Mode::Diagram);
+        let shapes: Vec<Value> = (0..3)
+            .map(|k| {
+                json!({"id": format!("tiny{k}"), "kind": "rect", "at": [40, 40 + k * 120], "box": [160, 30], "label": "Quarterly results", "font_size": 40})
+            })
+            .collect();
+        run(&mut d, "shapes", json!({"shapes": shapes}));
+        let report = inspect_document(&d.document, d.canvas, &InspectOptions::default());
+        assert!(report.total >= 3, "{report:?}");
+        let (first, next) = report.page(2, 0);
+        assert_eq!(first.len(), 2);
+        assert_eq!(next, Some(2));
+        let (rest, next) = report.page(2, 2);
+        assert_eq!(rest.len(), report.total - 2);
+        assert_eq!(next, None);
+        let clipped = inspect_document(
+            &d.document,
+            d.canvas,
+            &InspectOptions {
+                codes: Some(vec!["text_clipped".into()]),
+                ..Default::default()
+            },
+        );
+        assert_eq!(clipped.total, 3, "{clipped:?}");
+        assert!(clipped.findings.iter().all(|f| f.code == "text_clipped"));
+        let blocking = inspect_document(
+            &d.document,
+            d.canvas,
+            &InspectOptions {
+                min_severity: Some(Severity::Blocking),
+                ..Default::default()
+            },
+        );
+        assert!(
+            blocking
+                .findings
+                .iter()
+                .all(|f| f.severity == Severity::Blocking)
+        );
+        assert_eq!(report.blocking().len(), report.count(Severity::Blocking));
+        let filtered = run(
+            &mut d,
+            "inspect",
+            json!({"ids": ["tiny0"], "codes": ["text_clipped"]}),
+        );
+        assert_eq!(filtered["summary"]["total"], 1, "{filtered}");
+    }
+
+    #[test]
+    fn unassigned_scene_members_and_tiny_export_text_are_reported() {
+        let mut d = headless(Mode::Diagram);
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "s1", "at": [0, 0], "box": [300, 200]}]}),
+        );
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "outside", "kind": "rect", "at": [800, 600], "box": [120, 60], "label": "Outside"}]}),
+        );
+        let report = inspect(&mut d);
+        let finding = find(&report, "scene_unassigned").expect("unassigned scene member");
+        assert_eq!(finding["severity"], "info", "{finding}");
+        let tiny = inspect_document(
+            &d.document,
+            d.canvas,
+            &InspectOptions {
+                export_width: Some(100.0),
+                ..Default::default()
+            },
+        );
+        assert!(
+            tiny.findings
+                .iter()
+                .any(|f| f.code == "excessive_detail" && f.details["reason"] == "tiny_text"),
+            "{tiny:?}"
+        );
+    }
+
+    #[test]
+    fn clipped_text_beyond_the_pair_cap_is_found_and_finish_says_so() {
+        let mut document = Document::default();
+        for i in 0..5001 {
+            let mut e = Element::new("rect", 0.0, 0.0);
+            e.id = format!("r{i}");
+            (e.x, e.y, e.w, e.h) = (
+                (i % 80) as f32 * 300.0,
+                (i / 80) as f32 * 300.0,
+                100.0,
+                60.0,
+            );
+            if i == 5000 {
+                e.id = "last".into();
+                (e.w, e.h) = (160.0, 30.0);
+                e.label = Some("Quarterly results".into());
+                e.style.font_size = Some(40.0);
+            }
+            document.elements.push(e);
+        }
+        let page = [0.0, 0.0, 24_000.0, 18_900.0];
+        let report = inspect_document(&document, page, &InspectOptions::default());
+        assert!(report.truncated, "pair checks are capped at 5000 elements");
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == "text_clipped" && f.ids == ["last"]),
+            "clipped text on the very last element is still found: {:?}",
+            report
+                .findings
+                .iter()
+                .filter(|f| f.code == "text_clipped")
+                .count()
+        );
+        let mut d = Draft::new(document, 0, Profile::Headless, Mode::Diagram);
+        d.canvas = page;
+        d.looks = 1;
+        let refused = run(&mut d, "finish", json!({}));
+        assert_eq!(refused["finished"], false, "{refused}");
+        assert!(
+            refused["warnings"]
+                .to_string()
+                .contains("inspection_incomplete"),
+            "an incomplete inspection is disclosed, not a clean bill: {refused}"
+        );
+        let kept = run(
+            &mut d,
+            "finish",
+            json!({"accept": ["inspection_incomplete", "text_clipped"]}),
+        );
+        assert_eq!(kept["finished"], true, "{kept}");
+    }
+
+    #[test]
+    fn advisory_cap_never_drops_a_late_blocker() {
+        let mut document = Document::default();
+        for i in 0..2050 {
+            let mut e = Element::new("rect", (i % 50) as f32 * 200.0, (i / 50) as f32 * 200.0);
+            e.id = format!("w{i}");
+            (e.w, e.h) = (80.0, 120.0);
+            e.label = Some("CONSTANTINOPLE".into());
+            e.style.font_size = Some(16.0);
+            document.elements.push(e);
+        }
+        let mut a = Element::new("rect", 90_000.0, 90_000.0);
+        a.id = "oa".into();
+        (a.w, a.h) = (200.0, 100.0);
+        let mut b = Element::new("rect", 90_060.0, 90_010.0);
+        b.id = "ob".into();
+        (b.w, b.h) = (200.0, 100.0);
+        document.elements.push(a);
+        document.elements.push(b);
+        let report = inspect_document(
+            &document,
+            [0.0, 0.0, 100_000.0, 100_000.0],
+            &InspectOptions::default(),
+        );
+        assert!(report.advisory_truncated, "advisory findings were capped");
+        assert!(!report.truncated, "every blocking check was complete");
+        assert!(
+            report.total > MAX_FINDINGS,
+            "blockers land past the advisory cap: {}",
+            report.total
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == "text_awkward_wrap"),
+            "the awkward wraps that filled the cap are present"
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == "shapes_overlap" && f.severity == Severity::Blocking),
+            "the late blocking overlap is not lost to the advisory cap"
+        );
+    }
+
+    #[test]
+    fn a_label_buried_under_a_labelled_shape_is_one_finding() {
+        let mut d = headless(Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"id": "card", "kind": "ui_card", "at": [400, 150], "box": [400, 400], "label": "Card"},
+                {"id": "password", "kind": "ui_input", "at": [440, 322], "box": [320, 48], "label": "Password"},
+            ]}),
+        );
+        let report = inspect(&mut d);
+        let overlaps: Vec<&Value> = report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["code"] == "label_overlap")
+            .collect();
+        assert_eq!(overlaps.len(), 1, "one collision, one finding: {report}");
+    }
+
+    #[test]
+    fn inspect_is_offered_in_every_profile_and_mode() {
+        for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
+            let names: Vec<String> = super::super::tools(profile)
+                .iter()
+                .filter_map(|t| t["name"].as_str().map(str::to_owned))
+                .collect();
+            assert!(
+                names.iter().any(|n| n == "inspect"),
+                "{profile:?}: {names:?}"
+            );
+        }
+        for mode in Mode::ALL {
+            assert!(mode.allowed().contains(&"inspect"), "{}", mode.name());
+        }
+        let mut live = Draft::new(Document::default(), 0, Profile::Live, Mode::Annotate);
+        let report = run(&mut live, "inspect", json!({}));
+        assert_eq!(report["blank"], true, "{report}");
+    }
+}

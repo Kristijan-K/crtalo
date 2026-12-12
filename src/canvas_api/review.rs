@@ -1,5 +1,6 @@
 //! Warnings a model can act on. None of them stop a call.
 use super::geometry::{self, Rect};
+use super::inspect::InspectOptions;
 use super::{Draft, Mode, Profile, colour};
 use crate::scene::{Element, FillStyle, Hand, Stage};
 use serde_json::{Value, json};
@@ -270,11 +271,69 @@ pub fn marker_budget(draft: &Draft, ids: &[String]) -> Vec<Value> {
         .collect()
 }
 
+/// The inspector's blocking findings on the actual document, kept to what this run
+/// owns: every element in a headless drawing, and in an editor or live run the
+/// elements it added or changed, so pre-existing faults elsewhere do not block
+/// unrelated work. A blank result counts when the run changed anything (or always,
+/// headless). Unresolved text_clipped, meaningful overlaps and off-page content are
+/// blocking; the caller may keep a code on purpose through finish accept. When the
+/// inspection itself could not cover every element (report truncated), that is
+/// disclosed as a blocking inspection_incomplete finding rather than a clean bill:
+/// per-element blocking checks always cover everything, but pair checks are
+/// capped, so an overlap among the rest cannot be ruled out.
+fn blocking_findings(draft: &Draft) -> Vec<Value> {
+    use std::collections::{HashMap, HashSet};
+    let report = super::inspect::inspect_draft(draft, &InspectOptions::default());
+    let base: HashMap<&str, &Element> = draft
+        .base
+        .elements
+        .iter()
+        .map(|e| (e.id.as_str(), e))
+        .collect();
+    let scope: HashSet<&str> = if draft.profile == Profile::Headless {
+        draft
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect()
+    } else {
+        draft
+            .document
+            .elements
+            .iter()
+            .filter(|e| base.get(e.id.as_str()).is_none_or(|old| *old != *e))
+            .map(|e| e.id.as_str())
+            .collect()
+    };
+    let mut findings: Vec<Value> = report
+        .blocking()
+        .into_iter()
+        .filter(|f| {
+            (!f.ids.is_empty() && f.ids.iter().any(|id| scope.contains(id.as_str())))
+                || (f.code == "blank_result"
+                    && (draft.profile == Profile::Headless || draft.changed()))
+        })
+        .map(|f| f.to_warning())
+        .collect();
+    if report.truncated && (draft.profile == Profile::Headless || draft.changed()) {
+        findings.push(json!({
+            "code": "inspection_incomplete",
+            "severity": "blocking",
+            "ids": [],
+            "say": format!("The quality inspection could not check every element: pair checks cover {} of {} elements, so some overlaps cannot be ruled out. Call inspect to see what was checked, or finish with accept [\"inspection_incomplete\"] to accept the unchecked rest.", report.elements_checked, draft.document.elements.len()),
+            "fix": {"action": "Narrow the drawing or your scope so inspection covers everything, or accept inspection_incomplete at finish."},
+            "details": {"elements_checked": report.elements_checked, "elements": draft.document.elements.len()},
+        }));
+    }
+    findings
+}
+
 /// What a careful artist would still fix before stopping.
 pub fn final_check(draft: &Draft) -> Vec<Value> {
     let mut out = general(draft);
     let all: Vec<String> = draft.added().map(|e| e.id.clone()).collect();
-    out.extend(off_canvas(draft, &all));
+    out.extend(blocking_findings(draft));
     out.extend(marker_budget(draft, &all));
     let missing = missing_colours(draft);
     if !missing.is_empty() && !all.is_empty() {

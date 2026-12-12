@@ -531,6 +531,24 @@ Locked and rotated elements never move and act as obstacles; lane and frame pare
 
 Answer: as for `draw`, plus `changed`, `preview`, `kind`, `direction`, `moved`, `rerouted` and `layout_warnings`. A preview answers `preview` true with `positions`, `routes` and `bounds` and changes nothing. Repeating a layout on its own output answers `changed` 0.
 
+### `inspect`
+
+Checks the whole drawing deterministically and changes nothing: clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, connector crossings, tight or uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail that vanishes at export size. Call it before `finish`; `finish` refuses around its blocking findings (see there).
+
+| Argument | Meaning |
+|---|---|
+| `id` | The drawing. |
+| `limit` | Findings per page, 1 to 200 (default 50). |
+| `offset` | Findings to skip, to page through the rest. |
+| `codes` | Keep only these finding codes, e.g. `["text_clipped"]`. |
+| `min_severity` | `info`, `warning` or `blocking`: drop everything milder. |
+| `ids` | Element ids or groups: keep only findings involving them. |
+| `region` | `[x, y, w, h]` in world units: keep only findings in it. |
+| `export_width`, `export_height` | The export pixel size the detail checks assume (default: a 1600px long-side still). |
+| `theme` | `light` or `dark`: judge contrast in that look. Absent follows the drawing. |
+
+Answer: `page`, `export_scale`, `elements_checked`, `blank`, `summary` (`total`, `blocking`, `warning`, `info`, `by_code`, `truncated`, `advisory_truncated`), `findings`, `returned`, `offset`, `limit` and `next_offset` (null when nothing follows). Each finding has `code`, `severity`, `ids`, `at`, `rect`, `say`, `fix` and `details`. A `fix` is a ready tool call (`{"tool": "revise", ...}` with ordinary arguments minus `id` and `revision`, or a `scenes` or `layout_align` call) or `{"action": "..."}` in words. Findings sort by severity, code, then place.
+
 ### `finish`
 
 Checks the drawing and reports what still needs attention. It does not stop you from calling more tools afterwards: a finished drawing can still be looked at, exported or changed.
