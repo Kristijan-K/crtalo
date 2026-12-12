@@ -108,12 +108,50 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             );
         }
     }
+    // Templates the person actually inserted, most recent first. Decided from
+    // cached state (see quick_start_recent_templates): shared entries only for
+    // the current project, stale ones pruned on library refresh or failed insert.
+    let recent_templates = s.quick_start_recent_templates();
+    if !recent_templates.is_empty() {
+        body = body.child(small(p, "RECENT TEMPLATES"));
+        for (index, entry) in recent_templates.iter().enumerate() {
+            let kind = entry.kind.clone();
+            let key = entry.key.clone();
+            let label = match entry.kind.as_str() {
+                "shared" => format!(
+                    "{} · {}",
+                    entry.name,
+                    entry.owner_label.as_deref().unwrap_or("Shared")
+                ),
+                "user" => format!("{} · My template", entry.name),
+                _ => entry.name.clone(),
+            };
+            let help = match entry.kind.as_str() {
+                "shared" => {
+                    "Shared project template (.crtalo/templates) — inserts a fresh copy".to_string()
+                }
+                "user" => "My template — inserts a fresh copy".to_string(),
+                _ => "Built-in template — inserts a fresh copy".to_string(),
+            };
+            body = body.child(
+                button(p, label, false)
+                    .key(format!("quick-start-recent-template-{index}"))
+                    .w_full()
+                    .help(help)
+                    .on_press(move |s: &mut AppState| match kind.as_str() {
+                        "shared" => s.insert_shared_template(&key),
+                        "user" => s.insert_user_template(&key),
+                        _ => s.insert_builtin_template(&key),
+                    }),
+            );
+        }
+    }
     body = body.child(
         row()
             .w_full()
             .items_center()
             .gap(8.0)
-            .child(small(p, "New here? Press R for a box, or D then drag to sketch."))
+            .child(small(p, "New here? Press R for a box, or P then drag to sketch."))
             .child(el().grow(1.0))
             .child(
                 button(p, "Dismiss", false)

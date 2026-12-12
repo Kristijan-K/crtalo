@@ -11,6 +11,10 @@ use crate::assets::Assets;
 use crate::scene::{Author, Bindings, Element, MarkdownData};
 use std::path::{Path, PathBuf};
 
+/// Project-shared templates, in the project's own .crtalo/templates folder.
+pub mod shared;
+pub use shared::SharedTemplate;
+
 /// One built-in starter: a name, a line saying what it is for, and a builder.
 pub struct TemplateDef {
     pub id: &'static str,
@@ -448,31 +452,56 @@ impl AppState {
     }
 
     /// Re-reads the saved user templates. Called when the library opens and after a save.
+    /// A recent template whose file is no longer in the folder is forgotten here,
+    /// once, instead of being offered again on the blank canvas.
     pub fn refresh_user_templates(&mut self) {
-        self.user_templates = self
-            .template_folder()
-            .map(|d| list_user(&d))
-            .unwrap_or_default();
+        let Some(dir) = self.template_folder() else {
+            self.user_templates = Vec::new();
+            return;
+        };
+        self.user_templates = list_user(&dir);
+        let known: std::collections::HashSet<String> =
+            self.user_templates.iter().map(|t| t.slug.clone()).collect();
+        self.prune_recent_templates(|entry| {
+            entry.kind != "user" || known.contains(entry.key.as_str())
+        });
     }
 
     /// Inserts elements centred on the pointer as one undo step, like a paste, and selects them.
-    pub fn insert_template_elements(&mut self, elements: Vec<Element>) {
+    /// True when anything landed — that is what recording a recent template means.
+    pub fn insert_template_elements(&mut self, elements: Vec<Element>) -> bool {
         if elements.is_empty()
             || self.gesture.is_some()
             || self.modal != Modal::CommandPalette && self.modal != Modal::None
         {
-            return;
+            return false;
         }
+        let revision = self.store.revision;
         let at = self.cursor_world();
         self.paste_elements(elements, at);
         self.tool = Tool::Select;
+        self.store.revision != revision
     }
 
     /// Inserts a built-in template by id.
     pub fn insert_builtin_template(&mut self, id: &str) {
         match builtin_elements(id) {
-            Some(elements) => self.insert_template_elements(elements),
-            None => self.error = Some(format!("No template named {id}")),
+            Some(elements) => {
+                if self.insert_template_elements(elements) {
+                    let name = BUILTIN
+                        .iter()
+                        .find(|def| def.id == id)
+                        .map(|def| def.name.to_owned())
+                        .unwrap_or_else(|| id.to_owned());
+                    self.record_recent_template(super::command_palette::RecentTemplate::builtin(
+                        id, &name,
+                    ));
+                }
+            }
+            None => {
+                self.prune_recent_template("builtin", id, None);
+                self.error = Some(format!("No template named {id}"));
+            }
         }
     }
 
@@ -485,6 +514,7 @@ impl AppState {
         let stamp = match crate::stamps::load(&dir, slug) {
             Ok(stamp) => stamp,
             Err(e) => {
+                self.prune_recent_template("user", slug, None);
                 self.error = Some(e);
                 return;
             }
@@ -497,12 +527,16 @@ impl AppState {
             {
                 Ok(_) => {}
                 Err(e) => {
+                    self.prune_recent_template("user", slug, None);
                     self.error = Some(format!("A picture in this template cannot be used: {e}"));
                     return;
                 }
             }
         }
-        self.insert_template_elements(stamp.document.elements);
+        let name = stamp.name.clone();
+        if self.insert_template_elements(stamp.document.elements) {
+            self.record_recent_template(super::command_palette::RecentTemplate::user(slug, &name));
+        }
     }
 
     /// Saves the selection (or the whole drawing when nothing is selected) as a user template.
@@ -593,6 +627,52 @@ mod tests {
         ));
         let source = Assets::untitled();
         assert!(save_user(&dir, "Nothing", Vec::new(), &source).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_or_deleted_user_template_leaves_the_recents() {
+        use crate::app::command_palette::RecentTemplate;
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-templates-recents-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let mut s = crate::app::tests::state();
+        s.template_dir = Some(dir.clone());
+        s.command_palette.recent_templates = vec![
+            RecentTemplate::user("gone", "Gone"),
+            RecentTemplate::builtin("flowchart", "Flowchart"),
+        ];
+        // A failed insert (the file is not there) forgests the entry at once.
+        s.insert_user_template("gone");
+        assert!(s.error.is_some());
+        assert_eq!(
+            s.command_palette.recent_templates,
+            vec![RecentTemplate::builtin("flowchart", "Flowchart")]
+        );
+
+        // So does a library refresh after the file was deleted by hand.
+        let source = Assets::untitled();
+        save_user(
+            &dir,
+            "Mine",
+            vec![el("rect", "one", "Mine", 0.0, 0.0, 10.0, 10.0)],
+            &source,
+        )
+        .expect("mine saved");
+        s.command_palette.recent_templates = vec![
+            RecentTemplate::user("mine", "Mine"),
+            RecentTemplate::user("deleted", "Deleted"),
+            RecentTemplate::builtin("flowchart", "Flowchart"),
+        ];
+        s.refresh_user_templates();
+        let keys: Vec<&str> = s
+            .command_palette
+            .recent_templates
+            .iter()
+            .map(|e| e.key.as_str())
+            .collect();
+        assert_eq!(keys, vec!["mine", "flowchart"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

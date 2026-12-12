@@ -467,12 +467,47 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                 palette_query_edit,
             ),
         );
+    match &s.command_palette.shared_project_label {
+        Some(label) => {
+            out = out.child(
+                small(p, format!("{label} (.crtalo/templates)"))
+                    .wrap()
+                    .key("palette-shared-project"),
+            );
+        }
+        None => {
+            out = out.child(
+                small(
+                    p,
+                    "No project here: shared templates need a drawing in <project>/.crtalo/drawings, or a chosen project.",
+                )
+                .wrap()
+                .key("palette-shared-project"),
+            );
+        }
+    }
+    if let Some(error) = &s.command_palette.shared_error {
+        out = out.child(
+            small(p, error.clone())
+                .truncate()
+                .key("palette-shared-error"),
+        );
+    }
+    let shared_dest = s.command_palette.template_dest_shared;
+    let overwriting = s.command_palette.shared_overwrite_slug.is_some();
     if s.command_palette.save_template_armed {
         out = out
-            .child(small(
-                p,
-                "Save the selection (or the whole drawing) as your template:",
-            ))
+            .child(
+                small(
+                    p,
+                    if shared_dest {
+                        "Save the selection (or the whole drawing) to the project library. Anyone with this project can read that file:"
+                    } else {
+                        "Save the selection (or the whole drawing) as your template:"
+                    },
+                )
+                .wrap(),
+            )
             .child(
                 row()
                     .w_full()
@@ -487,21 +522,78 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                         palette_template_name_edit,
                     ))
                     .child(
-                        button(p, "Save template", true)
-                            .key("palette-template-save")
-                            .on_press(|s: &mut AppState| s.confirm_save_template()),
+                        button(
+                            p,
+                            if shared_dest && overwriting {
+                                "Replace project template"
+                            } else if shared_dest {
+                                "Save to project"
+                            } else {
+                                "Save template"
+                            },
+                            true,
+                        )
+                        .key("palette-template-save")
+                        .on_press(|s: &mut AppState| s.confirm_save_template()),
                     ),
+            )
+            .child(
+                row().key("palette-template-destination-row").w_full().gap(8.0).items_center().child(
+                    button(
+                        p,
+                        if shared_dest {
+                            "Save to: Project (Alt+S)"
+                        } else {
+                            "Save to: My templates (Alt+S)"
+                        },
+                        false,
+                    )
+                    .key("palette-template-destination")
+                    .on_press(|s: &mut AppState| s.toggle_template_destination()),
+                ),
             );
     } else {
-        out = out.child(
-            row().w_full().gap(8.0).child(
-                button(p, "Save selection as template…", false)
-                    .key("palette-template-save-open")
-                    .on_press(|s: &mut AppState| s.open_save_template_mode()),
-            ),
-        );
+        out = out
+            .child(
+                row().w_full().gap(8.0).child(
+                    button(p, "Save selection as template…", false)
+                        .key("palette-template-save-open")
+                        .on_press(|s: &mut AppState| s.open_save_template_mode()),
+                ),
+            )
+            .child(
+                row()
+                    .key("palette-template-save-shared-row")
+                    .w_full()
+                    .gap(8.0)
+                    .child(
+                        button(p, "Save selection to project…", false)
+                            .key("palette-template-save-shared-open")
+                            .on_press(|s: &mut AppState| s.open_save_shared_template_mode()),
+                    ),
+            );
     }
-    out.child(list_box(h, p, to - from, 52.0, body))
+    let copy_label = match rows.get(selected).map(|r| &r.kind) {
+        Some(crate::app::command_palette::TemplateRowKind::User(_)) => {
+            "Copy selected to project (Alt+C)"
+        }
+        Some(crate::app::command_palette::TemplateRowKind::Shared(_)) => {
+            "Copy selected to My templates (Alt+C)"
+        }
+        _ => "Copy selected template… (Alt+C)",
+    };
+    out = out.child(
+        row()
+            .key("palette-template-copy-row")
+            .w_full()
+            .gap(8.0)
+            .child(
+                button(p, copy_label, false)
+                    .key("palette-template-copy")
+                    .on_press(|s: &mut AppState| s.copy_selected_template()),
+            ),
+    );
+    out.child(list_box(h, p, to - from, 52.0, body).key("palette-templates-list"))
 }
 
 fn palette_query_edit(s: &mut AppState) -> &mut TextEdit {
@@ -520,6 +612,8 @@ fn palette_replace_edit(s: &mut AppState) -> &mut TextEdit {
 }
 
 fn palette_template_name_edit(s: &mut AppState) -> &mut TextEdit {
+    // A new name is a new destination: a replace armed for the old name is off.
+    s.command_palette.shared_overwrite_slug = None;
     &mut s.command_palette.template_name
 }
 
@@ -840,5 +934,128 @@ mod tests {
             "existing recents are offered"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn templates_show_the_project_library_and_the_destination_toggle() {
+        let root = std::env::temp_dir().join(format!(
+            "crtalo-palette-view-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let project = root.join("proj");
+        std::fs::create_dir_all(project.join(".crtalo").join("drawings")).unwrap();
+        crate::app::templates::shared::save_shared(
+            &project,
+            "Team starter",
+            vec![rect_at("a", 0.0, 0.0)],
+            &crate::assets::Assets::untitled(),
+            false,
+        )
+        .expect("shared template seeded");
+        let mut s = state();
+        let mine = root.join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        s.template_dir = Some(mine);
+        s.file = Some(
+            project
+                .join(".crtalo")
+                .join("drawings")
+                .join("demo.rune-canvas.json"),
+        );
+        let mut rt = rt_sized(s, 920.0, 700.0);
+        rt.update(|s, _| s.open_templates_mode());
+        rt.frame(0.02);
+        assert!(has(&rt, "palette-template-save-shared-open"));
+        assert!(has(&rt, "palette-template-copy"));
+        rt.update(|s, _| s.command_palette.selected = 8);
+        rt.frame(0.02);
+        assert!(
+            has(&rt, "palette-template-8"),
+            "the shared row follows the eight built-ins (no mine templates here)"
+        );
+
+        click(&mut rt, "palette-template-save-shared-open");
+        assert!(rt.state.command_palette.template_dest_shared);
+        assert!(has(&rt, "palette-template-destination"));
+        assert!(has(&rt, "palette-template-save"));
+        click(&mut rt, "palette-template-destination");
+        assert!(
+            !rt.state.command_palette.template_dest_shared,
+            "the toggle button switches the destination back"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+
+        // The same library fits a narrow window: the card stays inside it.
+        let root = std::env::temp_dir().join(format!(
+            "crtalo-palette-view-small-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let project = root.join("proj");
+        std::fs::create_dir_all(project.join(".crtalo").join("drawings")).unwrap();
+        let mut s = state();
+        s.template_dir = Some(root.join("mine"));
+        s.file = Some(
+            project
+                .join(".crtalo")
+                .join("drawings")
+                .join("demo.rune-canvas.json"),
+        );
+        let mut rt = rt_sized(s, 900.0, 620.0);
+        rt.update(|s, _| s.open_save_shared_template_mode());
+        rt.frame(0.02);
+        assert!(has(&rt, "palette-template-destination"));
+        let [x, _, dw, _] = rect_of(&rt, "palette-dialog");
+        assert!(
+            x >= 0.0 && x + dw <= 900.0,
+            "dialog inside the smallest window: {x} + {dw}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn quick_start_recent_templates_insert_and_drawing_tools_hide_the_card() {
+        use crate::app::command_palette::RecentTemplate;
+        // Draw removes the card from the canvas; Select brings it back.
+        let mut rt = rt_sized(state(), 920.0, 700.0);
+        assert!(has(&rt, "quick-start-draw"));
+        click(&mut rt, "quick-start-draw");
+        assert_eq!(rt.state.tool, crate::app::Tool::Pen);
+        assert!(
+            !has(&rt, "quick-start-draw"),
+            "after Draw the card is gone so the canvas is drawable"
+        );
+        rt.update(|s, _| s.tool = crate::app::Tool::Select);
+        rt.frame(0.02);
+        assert!(
+            has(&rt, "quick-start-draw"),
+            "Select on blank brings it back"
+        );
+        click(&mut rt, "quick-start-annotate");
+        assert_eq!(rt.state.tool, crate::app::Tool::Callout);
+        assert!(
+            !has(&rt, "quick-start-draw"),
+            "after Annotate the card is gone too"
+        );
+
+        // Recently used templates are offered, and inserting one works.
+        let mut s = state();
+        s.command_palette.recent_templates = vec![
+            RecentTemplate::builtin("flowchart", "Flowchart"),
+            RecentTemplate::user("mine", "Mine"),
+        ];
+        let mut rt = rt_sized(s, 920.0, 700.0);
+        assert!(has(&rt, "quick-start-recent-template-0"));
+        assert!(has(&rt, "quick-start-recent-template-1"));
+        click(&mut rt, "quick-start-recent-template-0");
+        assert_eq!(
+            rt.state.store.document.elements.len(),
+            10,
+            "the recent flowchart starter landed"
+        );
+        assert!(!rt.state.selected.is_empty());
+        assert_eq!(
+            rt.state.command_palette.recent_templates[0].key, "flowchart",
+            "using it again keeps it first"
+        );
     }
 }
