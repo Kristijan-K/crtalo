@@ -360,6 +360,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::DetachComponent, tx);
             true
         }
+        Key::Command('l') if ev.mods.alt && ev.mods.shift => {
+            s.run(Command::ComponentLibrary, tx);
+            true
+        }
         Key::Enter if ev.mods.alt && ev.mods.shift && !has_cmd(ev) => {
             s.run(Command::InsertLane { after: false }, tx);
             true

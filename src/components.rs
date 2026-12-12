@@ -2542,6 +2542,21 @@ pub fn export_library(document: &Document, master_ids: &[String]) -> Result<Stri
     Ok(text)
 }
 
+/// Builds a shared library holding the given masters (all of them when the list is
+/// empty) plus every token and named style in the drawing, referenced or not:
+/// the file a project keeps beside its drawings so a team shares its whole kit.
+pub fn export_library_full(document: &Document, master_ids: &[String]) -> Result<String, String> {
+    let text = export_library(document, master_ids)?;
+    let mut library: ComponentLibrary = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    library.tokens = document.tokens.clone();
+    library.named_styles = document.named_styles.clone();
+    let text = serde_json::to_string_pretty(&library).map_err(|e| e.to_string())?;
+    if text.len() as u64 > MAX_LIBRARY_BYTES {
+        return Err("That library is too large to share as one file".into());
+    }
+    Ok(text)
+}
+
 fn rewrite_ref(value: &str, token_map: &HashMap<String, String>) -> String {
     match value.strip_prefix('$') {
         Some(name) => match token_map.get(name) {
@@ -2736,6 +2751,28 @@ pub fn export_library_file(
     asset_source: Option<&Path>,
 ) -> Result<usize, String> {
     let text = export_library(document, master_ids)?;
+    write_library_file(document, master_ids, file, asset_source, &text)
+}
+
+/// Writes the whole-kit library of [`export_library_full`] to a file, copying
+/// pictures as [`export_library_file`] does.
+pub fn export_library_file_full(
+    document: &Document,
+    master_ids: &[String],
+    file: &Path,
+    asset_source: Option<&Path>,
+) -> Result<usize, String> {
+    let text = export_library_full(document, master_ids)?;
+    write_library_file(document, master_ids, file, asset_source, &text)
+}
+
+fn write_library_file(
+    document: &Document,
+    master_ids: &[String],
+    file: &Path,
+    asset_source: Option<&Path>,
+    text: &str,
+) -> Result<usize, String> {
     if let Some(parent) = file.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -3179,6 +3216,29 @@ mod tests {
                     .is_some_and(|l| l.template_id == template)
             })
             .unwrap()
+    }
+
+    #[test]
+    fn a_full_library_export_keeps_unreferenced_tokens_and_styles() {
+        let (mut doc, mid) = button_doc();
+        define_token(&mut doc, "brand", TokenKind::Color, "#5541bf").unwrap();
+        define_token(&mut doc, "unused", TokenKind::Text, "hello").unwrap();
+        let style = crate::scene::Style {
+            stroke: "$brand".into(),
+            ..Default::default()
+        };
+        let style_id = define_named_style(&mut doc, "Brand outline", &style).unwrap();
+        // Neither the token nor the style is referenced by the master, so the
+        // selective export leaves them out and the full one keeps them.
+        let selective: ComponentLibrary =
+            serde_json::from_str(&export_library(&doc, std::slice::from_ref(&mid)).unwrap()).unwrap();
+        assert!(selective.tokens.is_empty() && selective.named_styles.is_empty());
+        let full: ComponentLibrary =
+            serde_json::from_str(&export_library_full(&doc, &[mid]).unwrap()).unwrap();
+        assert_eq!(full.masters.len(), 1);
+        assert_eq!(full.tokens.len(), 2);
+        assert_eq!(full.named_styles.len(), 1);
+        assert_eq!(full.named_styles[0].id, style_id);
     }
 
     #[test]

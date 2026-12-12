@@ -1,9 +1,11 @@
 # Components: reusable masters, linked instances, styles and tokens
 
 Status: core model, persistence and editor commands implemented in
-src/components.rs and src/app/components.rs. A later UI pass adds the pickers
-(choose a master to insert, edit parameters, manage the library) and MCP
-access; both drive the same callable Rust API below. Instances are ordinary
+src/components.rs and src/app/components.rs; the user-facing picker panel
+(choose a master to insert, edit parameters, manage tokens, styles and the
+shared library) is in src/view/components_panel.rs, with its usage contract
+and exact command/key names in docs/features/project.md. MCP access drives
+the same callable Rust API below. Instances are ordinary
 canvas elements cloned from master templates, so rendering, hit-testing,
 export, replay, scenes and undo need no component awareness.
 
@@ -114,6 +116,9 @@ Libraries:
 
 - export_library(doc, master_ids) -> String (empty list = all masters, plus
   referenced tokens and styles only)
+- export_library_full(doc, master_ids) -> String (same masters, plus every
+  token and named style, referenced or not: the project's whole kit)
+- export_library_file_full(...) is export_library_file for the full form
 - import_library(doc, json, ImportConflict::Rename, Replace or Skip)
   -> ImportReport{masters_added, masters_skipped, tokens_added,
   tokens_skipped, styles_added, styles_skipped}. Atomic on error.
