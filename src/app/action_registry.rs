@@ -217,7 +217,7 @@ pub fn builtin_actions() -> Vec<Action> {
     };
     let horiz = InsertKind::Lanes(LaneOrientation::Horizontal);
     let vert = InsertKind::Lanes(LaneOrientation::Vertical);
-    vec![
+    let list = vec![
         // File and window
         Action::plain(
             "file.new",
@@ -1249,7 +1249,15 @@ pub fn builtin_actions() -> Vec<Action> {
             Some("Shift+M"),
             IK("markdown-insert"),
         ),
-    ]
+    ];
+    // Scripts are an agent surface for now: the Automation palette actions stay
+    // listed only while SHOW_AUTOMATION_UI exposes them (see automation.rs).
+    // The commands, shortcut and panel code stay intact either way.
+    let mut list = list;
+    if !crate::app::automation::SHOW_AUTOMATION_UI {
+        list.retain(|a| a.id != "automation.panel" && a.id != "automation.recipes");
+    }
+    list
 }
 
 /// Every action the palette offers now: the static table, later waves' extensions, built-in
@@ -2089,6 +2097,24 @@ mod tests {
                 .unwrap_err()
                 .contains("Nothing to save"),
             "availability names the empty drawing"
+        );
+    }
+
+    #[test]
+    fn automation_entries_match_the_ui_visibility_flag() {
+        // Scripts stay an agent surface while SHOW_AUTOMATION_UI is false; the
+        // commands and shortcut stay live either way.
+        let actions = builtin_actions();
+        let ids: Vec<&str> = actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(
+            ids.contains(&"automation.panel"),
+            crate::app::automation::SHOW_AUTOMATION_UI,
+            "palette Automation panel entry follows the flag"
+        );
+        assert_eq!(
+            ids.contains(&"automation.recipes"),
+            crate::app::automation::SHOW_AUTOMATION_UI,
+            "palette Automation recipes entry follows the flag"
         );
     }
 }

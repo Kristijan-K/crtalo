@@ -544,9 +544,9 @@ fn width_of(mode: ToolbarMode, btn: f32, gap: f32) -> f32 {
 pub(super) fn placement(w: f32) -> ToolbarLayout {
     // Brand pill sits at x=20 with max_w=166 (right edge <= 186) plus breathing room.
     const LEFT_RESERVE: f32 = 194.0;
-    // Top-right pill holds Ask AI | Scripts | inspector | ? | Settings (~202 pt
-    // measured with all five buttons + 20 pt right margin); the toolbar centres
-    // in what is left so the two never overlap at 1200 pt in Wide mode.
+    // Top-right pill holds Ask AI | inspector | ? | Settings (the Scripts entry
+    // is hidden while SHOW_AUTOMATION_UI is false, ~20 pt narrower); the toolbar
+    // centres in what is left so the two never overlap at 1200 pt in Wide mode.
     const RIGHT_RESERVE: f32 = 224.0;
     let btn = button_size_for(w);
     let gap = gap_for(w);

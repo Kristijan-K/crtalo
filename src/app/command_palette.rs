@@ -344,6 +344,13 @@ impl AppState {
     /// (Draw, Annotate, or the P/K keys) also hides the card: it sits over the middle
     /// of the canvas, and the person who picked a tool is there to draw.
     pub fn quick_start_visible(&self) -> bool {
+        // Headless snapshot runs set CRTALO_HIDE_QUICK_START to keep the card
+        // out of panel screenshots, where it would sit over the canvas middle.
+        // Humans dismiss it with Dismiss (persisted); this env override is only
+        // for scripted runs and never changes the stored record.
+        if std::env::var_os("CRTALO_HIDE_QUICK_START").is_some_and(|v| v != "0") {
+            return false;
+        }
         self.store.document.elements.is_empty()
             && self.modal == Modal::None
             && self.tool == Tool::Select

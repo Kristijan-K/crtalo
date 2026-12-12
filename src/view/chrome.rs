@@ -108,7 +108,9 @@ pub(super) fn chrome(
                                 ))
                                 .on_press(|s: &mut AppState| s.show_prompt()),
                         )
-                        .child(
+                        // Scripts entry point: hidden while SHOW_AUTOMATION_UI is false
+                        // (scripts stay an agent surface; Ctrl+Alt+A still toggles).
+                        .child(if crate::app::automation::SHOW_AUTOMATION_UI {
                             chrome_button(p, "Scripts", s.automation.open)
                                 .px(p.sp(7.0).max(5.0))
                                 .key("open-automation")
@@ -116,8 +118,10 @@ pub(super) fn chrome(
                                 .help(shortcut_label(
                                     "Automation (Ctrl+Alt+A) — scripts & recipes with a canvas preview",
                                 ))
-                                .on_press(|s: &mut AppState| s.toggle_automation_panel()),
-                        )
+                                .on_press(|s: &mut AppState| s.toggle_automation_panel())
+                        } else {
+                            rune::el()
+                        })
                         .child(
                             rune::el()
                                 .w(1.0)

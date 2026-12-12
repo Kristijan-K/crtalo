@@ -26,6 +26,14 @@ use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use std::sync::mpsc;
 
+/// Whether the editor shows Automation entry points (the top-right Scripts
+/// pill button, the palette's Automation actions, the Settings shortcut button
+/// and the help row). Scripts are an agent-first surface no human asked for, so
+/// the entries stay hidden while the panel, engine, recipes and MCP paths stay
+/// intact: scripts still run headless and through Ask AI, and Ctrl+Alt+A still
+/// toggles the panel for anyone who knows it. Set true to re-expose the UI.
+pub(crate) const SHOW_AUTOMATION_UI: bool = false;
+
 /// The panel's two pages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AutomationTab {

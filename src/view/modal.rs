@@ -263,16 +263,20 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             ("I", "Image"),
                         ],
                     ))
-                    .child(group(
-                        "ACTIONS & ARRANGE",
-                        &[
+                    .child({
+                        // Scripts row hidden while SHOW_AUTOMATION_UI is false (see automation.rs).
+                        let mut arrange: Vec<(&str, &str)> = vec![
                             ("Space+drag", "Pan"),
                             ("Ctrl+Z", "Undo"),
                             ("Ctrl+Shift+Z", "Redo"),
                             ("Ctrl+K", "AI panel"),
                             ("Alt+Shift+L", "Auto-layout panel"),
                             ("Alt+Shift+R", "Reroute connectors"),
-                            ("Ctrl+Alt+A", "Automation panel"),
+                        ];
+                        if crate::app::automation::SHOW_AUTOMATION_UI {
+                            arrange.push(("Ctrl+Alt+A", "Automation panel"));
+                        }
+                        arrange.extend([
                             ("Shift+Esc", "Stop AI job"),
                             ("Ctrl+E", "Edit source"),
                             ("Shift+H / V", "Flip H / V"),
@@ -283,8 +287,9 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                                 "Alt+Shift+U / I / S / O",
                                 "Union / Intersect / Subtract / XOR shapes",
                             ),
-                        ],
-                    ))
+                        ]);
+                        group("ACTIONS & ARRANGE", &arrange)
+                    })
                     .child(group(
                         "VIEW & FILES",
                         &[
@@ -997,11 +1002,13 @@ fn scripting_block(p: &Palette) -> El {
                 .w_full()
                 .wrap(),
         )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(
+        .child({
+            // The Automation shortcut button stays hidden while
+            // SHOW_AUTOMATION_UI is false (see automation.rs); the copyable
+            // opt-in instructions below stay put.
+            let mut row = row().w_full().gap(8.0);
+            if crate::app::automation::SHOW_AUTOMATION_UI {
+                row = row.child(
                     button(p, "Open Automation panel…", false)
                         .key("settings-open-automation")
                         .help("Close Settings and open the Automation panel (Ctrl+Alt+A)")
@@ -1011,19 +1018,20 @@ fn scripting_block(p: &Palette) -> El {
                             s.close_settings();
                             s.open_automation_panel();
                         }),
-                )
-                .child(
-                    button(p, "Copy opt-in instructions", false)
-                        .key("settings-copy-scripting-instructions")
-                        .help("Copy how to opt this editor and the headless service in (enables nothing by itself)")
-                        .grow(1.0)
-                        .h(34.0)
-                        .on_press_tx(|s: &mut AppState, tx| {
-                            tx.copy(scripting_launcher_instructions());
-                            s.status = "Scripting opt-in instructions copied.".into();
-                        }),
-                ),
-        )
+                );
+            }
+            row.child(
+                button(p, "Copy opt-in instructions", false)
+                    .key("settings-copy-scripting-instructions")
+                    .help("Copy how to opt this editor and the headless service in (enables nothing by itself)")
+                    .grow(1.0)
+                    .h(34.0)
+                    .on_press_tx(|s: &mut AppState, tx| {
+                        tx.copy(scripting_launcher_instructions());
+                        s.status = "Scripting opt-in instructions copied.".into();
+                    }),
+            )
+        })
 }
 
 /// How to opt each process into scripting on this platform, in one wrapped line for

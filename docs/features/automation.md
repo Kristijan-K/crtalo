@@ -9,6 +9,12 @@ the library in docs/features/recipes.md. Nothing runs on open, on load, or
 from a file: every execution starts from an explicit button press in the
 panel, in this window only.
 
+> Entry points currently hidden: the Scripts pill button, the palette's
+> Automation actions, the Settings shortcut button and the help row are gated
+> behind `SHOW_AUTOMATION_UI = false` in `src/app/automation.rs` (scripts are
+> an agent surface for now). The panel, engine, recipes, MCP/script tools and
+> the Ctrl+Alt+A shortcut are intact — set the flag true to re-expose the UI.
+
 ## Turning free scripts on (explicit opt-in)
 
 Free-form scripts run through the scoped runner, which is off unless this

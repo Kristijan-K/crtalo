@@ -221,6 +221,11 @@ fn ai_help_and_settings_share_one_top_right_pill() {
                 "{w}x{h}: {key} is not in the top-right pill {settings:?}"
             );
         }
+        assert_eq!(
+            has(&rt, "open-automation"),
+            crate::app::automation::SHOW_AUTOMATION_UI,
+            "{w}x{h}: the Scripts pill entry must match SHOW_AUTOMATION_UI"
+        );
         assert!(
             !has(&rt, "chrome-assist"),
             "{w}x{h}: old bottom-right chrome-assist cluster should be merged into chrome-settings"
