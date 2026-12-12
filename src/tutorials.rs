@@ -10,6 +10,9 @@
 //! `icon` is a stable visual key, not a file path. A card UI can map it to its own icon set or
 //! to a preview picture; [`ICON_KEYS`] lists every key this catalog uses. `video` is an
 //! optional path to a demo that exists in this repository, relative to the repository root.
+//! It must show the interaction the card claims to teach; a replay of a finished drawing is
+//! not a demo of the skill that made it, so such paths stay `None`. The in-app demo preview
+//! itself is the authored document in `tutorial_demo`, never a reader's own canvas.
 //!
 //! Descriptions and steps follow the current README and code. Features that need AI, a service,
 //! a tablet, or an optional asset say so in the card instead of promising them everywhere.
@@ -135,7 +138,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Press Ctrl+Z to undo any edit, including an AI run.",
             "Press ? for every shortcut, or F5 to present the drawing.",
         ],
-        video: Some("demo/crtalo-tour.mp4"),
+        video: None,
     },
     Tutorial {
         id: "open-save-start",
@@ -1099,7 +1102,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "The model may only edit things inside the region.",
             "An edit that reaches outside the region is refused.",
         ],
-        video: Some("demo/region/real-ai/fish-replay.mp4"),
+        video: None,
     },
     Tutorial {
         id: "ai-tidy",
@@ -1464,7 +1467,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Use revise to move or group, and layout_align to snap or distribute.",
             "Read get_state first and pass the latest revision every time.",
         ],
-        video: Some("demo/region/headless-ui-demo.mp4"),
+        video: None,
     },
     Tutorial {
         id: "headless-conflict",

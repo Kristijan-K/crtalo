@@ -10,6 +10,25 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Removed
+
+- **Saving your own canvas as a tutorial demo.** The tutorial library's demo preview lost its
+  record/reset controls: every preview is now the built-in demonstration authored for that
+  tutorial, played with Pause, Replay, the timer and the progress bar as before. Recordings
+  saved by earlier builds under the app-data `tutorial-demos` folder are no longer read and can
+  be deleted; nothing else referenced them.
+
+### Fixed
+
+- **Tutorial demos that did not show their feature.** The reusable-components tutorial now has
+  its own demo (a master and its instances) instead of the generic fallback drawing; the
+  headless-export and annotate demos show the real commands, the AI-setup demo shows the
+  OpenCode server and model fields instead of an API key, and the AI-privacy, frames and
+  named-versions demos no longer state the wrong behaviour. Three catalogued demo videos that
+  showed something else (a general tour for *First five minutes*, a finished-fish replay for
+  *Ask AI about a region*, and a region tidy for *Drawing tools for chats*) are no longer
+  linked to those tutorials.
+
 ## [0.9.0] - 2026-12-12
 
 This is the drawing-quality and automation release: a deterministic quality inspector, automatic layout and connector routing, reusable components, first-class PsychoScript in the editor, dry-run previews for agents, and one registry behind every MCP tool list. Nothing in a drawing, recipe, template or script file runs on its own; every execution still starts from an explicit action by you or by an agent you invoked.

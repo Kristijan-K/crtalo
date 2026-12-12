@@ -555,9 +555,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             assets: &s.assets,
             toggle: tutorial_demo_toggle,
             restart: tutorial_demo_restart,
-            record: tutorial_demo_record,
-            reset: tutorial_demo_reset,
-            can_record: !s.store.document.elements.is_empty(),
         };
         root = root.child(tutorial_browser::browser(
             w,
@@ -613,14 +610,6 @@ fn tutorial_demo_toggle(s: &mut AppState) {
 
 fn tutorial_demo_restart(s: &mut AppState) {
     s.restart_tutorial_demo();
-}
-
-fn tutorial_demo_record(s: &mut AppState) {
-    s.record_canvas_as_tutorial_demo();
-}
-
-fn tutorial_demo_reset(s: &mut AppState) {
-    s.reset_tutorial_demo();
 }
 
 fn tutorial_category(s: &mut AppState, category: Option<&'static str>) {

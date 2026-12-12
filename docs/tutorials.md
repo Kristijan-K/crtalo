@@ -52,8 +52,6 @@ Draw a mark, move around, undo, and find every shortcut.
 
 **Keywords:** start, new, first run, onboarding, tour, shortcuts, help, undo, pan, zoom
 
-**Demo:** [demo/crtalo-tour.mp4](../demo/crtalo-tour.mp4)
-
 ### Open & save files
 
 **ID** `open-save-start` · **Shortcut** `Ctrl+O / Ctrl+S` · **Icon** `save`
@@ -590,8 +588,6 @@ Scope an AI run to one region and refuse outside edits.
 
 **Keywords:** region, AI, ask AI, scope, selection, tidy, outside, refuse, prompt
 
-**Demo:** [demo/region/real-ai/fish-replay.mp4](../demo/region/real-ai/fish-replay.mp4)
-
 ### Ask AI and Tidy
 
 **ID** `ai-tidy` · **Shortcut** `Ctrl+K` · **Icon** `ai`
@@ -784,8 +780,6 @@ Give a chat tools for drawing, diagrams, layout, and export.
 4. Read get_state first and pass the latest revision every time.
 
 **Keywords:** MCP, tools, canvas_open, draw, fill, look, shapes, diagram, revise, tidy, export, skill
-
-**Demo:** [demo/region/headless-ui-demo.mp4](../demo/region/headless-ui-demo.mp4)
 
 ### Resolve a conflict
 
