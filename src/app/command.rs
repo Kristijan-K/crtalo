@@ -404,6 +404,10 @@ pub enum Command {
     ToggleAutoLayout,
     /// Reroute bound connectors around boxes without moving any box. Alt+Shift+R.
     RerouteConnectors,
+    /// Show or hide the Automation panel (scripts and recipes). See automation.rs.
+    ToggleAutomation,
+    /// Open the Automation panel on its Recipes page.
+    OpenAutomationRecipes,
 }
 
 impl AppState {
@@ -488,6 +492,9 @@ impl AppState {
                 !busy && !self.presenting() && self.versions.preview.is_none()
             }
             Command::RerouteConnectors => self.can_reroute_connectors(),
+            Command::ToggleAutomation | Command::OpenAutomationRecipes => {
+                !busy && !self.presenting()
+            }
         }
     }
 
@@ -569,6 +576,8 @@ impl AppState {
             Command::InspectPrev => self.inspect_prev(),
             Command::ToggleAutoLayout => self.toggle_auto_layout(),
             Command::RerouteConnectors => self.reroute_connectors_only(),
+            Command::ToggleAutomation => self.toggle_automation_panel(),
+            Command::OpenAutomationRecipes => self.open_automation_recipes(),
         }
     }
 

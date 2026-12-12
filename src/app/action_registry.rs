@@ -330,6 +330,22 @@ pub fn builtin_actions() -> Vec<Action> {
             C(Command::RerouteConnectors),
         ),
         Action::plain(
+            "automation.panel",
+            "Automation panel",
+            "Automation",
+            "scripts recipes psychoscript automation preview apply console",
+            Some("Ctrl+Alt+A"),
+            C(Command::ToggleAutomation),
+        ),
+        Action::plain(
+            "automation.recipes",
+            "Automation recipes",
+            "Automation",
+            "recipe gallery parameterized scripts preview",
+            None,
+            C(Command::OpenAutomationRecipes),
+        ),
+        Action::plain(
             "app.settings-appearance",
             "Appearance and theme settings",
             "App",
@@ -1649,6 +1665,9 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
                 "No bound connectors to reroute".into()
             }
         }),
+        Command::ToggleAutomation | Command::OpenAutomationRecipes => {
+            s.presenting().then(|| "Close the presentation first".into())
+        }
     }
 }
 

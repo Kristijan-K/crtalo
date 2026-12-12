@@ -272,6 +272,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             ("Ctrl+K", "AI panel"),
                             ("Alt+Shift+L", "Auto-layout panel"),
                             ("Alt+Shift+R", "Reroute connectors"),
+                            ("Ctrl+Alt+A", "Automation panel"),
                             ("Shift+Esc", "Stop AI job"),
                             ("Ctrl+E", "Edit source"),
                             ("Shift+H / V", "Flip H / V"),
@@ -955,32 +956,28 @@ fn advanced_section(s: &AppState, p: &Palette) -> El {
         )
 }
 
-/// Experimental scripting, reported read-only: the live on/off of CRTALO_SCRIPT in
-/// this editor process and the engine setting it launched with. Neither enables
-/// anything here — the script tool is offered by the separate headless service
-/// only when that service starts with CRTALO_SCRIPT=1 (see docs/agents.md), so the
-/// status says so plainly and the opt-in is a copyable instruction for the service,
-/// never a switch in this window. Runtime and session guidance follows the service's
-/// own rules (docs/next/script-ts-engine.md).
+/// Scripting & Automation, reported read-only: whether CRTALO_SCRIPT is on in this
+/// editor process and its engine setting. Free scripts in the Automation panel (and
+/// Ask AI's script tool) run in this window only when this process opted in with
+/// CRTALO_SCRIPT=1; recipes run by their Preview button here without any service.
+/// The copyable instructions cover both processes and enable nothing by themselves.
 fn scripting_block(p: &Palette) -> El {
     let on = crate::canvas_api::script::enabled();
     let engine = crate::canvas_api::script::engine_setting();
-    let status = if engine.is_empty() {
-        format!(
-            "This editor window: CRTALO_SCRIPT is {} in this process. CRTALO_SCRIPT_ENGINE is unset in this process (the service default applies). This alone enables nothing here: the script tool is offered by the separate headless service (crtalo --serve) only when that service starts with CRTALO_SCRIPT=1.",
-            if on { "on" } else { "off" }
-        )
+    let engine_line = if engine.is_empty() {
+        "engine: unset (TypeScript when a runtime is found, else the Rust fallback)".to_owned()
     } else {
-        format!(
-            "This editor window: CRTALO_SCRIPT is {} in this process. CRTALO_SCRIPT_ENGINE={engine} in this process. This alone enables nothing here: the script tool is offered by the separate headless service (crtalo --serve) only when that service starts with CRTALO_SCRIPT=1.",
-            if on { "on" } else { "off" }
-        )
+        format!("engine: CRTALO_SCRIPT_ENGINE={engine}")
     };
+    let status = format!(
+        "This editor window: CRTALO_SCRIPT is {} in this process ({engine_line}).",
+        if on { "on" } else { "off" }
+    );
     col()
         .gap(6.0)
         .w_full()
         .child(
-            text("Experimental scripting")
+            text("Scripting & Automation")
                 .font(p.font_label())
                 .color(p.ink),
         )
@@ -988,7 +985,7 @@ fn scripting_block(p: &Palette) -> El {
         .child(
             small(
                 p,
-                "In the service, the engine is TypeScript by default (Bun 1.4+, Node 24+, or the program named by CRTALO_SCRIPT_RUNTIME) and falls back to Rust without one; CRTALO_SCRIPT_ENGINE=rust forces the fallback. Only the TypeScript engine keeps top-level helpers and variables between calls for a drawing; both keep a per-drawing library (run before every program) and JSON memory; on the TypeScript engine, reset:true starts a fresh session. A run saves once, all or nothing unless on_error keeps the checkpoint before an error. It is not a sandbox: opt in only for agents you trust. It works on headless drawings only; a drawing open in a window uses the normal tools.",
+                "The Automation panel (Ctrl+Alt+A, or Scripts at top right) runs PsychoScript in this window against a scoped preview: Run draws the proposal on the canvas, Apply lands it as one undo step, Discard throws it away. Free scripts need CRTALO_SCRIPT=1 for this editor process (relaunch Crtalo with it); built-in and saved recipes run by Preview here with no headless service. Engine: TypeScript by default (Bun 1.4+, Node 24+, or CRTALO_SCRIPT_RUNTIME) with a Rust fallback; CRTALO_SCRIPT_ENGINE=rust forces the fallback. It is not a sandbox: only run scripts you trust.",
             )
             .key("settings-scripting-guidance")
             .w_full()
@@ -1001,69 +998,95 @@ fn scripting_block(p: &Palette) -> El {
                 .wrap(),
         )
         .child(
-            row().w_full().gap(8.0).child(
-                button(p, "Copy service instructions", false)
-                    .key("settings-copy-scripting-instructions")
-                    .help("Copy how to opt the headless service in (enables nothing by itself)")
-                    .grow(1.0)
-                    .h(34.0)
-                    .on_press_tx(|s: &mut AppState, tx| {
-                        tx.copy(scripting_launcher_instructions());
-                        s.status = "Scripting service instructions copied.".into();
-                    }),
-            ),
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    button(p, "Open Automation panel…", false)
+                        .key("settings-open-automation")
+                        .help("Close Settings and open the Automation panel (Ctrl+Alt+A)")
+                        .grow(1.0)
+                        .h(34.0)
+                        .on_press(|s: &mut AppState| {
+                            s.close_settings();
+                            s.open_automation_panel();
+                        }),
+                )
+                .child(
+                    button(p, "Copy opt-in instructions", false)
+                        .key("settings-copy-scripting-instructions")
+                        .help("Copy how to opt this editor and the headless service in (enables nothing by itself)")
+                        .grow(1.0)
+                        .h(34.0)
+                        .on_press_tx(|s: &mut AppState, tx| {
+                            tx.copy(scripting_launcher_instructions());
+                            s.status = "Scripting opt-in instructions copied.".into();
+                        }),
+                ),
         )
 }
 
-/// How to opt the headless service into scripting on this platform, in one wrapped
-/// line for the section. The copyable form is scripting_launcher_instructions.
+/// How to opt each process into scripting on this platform, in one wrapped line for
+/// the section. The copyable form is scripting_launcher_instructions.
 fn scripting_launcher_note() -> &'static str {
     if cfg!(target_os = "linux") {
-        "Linux: put [Service] and Environment=CRTALO_SCRIPT=1 in ~/.config/systemd/user/crtalo-headless.service.d/script.conf, then run systemctl --user daemon-reload and systemctl --user restart crtalo-headless.service. Then reload the chat's tool list. To turn it off, remove the file and restart the service."
+        "Opt in: relaunch Crtalo as CRTALO_SCRIPT=1 crtalo for free scripts in this window. For the headless service, add Environment=CRTALO_SCRIPT=1 as its own systemd drop-in (see the copied instructions — an existing drop-in is left alone), then daemon-reload, restart crtalo-headless.service, and reload the chat's tools."
     } else if cfg!(target_os = "macos") {
-        "macOS: add CRTALO_SCRIPT=1 to EnvironmentVariables in ~/Library/LaunchAgents/app.crtalo.headless.plist, then run launchctl kickstart -k gui/$(id -u)/app.crtalo.headless. Then reload the chat's tool list. To turn it off, remove the entry and kickstart again."
+        "Opt in: relaunch Crtalo as CRTALO_SCRIPT=1 crtalo for free scripts in this window. For the headless service, add CRTALO_SCRIPT=1 to EnvironmentVariables in ~/Library/LaunchAgents/app.crtalo.headless.plist, then launchctl bootout gui/$(id -u)/app.crtalo.headless and launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/app.crtalo.headless.plist, and reload the chat's tools."
     } else {
-        "Set CRTALO_SCRIPT=1 in the headless service's own environment (its service definition, or the shell that launches crtalo --serve), restart the service, then reload the chat's tool list. Setting it in a terminal only affects processes started from that terminal; to turn it off, remove it and restart the service."
+        "Opt in: relaunch Crtalo with CRTALO_SCRIPT=1 in its environment for free scripts in this window. For the headless service, set CRTALO_SCRIPT=1 in that service's own environment, restart it, and reload the chat's tools. A terminal setting only affects processes started from that terminal."
     }
 }
 
-/// The copyable opt-in instructions for the headless service on this platform.
-/// Copying them runs and enables nothing; the person pastes them into their own
+/// The copyable opt-in instructions for this editor and the headless service.
+/// Copying them runs and enables nothing; the person runs them in their own
 /// terminal or service definition.
 fn scripting_launcher_instructions() -> String {
-    let tail = "Engine: TypeScript by default (Bun 1.4+, Node 24+, or CRTALO_SCRIPT_RUNTIME) with the Rust fallback; CRTALO_SCRIPT_ENGINE=rust forces the fallback. Not a sandbox: enable only for agents you trust.";
+    let tail = "Recipes in the Automation panel need neither: Preview runs them in this window. Engine: TypeScript by default (Bun 1.4+, Node 24+, or CRTALO_SCRIPT_RUNTIME) with the Rust fallback; CRTALO_SCRIPT_ENGINE=rust forces the fallback. Not a sandbox: enable only for code you trust.";
     let head =
-        "Crtalo experimental scripting (off by default; opt in on the headless service only):";
+        "Crtalo scripting (off by default; opt in per process — nothing runs by copying this):";
+    let editor = "Editor window (free scripts in the Automation panel, and Ask AI's script tool): quit Crtalo, then relaunch it with: CRTALO_SCRIPT=1 crtalo";
     let reload = "Then reload the agent chat's tool list so the script tool appears.";
+    let service_head = "Headless service (script tool for agent chats):";
     if cfg!(target_os = "linux") {
         [
             head,
+            editor,
+            "",
+            service_head,
             "mkdir -p ~/.config/systemd/user/crtalo-headless.service.d",
-            "printf '[Service]\\nEnvironment=CRTALO_SCRIPT=1\\n' > ~/.config/systemd/user/crtalo-headless.service.d/script.conf",
+            "if [ -e ~/.config/systemd/user/crtalo-headless.service.d/script.conf ]; then echo \"script.conf already exists — add Environment=CRTALO_SCRIPT=1 to it instead of overwriting it (the copy deliberately does not clobber an existing drop-in)\"; else printf '[Service]\\nEnvironment=CRTALO_SCRIPT=1\\n' > ~/.config/systemd/user/crtalo-headless.service.d/script.conf; fi",
             "systemctl --user daemon-reload",
             "systemctl --user restart crtalo-headless.service",
             "",
             reload,
-            "To turn it off: rm ~/.config/systemd/user/crtalo-headless.service.d/script.conf, then systemctl --user daemon-reload and restart the service.",
+            "To turn it off: remove Environment=CRTALO_SCRIPT=1 (the whole script.conf if you created it), then daemon-reload and restart the service.",
             tail,
         ]
         .join("\n")
     } else if cfg!(target_os = "macos") {
         [
             head,
+            editor,
+            "",
+            service_head,
             "In ~/Library/LaunchAgents/app.crtalo.headless.plist, add to EnvironmentVariables:",
             "<key>CRTALO_SCRIPT</key>",
             "<string>1</string>",
-            "launchctl kickstart -k gui/$(id -u)/app.crtalo.headless",
+            "launchctl bootout gui/$(id -u)/app.crtalo.headless",
+            "launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/app.crtalo.headless.plist",
             "",
             reload,
-            "To turn it off: remove those two entries and kickstart the service again.",
+            "To turn it off: remove those two entries, then bootout and bootstrap again as above.",
             tail,
         ]
         .join("\n")
     } else {
         [
             head,
+            editor,
+            "",
+            service_head,
             "Set CRTALO_SCRIPT=1 in the headless service's own environment (its service definition, or the shell that launches crtalo --serve), restart the service.",
             "Setting it in a terminal only affects processes started from that terminal.",
             reload,
@@ -1568,15 +1591,15 @@ mod settings_tests {
             status.contains(expected),
             "status {status:?} does not report this process"
         );
-        assert!(
-            status.contains("enables nothing here"),
-            "status {status:?} does not say it enables nothing"
-        );
-        assert!(
-            status.contains("separate headless service"),
-            "status {status:?} does not distinguish the service"
-        );
-        for needle in ["Bun 1.4+", "reset:true", "not a sandbox"] {
+        // The guidance names the editor's own Automation panel (not the old
+        // headless-only story) and the per-process opt-in.
+        for needle in [
+            "Automation panel (Ctrl+Alt+A",
+            "CRTALO_SCRIPT=1",
+            "Bun 1.4+",
+            "not a sandbox",
+            "no headless service",
+        ] {
             assert!(
                 any_text_contains(&rt, needle),
                 "scripting guidance is missing {needle:?}"
@@ -1587,10 +1610,28 @@ mod settings_tests {
             instructions.contains("CRTALO_SCRIPT=1"),
             "launcher instructions {instructions:?} never set CRTALO_SCRIPT=1"
         );
+        let copied_instructions = super::scripting_launcher_instructions();
         assert!(
-            super::scripting_launcher_instructions().contains("reload"),
+            copied_instructions.contains("reload"),
             "the copyable instructions do not say to reload the chat tools"
         );
+        assert!(
+            copied_instructions.contains("CRTALO_SCRIPT=1 crtalo"),
+            "the copyable instructions do not opt the editor itself in: {copied_instructions:?}"
+        );
+        if cfg!(target_os = "linux") {
+            assert!(
+                copied_instructions.contains("already exists"),
+                "Linux instructions would clobber an existing drop-in: {copied_instructions:?}"
+            );
+        }
+        if cfg!(target_os = "macos") {
+            assert!(
+                copied_instructions.contains("bootout")
+                    && copied_instructions.contains("bootstrap"),
+                "macOS instructions must reload the plist with bootout/bootstrap: {copied_instructions:?}"
+            );
+        }
         let clipboard = rune::clipboard::memory();
         rt.use_clipboard(&clipboard);
         click(&mut rt, "settings-copy-scripting-instructions");
@@ -1604,6 +1645,14 @@ mod settings_tests {
             on,
             "copying the instructions changed this process"
         );
+        // The section links to the panel itself: it closes Settings and opens it.
+        click(&mut rt, "settings-open-automation");
+        assert_eq!(rt.state.modal, Modal::None);
+        assert!(
+            rt.state.automation.open,
+            "the Automation panel opened from Settings"
+        );
+        assert!(has(&rt, "automation-panel"));
     }
     #[test]
     fn the_shortcuts_button_opens_the_help_reference() {
