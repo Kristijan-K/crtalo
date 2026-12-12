@@ -854,6 +854,24 @@ impl Element {
 
 impl Document {
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_header()?;
+        let mut ids = HashSet::new();
+        for element in &self.elements {
+            if !ids.insert(element.id.as_str()) {
+                return Err("Missing, duplicate, or overlong element ID".into());
+            }
+            self.validate_element(element)?;
+        }
+        for element in &self.elements {
+            self.validate_binding(element, &ids)?;
+        }
+        Ok(())
+    }
+
+    /// The document-level checks of [`Document::validate`]: version, element count and the
+    /// viewport and grid. Split out so a caller that knows most elements are unchanged can
+    /// re-check only those (see `canvas_api::draft`).
+    pub(crate) fn validate_header(&self) -> Result<(), String> {
         if !(1..=EMBEDDED_VERSION).contains(&self.version) {
             return Err("Unsupported document version".into());
         }
@@ -869,69 +887,80 @@ impl Document {
         {
             return Err("Invalid viewport or grid".into());
         }
-        let mut ids = HashSet::new();
-        for element in &self.elements {
-            if element.id.is_empty() || element.id.len() > 128 || !ids.insert(&element.id) {
-                return Err("Missing, duplicate, or overlong element ID".into());
-            }
-            if !KINDS.contains(&element.kind.as_str()) {
-                return Err(format!("Unsupported element kind: {}", element.kind));
-            }
-            if ![
-                element.x,
-                element.y,
-                element.w,
-                element.h,
-                element.style.stroke_width,
-                element.style.corner_radius,
-                element.style.roughness,
-            ]
-            .iter()
-            .all(|n| n.is_finite() && n.abs() <= 1_000_000.0)
-                || element.w < 0.0
-                || element.h < 0.0
-                || element.style.stroke_width < 0.0
-                || element.style.stroke_width > 100.0
-                || element
-                    .style
-                    .arrow_size
-                    .is_some_and(|size| !(0.0..=1_000_000.0).contains(&size))
-                || element.points.len() > MAX_POINTS
-                || element
-                    .points
-                    .iter()
-                    .flatten()
-                    .any(|n| !n.is_finite() || n.abs() > 1_000_000.0)
-                || element.label.as_ref().is_some_and(|s| s.len() > 50_000)
-                || !valid_color(&element.style.stroke)
-                || !valid_color(&element.style.fill)
-                || element
-                    .style
-                    .text_color
-                    .as_deref()
-                    .is_some_and(|c| !valid_color(c))
-                || !(0.0..=1.0).contains(&element.style.opacity)
-                || element
-                    .style
-                    .font_size
-                    .is_some_and(|n| !(1.0..=2_000.0).contains(&n))
-                || element.style.fill_angle.is_some_and(|n| !n.is_finite())
-                || !element.rotation.is_finite()
-                || !valid_stroke(element)
-                || !valid_content(element)
-            {
-                return Err(format!(
-                    "Invalid geometry, style or content for {}",
-                    element.id
-                ));
-            }
+        Ok(())
+    }
+
+    /// The per-element checks of [`Document::validate`] for one element, without the
+    /// duplicate-id and binding checks that need the whole document.
+    pub(crate) fn validate_element(&self, element: &Element) -> Result<(), String> {
+        if element.id.is_empty() || element.id.len() > 128 {
+            return Err("Missing, duplicate, or overlong element ID".into());
         }
-        for element in &self.elements {
-            if let Some(binding) = &element.bindings {
-                for target in [&binding.start_id, &binding.end_id].into_iter().flatten() {
-                    if !ids.contains(target) || target == &element.id {
-                        return Err(format!("Invalid connector binding for {}", element.id));
-                    }
+        if !KINDS.contains(&element.kind.as_str()) {
+            return Err(format!("Unsupported element kind: {}", element.kind));
+        }
+        if ![
+            element.x,
+            element.y,
+            element.w,
+            element.h,
+            element.style.stroke_width,
+            element.style.corner_radius,
+            element.style.roughness,
+        ]
+        .iter()
+        .all(|n| n.is_finite() && n.abs() <= 1_000_000.0)
+            || element.w < 0.0
+            || element.h < 0.0
+            || element.style.stroke_width < 0.0
+            || element.style.stroke_width > 100.0
+            || element
+                .style
+                .arrow_size
+                .is_some_and(|size| !(0.0..=1_000_000.0).contains(&size))
+            || element.points.len() > MAX_POINTS
+            || element
+                .points
+                .iter()
+                .flatten()
+                .any(|n| !n.is_finite() || n.abs() > 1_000_000.0)
+            || element.label.as_ref().is_some_and(|s| s.len() > 50_000)
+            || !valid_color(&element.style.stroke)
+            || !valid_color(&element.style.fill)
+            || element
+                .style
+                .text_color
+                .as_deref()
+                .is_some_and(|c| !valid_color(c))
+            || !(0.0..=1.0).contains(&element.style.opacity)
+            || element
+                .style
+                .font_size
+                .is_some_and(|n| !(1.0..=2_000.0).contains(&n))
+            || element.style.fill_angle.is_some_and(|n| !n.is_finite())
+            || !element.rotation.is_finite()
+            || !valid_stroke(element)
+            || !valid_content(element)
+        {
+            return Err(format!(
+                "Invalid geometry, style or content for {}",
+                element.id
+            ));
+        }
+        Ok(())
+    }
+
+    /// The binding checks of [`Document::validate`] for one element, against the ids
+    /// present in the document.
+    pub(crate) fn validate_binding(
+        &self,
+        element: &Element,
+        ids: &HashSet<&str>,
+    ) -> Result<(), String> {
+        if let Some(binding) = &element.bindings {
+            for target in [&binding.start_id, &binding.end_id].into_iter().flatten() {
+                if !ids.contains(target.as_str()) || target == &element.id {
+                    return Err(format!("Invalid connector binding for {}", element.id));
                 }
             }
         }

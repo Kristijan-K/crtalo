@@ -3,7 +3,7 @@ use super::args::Problems;
 use super::geometry::{self, Rect};
 use super::{Host, Mode, Picture, Profile, look::Snapshot};
 use crate::scene::{Document, Element, Patch, Stage, Store, VERSION, apply_patch, detach_deleted};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -140,11 +140,30 @@ impl Scope {
     ) -> Result<(), String> {
         let existing: HashMap<&str, &Element> =
             base.elements.iter().map(|e| (e.id.as_str(), e)).collect();
-        let edits = patch
+        let edits: Vec<&str> = patch
             .delete_ids
             .iter()
             .map(String::as_str)
-            .chain(patch.upsert_elements.iter().map(|e| e.id.as_str()));
+            .chain(patch.upsert_elements.iter().map(|e| e.id.as_str()))
+            .collect();
+        // The unlocked ids of the current document, built once and only when a locked
+        // element is among the edits: the check used to rescan the document per edit.
+        let current_unlocked: HashSet<&str> = if current.is_some()
+            && edits
+                .iter()
+                .any(|id| existing.get(id).is_some_and(|e| e.locked))
+        {
+            current
+                .unwrap()
+                .elements
+                .iter()
+                .filter(|e| !e.locked)
+                .map(|e| e.id.as_str())
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        let deletes: HashSet<&str> = patch.delete_ids.iter().map(String::as_str).collect();
         for id in edits {
             match existing.get(id) {
                 Some(e) if !self.may_edit(id) => {
@@ -161,16 +180,13 @@ impl Scope {
                 Some(e)
                     if e.locked
                         && !locked_ok
-                        && !current.is_some_and(|c| {
-                            c.elements.iter().any(|n| n.id == e.id && !n.locked)
-                        })
+                        && !current_unlocked.contains(id)
                         && !patch
                             .upsert_elements
                             .iter()
                             .find(|u| u.id == e.id)
                             .is_some_and(|next| unlocks_only(e, next))
-                        && (patch.delete_ids.iter().any(|d| d == id)
-                            || !untraces(e, &patch.upsert_elements, id)) =>
+                        && (deletes.contains(id) || !untraces(e, &patch.upsert_elements, id)) =>
                 {
                     return Err(format!("{} is locked", e.id));
                 }
@@ -304,25 +320,27 @@ fn unlocks_only(base: &Element, next: &Element) -> bool {
 
 /// The first locked element a patch would delete or change in anything but its lock.
 fn patch_locked(document: &Document, deletes: &[String], upserts: &[Element]) -> Option<String> {
+    // One index for the whole check: it used to scan the document once per edit.
+    let by_id: HashMap<&str, &Element> = document
+        .elements
+        .iter()
+        .map(|e| (e.id.as_str(), e))
+        .collect();
     if let Some(id) = deletes
         .iter()
-        .find(|id| document.elements.iter().any(|e| e.id == **id && e.locked))
+        .find(|id| by_id.get(id.as_str()).is_some_and(|e| e.locked))
     {
         return Some(id.clone());
     }
     upserts
         .iter()
         .find(|next| {
-            document
-                .elements
-                .iter()
-                .find(|current| current.id == next.id)
-                .is_some_and(|current| {
-                    current.locked
-                        && current != *next
-                        && !unlocks_only(current, next)
-                        && !untraces(current, upserts, &current.id)
-                })
+            by_id.get(next.id.as_str()).is_some_and(|current| {
+                current.locked
+                    && *current != *next
+                    && !unlocks_only(current, next)
+                    && !untraces(current, upserts, &current.id)
+            })
         })
         .map(|e| e.id.clone())
 }
@@ -377,6 +395,51 @@ pub struct Draft {
     /// Live drawings only: the claim the window granted, for get_state.
     pub claims: Option<super::live::ClaimView>,
     next: u32,
+    /// The document from before the first accepted change of the current tool call:
+    /// `accept` moves the old document here instead of `call` cloning the whole draft
+    /// for rollback. Empty between calls.
+    undo_document: Option<Document>,
+    /// Whether `document` is known to pass `Document::validate`. Set by the first
+    /// successful `accept`, which fully validates; later accepts may then validate only
+    /// the elements they change. Cleared again when the element list's shape (length
+    /// and allocation) no longer matches the validated one, which is how a direct
+    /// push into `document` between calls is noticed.
+    validated: bool,
+    validated_len: usize,
+    validated_ptr: usize,
+}
+
+/// The small fields of a draft saved by [`Draft::checkpoint`].
+pub(crate) struct Checkpoint {
+    revision: u64,
+    profile: Profile,
+    mode: Mode,
+    scope: Scope,
+    canvas: Rect,
+    dark: bool,
+    paper: Option<String>,
+    brief: String,
+    selection: Vec<String>,
+    pointer: Option<[f32; 2]>,
+    attached: Arc<Vec<Picture>>,
+    vision: bool,
+    assets: Vec<PathBuf>,
+    prefix: String,
+    stage: Option<Stage>,
+    looks: u32,
+    strokes_since_look: u32,
+    steps: u64,
+    finished: Option<String>,
+    asked_to_look: bool,
+    receipt: Option<Patch>,
+    receipt_source: Option<serde_json::Value>,
+    claims: Option<super::live::ClaimView>,
+    next: u32,
+    validated: bool,
+    validated_len: usize,
+    validated_ptr: usize,
+    /// A stash an earlier direct `accept` left behind, dropped with the checkpoint.
+    discarded: Option<Document>,
 }
 
 impl Draft {
@@ -417,11 +480,93 @@ impl Draft {
             receipt_source: None,
             claims: None,
             next: 0,
+            undo_document: None,
+            validated: false,
+            validated_len: 0,
+            validated_ptr: 0,
         }
     }
 
     pub fn changed(&self) -> bool {
         self.document != self.base
+    }
+
+    /// Saves everything one tool call may change, except the documents: `accept` moves
+    /// the pre-call document into `undo_document`, so a failed call rolls back by moving
+    /// documents back instead of having cloned the whole draft (both documents, every
+    /// element) before the call ran. Read-only calls pay only these small fields.
+    pub(crate) fn checkpoint(&mut self) -> Checkpoint {
+        Checkpoint {
+            revision: self.revision,
+            profile: self.profile,
+            mode: self.mode,
+            scope: self.scope.clone(),
+            canvas: self.canvas,
+            dark: self.dark,
+            paper: self.paper.clone(),
+            brief: self.brief.clone(),
+            selection: self.selection.clone(),
+            pointer: self.pointer,
+            attached: self.attached.clone(),
+            vision: self.vision,
+            assets: self.assets.clone(),
+            prefix: self.prefix.clone(),
+            stage: self.stage,
+            looks: self.looks,
+            strokes_since_look: self.strokes_since_look,
+            steps: self.steps,
+            finished: self.finished.clone(),
+            asked_to_look: self.asked_to_look,
+            receipt: self.receipt.clone(),
+            receipt_source: self.receipt_source.clone(),
+            claims: self.claims.clone(),
+            next: self.next,
+            validated: self.validated,
+            validated_len: self.validated_len,
+            validated_ptr: self.validated_ptr,
+            discarded: self.undo_document.take(),
+        }
+    }
+
+    /// Undoes a failed call from its checkpoint. `base` is not restored: only the script
+    /// engine resets it, between calls, and that engine rolls the whole draft back itself.
+    pub(crate) fn rollback(&mut self, checkpoint: Checkpoint) {
+        drop(checkpoint.discarded);
+        if let Some(previous) = self.undo_document.take() {
+            self.document = previous;
+        }
+        self.revision = checkpoint.revision;
+        self.profile = checkpoint.profile;
+        self.mode = checkpoint.mode;
+        self.scope = checkpoint.scope;
+        self.canvas = checkpoint.canvas;
+        self.dark = checkpoint.dark;
+        self.paper = checkpoint.paper;
+        self.brief = checkpoint.brief;
+        self.selection = checkpoint.selection;
+        self.pointer = checkpoint.pointer;
+        self.attached = checkpoint.attached;
+        self.vision = checkpoint.vision;
+        self.assets = checkpoint.assets;
+        self.prefix = checkpoint.prefix;
+        self.stage = checkpoint.stage;
+        self.looks = checkpoint.looks;
+        self.strokes_since_look = checkpoint.strokes_since_look;
+        self.steps = checkpoint.steps;
+        self.finished = checkpoint.finished;
+        self.asked_to_look = checkpoint.asked_to_look;
+        self.receipt = checkpoint.receipt;
+        self.receipt_source = checkpoint.receipt_source;
+        self.claims = checkpoint.claims;
+        self.next = checkpoint.next;
+        self.validated = checkpoint.validated;
+        self.validated_len = checkpoint.validated_len;
+        self.validated_ptr = checkpoint.validated_ptr;
+    }
+
+    /// Keeps a successful call's changes and releases the stashed pre-call document.
+    pub(crate) fn commit_checkpoint(&mut self, _checkpoint: Checkpoint) {
+        self.undo_document = None;
     }
 
     /// Everything drawn so far as one patch, or None when nothing changed.
@@ -502,6 +647,43 @@ impl Draft {
         }
     }
 
+    /// Reserve `count` fresh element ids in one pass over the document, avoiding every
+    /// id and group name in use here and in the base, plus `also_taken` (the explicit ids
+    /// of the same batch). Generating ids one by one rescanned both documents per id.
+    pub fn reserve_ids(&mut self, count: usize, also_taken: &[String]) -> Vec<String> {
+        if count == 0 {
+            return Vec::new();
+        }
+        let mut taken: HashSet<&str> = HashSet::new();
+        for e in self
+            .document
+            .elements
+            .iter()
+            .chain(self.base.elements.iter())
+        {
+            taken.insert(e.id.as_str());
+            if let Some(group) = e.group.as_deref() {
+                taken.insert(group);
+            }
+        }
+        for id in also_taken {
+            taken.insert(id.as_str());
+        }
+        let mut made = Vec::with_capacity(count);
+        while made.len() < count {
+            self.next += 1;
+            let id = if self.profile == Profile::Headless {
+                format!("{}{}", self.prefix, self.next)
+            } else {
+                format!("{}-{}", self.prefix, self.next)
+            };
+            if !taken.contains(id.as_str()) {
+                made.push(id);
+            }
+        }
+        made
+    }
+
     /// A fresh group name in its stored form, for a group made by the tools. It is `label` and a
     /// new id, and is free as an element id and as a group name.
     pub fn new_group(&mut self, label: &str) -> String {
@@ -538,36 +720,70 @@ impl Draft {
 
     /// Element IDs for a list of IDs and group names.
     pub fn resolve(&self, names: &[String], path: &str, problems: &mut Problems) -> Vec<String> {
+        // One pass builds the id and group indexes for the whole list; resolving each
+        // name used to rescan the document several times over.
+        let mut by_id: HashMap<&str, usize> = HashMap::new();
+        let mut by_group: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, e) in self.document.elements.iter().enumerate() {
+            by_id.insert(e.id.as_str(), i);
+            if let Some(group) = e.group.as_deref() {
+                by_group.entry(group).or_default().push(i);
+            }
+        }
+        let mut known_hint: Option<Vec<&str>> = None;
         let mut out: Vec<String> = Vec::new();
         let mut seen: HashSet<String> = HashSet::new();
         for (i, name) in names.iter().enumerate() {
-            let group = self.group(name);
-            let preferred_exists = self
-                .document
-                .elements
-                .iter()
-                .any(|e| e.group.as_deref() == Some(group.as_str()));
-            let found: Vec<String> = if self.element(name).is_some() {
+            // `group(name)` without its scan: the preferred stored form of the name.
+            let group: String = if self.profile == Profile::Headless
+                || (name.contains(':') && by_group.contains_key(name.as_str()))
+            {
+                name.clone()
+            } else {
+                format!("{}:{}", self.prefix, name.trim_start_matches(':'))
+            };
+            let preferred_exists = by_group.contains_key(group.as_str());
+            let found: Vec<String> = if by_id.contains_key(name.as_str()) {
                 vec![name.clone()]
             } else {
-                self.document
-                    .elements
-                    .iter()
-                    .filter(|e| {
-                        e.group.as_deref() == Some(group.as_str())
-                            || (!preferred_exists
-                                && group != *name
-                                && e.group.as_deref() == Some(name.as_str()))
-                    })
-                    .map(|e| e.id.clone())
-                    .collect()
+                let primary: &[usize] = by_group
+                    .get(group.as_str())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
+                let fallback: &[usize] = if !preferred_exists && group != *name {
+                    by_group
+                        .get(name.as_str())
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[])
+                } else {
+                    &[]
+                };
+                // Merge the two index lists in document order, as one scan would.
+                let mut merged: Vec<String> = Vec::with_capacity(primary.len() + fallback.len());
+                let (mut a, mut b) = (0, 0);
+                while a < primary.len() || b < fallback.len() {
+                    if b >= fallback.len() || (a < primary.len() && primary[a] < fallback[b]) {
+                        merged.push(self.document.elements[primary[a]].id.clone());
+                        a += 1;
+                    } else {
+                        merged.push(self.document.elements[fallback[b]].id.clone());
+                        b += 1;
+                    }
+                }
+                merged
             };
             if found.is_empty() {
-                let known = self.document.elements.iter().flat_map(|e| {
-                    std::iter::once(e.id.as_str())
-                        .chain(e.group.as_deref().map(|g| self.group_name(g)))
+                let known = known_hint.get_or_insert_with(|| {
+                    self.document
+                        .elements
+                        .iter()
+                        .flat_map(|e| {
+                            std::iter::once(e.id.as_str())
+                                .chain(e.group.as_deref().map(|g| self.group_name(g)))
+                        })
+                        .collect()
                 });
-                let hint = super::args::closest(name, known)
+                let hint = super::args::closest(name, known.iter().copied())
                     .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
                 problems.add(
                     super::args::at(path, i),
@@ -579,6 +795,19 @@ impl Draft {
         out
     }
 
+    /// Index of the first element that was not already on the canvas when this draft
+    /// started. Built as one set lookup per element instead of a base scan per element.
+    fn first_new_index(&self, elements: &[Element]) -> usize {
+        if self.profile == Profile::Headless {
+            return 0;
+        }
+        let base_ids: HashSet<&str> = self.base.elements.iter().map(|e| e.id.as_str()).collect();
+        elements
+            .iter()
+            .position(|e| !base_ids.contains(e.id.as_str()))
+            .unwrap_or(elements.len())
+    }
+
     /// Adds elements on top, or behind a given element where the order may change.
     pub fn insert(
         &self,
@@ -586,11 +815,7 @@ impl Draft {
         elements: Vec<Element>,
         before: Option<&str>,
     ) -> bool {
-        let first_new = next
-            .elements
-            .iter()
-            .position(|e| !self.is_fixed(&e.id))
-            .unwrap_or(next.elements.len());
+        let first_new = self.first_new_index(&next.elements);
         let wanted = before.and_then(|id| next.elements.iter().position(|e| e.id == id));
         let index = wanted.unwrap_or(next.elements.len()).max(first_new);
         let exact = wanted.is_none_or(|w| w >= first_new);
@@ -601,11 +826,7 @@ impl Draft {
     /// Adds elements at an index of the document. An index among elements already on the canvas
     /// is raised to the first new element, as `insert` does. Returns whether the index was kept.
     pub fn insert_at(&self, next: &mut Document, elements: Vec<Element>, index: usize) -> bool {
-        let first_new = next
-            .elements
-            .iter()
-            .position(|e| !self.is_fixed(&e.id))
-            .unwrap_or(next.elements.len());
+        let first_new = self.first_new_index(&next.elements);
         let at = index.max(first_new).min(next.elements.len());
         next.elements.splice(at..at, elements);
         at == index
@@ -637,15 +858,73 @@ impl Draft {
             return Ok(Change::default());
         }
         next.version = VERSION;
-        if let Err(e) = next.validate() {
+        // Both diffs up front (they change nothing): against the base for the patch the
+        // run will commit, against the current document for the change being accepted.
+        // The second also names every element whose stored form changed, which is what
+        // incremental validation and the name-clash check below are allowed to look at.
+        let (delete_ids, upsert_elements, _) = diff_internal(&self.base, &next);
+        let (removed, elements, raw_changed) = diff_internal(&self.document, &next);
+        // Validation. The first accepted change of a draft validates the whole document;
+        // later ones validate only the changed elements, the header and the bindings,
+        // because unchanged elements of a valid document stay valid. Anything the proof
+        // does not cover (a binding to a deleted element, a document changed behind this
+        // draft's back) falls back to the full validation.
+        let shape = (
+            self.document.elements.len(),
+            self.document.elements.as_ptr() as usize,
+        );
+        let incremental = self.validated && shape == (self.validated_len, self.validated_ptr);
+        if incremental {
+            match validate_incremental(&next, &raw_changed, &removed) {
+                Ok(()) => {}
+                Err(Incremental::Fallback) => {
+                    if let Err(e) = next.validate() {
+                        return refuse(e);
+                    }
+                }
+                Err(Incremental::Invalid(e)) => return refuse(e),
+            }
+        } else if let Err(e) = next.validate() {
             return refuse(e);
         }
         // An element id and a group name are looked up by the same word, so one name cannot be both.
         // Only a clash this change makes is refused; one a drawing already had is left alone.
-        // Every new clash is named at once, so one fix clears them all.
-        let before = name_clashes(&self.document);
-        let clashes: Vec<String> = name_clashes(&next)
-            .difference(&before)
+        // Only a changed element's id or group can make a new clash, so only those names
+        // are checked. Every new clash is named at once, so one fix clears them all.
+        let old_ids: HashSet<&str> = self
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        let old_groups: HashSet<&str> = self
+            .document
+            .elements
+            .iter()
+            .filter_map(|e| e.group.as_deref())
+            .collect();
+        let next_ids: HashSet<&str> = next.elements.iter().map(|e| e.id.as_str()).collect();
+        let next_groups: HashSet<&str> = next
+            .elements
+            .iter()
+            .filter_map(|e| e.group.as_deref())
+            .collect();
+        let mut candidates: Vec<&str> = Vec::new();
+        for &i in &raw_changed {
+            candidates.push(next.elements[i].id.as_str());
+            if let Some(group) = next.elements[i].group.as_deref() {
+                candidates.push(group);
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        let clashes: Vec<String> = candidates
+            .into_iter()
+            .filter(|name| {
+                next_ids.contains(name)
+                    && next_groups.contains(name)
+                    && !(old_ids.contains(name) && old_groups.contains(name))
+            })
             .map(|name| format!("{name:?}"))
             .collect();
         match clashes.as_slice() {
@@ -662,7 +941,6 @@ impl Draft {
                 ));
             }
         }
-        let (delete_ids, upsert_elements) = diff(&self.base, &next);
         // A lock set during this draft protects the element as much as one the person set
         // before it. Unlocking is the one change it accepts.
         if let Some(id) = patch_locked(&self.document, &delete_ids, &upsert_elements) {
@@ -678,13 +956,21 @@ impl Draft {
         if let Err(e) = self.scope.check_current(&self.base, &self.document, &patch) {
             return refuse(e);
         }
-        let (removed, elements) = diff(&self.document, &next);
         let change = Change {
             elements,
             removed,
             stage,
         };
-        self.document = next;
+        // Move the old document into the rollback slot instead of dropping it, so a
+        // failed call can put it back without having cloned anything. A second accepted
+        // change in the same call drops the intermediate document instead.
+        let previous = std::mem::replace(&mut self.document, next);
+        if self.undo_document.is_none() {
+            self.undo_document = Some(previous);
+        }
+        self.validated = true;
+        self.validated_len = self.document.elements.len();
+        self.validated_ptr = self.document.elements.as_ptr() as usize;
         self.steps += 1;
         self.strokes_since_look += change.elements.len() as u32;
         if stage.is_some() {
@@ -709,10 +995,11 @@ impl Draft {
     /// How much of the canvas the drawing uses: the larger of its share of the canvas width and of
     /// its height, so a long low drawing that spans the page still counts as large. 0 to 1.
     pub fn coverage(&self) -> Option<f32> {
+        let index = crate::geometry::Index::new(&self.document);
         let b = geometry::union_all(
             self.added()
                 .filter(|e| !e.hidden)
-                .map(|e| geometry::element_bounds(&self.document, e)),
+                .map(|e| geometry::element_bounds_with(&index, e)),
         )?;
         let c = self.canvas;
         if c[2] <= 0.0 || c[3] <= 0.0 {
@@ -726,6 +1013,14 @@ impl Draft {
 
 /// Deleted IDs, and new or changed elements in order. Applying it to the first document gives the second.
 pub fn diff(base: &Document, next: &Document) -> (Vec<String>, Vec<Element>) {
+    let (deleted, changed, _) = diff_internal(base, next);
+    (deleted, changed)
+}
+
+/// [`diff`], plus the indexes in `next` whose stored form differs from `base` at all.
+/// A change that only detaches a connector from a deleted element is raw-changed but is
+/// not an edit in the diff, which is what incremental validation needs to distinguish.
+fn diff_internal(base: &Document, next: &Document) -> (Vec<String>, Vec<Element>, Vec<usize>) {
     let kept: HashSet<&str> = next.elements.iter().map(|e| e.id.as_str()).collect();
     let old: HashMap<&str, &Element> = base.elements.iter().map(|e| (e.id.as_str(), e)).collect();
     let deleted: Vec<String> = base
@@ -735,42 +1030,90 @@ pub fn diff(base: &Document, next: &Document) -> (Vec<String>, Vec<Element>) {
         .map(|e| e.id.clone())
         .collect();
     let gone: HashSet<&str> = deleted.iter().map(String::as_str).collect();
-    let changed = next
-        .elements
-        .iter()
-        .filter(|e| match old.get(e.id.as_str()) {
-            None => true,
-            Some(before) if *before == *e => false,
+    let mut changed: Vec<Element> = Vec::new();
+    let mut raw_changed: Vec<usize> = Vec::new();
+    for (i, e) in next.elements.iter().enumerate() {
+        match old.get(e.id.as_str()) {
+            None => {
+                changed.push(e.clone());
+                raw_changed.push(i);
+            }
+            Some(before) if **before == *e => {}
             Some(before) => {
+                raw_changed.push(i);
                 // Deleting a shape detaches its connectors; that is part of the deletion, not an edit.
                 let mut detached = (*before).clone();
                 // A chart that cannot keep its rows counts as changed; the patch that deletes it is refused anyway.
                 match detach_deleted(base, &mut detached, &gone) {
-                    Ok(()) => detached != **e,
-                    Err(_) => true,
+                    Ok(()) => {
+                        if detached != *e {
+                            changed.push(e.clone());
+                        }
+                    }
+                    Err(_) => changed.push(e.clone()),
                 }
             }
-        })
-        .cloned()
-        .collect();
-    (deleted, changed)
+        }
+    }
+    (deleted, changed, raw_changed)
 }
 
-/// Names that are both an element id and a group name in a document. Ids and group names are
-/// both looked up by a word, so a word that is both would point at two things.
-fn name_clashes(document: &Document) -> BTreeSet<String> {
-    let groups: HashSet<&str> = document
-        .elements
-        .iter()
-        .filter_map(|e| e.group.as_deref())
-        .collect();
-    document
-        .elements
-        .iter()
-        .map(|e| e.id.as_str())
-        .filter(|id| groups.contains(id))
-        .map(str::to_owned)
-        .collect()
+/// Why an incremental validation could not decide: the caller must validate in full.
+enum Incremental {
+    Fallback,
+    Invalid(String),
+}
+
+/// Validates `next` given that the document it was diffed from was valid and only the
+/// elements at `raw_changed` differ (plus `removed` gone): the header, those elements,
+/// duplicate ids among them, and their bindings. Unchanged elements keep their validity;
+/// one still bound to a removed element is the one case this cannot prove, so it falls
+/// back to a full validation. Error strings match `Document::validate`.
+fn validate_incremental(
+    next: &Document,
+    raw_changed: &[usize],
+    removed: &[String],
+) -> Result<(), Incremental> {
+    next.validate_header().map_err(Incremental::Invalid)?;
+    let mut counts: HashMap<&str, usize> = HashMap::with_capacity(next.elements.len());
+    for e in &next.elements {
+        *counts.entry(e.id.as_str()).or_default() += 1;
+    }
+    for &i in raw_changed {
+        let e = &next.elements[i];
+        if e.id.is_empty()
+            || e.id.len() > 128
+            || counts.get(e.id.as_str()).copied().unwrap_or(0) > 1
+        {
+            return Err(Incremental::Invalid(
+                "Missing, duplicate, or overlong element ID".into(),
+            ));
+        }
+        next.validate_element(e).map_err(Incremental::Invalid)?;
+    }
+    let ids: HashSet<&str> = counts.keys().copied().collect();
+    for &i in raw_changed {
+        next.validate_binding(&next.elements[i], &ids)
+            .map_err(Incremental::Invalid)?;
+    }
+    if !removed.is_empty() {
+        let gone: HashSet<&str> = removed.iter().map(String::as_str).collect();
+        let changed: HashSet<usize> = raw_changed.iter().copied().collect();
+        for (i, e) in next.elements.iter().enumerate() {
+            if changed.contains(&i) {
+                continue;
+            }
+            if let Some(binding) = &e.bindings
+                && [&binding.start_id, &binding.end_id]
+                    .into_iter()
+                    .flatten()
+                    .any(|t| gone.contains(t.as_str()))
+            {
+                return Err(Incremental::Fallback);
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1425,5 +1768,190 @@ mod tests {
         assert!(store.undo());
         assert_eq!(store.document, base);
         assert!(!store.undo(), "exactly one step for the run");
+    }
+
+    /// Workload timings mirroring bench/crtalo_bench/perf.py: N labelled rects plus
+    /// N-1 bound arrows (2N-1 elements), built through the shapes tool in batches of
+    /// 200, then read back with get_state. Sizes are shape counts, not element counts.
+    /// Ignored: run the perf_workloads test with --ignored --nocapture (docs/features/perf.md).
+    #[test]
+    #[ignore = "performance harness; see docs/features/perf.md"]
+    fn perf_workloads() {
+        use std::time::Instant;
+        for n in [100usize, 500, 1000, 5000] {
+            let cols = ((n as f32 * 1.5).sqrt().ceil() as usize).clamp(1, 50);
+            let rows = n.div_ceil(cols);
+            let width = (cols * 150 + 80) as f32;
+            let height = (rows * 110 + 80) as f32;
+            let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+            d.canvas = [0.0, 0.0, width, height];
+            let shapes: Vec<serde_json::Value> = (0..n)
+                .map(|i| {
+                    let (r, c) = (i / cols, i % cols);
+                    json!({"id": format!("n{i}"), "kind": "rect",
+                           "at": [40 + c * 150, 40 + r * 110], "box": [110, 70],
+                           "label": format!("N{i}")})
+                })
+                .collect();
+            let arrows: Vec<serde_json::Value> = (0..n.saturating_sub(1))
+                .map(|i| json!({"id": format!("e{i}"), "from": format!("n{i}"), "to": format!("n{}", i + 1)}))
+                .collect();
+            let start = Instant::now();
+            for batch in shapes.chunks(200) {
+                run(&mut d, "shapes", json!({"shapes": batch}));
+            }
+            let shapes_ms = start.elapsed().as_secs_f64() * 1000.0;
+            let start = Instant::now();
+            for batch in arrows.chunks(200) {
+                run(&mut d, "shapes", json!({"arrows": batch}));
+            }
+            let arrows_ms = start.elapsed().as_secs_f64() * 1000.0;
+            let start = Instant::now();
+            run(&mut d, "get_state", json!({}));
+            let state_ms = start.elapsed().as_secs_f64() * 1000.0;
+            let start = Instant::now();
+            let cloned = d.clone();
+            let clone_ms = start.elapsed().as_secs_f64() * 1000.0;
+            eprintln!(
+                "PERF shapes={n} elements={} shapes_ms={shapes_ms:.1} arrows_ms={arrows_ms:.1} build_ms={:.1} get_state_ms={state_ms:.1} draft_clone_ms={clone_ms:.1}",
+                d.document.elements.len(),
+                shapes_ms + arrows_ms,
+            );
+            assert_eq!(cloned.document.elements.len(), d.document.elements.len());
+        }
+    }
+
+    #[test]
+    fn a_checkpoint_rolls_back_an_accepted_change_without_cloning_the_draft() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "a", "kind": "rect", "at": [0, 0], "box": [10, 10]}]}),
+        );
+        let checkpoint = d.checkpoint();
+        let mut next = d.document.clone();
+        next.elements[0].x = 500.0;
+        d.accept(next, None, &mut Recorder::default()).unwrap();
+        assert_eq!(d.element("a").unwrap().x, 500.0);
+        assert_eq!(d.steps, 2);
+        d.rollback(checkpoint);
+        assert_eq!(d.element("a").unwrap().x, 0.0);
+        assert_eq!(d.steps, 1);
+        // And a committed checkpoint keeps the change.
+        let checkpoint = d.checkpoint();
+        let mut next = d.document.clone();
+        next.elements[0].x = 700.0;
+        d.accept(next, None, &mut Recorder::default()).unwrap();
+        d.commit_checkpoint(checkpoint);
+        assert_eq!(d.element("a").unwrap().x, 700.0);
+    }
+
+    #[test]
+    fn a_failed_call_rolls_back_the_document_and_the_id_counter() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "a", "kind": "rect", "at": [0, 0], "box": [10, 10]}]}),
+        );
+        let before = d.document.clone();
+        fails(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"kind": "rect", "at": [50, 0], "box": [10, 10]},
+                {"kind": "banana", "at": [90, 0], "box": [10, 10]}
+            ]}),
+        );
+        assert_eq!(d.document, before);
+        assert_eq!(d.next, 0, "the failed call spent no ids");
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"kind": "rect", "at": [50, 0], "box": [10, 10]}]}),
+        );
+        assert!(d.element("s1").is_some(), "the retry gets the first id");
+    }
+
+    #[test]
+    fn incremental_validation_still_refuses_an_invalid_change() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "a", "kind": "rect", "at": [0, 0], "box": [10, 10]}]}),
+        );
+        let mut next = d.document.clone();
+        next.elements[0].style.stroke = "not-a-colour".into();
+        let error = d
+            .accept(next, None, &mut Recorder::default())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Invalid geometry"), "{error}");
+        assert_ne!(d.element("a").unwrap().style.stroke, "not-a-colour");
+    }
+
+    #[test]
+    fn incremental_validation_falls_back_when_an_unchanged_arrow_loses_its_shape() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes": [
+                    {"id": "a", "kind": "rect", "at": [0, 0], "box": [10, 10]},
+                    {"id": "b", "kind": "rect", "at": [100, 0], "box": [10, 10]}
+                ],
+                "arrows": [{"id": "ab", "from": "a", "to": "b"}]
+            }),
+        );
+        // Delete b without detaching its arrow: only the full validation sees the
+        // dangling binding, so the incremental check must fall back to it.
+        let mut next = d.document.clone();
+        next.elements.retain(|e| e.id != "b");
+        let error = d
+            .accept(next, None, &mut Recorder::default())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Invalid connector binding"), "{error}");
+        assert!(d.element("b").is_some());
+    }
+
+    #[test]
+    fn a_document_changed_behind_the_drafts_back_is_validated_in_full() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "a", "kind": "rect", "at": [0, 0], "box": [10, 10]}]}),
+        );
+        let mut bad = Element::new("rect", 0.0, 0.0);
+        bad.id = "bad".into();
+        bad.style.stroke = "nope".into();
+        d.document.elements.push(bad);
+        // A valid change elsewhere must not smuggle the pushed element past validation:
+        // its length changed the document's shape, so accept validates in full.
+        let mut next = d.document.clone();
+        next.elements[0].x = 9.0;
+        let error = d
+            .accept(next, None, &mut Recorder::default())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Invalid geometry"), "{error}");
+    }
+
+    #[test]
+    fn reserved_ids_skip_taken_ids_groups_and_the_batch() {
+        let mut taken_box = Element::new("rect", 0.0, 0.0);
+        taken_box.id = "s1".into();
+        let mut grouped = Element::new("rect", 20.0, 0.0);
+        grouped.id = "other".into();
+        grouped.group = Some("s2".into());
+        let mut document = Document::default();
+        document.elements = vec![taken_box, grouped];
+        let mut d = Draft::new(document, 0, Profile::Headless, Mode::Diagram);
+        let ids = d.reserve_ids(2, &["s3".into()]);
+        assert_eq!(ids, ["s4", "s5"]);
     }
 }

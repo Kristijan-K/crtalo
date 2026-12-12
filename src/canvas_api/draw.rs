@@ -520,6 +520,10 @@ fn stroke(id: String, line: &Line, look: &Look, draft: &Draft) -> Element {
 
 /// What every drawing call reports back.
 pub(super) fn receipt(draft: &Draft, ids: &[String], warnings: Vec<Value>) -> ToolResult {
+    // One shared index resolves every new arrow's bounds, instead of one index of the
+    // whole document per arrow.
+    let wanted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let index = crate::geometry::Index::new(&draft.document);
     let mut per_element = serde_json::Map::new();
     let mut groups = serde_json::Map::new();
     let mut rects = Vec::new();
@@ -527,9 +531,9 @@ pub(super) fn receipt(draft: &Draft, ids: &[String], warnings: Vec<Value>) -> To
         .document
         .elements
         .iter()
-        .filter(|e| ids.contains(&e.id))
+        .filter(|e| wanted.contains(e.id.as_str()))
     {
-        let b = geometry::element_bounds(&draft.document, e);
+        let b = geometry::element_bounds_with(&index, e);
         rects.push(b);
         if per_element.len() < 60 {
             per_element.insert(e.id.clone(), json!(geometry::report(b)));

@@ -1,9 +1,9 @@
 //! Diagram shapes with bound connectors, and alignment.
 use super::args::{self, End, Field, Object, Problems, at};
-use super::draw::{Look, check_id, fields, parent, receipt, text_width};
+use super::draw::{Look, fields, parent, receipt, text_width};
 use super::{Draft, Host, Mode, Outcome, ToolResult, geometry, marks, review};
 use crate::render::text::{fit_text_box, height_needed};
-use crate::scene::{Author, Bindings, Document, Element, FillStyle, Font, Route, arrow_points};
+use crate::scene::{Author, Bindings, Document, Element, FillStyle, Font, Route};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -108,12 +108,60 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     if list.is_empty() && links.is_empty() && problems.is_empty() {
         problems.add("arguments", "give shapes, arrows or both");
     }
+    // One index pass for the whole batch: explicit-id checks, parent lookups and arrow
+    // ends used to rescan the document (and the base) for every item made.
+    // Positions, not references, so the draft stays borrowable for new ids below.
+    let doc_by_id: HashMap<String, usize> = draft
+        .document
+        .elements
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id.clone(), i))
+        .collect();
+    // Owned keys, like doc_by_id: the draft is borrowed mutably for new ids below.
+    let taken_ids: HashSet<String> = draft
+        .document
+        .elements
+        .iter()
+        .map(|e| e.id.clone())
+        .chain(draft.base.elements.iter().map(|e| e.id.clone()))
+        .collect();
+    let explicit_ids: Vec<String> = list
+        .iter()
+        .chain(links.iter())
+        .filter_map(|item| item.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    let auto_count = list
+        .iter()
+        .chain(links.iter())
+        .filter(|item| item.get("id").and_then(Value::as_str).is_none())
+        .count();
+    let mut auto_ids: std::collections::VecDeque<String> =
+        draft.reserve_ids(auto_count, &explicit_ids).into();
+    let shape_item_fields = shape_fields(SHAPE);
+    let arrow_item_fields = shape_fields(ARROW);
+    // check_id against the prebuilt taken set, with the same refusals.
+    let check_taken = |id: &str,
+                       path: String,
+                       fresh: &mut HashSet<String>,
+                       problems: &mut Problems| {
+        if id.starts_with('-') || id.contains([',', '"', '\\']) {
+            problems.add(path, "ids may not start with - or contain , \" or \\");
+        } else if taken_ids.contains(id) {
+            problems.add(
+                path,
+                format!("{id:?} is already used; leave id out, or change that element with revise"),
+            );
+        } else if !fresh.insert(id.to_owned()) {
+            problems.add(path, format!("{id:?} is used twice in this call"));
+        }
+    };
     let mut made: Vec<Element> = Vec::new();
     let mut lane_parents: Vec<(String, String)> = Vec::new();
     let mut fresh = HashSet::new();
     for (i, item) in list.iter().enumerate() {
         let path = at("shapes", i);
-        let mut object = Object::read(item, &path, &shape_fields(SHAPE), &mut problems);
+        let mut object = Object::read(item, &path, &shape_item_fields, &mut problems);
         if object.get("kind").and_then(Value::as_str) == Some("scene") {
             problems.add(
                 object.path("kind"),
@@ -156,7 +204,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let rotation = object.number("rotation", -360.0..=360.0, &mut problems);
         let id = object.id("id", &mut problems);
         if let Some(id) = &id {
-            check_id(draft, id, object.path("id"), &mut fresh, &mut problems);
+            check_taken(id, object.path("id"), &mut fresh, &mut problems);
         }
         let limit = -args::MAX_COORDINATE..=args::MAX_COORDINATE;
         let corner = object.point("at", &mut problems).or_else(|| {
@@ -256,7 +304,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
         e.id = match id {
             Some(id) => id,
-            None => draft.new_id(),
+            None => auto_ids.pop_front().unwrap_or_else(|| draft.new_id()),
         };
         // A frame is labelled "Frame" by default in the editor; from this tool it has a label only when
         // one is given, so a slide shows no tag unless the caller asks for one.
@@ -285,11 +333,19 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         made.push(e);
     }
     let made_ids: HashSet<String> = made.iter().map(|e| e.id.clone()).collect();
+    let mut made_by_id: HashMap<String, usize> = HashMap::new();
+    for (i, e) in made.iter().enumerate() {
+        made_by_id.insert(e.id.clone(), i);
+    }
     for (child, parent) in lane_parents {
-        if !made
-            .iter()
-            .chain(draft.document.elements.iter())
-            .any(|e| e.id == parent && e.kind == "lane")
+        if !lookup(
+            &parent,
+            &made,
+            &made_by_id,
+            &draft.document.elements,
+            &doc_by_id,
+        )
+        .is_some_and(|e| e.kind == "lane")
         {
             problems.add(
                 "shapes.parent",
@@ -298,9 +354,10 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 ),
             );
         }
-        if made
-            .iter()
-            .any(|e| e.id == child && matches!(e.kind.as_str(), "lane" | "line" | "arrow"))
+        if made_by_id
+            .get(&child)
+            .map(|&i| &made[i])
+            .is_some_and(|e| matches!(e.kind.as_str(), "lane" | "line" | "arrow"))
         {
             problems.add(
                 "shapes.parent",
@@ -310,10 +367,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     }
     for e in &made {
         if let Some(id) = &e.parent {
-            let target = made
-                .iter()
-                .find(|other| &other.id == id)
-                .or_else(|| draft.element(id));
+            let target = lookup(id, &made, &made_by_id, &draft.document.elements, &doc_by_id);
             if target.is_none() {
                 problems.add("shapes.parent", format!("no parent {id:?}"));
             }
@@ -327,7 +381,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     }
     for (i, item) in links.iter().enumerate() {
         let path = at("arrows", i);
-        let mut object = Object::read(item, &path, &shape_fields(ARROW), &mut problems);
+        let mut object = Object::read(item, &path, &arrow_item_fields, &mut problems);
         object.flatten("style", STYLE, &mut problems);
         let look = Look::read(&object, &mut problems).or(&Look {
             fill: None,
@@ -356,10 +410,8 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                         problems.add(object.path(name), "field anchor needs an element id");
                         return None;
                     };
-                    let table = made
-                        .iter()
-                        .find(|e| e.id == id)
-                        .or_else(|| draft.element(id));
+                    let table =
+                        lookup(id, &made, &made_by_id, &draft.document.elements, &doc_by_id);
                     let row = table
                         .and_then(|e| e.table.as_ref())
                         .and_then(|t| t.row_ids.iter().position(|f| f == field));
@@ -379,7 +431,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             });
             if let Some(End::Element(id, _)) = &end
                 && !made_ids.contains(id)
-                && draft.element(id).is_none()
+                && doc_by_id.get(id.as_str()).is_none()
             {
                 let known = made_ids
                     .iter()
@@ -409,7 +461,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         };
         let id = object.id("id", &mut problems);
         if let Some(id) = &id {
-            check_id(draft, id, object.path("id"), &mut fresh, &mut problems);
+            check_taken(id, object.path("id"), &mut fresh, &mut problems);
         }
         let [from, to] = ends.as_slice() else {
             continue;
@@ -417,11 +469,10 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let mut binding = Bindings::default();
         let place = |end: &End| match end {
             End::Point(p) => *p,
-            End::Element(id, _) => made
-                .iter()
-                .find(|e| &e.id == id)
-                .or_else(|| draft.element(id))
-                .map_or([0.0, 0.0], |e| [e.x + e.w / 2.0, e.y + e.h / 2.0]),
+            End::Element(id, _) => {
+                lookup(id, &made, &made_by_id, &draft.document.elements, &doc_by_id)
+                    .map_or([0.0, 0.0], |e| [e.x + e.w / 2.0, e.y + e.h / 2.0])
+            }
         };
         let mut points = vec![place(from)];
         points.extend(via);
@@ -439,7 +490,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let mut e = Element::new("arrow", 0.0, 0.0);
         e.id = match id {
             Some(id) => id,
-            None => draft.new_id(),
+            None => auto_ids.pop_front().unwrap_or_else(|| draft.new_id()),
         };
         super::draw::set_line(&mut e, &super::draw::Line::Points(points, Vec::new()));
         if binding != Bindings::default() {
@@ -454,6 +505,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         e.style.arrow_start = tail;
         e.parent = on.clone();
         look.apply(&mut e, draft);
+        made_by_id.insert(e.id.clone(), made.len());
         made.push(e);
     }
     problems.check()?;
@@ -470,14 +522,29 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     Ok(receipt(draft, &ids, warnings))
 }
 
+/// An element made by this call first, then one already on the canvas.
+fn lookup<'a>(
+    id: &str,
+    made: &'a [Element],
+    made_by_id: &HashMap<String, usize>,
+    doc_elements: &'a [Element],
+    doc_by_id: &HashMap<String, usize>,
+) -> Option<&'a Element> {
+    made_by_id
+        .get(id)
+        .map(|&i| &made[i])
+        .or_else(|| doc_by_id.get(id).map(|&i| &doc_elements[i]))
+}
+
 /// Labels that cannot show in full in the box they were given, with the box height they need.
 fn label_fit(draft: &Draft, ids: &[String]) -> Vec<Value> {
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut boxes = Vec::new();
     for e in draft
         .document
         .elements
         .iter()
-        .filter(|e| ids.contains(&e.id))
+        .filter(|e| wanted.contains(e.id.as_str()))
         // A connector's label is not held by a box the caller can size, so there is nothing to fix.
         .filter(|e| !matches!(e.kind.as_str(), "arrow" | "line"))
     {
@@ -495,48 +562,122 @@ fn label_fit(draft: &Draft, ids: &[String]) -> Vec<Value> {
 }
 
 /// Store the resolved endpoints without turning automatic routes into fixed waypoints.
+/// One shared index resolves every new arrow; resolving each used to rebuild an index
+/// of the whole document per arrow, and finding each by id rescanned it per arrow.
 fn settle_arrows(document: &mut Document, ids: &[String]) {
-    let resolved: Vec<(String, Vec<[f32; 2]>)> = document
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let index = crate::geometry::Index::new(document);
+    let resolved: Vec<(usize, Vec<[f32; 2]>)> = document
         .elements
         .iter()
-        .filter(|e| ids.contains(&e.id) && e.kind == "arrow")
-        .map(|e| {
-            let path = arrow_points(document, e);
+        .enumerate()
+        .filter(|(_, e)| wanted.contains(e.id.as_str()) && e.kind == "arrow")
+        .filter_map(|(i, e)| {
+            let path = crate::geometry::arrow_points_with(&index, e);
             let mut points: Vec<_> = e.points.iter().map(|&[x, y]| [e.x + x, e.y + y]).collect();
+            if points.len() < 2 || path.len() < 2 {
+                return None;
+            }
             let last = points.len() - 1;
             points[0] = path[0];
-            points[last] = path[path.len() - 1];
-            (e.id.clone(), points)
+            points[last] = *path.last().unwrap();
+            Some((i, points))
         })
         .collect();
-    for (id, points) in resolved {
-        if let Some(e) = document.elements.iter_mut().find(|e| e.id == id) {
-            super::draw::set_line(e, &super::draw::Line::Points(points, Vec::new()));
-        }
+    for (i, points) in resolved {
+        super::draw::set_line(
+            &mut document.elements[i],
+            &super::draw::Line::Points(points, Vec::new()),
+        );
     }
 }
 
 /// New shapes that cover each other or something already there.
 fn overlapping(draft: &Draft, ids: &[String]) -> Option<Value> {
     use super::geometry as g;
-    let solid = |e: &&Element| {
+    let solid = |e: &Element| {
         !matches!(
             e.kind.as_str(),
             "freehand" | "line" | "arrow" | "text" | "frame" | "lane" | "image" | "code"
         ) && !e.hidden
     };
-    let all: Vec<&Element> = draft.document.elements.iter().filter(solid).collect();
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let all: Vec<&Element> = draft
+        .document
+        .elements
+        .iter()
+        .filter(|e| solid(e))
+        .collect();
+    // A uniform grid over the solid boxes: a new box can only partly cover boxes in its
+    // own cells (or the few boxes too large for the grid). Pairs are still reported in
+    // the same order as comparing every pair in document order: new boxes in document
+    // order, partners in document order within each.
+    const CELL: f32 = 256.0;
+    const MAX_CELLS: i64 = 64;
+    let cell_range = |e: &Element| -> Option<(i64, i64, i64, i64)> {
+        let x0 = (e.x / CELL).floor() as i64;
+        let x1 = ((e.x + e.w) / CELL).floor() as i64;
+        let y0 = (e.y / CELL).floor() as i64;
+        let y1 = ((e.y + e.h) / CELL).floor() as i64;
+        ((x1 - x0 + 1).saturating_mul(y1 - y0 + 1) <= MAX_CELLS).then_some((x0, y0, x1, y1))
+    };
+    let mut buckets: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let mut big: Vec<usize> = Vec::new();
+    for (i, e) in all.iter().enumerate() {
+        match cell_range(e) {
+            Some((x0, y0, x1, y1)) => {
+                for cx in x0..=x1 {
+                    for cy in y0..=y1 {
+                        buckets.entry((cx, cy)).or_default().push(i);
+                    }
+                }
+            }
+            None => big.push(i),
+        }
+    }
     let mut found = Vec::new();
-    for a in all.iter().filter(|e| ids.contains(&e.id)) {
-        for b in &all {
-            if a.id == b.id || (ids.contains(&b.id) && a.id > b.id) {
+    let mut seen = vec![0u32; all.len()];
+    let mut stamp = 0u32;
+    'outer: for a in all.iter().filter(|e| wanted.contains(e.id.as_str())) {
+        stamp += 1;
+        let mut candidates: Vec<usize> = Vec::new();
+        match cell_range(a) {
+            Some((x0, y0, x1, y1)) => {
+                for cx in x0..=x1 {
+                    for cy in y0..=y1 {
+                        if let Some(cell) = buckets.get(&(cx, cy)) {
+                            for &i in cell {
+                                if seen[i] != stamp {
+                                    seen[i] = stamp;
+                                    candidates.push(i);
+                                }
+                            }
+                        }
+                    }
+                }
+                for &i in &big {
+                    if seen[i] != stamp {
+                        seen[i] = stamp;
+                        candidates.push(i);
+                    }
+                }
+            }
+            None => candidates.extend(0..all.len()),
+        }
+        candidates.sort_unstable();
+        for &i in &candidates {
+            if found.len() >= 6 {
+                break 'outer;
+            }
+            let b = all[i];
+            if a.id == b.id || (wanted.contains(b.id.as_str()) && a.id > b.id) {
                 continue;
             }
             let (ra, rb) = ([a.x, a.y, a.w, a.h], [b.x, b.y, b.w, b.h]);
             let shared = g::overlap_area(ra, rb);
             let smaller = g::area(ra).min(g::area(rb));
             // Something wholly inside is usually a nested component.
-            if shared > smaller * 0.05 && shared < smaller * 0.98 && found.len() < 6 {
+            if shared > smaller * 0.05 && shared < smaller * 0.98 {
                 found.push(json!([a.id, b.id]));
             }
         }
@@ -637,9 +778,15 @@ pub(super) fn layout_align(
     }
     problems.check()?;
     let grid = draft.document.meta.grid_size;
+    let by_id: HashMap<&str, &Element> = draft
+        .document
+        .elements
+        .iter()
+        .map(|e| (e.id.as_str(), e))
+        .collect();
     let elements: Vec<Element> = ids
         .iter()
-        .filter_map(|id| draft.element(id).cloned())
+        .filter_map(|id| by_id.get(id.as_str()).map(|e| (*e).clone()))
         .collect();
     let Some(first) = elements.first() else {
         return Ok(ToolResult::error("Unknown or empty ids"));
@@ -802,7 +949,7 @@ mod tests {
         );
         let call = d.element("call").unwrap();
         assert!(
-            arrow_points(&d.document, call)[1][1] > 200.0,
+            crate::geometry::arrow_points(&d.document, call)[1][1] > 200.0,
             "connectors follow"
         );
         assert_eq!(d.group("x"), "x");
@@ -1208,5 +1355,61 @@ mod mark_tests {
         );
         assert!(error.contains("nope"), "{error}");
         assert!(error.contains("job, lead, covid"), "{error}");
+    }
+
+    #[test]
+    fn auto_ids_avoid_the_explicit_ids_of_the_same_batch() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"kind": "rect", "at": [0, 0], "box": [10, 10]},
+                {"id": "s1", "kind": "rect", "at": [50, 0], "box": [10, 10]}
+            ]}),
+        );
+        assert!(d.element("s2").is_some(), "the unnamed box took s2");
+        assert!(d.element("s1").is_some(), "the named box kept s1");
+    }
+
+    #[test]
+    fn overlap_warnings_report_pairs_in_document_order() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        d.canvas = [0.0, 0.0, 2000.0, 2000.0];
+        let value = run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"id": "a", "kind": "rect", "at": [0, 0], "box": [100, 100]},
+                {"id": "b", "kind": "rect", "at": [50, 0], "box": [100, 100]},
+                {"id": "c", "kind": "rect", "at": [500, 0], "box": [100, 100]}
+            ]}),
+        );
+        let warnings = value["warnings"].as_array().unwrap();
+        let overlap = warnings
+            .iter()
+            .find(|w| w["code"] == "shapes_overlap")
+            .expect("a and b partly cover each other");
+        assert_eq!(overlap["pairs"], json!([["a", "b"]]));
+    }
+
+    #[test]
+    fn overlap_warnings_find_a_box_too_large_for_the_grid() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        d.canvas = [0.0, 0.0, 4000.0, 3000.0];
+        let value = run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"id": "big", "kind": "rect", "at": [0, 0], "box": [3000, 2000]},
+                {"id": "edge", "kind": "rect", "at": [2950, 500], "box": [100, 100]}
+            ]}),
+        );
+        let warnings = value["warnings"].as_array().unwrap();
+        let overlap = warnings
+            .iter()
+            .find(|w| w["code"] == "shapes_overlap")
+            .expect("edge hangs halfway out of big");
+        assert_eq!(overlap["pairs"], json!([["big", "edge"]]));
     }
 }
