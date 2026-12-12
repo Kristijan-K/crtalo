@@ -17,6 +17,10 @@ Expectations (examples) and fixtures may also declare:
 - ``engine``: "ts" or "rust" to force a script engine, or null. A ts
   expectation with no bun/node runtime is an explicit SKIP (reported with
   its reason and counted), never a silent pass;
+- ``engines``: ["ts", "rust", ...] to replay the same example once per
+  engine, checking the same assertions and reference PNG on every run (a
+  ts run with no runtime is an explicit SKIP for that engine only). Use
+  either ``engine`` or ``engines``, not both;
 - ``reference``: {png, pixel_tolerance, max_differing_share} naming a PNG
   under bench/references/ (examples) or bench/fixtures/references/
   (fixtures). Every shipped example declares one; a missing or oversized
@@ -142,6 +146,15 @@ def _validate_expectation_bits(name, spec, expect, references_dir=None):
                 problems.append(f"{name}: image fixture {image_path} is not a PNG")
     if expect.get("engine") not in (None, "ts", "rust", "any"):
         problems.append(f"{name}: engine must be null, ts, rust or any, got {expect.get('engine')!r}")
+    engines = expect.get("engines")
+    if engines is not None:
+        if expect.get("engine") not in (None, "any"):
+            problems.append(f"{name}: declare either engine or engines, not both")
+        if (not isinstance(engines, list) or not engines
+                or any(e not in ("ts", "rust") for e in engines)
+                or len(set(engines)) != len(engines)):
+            problems.append(f"{name}: engines must be a non-empty list of distinct "
+                            f"'ts'/'rust' values, got {engines!r}")
     return problems
 
 
@@ -354,22 +367,47 @@ def run_examples(binary, examples_dir, expectations, only=None, out_root=None,
         spec = dict(examples[name])
         spec["_name"] = name
         expect = (expectations or {}).get(name) or {}
-        engine = expect.get("engine") if expect.get("engine") in ("ts", "rust") else None
-        if engine == "ts" and not _ts_runtime_available():
-            results.append(_ts_skip_result(name, engine))
-            continue
-        run_root = pathlib.Path(out_root) / name if out_root else None
-        record, failures = _run_one(binary, spec, expect,
-                                    run_root, skip_video, wait_timeout, engine=engine)
-        reference, ref_failures = _apply_reference(record, expect.get("reference"),
-                                                   references_dir, update=update_references,
-                                                   skip=skip_reference)
-        failures += ref_failures
-        results.append({"id": name, "ok": not failures, "skipped": False, "failures": failures,
-                        "meta": _summary_meta(record), "exports": record["exports"],
-                        "reference": reference,
-                        "document_path": record.get("document_path"),
-                        "service_version": record.get("service_version")})
+        # One run, or one run per declared engine ("engines"): every run is
+        # checked against the same assertions and reference PNG, so a portable
+        # script example is proven on each engine it declares.
+        declared = expect.get("engines")
+        if isinstance(declared, list) and declared:
+            engines = [e for e in declared if e in ("ts", "rust")]
+        elif expect.get("engine") in ("ts", "rust"):
+            engines = [expect["engine"]]
+        else:
+            engines = [None]
+        reference_updated = False
+        for engine in engines:
+            if engine == "ts" and not _ts_runtime_available():
+                skipped = _ts_skip_result(name, engine)
+                skipped["id"] = name
+                results.append(skipped)
+                continue
+            run_root = pathlib.Path(out_root) / name / engine if out_root and engine else (
+                pathlib.Path(out_root) / name if out_root else None)
+            # The engine check in _check_expectations reads `engine`; a run
+            # forced to one engine of several must answer for that engine.
+            run_expect = dict(expect)
+            run_expect.pop("engines", None)
+            run_expect["engine"] = engine
+            record, failures = _run_one(binary, spec, run_expect,
+                                        run_root, skip_video, wait_timeout, engine=engine)
+            # Updating references copies the first run's render; later engines
+            # compare against it like any other run.
+            reference, ref_failures = _apply_reference(
+                record, expect.get("reference"), references_dir,
+                update=update_references and not reference_updated,
+                skip=skip_reference)
+            if (reference or {}).get("updated"):
+                reference_updated = True
+            failures += ref_failures
+            results.append({"id": name, "engine": engine, "ok": not failures,
+                            "skipped": False, "failures": failures,
+                            "meta": _summary_meta(record), "exports": record["exports"],
+                            "reference": reference,
+                            "document_path": record.get("document_path"),
+                            "service_version": record.get("service_version")})
     skipped = sum(1 for r in results if r.get("skipped"))
     return {"kind": "examples", "binary": binary, "missing": missing,
             "results": results, "ok": all(r["ok"] for r in results) and not missing,

@@ -581,6 +581,7 @@ Reusable masters (saved definitions, not on the canvas), linked instances (concr
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required (the drawing id, and for element ops `element_id` names the element). Editor/live direct calls may use `id` for the element; scripts always use `element_id`. |
+| `preview` | Headless only, mutating ops only: dry-run — save nothing; the reply carries added/modified/deleted ids, `library_changes`, warnings, before/after pictures and a `preview_token` to commit with `apply_preview`. |
 | `op` | `list`, `get`, `create`, `insert`, `update`, `set_param`, `reset`, `detach`, `adopt`, `rename_master`, `delete_master`, `add_port`, `rename_port`, `move_port`, `remove_port`, `bind_port`, `define_token`, `set_token`, `rename_token`, `delete_token`, `define_style`, `update_style`, `apply_style`, `remove_style`, `clear_style`, `propagate`, `export_library`, `import_library`. |
 | `master` | Master id or name: `insert`, the port ops, `rename_master`, `delete_master`, `get` by master, and names in `masters` for export. |
 | `name` | By op: the new component name (`create`), a parameter name (`set_param`), a port name, a token name, or a style name (`define_style`). |

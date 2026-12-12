@@ -62,7 +62,28 @@ pub(super) const EDITING_TOOLS: &[&str] = &[
     "edit_content",
     "timeline_edit",
     "chart_edit",
+    // Mutating ops only: the read-only components ops (list, get, export_library)
+    // refuse preview:true in drawing_preview, like other read-only tools.
+    "components",
 ];
+
+/// The read-only components ops: they change nothing to save, so preview:true
+/// on them is refused by name rather than minted a token.
+pub(super) const COMPONENTS_READ_ONLY_OPS: &[&str] = &["list", "get", "export_library"];
+
+/// Why a preview of this call must be refused by name, if it must: a read-only
+/// components op previewed directly. None for every other call.
+pub(super) fn refusal(name: &str, args: &Value) -> Option<String> {
+    if name == "components"
+        && let Some(op) = args.get("op").and_then(Value::as_str)
+        && COMPONENTS_READ_ONLY_OPS.contains(&op)
+    {
+        return Some(format!(
+            "preview:true is not supported for the read-only components op {op:?}: it changes nothing to save, so call it normally (list, get and export_library are read-only; mutating ops such as define_token, create and insert accept preview:true)"
+        ));
+    }
+    None
+}
 
 const PREVIEWS: &str = "previews";
 const STAGING: &str = "preview-staging";
@@ -98,6 +119,11 @@ pub(super) struct PreviewRecord {
     added: Vec<String>,
     modified: Vec<String>,
     deleted: Vec<String>,
+    /// A concise masters/tokens/named-styles change summary, when a run changed
+    /// any: metadata-only edits (define_token, create, define_style, ...) move
+    /// no element ids, so the element diff alone would read as "nothing".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library_changes: Option<Value>,
     warnings: Vec<Value>,
     sidecar_changed: bool,
     last_picture_b64: Option<String>,
@@ -208,6 +234,85 @@ pub(super) fn diff_ids(
     (added, modified, deleted)
 }
 
+/// How many names of one kind a preview summary lists; past this the list is
+/// truncated, so an import of a whole library cannot flood the reply.
+const LIBRARY_SUMMARY_CAP: usize = 20;
+
+/// The masters, tokens and named styles a run added, changed or deleted between
+/// two documents, by name — masters and styles by id (a rename is a change to
+/// the same entry), tokens by name (a rename reads as a deletion plus an
+/// addition). None when the base library did not change, so ordinary previews
+/// carry no extra field.
+pub(super) fn library_summary(before: &Document, after: &Document) -> Option<Value> {
+    fn diff<T: PartialEq>(
+        old: &[T],
+        new: &[T],
+        key: impl Fn(&T) -> &str,
+        name: impl Fn(&T) -> &str,
+    ) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let mut added = Vec::new();
+        let mut modified = Vec::new();
+        for item in new {
+            match old.iter().find(|was| key(was) == key(item)) {
+                None => added.push(name(item).to_owned()),
+                Some(was) if *was != *item => modified.push(name(item).to_owned()),
+                Some(_) => {}
+            }
+        }
+        let deleted = old
+            .iter()
+            .filter(|was| !new.iter().any(|item| key(item) == key(was)))
+            .map(|was| name(was).to_owned())
+            .collect();
+        (added, modified, deleted)
+    }
+    fn capped(mut names: Vec<String>) -> Vec<String> {
+        names.truncate(LIBRARY_SUMMARY_CAP);
+        names
+    }
+    let (masters_added, masters_modified, masters_deleted) = diff(
+        &before.components,
+        &after.components,
+        |m| &m.id,
+        |m| &m.name,
+    );
+    let (tokens_added, tokens_modified, tokens_deleted) =
+        diff(&before.tokens, &after.tokens, |t| &t.name, |t| &t.name);
+    let (styles_added, styles_modified, styles_deleted) = diff(
+        &before.named_styles,
+        &after.named_styles,
+        |s| &s.id,
+        |s| &s.name,
+    );
+    let any = [
+        &masters_added,
+        &masters_modified,
+        &masters_deleted,
+        &tokens_added,
+        &tokens_modified,
+        &tokens_deleted,
+        &styles_added,
+        &styles_modified,
+        &styles_deleted,
+    ]
+    .iter()
+    .any(|list| !list.is_empty());
+    if !any {
+        return None;
+    }
+    Some(json!({
+        "masters_added": capped(masters_added),
+        "masters_modified": capped(masters_modified),
+        "masters_deleted": capped(masters_deleted),
+        "tokens_added": capped(tokens_added),
+        "tokens_modified": capped(tokens_modified),
+        "tokens_deleted": capped(tokens_deleted),
+        "styles_added": capped(styles_added),
+        "styles_modified": capped(styles_modified),
+        "styles_deleted": capped(styles_deleted),
+    }))
+}
+
 /// The warnings a tool result carries, as a flat list.
 pub(super) fn warnings_of(value: &Value) -> Vec<Value> {
     let mut out = Vec::new();
@@ -276,6 +381,7 @@ pub(super) fn build(
         added,
         modified,
         deleted,
+        library_changes: library_summary(before_doc, &draft.document),
         warnings: pending.warnings,
         sidecar_changed,
         last_picture_b64: pending
@@ -305,6 +411,7 @@ pub(super) fn decorate(
     before_image: bool,
     after_image: bool,
     image_error: Option<String>,
+    library_changes: Option<&Value>,
 ) {
     let mut changed: Vec<String> = added.to_vec();
     changed.extend(modified.iter().cloned());
@@ -332,6 +439,12 @@ pub(super) fn decorate(
     }
     if let Some(error) = image_error {
         fields["preview_image_error"] = json!(error);
+    }
+    // A metadata-only library change moves no element ids; name it anyway, or
+    // the reply reads as an empty diff for a token that would change masters,
+    // tokens or named styles when applied.
+    if let Some(changes) = library_changes {
+        fields["library_changes"] = changes.clone();
     }
     if !matches!(value.as_object(), Some(map) if map.contains_key("warnings")) {
         fields["warnings"] = json!(warnings);
@@ -621,7 +734,7 @@ pub(super) fn apply_preview_call(s: &Service, args: &Value) -> Result<Value, Val
         };
         write_preview(s, &dir, &id, &mut job, &picture)?;
     }
-    Ok(ToolResult::ok(json!({
+    let mut applied = json!({
         "id": id,
         "applied_preview": true,
         "preview_token": token,
@@ -636,14 +749,22 @@ pub(super) fn apply_preview_call(s: &Service, args: &Value) -> Result<Value, Val
         "deleted": record.deleted,
         "warnings": record.warnings,
         "sidecars_applied": record.sidecar_changed,
-    }))
-    .to_mcp())
+    });
+    if let Some(changes) = &record.library_changes {
+        applied["library_changes"] = changes.clone();
+    }
+    Ok(ToolResult::ok(applied).to_mcp())
 }
 
 /// One headless drawing-tool call as a preview: run it against the loaded draft with
 /// images staged privately, store the result under a token, and save nothing. The
 /// caller (dispatch) has already refused non-editing tools and live windows.
 pub(super) fn drawing_preview(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
+    // Read-only components ops change nothing to save: refuse previewing them
+    // by name here too, so no caller can mint a token for a read.
+    if let Some(message) = refusal(name, args) {
+        return Err(failure(message));
+    }
     let (id, mut rest) = split_id(args)?;
     if let Some(map) = rest.as_object_mut() {
         map.remove("preview");
@@ -696,6 +817,7 @@ pub(super) fn drawing_preview(s: &Service, name: &str, args: &Value) -> Result<V
     let after_render = try_render(&draft, &mut host);
     let document_changed = draft.document != before_doc;
     let (added, modified, deleted) = diff_ids(&before_doc, &draft.document);
+    let library_changes = library_summary(&before_doc, &draft.document);
     let mut token: Option<String> = None;
     let mut expires_at: Option<u64> = None;
     if document_changed {
@@ -755,6 +877,7 @@ pub(super) fn drawing_preview(s: &Service, name: &str, args: &Value) -> Result<V
         before_render.is_ok(),
         after_render.is_ok(),
         (!image_errors.is_empty()).then(|| image_errors.join("; ")),
+        library_changes.as_ref(),
     );
     Ok(answer.to_mcp())
 }

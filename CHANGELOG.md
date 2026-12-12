@@ -16,8 +16,28 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Compact MCP profile.** With `CRTALO_MCP_PROFILE=compact` and `CRTALO_SCRIPT=1`, the headless server advertises 16 tools — `canvas_open`, `import_copy`, `get_state`, `look`, `stamps`, `inspect`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `apply_preview`, `create_drawing`, `get_drawing`, `script` and `tool_reference` — the read tools and every session/job tool directly, plus discovery; other drawing tools are available through scripts (including read-only `canvas.inspect`). It falls back to the full profile when scripting is off.
 - **Inspection inside scripts.** `canvas.inspect(...)` runs the same read-only quality checks as the direct `inspect` tool, on the current draft. Findings remain suggestions; edits still require normal drawing calls and obey scope and locks. Host tool calls are bounded by the 2,000-call count and per-tool limits, not by one end-to-end clock: a long call is not cut off by the 20-second program budget.
 
+### Changed
+
+- **In-app AI edits through `script` first.** The editor agent (Ask AI panel) no longer lists the direct editing tools: it gets `get_state`/`look`/`inspect`/`generate_image`/`read_skill`/`set_mode`/`finish` plus the scoped `script` tool, which is now on by default for agent runs (set `CRTALO_SCRIPT=0`/`false`/`off` in the editor process to turn agent scripting off) and covers every editing tool as `canvas.<tool>` — including newly `canvas.inspect`, `canvas.stamps` and, on the TypeScript engine, `canvas.components`. One program per stage replaces dozens of one-tool calls (and the reasoning between them). The Automation panel's free-form scripts keep their `CRTALO_SCRIPT=1` opt-in, and the headless service's `script` tool is unchanged. The legacy `canvas_*` editor tools are no longer advertised anywhere; dispatch still accepts them by name.
+
+### Removed
+
+- **Saving your own canvas as a tutorial demo.** The tutorial library's demo preview lost its
+  record/reset controls: every preview is now the built-in demonstration authored for that
+  tutorial, played with Pause, Replay, the timer and the progress bar as before. Recordings
+  saved by earlier builds under the app-data `tutorial-demos` folder are no longer read and can
+  be deleted; nothing else referenced them.
+
 ### Fixed
 
+- **Tutorial demos that did not show their feature.** The reusable-components tutorial now has
+  its own demo (a master and its instances) instead of the generic fallback drawing; the
+  headless-export and annotate demos show the real commands, the AI-setup demo shows the
+  OpenCode server and model fields instead of an API key, and the AI-privacy, frames and
+  named-versions demos no longer state the wrong behaviour. Three catalogued demo videos that
+  showed something else (a general tour for *First five minutes*, a finished-fish replay for
+  *Ask AI about a region*, and a region tidy for *Drawing tools for chats*) are no longer
+  linked to those tutorials.
 - **Pen taps and tiny marks are no longer lost.** A tap now commits as a one-point freehand stroke (one undo step, cancelled drags still commit nothing), pen points are filtered by screen distance at the current zoom instead of one world unit, so a tiny mark drawn zoomed in keeps its points.
 - **Hold-to-shape is opt-in and off by default.** Pausing at the end of a pen stroke no longer turns it into a shape unless **Hold to shape** is turned on under Settings → Drawing & input (persisted as `hold_to_shape`, separate from smart snap). When on, release converts a recognised line, rectangle or ellipse and returns to the Pen tool. A partially erased freehand stroke now keeps each fragment's recorded pressure, times and tilts aligned with its points.
 - **Script component targets.** `element_id` identifies a component instance consistently in headless, editor and live scripts; both script engines expose the same registered tools.
@@ -25,6 +45,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Upgrade notes
 
+- Restart Crtalo so the in-app agent picks up its new tool list; OpenCode chats using the headless service are unaffected. If you launched the editor with `CRTALO_SCRIPT=1` for Ask AI, you no longer need it (leaving it set is harmless); set `CRTALO_SCRIPT=0` in the editor's environment only if you want agent scripting off.
 - Nothing to do for pen input: a settings file written before `hold_to_shape` existed means off, so held strokes stay freehand until the opt-in is turned on.
 - Restart the headless service and reload agent chats (`/reload` in OpenCode): the tool-list fingerprint now tracks the actually advertised list, so switching compact/full or toggling scripting changes `capabilities.mcp.fingerprint` (compare it with the cached `tools/list`; `capabilities.mcp.full_fingerprint` stays stable across the compact selection). Inside scripts, name element targets with `element_id` (including `fill` and `components`); headless direct calls still use drawing `id` plus `element_id` for the element. Nothing in a drawing changes; no migration.
 

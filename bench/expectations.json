@@ -1116,6 +1116,9 @@
       "png": "component-library.png"
     },
     "requires_script": true,
-    "engine": "rust"
+    "engines": [
+      "rust",
+      "ts"
+    ]
   }
 }

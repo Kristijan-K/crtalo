@@ -425,6 +425,10 @@ impl AppState {
     /// never reads a template file. Stored entries for another project are
     /// kept, just not offered here; entries pruned by a refresh or a failed
     /// insert are gone for good.
+    ///
+    /// The card no longer offers recent templates; this decision logic and the
+    /// stored history stay, so the recorded list is preserved untouched.
+    #[allow(dead_code)]
     pub fn quick_start_recent_templates(&self) -> Vec<RecentTemplate> {
         let current = self
             .command_palette

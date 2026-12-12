@@ -4,8 +4,11 @@
 //! script_call; this module is the scoped counterpart.
 //!
 //! Safety shape, all enforced here rather than by the program:
-//! - off unless scripting is enabled in this process (script::enabled(), i.e.
-//!   CRTALO_SCRIPT=1 for the editor/window process); a call while off changes nothing;
+//! - two gates: agent sessions (the in-app Ask AI run and live window chats, marked
+//!   with `for_agent`) run by default and are turned off only by an explicit off value
+//!   in CRTALO_SCRIPT (anything but `1`/`true`/`on`); plain sessions (the Automation panel's
+//!   free-form scripts) keep the CRTALO_SCRIPT=1 opt-in (script::enabled()). A call
+//!   while its gate is off changes nothing;
 //! - the draft is the caller's existing draft, so its scope (selection/owned/region, or the
 //!   live claim's rectangle), its locks and its working-mode tool list still check every
 //!   inner call, and the result only ever reaches the canvas through the caller's existing
@@ -42,9 +45,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 /// in memory, and a run whose session exceeds the bound is rolled back.
 pub const MAX_SESSION_BYTES: usize = 64 << 20;
 
-/// Whether scoped scripting is on in this process. In tests a process-wide override
-/// (force_scoped_on) lets a server thread see the choice a test thread made; production
-/// behaviour is exactly script::enabled().
+/// Whether scoped scripting is on in this process for a plain (non-agent) session:
+/// the CRTALO_SCRIPT=1 opt-in, exactly script::enabled(). In tests a process-wide
+/// override (force_scoped_on) lets a server thread see the choice a test thread made.
 #[cfg(test)]
 static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -65,6 +68,35 @@ pub fn enabled() -> bool {
         _ => {}
     }
     script::enabled()
+}
+
+/// Whether an *agent* session (the in-app Ask AI run, a live window chat) may script.
+/// Agents get `script` by default — it is their batched editing surface, confined to
+/// the draft, its scope and locks — and the owner turns it off only by setting
+/// CRTALO_SCRIPT to an explicit off value (`0`, `false`, `off` or `no`). Unset means
+/// on; `1`/`true`/`on` mean on, as everywhere. The Automation panel's free-form
+/// scripts are not agent sessions and keep the plain opt-in above (`enabled()`), so
+/// defaulting agents on does not reopen that hidden panel surface. Test overrides
+/// (force_scoped_on, then this thread's script::force_enabled) win over the environment.
+pub fn agent_enabled() -> bool {
+    #[cfg(test)]
+    {
+        match FORCED_SCOPED.load(Ordering::SeqCst) {
+            1 => return false,
+            2 => return true,
+            _ => {}
+        }
+        if let Some(on) = script::forced() {
+            return on;
+        }
+    }
+    match std::env::var("CRTALO_SCRIPT") {
+        Err(_) => true,
+        Ok(value) => matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "on"
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -91,6 +123,10 @@ pub(crate) fn force_scoped_on(on: Option<bool>) {
 #[derive(Clone, Debug)]
 pub struct ScopedScriptSession {
     context: script::Context,
+    /// An agent's session (Ask AI / live chat): gated by `agent_enabled()` instead of
+    /// the plain CRTALO_SCRIPT=1 opt-in. Plain sessions (the Automation panel) keep
+    /// the opt-in. Set with `for_agent` at the agent's session sites only.
+    agent: bool,
 }
 
 impl Default for ScopedScriptSession {
@@ -141,7 +177,17 @@ impl ScopedScriptSession {
                 key,
                 ..script::Context::default()
             },
+            agent: false,
         }
+    }
+
+    /// Marks this session as an agent's (Ask AI run or live window chat), so its gate
+    /// is `agent_enabled()` (on unless CRTALO_SCRIPT is set to an off value) instead
+    /// of the plain opt-in. Callers that build sessions for people typing scripts
+    /// (the Automation panel) must not call this.
+    pub fn for_agent(mut self) -> Self {
+        self.agent = true;
+        self
     }
 
     /// The saved library source (run before the next program that starts a session).
@@ -222,7 +268,13 @@ impl ScopedScriptSession {
         host: &mut dyn Host,
     ) -> (ToolResult, bool, bool, Vec<String>) {
         let refused = |message: String| (ToolResult::error(message), false, false, Vec::new());
-        if !enabled() {
+        if self.agent && !agent_enabled() {
+            return refused(
+                "Scoped scripting is turned off for agents in this process: CRTALO_SCRIPT is set to an off value (0/false/off). Nothing was changed. Unset it (or set it to 1) for the editor/window process to re-enable agent scripts."
+                    .into(),
+            );
+        }
+        if !self.agent && !enabled() {
             return refused(
                 "Scoped scripting is not enabled in this process. Nothing was changed. The owner enables it with CRTALO_SCRIPT=1 for the editor/window process."
                     .into(),
@@ -1177,6 +1229,56 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_session_scripts_by_default_and_a_plain_one_still_needs_the_opt_in() {
+        let _guard = test_lock();
+        // No forces and no CRTALO_SCRIPT in the test process's environment: the
+        // agent gate is on by default, the plain (Automation panel) gate is off.
+        script::force_enabled(None);
+        force_scoped_on(None);
+        let mut draft = editor();
+        let mut agent = ScopedScriptSession::new("agent-job").for_agent();
+        let drawn = agent.run_code(
+            &mut draft,
+            "canvas.shapes({shapes:[{id:'n1',kind:'rect',at:[10,10],box:[20,20]}]})",
+            &mut Recorder::default(),
+        );
+        assert!(!drawn.error, "{}", drawn.value);
+        assert!(draft.element("n1").is_some());
+
+        let mut plain = ScopedScriptSession::new("plain-job");
+        let refused = plain.run_code(
+            &mut draft,
+            "canvas.shapes({shapes:[{id:'n2',kind:'rect',at:[10,10],box:[20,20]}]})",
+            &mut Recorder::default(),
+        );
+        assert!(refused.error, "{}", refused.value);
+        assert!(
+            refused.value.to_string().contains("not enabled"),
+            "{}",
+            refused.value
+        );
+        assert!(draft.element("n2").is_none());
+
+        // An explicit off (force_scoped_on stands in for CRTALO_SCRIPT=0) turns
+        // agent sessions off too, with its own refusal wording.
+        force_scoped_on(Some(false));
+        let mut agent = ScopedScriptSession::new("agent-off").for_agent();
+        let refused = agent.run_code(
+            &mut draft,
+            "canvas.shapes({shapes:[{id:'n3',kind:'rect',at:[10,10],box:[20,20]}]})",
+            &mut Recorder::default(),
+        );
+        assert!(refused.error, "{}", refused.value);
+        assert!(
+            refused.value.to_string().contains("turned off for agents"),
+            "{}",
+            refused.value
+        );
+        assert!(draft.element("n3").is_none());
+        off();
+    }
+
+    #[test]
     fn a_scoped_script_mixed_element_and_library_change_commits_as_one_step() {
         // Master creation (library) plus an instance insert and a parameter
         // set (elements, naming the target by element_id, the spelling a
@@ -1242,6 +1344,29 @@ mod tests {
             "one undo step for the whole script"
         );
         assert!(!store.undo(), "exactly one step for the run");
+        off();
+    }
+
+    #[test]
+    fn inspect_stamps_and_components_run_inside_a_scoped_script() {
+        // Parity: the script-first editor loses nothing — the read/inspect tools a
+        // direct caller had are canvas.* calls inside a program.
+        let _guard = test_lock();
+        let mut session = on();
+        let mut draft = editor();
+        let before = draft.document.clone();
+        let result = session.run_code(
+            &mut draft,
+            "const i = canvas.inspect({limit: 60}); const s = canvas.stamps({}); \
+             const c = canvas.components({op: 'list'}); \
+             return {inspect: typeof i, stamps: s.stamps.length, masters: c.masters.length}",
+            &mut Recorder::default(),
+        );
+        assert!(!result.error, "{}", result.value);
+        assert_eq!(result.value["value"]["inspect"], json!("object"));
+        assert_eq!(result.value["value"]["stamps"], json!(0));
+        assert_eq!(result.value["value"]["masters"], json!(0));
+        assert_eq!(draft.document, before, "read-only tools changed the draft");
         off();
     }
 }

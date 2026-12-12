@@ -379,6 +379,8 @@ fn preview_outcome(
             false,
             false,
             Some("the script failed and rolled back; there is nothing to apply".to_string()),
+            // A rolled-back run changed nothing to apply.
+            None,
         );
         return Ok(answer.to_mcp());
     }
@@ -413,6 +415,9 @@ fn preview_outcome(
         after_revision += 1;
     }
     let (added, modified, deleted) = super::preview::diff_ids(before_doc, &draft.document);
+    // A script's components calls may change only the library (masters, tokens,
+    // named styles): name that too, or the preview reads as an empty diff.
+    let library_changes = super::preview::library_summary(before_doc, &draft.document);
     let after_render = super::preview::try_render(draft, host);
     let mut token: Option<String> = None;
     let mut expires_at: Option<u64> = None;
@@ -500,6 +505,7 @@ fn preview_outcome(
         before_image,
         after_image,
         (!image_errors.is_empty()).then(|| image_errors.join("; ")),
+        library_changes.as_ref(),
     );
     Ok(answer.to_mcp())
 }

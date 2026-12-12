@@ -657,9 +657,9 @@ fn open_draft(
     drafts.insert(
         id.clone(),
         LiveDraft {
-            script: Arc::new(Mutex::new(super::scoped_script::ScopedScriptSession::new(
-                id.clone(),
-            ))),
+            script: Arc::new(Mutex::new(
+                super::scoped_script::ScopedScriptSession::new(id.clone()).for_agent(),
+            )),
             id,
             draft,
             used: Instant::now(),
@@ -1673,7 +1673,10 @@ mod tests {
         })
         .unwrap();
         assert_eq!(reply["isError"], true, "{reply}");
-        assert!(reply.to_string().contains("not enabled"), "{reply}");
+        assert!(
+            reply.to_string().contains("turned off for agents"),
+            "{reply}"
+        );
         assert_eq!(
             w.bridge.drawing(),
             Some(id.clone()),

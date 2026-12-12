@@ -12,8 +12,13 @@ When adding or changing a topic:
    to six concrete steps. Check the current editor and README rather than assuming a tool's behavior.
 3. Keep the matching entry and category in `tutorials.md` in sync. Preserve the existing IDs when
    editing a topic so links and future integrations remain stable.
-4. Link a replay only when the file is in this repository. Demo paths are source-documentation
-   references: the desktop binary does not automatically bundle or play those files.
+4. Link a replay only when the file is in this repository and it actually performs the skill the
+   card claims to teach. A replay of a finished drawing does not demonstrate the tool, region or
+   prompt that made it, so leave `video` unset rather than pointing at the result. Demo paths are
+   source-documentation references: the desktop binary does not automatically bundle or play
+   those files. The in-app demo preview is the authored document in `src/tutorial_demo.rs`; every
+   catalogued tutorial needs its own builder there (never the generic fallback), and readers
+   cannot replace it with their own canvas.
 5. Run `cargo test --locked --test tutorial_catalog` and test the visible card and detail view at a
    narrow window size as well as a regular one.
 
