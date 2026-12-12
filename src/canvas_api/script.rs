@@ -28,6 +28,7 @@ pub const TOOLS: &[&str] = &[
     "callouts",
     "layout_align",
     "tidy",
+    "auto_layout",
     "diagram",
     "picture",
     "edit_content",
@@ -512,6 +513,9 @@ pub(super) enum Work {
     Tool { name: String, args: Value },
     /// `canvas.element(id)`: that element, or null when there is none.
     Element { id: String },
+    /// One forwarded `layout` helper (script_layout::compute): the helper name and its
+    /// JSON arguments. Pure: it draws nothing and spends no tool call, as in the Rust engine.
+    Layout { name: String, args: Value },
     /// `canvas.query(filters)`: every element matching the filters, against the draft itself.
     Query { args: Value },
     /// `canvas.ids()`: every element id.
@@ -586,6 +590,13 @@ impl Progress {
                         Err(text)
                     }
                 }
+            }
+            Work::Layout { name, args } => {
+                // Pure helpers, answered by the shared Rust implementation and, as the worker-local
+                // row/column/grid/center are, not counted as tool calls.
+                let list = args.as_array().cloned().unwrap_or_default();
+                super::script_layout::compute(&name, &list)
+                    .map_err(|message| format!("layout.{name}: {message}"))
             }
             Work::Ids => self.start().map(|_| {
                 let ids: Vec<&str> = draft
@@ -828,12 +839,18 @@ fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
     canvas.push(("element", HostValue::from(element_function(tx.clone()))));
     canvas.push(("query", HostValue::from(query_function(tx.clone()))));
     canvas.push(("ids", HostValue::from(ids_function(tx.clone()))));
-    let layout = HostValue::object([
+    let mut layout_entries: Vec<(&str, HostValue)> = vec![
         ("row", HostValue::from(layout_function("row", row))),
         ("column", HostValue::from(layout_function("column", column))),
         ("grid", HostValue::from(layout_function("grid", grid))),
         ("center", HostValue::from(layout_function("center", center))),
-    ]);
+    ];
+    // The remaining helpers share one Rust implementation (script_layout::compute) with
+    // the TypeScript engine, which forwards its calls here instead of reimplementing them.
+    for &name in super::script_layout::NAMES {
+        layout_entries.push((name, HostValue::from(layout_compute_function(name))));
+    }
+    let layout = HostValue::object(layout_entries);
     vec![("canvas", HostValue::object(canvas)), ("layout", layout)]
 }
 
@@ -1009,6 +1026,36 @@ fn layout_function(name: &'static str, f: fn(&Value) -> Result<Value, String>) -
             )
         })?;
         match f(&input) {
+            Ok(value) => Ok(HostValue::from_json(&value)),
+            Err(message) => Err(HostError::located(
+                "TypeError",
+                format!("layout.{name}: {message}"),
+            )),
+        }
+    })
+}
+
+/// A forwarded `layout` helper: every argument as plain JSON (undefined is null, as a
+/// missing positional slot), computed by script_layout::compute on this worker thread.
+fn layout_compute_function(name: &'static str) -> HostFunction {
+    HostFunction::new(move |args: Vec<HostValue>, _call: &Call| -> HostResult {
+        let mut json_args = Vec::with_capacity(args.len());
+        for arg in &args {
+            if matches!(arg, HostValue::Undefined) {
+                json_args.push(Value::Null);
+                continue;
+            }
+            match arg.to_json() {
+                Some(value) => json_args.push(value),
+                None => {
+                    return Err(HostError::located(
+                        "TypeError",
+                        format!("layout.{name}: the arguments must be plain data"),
+                    ));
+                }
+            }
+        }
+        match super::script_layout::compute(name, &json_args) {
             Ok(value) => Ok(HostValue::from_json(&value)),
             Err(message) => Err(HostError::located(
                 "TypeError",

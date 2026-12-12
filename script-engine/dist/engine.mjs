@@ -26506,6 +26506,7 @@ var TOOLS = [
   "callouts",
   "layout_align",
   "tidy",
+  "auto_layout",
   "diagram",
   "picture",
   "edit_content",
@@ -26707,6 +26708,19 @@ function center(input) {
   return slot(x + (rw - w) / 2, y + (rh - h) / 2, w, h);
 }
 var layoutFunctions = { row, column, grid, center };
+var forwardedLayout = [
+  "stack",
+  "wrap",
+  "flow",
+  "tree",
+  "graph",
+  "radial",
+  "fit",
+  "distribute",
+  "measureText",
+  "avoidCollisions",
+  "routeOrthogonal"
+];
 
 // src/memory.ts
 var MAX_MEMORY_BYTES = 256 * 1024;
@@ -26796,7 +26810,7 @@ function createEngine(io, log = () => {}) {
   function globals() {
     return {
       canvas: canvasGlobals(call),
-      layout: layoutGlobals(),
+      layout: layoutGlobals(call),
       memory: memoryGlobal(() => {
         if (active === null)
           throw new Error("memory is unavailable");
@@ -26981,7 +26995,7 @@ function canvasGlobals(call) {
   canvas.query = fn((args) => call("query", args[0] === undefined ? {} : args[0]));
   return canvas;
 }
-function layoutGlobals() {
+function layoutGlobals(call) {
   const layout = {};
   for (const name of Object.keys(layoutFunctions)) {
     const f = layoutFunctions[name];
@@ -26992,6 +27006,16 @@ function layoutGlobals() {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         throw new TypeError("layout." + name + ": " + message);
+      }
+    });
+  }
+  for (const name of forwardedLayout) {
+    layout[name] = fn((args) => {
+      try {
+        return call("layout", { name, args: args.map((a) => a === undefined ? null : a) });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new TypeError(message.startsWith("layout.") ? message : "layout." + name + ": " + message);
       }
     });
   }

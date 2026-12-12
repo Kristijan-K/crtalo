@@ -18,7 +18,7 @@ import {
   type RunRequest,
   type RunId,
 } from "./protocol"
-import { layoutFunctions } from "./layout"
+import { forwardedLayout, layoutFunctions } from "./layout"
 import { memoryGlobal, type MemoryMap } from "./memory"
 
 export type Io = {
@@ -75,7 +75,7 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
   function globals(): { [name: string]: unknown } {
     return {
       canvas: canvasGlobals(call),
-      layout: layoutGlobals(),
+      layout: layoutGlobals(call),
       memory: memoryGlobal(() => {
         if (active === null) throw new Error("memory is unavailable")
         return active.memory
@@ -280,7 +280,7 @@ function canvasGlobals(call: (tool: string, args: Json) => Json): { [name: strin
   return canvas
 }
 
-function layoutGlobals(): { [name: string]: unknown } {
+function layoutGlobals(call: (tool: string, args: Json) => Json): { [name: string]: unknown } {
   const layout: { [name: string]: unknown } = {}
   for (const name of Object.keys(layoutFunctions) as Array<keyof typeof layoutFunctions>) {
     const f = layoutFunctions[name]
@@ -291,6 +291,19 @@ function layoutGlobals(): { [name: string]: unknown } {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         throw new TypeError("layout." + name + ": " + message)
+      }
+    })
+  }
+  // Helpers Crtalo computes in Rust (script_layout::compute), so both engines agree and
+  // measureText can use the renderer's font metrics. Errors come back already named
+  // "layout.<name>: ..." from Rust; keep that exact text as a TypeError, as the Rust engine does.
+  for (const name of forwardedLayout) {
+    layout[name] = Host.fn((args) => {
+      try {
+        return call("layout", { name, args: args.map((a) => (a === undefined ? null : a)) })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        throw new TypeError(message.startsWith("layout.") ? message : "layout." + name + ": " + message)
       }
     })
   }

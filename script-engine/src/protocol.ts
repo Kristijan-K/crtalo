@@ -6,11 +6,13 @@ export const ENGINE_VERSION = "0.17.1"
 // The drawing tools a program may call as canvas.<name>(args): TOOLS in src/canvas_api/script.rs.
 export const TOOLS = [
   "draw", "fill", "letter", "shapes", "revise", "place", "pins", "scenes", "callouts", "layout_align",
-  "tidy", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "get_state", "look",
+  "tidy", "auto_layout", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "get_state", "look",
   // Answered by Crtalo through revise: deletes by ids or by a rectangle.
   "erase",
   // Not tools: the canvas.state, canvas.element, canvas.ids and canvas.query shorthands travel
-  // as "get_state", "element", "ids" and "query" calls (see engine.ts).
+  // as "get_state", "element", "ids" and "query" calls (see engine.ts). The layout helpers
+  // beyond row/column/grid/center travel as "layout" calls ({name, args}) and Crtalo computes
+  // them in Rust (script_layout::compute), so both engines answer identically.
 ] as const
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }

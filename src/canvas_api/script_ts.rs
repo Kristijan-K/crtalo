@@ -463,6 +463,15 @@ fn answer_call(
         },
         "ids" => Work::Ids,
         "query" => Work::Query { args },
+        "layout" => {
+            let Some(name) = args["name"].as_str() else {
+                return Err("layout: give a layout helper name".into());
+            };
+            Work::Layout {
+                name: name.to_owned(),
+                args: args.get("args").cloned().unwrap_or_else(|| json!([])),
+            }
+        }
         name if script::TOOLS.contains(&name) => {
             if let Some(map) = args.as_object_mut() {
                 map.remove("id");
