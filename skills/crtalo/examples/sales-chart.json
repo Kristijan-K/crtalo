@@ -138,7 +138,7 @@
       }
     },
     {
-      "note": "Attach a numbered pin to Q2 without needing world coordinates (pin binds to the mark)",
+      "note": "Attach a numbered pin to Q2 without needing world coordinates (pin binds to the mark). Its colour is a darker red (#c92a2a) so the pin note text passes the 4.5:1 contrast check on the chart background, where the default pin red is only about 4.3:1.",
       "tool": "pins",
       "arguments": {
         "id": "$drawing",
@@ -147,7 +147,8 @@
           {
             "on": "sales",
             "mark": "2026/Q2",
-            "note": "New product launch"
+            "note": "New product launch",
+            "color": "#c92a2a"
           }
         ]
       }

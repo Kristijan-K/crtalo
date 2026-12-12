@@ -81,9 +81,9 @@ class ImagesTest(unittest.TestCase):
 
 class ExamplesValidationTest(unittest.TestCase):
     EXPECTED = {
-        "annotate-screenshot", "checkout-plan", "cloud-architecture",
+        "annotate-screenshot", "auto-layout-diagram", "checkout-plan", "cloud-architecture",
         "dashboard-linked-charts", "feature-tour-scenes", "fox-sleeping",
-        "import-diagrams", "large-document-bulk-edit", "login-sequence",
+        "import-diagrams", "inspector-repair", "large-document-bulk-edit", "login-sequence",
         "login-wireframe", "orders-erd", "presentation-five-slides",
         "sales-chart", "screenshot-pins-callouts", "script-restyle-existing",
         "script-rollback-recovery", "teapot-still-life", "timeline-milestones",
@@ -192,6 +192,55 @@ class ExpectedFailuresTest(unittest.TestCase):
         succeeded = self._record([self._call(0, True), self._call(1, True)])
         failures = runner._check_expectations("demo", expect, succeeded)
         self.assertTrue(any("did not happen" in f for f in failures), failures)
+
+    def _finish_record(self, finishes):
+        calls = [{"index": i, "tool": "finish", "ok": ok, "error": None,
+                  "result": result, "skipped": False}
+                 for i, (ok, result) in enumerate(finishes)]
+        return {"meta": {"elements": 3, "looks": 0, "model_called": False,
+                        "script_tool_listed": True},
+                "document": {"elements": []}, "exports": [], "calls": calls}
+
+    def test_must_finish_requires_finished_true(self):
+        # Regression: a clean RPC whose result is finished=False (the
+        # login-wireframe label_overlap before its fix) used to pass.
+        expect = {"must_finish": True}
+        record = self._finish_record([(True, {"finished": False, "warnings": [{"code": "label_overlap"}]})])
+        failures = runner._check_expectations("demo", expect, record)
+        self.assertTrue(any("must_finish" in f and "finished=False" in f for f in failures), failures)
+
+    def test_must_finish_passes_when_finished_true(self):
+        expect = {"must_finish": True}
+        record = self._finish_record([(True, {"finished": True, "warnings": []})])
+        self.assertEqual(runner._check_expectations("demo", expect, record), [])
+
+    def test_must_finish_passes_after_corrected_retry(self):
+        # First attempt refuses (finished=False), the fix lands, the retried
+        # finish completes: the LAST finish result is what counts.
+        expect = {"must_finish": True}
+        record = self._finish_record([
+            (True, {"finished": False, "warnings": [{"code": "text_clipped"}]}),
+            (True, {"finished": True, "warnings": []}),
+        ])
+        self.assertEqual(runner._check_expectations("demo", expect, record), [])
+
+    def test_must_finish_uses_the_last_finish_not_any(self):
+        expect = {"must_finish": True}
+        record = self._finish_record([
+            (True, {"finished": True, "warnings": []}),
+            (True, {"finished": False, "warnings": []}),
+        ])
+        failures = runner._check_expectations("demo", expect, record)
+        self.assertTrue(any("must_finish" in f and "finished=False" in f for f in failures), failures)
+
+    def test_must_finish_without_a_successful_finish_call_fails(self):
+        expect = {"must_finish": True}
+        for record in (self._finish_record([]),
+                       self._finish_record([(False, None)]),
+                       self._finish_record([(True, {"warnings": []})]),
+                       self._finish_record([(True, None)])):
+            failures = runner._check_expectations("demo", expect, record)
+            self.assertTrue(any("must_finish" in f for f in failures), (record, failures))
 
     def test_script_calls_require_the_listed_tool(self):
         record = self._record([self._call(0, True)])

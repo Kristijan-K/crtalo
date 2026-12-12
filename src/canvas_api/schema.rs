@@ -196,7 +196,7 @@ fn revise() -> Tool {
                     "head":choice(Arrowhead::NAMES),
                     "tail":choice(Arrowhead::NAMES)
                 }), &[]), &["ids"]),
-                "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"}}), &["id"]),
+                "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"},"at":point(),"box":point()}), &["id"]),
                 "delete": ids(),
                 "duplicate": step(json!({"ids":ids(),"by":point(),"children":{"type":"boolean"},"group":{"type":"string"}}), &["ids"]),
                 "group": step(json!({"ids":ids(),"name":{"type":"string"}}), &["ids"]),
@@ -615,18 +615,14 @@ fn finish(profile: Profile) -> Tool {
         read_only: false,
         destructive: false,
         description: if profile == Profile::Headless {
-            r##"Final check: colours asked for, size, off-page strokes, whether you looked. Example: {"summary":"Fox in marker"}"##
+            r##"Final check: colours asked for, size, off-page strokes, whether you looked, and the quality inspector's blocking findings (clipped text, meaningful overlaps, blank result). Example: {"summary":"Fox in marker"}"##
         } else {
-            r##"End the drawing. Everything is committed as one undo step. Example: {"summary":"Added a second fish"}"##
+            r##"End the drawing. Everything is committed as one undo step. Blocking quality findings (see inspect) keep it unfinished until fixed or named in accept. Example: {"summary":"Added a second fish"}"##
         },
-        schema: if profile == Profile::Headless {
-            object(
-                &[],
-                json!({"summary":{"type":"string"},"accept":{"type":"array","items":{"type":"string"},"description":"Warning codes kept on purpose"}}),
-            )
-        } else {
-            object(&[], json!({"summary":{"type":"string"}}))
-        },
+        schema: object(
+            &[],
+            json!({"summary":{"type":"string"},"accept":{"type":"array","items":{"type":"string"},"description":"Warning or finding codes kept on purpose, e.g. text_clipped"}}),
+        ),
     }
 }
 
@@ -663,6 +659,30 @@ fn layout_align() -> Tool {
         schema: object(
             &["ids", "mode"],
             json!({"ids":ids(),"mode":choice(&["grid","row","column","left","right","top","bottom","center_h","center_v","distribute_h","distribute_v"]),"gap":number()}),
+        ),
+    }
+}
+
+fn inspect_tool() -> Tool {
+    Tool {
+        name: "inspect",
+        title: "Inspect drawing quality",
+        read_only: true,
+        destructive: false,
+        description: r##"Deterministic quality check of the whole drawing: clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, connector crossings, tight or uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail that vanishes at export size. Each finding names its elements, place, severity and a suggested fix; results are paged. Example: {"limit":50,"offset":0} or {"codes":["text_clipped"],"export_width":1600}"##,
+        schema: object(
+            &[],
+            json!({
+                "limit": {"type":"integer","minimum":1,"maximum":200,"description":"Findings per page, default 50"},
+                "offset": {"type":"integer","minimum":0,"description":"Findings to skip"},
+                "codes": {"type":"array","items":{"type":"string"},"description":"Keep only these finding codes"},
+                "min_severity": choice(&["info", "warning", "blocking"]),
+                "ids": ids(),
+                "region": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"World [x,y,w,h] to keep findings in"},
+                "export_width": {"type":"integer","minimum":16,"maximum":8192,"description":"Export pixels wide the detail checks assume"},
+                "export_height": {"type":"integer","minimum":16,"maximum":8192,"description":"Export pixels tall the detail checks assume"},
+                "theme": choice(&["light", "dark"]),
+            }),
         ),
     }
 }
@@ -743,6 +763,7 @@ fn headless() -> Vec<Tool> {
         stamps(),
         layout_align(),
         tidy(),
+        inspect_tool(),
         finish(Profile::Headless),
         Tool {
             name: "export",
@@ -1009,6 +1030,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             stamps(),
             layout_align(),
             tidy(),
+            inspect_tool(),
             timeline_edit(profile),
             chart_edit(profile),
             finish(profile),
@@ -1270,11 +1292,14 @@ mod tests {
         // apply_preview tool and the script tool's preview fields. Measured at the script stack
         // consolidation: editor-off 41,196, headless-off 50,702, headless-on 55,709 (the script
         // entry with its clear/engine_info/preview guidance is the 5,007-byte delta); the caps
-        // below keep a small headroom over those measured sizes.
+        // below keep a small headroom over those measured sizes. It also grew by about
+        // 1,500 bytes more for the inspect tool (quality findings with paging) and its
+        // finish accept on the editor side (repair measured editor 43,119 / headless
+        // 51,396 including revise replace at/box fields).
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 42_500, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 43_500, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 51_000,
+            size(Profile::Headless) <= 53_500,
             "{}",
             size(Profile::Headless)
         );
@@ -1285,7 +1310,7 @@ mod tests {
         let with_script = size(Profile::Headless);
         crate::canvas_api::script::force_enabled(None);
         assert!(
-            with_script <= 56_000,
+            with_script <= 58_500,
             "headless tools with script: {with_script}"
         );
         for tool in tools(Profile::Headless) {

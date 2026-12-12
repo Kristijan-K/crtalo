@@ -16,6 +16,7 @@ mod draft;
 mod draw;
 mod generate;
 pub mod geometry;
+pub mod inspect;
 pub mod legacy;
 pub mod live;
 pub mod look;
@@ -73,6 +74,7 @@ pub enum Profile {
 pub const EDITOR_TOOLS: &[&str] = &[
     "get_state",
     "look",
+    "inspect",
     "draw",
     "fill",
     "letter",
@@ -189,6 +191,7 @@ impl Mode {
                 "fill",
                 "letter",
                 "look",
+                "inspect",
                 "revise",
                 "edit_content",
                 "shapes",
@@ -211,6 +214,7 @@ impl Mode {
                 "fill",
                 "letter",
                 "look",
+                "inspect",
                 "revise",
                 "shapes",
                 "diagram",
@@ -225,6 +229,7 @@ impl Mode {
                 "diagram",
                 "letter",
                 "look",
+                "inspect",
                 "revise",
                 "edit_content",
                 "place",
@@ -245,6 +250,7 @@ impl Mode {
             ],
             Mode::Tidy => &[
                 "get_state",
+                "inspect",
                 "revise",
                 "edit_content",
                 "diagram",
@@ -530,7 +536,9 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
             );
         }
     }
-    if draft.finished.is_some() && !matches!(name, "get_state" | "look" | "canvas_get_state") {
+    if draft.finished.is_some()
+        && !matches!(name, "get_state" | "look" | "inspect" | "canvas_get_state")
+    {
         // A repeated patch is answered with its receipt, so a retry stays harmless.
         if !(name == "canvas_apply_patch" && draft.receipt.is_some()) {
             return ToolResult::error(
@@ -557,7 +565,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
     }
     // A drawing that a newer build wrote is viewable, never editable: the same refusal the editor
     // gives, so an edit cannot drop what this build does not know.
-    if !matches!(name, "get_state" | "look" | "canvas_get_state")
+    if !matches!(name, "get_state" | "look" | "inspect" | "canvas_get_state")
         && let Some(message) = crate::scene::read_only_refusal(&draft.document)
     {
         return ToolResult::error(message);
@@ -588,6 +596,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "timeline_edit" => timeline_edit::timeline_edit(draft, &arguments, host),
         "chart_edit" => chart_edit::chart_edit(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),
+        "inspect" => inspect::inspect_tool(draft, &arguments),
         // Scoped scripts are dispatched by the editor MCP and live boundaries, which own
         // the per-job session; a direct call here has no session to run them in.
         "script" => Ok(ToolResult::error(
