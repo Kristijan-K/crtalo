@@ -1,6 +1,6 @@
 # Script pause, preview and REPL: investigation
 
-**Historical investigation, not the current contract.** The TS engine now has persistent per-drawing sessions and checkpoint-on-error; see [the scripting guide](../../skills/crtalo/scripting.md). The proposed in-program pause/resume API below was not shipped.
+**Historical investigation, not the current contract.** The TS engine now has persistent per-drawing sessions and checkpoint-on-error; see [the scripting guide](../../skills/crtalo/scripting.md). The proposed in-program pause/resume API below was not shipped. (The useful part of the preview idea shipped differently: `preview: true` dry-runs with a one-shot token applied by `apply_preview`, headless only - see `docs/features/preview.md`.)
 
 2026-12-11, branch `feat/script-tool`. What psychoscript 0.7 (Rust) can do for three wishes: a REPL across script
 calls, a preview of a run in progress, and a run that pauses so the agent can look, change something and continue the

@@ -111,10 +111,11 @@ file in the job's private assets folder (content-addressed, unreferenced, exactl
 a failed direct place call can today); the draft and the canvas are unaffected.
 console.log lines are reported with the outcome, not streamed live.
 
-## Rust API (for the local Automation panel builder)
+## Rust API
 
-Module: src/canvas_api/scoped_script.rs. The panel builder keeps one session per job
-beside the draft it built, and calls it directly instead of going through MCP:
+Module: src/canvas_api/scoped_script.rs. Callers (the editor agent and the live bridge)
+keep one session per job beside the draft they built, and call it directly instead of
+going through MCP:
 
     use crate::canvas_api::scoped_script::{ScopedScriptSession, scoped_draft};
 
@@ -130,7 +131,7 @@ beside the draft it built, and calls it directly instead of going through MCP:
     // or, from a console box:
     let run = session.run_console(&mut draft, &code, &mut host, &mut |line| push_line(line));
     if run.ok || run.kept { /* draft holds the preview; commit it as one undo step
-                               through the panel's existing commit path */ }
+                               through the caller's existing commit path */ }
 
 Signatures:
 
@@ -145,19 +146,20 @@ Signatures:
     scoped_script::run_scoped_script(&mut session, draft, arguments, host) -> ToolResult
     scoped_script::scoped_draft(document, revision, selection, owned, region) -> Draft
 
-Rules for the panel builder:
+Contract:
 
-- Create the draft with scoped_draft, or set draft.scope = editor_scope(...) and
-  draft.selection yourself. The session never widens a scope; it only refuses to run
-  on a Headless-profile draft or a finished one.
-- Pass a plain Host (LocalHost with files=false and ai=None is enough; the scoped
+- The draft is created with scoped_draft, or by setting draft.scope = editor_scope(...)
+  and draft.selection. The session never widens a scope; it only refuses to run on a
+  Headless-profile draft or a finished one.
+- The host is a plain Host (LocalHost with files=false and ai=None is enough; the scoped
   wrapper refuses file paths, generation and export regardless of the host).
-- Keep one session per panel job and drop it with the job. Do not persist its
-  library/memory/session anywhere; that boundary is the point of the scoped runner.
-- Commit through the draft: preview/commit exactly as an Ask AI run does (the patch
-  is one undo step). Selection comes from draft.selection/scope, console lines from
-  ScopedRun.logs (run_console forwards each line to your callback after the bounded
-  run finishes).
+- One session exists per job and is dropped with it. Its library/memory/session are
+  never persisted anywhere; that boundary is the point of the scoped runner.
+- Commits go through the draft: preview/commit exactly as an Ask AI run does (the patch
+  is one undo step). Selection comes from draft.selection/scope; console lines come from
+  ScopedRun.logs (run_console forwards each line to its callback after the bounded
+  run finishes). Any future editor automation surface built on this API inherits the
+  same scope, checkpoint and no-sidecar rules.
 
 ## Headless live delegation (implemented, headless/script_tx.rs)
 

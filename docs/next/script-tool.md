@@ -2,10 +2,15 @@
 
 Experimental, behind `CRTALO_SCRIPT=1`. Proposal and build spec, 2026-12-11. Branch `feat/script-tool`.
 
-**Historical initial proposal:** the shipped tool has since gained a persistent TypeScript session,
-`on_error` (default `keep`), `canvas.erase`, and recoverable script-state saves. See
-`script-ts-engine.md` and `skills/crtalo/scripting.md` for current behaviour; rollback-only and
-Rust-only claims below describe the original proposal, not the current default.
+**Historical initial proposal - not the current contract.** The shipped tool has since gained:
+
+- a persistent TypeScript session with a bounded worker pool, and the Rust engine as fallback;
+- `on_error` (headless default `keep`: a consistent checkpoint is saved and only the rest is rerun; `rollback` for all-or-nothing), `canvas.erase`, `canvas.query`, typed `layout.*` helpers (`stack/wrap/flow/tree/graph/radial/fit/distribute/measureText/avoidCollisions/routeOrthogonal`, plus counted `canvas.auto_layout`), granular `clear`, `engine_info` on every answer, and failure warnings tagged `when: "current"`/`"historical"`;
+- revisions advancing per mutating inner call (not one per program) and by one for sidecar-only changes;
+- `preview: true` dry-runs with one-shot `preview_token`s applied via `apply_preview` (headless only); and
+- scoped runs for drawings open in a window and for the editor Ask AI agent when scripting is enabled in that process too (in-memory job state only, no sidecars, default rollback).
+
+Current behaviour: `skills/crtalo/scripting.md` (usage) and `docs/features/{engine,scoped,preview,jshelpers,query,storage}.md` (contracts). Rollback-only, one-revision-per-program, Rust-only and "no live windows" claims below describe the original proposal, not the shipped default.
 
 ## 1. Why
 

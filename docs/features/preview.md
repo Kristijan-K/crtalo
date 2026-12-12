@@ -25,6 +25,10 @@ The reply keeps the tool's own answer (for `script`: `ok`, `value`, `logs`,
 
 - `preview: true` and `revision` — the drawing's current revision, unchanged
   because nothing was saved. The proposed revision is `after_revision`.
+  For a script, `after_revision` advances once per mutating inner call exactly as a
+  real run would (one batched `shapes` call is +1; three chunked `revise` calls are
+  +3), and a sidecar-only preview also proposes +1. Applying lands on
+  `after_revision`; the token is stale if the revision, file or sidecars move first.
 - `preview_token` / `commit_id` — the token to apply, or `null` with
   `nothing_to_apply: true` when the run changes nothing.
 - `added`, `modified`, `deleted` — element ids; `changed` is added + modified.

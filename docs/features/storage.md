@@ -62,7 +62,14 @@ and pruning of dead lock entries.
 
 ## Revisions and metadata changes
 
-Every save is a new revision. Reopening with size, paper or mode is a metadata
+Every save is a new revision, and revision counts saves at the granularity
+of accepted mutating calls: a direct edit call is one revision, while a
+script program advances once per mutating inner tool call (read-only calls
+and pure `layout.*` helpers advance by zero), so a program's revision can
+jump by more than one even though it saves once. A script run that changes
+only its sidecars (library, memory or TS session checkpoint) still advances
+by one, binding those sidecars to a revision the journal can recover
+against. Reopening with size, paper or mode is a metadata
 change and follows the same rule:
 
 - It requires the drawing's current revision. Without it, or with a stale one, the
@@ -102,6 +109,11 @@ invalidates the preview as above.
 
 A script run journal (script-transaction.json) is written before the drawing and
 its sidecars are saved, binding old and new sidecar checkpoints to their revisions.
+The sidecars themselves (script-library.js, script-memory.json,
+script-session.bin) live in this private job folder, never inside the
+drawing file: copying or moving the .rune-canvas.json alone does not carry
+library, memory or session with it, and a fresh job for the same file starts
+with empty script state. Scoped (editor/live) runs write no sidecars at all.
 Recovery on load picks the checkpoint matching the recorded revision, so a crash
 cannot mix the old drawing with the new sidecars. The script engine itself is out
 of scope here; only its storage transaction moved.

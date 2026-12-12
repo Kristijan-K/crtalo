@@ -16,6 +16,9 @@ Use this reference for where boxes, lanes, frames and text sit relative to each 
 | Place many equal boxes from data | `shapes` with computed `at`/`box`, or `layout.row`/`column`/`grid`/`center` slots in a `script` (see `automation.md`) |
 | Space or align siblings you already placed | `layout_align` — modes `grid`, `row`, `column`, `left`, `right`, `top`, `bottom`, `center_h`, `center_v`, `distribute_h`, `distribute_v`; `gap` 0–1000, default 24 |
 | The same deterministic pass the app runs | `tidy` with exact `ids` or one `region` — grids, levels, spaces rows/columns of three or more, straightens loose connectors; never moves a lane, frame or picture on its own; skips locked and rotated elements |
+| Compute slots for many boxes from data, inside a script | `layout.row/column/grid/center/stack/wrap/distribute/fit` slots, then one batched `canvas.shapes` call (see `scripting.md`) |
+| Lay out plain nodes/edges by an algorithm, inside a script | `layout.flow/tree/graph/radial` slots (pure, drawing untouched) or `layout.measureText` to size text before placing it |
+| Re-lay-out elements already in the drawing (lanes, locks, groups and bound connectors respected) | `canvas.auto_layout` in a script, or the `auto_layout` tool directly; `preview: true` plans without spending a revision |
 | Move, scale, rotate or restyle specific elements | `revise` |
 | Move a lane (its children follow) or change lane membership | `revise` move on the lane; `diagram` `parents` for membership, `lanes` for stack order |
 

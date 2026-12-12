@@ -10,8 +10,11 @@ engines). layout.measureText measures with the renderer itself
 (src/render/text.rs), never an estimate. The older layout.row, layout.column,
 layout.grid and layout.center are unchanged and stay local to each engine.
 
-Helpers are pure: they draw nothing, spend no tool call, and are deterministic --
-the same arguments always give the same slots. Errors are a catchable TypeError
+Helpers are pure: they draw nothing, spend no tool call and no revision, and are deterministic --
+the same arguments always give the same slots on both engines (verified against a real
+binary on TS and Rust, including `measureText` and graph slots). The shapes you then
+place with them still obey the normal per-call caps (one `shapes` call carries at most
+200 items), so chunk large slot lists the same way as any other batch. Errors are a catchable TypeError
 named 'layout.<helper>: <reason>' in both engines. Most helpers take one options
 object (the house style); the positional forms noted below take the same arguments
 in order. Unknown extra keys are ignored.
