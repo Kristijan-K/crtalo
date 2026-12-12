@@ -3,9 +3,25 @@
 // chart series takes the chart palette. Card texts are left-aligned lines in
 // explicit boxes inside their cards, so a long value wraps or stops at the
 // card edge instead of pushing the text box sideways over its neighbour.
+// Every metric is plotted on the one chart axis, so all metrics must share
+// the same unit: convert the values to a common unit first (for example
+// express every value in EUR k) instead of mixing %, counts and thousands.
 var X = P._at[0];
 var Y = P._at[1];
 var pre = __pre(P._prefix || 'r_metrics_');
+function unitOf(m) {
+  return String(m.unit || '').trim();
+}
+var sharedUnit = P.metrics.length ? unitOf(P.metrics[0]) : '';
+for (var u = 1; u < P.metrics.length; u++) {
+  if (unitOf(P.metrics[u]).toLowerCase() !== sharedUnit.toLowerCase()) {
+    throw new Error(
+      'metrics-dashboard: metrics[' + u + '].unit "' + unitOf(P.metrics[u]) + '"' +
+      ' differs from metrics[0].unit "' + sharedUnit + '"' +
+      '; all metrics share one chart axis, so give every metric the same unit and convert metrics[' + u + '] to it (or chart only one unit)'
+    );
+  }
+}
 var shapes = [];
 var totalW = 980;
 var titleLines = __lines(P.title, totalW, 28);
@@ -37,8 +53,10 @@ for (i = 0; i < n; i++) {
   }
 }
 canvas.shapes({ shapes: shapes });
+var chartSpec = { type: P.chart_type, title: P.chart_title, categories: cats, series: [{ name: 'Value', values: vals }] };
+if (sharedUnit) { chartSpec.y = { title: sharedUnit }; }
 canvas.place({
-  chart: { type: P.chart_type, title: P.chart_title, categories: cats, series: [{ name: 'Value', values: vals }] },
+  chart: chartSpec,
   at: [X, cardsY + cardH + 30],
   box: [totalW, 330],
   element_id: pre + 'chart'

@@ -69,6 +69,12 @@ longer custom wording) come out clear of every neighbouring box:
   along the top and the service boxes sit below it, not over the lane name.
 - The linked-chart recipe places its chart far enough from the table for
   the "linked (data_from)" label to sit between them untouched.
+- The CSV dashboard is 1120 wide in total (560 chart + 40 gap + 520 table),
+  so at the usual [40, 40] placement its right edge is x=1160: inside a
+  default 1200-wide page with a 40-unit margin on the right too. The title
+  box is the same 1120 wide.
+- The metrics dashboard fits its default page width as well (980 wide), and
+  the chart's y axis carries the metrics' shared unit as its title.
 
 Shared template helpers (in the generated program's prelude, available to
 user recipes too): __pre, __csv, __num as before, plus __tw(text, size)
@@ -100,6 +106,13 @@ Two recipes validate more than shape:
 
 - csv-to-dashboard: the category column must exist, and at least one other
   column must be mostly numeric to chart.
+- metrics-dashboard: every metric must use the same unit (compared trimmed
+  and case-insensitively), because all values share one chart axis. Mixed
+  units are refused by index (metrics[2].unit naming the offending unit and
+  the shared one) and the template repeats the refusal when it runs, so a
+  copied user recipe cannot plot mixed units either. Convert values to a
+  common unit (the defaults are EUR k sales by region) or drop the odd
+  metric from the chart.
 - timeline-from-events: track and lane ids must be declared and unique, start
   and move need a lane, a milestone track of * spans every lane, and the
   generated timeline source must parse (checked with the real parser).
