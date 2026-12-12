@@ -2614,6 +2614,9 @@ fn minimap_click_drag_double_click_and_wheel_navigate_without_leaking_to_canvas(
     assert!(has(&rt, "minimap-canvas"));
     let map = rect_of(&rt, "minimap-canvas");
     let tf = rt.state.camera.minimap_transform().expect("transform set");
+    // Navigation centres in the unobstructed rect (clear of the open panels), not the
+    // whole-window centre, so the clicked point lands there even with panels open.
+    // The rect is read after each move's frame, once the panels are measured.
 
     // 1. Click near bottom-right of minimap (near "far") -> centres camera there & doesn't select.
     let target_local = [map[2] * 0.8, map[3] * 0.8];
@@ -2623,7 +2626,9 @@ fn minimap_click_drag_double_click_and_wheel_navigate_without_leaking_to_canvas(
     rt.pointer_down(click_x, click_y);
     rt.pointer_up(click_x, click_y);
     rt.frame(0.02);
-    let center_after_click = rt.state.screen_to_world(640.0, 400.0);
+    let rect = rt.state.unobstructed_canvas_rect();
+    let centre = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
+    let center_after_click = rt.state.screen_to_world(centre[0], centre[1]);
     assert!(
         (center_after_click[0] - want_world[0]).abs() < 5.0
             && (center_after_click[1] - want_world[1]).abs() < 5.0,
@@ -2642,7 +2647,9 @@ fn minimap_click_drag_double_click_and_wheel_navigate_without_leaking_to_canvas(
         [map[0] + map[2] * 0.7, map[1] + map[3] * 0.7],
         [map[0] + drag_end_local[0], map[1] + drag_end_local[1]],
     );
-    let center_after_drag = rt.state.screen_to_world(640.0, 400.0);
+    let rect = rt.state.unobstructed_canvas_rect();
+    let centre = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
+    let center_after_drag = rt.state.screen_to_world(centre[0], centre[1]);
     assert!(
         (center_after_drag[0] - want_drag_world[0]).abs() < 5.0
             && (center_after_drag[1] - want_drag_world[1]).abs() < 5.0,

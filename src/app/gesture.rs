@@ -18,8 +18,9 @@ const MARK_SNAP: f32 = 14.0;
 const MAX_PEN_POINTS: usize = 50_000;
 // Even the largest validated world coordinates must fit in a small editor window.
 const ZOOM: std::ops::RangeInclusive<f32> = 0.00001..=4.0;
-/// Room left around content that is fitted to the window, clear of the toolbars.
-const FIT_MARGIN: f32 = 100.0;
+/// Room left around content fitted into the unobstructed rect (see
+/// `AppState::unobstructed_canvas_rect`), which is already clear of the panels.
+const FIT_MARGIN: f32 = 16.0;
 /// Screen-point reach of a resize, rotate or connector-endpoint handle.
 const HANDLE_REACH: f32 = 10.0;
 /// Smart-snap reach lives in snapping.rs as a screen-point constant; every gesture
@@ -541,6 +542,61 @@ pub struct ActiveMove<'a> {
     pub dependent_indices: &'a [usize],
     pub alt_duplicate: bool,
     pub selected_has_connector: bool,
+}
+
+/// The largest-area rectangle of the window not covered by any panel in `chrome`.
+///
+/// Horizontal edges come from the panels and the window sides; for each strip between a
+/// pair of edges, the largest vertical gap between the panels crossing that strip is a
+/// candidate. Panels are clipped to the window, and degenerate or non-finite (stale)
+/// measurements are ignored. When panels cover everything, the full window is returned,
+/// so fitting still centres sensibly instead of collapsing to nothing.
+fn unobstructed_rect(size: [f32; 2], chrome: &[[f32; 4]]) -> [f32; 4] {
+    let w = size[0].max(1.0);
+    let h = size[1].max(1.0);
+    let panels: Vec<[f32; 4]> = chrome
+        .iter()
+        .filter_map(|r| {
+            if !r.iter().all(|n| n.is_finite()) {
+                return None;
+            }
+            let r = [
+                r[0].clamp(0.0, w),
+                r[1].clamp(0.0, h),
+                r[2].clamp(0.0, w),
+                r[3].clamp(0.0, h),
+            ];
+            (r[2] > r[0] && r[3] > r[1]).then_some(r)
+        })
+        .collect();
+    let mut xs = vec![0.0, w];
+    for r in &panels {
+        xs.extend([r[0], r[2]]);
+    }
+    xs.sort_by(f32::total_cmp);
+    xs.dedup();
+    let mut best = [0.0, 0.0, w, h];
+    let mut best_area = 0.0;
+    for (i, &left) in xs.iter().enumerate() {
+        for &right in &xs[i + 1..] {
+            let mut intervals: Vec<(f32, f32)> = panels
+                .iter()
+                .filter(|r| r[0] < right && r[2] > left)
+                .map(|r| (r[1], r[3]))
+                .collect();
+            intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut top: f32 = 0.0;
+            for (start, end) in intervals.into_iter().chain(std::iter::once((h, h))) {
+                let area = (right - left) * (start - top).max(0.0);
+                if area > best_area {
+                    best_area = area;
+                    best = [left, top, right, start];
+                }
+                top = top.max(end);
+            }
+        }
+    }
+    best
 }
 
 impl AppState {
@@ -1770,11 +1826,13 @@ impl AppState {
     }
 
     /// Centre the main canvas viewport on a world coordinate without changing zoom.
+    /// The world point lands at the centre of the unobstructed rect, so it stays clear
+    /// of the floating panels (used by the minimap and scene jumps).
     pub fn center_on_world(&mut self, world: [f32; 2]) {
         let zoom = self.store.document.viewport.zoom;
-        let [w, h] = self.canvas_size;
-        self.store.document.viewport.pan_x = w * 0.5 - world[0] * zoom;
-        self.store.document.viewport.pan_y = h * 0.5 - world[1] * zoom;
+        let [left, top, right, bottom] = self.unobstructed_canvas_rect();
+        self.store.document.viewport.pan_x = (left + right) * 0.5 - world[0] * zoom;
+        self.store.document.viewport.pan_y = (top + bottom) * 0.5 - world[1] * zoom;
     }
 
     /// Click, drag, or double-click inside the minimap interior (`[0..w, 0..h]`).
@@ -1944,12 +2002,14 @@ impl AppState {
         viewport.pan_y = at[1] - world[1] * zoom;
     }
 
-    /// Zoom around the middle of the window.
+    /// Zoom around the middle of the unobstructed rect, so the visible centre stays
+    /// where the person is looking instead of drifting under a side panel.
     pub fn zoom_to(&mut self, zoom: f32) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        let middle = [self.canvas_size[0] / 2.0, self.canvas_size[1] / 2.0];
+        let [left, top, right, bottom] = self.unobstructed_canvas_rect();
+        let middle = [(left + right) * 0.5, (top + bottom) * 0.5];
         self.zoom_about(middle, zoom);
         // A programmatic zoom has no gesture to scale the cache: the tiles move with it now.
         self.tiles.set_panning(false);
@@ -1962,34 +2022,108 @@ impl AppState {
         self.zoom_to(self.store.document.viewport.zoom * factor);
     }
 
-    /// Show everything, or only the selection, as large as fits.
+    /// The largest rectangular area of the window not covered by any measured editor
+    /// panel, as window points '[left, top, right, bottom]'.
+    ///
+    /// The panels are the ones the view measures each frame (view::CHROME_KEYS): the
+    /// floating toolbar, navigation, brand and settings pills, the AI panel, the layers
+    /// panel (with its scenes section), the history panel, the minimap, the style
+    /// inspector, the region/selection and chart/table/timeline/image context bars, the
+    /// status, error, recovery and lease banners, the update pills, the context menu
+    /// and the popovers. Measurements come from the last committed view, so a panel that
+    /// has just opened is accounted for from the next fit on; before the first layout
+    /// (and in tests that set no panels) the full canvas is used.
+    ///
+    /// This is the shared target for every viewport move that should keep its subject
+    /// visible: fit all, fit/zoom to the selection, fitting a drawing on open,
+    /// 'zoom_to', 'center_on_world', and the 'focus_world'/'focus_world_rect' navigation
+    /// helpers below, which later search and inspector features should call instead of
+    /// centring on the whole window.
+    pub fn unobstructed_canvas_rect(&self) -> [f32; 4] {
+        unobstructed_rect(self.canvas_size, &self.chrome.borrow())
+    }
+
+    /// Settles the tile caches after a programmatic viewport change (fit, focus, open).
+    fn settle_viewport(&mut self) {
+        self.tiles.set_panning(false);
+        self.overview_tiles.set_panning(false);
+        self.overview_tiles.clear();
+        self.camera.snap_tile_zoom(&self.store.document.viewport);
+    }
+
+    /// Show everything, or only the selection, as large as fits in the unobstructed rect.
     pub fn fit(&mut self, selection: bool) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        if let Some(next) = self.fitted_view(selection) {
-            self.store.document.viewport = next;
-            self.tiles.set_panning(false);
-            self.overview_tiles.set_panning(false);
-            self.overview_tiles.clear();
-            self.camera.snap_tile_zoom(&self.store.document.viewport);
+        if let Some(world) = self.content_world(selection) {
+            self.focus_world_rect(world);
         }
     }
 
-    /// The view that shows the drawing, or only the selection, as large as the window allows. None
-    /// when there is nothing to show.
+    /// Bring a world point into view, without disturbing the person if it already is:
+    /// when the point already falls inside the unobstructed rect nothing moves,
+    /// otherwise the view centres on it (in the unobstructed rect) at the current zoom.
+    /// This is the navigation entry point for search results, inspector jumps and the
+    /// like; it does nothing while a gesture or a modal dialog is active. Exposed for
+    /// those callers (and covered by tests here); nothing calls it in the editor yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn focus_world(&mut self, world: [f32; 2]) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        if !world.iter().all(|n| n.is_finite()) {
+            return;
+        }
+        let [left, top, right, bottom] = self.unobstructed_canvas_rect();
+        let [sx, sy] = self.world_to_screen(world[0], world[1]);
+        if sx >= left && sx <= right && sy >= top && sy <= bottom {
+            return;
+        }
+        self.center_on_world(world);
+        self.settle_viewport();
+    }
+
+    /// Fit a world rect ('[left, top, right, bottom]') into the unobstructed rect, as
+    /// large as fits — the rect form of 'focus_world', for a search hit's element, a
+    /// scene, or a selection. A degenerate rect centres on its point at maximum zoom.
+    /// Does nothing while a gesture or a modal dialog is active.
+    pub fn focus_world_rect(&mut self, world: [f32; 4]) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        if !world.iter().all(|n| n.is_finite()) {
+            return;
+        }
+        self.store.document.viewport = self.view_fitting(world);
+        self.settle_viewport();
+    }
+
+    /// The view that shows the drawing, or only the selection, as large as the unobstructed
+    /// rect allows. None when there is nothing to show.
     fn fitted_view(&self, selection: bool) -> Option<Viewport> {
+        Some(self.view_fitting(self.content_world(selection)?))
+    }
+
+    /// The world bounds fit and fit-selection show: everything, or only the selection.
+    fn content_world(&self, selection: bool) -> Option<[f32; 4]> {
         let selected = &self.selected;
-        let world = geometry::content_bounds(&self.store.document, |e| {
+        geometry::content_bounds(&self.store.document, |e| {
             !selection || selected.contains(&e.id)
-        })?;
-        let [w, h] = self.canvas_size;
+        })
+    }
+
+    /// The viewport showing a world rect centred in the unobstructed rect, as large as fits.
+    fn view_fitting(&self, world: [f32; 4]) -> Viewport {
+        let [left, top, right, bottom] = self.unobstructed_canvas_rect();
+        let w = (right - left).max(1.0);
+        let h = (bottom - top).max(1.0);
         let margin = FIT_MARGIN.min(w / 4.0).min(h / 4.0);
         let mut next = fitted(world, [w - margin * 2.0, h - margin * 2.0], *ZOOM.end());
         next.zoom = next.zoom.max(*ZOOM.start());
-        next.pan_x = w / 2.0 - (world[0] + world[2]) / 2.0 * next.zoom;
-        next.pan_y = h / 2.0 - (world[1] + world[3]) / 2.0 * next.zoom;
-        Some(next)
+        next.pan_x = (left + right) / 2.0 - (world[0] + world[2]) / 2.0 * next.zoom;
+        next.pan_y = (top + bottom) / 2.0 - (world[1] + world[3]) / 2.0 * next.zoom;
+        next
     }
 
     /// Fits a drawing that was just opened, once the window has measured its size: the first layout
@@ -2001,10 +2135,7 @@ impl AppState {
         }
         self.fit_pending = false;
         self.store.document.viewport = self.fitted_view(false).unwrap_or_default();
-        self.tiles.set_panning(false);
-        self.overview_tiles.set_panning(false);
-        self.overview_tiles.clear();
-        self.camera.snap_tile_zoom(&self.store.document.viewport);
+        self.settle_viewport();
     }
 
     pub(super) fn cancel_gesture(&mut self) {
@@ -2903,4 +3034,204 @@ fn drag_edits(tool: Tool, eraser: bool) -> bool {
             tool,
             Tool::Select | Tool::Hand | Tool::Laser | Tool::Eyedropper | Tool::Region
         )
+}
+
+#[cfg(test)]
+mod viewport_tests {
+    use super::*;
+    use crate::app::tests::{rect_at, state};
+    use crate::scene::Store;
+
+    /// The 920x640 window of the reproduced bug, with the AI panel open on the right
+    /// and the usual top and bottom chrome around it, as the view measures them.
+    fn checkout_state() -> AppState {
+        let mut s = state();
+        s.canvas_size = [920.0, 640.0];
+        s.chrome.borrow_mut().extend([
+            [16.0, 16.0, 140.0, 62.0],
+            [270.0, 12.0, 650.0, 56.0],
+            [838.0, 24.0, 904.0, 60.0],
+            [16.0, 596.0, 300.0, 632.0],
+            [852.0, 598.0, 904.0, 630.0],
+            [672.0, 72.0, 904.0, 304.0],
+        ]);
+        let mut doc = Document::default();
+        doc.elements.push(rect_at("browser", 0.0, 0.0));
+        doc.elements.push(rect_at("payments", 720.0, 0.0));
+        s.store = Store::new(doc).unwrap();
+        s
+    }
+
+    fn assert_inside(s: &AppState, rect: [f32; 4], world: [f32; 4]) {
+        for (x, y) in [
+            (world[0], world[1]),
+            (world[2], world[1]),
+            (world[0], world[3]),
+            (world[2], world[3]),
+        ] {
+            let [sx, sy] = s.world_to_screen(x, y);
+            assert!(
+                sx >= rect[0] && sx <= rect[2] && sy >= rect[1] && sy <= rect[3],
+                "world corner ({x}, {y}) landed at ({sx}, {sy}), outside the unobstructed rect {rect:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_panels_means_the_full_window_is_unobstructed() {
+        assert_eq!(
+            unobstructed_rect([920.0, 640.0], &[]),
+            [0.0, 0.0, 920.0, 640.0]
+        );
+        let s = state();
+        assert_eq!(s.unobstructed_canvas_rect(), [0.0, 0.0, 1200.0, 800.0]);
+    }
+
+    #[test]
+    fn degenerate_and_stale_panels_are_ignored_and_full_cover_falls_back() {
+        let junk = [
+            [f32::NAN, 0.0, 10.0, 10.0],
+            [50.0, 50.0, 40.0, 40.0],
+            [10.0, 10.0, 10.0, 20.0],
+            [f32::INFINITY, 0.0, 5.0, 5.0],
+        ];
+        assert_eq!(
+            unobstructed_rect([100.0, 80.0], &junk),
+            [0.0, 0.0, 100.0, 80.0]
+        );
+        assert_eq!(
+            unobstructed_rect([100.0, 80.0], &[[0.0, 0.0, 100.0, 80.0]]),
+            [0.0, 0.0, 100.0, 80.0],
+            "a fully covered window falls back to the full rect instead of collapsing"
+        );
+    }
+
+    #[test]
+    fn the_ai_panel_shrinks_the_rect_on_the_right() {
+        let s = checkout_state();
+        let rect = s.unobstructed_canvas_rect();
+        assert!(rect[2] <= 672.0, "rect {rect:?} reaches under the AI panel");
+        assert!(
+            rect[2] - rect[0] > 400.0 && rect[3] - rect[1] > 300.0,
+            "rect {rect:?} is usefully large"
+        );
+    }
+
+    #[test]
+    fn fit_all_keeps_payments_clear_of_the_open_ai_panel() {
+        // The reproduced bug: 920x640, open-ai, then fit hid the Payments box.
+        let mut s = checkout_state();
+        let rect = s.unobstructed_canvas_rect();
+        s.fit(false);
+        for e in s.store.document.elements.clone() {
+            assert_inside(&s, rect, [e.x, e.y, e.x + e.w, e.y + e.h]);
+        }
+        let payments = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "payments")
+            .unwrap();
+        let [right, _] = s.world_to_screen(payments.x + payments.w, payments.y);
+        assert!(
+            right < 672.0,
+            "Payments ends at {right}, under the AI panel at 672"
+        );
+    }
+
+    #[test]
+    fn fit_selection_centres_on_the_unobstructed_rect() {
+        let mut s = checkout_state();
+        let rect = s.unobstructed_canvas_rect();
+        s.selected = vec!["payments".into()];
+        s.fit(true);
+        let e = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "payments")
+            .unwrap()
+            .clone();
+        let [x, y] = s.world_to_screen(e.x + e.w / 2.0, e.y + e.h / 2.0);
+        assert!(
+            (x - (rect[0] + rect[2]) / 2.0).abs() < 1.0,
+            "selection centre x {x} in {rect:?}"
+        );
+        assert!(
+            (y - (rect[1] + rect[3]) / 2.0).abs() < 1.0,
+            "selection centre y {y} in {rect:?}"
+        );
+    }
+
+    #[test]
+    fn zoom_and_centre_use_the_unobstructed_centre() {
+        let mut s = checkout_state();
+        let rect = s.unobstructed_canvas_rect();
+        let centre = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
+        let world = s.screen_to_world(centre[0], centre[1]);
+        s.zoom_to(2.0);
+        let after = s.world_to_screen(world[0], world[1]);
+        assert!(
+            (after[0] - centre[0]).abs() < 0.01 && (after[1] - centre[1]).abs() < 0.01,
+            "zoom moved the centre {centre:?} to {after:?}"
+        );
+        s.center_on_world(world);
+        let centred = s.world_to_screen(world[0], world[1]);
+        assert!((centred[0] - centre[0]).abs() < 0.01 && (centred[1] - centre[1]).abs() < 0.01);
+    }
+
+    #[test]
+    fn focus_world_leaves_a_visible_point_alone_and_fetches_a_hidden_one() {
+        let mut s = checkout_state();
+        let rect = s.unobstructed_canvas_rect();
+        s.center_on_world([100.0, 50.0]);
+        let settled = s.store.document.viewport.clone();
+        s.focus_world([100.0, 50.0]);
+        assert_eq!(
+            s.store.document.viewport, settled,
+            "an already visible point must not move the view"
+        );
+        // A point that would land under the AI panel is fetched into the open rect.
+        let hidden = s.screen_to_world(800.0, 200.0);
+        s.focus_world(hidden);
+        let [sx, sy] = s.world_to_screen(hidden[0], hidden[1]);
+        assert!(
+            sx >= rect[0] && sx <= rect[2] && sy >= rect[1] && sy <= rect[3],
+            "focused point at ({sx}, {sy}) outside {rect:?}"
+        );
+        assert_ne!(s.store.document.viewport, settled);
+    }
+
+    #[test]
+    fn focus_world_rect_fits_the_given_rect_into_the_open_area() {
+        let mut s = checkout_state();
+        let rect = s.unobstructed_canvas_rect();
+        s.focus_world_rect([720.0, 0.0, 880.0, 100.0]);
+        assert_inside(&s, rect, [720.0, 0.0, 880.0, 100.0]);
+    }
+
+    #[test]
+    fn fitting_on_open_uses_the_unobstructed_rect() {
+        let mut s = checkout_state();
+        let rect = s.unobstructed_canvas_rect();
+        s.fit_pending = true;
+        s.apply_pending_fit();
+        assert!(!s.fit_pending);
+        for e in s.store.document.elements.clone() {
+            assert_inside(&s, rect, [e.x, e.y, e.x + e.w, e.y + e.h]);
+        }
+    }
+
+    #[test]
+    fn fit_and_focus_do_nothing_under_a_modal() {
+        let mut s = checkout_state();
+        s.modal = Modal::Settings;
+        let before = s.store.document.viewport.clone();
+        s.fit(false);
+        s.focus_world([5000.0, 5000.0]);
+        s.focus_world_rect([0.0, 0.0, 10.0, 10.0]);
+        assert_eq!(s.store.document.viewport, before);
+    }
 }
