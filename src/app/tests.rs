@@ -81,6 +81,7 @@ pub(crate) fn state() -> AppState {
         model_message: String::new(),
         settings: Settings::default(),
         ai_panel: AiPanel::default(),
+        automation: AutomationState::default(),
         live: None,
         replay_bar: None,
         export: ExportState::default(),

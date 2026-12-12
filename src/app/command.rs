@@ -376,6 +376,10 @@ pub enum Command {
     ToggleMinimap,
     /// Turn smart neighbour snapping on or off. The choice is persisted.
     ToggleSmartSnap,
+    /// Show or hide the Automation panel (scripts and recipes). See automation.rs.
+    ToggleAutomation,
+    /// Open the Automation panel on its Recipes page.
+    OpenAutomationRecipes,
 }
 
 impl AppState {
@@ -441,6 +445,9 @@ impl AppState {
             | Command::ZoomBy(_)
             | Command::ToggleMinimap
             | Command::ToggleSmartSnap => !busy,
+            Command::ToggleAutomation | Command::OpenAutomationRecipes => {
+                !busy && !self.presenting()
+            }
         }
     }
 
@@ -509,6 +516,8 @@ impl AppState {
             Command::ZoomBy(f) => self.zoom_by(f),
             Command::ToggleMinimap => self.toggle_minimap(),
             Command::ToggleSmartSnap => self.toggle_smart_snap(),
+            Command::ToggleAutomation => self.toggle_automation_panel(),
+            Command::OpenAutomationRecipes => self.open_automation_recipes(),
         }
     }
 

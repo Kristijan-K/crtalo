@@ -670,6 +670,15 @@ impl AppState {
     /// The canvas shows the drawing with every running job's work on it. Jobs' areas are disjoint,
     /// so their work composes; each is applied in the order the jobs started.
     pub(super) fn rebuild_preview(&mut self) {
+        // An Automation proposal owns the shown preview until it is applied or
+        // discarded; job previews must not overwrite it (see automation.rs).
+        if let Some(preview) = self.automation.proposal.as_ref().map(|p| p.preview.clone()) {
+            self.preview_revision = Some(self.store.revision);
+            if self.preview.is_none() {
+                self.preview = Some(preview);
+            }
+            return;
+        }
         self.preview_revision = Some(self.store.revision);
         let mut running: Vec<usize> = (0..self.jobs.len())
             .filter(|&i| self.jobs[i].running())

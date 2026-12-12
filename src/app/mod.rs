@@ -1,6 +1,7 @@
 //! The editor's state. Behaviour lives in the sibling modules.
 pub mod annotate;
 mod assist;
+pub mod automation;
 pub mod boolean;
 mod changes;
 pub mod chart;
@@ -32,8 +33,8 @@ pub mod region;
 mod replay_bar;
 mod scene_edit;
 mod selection;
-mod snapping;
 mod setup;
+mod snapping;
 pub mod style;
 pub mod table;
 #[cfg(test)]
@@ -46,6 +47,7 @@ pub mod updates;
 
 use crate::scene_frame::{self, SceneReplay};
 pub use assist::{AiPanel, RunView};
+pub use automation::{AutomationScope, AutomationState, AutomationTab};
 pub use clipboard::PasteIntent;
 pub use jobs::{Job, JobHolder, JobState};
 pub use replay_bar::{ReplayBar, Speed};
@@ -263,6 +265,8 @@ pub struct AppState {
     /// The calibration view's strokes, while Modal::Calibrate is open.
     pub calibration: hand::Calibration,
     pub ai_panel: AiPanel,
+    /// The optional Automation panel: scripts and recipes against scoped previews. See automation.rs.
+    pub automation: AutomationState,
     /// The window's switch for chats drawing here, when on.
     pub live: Option<crate::canvas_api::live::LiveBridge>,
     /// The replay being shown, while Modal::Replay is open.
@@ -596,6 +600,7 @@ impl AppState {
             model_message: String::new(),
             settings,
             ai_panel: AiPanel::default(),
+            automation: AutomationState::default(),
             live: None,
             replay_bar: None,
             export: ExportState::default(),

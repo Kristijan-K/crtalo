@@ -1,5 +1,6 @@
 //! The window: canvas, chrome, style panel and dialogs.
 mod ai_panel;
+mod automation_panel;
 mod calibrate;
 mod canvas;
 mod chart_panel;
@@ -262,6 +263,7 @@ const CHROME_KEYS: &[&str] = &[
     "layers-panel",
     "history-panel",
     "ai-panel",
+    "automation-panel",
     "region-bar",
     "selection-bar",
     "image-tools",
@@ -459,6 +461,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = layers::panel_view(root, s, h, minimap_shown, &p, context.canvas);
     root = history::panel_view(root, s, w, h, minimap_shown, &p);
     root = ai_panel::panel_view(root, s, w, h, minimap_shown, &p);
+    root = automation_panel::panel_view(root, s, w, h, minimap_shown, &p);
     root = region_bar::bar(root, s, w, h, minimap_shown, &p);
     root = recovery::banner(root, s, w, &p);
     root = lease::banner(root, s, w, &p);

@@ -23,7 +23,7 @@ window not covered by an open editor panel, instead of the whole window:
   non-finite input.
 
 Panels measured each frame (view CHROME_KEYS): the floating toolbar,
-navigation, brand and settings pills, the AI panel, the layers panel with its
+navigation, brand and settings pills, the AI and Automation panels, the layers panel with its
 scenes section, the history panel, the minimap, the style inspector, the
 region/selection bars, the chart/table/timeline/image context bars, status,
 error, recovery and lease banners, update pills, the context menu, the replay
@@ -90,24 +90,31 @@ padding and the theme list shrink.
   check-on-launch switch with its last-checked line (settings-auto-update),
   and a note when a version has been skipped.
 - **Advanced & scripting** — the running build and the local agent port
-  (settings-build); the experimental scripting status, read-only
+  (settings-build); the scripting status, read-only
   (settings-scripting-status: whether CRTALO_SCRIPT is on in this editor
-  process and its CRTALO_SCRIPT_ENGINE setting — which enables nothing here,
-  because the script tool is offered by the separate headless service only when
-  that service starts with CRTALO_SCRIPT=1; see docs/agents.md), runtime and
-  session guidance (settings-scripting-guidance: TypeScript engine by default
-  with Bun 1.4+/Node 24+ or CRTALO_SCRIPT_RUNTIME and a Rust fallback,
-  per-drawing library/memory and reset:true, one-save runs with kept
-  checkpoints, not a sandbox, headless drawings only), platform opt-in
-  instructions for the service (settings-scripting-instructions, and Copy
-  service instructions / settings-copy-scripting-instructions putting the same
-  text on the clipboard — it enables nothing by itself); Keyboard
-  shortcuts... (settings-shortcuts, opens the Help reference with the tutorial
-  library), and Fit to visible area (settings-fit-view, closes Settings and
-  fits the drawing clear of every open panel using the unobstructed rect above).
+  process and its CRTALO_SCRIPT_ENGINE setting), condensed guidance
+  (settings-scripting-guidance) for the in-editor Automation panel
+  (Ctrl+Alt+A; see docs/features/automation.md): free scripts there need
+  CRTALO_SCRIPT=1 for the editor process and run against a scoped canvas
+  preview (Apply once as one undo step, Discard, stale guard), while
+  built-in and saved recipes run by Preview with no headless service;
+  TypeScript by default (Bun 1.4+/Node 24+ or CRTALO_SCRIPT_RUNTIME) with a
+  Rust fallback, not a sandbox. Platform opt-in instructions for both the
+  editor and the service (settings-scripting-instructions; the Linux form
+  leaves an existing systemd drop-in alone instead of overwriting it, the
+  macOS form reloads the plist with launchctl bootout/bootstrap), copied by
+  Copy opt-in instructions (settings-copy-scripting-instructions — copying
+  enables nothing), and Open Automation panel… (settings-open-automation,
+  closes Settings and opens the panel); Keyboard shortcuts...
+  (settings-shortcuts, opens the Help reference with the tutorial library,
+  including Ctrl+Alt+A), and Fit to visible area (settings-fit-view, closes
+  Settings and fits the drawing clear of every open panel using the
+  unobstructed rect above — the Automation panel is measured like the AI
+  panel).
 
 Saving works as before: theme, live-agent, update-check and smart-snap choices
 already take effect (and save) when pressed; Save settings persists the
 agent/model/server selection held by the setup flow. The scripting status is
-never a switch: opting in happens in the headless service's own environment,
-with a service restart and a tool-list reload in the chat app.
+never a switch: opting in relaunches the editor (or the headless service)
+with CRTALO_SCRIPT=1 in its own environment, with a service restart and a
+tool-list reload in the chat app for the service side.

@@ -147,6 +147,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::None if s.popover.take().is_some() => {}
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
             Modal::None if s.presenting() => s.stop_presenting(tx),
+            Modal::None if s.automation.open => s.close_automation_panel(),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.region.is_some() => s.clear_region(),
             // Escape deselects first and keeps the tool, so a line or arrow tool can go on drawing;
@@ -228,6 +229,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.ai_panel.open && (s.prompt.focused || s.ai_panel.follow_up.focused) {
         return false;
     }
+    // Typing in the Automation panel (script, library, search, recipe form) likewise.
+    if s.automation.open && s.automation_text_focused() {
+        return false;
+    }
     if diagram_menu_key(s, ev, tx) {
         return true;
     }
@@ -246,6 +251,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('k') => {
             s.show_prompt();
+            true
+        }
+        Key::Command('a') if ev.mods.alt && !ev.mods.shift => {
+            s.run(Command::ToggleAutomation, tx);
             true
         }
         // Ctrl+Alt+Shift+S is left unbound, so it neither saves nor opens Save As.
@@ -796,6 +805,7 @@ impl AppState {
             || self.settings_model.focused
             || self.settings_server.focused
             || self.tutorials.query.focused
+            || self.automation_text_focused()
     }
 
     /// The window gained or lost the keyboard. A Space released in another window never arrives

@@ -101,6 +101,16 @@ pub(super) fn chrome(
                                 .on_press(|s: &mut AppState| s.show_prompt()),
                         )
                         .child(
+                            chrome_button(p, "Scripts", s.automation.open)
+                                .px(p.sp(7.0).max(5.0))
+                                .key("open-automation")
+                                .label("Automation panel")
+                                .help(shortcut_label(
+                                    "Automation (Ctrl+Alt+A) — scripts & recipes with a canvas preview",
+                                ))
+                                .on_press(|s: &mut AppState| s.toggle_automation_panel()),
+                        )
+                        .child(
                             rune::el()
                                 .w(1.0)
                                 .h(p.sp(18.0).max(14.0))

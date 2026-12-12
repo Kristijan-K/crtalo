@@ -400,6 +400,10 @@ impl AppState {
 
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
+        // Finished Automation runs land here (proposal preview, console, failure).
+        if self.poll_automation() {
+            changed = true;
+        }
         let live_events: Vec<LiveEvent> = match &self.live {
             Some(live) => std::iter::from_fn(|| live.next_event()).collect(),
             None => Vec::new(),
