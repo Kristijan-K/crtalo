@@ -462,6 +462,7 @@ fn answer_call(
             None => return Err("element: give an element id as a string".into()),
         },
         "ids" => Work::Ids,
+        "query" => Work::Query { args },
         name if script::TOOLS.contains(&name) => {
             if let Some(map) = args.as_object_mut() {
                 map.remove("id");
@@ -831,6 +832,57 @@ mod tests {
             let denied = script::run_in(&mut d, code, &context, &mut host);
             assert!(!denied.ok, "sandbox accepted {code}");
         }
+        unpoint();
+    }
+
+    #[test]
+    fn the_real_engine_answers_canvas_query_against_the_draft() {
+        let Some(f) = fake() else {
+            eprintln!("skipped: no bun or node to run the engine");
+            return;
+        };
+        force_runtime(Some(Some(f.runtime.clone())));
+        force_bundle(Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("script-engine/dist/engine.mjs"),
+        ));
+        script::force_engine(Some("ts"));
+        let mut doc = crate::scene::Document::default();
+        for i in 0..25 {
+            let mut e = crate::scene::Element::new("rect", i as f32 * 20.0, 0.0);
+            e.id = format!("p{i}");
+            e.label = Some(format!("Pending {i}"));
+            doc.elements.push(e);
+        }
+        let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Draw);
+        let out = script::run_in(
+            &mut d,
+            "const pending = canvas.query({ kind: 'rect', label_prefix: 'Pending', projection: 'ids' });
+             for (let i = 0; i < pending.length; i += 100) {
+               canvas.revise({ style: [{ ids: pending.slice(i, i + 100), fill: '#112233' }] });
+             }
+             const after = canvas.query({ kind: 'rect', style: { fill: '#112233' }, projection: 'ids' });
+             const page = canvas.query({ kind: 'rect', limit: 2, projection: 'ids' });
+             [pending.length, after.length, page.total, page.has_more, canvas.element('p7').kind]",
+            &Context {
+                key: "real-engine-query".into(),
+                ..Context::default()
+            },
+            &mut Recorder::default(),
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.engine, "ts");
+        assert_eq!(
+            out.value,
+            json!([25, 25, 25, true, "rect"]),
+            "{}",
+            out.value
+        );
+        assert!(
+            d.document
+                .elements
+                .iter()
+                .all(|e| e.style.fill == "#112233")
+        );
         unpoint();
     }
 
