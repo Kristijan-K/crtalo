@@ -362,7 +362,7 @@ mod tests {
         assert_eq!(d.revision, 0);
 
         // A table that already breaks its chart can be repaired by an edit that makes it read again.
-        d.document
+        d.document_mut()
             .elements
             .iter_mut()
             .find(|e| e.id == "t1")
@@ -395,7 +395,7 @@ mod tests {
             end_id: None,
             end_anchor: None,
         });
-        d.document.elements.push(pin);
+        d.document_mut().elements.push(pin);
         let before = d.document.clone();
         let error = fails(
             &mut d,

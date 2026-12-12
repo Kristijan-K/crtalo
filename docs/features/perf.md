@@ -1,7 +1,8 @@
 # Performance: cheaper tool calls on large drawings
 
 Pure-engine work in `canvas_api::draft`, `canvas_api::shapes`, `canvas_api::mod::call`,
-`scene::Document::validate` helpers, and connector bounds. No document-format, schema,
+`scene::Document::validate` helpers, connector bounds, and the bounds refresh
+passes (receipts, queries, the state summary, final checks). No document-format, schema,
 tool-name or tool-argument changes: every call that worked before behaves the same,
 including refusals, rollback, scope, locks, ids and validation errors.
 
@@ -34,14 +35,33 @@ including refusals, rollback, scope, locks, ids and validation errors.
   examine names a changed element introduced.
 - **Scope/lock checks** build their id sets once per patch instead of rescanning the
   document per edit.
+- **Copy-on-write snapshots** (`docs/features/snapshots.md`): `Draft::base` and
+  `Draft::document` are shared `Arc<Document>` snapshots. Creating or cloning a
+  draft, the script engines' rollback snapshot, and the script rebase between inner
+  calls (`Draft::rebase`) copy no document any more; a tool still stages exactly one
+  clone per accepted change (`Draft::stage`).
+- **Remembered arrow bounds**: `Draft::bounds_with` caches arrow bounds (bounded,
+  dropped by the dirty closure in `Draft::accept` and wholesale on rollback) and
+  the refresh passes — receipts, `coverage`, queries, the `get_state` summary,
+  off-canvas/finish checks, `layout_align`, script `erase` — now build one index
+  and reuse them instead of routing every arrow again (the query beforehand built
+  a fresh whole-document index per element).
 
 ## Limits
 
 - Tools construct the next document by cloning the current one and `accept` replaces it;
-  that clone remains (it is the existing tool architecture). The win is removing the
-  *second* whole-draft clone per call plus the quadratic scans around it.
-- `Draft::base` is not part of a checkpoint: only the script engine resets it, between
-  calls, and that engine already rolls the whole draft back on failure.
+  that one staging clone remains (it is the existing tool architecture, and removing it
+  needs `Document.elements` itself shared, which was deliberately not done). Draft
+  creation, draft clones, script rollback snapshots and script rebases copy nothing;
+  the win is removing every other whole-document clone per call plus the quadratic
+  scans and repeat arrow routing around it.
+- `Draft::base` is not restored by a call checkpoint: it is a shared snapshot that no
+  tool changes; only the script engine rebases it, between calls, and that engine
+  already rolls the whole draft back on failure.
+- Remembered arrow bounds follow the validated fingerprint's contract: a change made
+  behind the draft's back that keeps the element count and allocations (an in-place
+  field edit on an unshared snapshot) is not detected. Tools never do this; they
+  stage and `accept`, which invalidates exactly what the change reaches.
 - A tool that mutated `draft.document` in place (none do; they go through `accept`)
   would not roll its document back. External code that pushes elements into
   `draft.document` between calls is detected by the validation fingerprint and fully
@@ -54,8 +74,10 @@ including refusals, rollback, scope, locks, ids and validation errors.
 The bench harness sizes (100 / 500 / 1000 / 5000) are **shape counts**: each workload is
 N labelled rectangles plus N-1 bound arrows, i.e. 2N-1 stage elements (199 / 999 / 1999 /
 9999). Docs or baselines that label these simply as element counts overstate element
-counts by about 2x. (The harness in `feat/r9-bench` is not merged yet; when it merges,
-its README and `perf.py` docstring should say this.)
+counts by about 2x. In `bench/baselines/perf.json` the field named `elements` is
+this requested shape count N; the drawing's true element count is the sibling
+field `elements_seen` (2N-1). The harness README and `perf.py` docstring say the
+same.
 
 ## Measuring
 
@@ -81,3 +103,40 @@ summary read. Remaining build cost at 5000 is dominated by cloning the document 
 stage each batch and by the per-batch index/diff passes in `accept`, which are linear
 in the document size; the quadratic terms (per-arrow index builds, per-element scans,
 all-pairs overlap checks) are gone.
+
+### Snapshots and remembered bounds (this change)
+
+Same harness, same machine, debug build. The `before` column is the harness above
+on the pre-snapshot code; `query_arrows_ms` is new (average of ten
+`get_state` queries for kind `arrow` — the first remembers every arrow's bounds,
+the rest reuse them). Build and summary times move run-to-run under load on this
+shared machine and are unchanged within that noise; the clone and query figures
+are the structural wins.
+
+| shapes (elements) | draft clone before | draft clone after | get_state after | query arrows after |
+|---|---|---|---|---|
+| 100 (199) | 0.1 ms | 0.0 ms | 0.8 ms | 4.1 ms |
+| 500 (999) | 0.3 ms | 0.0 ms | 2.1 ms | 11.1 ms |
+| 1000 (1999) | 0.7 ms | 0.1 ms | 3.1 ms | 12.9 ms |
+| 5000 (9999) | 3.6 ms | 0.3 ms | 6.4 ms | 27.8 ms |
+
+Before this change the query built one whole-document index per element
+(quadratic insertions at 9,999 elements) and routed every arrow on every
+refresh; that pass is now one index plus remembered bounds, linear in the
+drawing. Not re-measured for the table above, so no before number is claimed
+for it. A script's rebase between inner calls was one whole-document clone per
+call (the same cost class as one half of the draft-clone column); it is now a
+snapshot assignment.
+
+Realistic targets (same harness, debug build, one unloaded machine):
+
+- Draft clone and script rebase stay sub-millisecond at 10,000 elements
+  (allocations for the non-document fields only).
+- `get_state` summary under ~10 ms and an arrow-only query under ~30 ms at
+  9,999 elements, scaling linearly from there.
+- Build of a 9,999-element drawing through batched `shapes` calls in a few
+  seconds at most; the remaining cost is the one staging clone per accepted
+  batch, which removing would need shared `Document.elements`.
+- A script making hundreds of inner calls on a large drawing spends its
+  document clones only on the calls that change something (one staging clone
+  each), never on rebases, rollbacks or read-only refreshes.

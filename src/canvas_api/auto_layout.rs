@@ -3804,7 +3804,7 @@ mod tests {
         assert!(!preview.error, "{}", preview.value);
         assert_eq!(preview.value["preview"], json!(true));
         assert_eq!(preview.value["positions"]["a"].as_array().unwrap().len(), 2);
-        assert_eq!(draft.document, d, "preview changed nothing");
+        assert_eq!(*draft.document, d, "preview changed nothing");
         assert_eq!(draft.revision, 0, "preview spends no revision");
 
         let applied = call(
@@ -3847,7 +3847,7 @@ mod tests {
         ] {
             let result = call(&mut draft, "auto_layout", &args, &mut Recorder::default());
             assert!(result.error, "{args} must fail: {}", result.value);
-            assert_eq!(draft.document, d, "{args} changed the draft");
+            assert_eq!(*draft.document, d, "{args} changed the draft");
             assert_eq!(draft.revision, 0);
         }
         let region = call(
@@ -3858,7 +3858,7 @@ mod tests {
         );
         assert!(!region.error, "{}", region.value);
         assert_eq!(region.value["changed"], json!(0));
-        assert_eq!(draft.document, d, "empty region changes nothing");
+        assert_eq!(*draft.document, d, "empty region changes nothing");
         assert_eq!(draft.revision, 0);
     }
 

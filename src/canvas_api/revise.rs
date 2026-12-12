@@ -146,7 +146,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         ],
         &mut problems,
     );
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     let mut touched: Vec<String> = Vec::new();
     let mut stale: Vec<Value> = Vec::new();
 
@@ -774,7 +774,7 @@ mod tests {
         let t1 = d.element("t1").unwrap();
         assert_eq!([t1.x, t1.y, t1.w, t1.h], [150.0, 80.0, 100.0, 100.0]);
         let t1 = d
-            .document
+            .document_mut()
             .elements
             .iter_mut()
             .find(|e| e.id == "t1")
@@ -1264,7 +1264,7 @@ mod tests {
         );
         {
             let t1 = d
-                .document
+                .document_mut()
                 .elements
                 .iter_mut()
                 .find(|e| e.id == "t1")
@@ -1299,7 +1299,7 @@ mod tests {
         path.id = "p".into();
         (path.x, path.y, path.w, path.h) = (300.0, 300.0, 40.0, 10.0);
         path.d = Some("M0 0 L20 0 Q30 10 40 0".into());
-        d.document.elements.push(path);
+        d.document_mut().elements.push(path);
         run(
             &mut d,
             "revise",
@@ -1361,7 +1361,7 @@ mod tests {
         line.id = "flat".into();
         (line.x, line.y, line.w, line.h) = (0.0, 300.0, 100.0, 0.0);
         line.points = vec![[0.0, 0.0], [100.0, 0.0]];
-        d.document.elements.push(line);
+        d.document_mut().elements.push(line);
         assert!(
             fails(
                 &mut d,

@@ -9,8 +9,9 @@ use std::collections::BTreeMap;
 
 const LISTED: usize = 80;
 
-fn brief(draft: &Draft, e: &Element) -> Value {
-    let mut value = json!({"id":e.id,"kind":e.kind,"box":geometry::report(geometry::element_bounds(&draft.document, e))});
+fn brief(draft: &Draft, index: &crate::geometry::Index, e: &Element) -> Value {
+    let mut value =
+        json!({"id":e.id,"kind":e.kind,"box":geometry::report(draft.bounds_with(index, e))});
     if let Some(label) = &e.label {
         let short: String = label.chars().take(60).collect();
         value["label"] = json!(short);
@@ -30,12 +31,14 @@ fn brief(draft: &Draft, e: &Element) -> Value {
 /// What is on the canvas: groups and counts first, elements after.
 pub fn summary(draft: &Draft) -> Value {
     let document = &draft.document;
+    // One index for every bound this summary reports, instead of one per element.
+    let index = crate::geometry::Index::new(document);
     let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
     let mut groups: BTreeMap<&str, (usize, Rect)> = BTreeMap::new();
     for e in &document.elements {
         *kinds.entry(e.kind.as_str()).or_default() += 1;
         if let Some(group) = e.group.as_deref() {
-            let b = geometry::element_bounds(document, e);
+            let b = draft.bounds_with(&index, e);
             groups
                 .entry(group)
                 .and_modify(|(n, r)| {
@@ -56,7 +59,7 @@ pub fn summary(draft: &Draft) -> Value {
         .iter()
         .filter(|e| !draft.selection.contains(&e.id) && e.group.is_none());
     for e in first.chain(rest).take(LISTED) {
-        listed.push(brief(draft, e));
+        listed.push(brief(draft, &index, e));
     }
     let grouped = document
         .elements
@@ -87,7 +90,14 @@ pub fn summary(draft: &Draft) -> Value {
     if !scenes.is_empty() {
         value["scenes"] = json!(scenes);
     }
-    if let Some(b) = geometry::content_bounds(document) {
+    // The content box, from the same remembered bounds as the groups above.
+    if let Some(b) = geometry::union_all(
+        document
+            .elements
+            .iter()
+            .filter(|e| !e.hidden && e.kind != "scene")
+            .map(|e| draft.bounds_with(&index, e)),
+    ) {
         value["content"] = json!(geometry::report(b));
     }
     value
@@ -358,7 +368,7 @@ pub(super) fn legacy_get_state(draft: &mut Draft, arguments: &Value) -> Outcome 
         _ => "generation",
     };
     let value = json!({
-        "scene": draft.document,
+        "scene": &*draft.document,
         "revision": draft.revision,
         "selected_ids": draft.selection,
         "cursor_world_pos": draft.pointer,
@@ -581,7 +591,7 @@ mod tests {
         assert_eq!(d.document, before, "the refused row edit changes nothing");
 
         // A table whose rows the chart cannot keep is not deleted alone.
-        d.document
+        d.document_mut()
             .elements
             .iter_mut()
             .find(|e| e.id == "t1")
@@ -751,8 +761,8 @@ mod tests {
     #[test]
     fn finishing_asks_for_a_look_once_and_then_ends_the_run() {
         let mut d = editor(Mode::Draw);
-        d.base.elements.clear();
-        d.document.elements.clear();
+        d.document_mut().elements.clear();
+        d.rebase();
         d.brief = "a blue whale".into();
         run(
             &mut d,

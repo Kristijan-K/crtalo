@@ -146,7 +146,7 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     }
     problems.check()?;
 
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     for item in &wanted {
         apply_set(draft, &mut next, item, &mut problems);
     }

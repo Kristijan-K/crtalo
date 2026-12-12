@@ -1253,7 +1253,7 @@ fn interrupted_record_write_preserves_the_exact_file_and_embedded_assets() {
     let old_record = serde_json::to_vec(&stored).unwrap();
     fs::write(f.record(), &old_record).unwrap();
     let (mut draft, _, dir, before) = load(&f.service, &f.id).unwrap();
-    draft.document.elements.clear();
+    draft.document_mut().elements.clear();
     draft.revision = 8;
     // Make the second rename fail after the new editable file is written.
     let prior_record = dir.join("prior-record.json");

@@ -157,7 +157,7 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
         ));
     }
 
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
         return Err(Problems::one(
             "picture",
@@ -172,7 +172,7 @@ pub(super) fn picture(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
         (Action::Reset, _) => reset_picture(e),
         _ => {}
     }
-    let changed = next != draft.document;
+    let changed = next != *draft.document;
     draft.accept(next, None, host)?;
 
     let after = draft.element(&id).cloned().unwrap_or(current);
@@ -913,7 +913,7 @@ mod tests {
             message.contains("outside what this request may change"),
             "{message}"
         );
-        assert_eq!(d.document, document());
+        assert_eq!(*d.document, document());
 
         // Allowed by the run's scope, a traced picture still cannot be changed until it is untraced.
         let mut d = draft(document(), Profile::Live, Mode::Draw);

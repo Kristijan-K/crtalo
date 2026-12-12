@@ -400,7 +400,7 @@ pub(super) fn open(s: &Service, args: &Value, client: &str) -> Result<Value, Val
                 draft.mode = mode;
             }
             if repapered {
-                draft.document.meta.paper = paper.clone();
+                draft.document_mut().meta.paper = paper.clone();
                 draft.paper = paper.clone();
             }
             if resized {
