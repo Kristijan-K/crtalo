@@ -48,9 +48,8 @@ when opened.
 ## Quick starts
 
 A blank canvas (no elements, no tour, no dialog) shows a Start something card instead of the
-old one-line hint: Draw (pen), Diagram (Insert menu), Annotate (callout), Presentation
-(storyboard starter), Paste, Ask AI, Templates, Commands, up to three recent drawings that
-still exist, and Dismiss. Dismiss is remembered in quick-start.json in the app data folder;
+old one-line hint: Draw (pen), Open file, Insert image, Ask AI, Templates, Commands, up to
+three recent drawings that still exist, and Dismiss. Dismiss is remembered in quick-start.json in the app data folder;
 the classic one-line hint remains underneath it, and the palette action "Show quick starts"
 brings the card back. The guided tour always wins over the card.
 

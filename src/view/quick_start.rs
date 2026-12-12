@@ -3,7 +3,7 @@
 //! thing (the pen really picks up, Paste really pastes) rather than opening a tutorial.
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::files::recent_name;
-use crate::app::{AppState, Command, Popover, Tool};
+use crate::app::{AppState, Command, Tool};
 use rune::{El, col, el, row};
 
 /// The quick-start card, centred on a blank canvas. Drawn by the chrome in place of the old
@@ -35,59 +35,36 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .h(42.0)
                 .help("Pen (P) — sketch anywhere on the canvas")
                 .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Pen), tx)),
-            button(p, "Diagram", false)
-                .key("quick-start-diagram")
+            button(p, "Open file…", false)
+                .key("quick-start-open")
                 .h(42.0)
-                .help("Insert menu (/) — swimlanes, ERD, tables, charts, timelines")
-                .on_press(|s: &mut AppState| {
-                    s.popover = Some(Popover::DiagramMenu);
-                }),
+                .help("Open drawing (Ctrl+O) — pick a drawing file to keep working on")
+                .on_press_tx(|s: &mut AppState, tx| s.open_file(tx)),
         ))
         .child(pair(
-            button(p, "Annotate", false)
-                .key("quick-start-annotate")
+            button(p, "Insert image…", false)
+                .key("quick-start-image")
                 .h(42.0)
-                .help("Callout (K) — drag from a spot to a note")
-                .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Callout), tx)),
-            button(p, "Presentation", false)
-                .key("quick-start-present")
+                .help("Image (I) — insert a picture to draw over and annotate")
+                .on_press_tx(|s: &mut AppState, tx| s.choose_image(tx)),
+            button(p, "Templates…", false)
+                .key("quick-start-templates")
                 .h(42.0)
-                .help("Storyboard starter — three frames to frame as scenes (X), then F5 presents")
-                .on_press(|s: &mut AppState| s.insert_builtin_template("storyboard")),
+                .help("Flowcharts, swimlanes, kanban, meeting notes and your own templates")
+                .on_press(|s: &mut AppState| s.open_templates_mode()),
         ))
         .child(pair(
-            button(p, "Paste", false)
-                .key("quick-start-paste")
-                .h(42.0)
-                .help("Paste from the clipboard (Ctrl+V)")
-                .on_press_tx(|s: &mut AppState, tx| s.run(Command::Paste, tx)),
             button(p, "Ask AI", false)
                 .key("quick-start-ai")
                 .h(42.0)
                 .help("Ask AI (Ctrl+K) — draw, diagram, annotate or tidy from a sentence")
                 .on_press(|s: &mut AppState| s.show_prompt()),
-        ))
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(
-                    button(p, "Templates…", false)
-                        .key("quick-start-templates")
-                        .grow(1.0)
-                        .h(42.0)
-                        .help("Flowcharts, swimlanes, kanban, meeting notes and your own templates")
-                        .on_press(|s: &mut AppState| s.open_templates_mode()),
-                )
-                .child(
-                    button(p, "Commands · Ctrl+Shift+P", false)
-                        .key("quick-start-commands")
-                        .grow(1.0)
-                        .h(42.0)
-                        .help("Every action in the app, searchable")
-                        .on_press(|s: &mut AppState| s.open_command_palette()),
-                ),
-        );
+            button(p, "Commands · Ctrl+Shift+P", false)
+                .key("quick-start-commands")
+                .h(42.0)
+                .help("Every action in the app, searchable")
+                .on_press(|s: &mut AppState| s.open_command_palette()),
+        ));
     let recents: Vec<_> = s
         .recents
         .files

@@ -886,10 +886,12 @@ mod tests {
             "blank canvas shows the quick starts at 920 wide"
         );
         assert!(has(&rt, "quick-start-draw"));
-        assert!(has(&rt, "quick-start-diagram"));
-        assert!(has(&rt, "quick-start-annotate"));
-        assert!(has(&rt, "quick-start-present"));
-        assert!(has(&rt, "quick-start-paste"));
+        assert!(has(&rt, "quick-start-open"));
+        assert!(has(&rt, "quick-start-image"));
+        assert!(!has(&rt, "quick-start-diagram"));
+        assert!(!has(&rt, "quick-start-annotate"));
+        assert!(!has(&rt, "quick-start-present"));
+        assert!(!has(&rt, "quick-start-paste"));
         assert!(has(&rt, "quick-start-ai"));
         assert!(has(&rt, "quick-start-templates"));
         assert!(has(&rt, "quick-start-dismiss"));
@@ -910,7 +912,8 @@ mod tests {
         assert!(!has(&rt, "quick-start-draw"), "dismissed card is gone");
         assert!(has(&rt, "empty-hint"), "the classic one-line hint remains");
 
-        // Templates opens the library; Presentation inserts the storyboard starter.
+        // Templates opens the library; the storyboard starter still inserts
+        // seven selected elements (now via the template itself, not a card button).
         let mut rt = rt_sized(state(), 1400.0, 900.0);
         click(&mut rt, "quick-start-templates");
         assert!(rt.state.palette_open());
@@ -919,7 +922,8 @@ mod tests {
         assert!(has(&rt, "palette-template-0"));
 
         let mut rt = rt_sized(state(), 1400.0, 900.0);
-        click(&mut rt, "quick-start-present");
+        rt.update(|s, _| s.insert_builtin_template("storyboard"));
+        rt.frame(0.02);
         assert_eq!(
             rt.state.store.document.elements.len(),
             7,
@@ -1041,12 +1045,6 @@ mod tests {
         assert!(
             has(&rt, "quick-start-draw"),
             "Select on blank brings it back"
-        );
-        click(&mut rt, "quick-start-annotate");
-        assert_eq!(rt.state.tool, crate::app::Tool::Callout);
-        assert!(
-            !has(&rt, "quick-start-draw"),
-            "after Annotate the card is gone too"
         );
 
         // Recently used templates are offered, and inserting one works.
