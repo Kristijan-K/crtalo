@@ -278,7 +278,9 @@ pub(super) fn open(s: &Service, args: &Value, client: &str) -> Result<Value, Val
     if !is_live && a.has("scope") {
         p.add("scope", "only used with live:true");
     }
-    if !is_live && a.has("wait") {
+    // wait:false is the schema's default spelled out, so it is accepted as a no-op;
+    // only asking to wait without a live window is refused.
+    if !is_live && wait {
         p.add("wait", "only used with live:true");
     }
     if accept

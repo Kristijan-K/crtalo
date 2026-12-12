@@ -311,7 +311,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         ],
         steps: &[
             "Connect the tablet before you start Crtalo.",
-            "Start Crtalo with CRTALO_PRESSURE=1 to read pressure and tilt.",
+            "Pressure and tilt are picked up automatically when a verified pen is present (CRTALO_PRESSURE=0 turns them off).",
             "Pressure changes stroke width; tilt widens Pencil strokes.",
             "The pen's eraser end erases while it is down.",
         ],
