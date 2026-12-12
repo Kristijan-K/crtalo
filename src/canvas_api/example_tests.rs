@@ -28,7 +28,7 @@ fn replay(example: &str) -> (Document, Vec<String>) {
         let mut draft = Draft::new(document.clone(), revision, Profile::Headless, Mode::Diagram);
         let result = call(&mut draft, tool, &args, &mut host);
         assert!(!result.error, "{tool} failed: {}", result.value);
-        (document, revision) = (draft.document.clone(), draft.revision);
+        (document, revision) = ((*draft.document).clone(), draft.revision);
         ran.push(tool.to_owned());
     }
     (document, ran)

@@ -264,7 +264,7 @@ pub(super) fn chart_edit(draft: &mut Draft, arguments: &Value, host: &mut dyn Ho
     }
     problems.check()?;
 
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
         e.chart.get_or_insert_with(Default::default).text = next_text.clone();
     }

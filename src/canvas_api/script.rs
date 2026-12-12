@@ -651,6 +651,7 @@ impl Progress {
                 Some(_) => return Err("erase: kinds must be a list of strings".into()),
             };
             let area = [*x, *y, *w, *h];
+            let index = crate::geometry::Index::new(&draft.document);
             ids.extend(
                 draft
                     .document
@@ -659,7 +660,7 @@ impl Progress {
                     .filter(|e| e.kind != "scene" && !e.locked)
                     .filter(|e| kinds.is_empty() || kinds.contains(&e.kind.as_str()))
                     .filter(|e| {
-                        let b = super::geometry::element_bounds(&draft.document, e);
+                        let b = draft.bounds_with(&index, e);
                         super::geometry::inside(b, area, 0.5)
                     })
                     .map(|e| e.id.clone()),
@@ -736,8 +737,10 @@ impl Progress {
         }
         // Each call starts from the drawing as the last one left it, as separate tool calls do: an
         // id deleted earlier in the program is free again. The run still saves or rolls back whole.
-        if draft.profile == super::Profile::Headless && draft.document != draft.base {
-            draft.base = draft.document.clone();
+        // `accept` never replaces the snapshot for a no-op change, so pointer equality
+        // is exactly "nothing changed": no whole-document comparison per inner call.
+        if draft.profile == super::Profile::Headless && !Arc::ptr_eq(&draft.document, &draft.base) {
+            draft.rebase();
         }
         Ok(value)
     }

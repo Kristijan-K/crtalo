@@ -1466,7 +1466,7 @@ mod tests {
                             natural: [200.0, 100.0],
                             ..crate::scene::ImageData::default()
                         });
-                        draft.document.elements.push(shot);
+                        draft.document_mut().elements.push(shot);
                     }
                     if name == "callouts" {
                         call(
@@ -1496,7 +1496,7 @@ mod tests {
                         timeline.id = "tl1".into();
                         timeline.timeline.as_mut().unwrap().text =
                             "timeline\nlane home Home\nlane work Work\ntrack ana #e03131 Ana\n1990 start ana home Born\n".into();
-                        draft.document.elements.push(timeline);
+                        draft.document_mut().elements.push(timeline);
                     }
                     if name == "chart_edit" {
                         // The example edits a chart, so the drawing it runs against has c1.
@@ -1504,7 +1504,7 @@ mod tests {
                         chart.id = "c1".into();
                         chart.chart.as_mut().unwrap().text =
                             "chart bar\ndata\nQuarter,Sales\nQ1,120\nQ2,135\n".into();
-                        draft.document.elements.push(chart);
+                        draft.document_mut().elements.push(chart);
                     }
                     if name == "diagram" && args.get("lanes").is_some() {
                         // The lane-order example edits swimlanes, so this drawing has two.
@@ -1512,7 +1512,7 @@ mod tests {
                             let mut e = crate::scene::Element::new("lane", 0.0, 0.0);
                             e.id = lane.into();
                             e.label = Some(lane.into());
-                            draft.document.elements.push(e);
+                            draft.document_mut().elements.push(e);
                         }
                     }
                     let result = call(&mut draft, name, &args, &mut host);

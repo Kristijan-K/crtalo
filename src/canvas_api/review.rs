@@ -83,7 +83,7 @@ pub fn off_canvas(draft: &Draft, ids: &[String]) -> Vec<Value> {
         .iter()
         .filter(|e| wanted.contains(e.id.as_str()))
         .filter(|e| {
-            let b = geometry::element_bounds_with(&index, e);
+            let b = draft.bounds_with(&index, e);
             !geometry::inside(b, draft.canvas, 2.0)
         })
         .map(|e| e.id.clone())

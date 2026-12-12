@@ -170,7 +170,7 @@ pub(super) fn timeline_edit(draft: &mut Draft, arguments: &Value, host: &mut dyn
     }
     problems.check()?;
 
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
         e.timeline.get_or_insert_with(Default::default).text = next_text.clone();
     }
@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn a_milestone_with_a_pin_on_it_cannot_be_removed() {
         let mut d = draft();
-        d.document.elements.retain(|e| e.id != "a1");
+        d.document_mut().elements.retain(|e| e.id != "a1");
         let mut pin = Element::new("ellipse", 0.0, 0.0);
         pin.id = "p1".into();
         pin.pin = true;
@@ -332,7 +332,7 @@ mod tests {
             end_id: None,
             end_anchor: None,
         });
-        d.document.elements.push(pin);
+        d.document_mut().elements.push(pin);
         let before = d.document.clone();
         let error = fails(
             &mut d,

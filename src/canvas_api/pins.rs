@@ -57,7 +57,7 @@ pub(super) fn pins(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     }
     problems.check()?;
 
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     let mut ids = Vec::new();
     let mut hosts = Vec::new();
     for pin in &wanted {
@@ -604,7 +604,12 @@ mod tests {
             "pins",
             json!({"pins": [{"on": "sales", "mark": "q2"}]}),
         );
-        if let Some(chart) = d.document.elements.iter_mut().find(|e| e.id == "sales") {
+        if let Some(chart) = d
+            .document_mut()
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "sales")
+        {
             chart.x += 70.0;
             chart.y += 40.0;
         }
@@ -732,7 +737,12 @@ mod tests {
         assert!(pin.bindings.is_none(), "the pin is free of its mark");
         assert_eq!([pin.x, pin.y], [spot[0] + 30.0, spot[1] - 20.0]);
         // The chart moving now leaves the detached pin exactly where it is.
-        if let Some(chart) = d.document.elements.iter_mut().find(|e| e.id == "sales") {
+        if let Some(chart) = d
+            .document_mut()
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "sales")
+        {
             chart.x += 1000.0;
         }
         let pin = d.document.elements.iter().find(|e| e.id == pin_id).unwrap();

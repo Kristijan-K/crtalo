@@ -510,7 +510,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     }
     problems.check()?;
     let ids: Vec<String> = made.iter().map(|e| e.id.clone()).collect();
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     draft.insert(&mut next, made, None);
     settle_arrows(&mut next, &ids);
     draft.accept(next, defaults.stage, host)?;
@@ -816,12 +816,13 @@ pub(super) fn layout_align(
             }
         }
         Layout::Align(edge) => {
+            let index = crate::geometry::Index::new(&draft.document);
             let bounds: Vec<(String, [f32; 4])> = elements
                 .iter()
                 .map(|e| {
                     (
                         e.id.clone(),
-                        crate::objects::corners(geometry::element_bounds(&draft.document, e)),
+                        crate::objects::corners(draft.bounds_with(&index, e)),
                     )
                 })
                 .collect();
@@ -833,12 +834,13 @@ pub(super) fn layout_align(
             }
         }
         Layout::Distribute(horizontal) => {
+            let index = crate::geometry::Index::new(&draft.document);
             let bounds: Vec<(String, [f32; 4])> = elements
                 .iter()
                 .map(|e| {
                     (
                         e.id.clone(),
-                        crate::objects::corners(geometry::element_bounds(&draft.document, e)),
+                        crate::objects::corners(draft.bounds_with(&index, e)),
                     )
                 })
                 .collect();
@@ -854,7 +856,7 @@ pub(super) fn layout_align(
             }
         }
     }
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     // A lane, frame or picture takes its members with it, and each selected element moves once.
     let carried = crate::objects::move_carrying(&draft.document, &mut next, &offsets)
         .map_err(|error| Problems::one("ids", error))?;
@@ -1284,7 +1286,7 @@ mod mark_tests {
             text: crate::timeline::MILESTONE_EXAMPLE.into(),
             until: None,
         });
-        d.document.elements.push(tl);
+        d.document_mut().elements.push(tl);
         d
     }
 
@@ -1312,7 +1314,7 @@ mod mark_tests {
             text: "chart bar\ndata\nQ,A\nq1,50\nq2,80\n".into(),
             reveal: None,
         });
-        d.document.elements.push(c);
+        d.document_mut().elements.push(c);
         d
     }
 

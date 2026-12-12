@@ -458,7 +458,7 @@ mod tests {
         );
         assert!(!result.error, "{}", result.value);
         assert_eq!(result.value["changed"], json!(0));
-        assert_eq!(draft.document, before, "the MCP did not fall back");
+        assert_eq!(*draft.document, before, "the MCP did not fall back");
         assert_eq!(draft.revision, 0, "a no-op is not a revision");
         assert!(
             result.value["note"].as_str().unwrap().contains("region"),
@@ -508,7 +508,7 @@ mod tests {
         ] {
             let result = tidy_call(&mut draft, arguments.clone());
             assert!(result.error, "{arguments}: {}", result.value);
-            assert_eq!(draft.document, before, "{arguments} changed the draft");
+            assert_eq!(*draft.document, before, "{arguments} changed the draft");
             assert_eq!(draft.revision, 0, "{arguments} spent a revision");
         }
     }
@@ -524,7 +524,7 @@ mod tests {
             "{}",
             result.value
         );
-        assert_eq!(draft.document, d);
+        assert_eq!(*draft.document, d);
         assert_eq!(draft.revision, 7);
     }
 

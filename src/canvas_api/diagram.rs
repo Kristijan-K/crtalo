@@ -20,7 +20,7 @@ pub(super) fn diagram(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
     if tables.is_empty() && parents.is_empty() && lanes.is_empty() {
         p.add("arguments", "give tables, parents or lanes to update");
     }
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     let mut touched = Vec::new();
     let mut seen = HashSet::new();
     for (i, item) in tables.iter().enumerate() {
@@ -224,7 +224,7 @@ mod tests {
             {"id":"other", "kind":"rect", "at":[900,0]}],
             "arrows":[{"id":"rel","from":{"id":"table","field":"b"},"to":"other"}]}),
         );
-        let mut edit = Draft::new(d.document.clone(), 0, Profile::Editor, Mode::Tidy);
+        let mut edit = Draft::new((*d.document).clone(), 0, Profile::Editor, Mode::Tidy);
         edit.selection = vec!["lane".into()];
         edit.scope = Scope {
             add: false,
