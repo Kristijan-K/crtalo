@@ -32,6 +32,10 @@ mod objects;
 mod paths;
 mod persistence;
 mod process;
+// The recipe library's public API awaits its editor picker (docs/features/recipes.md);
+// the recipes subcommand below already uses run_cli, so nothing here is dead yet.
+#[allow(dead_code)]
+mod recipes;
 mod render;
 mod replay;
 mod scene;
@@ -88,13 +92,14 @@ fn main() {
     // Subcommands run before the window or the service starts, so they never need a display.
     let args: Vec<String> = std::env::args().skip(1).collect();
     type Subcommand = fn(&[String]) -> Option<Result<(), String>>;
-    let subcommands: [(&str, Subcommand); 6] = [
+    let subcommands: [(&str, Subcommand); 7] = [
         ("install", install::run_cli),
         ("service", service_manager::run_cli),
         ("migrate", migrate::run_cli),
         ("mcp", bridge::run_cli),
         ("connect", connect::run_cli),
         ("selftest", selftest::run_cli),
+        ("recipes", recipes::run_cli),
     ];
     for (name, run) in subcommands {
         if let Some(result) = run(&args) {

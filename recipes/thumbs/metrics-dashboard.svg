@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="320" height="200">
+<rect width="320" height="200" fill="#ffffff"/>
+<text x="12" y="24" font-family="sans-serif" font-size="13" font-weight="bold" fill="#212529">Business metrics</text>
+<rect x="12" y="36" width="68" height="46" rx="6" fill="#ffffff" stroke="#1971c2"/><text x="20" y="54" font-family="sans-serif" font-size="9" fill="#495057">Revenue</text><text x="20" y="72" font-family="sans-serif" font-size="13" font-weight="bold" fill="#1971c2">120k</text>
+<rect x="88" y="36" width="68" height="46" rx="6" fill="#ffffff" stroke="#2f9e44"/><text x="96" y="54" font-family="sans-serif" font-size="9" fill="#495057">Active users</text><text x="96" y="72" font-family="sans-serif" font-size="13" font-weight="bold" fill="#2f9e44">8400</text>
+<rect x="164" y="36" width="68" height="46" rx="6" fill="#ffffff" stroke="#f08c00"/><text x="172" y="54" font-family="sans-serif" font-size="9" fill="#495057">Churn</text><text x="172" y="72" font-family="sans-serif" font-size="13" font-weight="bold" fill="#f08c00">2.1%</text>
+<rect x="240" y="36" width="68" height="46" rx="6" fill="#ffffff" stroke="#e03131"/><text x="248" y="54" font-family="sans-serif" font-size="9" fill="#495057">Errors</text><text x="248" y="72" font-family="sans-serif" font-size="13" font-weight="bold" fill="#e03131">17</text>
+<rect x="12" y="94" width="296" height="92" fill="#ffffff" stroke="#ced4da"/>
+<rect x="36" y="130" width="28" height="42" fill="#1971c2"/><rect x="84" y="118" width="28" height="54" fill="#2f9e44"/><rect x="132" y="124" width="28" height="48" fill="#f08c00"/><rect x="180" y="104" width="28" height="68" fill="#e03131"/><rect x="228" y="112" width="28" height="60" fill="#6741d9"/>
+<text x="50" y="184" text-anchor="middle" font-family="sans-serif" font-size="8" fill="#868e9b">Jan</text><text x="98" y="184" text-anchor="middle" font-family="sans-serif" font-size="8" fill="#868e9b">Feb</text><text x="146" y="184" text-anchor="middle" font-family="sans-serif" font-size="8" fill="#868e9b">Mar</text><text x="194" y="184" text-anchor="middle" font-family="sans-serif" font-size="8" fill="#868e9b">Apr</text><text x="242" y="184" text-anchor="middle" font-family="sans-serif" font-size="8" fill="#868e9b">May</text>
+</svg>
