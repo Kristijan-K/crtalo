@@ -440,10 +440,108 @@ fn a_video_joined_from_segments_has_every_frame_in_order_and_the_look_of_one_run
     let _ = fs::remove_dir_all(&root);
 }
 
+/// 'bytes' with the digits of its one x264 'threads=N' SEI token replaced by 'x'.
+/// Rune spawns ffmpeg with fixed libx264 arguments and no '-threads' option (and Crtalo exposes
+/// none), so x264 chooses its thread count when the encoder starts -- two encodes of the same
+/// frames in one test run have stamped 'threads=6' and 'threads=7'. That digit is encoder
+/// metadata in the SEI, not a frame, so it is the one token a byte comparison may not hold fixed.
+fn without_x264_thread_count(bytes: &[u8], path: &Path) -> Vec<u8> {
+    let needle = b" threads=";
+    let mut tokens = Vec::new();
+    for start in bytes
+        .windows(needle.len())
+        .enumerate()
+        .filter(|(_, window)| *window == needle)
+        .map(|(start, _)| start)
+    {
+        let first = start + needle.len();
+        let mut last = first;
+        while last < bytes.len() && bytes[last].is_ascii_digit() {
+            last += 1;
+        }
+        if last > first && bytes[last..].starts_with(b" lookahead_threads=") {
+            tokens.push((first, last));
+        }
+    }
+    assert_eq!(
+        tokens.len(),
+        1,
+        "{}: expected exactly one x264 SEI thread count, found {}",
+        path.display(),
+        tokens.len()
+    );
+    let (first, last) = tokens[0];
+    let mut normalized = Vec::with_capacity(bytes.len());
+    normalized.extend_from_slice(&bytes[..first]);
+    normalized.push(b'x');
+    normalized.extend_from_slice(&bytes[last..]);
+    normalized
+}
+
+/// The video stream's ffprobe fields (codec, size, frame rate, frame count, duration) and every
+/// frame's 'pts_time', as ffprobe prints them.
+fn video_shape_and_frame_times(
+    path: &Path,
+) -> (std::collections::BTreeMap<String, String>, Vec<f64>) {
+    let output = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args([
+            "-show_entries",
+            "stream=codec_name,width,height,avg_frame_rate,nb_frames,duration",
+            "-of",
+            "default=noprint_wrappers=1",
+        ])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let shape: std::collections::BTreeMap<String, String> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect();
+    let output = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v:0"])
+        .args(["-show_entries", "frame=pts_time", "-of", "csv=p=0"])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}: {}",
+        path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let times: Vec<f64> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| {
+            line.trim()
+                .parse()
+                .unwrap_or_else(|e| panic!("{}: bad frame time {line:?}: {e}", path.display()))
+        })
+        .collect();
+    (shape, times)
+}
+
 #[test]
 fn a_document_that_cannot_be_split_is_the_same_video_in_one_run() {
     // A translucent element keeps its document in one run, so asking for segments changes nothing:
-    // the encoder gets the same frames and writes the same bytes.
+    // the encoder gets the same frames and writes the same video. The segmenter tests in
+    // src/canvas_api/segments.rs prove the refusal itself (the predicate test, and
+    // the_translucent_plan_fox_document_asked_for_segments_stays_in_one_run for this document);
+    // this test proves the result end to end.
+    //
+    // Raw bytes are compared apart from the x264 SEI thread count alone (see
+    // without_x264_thread_count): Rune's ffmpeg arguments carry no -threads option to pin, and
+    // two one-run encodes stamp a different count. Everything else is exact -- the remaining
+    // bytes, every decoded frame's pixels and every frame's timestamp -- so a split cannot hide:
+    // a video joined from separately encoded segments differs in bytes far beyond that token,
+    // and a translucent document drawn from a segment's first frame would decode differently.
     let root = workspace();
     let document = translucent_document(&root);
     let single = root.join("single.mp4");
@@ -467,10 +565,51 @@ fn a_document_that_cannot_be_split_is_the_same_video_in_one_run() {
         ]),
     );
     assert_succeeded(&output);
-    assert!(
-        fs::read(&single).unwrap() == fs::read(&asked).unwrap(),
-        "the videos differ"
+    assert_eq!(
+        without_x264_thread_count(&fs::read(&single).unwrap(), &single),
+        without_x264_thread_count(&fs::read(&asked).unwrap(), &asked),
+        "asking for segments changed the one-run video beyond the encoder's SEI thread count"
     );
+    let one = decoded_frames(&single, 320, 240);
+    let two = decoded_frames(&asked, 320, 240);
+    assert_eq!(one.len(), 60, "the single run");
+    assert_eq!(two.len(), 60, "asking for segments");
+    for (frame, (single_frame, asked_frame)) in one.iter().zip(&two).enumerate() {
+        assert_eq!(
+            single_frame, asked_frame,
+            "frame {frame} of the segment-asked video differs from the single run's"
+        );
+    }
+    let (single_shape, single_times) = video_shape_and_frame_times(&single);
+    let (asked_shape, asked_times) = video_shape_and_frame_times(&asked);
+    assert_eq!(single_shape, asked_shape, "the videos' streams differ");
+    for (key, expected) in [
+        ("codec_name", "h264"),
+        ("width", "320"),
+        ("height", "240"),
+        ("avg_frame_rate", "30/1"),
+        ("nb_frames", "60"),
+    ] {
+        assert_eq!(
+            single_shape.get(key).map(String::as_str),
+            Some(expected),
+            "single run stream {key}"
+        );
+    }
+    let duration: f64 = single_shape["duration"].parse().unwrap();
+    assert!(
+        (duration - 2.0).abs() < 1e-6,
+        "single run duration is {duration}s, not 60 frames at 30 fps"
+    );
+    assert_eq!(single_times, asked_times, "the videos' frame times differ");
+    assert_eq!(single_times.len(), 60, "the single run's frame times");
+    for (frame, time) in single_times.iter().enumerate() {
+        let expected = frame as f64 / 30.0;
+        assert!(
+            (time - expected).abs() < 1e-6,
+            "frame {frame} is at {time}s, not {expected}s"
+        );
+    }
     let _ = fs::remove_dir_all(&root);
 }
 
