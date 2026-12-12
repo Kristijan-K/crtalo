@@ -39,6 +39,14 @@ Each arrow:
 
 `tidy` is the deterministic alternative to choosing a layout: give exact `ids` or a `region` `[x, y, w, h]`, and it grids, levels, spaces rows and columns of three or more, and straightens loose connectors. It never moves lanes, frames or pictures on its own and skips locked and rotated elements. It is not the AI Tidy and does not redraw anything; use an AI Tidy mode for that.
 
+## Placing a whole diagram: `auto_layout`
+
+When the boxes already exist but their places fight the arrows, `auto_layout` places them with a deterministic engine instead of nudges: `flow` (layered ranks), `graph` (dependency ranks, cycles become reported back edges), `tree`, `mindmap`, `radial`, `swimlane`, `erd`, `sequence` (participants in one row), `grid` and `masonry`, or `auto` to infer one from lanes, ERD tables and edges. Scope it with `ids`, a `region`, `scope` `selection`/`drawing`, or the whole drawing; then `direction`, `gap`/`h_gap`/`v_gap` (0–1000, default 48), `columns` (grid and masonry), `root` (tree root, mind-map or radial centre, first sequence participant) and `at` shape the result. Send `"preview": true` first: it returns `positions`, connector `routes`, `moved`/`rerouted` and `layout_warnings`, and changes nothing, spending no revision. Apply the identical call with `preview` false to move the boxes and reroute bound connectors orthogonally around them in one revision; repeating it on its own output changes nothing. Locked and rotated elements never move (they are obstacles), lane and frame children stay inside their parent, groups keep their spacing, and bindings, labels and styles are preserved. Copy the pattern from `examples/auto-layout-diagram.json`. In the editor the same engines are the Layout panel (**Alt+Shift+L**), which previews on the canvas and applies as one undo step, and **Alt+Shift+R** reroutes bound connectors alone without moving any box.
+
+## Combining closed shapes (editor)
+
+Two or more closed shapes — rectangle, ellipse, diamond or closed freehand, including an earlier result — combine in the app into Union, Intersect, Subtract or XOR (selection-bar buttons, context menu, or Alt+Shift+U / I / S / O). The first selected shape is the subject: the rest cut away from it in Subtract, and its style and label carry to the result, one editable closed freehand piece per connected part, holes kept as holes. There is no MCP boolean tool, so over MCP treat such a piece as an ordinary closed freehand outline.
+
 ## Sequence diagrams
 
 The pattern in `examples/login-sequence.json`:

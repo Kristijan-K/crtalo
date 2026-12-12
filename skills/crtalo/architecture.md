@@ -47,6 +47,7 @@ A complete table:
 - Put tables that share a relationship on one row or column, with 120–160 units between them. The relationship label goes in that gap.
 - When a straight relationship would run along a table's edge, use `route` `elbow` (the `contains` relationship in the example).
 - Use a page of 1280 by 800 or larger for four or more tables: `size` in `canvas_open`.
+- For many tables or components, `auto_layout` with `kind` `erd` (entity layering: left-to-right ranks, hubs first, lone children aligned to their parent) places them deterministically; `kind` `swimlane` lays out each lane's members in rank order inside their lane. Preview first (`"preview": true` changes nothing and spends no revision), then apply the identical call. See `examples/auto-layout-diagram.json` for the same preview-then-apply pattern on a 29-component architecture.
 
 ## Mermaid, SQL, SVG and table import
 
@@ -54,7 +55,7 @@ A complete table:
 - `sql` takes CREATE TABLE statements and places one ERD table per statement, with its keys (PK, FK, UQ). Each REFERENCES or FOREIGN KEY becomes a bound arrow. A source with no CREATE TABLE is refused.
 - `svg` places rectangles, ellipses, lines and paths as editable elements, and text as text. `table` takes CSV or Markdown and places an editable table.
 - Give `at` for the top-left corner and `box` for the width. See `examples/import-diagrams.json`.
-- The layout of an import is the importer's, not yours. Check it with `look`, then move things with `revise` or `layout_align`.
+- The layout of an import is the importer's, not yours. Check it with `look`, then move things with `revise`, `layout_align`, or an `auto_layout` preview (engines include `erd` for imported schemas and `flow`/`graph` for imported flowcharts; preview changes nothing until you apply it).
 - Imported tables may not have stable field ids (the README lists this as a limitation). Read full state, then use `diagram` to give the fields ids before you rely on editing them.
 
 ## Tidying an existing architecture drawing
@@ -65,7 +66,8 @@ When asked to clean up what is already there, without changing what it says:
 - `tidy` is not the AI Tidy. If the request needs a sketch redrawn, wording or colours changed, or a judgement about what the drawing should mean, that is an AI Tidy mode, not this tool.
 - Keep every label, lane parent, connection and field id. Relationship endpoints must stay bound.
 - For a layout you choose yourself, use `layout_align` for even spacing of siblings and `revise` for nudges. Move lanes, not their contents one by one.
-- Read the elements with `get_state` `detail` `full` before changing them, then `look` after.
+- For a tangled graph, import or hand-built diagram, use `auto_layout` instead: preview a `flow`, `graph`, `tree` or `erd` layout, read its `positions`/`routes`, then apply the identical call so bound connectors reroute around the boxes in the same step. Locked elements stay put as obstacles.
+- Read the elements with `get_state` `detail` `full` before changing them, then `look` after. Run `inspect` for machine-checked faults (`text_clipped` in a table cell counts squeezed rows too, `connector_crosses_shape`, `shapes_overlap`, `broken_binding` for a lost field end) and apply its ready `fix` calls; see `quality-review.md`.
 - Keep changes small. Change nothing that is already fine.
 
 ## Checks before you finish
