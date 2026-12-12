@@ -210,7 +210,7 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Session(SessionKind::ImportCopy),
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: false,
+        compact: true,
         legacy: false,
     },
     Entry {
@@ -390,7 +390,7 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Session(SessionKind::Stamps),
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: false,
+        compact: true,
         legacy: false,
     },
     Entry {
@@ -425,8 +425,8 @@ pub const ENTRIES: &[Entry] = &[
         draft: Some(inspect_entry),
         headless: HeadlessRoute::Draft,
         revision: Revision::ReadOnly,
-        script: ScriptBinding::NotScriptable,
-        compact: false,
+        script: ScriptBinding::Tool,
+        compact: true,
         legacy: false,
     },
     Entry {
@@ -534,7 +534,7 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Session(SessionKind::ApplyPreview),
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: false,
+        compact: true,
         legacy: false,
     },
     Entry {
@@ -546,7 +546,7 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Service,
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: false,
+        compact: true,
         legacy: false,
     },
     Entry {
@@ -558,7 +558,7 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Service,
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: false,
+        compact: true,
         legacy: false,
     },
     Entry {
@@ -1155,6 +1155,7 @@ mod tests {
             "auto_layout",
             "get_state",
             "look",
+            "inspect",
         ] {
             assert!(names.contains(&expected), "canvas.{expected} missing");
         }
@@ -1167,7 +1168,6 @@ mod tests {
             "generate_image",
             "read_skill",
             "set_mode",
-            "inspect",
             "apply_preview",
             "tool_reference",
         ] {
@@ -1180,7 +1180,11 @@ mod tests {
     }
 
     #[test]
-    fn compact_is_exactly_the_review_surface_plus_discovery() {
+    fn compact_covers_every_headless_tool_directly_or_through_script() {
+        // The compact profile offers the session/job tools directly (they have
+        // no canvas.<tool> form) plus discovery, and every drawing tool it
+        // does not list directly stays reachable as canvas.<tool> in script:
+        // no headless functionality is stranded by the compact list.
         let compact: Vec<&str> = ENTRIES
             .iter()
             .filter(|e| e.compact)
@@ -1190,17 +1194,30 @@ mod tests {
             compact,
             [
                 "canvas_open",
+                "import_copy",
                 "get_state",
                 "look",
+                "stamps",
+                "inspect",
                 "finish",
                 "export",
                 "wait",
                 "list",
                 "open_in_editor",
+                "apply_preview",
+                "create_drawing",
+                "get_drawing",
                 "script",
                 "tool_reference"
             ]
         );
+        for entry in ENTRIES.iter().filter(|e| advertised(e, Profile::Headless)) {
+            assert!(
+                entry.compact || script_names().contains(&entry.name),
+                "{} is neither compact nor scriptable: compact clients cannot reach it",
+                entry.name
+            );
+        }
     }
 
     #[test]
@@ -1229,17 +1246,23 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(names.len(), 10, "{names:?}");
+        assert_eq!(names.len(), 16, "{names:?}");
         for expected in [
             "canvas_open",
+            "import_copy",
             "get_state",
             "script",
             "look",
+            "stamps",
+            "inspect",
             "finish",
             "export",
             "wait",
             "list",
             "open_in_editor",
+            "apply_preview",
+            "create_drawing",
+            "get_drawing",
             "tool_reference",
         ] {
             assert!(names.contains(&expected.to_owned()), "{expected}");

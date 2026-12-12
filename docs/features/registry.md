@@ -28,9 +28,9 @@ The **compact profile** (REVIEW section 5E) is opt-in for scripting-capable clie
 | Environment | Effect |
 |---|---|
 | `CRTALO_MCP_PROFILE=compact` (unset/`full` = off) | Asks for the compact profile. |
-| `CRTALO_SCRIPT=1` | Required for compact to take effect. Without scripting the server falls back to the full profile (safe fallback), because the compact surface has no drawing tools of its own. |
+| `CRTALO_SCRIPT=1` | Required for compact to take effect. Without scripting the server falls back to the full profile (safe fallback), because the compact surface's drawing edits go through `script`, which would be unavailable. |
 
-In the compact profile `tools/list` offers exactly: `canvas_open`, `get_state`, `script`, `look`, `finish`, `export`, `wait`, `list`, `open_in_editor`, and `tool_reference`. Calling any other tool directly is refused by name with a pointer to `script`/`tool_reference`; inside a program the full tool set remains available as `canvas.<tool>`. `tool_reference` returns the complete definitions (nested schemas included) for one tool (`name`/`names`) or all of them, plus the generated tables with `format: "markdown"`.
+In the compact profile `tools/list` offers exactly 16 tools: `canvas_open`, `import_copy`, `get_state`, `look`, `stamps`, `inspect`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `apply_preview`, `create_drawing`, `get_drawing`, `script`, and `tool_reference` — the read tools and every session/job tool directly, plus discovery. The remaining drawing tools are refused when called directly by name, with a pointer to `script`/`tool_reference`, and stay available inside a program as `canvas.<tool>` (including the read-only `canvas.inspect`). No headless functionality is stranded: each headless entry is either compact or scriptable (a registry test pins that). `tool_reference` returns the complete definitions (nested schemas included) for one tool (`name`/`names`) or all of them, plus the generated tables with `format: "markdown"`.
 
 ## Capability discovery
 
@@ -78,7 +78,7 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | Tool | Profiles | Revision (headless) | Script | Compact |
 |---|---|---|---|---|
 | `canvas_open` | headless | own | - | yes |
-| `import_copy` | headless | own | - | - |
+| `import_copy` | headless | own | - | yes |
 | `get_state` | headless, editor, live | id | canvas tool | yes |
 | `draw` | headless, editor, live | id + revision | canvas tool | - |
 | `fill` | headless, editor, live | id + revision | canvas tool | - |
@@ -93,10 +93,10 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | `scenes` | headless, editor, live | id + revision | canvas tool | - |
 | `picture` | headless, editor, live | id + revision | canvas tool | - |
 | `callouts` | headless, editor, live | id + revision | canvas tool | - |
-| `stamps` | headless, editor, live | own | - | - |
+| `stamps` | headless, editor, live | own | - | yes |
 | `layout_align` | headless, editor, live | id + revision | canvas tool | - |
 | `tidy` | headless, editor, live | id + revision | canvas tool | - |
-| `inspect` | headless, editor, live | id | - | - |
+| `inspect` | headless, editor, live | id | canvas tool | yes |
 | `timeline_edit` | headless, editor, live | id + revision | canvas tool | - |
 | `chart_edit` | headless, editor, live | id + revision | canvas tool | - |
 | `components` | headless, editor, live | id + revision | canvas tool | - |
@@ -105,9 +105,9 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | `wait` | headless | own | - | yes |
 | `list` | headless | own | - | yes |
 | `open_in_editor` | headless | own | - | yes |
-| `apply_preview` | headless | own | - | - |
-| `create_drawing` | headless | own | - | - |
-| `get_drawing` | headless | own | - | - |
+| `apply_preview` | headless | own | - | yes |
+| `create_drawing` | headless | own | - | yes |
+| `get_drawing` | headless | own | - | yes |
 | `generate_image` | editor | id + revision | - | - |
 | `read_skill` | editor | own | - | - |
 | `set_mode` | editor | own | - | - |
