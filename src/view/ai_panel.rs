@@ -146,15 +146,19 @@ pub(super) fn panel_view(
         None
     };
 
-    let active_model = s.settings.model.trim();
-    let model_label = if active_model.is_empty() {
-        "Server default".to_owned()
+    let ask_model_text = s.ai_panel.ask_model.trim().to_owned();
+    let ask_base = ask_model_text.split('#').next().unwrap_or("").to_owned();
+    let model_label = if ask_base.is_empty() {
+        if s.settings.agent == crate::agents::Agent::OpenCode {
+            "Server default".to_owned()
+        } else {
+            "Agent default".to_owned()
+        }
     } else {
-        let base = active_model.split('#').next().unwrap_or(active_model);
         s.models
             .iter()
-            .find(|m| m.id == base)
-            .map_or_else(|| base.to_owned(), |m| m.name.clone())
+            .find(|m| m.id == ask_base)
+            .map_or_else(|| ask_base.clone(), |m| m.name.clone())
     };
     let model_chip = row()
         .key("ai-panel-model")
@@ -168,10 +172,11 @@ pub(super) fn panel_view(
         .border(1.0, p.border)
         .hover_border(p.accent)
         .role("button")
-        .label(format!("Model: {model_label}. Change in Settings"))
+        .label(format!("Model: {model_label} (this ask only)"))
+        .checked(s.ai_panel.ask_picker_open)
         .focusable(true)
-        .help("Change the AI model in Settings")
-        .on_press(|s: &mut AppState| s.open_settings())
+        .help("Choose the AI model for this ask only. The saved default stays in Settings.")
+        .on_press(|s: &mut AppState| s.toggle_ask_picker())
         .child(small(p, "MODEL"))
         .child(
             text(model_label)
@@ -180,14 +185,34 @@ pub(super) fn panel_view(
                 .truncate()
                 .grow(1.0),
         )
-        .child(small(p, "Change ⚙"));
+        .child(small(
+            p,
+            if s.ai_panel.ask_picker_open {
+                "▴"
+            } else {
+                "▾"
+            },
+        ));
+    let model_section = if s.ai_panel.ask_picker_open {
+        let mut section = col()
+            .w_full()
+            .gap(small_gap)
+            .child(model_chip)
+            .child(ask_model_dropdown(s, p));
+        if let Some(variants) = ask_variant_row(s, p) {
+            section = section.child(variants);
+        }
+        section
+    } else {
+        col().w_full().child(model_chip)
+    };
 
     let body = col()
         .key("ai-panel-body")
         .gap(gap)
         .w_full()
         .child(header)
-        .child(model_chip)
+        .child(model_section)
         .child(small(p, scope))
         .child(prompt)
         .child(actions);
@@ -399,6 +424,267 @@ fn job_row(s: &AppState, job: &Job, p: &Palette) -> El {
         card = card.child(small(p, message.clone()).w_full().wrap());
     }
     card.child(controls)
+}
+
+const ASK_MAX_DROPDOWN_MODELS: usize = 60;
+
+fn ai_ask_search_edit(s: &mut AppState) -> &mut rune::TextEdit {
+    &mut s.ai_panel.ask_search
+}
+
+/// The inline model picker for this ask: a filter over the shared model list.
+/// Picking here never touches the saved default in Settings.
+fn ask_model_dropdown(s: &AppState, p: &Palette) -> El {
+    let opencode = s.settings.agent == crate::agents::Agent::OpenCode;
+    let raw = s.ai_panel.ask_search.text.trim().to_owned();
+    let query = raw.to_lowercase();
+    let matches: Vec<&crate::ai::Model> = s
+        .models
+        .iter()
+        .filter(|m| {
+            query.is_empty()
+                || m.name.to_lowercase().contains(&query)
+                || m.id.to_lowercase().contains(&query)
+        })
+        .collect();
+    let total = matches.len();
+    let (default_title, default_subtitle) = if opencode {
+        (
+            "Server default",
+            "The default from Settings, for this ask".to_owned(),
+        )
+    } else {
+        (
+            "Agent default",
+            format!(
+                "The {} default from Settings, for this ask",
+                s.settings.agent.name()
+            ),
+        )
+    };
+    let active_default = s.ai_panel.ask_model.trim().is_empty();
+    let mut list = col()
+        .key("ai-panel-model-list")
+        .w_full()
+        .gap(2.0)
+        .max_h(200.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
+    if query.is_empty()
+        || default_title.to_lowercase().contains(&query)
+        || "default".contains(&query)
+    {
+        list = list.child(
+            ask_model_option(
+                p,
+                "ai-panel-model-option-default",
+                default_title,
+                &default_subtitle,
+                false,
+                active_default,
+            )
+            .on_press(|s: &mut AppState| s.pick_ask_default()),
+        );
+    }
+    if !raw.is_empty() && !matches.iter().any(|m| m.id.eq_ignore_ascii_case(&raw)) {
+        let custom_subtitle = if opencode {
+            "Custom provider/model#variant, this ask only"
+        } else {
+            "Custom model name, this ask only"
+        };
+        let custom_active = s.ai_panel.ask_model.trim() == raw;
+        list = list.child(
+            ask_model_option(
+                p,
+                "ai-panel-model-option-custom",
+                &format!("Use \"{raw}\""),
+                custom_subtitle,
+                false,
+                custom_active,
+            )
+            .on_press(|s: &mut AppState| {
+                let custom = s.ai_panel.ask_search.text.trim().to_owned();
+                if !custom.is_empty() {
+                    s.ai_panel.ask_model = custom;
+                }
+                s.ai_panel.ask_picker_open = false;
+                s.ai_panel.ask_search = rune::TextEdit::new("");
+            }),
+        );
+    }
+    if s.models.is_empty() && raw.is_empty() {
+        let note = if !opencode {
+            "Type any model name above, or use the agent default.".to_owned()
+        } else if s.model_message.trim().is_empty() {
+            "No models loaded yet".to_owned()
+        } else {
+            s.model_message.clone()
+        };
+        list = list.child(small(p, note).w_full().wrap());
+    } else if !matches.is_empty() {
+        let selected = s
+            .ai_panel
+            .ask_model
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .to_owned();
+        for model in matches.iter().take(ASK_MAX_DROPDOWN_MODELS) {
+            let active = model.id == selected;
+            let id = model.id.clone();
+            list = list.child(
+                ask_model_option(
+                    p,
+                    &format!("ai-panel-model-{id}"),
+                    &model.name,
+                    &model.id,
+                    model.vision,
+                    active,
+                )
+                .on_press(move |s: &mut AppState| s.pick_ask_model(&id)),
+            );
+        }
+        if total > ASK_MAX_DROPDOWN_MODELS {
+            list = list.child(small(
+                p,
+                format!(
+                    "{} more models · keep typing to narrow the list",
+                    total - ASK_MAX_DROPDOWN_MODELS
+                ),
+            ));
+        }
+    }
+    let mut search = text_input(&s.ai_panel.ask_search, p.font_body())
+        .key("ai-panel-model-search")
+        .label("Filter models")
+        .single_line()
+        .placeholder(
+            if s.models.is_empty() {
+                "Type a model name…"
+            } else {
+                "Filter models by name or provider…"
+            },
+            p.muted,
+        )
+        .on_edit(ai_ask_search_edit)
+        .caret(p.accent, p.wash)
+        .color(p.ink)
+        .w_full()
+        .h(34.0)
+        .padding(7.0)
+        .radius(6.0)
+        .fill(p.wash);
+    if !raw.is_empty() {
+        if let Some(first) = matches.first().filter(|_| !raw.contains('#')) {
+            let id = first.id.clone();
+            search = search.on_submit(move |s: &mut AppState, _| s.pick_ask_model(&id));
+        } else {
+            search = search.on_submit(|s: &mut AppState, _| {
+                let custom = s.ai_panel.ask_search.text.trim().to_owned();
+                if !custom.is_empty() {
+                    s.ai_panel.ask_model = custom;
+                }
+                s.ai_panel.ask_picker_open = false;
+                s.ai_panel.ask_search = rune::TextEdit::new("");
+            });
+        }
+    }
+    panel(p)
+        .key("ai-panel-model-dropdown")
+        .w_full()
+        .padding(8.0)
+        .gap(6.0)
+        .shadow(2.0, 8.0, p.shadow)
+        .child(search)
+        .child(list)
+        .child(
+            row().w_full().child(rune::el().grow(1.0)).child(
+                button(p, "Default in Settings ⚙", false)
+                    .key("ai-panel-model-settings")
+                    .help("Change the saved default model in Settings")
+                    .on_press(|s: &mut AppState| s.open_settings()),
+            ),
+        )
+}
+
+/// One row of the Ask model dropdown.
+fn ask_model_option(
+    p: &Palette,
+    key: &str,
+    name: &str,
+    subtitle: &str,
+    vision: bool,
+    active: bool,
+) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .px(8.0)
+        .py(6.0)
+        .radius(6.0)
+        .fill(if active {
+            p.wash
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .role("menuitem")
+        .label(name.to_owned())
+        .focusable(true)
+        .child(
+            col()
+                .gap(1.0)
+                .grow(1.0)
+                .child(text(name).font(p.font_body()).color(p.ink).truncate())
+                .child(small(p, subtitle).truncate()),
+        )
+        .child(if vision {
+            small(p, "vision")
+        } else {
+            small(p, "")
+        })
+        .child(if active {
+            small(p, "✓")
+        } else {
+            small(p, "")
+        })
+}
+
+/// The reasoning variants of this ask's model, as chips. None when the model has none.
+fn ask_variant_row(s: &AppState, p: &Palette) -> Option<El> {
+    let selected = s.ai_panel.ask_model.trim().to_owned();
+    if selected.is_empty() {
+        return None;
+    }
+    let (base, variant) = selected
+        .split_once('#')
+        .map_or((selected.as_str(), None), |(b, v)| (b, Some(v)));
+    let model = s.models.iter().find(|m| m.id == base)?;
+    if model.variants.is_empty() {
+        return None;
+    }
+    let mut pills = row()
+        .key("ai-panel-variant-picker")
+        .w_full()
+        .gap(6.0)
+        .flex_wrap()
+        .child(
+            button(p, "Default", variant.is_none())
+                .key("ai-panel-variant-default")
+                .on_press(|s: &mut AppState| s.pick_ask_variant(None)),
+        );
+    for choice in &model.variants {
+        let id = choice.clone();
+        let active = variant == Some(choice.as_str());
+        pills = pills.child(
+            button(p, choice.clone(), active)
+                .key(format!("ai-panel-variant-{choice}"))
+                .on_press(move |s: &mut AppState| s.pick_ask_variant(Some(&id))),
+        );
+    }
+    Some(pills)
 }
 
 /// Escape closes the panel; the field would otherwise only drop its focus.

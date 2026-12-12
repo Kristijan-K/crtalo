@@ -140,8 +140,8 @@ mod tests {
                 // only callable as canvas.* inside script (dispatch below still
                 // accepts the names, as hard-coded callers may send them).
                 assert!(!tools.iter().any(|t| t["name"] == "diagram"));
-                assert!(crate::canvas_api::script::TOOLS.contains(&"diagram"));
-                assert!(crate::canvas_api::script::TOOLS.contains(&"shapes"));
+                assert!(crate::canvas_api::registry::script_names().contains(&"diagram"));
+                assert!(crate::canvas_api::registry::script_names().contains(&"shapes"));
             } else {
                 assert!(tools.iter().any(|t| t["name"] == "diagram"));
                 let shapes = tools.iter().find(|t| t["name"] == "shapes").unwrap();

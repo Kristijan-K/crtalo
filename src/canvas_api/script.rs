@@ -15,33 +15,9 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-/// The drawing tools a program may call as `canvas.<name>(args)`.
-pub const TOOLS: &[&str] = &[
-    "draw",
-    "fill",
-    "letter",
-    "shapes",
-    "revise",
-    "place",
-    "pins",
-    "scenes",
-    "callouts",
-    "layout_align",
-    "tidy",
-    "auto_layout",
-    "diagram",
-    "picture",
-    "edit_content",
-    "timeline_edit",
-    "chart_edit",
-    "components",
-    "get_state",
-    "look",
-    "inspect",
-    "stamps",
-    // Not a tool of its own: deletes by id, group or rectangle through revise (Progress::erase).
-    "erase",
-];
+// The drawing tools a program may call as `canvas.<name>(args)` live in the
+// registry (`registry::script_names`, which also drives the TypeScript
+// engine); `erase` is a script extra there, deleting through revise.
 
 /// The longest program accepted, in characters.
 pub const MAX_SOURCE: usize = 200_000;
@@ -258,6 +234,14 @@ fn choose_engine() -> Engine {
     match script_ts::runtime() {
         Some(runtime) => Engine::Ts(runtime),
         None => Engine::Rust(Some(NO_RUNTIME.into())),
+    }
+}
+
+/// The engine a run would use now ("ts" or "rust"), for capability discovery.
+pub(crate) fn effective_engine() -> &'static str {
+    match choose_engine() {
+        Engine::Ts(_) => "ts",
+        Engine::Rust(_) => "rust",
     }
 }
 
@@ -731,6 +715,29 @@ pub(super) struct Progress {
     last_look: Option<usize>,
 }
 
+/// One inner tool call's arguments, as every script engine hands them to a handler:
+/// the top-level `id` and `revision` come off (the run supplies the drawing and counts
+/// revisions itself, so a program cannot switch drawings or spend a stale revision),
+/// and `element_id` is left standing as the element name in every profile.
+///
+/// Inside a script a top-level `id` is always the drawing, never an element: it is
+/// dropped outright, never promoted to `element_id` (silently re-reading a drawing
+/// id as an element would act on the wrong element), and it never conflicts with
+/// `element_id` — the two routinely differ, the drawing beside its element, so the
+/// call proceeds with `element_id`. A program that names an element `id` instead of
+/// `element_id` gets the handler's missing-target refusal, not a silent wrong
+/// target. Only the top level is touched - the `id` of a shape, a fill item or
+/// any other nested entry is the caller's and stays.
+pub(super) fn normalize_script_tool_args(_tool: &str, args: &Value) -> Value {
+    let Some(map) = args.as_object() else {
+        return args.clone();
+    };
+    let mut map = map.clone();
+    map.remove("id");
+    map.remove("revision");
+    Value::Object(map)
+}
+
 impl Progress {
     /// Counts one call, or refuses it past the limit.
     fn start(&mut self) -> Result<usize, String> {
@@ -750,8 +757,17 @@ impl Progress {
     /// Does one piece of work a program asked for, and says what the program gets back.
     pub(super) fn work(&mut self, draft: &mut Draft, host: &mut dyn Host, work: Work) -> Reply {
         match work {
-            Work::Tool { name, args } if name == "erase" => self.erase(draft, host, &args),
-            Work::Tool { name, args } => self.tool(draft, host, &name, &args),
+            // Both engines land here, so this is the one place a tool call's top-level
+            // `id`/`revision` come off: the run supplies the drawing, and `element_id`
+            // is the element name inside a script in every profile.
+            Work::Tool { name, args } => {
+                let args = normalize_script_tool_args(&name, &args);
+                if name == "erase" {
+                    self.erase(draft, host, &args)
+                } else {
+                    self.tool(draft, host, &name, &args)
+                }
+            }
             Work::Element { id } => self.start().map(|_| {
                 self.last_error = None;
                 // Straight to the element: the old path ran a whole get_state (summary, bounds
@@ -887,6 +903,20 @@ impl Progress {
         Ok(value)
     }
 
+    /// Remembers one thrown tool error in the run's history (bounded), cleared by a later success.
+    fn record_failure(&mut self, call: usize, name: &str, text: &str, problems: Option<Value>) {
+        self.last_error = Some((call, name.to_owned(), text.to_owned(), problems));
+        // The program may catch this and carry on; either way it is part of the run's
+        // history, kept (bounded) beside the error that ends the run uncaught.
+        self.caught_count += 1;
+        self.caught_errors
+            .push(json!({"call": call, "tool": name, "error": text}));
+        let overflow = self.caught_errors.len().saturating_sub(MAX_CAUGHT_ERRORS);
+        if overflow > 0 {
+            self.caught_errors.drain(..overflow);
+        }
+    }
+
     /// Runs one tool call and records its warnings, pictures or error.
     fn tool(&mut self, draft: &mut Draft, host: &mut dyn Host, name: &str, args: &Value) -> Reply {
         let call = self.start()?;
@@ -919,16 +949,7 @@ impl Progress {
                 message = format!("{message} {}", named.join("; "));
             }
             let text = format!("{name}: {message}");
-            self.last_error = Some((call, name.to_owned(), text.clone(), problems.clone()));
-            // The program may catch this and carry on; either way it is part of the run's
-            // history, kept (bounded) beside the error that ends the run uncaught.
-            self.caught_count += 1;
-            self.caught_errors
-                .push(json!({"call": call, "tool": name, "error": text}));
-            let overflow = self.caught_errors.len().saturating_sub(MAX_CAUGHT_ERRORS);
-            if overflow > 0 {
-                self.caught_errors.drain(..overflow);
-            }
+            self.record_failure(call, name, &text, problems);
             return Err(text);
         }
         self.last_error = None;
@@ -1047,9 +1068,9 @@ fn execute(
 
 /// The globals every run gets: `canvas`, `layout` (`console` is built in).
 fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
-    let mut canvas: Vec<(&str, HostValue)> = TOOLS
-        .iter()
-        .map(|&name| (name, HostValue::from(tool_function(tx.clone(), name))))
+    let mut canvas: Vec<(&str, HostValue)> = super::registry::engine_tool_names()
+        .into_iter()
+        .map(|name| (name, HostValue::from(tool_function(tx.clone(), name))))
         .collect();
     canvas.push((
         "state",
@@ -1165,19 +1186,17 @@ fn plain(arg: Option<&HostValue>) -> Option<Value> {
     }
 }
 
-/// `canvas.<tool>(args)`: the tool without `id` and `revision`, which the run supplies.
+/// `canvas.<tool>(args)`: arguments as given. `Progress::work` takes the top-level
+/// `id` and `revision` off there (see `normalize_script_tool_args`), shared with the
+/// TypeScript engine, so neither engine re-reads a drawing id as an element target.
 fn tool_function(tx: Sender<Request>, name: &'static str) -> HostFunction {
     HostFunction::new(move |args: Vec<HostValue>, _call: &Call| -> HostResult {
-        let mut arguments = plain(args.first()).ok_or_else(|| {
+        let arguments = plain(args.first()).ok_or_else(|| {
             HostError::located(
                 "TypeError",
                 format!("canvas.{name}: the arguments must be an object of plain data"),
             )
         })?;
-        if let Some(map) = arguments.as_object_mut() {
-            map.remove("id");
-            map.remove("revision");
-        }
         let value = ask(&tx, |reply| Request {
             work: Work::Tool {
                 name: name.to_owned(),
@@ -1466,6 +1485,229 @@ mod tests {
         assert!(out.ok, "{:?}", out.error);
         assert_eq!(out.value, json!([1, "rect", null, ["a"]]));
         assert_eq!(out.calls, 5);
+    }
+
+    #[test]
+    fn script_normalization_strips_the_drawing_names_and_keeps_nested_ids() {
+        // The run supplies the drawing: top-level id/revision come off, element_id
+        // stands, and ids nested in caller data (shapes, fill items) are untouched.
+        // A top-level id is always the drawing, so it never conflicts with
+        // element_id: the two routinely differ, the drawing beside its element.
+        let out = normalize_script_tool_args(
+            "components",
+            &json!({"id":"drawing1","revision":9,"element_id":"root",
+                "shapes":[{"id":"nested"}],"fills":[{"id":"f1","element_id":"f1"}]}),
+        );
+        assert_eq!(
+            out,
+            json!({"element_id":"root","shapes":[{"id":"nested"}],"fills":[{"id":"f1","element_id":"f1"}]})
+        );
+        // A lone id is dropped, never promoted to element_id: it does not name an
+        // element inside a script, and re-reading a drawing id as one could act on
+        // the wrong element. The handler then reports the missing target by name.
+        let out = normalize_script_tool_args("components", &json!({"id":"drawing1","op":"list"}));
+        assert_eq!(out, json!({"op":"list"}));
+        // The same name under both spellings is one name; different names are the
+        // drawing beside its element, so the call still proceeds with element_id.
+        let out = normalize_script_tool_args("fill", &json!({"id":"x","element_id":"x"}));
+        assert_eq!(out, json!({"element_id":"x"}));
+        let out = normalize_script_tool_args("fill", &json!({"id":"one","element_id":"two"}));
+        assert_eq!(out, json!({"element_id":"two"}));
+        // A null id names nothing; non-objects pass through for the handler to
+        // refuse as it always has.
+        let out = normalize_script_tool_args("fill", &json!({"id":null,"element_id":"x"}));
+        assert_eq!(out, json!({"element_id":"x"}));
+        assert_eq!(
+            normalize_script_tool_args("fill", &json!([1, 2])),
+            json!([1, 2])
+        );
+    }
+
+    /// An editor draft carrying a component instance root, a chart and a timeline,
+    /// editable everywhere (the whole-canvas editor scope).
+    fn editor_with_targets() -> (Draft, String) {
+        use crate::scene::{ChartData, Document, Element, TimelineData};
+        let mut doc = Document::default();
+        let mut bg = Element::new("rect", 100.0, 100.0);
+        bg.id = "bg".into();
+        (bg.w, bg.h) = (160.0, 48.0);
+        let mut cap = Element::new("text", 110.0, 108.0);
+        cap.id = "cap".into();
+        (cap.w, cap.h) = (140.0, 32.0);
+        cap.label = Some("Save".into());
+        let mut chart = Element::new("chart", 0.0, 300.0);
+        chart.id = "c1".into();
+        (chart.w, chart.h) = (640.0, 420.0);
+        chart.chart = Some(ChartData {
+            text: "chart bar\ntitle Sales\ndata\nQuarter,Sales\nQ1,120\nQ2,135\n".into(),
+            reveal: None,
+        });
+        let mut timeline = Element::new("timeline", 700.0, 300.0);
+        timeline.id = "tl1".into();
+        (timeline.w, timeline.h) = (760.0, 520.0);
+        timeline.timeline = Some(TimelineData {
+            text: "timeline\nlane home Home\ntrack ana #e03131 Ana\n1990 start ana home Born\n"
+                .into(),
+            until: None,
+        });
+        doc.elements = vec![bg, cap, chart, timeline];
+        let mid = crate::components::create_master(
+            &mut doc,
+            "Button",
+            &["bg".into(), "cap".into()],
+            vec![crate::components::ParamDef {
+                name: "label".into(),
+                kind: crate::components::ParamKind::Text,
+                default: crate::components::ParamValue::Text("Save".into()),
+                template_id: None,
+                property: "label".into(),
+            }],
+        )
+        .unwrap();
+        let ids = crate::components::instantiate(
+            &mut doc,
+            &mid,
+            [400.0, 300.0],
+            &std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+        let root = ids
+            .iter()
+            .find(|i| {
+                doc.elements
+                    .iter()
+                    .find(|e| &e.id == *i)
+                    .unwrap()
+                    .component
+                    .as_ref()
+                    .unwrap()
+                    .root
+            })
+            .unwrap()
+            .clone();
+        let mut draft = Draft::new(doc, 0, Profile::Editor, Mode::Diagram);
+        draft.scope = crate::canvas_api::Scope::everything();
+        (draft, root)
+    }
+
+    fn go_with_root(draft: &mut Draft, root: &str, code: &str) -> ScriptOutcome {
+        let mut memory = serde_json::Map::new();
+        memory.insert("root".into(), json!(root));
+        run_with(
+            draft,
+            code,
+            &Context {
+                memory,
+                ..Context::default()
+            },
+            &mut Recorder::default(),
+            limits(),
+        )
+    }
+
+    #[test]
+    fn a_script_names_its_element_targets_with_element_id_in_an_editor_draft() {
+        let (mut d, root) = editor_with_targets();
+        let out = go_with_root(
+            &mut d,
+            &root,
+            "const root = memory.get('root');
+             canvas.components({op:'set_param', element_id:root, name:'label', value:'Cancel'});
+             canvas.fill({element_id:'wash', region:'M0 0 L100 0 L100 100 Z', color:'#ff0000'});
+             canvas.chart_edit({element_id:'c1', ops:[{op:'set_type', type:'line'}]});
+             canvas.timeline_edit({element_id:'tl1', ops:[{op:'add_lane', id:'club', label:'Club'}]});
+             canvas.letter({text:'Fig. 1', at:[10, 10], element_id:'note1'});
+             canvas.place({code:'fn main() {}', at:[20, 20], element_id:'code1'});
+             true",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        // Setting a parameter re-derives the instance with fresh element ids, so
+        // the saved root id is stale: find the surviving root and check the value.
+        let root_el = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.component.as_ref().is_some_and(|l| l.root))
+            .expect("an instance root survived set_param");
+        assert_eq!(
+            root_el.component.as_ref().unwrap().params.get("label"),
+            Some(&crate::components::ParamValue::Text("Cancel".into()))
+        );
+        assert_eq!(d.element("wash").unwrap().style.fill, "#ff0000");
+        assert!(
+            d.element("c1")
+                .unwrap()
+                .chart
+                .as_ref()
+                .unwrap()
+                .text
+                .starts_with("chart line")
+        );
+        assert!(
+            d.element("tl1")
+                .unwrap()
+                .timeline
+                .as_ref()
+                .unwrap()
+                .text
+                .contains("lane club Club"),
+            "the nested lane id and label landed"
+        );
+        assert!(d.element("note1").is_some(), "letter kept its element_id");
+        assert!(d.element("code1").is_some(), "place kept its element_id");
+    }
+
+    #[test]
+    fn a_script_drawing_id_is_stripped_and_a_lone_id_is_not_a_target() {
+        let (mut d, root) = editor_with_targets();
+        let before = d.document.clone();
+        let out = go_with_root(
+            &mut d,
+            &root,
+            "const root = memory.get('root');
+             const messages = [];
+             // A drawing id beside element_id is stripped: element_id wins.
+             canvas.components({op:'set_param', id:'drawing1', element_id:root, name:'label', value:'ViaBoth'});
+             messages.push('both-ok');
+             // A lone id names no element: the handler reports the missing target.
+             try { canvas.components({op:'set_param', id:root, name:'label', value:'Nope'}); } catch (e) { messages.push(String(e.message ?? e)); }
+             // Different names are the drawing beside its element, not a conflict.
+             canvas.fill({id:'one', element_id:'two', region:'M0 0 L10 0 L10 10 Z', color:'#ff0000'});
+             messages.push('fill-ok');
+             // The first write re-derived the instance with fresh ids: look the
+             // root up again instead of reusing the stale one.
+             const fresh = canvas.components({op:'list'}).instances[0].root_id;
+             canvas.components({op:'set_param', id:fresh, element_id:fresh, name:'label', value:'Both'});
+             messages.push('same-ok');
+             messages",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        let messages = out.value.as_array().unwrap();
+        assert_eq!(messages.len(), 4, "{}", out.value);
+        assert_eq!(messages[0], "both-ok");
+        assert!(
+            messages[1].as_str().unwrap().contains("components:"),
+            "a lone id names no target: {}",
+            messages[1]
+        );
+        assert_eq!(messages[2], "fill-ok");
+        assert_eq!(messages[3], "same-ok");
+        // The drawing id never became a target; element_id did.
+        assert!(d.element("drawing1").is_none());
+        assert!(d.element("one").is_none());
+        assert!(d.element("two").is_some());
+        // The instance was re-derived with fresh ids; the last write won.
+        let root_el = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.component.as_ref().is_some_and(|l| l.root))
+            .expect("an instance root survived");
+        assert_eq!(
+            root_el.component.as_ref().unwrap().params.get("label"),
+            Some(&crate::components::ParamValue::Text("Both".into()))
+        );
+        assert_ne!(*d.document, *before);
     }
 
     #[test]

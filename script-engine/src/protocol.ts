@@ -6,11 +6,12 @@ export const ENGINE_VERSION = "0.17.1"
 /** The host/engine protocol version: v2 adds `max_session_bytes` to a run and `api` to ready. */
 export const PROTOCOL_VERSION = 2
 
-// The drawing tools a program may call as canvas.<name>(args): TOOLS in src/canvas_api/script.rs.
+// The drawing tools a program may call as canvas.<name>(args): the fallback used when a run
+// carries no tools list. Crtalo sends the canonical registry list (src/canvas_api/registry.rs)
+// with every run; a Rust test holds this fallback to the same list.
 export const TOOLS = [
   "draw", "fill", "letter", "shapes", "revise", "place", "pins", "scenes", "callouts", "layout_align",
-  "tidy", "auto_layout", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "components",
-  "get_state", "look", "inspect", "stamps",
+  "tidy", "auto_layout", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "components", "get_state", "look", "inspect", "stamps",
   // Answered by Crtalo through revise: deletes by ids or by a rectangle.
   "erase",
   // Not tools: the canvas.state, canvas.element, canvas.ids and canvas.query shorthands travel
@@ -36,6 +37,10 @@ export type RunRequest = {
   max_output_bytes: number
   /** The most bytes a saved session may hold; a larger save fails the run as SessionTooLarge. */
   max_session_bytes: number
+  /** The registry's script-callable tool names, sent by Crtalo with every run; the fallback TOOLS applies when absent. */
+  tools?: string[]
+  /** The PsychoScript API version the tools list belongs to. */
+  script_api?: number
 }
 
 export type ReplyMessage = {
@@ -154,6 +159,16 @@ function parseRun(raw: Record_): Parsed {
   if (maxOutput === undefined) return bad("max_output_bytes must be a positive number")
   const maxSession = positive(raw.max_session_bytes, DEFAULT_MAX_SESSION_BYTES)
   if (maxSession === undefined) return bad("max_session_bytes must be a positive number")
+  let tools: string[] | undefined
+  if (raw.tools !== undefined) {
+    if (!Array.isArray(raw.tools) || !raw.tools.every((t) => typeof t === "string" && t !== "")) return bad("tools must be a list of tool names")
+    tools = raw.tools as string[]
+  }
+  let scriptApi: number | undefined
+  if (raw.script_api !== undefined) {
+    if (typeof raw.script_api !== "number" || !Number.isInteger(raw.script_api) || raw.script_api <= 0) return bad("script_api must be a positive integer")
+    scriptApi = raw.script_api
+  }
   return {
     ok: true,
     message: {
@@ -169,6 +184,8 @@ function parseRun(raw: Record_): Parsed {
       timeout_ms: timeout,
       max_output_bytes: maxOutput,
       max_session_bytes: maxSession,
+      ...(tools !== undefined ? { tools } : {}),
+      ...(scriptApi !== undefined ? { script_api: scriptApi } : {}),
     },
   }
 }

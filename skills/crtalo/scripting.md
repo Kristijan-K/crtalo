@@ -20,7 +20,7 @@ Freehand drawing: a program may draw one stage, but you must still `look` betwee
 
 1. `canvas_open` (a normal tool). Keep the `id` and the `revision`.
 2. `script` with `id`, `revision` and `code`. The program's edits are saved together at the end. If it fails halfway, the preceding work is kept by default only when a consistent checkpoint is available; check `kept` versus `rolled_back` (see "When something fails").
-3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one. Revisions advance **per mutating inner call**, not per program: one `canvas.shapes(...)` with 200 shapes is +1, sixty one-shape calls are +60, and read-only calls (`look`, `get_state`, `query`, `element`, `ids`, every `layout.*` helper) are +0. A run that changes no element but changes its saved sidecars (library, `memory` or TS session) still advances by one. The same rule applies outside scripts: reopening `canvas_open` with a new `size`, `paper` or `mode` needs the current revision and commits as one new revision; a stale revision is refused and nothing is written.
+3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one. Revisions advance **per mutating inner call**, not per program: one `canvas.shapes(...)` with 200 shapes is +1, sixty one-shape calls are +60, and read-only calls (`look`, `get_state`, `inspect`, `query`, `element`, `ids`, every `layout.*` helper) are +0. A run that changes no element but changes its saved sidecars (library, `memory` or TS session) still advances by one. The same rule applies outside scripts: reopening `canvas_open` with a new `size`, `paper` or `mode` needs the current revision and commits as one new revision; a stale revision is refused and nothing is written.
 4. Look: at the end of the program, call `canvas.look({ crop: "all" })`, or use the normal `look` tool.
 5. Fix with another `script` (or `revise`). When it is right, call `finish` and `export` with the normal tools. Those two are not available inside a program.
 
@@ -45,9 +45,9 @@ Globals: `canvas`, `layout`, `memory` and `console`, plus the JavaScript support
 
 Each drawing tool is a function on `canvas`. Its arguments are the same as the MCP tool's, without `id` and `revision`. It returns the tool's result, the same JSON the tool returns. A tool error throws `Error("<tool>: <message>")`.
 
-Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy auto_layout diagram picture edit_content timeline_edit chart_edit components get_state look inspect stamps erase`. `auto_layout` is a counted tool call that edits the draft (its `preview: true` plans without changing anything or spending a revision); scope and locks apply exactly as for a direct call.
+Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy auto_layout diagram picture edit_content timeline_edit chart_edit components get_state look inspect stamps erase`. `auto_layout` is a counted tool call that edits the draft (its `preview: true` plans without changing anything or spending a revision); scope and locks apply exactly as for a direct call. `inspect` is read-only and spends no revision: it checks the drawing as the calls before it in the program left it and returns the same paged findings (with suggested `fix` calls it never applies for you) as the direct tool. It re-inspects the whole drawing on every call, so call it once per stage, not in a loop over an unchanged drawing.
 
-Not in a program: `canvas_open finish export wait list import_copy open_in_editor`.
+Not in a program: `canvas_open finish export wait list import_copy open_in_editor create_drawing get_drawing apply_preview tool_reference` (applying a preview token through the script tool's own `apply_preview` argument is separate, and runs no code).
 
 Shorthands:
 
@@ -100,7 +100,7 @@ For layout that respects lanes, locks, groups and bound connectors in the actual
 
 ### Limits
 
-- 20 seconds of run time; 2,000 tool calls in one program; 200,000 characters of `code`, 100,000 of `library`.
+- 20 seconds of program time; 2,000 tool calls in one program; 200,000 characters of `code`, 100,000 of `library`. Host tool calls are bounded by that count and by each tool's own limits, not by one end-to-end clock across calls: a long tool call (for example `canvas.inspect` on a large drawing, or a `look`) is not cut off by the 20 seconds, and repeated expensive calls each pay their full cost.
 - 64 KiB of logs and of the returned value.
 - At most the latest six `canvas.look` pictures are retained **during** the run (older ones are dropped as the run goes and counted in `engine_info.pictures_dropped`), not only in the answer.
 - Per-call caps still apply inside a program: one `shapes` call carries at most 200 items, one `draw` at most 200 strokes, and so on. Batch up to the cap, then chunk (see the bulk-edit example).

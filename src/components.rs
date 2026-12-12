@@ -654,9 +654,281 @@ fn write_resolved(style: &mut Style, resolved: &ResolvedStyle, skip: &Skip) {
     }
 }
 
+/// Merges overrides captured against the old definitions into the overrides
+/// already recorded on an element. A captured field wins (it is the latest
+/// manual divergence); a recorded field that the capture no longer sees is
+/// kept only while it still matches the concrete element, so a recorded
+/// override is retained but one a person has since reverted to the inherited
+/// value is dropped instead of pinning the element forever.
+fn merge_captured_overrides(
+    existing: Option<ComponentOverrides>,
+    captured: ComponentOverrides,
+    old: &Element,
+    fresh: &Element,
+    is_root: bool,
+    root_delta: [f32; 2],
+) -> ComponentOverrides {
+    let mut o = existing.unwrap_or_default();
+    if captured.position.is_some() {
+        o.position = captured.position;
+    } else if let Some(p) = o.position {
+        let expected = [
+            old.x - fresh.x - if is_root { 0.0 } else { root_delta[0] },
+            old.y - fresh.y - if is_root { 0.0 } else { root_delta[1] },
+        ];
+        if !near(p[0], expected[0]) || !near(p[1], expected[1]) {
+            o.position = None;
+        }
+    }
+    if captured.size.is_some() {
+        o.size = captured.size;
+    } else if let Some(s) = o.size
+        && (!near(s[0], old.w) || !near(s[1], old.h))
+    {
+        o.size = None;
+    }
+    if captured.label.is_some() {
+        o.label = captured.label;
+    } else if o.label.as_deref().unwrap_or_default() != old.label.as_deref().unwrap_or_default() {
+        o.label = None;
+    }
+    if captured.stroke.is_some() {
+        o.stroke = captured.stroke;
+    } else if o.stroke.as_deref() != Some(old.style.stroke.as_str()) {
+        o.stroke = None;
+    }
+    if captured.fill.is_some() {
+        o.fill = captured.fill;
+    } else if o.fill.as_deref() != Some(old.style.fill.as_str()) {
+        o.fill = None;
+    }
+    if captured.text_color.is_some() {
+        o.text_color = captured.text_color;
+    } else if o.text_color.as_deref().unwrap_or_default()
+        != old.style.text_color.as_deref().unwrap_or_default()
+    {
+        o.text_color = None;
+    }
+    if captured.stroke_width.is_some() {
+        o.stroke_width = captured.stroke_width;
+    } else if o
+        .stroke_width
+        .is_some_and(|v| !near(v, old.style.stroke_width))
+    {
+        o.stroke_width = None;
+    }
+    if captured.opacity.is_some() {
+        o.opacity = captured.opacity;
+    } else if o.opacity.is_some_and(|v| !near(v, old.style.opacity)) {
+        o.opacity = None;
+    }
+    if captured.font_size.is_some() {
+        o.font_size = captured.font_size;
+    } else if let Some(v) = o.font_size {
+        let reflected = match (v, old.style.font_size) {
+            (0.0, None) => true,
+            (v, Some(cur)) => near(v, cur),
+            _ => false,
+        };
+        if !reflected {
+            o.font_size = None;
+        }
+    }
+    if captured.rotation.is_some() {
+        o.rotation = captured.rotation;
+    } else if o.rotation.is_some_and(|v| !near(v, old.rotation)) {
+        o.rotation = None;
+    }
+    if captured.hidden.is_some() {
+        o.hidden = captured.hidden;
+    } else if o.hidden != Some(old.hidden) {
+        o.hidden = None;
+    }
+    o
+}
+
+/// Snapshots manual edits that have not been recorded yet into each instance
+/// element's link overrides, comparing every element against a fresh
+/// derivation from the definitions currently in the document (the master,
+/// tokens and named styles as they are now, with any style applied to the
+/// instance element itself carried into the derivation, exactly as an update
+/// would). Only the recorded overrides change: no element is rebuilt, ids,
+/// groups, bindings, parents and concrete values all stay put, and explicit
+/// instance parameters stay on the root link untouched.
+///
+/// Callers that are about to change a token, a named style or an imported
+/// library run this first, against the OLD definitions, and only then apply
+/// the new ones and propagate: propagation skips fields with a recorded
+/// override, so a pending manual edit survives it, while an element that
+/// merely follows its style (or a parameter) matches the fresh derivation and
+/// gains no spurious override, so the new definition still reaches it.
+/// Instances whose derivation fails (a stale parameter, a missing token)
+/// are left with whatever overrides they already had recorded.
+fn capture_pending_overrides(document: &mut Document) {
+    let targets = instances(document, None);
+    for info in &targets {
+        let Some(owned) = master(document, &info.master_id).cloned() else {
+            continue;
+        };
+        let olds: Vec<Element> = instance_elements(document, &info.group)
+            .into_iter()
+            .filter(|e| {
+                e.component
+                    .as_ref()
+                    .is_some_and(|l| l.master_id == info.master_id)
+            })
+            .cloned()
+            .collect();
+        let Some(root_old) = olds
+            .iter()
+            .find(|e| e.component.as_ref().is_some_and(|l| l.root))
+            .or_else(|| {
+                olds.iter().find(|e| {
+                    e.component
+                        .as_ref()
+                        .is_some_and(|l| l.template_id == owned.root_template_id)
+                })
+            })
+            .cloned()
+        else {
+            continue;
+        };
+        let given = root_old.component.as_ref().unwrap().params.clone();
+        let Ok(params) = effective_params(&owned, &given) else {
+            continue;
+        };
+        let scale = scale_params(&owned, &params);
+        let Some(root_template) = owned
+            .elements
+            .iter()
+            .find(|t| t.id == owned.root_template_id)
+            .cloned()
+        else {
+            continue;
+        };
+        let origin = [
+            root_old.x - root_template.x * scale[0],
+            root_old.y - root_template.y * scale[1],
+        ];
+        let old_by_template: HashMap<String, Element> = olds
+            .iter()
+            .filter_map(|e| {
+                e.component
+                    .as_ref()
+                    .map(|l| (l.template_id.clone(), e.clone()))
+            })
+            .collect();
+        // As in an update, a style_ref applied to the instance element itself
+        // rides into the derivation, so following that style is never
+        // mistaken for a manual edit.
+        let effective: Vec<Element> = owned
+            .elements
+            .iter()
+            .map(|t| {
+                let mut eff = t.clone();
+                if let Some(old) = old_by_template.get(&t.id)
+                    && old.style_ref.is_some()
+                {
+                    eff.style_ref = old.style_ref.clone();
+                }
+                eff
+            })
+            .collect();
+        let mut derived: Vec<Element> = Vec::new();
+        let mut derivable = true;
+        for template in &effective {
+            match derive_element(document, &owned, template, &params, origin, scale, None) {
+                Ok(e) => derived.push(e),
+                Err(_) => {
+                    derivable = false;
+                    break;
+                }
+            }
+        }
+        if !derivable {
+            continue;
+        }
+        let root_idx = owned
+            .elements
+            .iter()
+            .position(|t| t.id == owned.root_template_id)
+            .unwrap_or(0);
+        let root_delta = [
+            root_old.x - derived[root_idx].x,
+            root_old.y - derived[root_idx].y,
+        ];
+        let root_move = match root_old
+            .component
+            .as_ref()
+            .and_then(|l| l.last_derived.as_deref())
+        {
+            Some(b) => [root_old.x - b.x, root_old.y - b.y],
+            None => [0.0, 0.0],
+        };
+        for (i, template) in owned.elements.iter().enumerate() {
+            let Some(old) = old_by_template.get(&template.id) else {
+                continue;
+            };
+            let old = old.clone();
+            let root = template.id == owned.root_template_id;
+            let mut fresh_one = derived[i].clone();
+            fresh_one.component = Some(ComponentLink {
+                master_id: info.master_id.clone(),
+                template_id: template.id.clone(),
+                root,
+                params: BTreeMap::new(),
+                last_derived: None,
+                overrides: None,
+            });
+            let mut old_marked = old.clone();
+            if let Some(link) = &mut old_marked.component {
+                link.root = root;
+            }
+            let captured = snapshot_overrides(
+                &old_marked,
+                &fresh_one,
+                &template.id,
+                &owned,
+                &[],
+                root_delta,
+                root_move,
+            );
+            let Some(el) = document.elements.iter_mut().find(|e| e.id == old.id) else {
+                continue;
+            };
+            let Some(link) = el.component.as_mut() else {
+                continue;
+            };
+            let merged = merge_captured_overrides(
+                link.overrides.take(),
+                captured,
+                &old_marked,
+                &fresh_one,
+                root,
+                root_delta,
+            );
+            link.overrides = if merged.is_empty() {
+                None
+            } else {
+                Some(merged)
+            };
+        }
+    }
+}
+
 /// Re-resolves the concrete style of every element carrying a style_ref.
 /// Returns how many elements changed. A missing style reference is left as is.
 pub fn propagate_styles(document: &mut Document) -> Result<usize, String> {
+    // Pending manual edits are snapshotted against the definitions now in
+    // the document first, so re-resolving cannot overwrite them. Callers
+    // that have just changed a token or style capture against the old
+    // definitions themselves and call the inner form, so the snapshot is
+    // never taken against the new definitions.
+    capture_pending_overrides(document);
+    propagate_styles_inner(document)
+}
+
+fn propagate_styles_inner(document: &mut Document) -> Result<usize, String> {
     // Resolve every named style first, so a bad token fails before anything changes.
     let mut resolved: HashMap<String, ResolvedStyle> = HashMap::new();
     for named in &document.named_styles {
@@ -2228,7 +2500,31 @@ pub fn define_token(
 }
 
 fn tokens_feed_instance_params(document: &Document, token_name: &str) -> bool {
-    let hit = |value: &ParamValue| matches!(value, ParamValue::Text(s) if s.strip_prefix('$').is_some_and(|n| same_name(n, token_name)));
+    // A parameter may reach the changed token through an alias chain
+    // ($accent whose value is $brand): walk the chain the way
+    // resolve_token does, so changing the token at the far end still
+    // reaches parameters that only name an alias of it.
+    let hit = |value: &ParamValue| {
+        let ParamValue::Text(s) = value else {
+            return false;
+        };
+        let Some(start) = s.strip_prefix('$') else {
+            return false;
+        };
+        let mut current = start.to_owned();
+        for _ in 0..8 {
+            if same_name(&current, token_name) {
+                return true;
+            }
+            match token(document, &current)
+                .and_then(|t| t.value.strip_prefix('$').map(str::to_owned))
+            {
+                Some(next) => current = next,
+                None => return false,
+            }
+        }
+        false
+    };
     document
         .components
         .iter()
@@ -2253,13 +2549,16 @@ pub fn set_token(document: &mut Document, name: &str, value: &str) -> Result<usi
         return Err(format!("{value:?} is not a colour for a colour token"));
     }
     let mut next = document.clone();
+    // Snapshot pending manual edits against the old token value before the
+    // new one is applied and propagated.
+    capture_pending_overrides(&mut next);
     let found = next
         .tokens
         .iter_mut()
         .find(|t| same_name(&t.name, name))
         .unwrap();
     found.value = value.to_owned();
-    let changed = propagate_styles(&mut next)?;
+    let changed = propagate_styles_inner(&mut next)?;
     if tokens_feed_instance_params(document, name) {
         update_all(&mut next, None)?;
     }
@@ -2395,12 +2694,15 @@ pub fn update_named_style(
         return Err(format!("A style called {name} already exists"));
     }
     let mut next = document.clone();
+    // Snapshot pending manual edits against the old style before the new
+    // definition is applied and propagated.
+    capture_pending_overrides(&mut next);
     let slot = next.named_styles.iter_mut().find(|s| s.id == id).unwrap();
     let mut replacement = updated.clone();
     replacement.id = id.to_owned();
     replacement.name = name;
     *slot = replacement;
-    let changed = propagate_styles(&mut next)?;
+    let changed = propagate_styles_inner(&mut next)?;
     *document = next;
     Ok(changed)
 }
@@ -2577,6 +2879,273 @@ fn validate_library(library: &ComponentLibrary) -> Result<(), String> {
     validate_components(&probe).map_err(|e| format!("That library is not valid: {e}"))
 }
 
+/// Whether an instance element carries recorded overrides or a pending
+/// manual edit (a difference from the element as last derived, allowing for
+/// the whole instance having moved since). Used to tell whether replacing
+/// its master could lose work a person did to that element.
+fn element_has_override_or_pending(document: &Document, e: &Element) -> bool {
+    let Some(link) = &e.component else {
+        return false;
+    };
+    if link.overrides.as_ref().is_some_and(|o| !o.is_empty()) {
+        return true;
+    }
+    let Some(base) = link.last_derived.as_deref() else {
+        return false;
+    };
+    let group = group_key(e);
+    let root_move = document
+        .elements
+        .iter()
+        .find(|r| {
+            r.component.as_ref().is_some_and(|l| l.root)
+                && group_key(r).is_some()
+                && group_key(r) == group
+        })
+        .and_then(|r| {
+            r.component
+                .as_ref()
+                .and_then(|l| l.last_derived.as_deref())
+                .map(|b| [r.x - b.x, r.y - b.y])
+        })
+        .unwrap_or([0.0, 0.0]);
+    if (e.x - (base.x + root_move[0])).abs() > EPS
+        || (e.y - (base.y + root_move[1])).abs() > EPS
+        || !near(e.w, base.w)
+        || !near(e.h, base.h)
+        || e.label != base.label
+        || e.style.stroke != base.style.stroke
+        || e.style.fill != base.style.fill
+        || e.style.text_color != base.style.text_color
+        || !near(e.style.stroke_width, base.style.stroke_width)
+        || !near(e.style.opacity, base.style.opacity)
+        || e.hidden != base.hidden
+        || !near(e.rotation, base.rotation)
+    {
+        return true;
+    }
+    match (e.style.font_size, base.style.font_size) {
+        (Some(a), Some(b)) => !near(a, b),
+        (a, b) => a.is_some() != b.is_some(),
+    }
+}
+
+/// Why replacing the existing master `old` in `document` with the imported
+/// `new` could lose instance work, if it could: a changed root part, a part
+/// removed (or changed kind) that an instance has edited or a connector is
+/// bound to, a parameter an instance sets being removed or changed, or a
+/// connection point being removed or renamed while a connector uses it.
+/// Ordinary geometry, style, label-default and port-position changes are
+/// not blockers: instances re-derive and keep their overrides. None means
+/// the replacement is safe (including when nothing is instantiated).
+fn replace_safety_blocker(
+    document: &Document,
+    old: &ComponentMaster,
+    new: &ComponentMaster,
+) -> Option<String> {
+    let linked: Vec<&Element> = document
+        .elements
+        .iter()
+        .filter(|e| e.component.as_ref().is_some_and(|l| l.master_id == old.id))
+        .collect();
+    if linked.is_empty() {
+        return None;
+    }
+    if old.root_template_id != new.root_template_id {
+        return Some(format!(
+            "its root part changes (from {:?} to {:?}), so the part instances were built around would change",
+            old.root_template_id, new.root_template_id
+        ));
+    }
+    let new_template_ids: HashSet<&str> = new.elements.iter().map(|t| t.id.as_str()).collect();
+    let bound_to = |target_id: &str| {
+        document.elements.iter().any(|conn| {
+            conn.bindings.as_ref().is_some_and(|b| {
+                b.start_id.as_deref() == Some(target_id) || b.end_id.as_deref() == Some(target_id)
+            })
+        })
+    };
+    for t in &old.elements {
+        let replacement = new.elements.iter().find(|n| n.id == t.id);
+        let removed = replacement.is_none();
+        let kind_changed = replacement.is_some_and(|n| n.kind != t.kind);
+        if !removed && !kind_changed {
+            continue;
+        }
+        for e in linked
+            .iter()
+            .filter(|e| e.component.as_ref().unwrap().template_id == t.id)
+        {
+            if removed {
+                if element_has_override_or_pending(document, e) {
+                    return Some(format!(
+                        "it removes the part {:?} that an existing instance has edits on",
+                        t.label
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(&t.id)
+                    ));
+                }
+                if bound_to(&e.id) {
+                    return Some(format!(
+                        "it removes the part {:?} that a connector is bound to",
+                        t.label
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(&t.id)
+                    ));
+                }
+                let external_child = document.elements.iter().any(|other| {
+                    other.parent.as_deref() == Some(e.id.as_str())
+                        && !other.component.as_ref().is_some_and(|l| {
+                            l.master_id == old.id
+                                && new_template_ids.contains(l.template_id.as_str())
+                        })
+                });
+                if external_child {
+                    return Some(format!(
+                        "it removes the part {:?} that other shapes are parented to",
+                        t.label
+                            .as_deref()
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(&t.id)
+                    ));
+                }
+            } else if element_has_override_or_pending(document, e) {
+                return Some(format!(
+                    "it changes the kind of the part {:?} that an existing instance has edits on",
+                    t.label
+                        .as_deref()
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&t.id)
+                ));
+            }
+        }
+    }
+    let param_target = |m: &ComponentMaster, d: &ParamDef| {
+        d.template_id
+            .clone()
+            .unwrap_or_else(|| m.root_template_id.clone())
+    };
+    for def in &old.parameters {
+        let explicit_values: Vec<&ParamValue> = linked
+            .iter()
+            .filter(|e| e.component.as_ref().is_some_and(|l| l.root))
+            .filter_map(|e| {
+                e.component
+                    .as_ref()
+                    .unwrap()
+                    .params
+                    .iter()
+                    .find(|(name, _)| same_name(name, &def.name))
+                    .map(|(_, value)| value)
+            })
+            .collect();
+        if explicit_values.is_empty() {
+            continue;
+        }
+        match new
+            .parameters
+            .iter()
+            .find(|d| same_name(&d.name, &def.name))
+        {
+            None => {
+                return Some(format!(
+                    "it removes the parameter {:?} that existing instances set",
+                    def.name
+                ));
+            }
+            Some(new_def) => {
+                if new_def.kind != def.kind
+                    || new_def.property != def.property
+                    || param_target(new, new_def) != param_target(old, def)
+                {
+                    return Some(format!(
+                        "it changes what the parameter {:?} drives, but existing instances set it",
+                        def.name
+                    ));
+                }
+                if let Some(value) = explicit_values
+                    .iter()
+                    .find(|value| check_param_value(new_def, value).is_err())
+                {
+                    return Some(format!(
+                        "the value {:?} an existing instance sets for the parameter {:?} no longer fits it",
+                        value, def.name
+                    ));
+                }
+            }
+        }
+    }
+    for port in &old.ports {
+        let still = new
+            .ports
+            .iter()
+            .any(|p| same_name(&p.name, &port.name) && p.template_id == port.template_id);
+        if still {
+            continue;
+        }
+        let bound = document.elements.iter().any(|conn| {
+            let Some(b) = &conn.bindings else {
+                return false;
+            };
+            [
+                (b.start_id.as_deref(), b.start_port.as_deref()),
+                (b.end_id.as_deref(), b.end_port.as_deref()),
+            ]
+            .into_iter()
+            .any(|(target, bound_port)| {
+                bound_port.is_some_and(|name| same_name(name, &port.name))
+                    && target.is_some_and(|id| {
+                        document.elements.iter().any(|e| {
+                            e.id == id
+                                && e.component.as_ref().is_some_and(|l| {
+                                    l.master_id == old.id && l.template_id == port.template_id
+                                })
+                        })
+                    })
+            })
+        });
+        if bound {
+            return Some(format!(
+                "it removes or renames the connection point {:?} that a connector is bound to",
+                port.name
+            ));
+        }
+    }
+    None
+}
+
+/// Why an imported master cannot simply replace what is already here under
+/// [`ImportConflict::Replace`], if it cannot: a name already used by a
+/// different component (a different id), an id and a name belonging to two
+/// different existing components, or a same-id replacement that would lose
+/// instance edits or bindings (see the safety check in `import_library`).
+/// Ids and names both match case-insensitively, as validation treats them.
+/// None means replace is available for this master.
+pub fn replace_import_blocker(document: &Document, imported: &ComponentMaster) -> Option<String> {
+    let by_id = document
+        .components
+        .iter()
+        .position(|m| same_name(&m.id, &imported.id));
+    let by_name = document
+        .components
+        .iter()
+        .position(|m| same_name(&m.name, &imported.name));
+    match (by_id, by_name) {
+        (None, Some(_)) => Some(format!(
+            "a different component here already uses the name {:?} (its id differs), so replacing it would orphan its instances",
+            imported.name
+        )),
+        (Some(i), Some(j)) if i != j => Some(format!(
+            "its id belongs to {:?} but its name belongs to a different component here",
+            document.components[i].name
+        )),
+        (Some(i), _) => replace_safety_blocker(document, &document.components[i], imported),
+        (None, None) => None,
+    }
+}
+
 /// Imports a shared library into a document, resolving conflicts by policy.
 /// Atomic: on error the document is unchanged.
 pub fn import_library(
@@ -2594,6 +3163,12 @@ pub fn import_library(
     }
     validate_library(&library)?;
     let mut next = document.clone();
+    // Snapshot pending manual edits against the definitions already here
+    // before any imported token, style or master is applied, so neither the
+    // propagation at the end nor a same-id instance update can lose them.
+    // This only records overrides; on any error below the clone is dropped
+    // and the document is unchanged.
+    capture_pending_overrides(&mut next);
     let mut report = ImportReport::default();
     let mut token_map: HashMap<String, String> = HashMap::new();
     for imported in &library.tokens {
@@ -2689,13 +3264,26 @@ pub fn import_library(
             },
         }
     }
+    // Apply the imported token/style definitions to concrete elements now
+    // (the capture above recorded pending manual edits, which propagation
+    // skips), before any same-id master replacement below re-derives its
+    // instances. Otherwise an unedited element carrying a style would be
+    // snapshotted by that update against the new derivation while still
+    // holding the old token's value, mistaking the old styled value for a
+    // manual override.
+    propagate_styles_inner(&mut next)?;
     for imported in &library.masters {
-        let by_id = next.components.iter().any(|m| m.id == imported.id);
-        let by_name = next
+        // Component ids are unique case-insensitively (validation folds
+        // case), so both conflicts are looked up that way.
+        let by_id_index = next
             .components
             .iter()
-            .any(|m| same_name(&m.name, &imported.name));
-        if (by_id || by_name) && conflict == ImportConflict::Skip {
+            .position(|x| same_name(&x.id, &imported.id));
+        let by_name_index = next
+            .components
+            .iter()
+            .position(|x| same_name(&x.name, &imported.name));
+        if (by_id_index.is_some() || by_name_index.is_some()) && conflict == ImportConflict::Skip {
             report.masters_skipped += 1;
             continue;
         }
@@ -2708,13 +3296,64 @@ pub fn import_library(
             }
         }
         match conflict {
-            ImportConflict::Replace => {
-                next.components
-                    .retain(|x| x.id != m.id && !same_name(&x.name, &m.name));
-                next.components.push(m.clone());
-            }
+            ImportConflict::Replace => match (by_id_index, by_name_index) {
+                // A name belonging to a different component (a different
+                // id) is not a replacement at all: removing the old master
+                // would orphan every instance linked to it. Refuse the
+                // whole import instead of deleting by name.
+                (None, Some(_)) => {
+                    return Err(format!(
+                        "Cannot replace the component {:?}: a different component here already uses that name, so replacing it would orphan its instances. Use Keep both or Keep existing instead; nothing was imported",
+                        m.name
+                    ));
+                }
+                // The id and the name point at two different existing
+                // components: either removal would orphan one of them.
+                (Some(i), Some(j)) if i != j => {
+                    return Err(format!(
+                        "Cannot replace the component {:?}: its id belongs to {:?} but its name belongs to a different component here. Use Keep both or Keep existing instead; nothing was imported",
+                        m.name, next.components[i].name
+                    ));
+                }
+                // The same component (same id): swap the definition in
+                // place, keeping the existing id spelling instances link
+                // to, then re-derive its instances in this same atomic
+                // step. The update keeps manual edits as overrides,
+                // explicit parameters, and connector bindings (element
+                // ids change on re-derivation, as any update does, and
+                // bindings are remapped to the new ids).
+                (Some(i), _) => {
+                    let old = next.components[i].clone();
+                    if let Some(reason) = replace_safety_blocker(&next, &old, &m) {
+                        return Err(format!(
+                            "Cannot replace the component {:?}: {reason}. Use Keep both or Keep existing instead; nothing was imported",
+                            m.name
+                        ));
+                    }
+                    m.id = old.id.clone();
+                    next.components[i] = m.clone();
+                    let targets = instances(&next, Some(&old.id));
+                    for info in &targets {
+                        update_instance_inner(
+                            &mut next,
+                            &info.group,
+                            &old.id,
+                            None,
+                            true,
+                            &[],
+                        )
+                        .map_err(|e| {
+                            format!(
+                                "Cannot replace the component {:?}: its existing instances could not be updated safely ({e}). Use Keep both or Keep existing instead; nothing was imported",
+                                m.name
+                            )
+                        })?;
+                    }
+                }
+                (None, None) => next.components.push(m.clone()),
+            },
             ImportConflict::Rename => {
-                if by_id {
+                if by_id_index.is_some() {
                     m.id = fresh("cmp_");
                 }
                 let taken: HashSet<String> = next
@@ -2729,7 +3368,7 @@ pub fn import_library(
         }
         report.masters_added.push(m.id.clone());
     }
-    propagate_styles(&mut next)?;
+    propagate_styles_inner(&mut next)?;
     next.validate()?;
     *document = next;
     Ok(report)
@@ -3449,6 +4088,27 @@ mod tests {
             .unwrap()
     }
 
+    fn exported(doc: &Document, mid: &str) -> ComponentLibrary {
+        let ids = vec![mid.to_owned()];
+        serde_json::from_str(&export_library(doc, &ids).unwrap()).unwrap()
+    }
+
+    fn part_in_group(doc: &Document, group: &str, template: &str) -> Element {
+        instance_elements(doc, group)
+            .into_iter()
+            .find(|e| e.component.as_ref().unwrap().template_id == template)
+            .unwrap()
+            .clone()
+    }
+
+    fn root_in(doc: &Document, group: &str) -> Element {
+        instance_elements(doc, group)
+            .into_iter()
+            .find(|e| e.component.as_ref().unwrap().root)
+            .unwrap()
+            .clone()
+    }
+
     #[test]
     fn a_full_library_export_keeps_unreferenced_tokens_and_styles() {
         let (mut doc, mid) = button_doc();
@@ -3865,6 +4525,192 @@ mod tests {
     }
 
     #[test]
+    fn pending_manual_edit_survives_token_change_without_update() {
+        let (mut doc, mid) = button_doc();
+        define_token(&mut doc, "brand", TokenKind::Color, "#111111").unwrap();
+        let style = Style {
+            fill: "$brand".into(),
+            ..Style::default()
+        };
+        let sid = define_named_style(&mut doc, "Brand fill", &style).unwrap();
+        let params = BTreeMap::from([("label".to_owned(), ParamValue::Text("Delete".into()))]);
+        let first = instantiate(&mut doc, &mid, [0.0, 0.0], &params).unwrap();
+        let second = instantiate(&mut doc, &mid, [400.0, 0.0], &BTreeMap::new()).unwrap();
+        let group1 = locate_instance(&doc, &first[0]).unwrap().group;
+        let group2 = locate_instance(&doc, &second[0]).unwrap().group;
+        let first_root = root_in(&doc, &group1).id;
+        let second_root = root_in(&doc, &group2).id;
+        apply_named_style(&mut doc, &[first_root.clone(), second_root.clone()], &sid).unwrap();
+        assert_eq!(by_id(&doc, &first_root).style.fill, "#111111");
+        // A manual edit with no update in between: it is pending, not yet
+        // recorded as an override.
+        doc.elements
+            .iter_mut()
+            .find(|e| e.id == first_root)
+            .unwrap()
+            .style
+            .fill = "#ff0000".into();
+        assert!(
+            by_id(&doc, &first_root)
+                .component
+                .as_ref()
+                .unwrap()
+                .overrides
+                .is_none(),
+            "the edit is pending when the token changes"
+        );
+        set_token(&mut doc, "brand", "#22cc44").unwrap();
+        // Capture does not rebuild instances: ids are untouched.
+        let edited = by_id(&doc, &first_root);
+        assert_eq!(edited.style.fill, "#ff0000", "pending edit survives");
+        assert_eq!(
+            edited
+                .component
+                .as_ref()
+                .unwrap()
+                .overrides
+                .as_ref()
+                .and_then(|o| o.fill.as_deref()),
+            Some("#ff0000"),
+            "the pending edit was captured as an override"
+        );
+        assert_eq!(
+            edited.component.as_ref().unwrap().params.get("label"),
+            Some(&ParamValue::Text("Delete".into())),
+            "explicit parameters are retained"
+        );
+        assert_eq!(
+            part_in_group(&doc, &group1, "txt").label.as_deref(),
+            Some("Delete")
+        );
+        let sibling = by_id(&doc, &second_root);
+        assert_eq!(
+            sibling.style.fill, "#22cc44",
+            "the unedited styled sibling follows the token"
+        );
+        assert!(
+            sibling.component.as_ref().unwrap().overrides.is_none(),
+            "following the style is not recorded as a spurious override: {:?}",
+            sibling.component.as_ref().unwrap().overrides
+        );
+        // The recorded override is then retained across a further change,
+        // while the sibling keeps following.
+        set_token(&mut doc, "brand", "#abcdef").unwrap();
+        assert_eq!(by_id(&doc, &first_root).style.fill, "#ff0000");
+        assert_eq!(by_id(&doc, &second_root).style.fill, "#abcdef");
+        assert!(
+            by_id(&doc, &second_root)
+                .component
+                .as_ref()
+                .unwrap()
+                .overrides
+                .is_none()
+        );
+        doc.validate().unwrap();
+    }
+
+    #[test]
+    fn pending_manual_edit_survives_named_style_update_without_update() {
+        let (mut doc, mid) = button_doc();
+        define_token(&mut doc, "brand", TokenKind::Color, "#111111").unwrap();
+        let style = Style {
+            fill: "$brand".into(),
+            ..Style::default()
+        };
+        let sid = define_named_style(&mut doc, "Brand fill", &style).unwrap();
+        let first = instantiate(&mut doc, &mid, [0.0, 0.0], &BTreeMap::new()).unwrap();
+        let second = instantiate(&mut doc, &mid, [400.0, 0.0], &BTreeMap::new()).unwrap();
+        let group1 = locate_instance(&doc, &first[0]).unwrap().group;
+        let group2 = locate_instance(&doc, &second[0]).unwrap().group;
+        let first_root = root_in(&doc, &group1).id;
+        let second_root = root_in(&doc, &group2).id;
+        apply_named_style(&mut doc, &[first_root.clone(), second_root.clone()], &sid).unwrap();
+        doc.elements
+            .iter_mut()
+            .find(|e| e.id == first_root)
+            .unwrap()
+            .style
+            .fill = "#ff0000".into();
+        let mut updated = named_style(&doc, &sid).unwrap().clone();
+        updated.fill = Some("#0000ff".into());
+        update_named_style(&mut doc, &sid, &updated).unwrap();
+        let edited = by_id(&doc, &first_root);
+        assert_eq!(edited.style.fill, "#ff0000", "pending edit survives");
+        assert_eq!(
+            edited
+                .component
+                .as_ref()
+                .unwrap()
+                .overrides
+                .as_ref()
+                .and_then(|o| o.fill.as_deref()),
+            Some("#ff0000")
+        );
+        let sibling = by_id(&doc, &second_root);
+        assert_eq!(sibling.style.fill, "#0000ff", "sibling follows the style");
+        assert!(sibling.component.as_ref().unwrap().overrides.is_none());
+        // A bare propagation (no definition change) also preserves a
+        // pending edit, capturing it against the current definitions.
+        doc.elements
+            .iter_mut()
+            .find(|e| e.id == second_root)
+            .unwrap()
+            .style
+            .fill = "#00ffff".into();
+        propagate_styles(&mut doc).unwrap();
+        assert_eq!(by_id(&doc, &second_root).style.fill, "#00ffff");
+        assert_eq!(
+            by_id(&doc, &second_root)
+                .component
+                .as_ref()
+                .unwrap()
+                .overrides
+                .as_ref()
+                .and_then(|o| o.fill.as_deref()),
+            Some("#00ffff")
+        );
+        assert_eq!(by_id(&doc, &first_root).style.fill, "#ff0000");
+        doc.validate().unwrap();
+    }
+
+    #[test]
+    fn token_change_through_alias_reaches_instance_parameters() {
+        let (mut doc, mid) = button_doc();
+        define_token(&mut doc, "brand", TokenKind::Text, "BrandText").unwrap();
+        // $accent is an alias for $brand; the label parameter names only
+        // the alias.
+        define_token(&mut doc, "accent", TokenKind::Text, "$brand").unwrap();
+        master_mut(&mut doc, &mid)
+            .unwrap()
+            .parameters
+            .iter_mut()
+            .find(|p| p.name == "label")
+            .unwrap()
+            .default = ParamValue::Text("$accent".into());
+        let ids = instantiate(&mut doc, &mid, [0.0, 0.0], &BTreeMap::new()).unwrap();
+        let group = locate_instance(&doc, &ids[0]).unwrap().group;
+        assert_eq!(
+            part_in_group(&doc, &group, "txt").label.as_deref(),
+            Some("BrandText")
+        );
+        // Changing the token at the far end of the alias chain still
+        // reaches the parameter, so instances are updated.
+        set_token(&mut doc, "brand", "NewText").unwrap();
+        assert_eq!(
+            part_in_group(&doc, &group, "txt").label.as_deref(),
+            Some("NewText"),
+            "alias chain reaches the instance parameter"
+        );
+        // And changing the alias itself re-points the parameter.
+        set_token(&mut doc, "accent", "PlainText").unwrap();
+        assert_eq!(
+            part_in_group(&doc, &group, "txt").label.as_deref(),
+            Some("PlainText")
+        );
+        doc.validate().unwrap();
+    }
+
+    #[test]
     fn set_param_after_manual_edit_keeps_the_edit() {
         let (mut doc, mid) = button_doc();
         let ids = instantiate(&mut doc, &mid, [0.0, 0.0], &BTreeMap::new()).unwrap();
@@ -3934,6 +4780,340 @@ mod tests {
         let replaced = import_library(&mut fresh_doc, &text, ImportConflict::Replace).unwrap();
         assert_eq!(replaced.masters_added.len(), 1);
         fresh_doc.validate().unwrap();
+    }
+
+    #[test]
+    fn import_replace_same_name_different_id_refuses_atomically() {
+        let (mut doc, mid) = button_doc();
+        let ids = instantiate(&mut doc, &mid, [0.0, 0.0], &BTreeMap::new()).unwrap();
+        let group = locate_instance(&doc, &ids[0]).unwrap().group;
+        let mut lib = exported(&doc, &mid);
+        // Same name, a different internal id: not the same component.
+        lib.masters[0].id = "cmp_unrelated".into();
+        let text = serde_json::to_string(&lib).unwrap();
+        let before = doc.clone();
+        let err = import_library(&mut doc, &text, ImportConflict::Replace).unwrap_err();
+        assert!(
+            err.contains("Keep both") && err.contains("Keep existing"),
+            "{err}"
+        );
+        assert_eq!(doc, before, "a refused replace imports nothing at all");
+        assert!(master(&doc, &mid).is_some());
+        assert_eq!(
+            part_in_group(&doc, &group, "txt")
+                .component
+                .as_ref()
+                .unwrap()
+                .master_id,
+            mid,
+            "existing instances are not orphaned"
+        );
+        // Skip keeps the existing master and adds nothing.
+        let skipped = import_library(&mut doc, &text, ImportConflict::Skip).unwrap();
+        assert_eq!(skipped.masters_added.len(), 0);
+        assert_eq!(skipped.masters_skipped, 1);
+        assert!(master(&doc, "cmp_unrelated").is_none());
+        // Rename keeps both copies.
+        let renamed = import_library(&mut doc, &text, ImportConflict::Rename).unwrap();
+        assert_eq!(renamed.masters_added.len(), 1);
+        assert_eq!(renamed.masters_added[0], "cmp_unrelated");
+        assert_eq!(
+            master(&doc, "cmp_unrelated").unwrap().name,
+            "Button-2",
+            "the copy gets a fresh name"
+        );
+        assert!(master(&doc, &mid).is_some());
+        assert_eq!(
+            part_in_group(&doc, &group, "txt")
+                .component
+                .as_ref()
+                .unwrap()
+                .master_id,
+            mid
+        );
+        doc.validate().unwrap();
+    }
+
+    #[test]
+    fn import_replace_cross_id_name_collision_refuses_atomically() {
+        let (mut doc, mid) = button_doc();
+        let card = create_master(&mut doc, "Card", &["bg".into()], vec![]).unwrap();
+        let _ids = instantiate(&mut doc, &mid, [0.0, 0.0], &BTreeMap::new()).unwrap();
+        let mut lib = exported(&doc, &mid);
+        // The id (in a different case) belongs to Card, the name belongs to
+        // Button: replacing either would orphan the other's instances.
+        lib.masters[0].id = card.to_uppercase();
+        lib.masters[0].name = "button".into();
+        let text = serde_json::to_string(&lib).unwrap();
+        let before = doc.clone();
+        let err = import_library(&mut doc, &text, ImportConflict::Replace).unwrap_err();
+        assert!(
+            err.contains("Keep both") && err.contains("Keep existing"),
+            "{err}"
+        );
+        assert_eq!(doc, before, "a refused replace imports nothing at all");
+        assert!(master(&doc, &mid).is_some());
+        assert!(master(&doc, &card).is_some());
+        // Rename still keeps both, folding the id case when it re-ids.
+        let renamed = import_library(&mut doc, &text, ImportConflict::Rename).unwrap();
+        assert_eq!(renamed.masters_added.len(), 1);
+        assert_ne!(renamed.masters_added[0].to_lowercase(), card.to_lowercase());
+        assert_eq!(
+            master(&doc, &renamed.masters_added[0]).unwrap().name,
+            "button-2"
+        );
+        doc.validate().unwrap();
+    }
+
+    #[test]
+    fn import_replace_same_id_updates_instances_and_keeps_edits_params_bindings() {
+        let (mut doc, mid) = button_doc();
+        let params = BTreeMap::from([("label".to_owned(), ParamValue::Text("Delete".into()))]);
+        let first = instantiate(&mut doc, &mid, [0.0, 0.0], &params).unwrap();
+        let second = instantiate(&mut doc, &mid, [400.0, 0.0], &BTreeMap::new()).unwrap();
+        let group1 = locate_instance(&doc, &first[0]).unwrap().group;
+        let group2 = locate_instance(&doc, &second[0]).unwrap().group;
+        let first_root = root_in(&doc, &group1).id;
+        let mut arrow = box_el("arr", "arrow", 300.0, 0.0, 100.0, 0.0, "");
+        arrow.label = None;
+        arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        doc.elements.push(arrow);
+        bind_port(&mut doc, "arr", End::End, &first_root, Some("right")).unwrap();
+        // Pending manual edit on the first instance, no update in between.
+        doc.elements
+            .iter_mut()
+            .find(|e| e.id == first_root)
+            .unwrap()
+            .style
+            .fill = "#ff0000".into();
+        // A compatible same-id revision: new template fill, new label
+        // default, moved connection point. Geometry/style changes alone
+        // are not structural.
+        let mut lib = exported(&doc, &mid);
+        {
+            let m = &mut lib.masters[0];
+            m.elements
+                .iter_mut()
+                .find(|t| t.id == "bg")
+                .unwrap()
+                .style
+                .fill = "#ddeecc".into();
+            m.elements.iter_mut().find(|t| t.id == "txt").unwrap().label = Some("Changed".into());
+            m.parameters
+                .iter_mut()
+                .find(|p| p.name == "label")
+                .unwrap()
+                .default = ParamValue::Text("Changed".into());
+            m.ports.iter_mut().find(|p| p.name == "right").unwrap().at = [1.0, 0.25];
+            m.revision += 1;
+        }
+        let text = serde_json::to_string(&lib).unwrap();
+        let report = import_library(&mut doc, &text, ImportConflict::Replace).unwrap();
+        assert_eq!(report.masters_added, [mid.clone()]);
+        assert_eq!(doc.components.len(), 1, "replaced in place, not duplicated");
+        let new_first_root = root_in(&doc, &group1);
+        assert_eq!(
+            new_first_root.style.fill, "#ff0000",
+            "the pending manual edit is kept as an override"
+        );
+        assert_eq!(
+            new_first_root
+                .component
+                .as_ref()
+                .unwrap()
+                .overrides
+                .as_ref()
+                .and_then(|o| o.fill.as_deref()),
+            Some("#ff0000")
+        );
+        assert_eq!(
+            new_first_root
+                .component
+                .as_ref()
+                .unwrap()
+                .params
+                .get("label"),
+            Some(&ParamValue::Text("Delete".into())),
+            "explicit instance parameters are preserved"
+        );
+        assert_eq!(
+            part_in_group(&doc, &group1, "txt").label.as_deref(),
+            Some("Delete"),
+            "the explicit parameter still drives the first instance"
+        );
+        assert_eq!(root_in(&doc, &group2).style.fill, "#ddeecc");
+        assert_eq!(
+            part_in_group(&doc, &group2, "txt").label.as_deref(),
+            Some("Changed"),
+            "the unedited instance follows the new master"
+        );
+        let bindings = by_id(&doc, "arr").bindings.as_ref().unwrap();
+        assert_eq!(
+            bindings.end_id.as_deref(),
+            Some(new_first_root.id.as_str()),
+            "the connector follows the re-derived root element"
+        );
+        assert_eq!(bindings.end_port.as_deref(), Some("right"));
+        assert_eq!(
+            bindings.end_anchor,
+            Some(Anchor::At([1.0, 0.25])),
+            "the moved connection point is refreshed"
+        );
+        doc.validate().unwrap();
+    }
+
+    #[test]
+    fn import_replace_unsafe_removals_refuse_atomically() {
+        // Removing a parameter that instances set.
+        {
+            let (mut doc, mid) = button_doc();
+            let params = BTreeMap::from([("label".to_owned(), ParamValue::Text("Delete".into()))]);
+            instantiate(&mut doc, &mid, [0.0, 0.0], &params).unwrap();
+            let mut lib = exported(&doc, &mid);
+            lib.masters[0].parameters.clear();
+            let text = serde_json::to_string(&lib).unwrap();
+            let before = doc.clone();
+            let err = import_library(&mut doc, &text, ImportConflict::Replace).unwrap_err();
+            assert!(err.contains("parameter"), "{err}");
+            assert_eq!(doc, before);
+        }
+        // Removing a part that an instance has pending edits on.
+        {
+            let (mut doc, mid) = button_doc();
+            let ids = instantiate(&mut doc, &mid, [0.0, 0.0], &BTreeMap::new()).unwrap();
+            let group = locate_instance(&doc, &ids[0]).unwrap().group;
+            let txt_id = part_in_group(&doc, &group, "txt").id;
+            doc.elements
+                .iter_mut()
+                .find(|e| e.id == txt_id)
+                .unwrap()
+                .label = Some("Mine".into());
+            let mut lib = exported(&doc, &mid);
+            lib.masters[0].elements.retain(|t| t.id != "txt");
+            lib.masters[0].parameters.clear();
+            let text = serde_json::to_string(&lib).unwrap();
+            let before = doc.clone();
+            let err = import_library(&mut doc, &text, ImportConflict::Replace).unwrap_err();
+            assert!(err.contains("removes the part"), "{err}");
+            assert_eq!(doc, before);
+        }
+        // Removing the same part when no instance has edits on it and
+        // nothing is bound to it is a plain structural change: it applies.
+        {
+            let (mut doc, mid) = button_doc();
+            let ids = instantiate(&mut doc, &mid, [0.0, 0.0], &BTreeMap::new()).unwrap();
+            let group = locate_instance(&doc, &ids[0]).unwrap().group;
+            let mut lib = exported(&doc, &mid);
+            lib.masters[0].elements.retain(|t| t.id != "txt");
+            lib.masters[0].parameters.clear();
+            let text = serde_json::to_string(&lib).unwrap();
+            import_library(&mut doc, &text, ImportConflict::Replace).unwrap();
+            assert_eq!(instance_elements(&doc, &group).len(), 1);
+            assert!(part_in_group(&doc, &group, "bg").component.is_some());
+            doc.validate().unwrap();
+        }
+        // Removing a connection point a connector is bound to.
+        {
+            let (mut doc, mid) = button_doc();
+            let ids = instantiate(&mut doc, &mid, [0.0, 0.0], &BTreeMap::new()).unwrap();
+            let group = locate_instance(&doc, &ids[0]).unwrap().group;
+            let root = root_in(&doc, &group).id;
+            let mut arrow = box_el("arr", "arrow", 300.0, 0.0, 100.0, 0.0, "");
+            arrow.label = None;
+            arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+            doc.elements.push(arrow);
+            bind_port(&mut doc, "arr", End::End, &root, Some("right")).unwrap();
+            let mut lib = exported(&doc, &mid);
+            lib.masters[0].ports.retain(|p| p.name != "right");
+            let text = serde_json::to_string(&lib).unwrap();
+            let before = doc.clone();
+            let err = import_library(&mut doc, &text, ImportConflict::Replace).unwrap_err();
+            assert!(err.contains("connection point"), "{err}");
+            assert_eq!(doc, before);
+            let _ = ids;
+        }
+    }
+
+    #[test]
+    fn import_replace_token_propagates_to_other_master_without_losing_pending_edit() {
+        let (mut doc, mid) = button_doc();
+        define_token(&mut doc, "brand", TokenKind::Color, "#111111").unwrap();
+        let style = Style {
+            fill: "$brand".into(),
+            ..Style::default()
+        };
+        let sid = define_named_style(&mut doc, "Brand fill", &style).unwrap();
+        let card = create_master(&mut doc, "Card", &["bg".into()], vec![]).unwrap();
+        let b1 = instantiate(&mut doc, &mid, [0.0, 0.0], &BTreeMap::new()).unwrap();
+        let b2 = instantiate(&mut doc, &mid, [400.0, 0.0], &BTreeMap::new()).unwrap();
+        let c1 = instantiate(&mut doc, &card, [800.0, 0.0], &BTreeMap::new()).unwrap();
+        let group_b1 = locate_instance(&doc, &b1[0]).unwrap().group;
+        let group_b2 = locate_instance(&doc, &b2[0]).unwrap().group;
+        let group_c = locate_instance(&doc, &c1[0]).unwrap().group;
+        let b1_root = root_in(&doc, &group_b1).id;
+        let b2_root = root_in(&doc, &group_b2).id;
+        let c_root = root_in(&doc, &group_c).id;
+        apply_named_style(
+            &mut doc,
+            &[b1_root.clone(), b2_root.clone(), c_root.clone()],
+            &sid,
+        )
+        .unwrap();
+        // Pending manual edits on one Button instance and on the Card
+        // instance (whose master is not in the library at all).
+        for root in [&b1_root, &c_root] {
+            doc.elements
+                .iter_mut()
+                .find(|e| &e.id == root)
+                .unwrap()
+                .style
+                .fill = "#ff0000".into();
+        }
+        let mut lib = exported(&doc, &mid);
+        lib.tokens.push(DesignToken {
+            name: "brand".into(),
+            kind: TokenKind::Color,
+            value: "#445566".into(),
+        });
+        lib.named_styles
+            .push(named_style(&doc, &sid).unwrap().clone());
+        let text = serde_json::to_string(&lib).unwrap();
+        import_library(&mut doc, &text, ImportConflict::Replace).unwrap();
+        assert_eq!(
+            root_in(&doc, &group_b1).style.fill,
+            "#ff0000",
+            "replaced master's edited instance keeps its pending edit"
+        );
+        assert_eq!(
+            root_in(&doc, &group_b2).style.fill,
+            "#445566",
+            "its unedited sibling follows the imported token"
+        );
+        assert!(
+            root_in(&doc, &group_b2)
+                .component
+                .as_ref()
+                .unwrap()
+                .overrides
+                .is_none()
+        );
+        let card_root = root_in(&doc, &group_c);
+        assert_eq!(
+            card_root.style.fill, "#ff0000",
+            "a master not in the library keeps its pending edit across the token propagation"
+        );
+        assert_eq!(
+            card_root
+                .component
+                .as_ref()
+                .unwrap()
+                .overrides
+                .as_ref()
+                .and_then(|o| o.fill.as_deref()),
+            Some("#ff0000"),
+            "captured before the imported propagation"
+        );
+        doc.validate().unwrap();
     }
 
     #[test]

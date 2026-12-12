@@ -168,6 +168,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::None if s.layoutui.open => s.close_auto_layout(),
             Modal::None if s.presenting() => s.stop_presenting(tx),
             Modal::None if s.automation.open => s.close_automation_panel(),
+            // Escape first drops the Ask model picker, then closes the panel.
+            Modal::None if s.ai_panel.open && s.ai_panel.ask_picker_open => {
+                s.ai_panel.ask_picker_open = false;
+                s.ai_panel.ask_search = rune::TextEdit::new("");
+            }
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.region.is_some() => s.clear_region(),
             // Escape deselects first and keeps the tool, so a line or arrow tool can go on drawing;

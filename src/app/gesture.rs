@@ -27,8 +27,15 @@ const HANDLE_REACH: f32 = 10.0;
 /// converts it with snapping::reach_for_zoom, so the reach tracks the zoom.
 /// How far (world units, counted along each axis) a connector press may travel and still count as a click.
 const CONNECTOR_DRAG: f32 = 5.0;
-/// How long a pause at the end of a pen stroke asks for hold-to-snap recognition.
+/// How long a pause at the end of a pen stroke asks for hold-to-snap recognition. Only
+/// consulted when the persisted `hold_to_shape` opt-in is on (Settings > Drawing & input);
+/// by default a held stroke stays freehand.
 const HOLD_MS: u32 = 420;
+/// Screen-space distance, in window points counted along each axis, a pen point must move
+/// from the last recorded point to be kept. Keeping the reach on screen (like the laser
+/// trail's) means a tiny mark at high zoom still records its points, while the same world
+/// movement at low zoom does not pile up points the eye cannot separate.
+const PEN_POINT_SCREEN_DISTANCE: f32 = 1.0;
 /// How long a laser point stays visible before it has fully faded.
 pub(super) const LASER_LIFETIME: std::time::Duration = std::time::Duration::from_millis(650);
 
@@ -37,6 +44,21 @@ pub(super) const LASER_LIFETIME: std::time::Duration = std::time::Duration::from
 pub(super) fn laser_point_is_far(last: Option<Point>, world: Point, zoom: f32) -> bool {
     last.is_none_or(|last| {
         (last[0] - world[0]).abs() * zoom + (last[1] - world[1]).abs() * zoom > 0.75
+    })
+}
+
+/// Whether a pen point at `world` is far enough from the last recorded point (`last`) to be
+/// kept: more than [`PEN_POINT_SCREEN_DISTANCE`] window points apart at `zoom`, counted along
+/// each axis. A degenerate zoom (non-finite or not positive) falls back to zoom 1, as the
+/// smart-snap reach does.
+pub(super) fn pen_point_is_far(last: Option<Point>, world: Point, zoom: f32) -> bool {
+    let zoom = if zoom.is_finite() && zoom > 0.0 {
+        zoom
+    } else {
+        1.0
+    };
+    last.is_none_or(|last| {
+        ((last[0] - world[0]).abs() + (last[1] - world[1]).abs()) * zoom > PEN_POINT_SCREEN_DISTANCE
     })
 }
 
@@ -374,6 +396,15 @@ pub struct ConnectorDraft {
     pub end_id: Option<String>,
 }
 
+/// The shape a held pen stroke would become on release, when hold-to-shape is opted in:
+/// the recognised kind and the world bounds `[left, top, right, bottom]` it would take.
+/// The canvas view can draw this as the before-release preview; until it does, the live
+/// ink stroke itself stays visible and release still converts exactly this candidate.
+pub struct HoldShapeCandidate {
+    pub kind: &'static str,
+    pub bounds: [f32; 4],
+}
+
 /// A pen stroke as it happened.
 pub(super) struct Pen {
     started: Instant,
@@ -395,11 +426,8 @@ impl Pen {
         }
     }
 
-    fn move_to(&mut self, at: Point) {
-        let far = self
-            .points
-            .last()
-            .is_none_or(|p| (p[0] - at[0]).abs() + (p[1] - at[1]).abs() > 1.0);
+    fn move_to(&mut self, at: Point, zoom: f32) {
+        let far = pen_point_is_far(self.points.last().copied(), at, zoom);
         if far && self.points.len() < MAX_PEN_POINTS {
             self.points.push(at);
             let ms = self.started.elapsed().as_millis();
@@ -432,6 +460,12 @@ impl Pen {
         let (x, y) = (low(0), low(1));
         let mut e = Element::new("freehand", x, y);
         (e.x, e.y, e.w, e.h) = (x, y, high(0) - x, high(1) - y);
+        // A tap is a one-point stroke: keep that single point, but give it a non-degenerate
+        // 1-unit box so selection, bounds and hit tests have something to hold.
+        if self.points.len() == 1 {
+            e.w = e.w.max(1.0);
+            e.h = e.h.max(1.0);
+        }
         e.points = self.points.iter().map(|p| [p[0] - x, p[1] - y]).collect();
         // Pressure the device reported for these points, when it did; otherwise none.
         let times: Vec<Instant> = self
@@ -1336,7 +1370,7 @@ impl AppState {
                     }
                 }
             }
-            Some(Gesture::Stroke(pen)) => pen.move_to(point),
+            Some(Gesture::Stroke(pen)) => pen.move_to(point, self.store.document.viewport.zoom),
             Some(Gesture::Connector { current, .. }) => *current = point,
             Some(Gesture::ShapeDrag {
                 id,
@@ -1518,10 +1552,17 @@ impl AppState {
             }
             Some(Gesture::Stroke(mut pen)) if !drag.cancelled() => {
                 // A release can be the first event at its final position.
-                pen.move_to(point);
+                pen.move_to(point, self.store.document.viewport.zoom);
                 let held = pen.held_at_end();
-                if pen.points.len() > 1 {
-                    let recognized = held.then(|| recognize_shape(&pen.points)).flatten();
+                let was_highlighter = pen.highlighter;
+                // A tap is one point and still a stroke: it commits below as a one-point
+                // freehand (one undo step, like any stroke). Recognition needs at least six
+                // points, so a dot never converts, held or not. Hold-to-shape is opt-in and
+                // off by default, so a held stroke stays freehand unless it is turned on.
+                if !pen.points.is_empty() {
+                    let recognized = (self.hold_to_shape() && held)
+                        .then(|| recognize_shape(&pen.points))
+                        .flatten();
                     let mut next = self.store.document.clone();
                     let id = match recognized {
                         Some(kind) => {
@@ -1558,7 +1599,13 @@ impl AppState {
                     self.commit(next);
                     if recognized.is_some() {
                         self.selected = vec![id];
-                        self.tool = Tool::Select;
+                        // Conversion must not strand the person on Select: the pen (or the
+                        // highlighter, for a highlighter stroke) is ready for the next mark.
+                        self.tool = if was_highlighter {
+                            Tool::Highlighter
+                        } else {
+                            Tool::Pen
+                        };
                     }
                 }
             }
@@ -1595,6 +1642,9 @@ impl AppState {
         let reach = 10.0 / zoom;
         let mut next = before.clone();
         next.elements.retain(|e| !removed.contains(&e.id));
+        // Ids a partial erase replaces with fragments: they no longer exist afterwards,
+        // so they must leave the selection too, not only wholly removed ids.
+        let mut split: HashSet<String> = HashSet::new();
         if partial {
             let mut kept = Vec::new();
             next.elements.retain(|e| {
@@ -1612,19 +1662,26 @@ impl AppState {
                 if !hit.iter().any(|h| *h) {
                     return true;
                 }
+                split.insert(e.id.clone());
+                // A run keeps the original indices of its points, so its pressure, times
+                // and tilts stay aligned with its points. A one-point run is a dot, which
+                // a tap can now commit, so it is kept rather than dropped.
+                let mut run_indices: Vec<usize> = Vec::new();
                 let mut run: Vec<Point> = Vec::new();
-                for (p, h) in world.iter().zip(&hit) {
+                for (index, (p, h)) in world.iter().zip(&hit).enumerate() {
                     if *h {
-                        if run.len() >= 2 {
-                            kept.push(run_to_element(e, &run));
+                        if !run_indices.is_empty() {
+                            kept.push(run_to_element(e, &run_indices, &run));
                         }
+                        run_indices.clear();
                         run.clear();
                     } else {
+                        run_indices.push(index);
                         run.push(*p);
                     }
                 }
-                if run.len() >= 2 {
-                    kept.push(run_to_element(e, &run));
+                if !run_indices.is_empty() {
+                    kept.push(run_to_element(e, &run_indices, &run));
                 }
                 false
             });
@@ -1639,7 +1696,8 @@ impl AppState {
             }
         }
         self.commit(next);
-        self.selected.retain(|id| !removed.contains(id));
+        self.selected
+            .retain(|id| !removed.contains(id) && !split.contains(id));
     }
 
     fn finish_marquee(&mut self, start: Point, current: Point, additive: bool) {
@@ -2188,6 +2246,67 @@ impl AppState {
         matches!(&self.gesture, Some(Gesture::Stroke(pen)) if pen.highlighter)
     }
 
+    /// Whether hold-to-shape is on. This is the persisted `hold_to_shape` setting, off by
+    /// default; smart snap is a separate setting and is not conflated with it.
+    pub(super) fn hold_to_shape(&self) -> bool {
+        self.settings.hold_to_shape
+    }
+
+    /// Turns hold-to-shape on or off and persists it (in a snapshot/headless run it only
+    /// changes this window). Off is the default, so a held stroke stays freehand.
+    pub fn set_hold_to_shape(&mut self, on: bool) {
+        if self.settings.hold_to_shape == on {
+            return;
+        }
+        if self.snapshot_only || self.canvas_only {
+            self.settings.hold_to_shape = on;
+        } else {
+            let mut next = self.settings.clone();
+            next.hold_to_shape = on;
+            match next.save() {
+                Ok(()) => self.settings = next,
+                Err(error) => {
+                    self.error = Some(format!("Settings: {error}"));
+                    return;
+                }
+            }
+        }
+        self.status = if on {
+            "Hold to shape on".into()
+        } else {
+            "Hold to shape off".into()
+        };
+    }
+
+    /// Toggles hold-to-shape. Bound to the Settings > Drawing & input switch.
+    pub fn toggle_hold_to_shape(&mut self) {
+        let on = !self.settings.hold_to_shape;
+        self.set_hold_to_shape(on);
+    }
+
+    /// The shape the pen stroke in progress would become on release, for the canvas to
+    /// preview before the pointer lifts. `None` unless hold-to-shape is opted in, the
+    /// pointer has been held still at the end of the stroke for [`HOLD_MS`], and the
+    /// stroke recognises as a line, rectangle or ellipse — exactly the conditions under
+    /// which release converts, so the candidate never promises what release will not do.
+    pub fn hold_shape_candidate(&self) -> Option<HoldShapeCandidate> {
+        if !self.hold_to_shape() {
+            return None;
+        }
+        let Some(Gesture::Stroke(pen)) = &self.gesture else {
+            return None;
+        };
+        if !pen.held_at_end() {
+            return None;
+        }
+        let kind = recognize_shape(&pen.points)?;
+        let (x0, y0, x1, y1) = bounds_of(&pen.points);
+        Some(HoldShapeCandidate {
+            kind,
+            bounds: [x0, y0, x1, y1],
+        })
+    }
+
     pub fn gesture_brush(&self) -> Option<crate::scene::Brush> {
         match &self.gesture {
             Some(Gesture::Stroke(pen)) if pen.highlighter => Some(Brush::Highlighter),
@@ -2549,7 +2668,20 @@ fn bounds_of(points: &[Point]) -> (f32, f32, f32, f32) {
     (x0, y0, x1, y1)
 }
 
-fn run_to_element(original: &Element, world: &[Point]) -> Element {
+/// The values at `indices` of a per-point array (`pressure`, `time_ms` or `tilt`), or none
+/// when the array does not line up with the original points at all: a mismatched array is
+/// dropped whole rather than sliced into a length that disagrees with the fragment's points.
+fn indexed<T: Clone>(values: &[T], points_len: usize, indices: &[usize]) -> Vec<T> {
+    if values.len() != points_len {
+        return Vec::new();
+    }
+    indices.iter().map(|&index| values[index].clone()).collect()
+}
+
+/// One surviving run of a partially erased stroke, with the original indices of its points.
+/// Its pressure, times and tilts are the originals at exactly those indices, so every
+/// per-point array stays the same length as the fragment's points and in the same order.
+fn run_to_element(original: &Element, indices: &[usize], world: &[Point]) -> Element {
     let (x0, y0, x1, y1) = bounds_of(world);
     let mut e = original.clone();
     e.id = format!("el_{}", uuid::Uuid::new_v4().simple());
@@ -2558,9 +2690,9 @@ fn run_to_element(original: &Element, world: &[Point]) -> Element {
     e.w = (x1 - x0).max(1.0);
     e.h = (y1 - y0).max(1.0);
     e.points = world.iter().map(|p| [p[0] - x0, p[1] - y0]).collect();
-    e.pressure = Vec::new();
-    e.time_ms = Vec::new();
-    e.tilt = Vec::new();
+    e.pressure = indexed(&original.pressure, original.points.len(), indices);
+    e.time_ms = indexed(&original.time_ms, original.points.len(), indices);
+    e.tilt = indexed(&original.tilt, original.points.len(), indices);
     e.d = None;
     e
 }
@@ -2750,8 +2882,8 @@ mod stroke_default_tests {
 
     fn pen(highlighter: bool) -> Pen {
         let mut p = Pen::start([0.0, 0.0], highlighter);
-        p.move_to([10.0, 5.0]);
-        p.move_to([20.0, 10.0]);
+        p.move_to([10.0, 5.0], 1.0);
+        p.move_to([20.0, 10.0], 1.0);
         p
     }
 
@@ -2777,6 +2909,331 @@ mod stroke_default_tests {
         s.defaults.stroke = "#123456".into();
         let e = s.connector_element("line", ([0.0, 0.0], None), ([50.0, 50.0], None));
         assert_eq!(e.style.stroke, "#123456");
+    }
+}
+
+#[cfg(test)]
+mod stylus_gesture_tests {
+    use super::*;
+    use crate::app::tests::{rt_for, state};
+    use crate::scene::Element;
+    use rune::Runtime;
+
+    /// Backdates the stroke in progress by a second, so its end counts as held (`HOLD_MS`)
+    /// without the test having to wait in real time.
+    fn backdate_pen(s: &mut AppState) {
+        if let Some(Gesture::Stroke(pen)) = &mut s.gesture {
+            pen.started = Instant::now() - Duration::from_millis(1000);
+        }
+    }
+
+    /// Presses and draws a straight horizontal pen line across the canvas, still down.
+    /// A frame follows every event, as the Runtime only delivers queued pointer events
+    /// on a frame and would otherwise coalesce the moves into the last one.
+    fn line_down(rt: &mut Runtime<AppState>) {
+        rt.pointer_down(300.0, 300.0);
+        rt.frame(0.02);
+        for x in [330.0, 360.0, 390.0, 420.0, 450.0, 480.0, 510.0, 540.0] {
+            rt.pointer_move(x, 300.0);
+            rt.frame(0.02);
+        }
+    }
+
+    /// Draws a straight horizontal pen line across the canvas, backdating it first when
+    /// `held` so release counts as a pause at the end of the stroke.
+    fn draw_line(rt: &mut Runtime<AppState>, held: bool) {
+        line_down(rt);
+        if held {
+            backdate_pen(&mut rt.state);
+        }
+        rt.pointer_up(540.0, 300.0);
+        rt.frame(0.02);
+    }
+
+    fn pen_state(tool: Tool) -> AppState {
+        let mut s = state();
+        s.tool = tool;
+        s.quick_start_dismissed = true;
+        s
+    }
+
+    #[test]
+    fn a_tap_commits_a_one_point_freehand_and_one_undo_removes_it() {
+        let mut rt = rt_for(pen_state(Tool::Pen));
+        rt.pointer_down(400.0, 400.0);
+        rt.pointer_up(400.0, 400.0);
+        rt.frame(0.02);
+        assert_eq!(
+            rt.state.store.document.elements.len(),
+            1,
+            "a tap is a dot, not nothing"
+        );
+        let dot = &rt.state.store.document.elements[0];
+        assert_eq!(dot.kind, "freehand");
+        assert_eq!(dot.points, vec![[0.0, 0.0]], "exactly one point");
+        assert_eq!(
+            dot.time_ms.len(),
+            1,
+            "its one time lines up with its one point"
+        );
+        assert!(
+            dot.w >= 1.0 && dot.h >= 1.0,
+            "the dot keeps a non-degenerate box: {}x{}",
+            dot.w,
+            dot.h
+        );
+        assert!(
+            rt.state.store.document.validate().is_ok(),
+            "the committed dot is a valid document"
+        );
+        assert!(rt.state.store.undo(), "the dot is one undo step");
+        assert!(rt.state.store.document.elements.is_empty());
+    }
+
+    #[test]
+    fn pen_point_filter_is_screen_space_not_world_space() {
+        // At zoom 4 a 0.4-world-unit step is 1.6 screen points: kept, where the old
+        // one-world-unit filter dropped it and lost tiny marks.
+        let mut zoomed = Pen::start([0.0, 0.0], false);
+        zoomed.move_to([0.4, 0.0], 4.0);
+        zoomed.move_to([0.8, 0.0], 4.0);
+        assert_eq!(zoomed.points.len(), 3);
+        assert_eq!(zoomed.time_ms.len(), 3, "times stay aligned with points");
+
+        // At zoom 1 the same steps are sub-screen and drop until they add up against the
+        // last recorded point.
+        let mut plain = Pen::start([0.0, 0.0], false);
+        plain.move_to([0.4, 0.0], 1.0);
+        assert_eq!(plain.points.len(), 1);
+        plain.move_to([1.2, 0.0], 1.0);
+        assert_eq!(plain.points.len(), 2);
+
+        // A degenerate zoom falls back to zoom 1 instead of keeping or dropping everything.
+        plain.move_to([2.0, 0.0], 0.0);
+        assert_eq!(
+            plain.points.len(),
+            2,
+            "0.8 screen points at the fallback zoom"
+        );
+        plain.move_to([2.4, 0.0], f32::NAN);
+        assert_eq!(
+            plain.points.len(),
+            3,
+            "1.2 screen points at the fallback zoom"
+        );
+        assert!(pen_point_is_far(None, [9.0, 9.0], 1.0));
+    }
+
+    #[test]
+    fn a_tiny_stroke_at_high_zoom_keeps_its_second_point() {
+        let mut s = pen_state(Tool::Pen);
+        s.store.document.viewport.zoom = 4.0;
+        let mut rt = rt_for(s);
+        // Two screen points apart: half a world unit at zoom 4.
+        rt.pointer_down(400.0, 400.0);
+        rt.pointer_move(402.0, 400.0);
+        rt.pointer_up(402.0, 400.0);
+        rt.frame(0.02);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        let stroke = &rt.state.store.document.elements[0];
+        assert_eq!(stroke.kind, "freehand");
+        assert_eq!(stroke.points.len(), 2, "the tiny mark kept both points");
+        assert!(
+            (stroke.points[1][0] - 0.5).abs() < 0.01 && stroke.points[1][1].abs() < 0.01,
+            "second point is half a world unit on: {:?}",
+            stroke.points
+        );
+    }
+
+    #[test]
+    fn a_cancelled_stroke_commits_nothing_and_leaves_no_undo_step() {
+        let mut rt = rt_for(pen_state(Tool::Pen));
+        rt.pointer_down(400.0, 400.0);
+        rt.frame(0.02);
+        rt.pointer_move(450.0, 430.0);
+        rt.frame(0.02);
+        rt.state.cancel_gesture();
+        rt.pointer_up(450.0, 430.0);
+        rt.frame(0.02);
+        assert!(
+            rt.state.store.document.elements.is_empty(),
+            "a cancelled stroke draws nothing"
+        );
+        assert!(
+            !rt.state.store.undo(),
+            "a cancelled stroke leaves no undo step"
+        );
+    }
+
+    #[test]
+    fn hold_to_shape_defaults_off_in_stored_settings() {
+        assert!(
+            !crate::ai::Settings::default().hold_to_shape,
+            "the default is off"
+        );
+        let old: crate::ai::Settings =
+            serde_json::from_str("{}").expect("a settings file without the key loads");
+        assert!(!old.hold_to_shape, "a missing key means off");
+        let on: crate::ai::Settings =
+            serde_json::from_str("{\"hold_to_shape\":true}").expect("stored on loads");
+        assert!(on.hold_to_shape, "a stored opt-in survives");
+        let off: crate::ai::Settings =
+            serde_json::from_str("{\"hold_to_shape\":false}").expect("stored off loads");
+        assert!(!off.hold_to_shape);
+    }
+
+    #[test]
+    fn a_held_stroke_stays_freehand_by_default_and_promises_no_candidate() {
+        let mut rt = rt_for(pen_state(Tool::Pen));
+        assert!(!rt.state.hold_to_shape(), "off unless opted in");
+        line_down(&mut rt);
+        backdate_pen(&mut rt.state);
+        assert!(
+            rt.state.hold_shape_candidate().is_none(),
+            "no shape is promised while the opt-in is off"
+        );
+        rt.pointer_up(540.0, 300.0);
+        rt.frame(0.02);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(
+            rt.state.store.document.elements[0].kind, "freehand",
+            "a held stroke stays freehand by default"
+        );
+        assert_eq!(rt.state.tool, Tool::Pen);
+    }
+
+    #[test]
+    fn a_held_stroke_converts_when_opted_in_and_the_pen_tool_comes_back() {
+        let mut s = pen_state(Tool::Pen);
+        s.set_hold_to_shape(true);
+        assert!(s.hold_to_shape());
+        let mut rt = rt_for(s);
+        line_down(&mut rt);
+        backdate_pen(&mut rt.state);
+        let candidate = rt
+            .state
+            .hold_shape_candidate()
+            .expect("a held straight stroke is a candidate while still down");
+        assert_eq!(candidate.kind, "line");
+        assert!(
+            (candidate.bounds[0] - 300.0).abs() < 0.01
+                && (candidate.bounds[2] - 540.0).abs() < 0.01
+                && (candidate.bounds[1] - 300.0).abs() < 0.01
+                && (candidate.bounds[3] - 300.0).abs() < 0.01,
+            "the candidate bounds are the stroke's: {:?}",
+            candidate.bounds
+        );
+        rt.pointer_up(540.0, 300.0);
+        rt.frame(0.02);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        let line = &rt.state.store.document.elements[0];
+        assert_eq!(line.kind, "line", "release converts the candidate");
+        assert_eq!(
+            rt.state.tool,
+            Tool::Pen,
+            "conversion returns to Pen instead of stranding the person on Select"
+        );
+        assert_eq!(rt.state.selected, vec![line.id.clone()]);
+        assert!(rt.state.store.undo(), "the conversion is one undo step");
+        assert!(rt.state.store.document.elements.is_empty());
+    }
+
+    #[test]
+    fn an_unheld_stroke_stays_freehand_even_when_opted_in() {
+        let mut s = pen_state(Tool::Pen);
+        s.set_hold_to_shape(true);
+        let mut rt = rt_for(s);
+        draw_line(&mut rt, false);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(rt.state.store.document.elements[0].kind, "freehand");
+        assert_eq!(rt.state.tool, Tool::Pen);
+    }
+
+    #[test]
+    fn a_highlighter_conversion_returns_to_the_highlighter() {
+        let mut s = pen_state(Tool::Highlighter);
+        s.set_hold_to_shape(true);
+        let mut rt = rt_for(s);
+        draw_line(&mut rt, true);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(rt.state.store.document.elements[0].kind, "line");
+        assert_eq!(rt.state.tool, Tool::Highlighter);
+    }
+
+    fn recorded_stroke() -> Element {
+        let mut e = Element::new("freehand", 0.0, 0.0);
+        e.id = "a".into();
+        e.x = 0.0;
+        e.y = 0.0;
+        e.w = 200.0;
+        e.h = 0.0;
+        e.points = (0..=10).map(|i| [i as f32 * 20.0, 0.0]).collect();
+        e.pressure = (0..=10).map(|i| 0.05 * (i as f32 + 1.0)).collect();
+        e.time_ms = (0..=10).map(|i| i as u32 * 16).collect();
+        e.tilt = (0..=10)
+            .map(|i| [i as f32 * 0.01, -(i as f32) * 0.01])
+            .collect();
+        e
+    }
+
+    #[test]
+    fn a_partial_erase_keeps_each_fragments_recorded_arrays_aligned() {
+        let original = recorded_stroke();
+        let mut s = state();
+        s.store.document.elements.push(original.clone());
+        s.selected = vec!["a".into()];
+        let before = s.store.document.clone();
+        // Erase the middle point (world x=100) only.
+        s.finish_erase(before, true, &[[100.0, 0.0]], HashSet::new());
+        let mut fragments = s.store.document.elements.clone();
+        fragments.sort_by(|a, b| a.x.total_cmp(&b.x));
+        assert_eq!(fragments.len(), 2, "the stroke splits in two");
+        let (left, right) = (&fragments[0], &fragments[1]);
+        assert_ne!(left.id, "a");
+        assert_ne!(right.id, "a");
+        assert_eq!(left.points.len(), 5);
+        assert_eq!(right.points.len(), 5);
+        // Each fragment's arrays are the original's at its own points' indices (0..=4, 6..=10).
+        assert_eq!(left.pressure, original.pressure[..5]);
+        assert_eq!(right.pressure, original.pressure[6..]);
+        assert_eq!(left.time_ms, original.time_ms[..5]);
+        assert_eq!(right.time_ms, original.time_ms[6..]);
+        assert_eq!(left.tilt, original.tilt[..5]);
+        assert_eq!(right.tilt, original.tilt[6..]);
+        for fragment in [&left, &right] {
+            assert_eq!(fragment.pressure.len(), fragment.points.len());
+            assert_eq!(fragment.time_ms.len(), fragment.points.len());
+            assert_eq!(fragment.tilt.len(), fragment.points.len());
+        }
+        assert!(
+            s.selected.is_empty(),
+            "the split original leaves the selection instead of naming a deleted id"
+        );
+        assert!(s.store.undo(), "the split is one undo step");
+        assert_eq!(s.store.document.elements, vec![original]);
+    }
+
+    #[test]
+    fn run_to_element_slices_matching_arrays_and_drops_mismatched_ones_whole() {
+        let mut e = Element::new("freehand", 0.0, 0.0);
+        e.x = 0.0;
+        e.y = 0.0;
+        e.points = vec![[0.0, 0.0], [10.0, 0.0], [20.0, 0.0]];
+        e.pressure = vec![0.1, 0.2]; // does not line up with three points
+        e.time_ms = vec![0, 16, 32];
+        e.tilt = vec![[0.0, 0.0], [0.1, 0.0], [0.2, 0.0]];
+        let run = run_to_element(&e, &[1, 2], &[[10.0, 0.0], [20.0, 0.0]]);
+        assert_eq!(run.points, vec![[0.0, 0.0], [10.0, 0.0]]);
+        assert!(
+            run.pressure.is_empty(),
+            "a mismatched pressure array is dropped, not sliced into a wrong length"
+        );
+        assert_eq!(run.time_ms, vec![16, 32]);
+        assert_eq!(run.tilt, vec![[0.1, 0.0], [0.2, 0.0]]);
+
+        e.pressure = vec![0.1, 0.2, 0.3];
+        let run = run_to_element(&e, &[1, 2], &[[10.0, 0.0], [20.0, 0.0]]);
+        assert_eq!(run.pressure, vec![0.2, 0.3]);
     }
 }
 
@@ -3011,8 +3468,8 @@ mod family_default_tests {
             ..Defaults::default()
         };
         let mut p = Pen::start([0.0, 0.0], true);
-        p.move_to([10.0, 5.0]);
-        p.move_to([20.0, 10.0]);
+        p.move_to([10.0, 5.0], 1.0);
+        p.move_to([20.0, 10.0], 1.0);
         let drawn = p.element(&d);
         assert_eq!(drawn.style.stroke, "#f2c94c");
         assert_eq!(drawn.style.stroke_width, 18.0);

@@ -818,6 +818,90 @@ mod tests {
     }
 
     #[test]
+    fn element_id_targets_still_obey_scope_and_locks_inside_a_script() {
+        // `element_id` is only a spelling: the scoped draft's selection, region and
+        // locks check the chart it names exactly as they check a revise id.
+        use crate::scene::ChartData;
+        let _guard = test_lock();
+        let mut session = on();
+        let chart = |id: &str, x: f32, locked: bool| {
+            let mut e = boxed(id, x, 0.0, locked);
+            e.kind = "chart".into();
+            (e.w, e.h) = (300.0, 200.0);
+            e.chart = Some(ChartData {
+                text: "chart bar\ndata\nQuarter,Sales\nQ1,120\n".into(),
+                reveal: None,
+            });
+            e
+        };
+        let mut doc = Document::default();
+        doc.elements = vec![
+            chart("picked", 0.0, false),
+            chart("locked", 400.0, true),
+            chart("other", 800.0, false),
+        ];
+        let selection = vec!["picked".to_string(), "locked".to_string()];
+        let mut draft = scoped_draft(
+            doc,
+            7,
+            &selection,
+            &[],
+            Some([-100.0, -100.0, 1300.0, 400.0]),
+        );
+        let before = draft.document.clone();
+
+        // Not selected: refused, and nothing changes.
+        let refused = session.run_code(
+            &mut draft,
+            "canvas.chart_edit({element_id:'other', ops:[{op:'set_type', type:'line'}]})",
+            &mut Recorder::default(),
+        );
+        assert!(refused.error, "{}", refused.value);
+        assert!(
+            refused
+                .value
+                .to_string()
+                .contains("outside what this request may change"),
+            "{}",
+            refused.value
+        );
+        assert_eq!(draft.document, before);
+
+        // Selected but locked: refused the same way.
+        let refused = session.run_code(
+            &mut draft,
+            "canvas.chart_edit({element_id:'locked', ops:[{op:'set_type', type:'line'}]})",
+            &mut Recorder::default(),
+        );
+        assert!(refused.error, "{}", refused.value);
+        assert!(
+            refused.value.to_string().contains("is locked"),
+            "{}",
+            refused.value
+        );
+        assert_eq!(draft.document, before);
+
+        // Selected and unlocked: the same spelling edits it.
+        let edited = session.run_code(
+            &mut draft,
+            "canvas.chart_edit({element_id:'picked', ops:[{op:'set_type', type:'line'}]})",
+            &mut Recorder::default(),
+        );
+        assert!(!edited.error, "{}", edited.value);
+        assert!(
+            draft
+                .element("picked")
+                .unwrap()
+                .chart
+                .as_ref()
+                .unwrap()
+                .text
+                .starts_with("chart line")
+        );
+        off();
+    }
+
+    #[test]
     fn stale_revision_headless_and_finished_drafts_are_refused_before_anything_runs() {
         let _guard = test_lock();
         let mut session = on();

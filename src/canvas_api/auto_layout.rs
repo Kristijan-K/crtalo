@@ -4014,6 +4014,6 @@ mod tests {
         // builder, preview included) — see the parity test in schema.rs.
         let editor = crate::canvas_api::tools(Profile::Editor);
         assert!(!editor.iter().any(|t| t["name"] == "auto_layout"));
-        assert!(crate::canvas_api::script::TOOLS.contains(&"auto_layout"));
+        assert!(crate::canvas_api::registry::script_names().contains(&"auto_layout"));
     }
 }

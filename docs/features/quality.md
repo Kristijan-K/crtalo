@@ -1,6 +1,6 @@
 # Drawing quality inspection
 
-A deterministic inspector over a drawing, shared by the tools and (later) the editor UI.
+A deterministic inspector over a drawing, shared by the tools and the editor UI panel (Alt+I; see inspectui.md).
 It measures the document as the renderer draws it and reports actionable findings, each
 with affected element ids, a world position and rectangle, a severity, measured details,
 and a suggested fix. It never changes the drawing.
@@ -35,7 +35,7 @@ design).
 
 ## The inspect tool
 
-Read-only; available in headless, editor and live runs, in every working mode.
+Read-only; available in headless, editor and live runs, in every working mode, directly and (when scripting is on) as `canvas.inspect(args)` in a script, with the same arguments minus `id`/`revision` and no revision spent. `inspect` is also in the compact MCP profile's direct surface.
 
     inspect {}
     inspect {"limit": 50, "offset": 50}
@@ -50,7 +50,7 @@ ids, at, rect, say, fix and details. A fix is either a ready tool call
 ({"tool": "revise", ...} with ordinary tool arguments minus id and revision, or a scenes /
 layout_align call) or {"action": "..."} in words when no tool call expresses it.
 
-The script tool does not expose inspect yet; that arrives with the inspector UI wave.
+Inside a program inspect is a normal read-only tool call: `canvas.inspect({codes: ["text_clipped"]})` returns the same report the direct tool returns, for the drawing as the calls before it left it. It never changes the drawing and spends no revision; applying a finding's `fix` is a separate, explicit `revise` (or other) call, in or out of a program.
 
 ## finish
 
@@ -62,7 +62,7 @@ live run only elements the run added or changed are finish-blocking, so pre-exis
 faults elsewhere do not block unrelated work; the inspect tool always reports the whole
 document. A blank result blocks only a run that changed something (headless: always).
 
-## Rust interface (for the later UI builder)
+## Rust interface (for the editor UI panel and other callers)
 
 In canvas_api::inspect:
 
@@ -79,11 +79,21 @@ In canvas_api::inspect:
 
 - Advisory findings are capped at 2000 (blocking findings never are, so a blocker is
   never lost to the cap); summary.advisory_truncated says when that happened. Pair
-  checks cover the first 5000 elements (document order) and crossings share a 300k
-  segment-test budget. Per-element blocking checks (text clipping, off-page, broken
+  checks cover the first 5000 elements (document order), crossings share a 300k
+  segment-test budget, and each overlap/spacing sweep stops after 300k candidate
+  pairs (reporting itself incomplete, so the overlap checks set summary.truncated).
+  Per-element blocking checks (text clipping, off-page, broken
   bindings) always cover every element. When pair checks could not cover everything,
   summary.truncated is set and finish refuses a clean finish unless the caller accepts
   inspection_incomplete.
+- One inspection's own work is bounded as above, but there is no end-to-end clock
+  across script host calls: a program's 20-second budget and the TypeScript engine's
+  silence deadline bound program/engine time, the silence deadline starts again
+  after each answered call, and the 2000-call cap bounds only the number of calls.
+  Repeated `canvas.inspect` calls in one program therefore each re-inspect the whole
+  drawing at full cost; inspect once per stage, not per element or in a loop over an
+  unchanged drawing. (A single host-time budget across calls would belong in the
+  script runner; the inspector itself cannot see it.)
 - Label rectangles ignore element rotation; shape bounds include it.
 - Contrast over pictures is skipped (their pixels are not sampled); text over a picture
   is not judged.
