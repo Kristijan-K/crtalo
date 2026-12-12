@@ -179,6 +179,22 @@ describe("sessions", () => {
     expect(two.value).toEqual(["box", 1])
   })
 
+  test("a saved session keeps its declarations when the registry adds inspect", async () => {
+    const h = harness()
+    const before = await run(h, {
+      code: "let n = 7; function twice(x) { return x * 2 }",
+      tools: ["shapes"],
+    })
+    expect(before.ok).toBe(true)
+    const after = await run(h, {
+      code: "return [n, twice(n), typeof canvas.inspect, canvas.inspect({limit: 1}).tool]",
+      session: before.session,
+      tools: ["shapes", "inspect"],
+    })
+    expect(after.ok).toBe(true)
+    expect(after.value).toEqual([7, 14, "function", "inspect"])
+  })
+
   test("a failed run leaves the session as the last good run saved it", async () => {
     const h = harness()
     const one = await run(h, { code: "function box() { return 'box' }\nlet n = 1" })
