@@ -622,10 +622,11 @@ Experimental. Runs a JavaScript program against one drawing, with the drawing to
 | `code` | The program, JavaScript, at most 200,000 characters. |
 | `on_error` | `keep` (default) saves a consistent checkpoint when available; `rollback` makes a failed run all-or-nothing. |
 | `reset` | `true` starts a fresh session for this drawing. |
+| `clear` | A list naming saved pieces to clear with this run's checkpoint: `"memory"`, `"library"`, `"declarations"`. Code may be omitted for a clear-only call. A rolled-back run clears nothing; the answer echoes `clear` with `clear_persisted`. |
 | `library` | JavaScript helpers stored with the drawing and run when a session is built; an empty string clears them. |
 
-Answer on success: `ok` true, `value`, `logs`, `calls`, `warnings` and `revision`. `engine` identifies `ts` or `rust`; `session: true` indicates a persistent TS session. Top-level declarations persist between TS calls for the same drawing. Both engines have `library` and JSON `memory`; see `scripting.md`.
+Answer on success: `ok` true, `value`, `logs`, `calls`, `warnings` and `revision`. `engine` identifies `ts` or `rust`; `session: true` indicates a persistent TS session. Top-level declarations persist between TS calls for the same drawing. Both engines have `library` and JSON `memory`; see `scripting.md`. Every answer also carries `engine_info`: engine and API versions, `duration_ms` and `queue_ms`, call counts, `session_bytes`, `memory_bytes`, worker pid and peak RSS when a TS worker ran, `pictures_dropped`, and every budget. A run retains at most the latest six `canvas.look` pictures, dropping older ones as it goes.
 
-Answer on failure: `isError` true, `ok` false, and `error` with `kind` and `message`; `location` (`line`, `column`) and `failed_call` are included when known. With `kept: true` the work before the error was saved; use the returned `revision`. With `rolled_back: true` nothing was saved and `revision` is unchanged.
+Answer on failure: `isError` true, `ok` false, and `error` with `kind` and `message`; `location` (`line`, `column`), `failed_call`, `warnings` and `caught_errors` (tool errors the program caught) are included when known. Each warning is tagged `when`: `"current"` when it still describes the saved drawing (success or `kept`), `"historical"` when the run rolled back. With `kept: true` the work before the error was saved; use the returned `revision`. With `rolled_back: true` nothing was saved and `revision` is unchanged.
 
 A program cannot call `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy` or `open_in_editor`. A drawing open in a live window is refused: use the normal tools for it.

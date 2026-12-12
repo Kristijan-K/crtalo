@@ -1485,6 +1485,34 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         Some(Value::Bool(on)) => *on,
         Some(_) => return Err(failure("reset must be true or false")),
     };
+    // Granular clears, saved with this run's checkpoint: "memory" empties the saved memory,
+    // "library" drops the saved library, "declarations" starts a fresh session (as reset).
+    // A rolled-back failure leaves all three untouched, like the drawing itself.
+    let mut clear: Vec<String> = Vec::new();
+    match rest.get("clear") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(items)) => {
+            for item in items {
+                match item.as_str() {
+                    Some(name @ ("memory" | "library" | "declarations")) => {
+                        if !clear.iter().any(|held| held == name) {
+                            clear.push(name.to_owned());
+                        }
+                    }
+                    Some(other) => {
+                        return Err(failure(format!(
+                            "clear: \"{other}\" is not one of memory, library, declarations"
+                        )));
+                    }
+                    None => return Err(failure("clear must be a list of strings")),
+                }
+            }
+        }
+        Some(_) => return Err(failure("clear must be a list such as [\"memory\"]")),
+    }
+    let clear_memory = clear.iter().any(|c| c == "memory");
+    let clear_library = clear.iter().any(|c| c == "library");
+    let clear_declarations = clear.iter().any(|c| c == "declarations");
     // A library given here replaces the drawing's; "" clears it. With a library, code may be left out.
     let library = match rest.get("library") {
         None | Some(Value::Null) => None,
@@ -1499,9 +1527,10 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         }
         Some(_) => return Err(failure("library must be a string of JavaScript")),
     };
+    // Code may be left out when a library is given or when the call only clears saved state.
     let code = match rest.get("code") {
         Some(Value::String(code)) => code.as_str(),
-        None | Some(Value::Null) if library.is_some() => "",
+        None | Some(Value::Null) if library.is_some() || !clear.is_empty() => "",
         _ => {
             return Err(failure(
                 "code is required: the JavaScript program to run, as a string",
@@ -1514,10 +1543,15 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             script::MAX_SOURCE
         )));
     }
-    let _guard = s
-        .canvas_lock
-        .lock()
-        .map_err(|_| failure("Drawing unavailable"))?;
+    if clear_library && library.as_deref().is_some_and(|text| !text.is_empty()) {
+        return Err(failure(
+            "library and clear: [\"library\"] conflict: give one or the other",
+        ));
+    }
+    // No global canvas lock here: the per-document file lock below serializes this drawing
+    // against every other call on it (they take the same lock), while scripts on other
+    // drawings run in parallel on the TS worker pool. Same-key serialization on top of
+    // that is the engine pool's per-key lock.
     let dir = dir(s, &id).map_err(failure)?;
     let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
     let (mut draft, mut job, dir, before) = load(s, &id).map_err(|e| e.to_mcp())?;
@@ -1539,14 +1573,20 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
     let mut host = drawing_host(&dir, &draft.assets);
     host.files = true;
     let saved = script_context(&dir).map_err(failure)?;
+    // The context carries the saved state as loaded; the clear flags tell the engine to
+    // start from the cleared piece. The journal's before checkpoint stays the loaded
+    // state, so a rollback or a crash restores exactly what was there before this call.
     let context = script::Context {
         library: library.clone().unwrap_or_else(|| saved.library.clone()),
         memory: saved.memory.clone(),
         session: saved.session.clone(),
         reset,
-        library_given: library.is_some(),
+        library_given: library.is_some() || clear_library,
         key: id.clone(),
         keep,
+        clear_memory,
+        clear_library,
+        clear_declarations,
     };
     // A failed run has put the draft back, unless it kept what it did (on_error "keep"); then that is saved.
     let outcome = script::run_in(&mut draft, code, &context, &mut host);
@@ -1555,7 +1595,11 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         // Recovery uses the checked drawing revision to choose the old or new
         // checkpoint, so a failed write or service restart cannot mix them.
         let next = script::Context {
-            library: library.clone().unwrap_or_else(|| saved.library.clone()),
+            library: if clear_library {
+                String::new()
+            } else {
+                library.clone().unwrap_or_else(|| saved.library.clone())
+            },
             memory: outcome.memory.clone(),
             // A Rust run cannot update a TS session: discard it rather than
             // later restoring declarations from before the Rust run.
@@ -1600,8 +1644,16 @@ fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
     if outcome.session.is_some() {
         answer.value["session"] = json!(true);
     }
+    if !clear.is_empty() {
+        answer.value["clear"] = json!(clear);
+        answer.value["clear_persisted"] = json!(outcome.ok || outcome.kept);
+    }
     if outcome.ok {
-        let kept = library.unwrap_or(saved.library);
+        let kept = if clear_library {
+            String::new()
+        } else {
+            library.unwrap_or(saved.library)
+        };
         if !kept.is_empty() {
             answer.value["library_lines"] = json!(kept.lines().count());
         }
@@ -5299,6 +5351,191 @@ mod tests {
         assert_eq!(reset["value"]["reset_in"], true, "{reset}");
         assert_ne!(fs::read(&session).unwrap(), saved);
 
+        script::force_enabled(None);
+        script::force_engine(None);
+        script_ts::force_runtime(None);
+        script_ts::force_bundle(None);
+    }
+
+    #[test]
+    fn granular_clears_persist_with_their_checkpoint_only() {
+        let f = JobFixture::new();
+        script::force_enabled(Some(true));
+        script::force_engine(Some("rust"));
+        let mut revision = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let call = |args: Value| f.call("script", args);
+        // Seed a library and a memory entry.
+        let seeded = call(json!({"revision": revision, "code": "memory.set('a', 1); return helper()", "library": "function helper() { return 7 }"})).unwrap();
+        assert_eq!(seeded["value"], 7, "{seeded}");
+        assert_eq!(seeded["memory_keys"], json!(["a"]));
+        revision = seeded["revision"].as_u64().unwrap();
+        // Clearing memory alone leaves the library working.
+        let cleared = call(json!({"revision": revision, "code": "return [memory.get('a'), helper()]", "clear": ["memory"]})).unwrap();
+        assert_eq!(cleared["value"], json!([null, 7]), "{cleared}");
+        assert_eq!(cleared["clear"], json!(["memory"]));
+        assert_eq!(cleared["clear_persisted"], true);
+        revision = cleared["revision"].as_u64().unwrap();
+        // A rolled-back failure does not persist its clear: the library survives.
+        let failed = call(json!({"revision": revision, "code": "return helper()", "clear": ["library"], "on_error": "rollback"})).unwrap_err();
+        // helper still exists for this run (the clear applies to what the run starts from is
+        // beside the point): with rollback the saved library is untouched either way below.
+        let _ = failed;
+        let still = call(json!({"revision": revision, "code": "return helper()"})).unwrap();
+        assert_eq!(still["value"], 7, "{still}");
+        revision = still["revision"].as_u64().unwrap();
+        // A successful clear of the library persists on its own (no code needed).
+        let gone = call(json!({"revision": revision, "clear": ["library"]})).unwrap();
+        assert_eq!(gone["clear_persisted"], true, "{gone}");
+        revision = gone["revision"].as_u64().unwrap();
+        let broken = call(json!({"revision": revision, "code": "return helper()"}));
+        assert!(broken.is_err(), "helper survived its clear: {broken:?}");
+        // Bad clear values are refused before anything runs.
+        for bad in [json!(["bogus"]), json!("memory"), json!([1])] {
+            let refused = call(json!({"revision": revision, "code": "return 1", "clear": bad}));
+            assert!(refused.is_err(), "{bad} accepted");
+        }
+        // Library and clear-library together conflict.
+        let conflict = call(
+            json!({"revision": revision, "code": "return 1", "library": "function g() {}", "clear": ["library"]}),
+        );
+        assert!(conflict.is_err(), "{conflict:?}");
+        script::force_engine(None);
+        script::force_enabled(None);
+    }
+
+    #[test]
+    fn scripts_on_two_drawings_run_in_parallel() {
+        let Some(fake) = script_ts::testing::fake() else {
+            eprintln!("skipped: no bun or node to run the fake engine");
+            return;
+        };
+        // The rendezvous fake only answers once both drawings' runs have started, so a
+        // serialized service (or a one-worker pool) cannot pass: the first run would time
+        // out waiting for the second.
+        let dir = fake.bundle.parent().unwrap().join("rendezvous");
+        fs::create_dir_all(&dir).unwrap();
+        let bundle = r#"import readline from "node:readline";
+import fs from "node:fs";
+const dir = "__DIR__";
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
+const runs = new Map();
+send({ type: "ready", engine: "fake", version: "rendezvous", api: 2, pid: process.pid });
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.type === "run") {
+    fs.writeFileSync(dir + "/started-" + message.key, "x");
+    let saw = false;
+    const start = Date.now();
+    while (Date.now() - start < 5000) {
+      if (fs.readdirSync(dir).filter((n) => n.startsWith("started-")).length >= 2) { saw = true; break; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+    runs.set(message.run, saw);
+    send({ type: "call", run: message.run, call: 1, tool: "shapes",
+      args: { shapes: [{ id: "rr" + message.run + "-" + process.pid, kind: "rect", at: [0, 0], box: [80, 50] }] } });
+  } else if (message.type === "reply") {
+    send({ type: "done", run: message.run, ok: true,
+      value: { saw_other: runs.get(message.run), pid: process.pid },
+      logs: [], memory: {}, session: Buffer.from("s").toString("base64") });
+    runs.delete(message.run);
+  }
+});
+"#
+        .replace("__DIR__", &dir.to_string_lossy());
+        fs::write(&fake.bundle, bundle).unwrap();
+        let f = JobFixture::new();
+        let second = run(&f.service, "canvas_open", json!({"title": "Second"})).unwrap();
+        let second_id = second["id"].as_str().unwrap().to_owned();
+        script::force_enabled(Some(true));
+        let first_rev = f.call("get_state", json!({})).unwrap()["revision"].clone();
+        let second_rev =
+            run(&f.service, "get_state", json!({"id": second_id.clone()})).unwrap()["revision"]
+                .clone();
+        let first_id = f.id.clone();
+        let runtime = fake.runtime.clone();
+        let bundle_path = fake.bundle.clone();
+        let service = &f.service;
+        let (one, two) = std::thread::scope(|scope| {
+            let first = scope.spawn(|| {
+                script::force_enabled(Some(true));
+                script_ts::force_runtime(Some(Some(runtime.clone())));
+                script_ts::force_bundle(Some(bundle_path.clone()));
+                script::force_engine(Some("ts"));
+                run(
+                    service,
+                    "script",
+                    json!({"id": first_id.clone(), "revision": first_rev, "code": "return 1"}),
+                )
+            });
+            let second = scope.spawn(|| {
+                script::force_enabled(Some(true));
+                script_ts::force_runtime(Some(Some(runtime.clone())));
+                script_ts::force_bundle(Some(bundle_path.clone()));
+                script::force_engine(Some("ts"));
+                run(
+                    service,
+                    "script",
+                    json!({"id": second_id.clone(), "revision": second_rev, "code": "return 1"}),
+                )
+            });
+            (first.join().unwrap(), second.join().unwrap())
+        });
+        let one = one.unwrap();
+        let two = two.unwrap();
+        assert_eq!(
+            one["value"]["saw_other"], true,
+            "first run never saw the second: {one}"
+        );
+        assert_eq!(
+            two["value"]["saw_other"], true,
+            "second run never saw the first: {two}"
+        );
+        assert_eq!(one["engine"], "ts");
+        assert_eq!(one["engine_info"]["api"], 2);
+        assert_eq!(one["engine_info"]["version"], "rendezvous");
+        script::force_enabled(None);
+        script::force_engine(None);
+        script_ts::force_runtime(None);
+        script_ts::force_bundle(None);
+    }
+
+    #[test]
+    fn a_crashing_runtime_fails_the_script_and_the_next_one_recovers() {
+        let Some(fake) = script_ts::testing::fake() else {
+            eprintln!("skipped: no bun or node to run the fake engine");
+            return;
+        };
+        fs::write(
+            &fake.bundle,
+            "process.stdout.write(JSON.stringify({type:'ready',version:'x',api:2})+'\\n'); process.stdin.on('data', () => process.exit(3)); setInterval(() => {}, 1000);",
+        )
+        .unwrap();
+        let f = JobFixture::new();
+        script::force_enabled(Some(true));
+        script::force_engine(Some("ts"));
+        script_ts::force_runtime(Some(Some(fake.runtime.clone())));
+        script_ts::force_bundle(Some(fake.bundle.clone()));
+        let revision = f.call("get_state", json!({})).unwrap()["revision"].clone();
+        let crashed = f
+            .call("script", json!({"revision": revision, "code": "return 1"}))
+            .unwrap_err();
+        assert_eq!(crashed["rolled_back"], true, "{crashed}");
+        assert_eq!(crashed["engine"], "ts");
+        assert_eq!(
+            f.call("get_state", json!({})).unwrap()["revision"],
+            revision
+        );
+        let Some(good) = script_ts::testing::fake() else {
+            return;
+        };
+        script_ts::force_runtime(Some(Some(good.runtime.clone())));
+        script_ts::force_bundle(Some(good.bundle.clone()));
+        let recovered = f
+            .call("script", json!({"revision": revision, "code": "return 1"}))
+            .unwrap();
+        assert_eq!(recovered["ok"], true, "{recovered}");
         script::force_enabled(None);
         script::force_engine(None);
         script_ts::force_runtime(None);

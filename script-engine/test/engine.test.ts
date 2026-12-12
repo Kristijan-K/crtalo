@@ -206,6 +206,32 @@ describe("sessions", () => {
   })
 })
 
+describe("session budget", () => {
+  test("a save over max_session_bytes fails SessionTooLarge with no session or memory", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "const big = 'x'.repeat(4096); memory.set('a', 1); return 1",
+      max_session_bytes: 16,
+    })
+    expect(done.ok).toBe(false)
+    expect(done.error.kind).toBe("SessionTooLarge")
+    expect(done.session).toBeUndefined()
+    expect(done.memory).toBeUndefined()
+  })
+
+  test("a kept failure over the session cap keeps nothing", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "throw new Error('boom')",
+      keep: true,
+      max_session_bytes: 16,
+    })
+    expect(done.ok).toBe(false)
+    expect(done.error.message).toContain("boom")
+    expect(done.session).toBeUndefined()
+  })
+})
+
 describe("canvas tool arguments", () => {
   test("undefined is an empty object, and a value that is not an object goes through as it is", async () => {
     const h = harness()

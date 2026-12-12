@@ -10,6 +10,7 @@ import { Host, Runtime, SnapshotError, toBytes } from "psychoscript"
 import {
   ENGINE,
   ENGINE_VERSION,
+  PROTOCOL_VERSION,
   TOOLS,
   parseLine,
   type Diagnostic,
@@ -37,10 +38,15 @@ export type Engine = {
 type RuntimeHandle = ReturnType<typeof Runtime.make>
 type SessionHandle = ReturnType<RuntimeHandle["experimental"]["session"]>
 type Active = { run: RunId; memory: MemoryMap; calls: number }
-type Kept = { session: SessionHandle; digest: string; limits: string }
+type Kept = { session: SessionHandle; digest: string; limits: string; bytes: number }
 
 const MAX_SESSIONS = 32
+// Retained session bytes across all keys: states are evicted oldest-first past this, and a
+// single save past the run's own cap fails as SessionTooLarge instead of being kept.
+const MAX_RETAINED_SESSION_BYTES = 256 * 1024 * 1024
 const MAX_RUNTIMES = 8
+// Lines that arrive while a run is busy and wait for the next serve pass.
+const MAX_DEFERRED = 1024
 
 export function createEngine(io: Io, log: Log = () => {}): Engine {
   let active: Active | null = null
@@ -68,6 +74,10 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
         log("ignored a reply for run " + parsed.message.run + ", call " + parsed.message.call)
         continue
       }
+      if (deferred.length >= MAX_DEFERRED) {
+        deferred.shift()
+        log("dropped the oldest deferred line at the cap")
+      }
       deferred.push(line)
     }
   }
@@ -88,22 +98,32 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
     let runtime = runtimes.get(limits)
     if (runtime === undefined) {
       if (runtimes.size >= MAX_RUNTIMES) runtimes.clear()
+      // psychoscript's JS limits are time and output only: there is no heap budget to pass.
+      // Node's heap is capped by the host's --max-old-space-size flag and Bun's by the host's
+      // RSS watchdog; see script_ts.rs.
       runtime = Runtime.make({ globals: () => globals(), limits: { timeoutMs, maxOutputBytes } })
       runtimes.set(limits, runtime)
     }
     return { runtime, limits }
   }
 
-  // Keeps a session as the newest for its key, and forgets the oldest past the cap. A forgotten session is
-  // restored from the bytes Crtalo sends with the next run.
+  // Keeps a session as the newest for its key, and forgets the oldest past the count or byte
+  // caps. A forgotten session is restored from the bytes Crtalo sends with the next run.
   function keep(key: string, kept: Kept): void {
     sessions.delete(key)
     sessions.set(key, kept)
-    while (sessions.size > MAX_SESSIONS) {
+    const retained = () => [...sessions.values()].reduce((sum, s) => sum + s.bytes, 0)
+    while (sessions.size > MAX_SESSIONS || retained() > MAX_RETAINED_SESSION_BYTES) {
       const oldest = sessions.keys().next().value
-      if (oldest === undefined) break
+      if (oldest === undefined || oldest === key) break
       sessions.delete(oldest)
     }
+  }
+
+  // The saved state, or null when it is over the run's session cap.
+  function saveBounded(session: SessionHandle, maxBytes: number): Uint8Array | null {
+    const bytes = toBytes(session.save())
+    return bytes.length <= maxBytes ? bytes : null
   }
 
   function touch(key: string): Kept | undefined {
@@ -156,17 +176,22 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
         if (!result.ok) {
           if (request.keep) {
             // Keep what the cell declared and changed before it failed, as Crtalo keeps the drawing.
-            const bytes = toBytes(session.save())
-            keep(request.key, { session, digest: sha256(bytes), limits })
-            io.send({
-              type: "done",
-              run: request.run,
-              ok: false,
-              error: { ...result.error },
-              logs,
-              memory: Object.fromEntries(run.memory),
-              session: Buffer.from(bytes).toString("base64"),
-            })
+            const bytes = saveBounded(session, request.max_session_bytes)
+            if (bytes !== null) {
+              keep(request.key, { session, digest: sha256(bytes), limits, bytes: bytes.length })
+              io.send({
+                type: "done",
+                run: request.run,
+                ok: false,
+                error: { ...result.error },
+                logs,
+                memory: Object.fromEntries(run.memory),
+                session: Buffer.from(bytes).toString("base64"),
+              })
+              return
+            }
+            // Too large to keep: the failure stands with no checkpoint, so the host rolls back.
+            failed(request, { ...result.error }, logs)
             return
           }
           failed(request, { ...result.error }, logs)
@@ -175,8 +200,20 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
         value = result.value as Json
       }
 
-      const bytes = toBytes(session.save())
-      keep(request.key, { session, digest: sha256(bytes), limits })
+      const bytes = saveBounded(session, request.max_session_bytes)
+      if (bytes === null) {
+        failed(
+          request,
+          {
+            kind: "SessionTooLarge",
+            message:
+              "the saved session is over the " + request.max_session_bytes + " byte limit, so nothing was kept; start fresh with reset and smaller declarations",
+          },
+          logs,
+        )
+        return
+      }
+      keep(request.key, { session, digest: sha256(bytes), limits, bytes: bytes.length })
       io.send({
         type: "done",
         run: request.run,
@@ -225,7 +262,7 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
 
   return {
     ready() {
-      io.send({ type: "ready", engine: ENGINE, version: ENGINE_VERSION })
+      io.send({ type: "ready", engine: ENGINE, version: ENGINE_VERSION, api: PROTOCOL_VERSION })
     },
     handle,
     serve,
