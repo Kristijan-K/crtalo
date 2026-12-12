@@ -789,6 +789,8 @@ fn run_message(run: u64, code: &str, context: &Context, timing: &Timing) -> Valu
         "timeout_ms": timing.timeout_ms,
         "max_output_bytes": timing.max_output_bytes,
         "max_session_bytes": timing.max_session_bytes,
+        "script_api": script::SCRIPT_API_VERSION,
+        "tools": super::registry::engine_tool_names(),
     })
 }
 
@@ -817,7 +819,7 @@ fn answer_call(
                 args: args.get("args").cloned().unwrap_or_else(|| json!([])),
             }
         }
-        name if script::TOOLS.contains(&name) => {
+        name if super::registry::script_callable(name) => {
             if let Some(map) = args.as_object_mut() {
                 map.remove("id");
                 map.remove("revision");

@@ -1066,11 +1066,10 @@ fn finish_archive(
 
 fn permissions() -> Value {
     let mut rules = vec![json!({"action":"*","resource":"*","effect":"deny"})];
-    for name in canvas_api::EDITOR_TOOLS.iter().copied().chain([
-        "canvas_get_state",
-        "canvas_layout_align",
-        "canvas_apply_patch",
-    ]) {
+    for name in canvas_api::editor_tools()
+        .into_iter()
+        .chain(canvas_api::registry::legacy_names())
+    {
         rules.push(json!({"action":format!("crtalo_{name}"),"resource":"*","effect":"allow"}));
     }
     json!(rules)
@@ -1903,7 +1902,7 @@ mod tests {
             .filter(|r| r["effect"] == "allow")
             .map(|r| r["action"].as_str().unwrap())
             .collect();
-        for name in canvas_api::EDITOR_TOOLS {
+        for name in canvas_api::editor_tools() {
             assert!(
                 allowed.contains(&format!("crtalo_{name}").as_str()),
                 "{name} is not allowed"

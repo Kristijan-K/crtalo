@@ -15,31 +15,9 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-/// The drawing tools a program may call as `canvas.<name>(args)`.
-pub const TOOLS: &[&str] = &[
-    "draw",
-    "fill",
-    "letter",
-    "shapes",
-    "revise",
-    "place",
-    "pins",
-    "scenes",
-    "callouts",
-    "layout_align",
-    "tidy",
-    "auto_layout",
-    "diagram",
-    "picture",
-    "edit_content",
-    "timeline_edit",
-    "chart_edit",
-    "components",
-    "get_state",
-    "look",
-    // Not a tool of its own: deletes by id, group or rectangle through revise (Progress::erase).
-    "erase",
-];
+// The drawing tools a program may call as `canvas.<name>(args)` live in the
+// registry (`registry::script_names`, which also drives the TypeScript
+// engine); `erase` is a script extra there, deleting through revise.
 
 /// The longest program accepted, in characters.
 pub const MAX_SOURCE: usize = 200_000;
@@ -250,6 +228,14 @@ fn choose_engine() -> Engine {
     match script_ts::runtime() {
         Some(runtime) => Engine::Ts(runtime),
         None => Engine::Rust(Some(NO_RUNTIME.into())),
+    }
+}
+
+/// The engine a run would use now ("ts" or "rust"), for capability discovery.
+pub(crate) fn effective_engine() -> &'static str {
+    match choose_engine() {
+        Engine::Ts(_) => "ts",
+        Engine::Rust(_) => "rust",
     }
 }
 
@@ -1039,9 +1025,9 @@ fn execute(
 
 /// The globals every run gets: `canvas`, `layout` (`console` is built in).
 fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
-    let mut canvas: Vec<(&str, HostValue)> = TOOLS
-        .iter()
-        .map(|&name| (name, HostValue::from(tool_function(tx.clone(), name))))
+    let mut canvas: Vec<(&str, HostValue)> = super::registry::engine_tool_names()
+        .into_iter()
+        .map(|name| (name, HostValue::from(tool_function(tx.clone(), name))))
         .collect();
     canvas.push((
         "state",

@@ -14,23 +14,79 @@ use crate::canvas_api::{self, live, script};
 use serde_json::{Value, json};
 /// Runs one tool. `client` names the agent making the call (see `agents::holder_label`): a chat
 /// that draws in a window is labelled with it.
+///
+/// Routing is the registry's: the entry for `name` says whether the call is a
+/// drawing call, a session action, the script tool, the reference tool, or
+/// served by `service.rs` itself. A tool the compact profile does not offer
+/// is refused here, by name, rather than reaching a handler the client was
+/// never shown.
 pub(crate) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Option<Value> {
-    Some(match name {
-        "canvas_open" => result(open(s, args, client)),
-        "list" => result(list(s, args)),
-        "stamps" => result(stamps(args, crate::stamps::dir())),
-        "wait" => result(wait(s, args)),
-        "open_in_editor" => result(open_editor(s, args)),
-        "export" => result(export(s, args)),
-        "import_copy" => result(import_copy(s, args)),
-        "script" if script::enabled() => result(script_call(s, args)),
-        "apply_preview" => result(preview::apply_preview_call(s, args)),
-        "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins" | "scenes"
-        | "callouts" | "finish" | "get_state" | "inspect" | "layout_align" | "tidy"
-        | "auto_layout" | "diagram" | "picture" | "edit_content" | "timeline_edit"
-        | "chart_edit" | "components" => result(drawing_call(s, name, args)),
-        _ => return None,
+    let entry = canvas_api::registry::find(name)?;
+    if !canvas_api::registry::advertised(entry, canvas_api::Profile::Headless) {
+        return None;
+    }
+    if canvas_api::registry::compact_effective(canvas_api::Profile::Headless) && !entry.compact {
+        return Some(result(Err(failure(format!(
+            "{name} is not offered in the compact MCP profile; call it through script as canvas.{name}(...), or read its full schema with tool_reference"
+        )))));
+    }
+    Some(match entry.headless {
+        canvas_api::registry::HeadlessRoute::Session(kind) => result(match kind {
+            canvas_api::registry::SessionKind::Open => open(s, args, client),
+            canvas_api::registry::SessionKind::List => list(s, args),
+            canvas_api::registry::SessionKind::Stamps => stamps(args, crate::stamps::dir()),
+            canvas_api::registry::SessionKind::Wait => wait(s, args),
+            canvas_api::registry::SessionKind::OpenInEditor => open_editor(s, args),
+            canvas_api::registry::SessionKind::Export => export(s, args),
+            canvas_api::registry::SessionKind::ImportCopy => import_copy(s, args),
+            canvas_api::registry::SessionKind::ApplyPreview => preview::apply_preview_call(s, args),
+        }),
+        canvas_api::registry::HeadlessRoute::Draft => result(drawing_call(s, name, args)),
+        canvas_api::registry::HeadlessRoute::Script => {
+            if script::enabled() {
+                result(script_call(s, args))
+            } else {
+                return None;
+            }
+        }
+        canvas_api::registry::HeadlessRoute::Reference => result(tool_reference(args)),
+        // Served by service.rs itself, or not a headless tool at all.
+        canvas_api::registry::HeadlessRoute::Service
+        | canvas_api::registry::HeadlessRoute::None => return None,
     })
+}
+
+/// The `tool_reference` discovery tool: the registry's full reference,
+/// optionally narrowed to the tools named.
+fn tool_reference(args: &Value) -> Result<Value, Value> {
+    let mut problems = canvas_api::Problems::default();
+    let call = canvas_api::args::Object::read(
+        args,
+        "",
+        &[("name", &[]), ("names", &[]), ("format", &[])],
+        &mut problems,
+    );
+    let mut names = call.strings("names", 100, &mut problems);
+    if let Some(one) = call.text("name", 128, &mut problems) {
+        names.push(one);
+    }
+    let markdown = call
+        .one_of(
+            "format",
+            &["json", "markdown"],
+            |f| Some(f == "markdown"),
+            &[],
+            &mut problems,
+        )
+        .unwrap_or(false);
+    if let Err(problems) = problems.check() {
+        return Err(canvas_api::ToolResult::from(problems).to_mcp());
+    }
+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    match canvas_api::registry::reference(&name_refs, markdown) {
+        Ok(answer) => Ok(canvas_api::ToolResult::ok(answer).to_mcp()),
+        Err(error) => Err(failure(error)),
+    }
 }
 
 /// The tool entry for callers that do not say which agent they are (tests).
@@ -103,27 +159,8 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
         }
         return Ok(answer);
     }
-    if matches!(
-        name,
-        "draw"
-            | "fill"
-            | "letter"
-            | "shapes"
-            | "revise"
-            | "place"
-            | "pins"
-            | "scenes"
-            | "callouts"
-            | "layout_align"
-            | "tidy"
-            | "auto_layout"
-            | "diagram"
-            | "picture"
-            | "edit_content"
-            | "timeline_edit"
-            | "chart_edit"
-            | "components"
-    ) && rest.get("revision").is_none_or(Value::is_null)
+    if canvas_api::registry::find(name).is_some_and(|e| e.revision.headless_revision())
+        && rest.get("revision").is_none_or(Value::is_null)
     {
         return Err(failure(
             "revision is required for edits; use the revision returned by canvas_open or the last edit",

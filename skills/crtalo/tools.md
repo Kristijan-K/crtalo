@@ -1,8 +1,8 @@
 # Tools
 
-These are the tools of the `crtalo-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
+These are the tools of the `crtalo-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. With `CRTALO_MCP_PROFILE=compact` and scripting on (`CRTALO_SCRIPT=1`), the server instead offers only the compact surface — `canvas_open`, `get_state`, `script`, `look`, `finish`, `export`, `wait`, `list`, `open_in_editor` and `tool_reference` — and the other tools are reached through `script`; without scripting the compact setting falls back to this full list.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `components`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `auto_layout`, `inspect`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `apply_preview`, `script` (experimental).
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `components`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `auto_layout`, `inspect`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `apply_preview`, `script` (experimental), `tool_reference` (compact profile).
 
 
 ## Rules for every call
@@ -123,7 +123,7 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `live` | `true` draws in an open window that allows chats to draw. Use only when the person has allowed it. |
 | `window` | Which window, an id from `list`, when several allow drawing. |
 | `scope` | Live only. The part of the window's canvas this chat draws in: `"whole"`, `{"region":[x,y,w,h]}`, `{"scene":"id"}` or `{"elements":["id", ...]}`. Give exactly one. Default: the region the person marked, else the whole canvas. |
-| `wait` | Live only. `true` queues behind overlapping work instead of being refused (default `false`). |
+| `wait` | Live only. Accepted for compatibility, but the window does not queue: a busy area is refused at once, ask again for a free region shortly. `wait:true` without `live:true` is refused; `wait:false` without `live` is accepted as a no-op. |
 | `accept_external` | Conflict recovery only. After the owner confirms, `true` adopts the validated editable file rather than merging it with the record. Requires `id`, the recorded `revision` and the exact `external_digest` from the error. The old record and a reopenable copy (with images embedded) are backed up; the file itself is not overwritten. |
 | `revision` | Recorded revision from the conflict, required with `accept_external:true`. |
 | `external_digest` | The exact 64-character digest from the conflict error, required with `accept_external:true`. It binds the approval to the reviewed bytes. If the file changed, the call is refused, reports the new digest, and the owner must confirm again. |
@@ -172,7 +172,7 @@ Reads the drawing without changing it.
 | `limit` | Most elements in one page, 1 to 1000 (default 200). |
 | `projection` | `ids`, `brief` or `full`: how much of each matched element comes back. |
 
-Answer: `canvas` (`content` bounds, `elements`, `groups`, `kinds`, `scenes`, `total`), `mode`, `revision`, `selected`, `view`, and `slides` (the drawing slide preferences with defaults filled in). With `full` (or `ids`/`region`/`query`/paging), `full_elements` lists one page of the matched elements and `page` says `total`, `offset`, `limit`, `returned`, `next_offset`, `has_more`, `bytes` and `oversized`: a page carries at most `limit` elements and 120000 serialized bytes, and one element too big for the budget comes whole on its own page, named in `page.oversized`, so following `next_offset` reaches every match with none dropped. With a `query` and no `projection`, elements come back in the `brief` projection. An ERD table shows as kind `table` with `table.rows` and `table.row_ids`; a chart includes `chart_summary` (`type`, `title`, `categories`, `series`, `axes`, `data_from`, `datums`, `datum_count`, `datums_truncated`). In a script, `canvas.query(filters)` applies the same filters directly against the draft and returns every match at once (see scripting.md).
+Answer: `canvas` (`content` bounds, `elements`, `groups`, `kinds`, `scenes`, `total`), `mode`, `revision`, `selected`, `view`, `slides` (the drawing slide preferences with defaults filled in), and `capabilities` (build `version`, `profile` and `mode`, the effective MCP profile and tool-list `fingerprint`, scripting `enabled`/`engine`/`runtime`/`persistent` and its `api_version`, `persistence`, and `limits`). Compare `capabilities.mcp.fingerprint` with your cached tool list: a mismatch means the list changed and the chat needs a reload. With `full` (or `ids`/`region`/`query`/paging), `full_elements` lists one page of the matched elements and `page` says `total`, `offset`, `limit`, `returned`, `next_offset`, `has_more`, `bytes` and `oversized`: a page carries at most `limit` elements and 120000 serialized bytes, and one element too big for the budget comes whole on its own page, named in `page.oversized`, so following `next_offset` reaches every match with none dropped. With a `query` and no `projection`, elements come back in the `brief` projection. An ERD table shows as kind `table` with `table.rows` and `table.row_ids`; a chart includes `chart_summary` (`type`, `title`, `categories`, `series`, `axes`, `data_from`, `datums`, `datum_count`, `datums_truncated`). In a script, `canvas.query(filters)` applies the same filters directly against the draft and returns every match at once (see scripting.md).
 
 ### `draw`
 
@@ -191,7 +191,7 @@ Adds pen strokes in order. Each stroke is an SVG path or a list of points in wor
 | `behind` | Stack the new strokes behind this element or group. |
 | `on` | This element or group owns the new marks: they move with it. |
 
-Each stroke (in `strokes`) takes one of `d` or `points`, and optionally `closed`, `fill`, `fill_style` (`solid`, `none`, `hatch`, `marker`), `id`, `brush`, `color`, `size`, `opacity` and `group`. `d` is an SVG path such as `M100 200 C120 150 180 150 200 200`. `points` is `[[x, y], …]`. A stroke has `d` or `points`, never both.
+Each stroke (in `strokes`) takes one of `d` or `points`, and optionally `closed`, `fill`, `fill_style` (`solid`, `none`, `hatch`, `marker`), `id`, `brush`, `color`, `size`, `opacity`, `group`, `pressure` (per-point widths) and `label`. `d` is an SVG path such as `M100 200 C120 150 180 150 200 200`. `points` is `[[x, y], …]`. A stroke has `d` or `points`, never both.
 
 Answer: `revision`, `elements` (each id with its `[x, y, w, h]`), `counts` (per stage), `total`, `bounds`, `coverage`, `groups`, and `warnings`.
 
@@ -207,6 +207,11 @@ Colours a region that is already drawn.
 | `style` | `marker` (default look), `hatch` or `solid`. |
 | `angle` | Hatch direction in degrees. |
 | `opacity` | Opacity of the colour. |
+| `size` | Fill line width, 0.1 to 100. |
+| `hand` | `clean`, `careful`, `sketch`, `loose` or `mine`: the hand of the colour area. |
+| `d` / `points` | Trace the region with an SVG path or an outline instead of naming strokes. |
+| `group` | Group name for the new colour area. |
+| `id` | Id for the new colour area. |
 | `stage` | The stage of the fill, for example `colour` or `shade`. |
 | `fills` | Several fills in one call, each with its own `region`, `color`, `style`, `angle` and `opacity`. A `color`, `style`, `angle`, `size`, `opacity` or `hand` given beside `fills` is the default for every item that does not set its own. |
 
@@ -229,6 +234,8 @@ Writes editable text. Use it for words the request asks for, or a short note in 
 | `color` | Colour, `#rrggbb`. |
 | `font` | Only `hand` (or leave it out). `sans`, `mono` and `serif` are refused: for typeset text, make a `shapes` item with `kind` `text`, then `revise` with `style` `{ids, font}`. |
 | `width` | Wrap the text at this width. |
+| `hand` | `clean`, `careful`, `sketch`, `loose` or `mine`: the handwriting hand. |
+| `stage` | The stage of the lettering, for example `detail`. |
 | `align` | `left`, `center` or `right`. |
 | `group` | Group name. |
 | `on` | This element owns the text: it moves with it. |
@@ -247,9 +254,9 @@ Adds boxes, lanes, databases, ERD tables and UI pieces, and the arrows between t
 | `arrows` | The arrows, in order, after the shapes they use. Each one is listed below. |
 | `on` | An existing element or group that the whole call belongs to. |
 
-Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`), `at` (top-left), `box` (`[w, h]`), `label`, `parent` (a lane id; the shape moves with it), `orientation` (lanes: `horizontal` or `vertical`), `fields` (ERD: `{id, name, type, key}` items, with `key` `PK`, `FK`, `PK/FK` or blank), `color`, `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `align`, `hand`, `group`. `align` is `left`, `center` or `right`, as in `revise` style. A `text` label is centred by default. A `text` box grows downwards to fit its words, so its label is never lost. A label taller than its box gets a `text_clipped` warning, whose `boxes` list gives each `id` and the `height` it needs. A frame's `label` is drawn as a small tag above the frame and shows only when a label is given: a frame made without one has no tag.
+Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`), `at` (top-left), `box` (`[w, h]`), `label`, `parent` (a lane id; the shape moves with it), `orientation` (lanes: `horizontal` or `vertical`), `fields` (ERD: `{id, name, type, key}` items, with `key` `PK`, `FK`, `PK/FK` or blank), `color`, `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `align`, `hand`, `group`, `x`/`y`/`w`/`h` (in place of `at`/`box`), `rotation`, `corner_radius`, and `points` (for lines). `align` is `left`, `center` or `right`, as in `revise` style. A `text` label is centred by default. A `text` box grows downwards to fit its words, so its label is never lost. A label taller than its box gets a `text_clipped` warning, whose `boxes` list gives each `id` and the `height` it needs. A frame's `label` is drawn as a small tag above the frame and shows only when a label is given: a frame made without one has no tag.
 
-Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "field"}` for an ERD field; or `{"id", "mark"}` for a timeline milestone or a chart data point, see `timeline.md` and `charts.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `color`, `dash` (`solid`, `dashed` or `dotted`). Arrowheads: `arrow`, `none`, `triangle`, `dot`, `bar`, `diamond`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`.
+Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "field"}` for an ERD field; or `{"id", "mark"}` for a timeline milestone or a chart data point, see `timeline.md` and `charts.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `color`, `dash` (`solid`, `dashed` or `dotted`), and `via` (points the arrow passes through). Arrowheads: `arrow`, `none`, `triangle`, `dot`, `bar`, `diamond`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`.
 
 Every shape and arrow is `clean` by default, in every mode; give `hand` on the call or on one shape for a hand-drawn diagram.
 
@@ -325,7 +332,7 @@ Changes what is already there, without drawing it again. Every change is in one 
 | `scale` | Each `{ids, by, about}`: scale by a factor, about the centre of `ids` unless `about` is given. |
 | `rotate` | Each `{ids, degrees, about}`. A moved, scaled or turned outline takes its colour areas (from `fill`) along. |
 | `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `font`, `font_size`, `align`, `text_color` (label colour), `corner_radius`, `route` (connector), `dash`, `fill_angle`, `head`, `tail` (connector ends), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |
-| `replace` | Each `{id, d, points, closed, color, size, label}`: a new path or points for the same id. `box` `[w, h]` resizes a shape, and `at` `[x, y]` moves its top left, so a `text` or box can be resized without redrawing it. A colour area that filled exactly this closed outline takes its new shape; one filled from several strokes gets a `stale_fill` warning naming it, so delete it and fill again. |
+| `replace` | Each `{id, d, points, closed, color, size, label, at, box, pressure, style}`: a new path or points for the same id. `box` `[w, h]` resizes a shape, and `at` `[x, y]` moves its top left, so a `text` or box can be resized without redrawing it. `pressure` gives per-point widths for a new line; `style` takes the look fields (`brush`, `color`, `size`, `hand`, `fill`, `fill_style`, `fill_angle`, `opacity`, `dash`, `stage`, `group`, `closed`). A colour area that filled exactly this closed outline takes its new shape; one filled from several strokes gets a `stale_fill` warning naming it, so delete it and fill again. |
 | `delete` | Element ids or group names to delete. |
 | `duplicate` | Each `{ids, by, children, group}`: copies the elements, and their children unless `children` is false, by `by` (default `[20, 20]`). Copies get fresh ids and groups; a binding between copies points at the copies, and an end left outside them is dropped. `group` puts the copies in one named group. |
 | `group` | Each `{ids, name}`: puts the elements in one group. Without `name` a fresh name is made, and at least two ids are needed; with a name, one element may be added to an existing group. |
@@ -744,3 +751,13 @@ Commits exactly the edit a preview returned, without running the tool or script 
 | `commit_id` | Alias of `preview_token`. |
 | `token` | Alias of `preview_token`. |
 | `discard` | `true` deletes the preview without applying it. |
+
+### `tool_reference`
+
+Compact profile only. Returns the complete reference for the headless tools — every full tool definition with its nested argument schemas, the script bindings and the registry tables — so a compact client can look a tool up before calling it through `script`. The `fingerprint` is the same stable fingerprint `get_state` reports in `capabilities`, computed over the full (non-compact) list.
+
+| Argument | Meaning |
+|---|---|
+| `name` | One tool to describe; omit it (with `names`) for every tool. |
+| `names` | Tool names to describe. |
+| `format` | `json` (default): full definitions. `markdown`: definitions plus the generated reference tables. |

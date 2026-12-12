@@ -66,6 +66,19 @@ describe("runs", () => {
     expect(done.value).toEqual({ tool: "ids", args: {} })
   })
 
+  test("the tools list Crtalo sends with a run replaces the bundled fallback", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "return [typeof canvas.shapes, typeof canvas.draw, typeof canvas.erase]",
+      tools: ["shapes", "erase"],
+      script_api: 2,
+    })
+    expect(done.ok).toBe(true)
+    expect(done.value).toEqual(["function", "undefined", "function"])
+    const bad = await run(h, { code: "return 1", tools: ["shapes", 3] as unknown as string[] })
+    expect(bad.ok).toBe(false)
+  })
+
   test("canvas.query carries its filters, and no argument is an empty filter", async () => {
     const h = harness()
     const done = await run(h, {

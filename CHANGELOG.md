@@ -10,6 +10,14 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Added
+
+- **One registry behind every MCP tool list** (completes the 0.9.0 entry below): a single typed table (`src/canvas_api/registry.rs`) now drives the MCP tool lists for the headless, editor and live servers, draft and headless dispatch, editor and mode permissions, the headless `id`/`revision` contracts, and the `canvas.<tool>` script bindings in both script engines — so the advertised list, the permissions and the schemas cannot drift apart. Every `get_state` answer carries `capabilities` (build version, effective profile, the tool-list SHA-256 `fingerprint`, script engine/runtime/API version, persistence kind and limits). With `CRTALO_MCP_PROFILE=compact` and scripting on, the headless server offers only `canvas_open`, `get_state`, `script`, `look`, `finish`, `export`, `wait`, `list`, `open_in_editor` and `tool_reference`, with the full tool set available inside `script` and every tool's full nested schema on demand from `tool_reference`; without scripting it falls back to the full profile. The drift corrections the registry audit found also landed: `fill` lists `d`, `points`, `size`, `hand`, `group` and `id`; `revise.replace` lists `pressure` and `style`; `letter` advertises only the `hand` font and lists `hand`/`stage`; `shapes` items list `x`/`y`/`w`/`h`, `rotation`, `corner_radius` and `points`, and arrows list `via`; draw strokes list `pressure`/`label`; the `create_drawing` plan lists `rotation`, `group`, `closed`, `brush`, `hand`, `stage` and the style `opacity`/`fill_style` fields. `canvas_open` with `wait:false` and no `live:true` is now accepted as a no-op instead of refused.
+
+### Upgrade notes
+
+Restart the headless service and reload agent chats (`/reload` in OpenCode): the tool-list fingerprint changed (a new `tool_reference` tool in the compact profile, corrected schemas), so cached tool lists are stale — compare `capabilities.mcp.fingerprint` in `get_state` to the fingerprint your client cached. Nothing in a drawing changes; no migration.
+
 ## [0.9.0] - 2026-12-12
 
 This is the drawing-quality and automation release: a deterministic quality inspector, automatic layout and connector routing, reusable components, first-class PsychoScript in the editor, dry-run previews for agents, and one registry behind every MCP tool list. Nothing in a drawing, recipe, template or script file runs on its own; every execution still starts from an explicit action by you or by an agent you invoked.

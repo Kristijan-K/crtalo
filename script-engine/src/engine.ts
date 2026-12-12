@@ -82,9 +82,14 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
     }
   }
 
+  // The tool list Crtalo sent with the current run (its registry), or the
+  // bundled fallback before the first run names one. Part of the runtime
+  // cache key, so a changed list rebuilds the canvas globals.
+  let sentTools: readonly string[] | null = null
+
   function globals(): { [name: string]: unknown } {
     return {
-      canvas: canvasGlobals(call),
+      canvas: canvasGlobals(call, sentTools ?? TOOLS),
       layout: layoutGlobals(call),
       memory: memoryGlobal(() => {
         if (active === null) throw new Error("memory is unavailable")
@@ -94,7 +99,7 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
   }
 
   function runtimeFor(timeoutMs: number, maxOutputBytes: number): { runtime: RuntimeHandle; limits: string } {
-    const limits = timeoutMs + ":" + maxOutputBytes
+    const limits = timeoutMs + ":" + maxOutputBytes + ":" + (sentTools ?? TOOLS).join(",")
     let runtime = runtimes.get(limits)
     if (runtime === undefined) {
       if (runtimes.size >= MAX_RUNTIMES) runtimes.clear()
@@ -139,6 +144,7 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
   }
 
   async function execute(request: RunRequest): Promise<void> {
+    if (request.tools !== undefined) sentTools = request.tools
     const run: Active = { run: request.run, memory: new Map(Object.entries(request.memory)), calls: 0 }
     active = run
     const logs: string[] = []
@@ -299,9 +305,9 @@ function toolCall(call: (tool: string, args: Json) => Json, tool: string, input:
   return call(tool, args as Json)
 }
 
-function canvasGlobals(call: (tool: string, args: Json) => Json): { [name: string]: unknown } {
+function canvasGlobals(call: (tool: string, args: Json) => Json, tools: readonly string[]): { [name: string]: unknown } {
   const canvas: { [name: string]: unknown } = {}
-  for (const tool of TOOLS) {
+  for (const tool of tools) {
     canvas[tool] = Host.fn((args) => toolCall(call, tool, args[0]))
   }
   canvas.state = Host.fn((args) => toolCall(call, "get_state", args[0]))

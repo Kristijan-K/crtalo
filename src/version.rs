@@ -2,8 +2,8 @@
 //!
 //! `--version` prints `long()`, the updater compares `VERSION` and `COMMIT`, and the release
 //! check reads the signers in `release/allowed_signers`.
-use crate::canvas_api::{Profile, tools};
-use serde_json::{Map, Value, json};
+use crate::canvas_api::Profile;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -67,12 +67,11 @@ fn signers_have_entries(text: &str) -> bool {
 /// client would see a different tool list. Clients that cache the list compare this value to know whether a
 /// chat needs `/reload`.
 pub fn tools_digest() -> String {
-    let result = json!({"tools": tools(Profile::Headless)});
-    sha256_hex(&canonical_json(&result))
+    crate::canvas_api::registry::fingerprint(Profile::Headless)
 }
 
 /// The JSON text with object keys sorted at every level, so the same value always gives the same bytes.
-fn canonical_json(value: &Value) -> String {
+pub(crate) fn canonical_json(value: &Value) -> String {
     serde_json::to_string(&sorted(value)).unwrap_or_default()
 }
 
@@ -94,7 +93,7 @@ fn sorted(value: &Value) -> Value {
 }
 
 /// The lowercase hex of the sha256 of the text.
-fn sha256_hex(text: &str) -> String {
+pub(crate) fn sha256_hex(text: &str) -> String {
     let digest = Sha256::digest(text.as_bytes());
     digest
         .iter()
@@ -107,6 +106,7 @@ fn sha256_hex(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn long_joins_version_commit_and_platform() {

@@ -1222,6 +1222,119 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
+    fn protocol_service(root: &std::path::Path) -> Service {
+        Service {
+            token: Arc::new(String::new()),
+            root: Arc::new(root.to_path_buf()),
+            active: Arc::new(AtomicUsize::new(0)),
+            prompt_lock: Arc::new(Mutex::new(())),
+            prompt_client: Arc::new(Mutex::new(None)),
+            catalogue_lock: Arc::new(Mutex::new(())),
+            drawing_locks: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            live_directory: Arc::new(root.join("live")),
+            import_root: None,
+            leases: crate::file_lease::Registry::at(root.join("leases")),
+        }
+    }
+
+    /// Calls one tool through the real MCP protocol (tools/list + tools/call
+    /// into `tool_call`), the way a client does, and returns the reply text.
+    #[cfg(unix)]
+    fn protocol_call(service: &Service, name: &str, args: Value) -> String {
+        let server = canvas_api::rpc::Server {
+            name: "test",
+            profile: canvas_api::Profile::Headless,
+        };
+        let reply = canvas_api::rpc::respond(
+            &server,
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}}),
+            |params| tool_call(service, params, "registry-test"),
+        )
+        .unwrap();
+        reply["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[cfg(unix)]
+    fn protocol_listed(service: &Service) -> Vec<String> {
+        let server = canvas_api::rpc::Server {
+            name: "test",
+            profile: canvas_api::Profile::Headless,
+        };
+        let reply = canvas_api::rpc::respond(
+            &server,
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
+            |params| tool_call(service, params, "registry-test"),
+        )
+        .unwrap();
+        reply["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    /// The registry is honest: every tool the service advertises routes
+    /// somewhere real through the protocol, with scripting on and off. An
+    /// empty call may fail validation, but never with "Unknown tool".
+    #[cfg(unix)]
+    #[test]
+    fn every_advertised_tool_routes_through_the_service_protocol() {
+        let root = scratch("registry-routes");
+        let service = protocol_service(&root);
+        for scripting in [false, true] {
+            canvas_api::script::force_enabled(Some(scripting));
+            for name in protocol_listed(&service) {
+                let text = protocol_call(&service, &name, json!({}));
+                assert!(
+                    !text.contains("Unknown tool"),
+                    "{name} (scripting={scripting}): {text}"
+                );
+            }
+        }
+        canvas_api::script::force_enabled(None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// The compact profile advertises exactly its surface, every advertised
+    /// tool routes, a non-compact tool is refused by name (not "Unknown"),
+    /// and `tool_reference` returns the full nested schemas on demand.
+    #[cfg(unix)]
+    #[test]
+    fn the_compact_profile_routes_and_refuses_by_name_through_the_protocol() {
+        let root = scratch("registry-compact");
+        let service = protocol_service(&root);
+        canvas_api::script::force_enabled(Some(true));
+        canvas_api::registry::force_compact(Some(true));
+        let listed = protocol_listed(&service);
+        assert_eq!(listed.len(), 10, "{listed:?}");
+        for name in &listed {
+            let text = protocol_call(&service, name, json!({}));
+            assert!(!text.contains("Unknown tool"), "{name}: {text}");
+        }
+        let refused = protocol_call(&service, "draw", json!({}));
+        assert!(refused.contains("compact"), "{refused}");
+        let reference: Value = serde_json::from_str(&protocol_call(
+            &service,
+            "tool_reference",
+            json!({"names":["draw","revise"]}),
+        ))
+        .unwrap();
+        let tools = reference["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 2);
+        assert!(tools[0]["inputSchema"]["properties"]["strokes"].is_object());
+        assert!(tools[1]["inputSchema"]["properties"]["replace"].is_object());
+        assert!(reference["fingerprint"].as_str().unwrap().len() == 64);
+        canvas_api::registry::force_compact(None);
+        canvas_api::script::force_enabled(None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn export_names_are_the_names_export_file_makes() {
         use super::is_export_name;
