@@ -748,10 +748,43 @@ fn smart_snap_row(s: &AppState, p: &Palette) -> El {
         )
 }
 
-/// Drawing & input: the smart-snap switch, whether a calibrated hand is loaded, the
-/// starting widths a new stroke, shape and connector begin with, and the calibration
-/// flow itself. The brush, colours, fill and hand of a new element are changed in the
-/// style panel and toolbar, so this section states where those live instead of
+/// The hold-to-shape switch: whether pausing at the end of a pen stroke turns a recognised
+/// line, rectangle or ellipse into that shape on release (see `AppState::set_hold_to_shape`).
+/// Off by default, so a held stroke stays freehand exactly as drawn; turning it on saves at
+/// once. This is separate from smart snap above.
+fn hold_to_shape_row(s: &AppState, p: &Palette) -> El {
+    let on = s.settings.hold_to_shape;
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(
+            col()
+                .gap(2.0)
+                .grow(1.0)
+                .child(text("Hold to shape").font(type_::BODY).color(p.ink))
+                .child(
+                    small(
+                        p,
+                        "Off by default. When on, pausing for 420 ms at the end of a pen stroke turns a recognised line, rectangle or ellipse into that shape on release, and the Pen tool stays selected for the next stroke. When off, the stroke stays freehand. Saves at once.",
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
+        )
+        .child(
+            button(p, if on { "On" } else { "Off" }, on)
+                .key("settings-hold-to-shape")
+                .label("Hold to shape for pen strokes")
+                .help("Toggle hold to shape; saves immediately")
+                .on_press(|s: &mut AppState| s.toggle_hold_to_shape()),
+        )
+}
+
+/// Drawing & input: the smart-snap and hold-to-shape switches, whether a calibrated hand
+/// is loaded, the starting widths a new stroke, shape and connector begin with, and the
+/// calibration flow itself. The brush, colours, fill and hand of a new element are changed
+/// in the style panel and toolbar, so this section states where those live instead of
 /// duplicating them here.
 fn drawing_section(s: &AppState, p: &Palette) -> El {
     let hand = if s.mine_hand.is_some() {
@@ -772,6 +805,7 @@ fn drawing_section(s: &AppState, p: &Palette) -> El {
         .gap(6.0)
         .w_full()
         .child(smart_snap_row(s, p))
+        .child(hold_to_shape_row(s, p))
         .child(small(p, hand).w_full().wrap())
         .child(small(p, starts).w_full().wrap())
         .child(
@@ -1411,6 +1445,7 @@ mod settings_tests {
         // Drawing & input, AI & models, Agent connections.
         for key in [
             "settings-smart-snap",
+            "settings-hold-to-shape",
             "settings-calibrate",
             "settings-setup",
             "live-switch",
@@ -1517,6 +1552,40 @@ mod settings_tests {
             "the switch did not turn it back on"
         );
         assert_eq!(rt.state.status, "Smart snap on");
+    }
+
+    #[test]
+    fn the_hold_to_shape_switch_defaults_off_and_toggles_the_setting() {
+        let mut s = state();
+        s.modal = Modal::Settings;
+        assert!(
+            !s.settings.hold_to_shape,
+            "hold to shape defaults off, so a held stroke stays freehand"
+        );
+        let mut rt = rt_sized(s, 1200.0, 1600.0);
+        for needle in [
+            "Off by default",
+            "420 ms",
+            "stays freehand",
+            "Saves at once",
+        ] {
+            assert!(
+                any_text_contains(&rt, needle),
+                "hold-to-shape guidance is missing {needle:?}"
+            );
+        }
+        click(&mut rt, "settings-hold-to-shape");
+        assert!(
+            rt.state.settings.hold_to_shape,
+            "the switch did not turn hold to shape on"
+        );
+        assert_eq!(rt.state.status, "Hold to shape on");
+        click(&mut rt, "settings-hold-to-shape");
+        assert!(
+            !rt.state.settings.hold_to_shape,
+            "the switch did not turn hold to shape back off"
+        );
+        assert_eq!(rt.state.status, "Hold to shape off");
     }
 
     #[test]
