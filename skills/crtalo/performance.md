@@ -1,0 +1,38 @@
+# Performance and size budgets
+
+Use this reference to keep a drawing cheap to build, look at, save and export. Limits below are the server's (see the Limits/Errors/Warnings tables in `tools.md` for the full list); the budgets are how to stay comfortably inside them.
+
+## Stroke and element budgets
+
+- Hand drawings: a simple animal 15–60 strokes, an object 10–40, a person 30–60, a detailed animal up to about 90. More strokes do not make it better — clumps of fur at the turns of a form, not a fringe everywhere.
+- One `draw` call: at most 200 strokes. One stroke: `d` at most 20,000 bytes, at most 4,000 points. A document holds at most 10,000 elements.
+- Prefer `d` with `C`/`Q` curves for organic lines over thousands of `points`; with `points`, one every 15–30 units where the line bends is enough. A long curve with too few points raises `few_points` and looks angular; a stroke with points everywhere costs save, look and replay time for no visible gain.
+- Split long work by stage and group (one `draw` per object), so a failed call loses one object, not the picture.
+
+## Batching beats chatter
+
+- Every ordinary call round-trips the service and re-validates the drawing. Prefer one `shapes` call with many shapes/arrows, one `fill` with many `fills`, one `layout_align`/`tidy`/`revise` with many ids, over dozens of single edits. With `script`, the same rule at program scale (see `automation.md`): large chunks per call, then correct.
+- Read cheaply: `get_state` summary by default; `detail: "full"` or `ids`/`region` only when you need styles, parents, ERD field ids or bindings. In a script, `canvas.state()` is the summary and `canvas.element(id)` is one element — do not pull full state per element.
+- `look` renders a picture every time. Look at stage boundaries and before finishing, not after every stroke. In a script at most six look pictures come back; make them count.
+
+## Colour and fill cost
+
+- Marker fills clip to their region; a region too intricate for the clipping budget raises `marker_clip_budget` and paints as one wash. Fewer points and fewer tight turns in a fill region are both cheaper and prettier.
+- A fill region must close: strokes meeting end to start within 40 units. Chasing a gap with many tiny strokes costs more than extending one stroke or passing a closed SVG path.
+- Solid fills hide what is under them (`covers_ink`); marker passes are translucent. Choose the cheaper-looking correct one first (see `hand-drawing.md`).
+
+## Pictures, saves and exports
+
+- Images: PNG/JPEG/WebP/SVG, each at most 32 MB (SVG 4 MB), at most 8,192 px per side and 48 megapixels total — checked before a picture is stored. Do not place images you will not show; every placed image rides in the saved file when the drawing embeds (all new editor drawings and every service save do), and in the shared embedded cache while open.
+- Saving an embedded drawing rewrites each image's base64 text (cached, not re-encoded, up to a 512 MiB text cache). Very image-heavy drawings save slower; that is inherent, so keep placed pictures to the ones the drawing uses.
+- Exports: stills default to a 1,600 px longer side (wide stills up to 4,096 px so the short side is readable); `scale` is 0.05–8 and `width`/`height` are 16–4,096 px. Asking for more pixels than the crop needs buys file size, not clarity.
+- Video replays reconstruct every stroke: long durations and many strokes take real time (a 12 s replay of a 63-stroke drawing took about 5 s on a release build). Choose `seconds` (2–300) or `speed` (0.25–10), not both; if a render is slow, shorten `seconds` or lower the stroke count — and `wait` again while `running` rather than submitting a second export.
+- Jobs: at most four run at once on the service; a fifth is refused until one finishes. Do not pile up exports.
+
+## When a result is slow or refuses
+
+- `has 201 items; send at most 200 per call` — split the call.
+- `must be at most 20000 bytes` / `has 4500 points` — split the stroke, or simplify with curves.
+- `marker_clip_budget` — simplify the region (above).
+- `small` coverage, `off_canvas`, overlaps — composition problems, not performance problems; fixing them with `revise` is cheaper than rebuilding.
+- A refused ordinary call changes nothing and spends no revision: fix all listed problems and resend. A `script` failure may keep earlier work — check `kept`/`rolled_back` before repeating anything (see `automation.md`).
