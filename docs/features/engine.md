@@ -83,9 +83,11 @@ its RSS cap, or was started with a different runtime/bundle is stopped, killed a
 before its slot is reused; dropping a worker process always kills and reaps it, so no worker
 outlives its slot. Queue wait (key lock + worker wait) is reported as `queue_ms`.
 
-At the service layer, `script_call` no longer takes the global canvas lock for the whole run:
-the per-document file lock (taken by every mutating call on that drawing) is what serializes
-one drawing against its other calls, while scripts on other drawings proceed in parallel.
+At the service layer, `script_call` (headless/script_tx.rs) never takes a global canvas
+lock: the drawing's own lock plus the per-document file lock (taken by every mutating
+call on that drawing) serialize one drawing against its other calls, while scripts on
+other drawings proceed in parallel. A drawing open in a window delegates to the
+window's scoped runner instead (docs/features/scoped.md); previews of it are refused.
 
 ## Granular clear
 
@@ -134,9 +136,11 @@ together or not at all.
 - Rust unit tests in `script.rs` (picture bound, warnings current/historical, caught errors,
   granular clear, sizes/versions) and `script_ts.rs` (real bundle, pool parallelism,
   same-key serialization, crash recovery, hang recovery, protocol rules).
-- Service-level tests in `headless.rs`: scripts on two drawings rendezvous in parallel
+- Service-level tests in `headless/tests.rs` (script_call lives in
+  `headless/script_tx.rs`): scripts on two drawings rendezvous in parallel
   through a fake engine; clears persist only with their checkpoint; a crashing runtime fails
-  cleanly and the next script recovers.
+  cleanly and the next script recovers; a live drawing's script delegates to its window
+  while preview:true/apply_preview stay headless-only.
 - TS tests in `script-engine/test/` (`bun test`): protocol, sessions (including the session
   budget), memory, layout, loop. Rebuild the committed bundle with `bun run build` after
   changing `script-engine/src/`.

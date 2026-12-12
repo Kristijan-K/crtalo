@@ -245,19 +245,26 @@ impl ScopedScriptSession {
         // Snapshot for the size guard below: the engine already rolls a failed run back, so
         // this only matters if a successful run leaves an oversized memory/session behind.
         let before = draft.clone();
-        let library = parsed
-            .library
-            .clone()
-            .unwrap_or_else(|| self.context.library.clone());
+        let clear_library = parsed.clear.iter().any(|c| c == "library");
+        let library = if clear_library {
+            String::new()
+        } else {
+            parsed
+                .library
+                .clone()
+                .unwrap_or_else(|| self.context.library.clone())
+        };
         let context = script::Context {
             library: library.clone(),
             memory: self.context.memory.clone(),
             session: self.context.session.clone(),
             reset: parsed.reset,
-            library_given: parsed.library.is_some() || self.context.library_given,
+            library_given: parsed.library.is_some() || self.context.library_given || clear_library,
+            clear_memory: parsed.clear.iter().any(|c| c == "memory"),
+            clear_library,
+            clear_declarations: parsed.clear.iter().any(|c| c == "declarations"),
             key: self.context.key.clone(),
             keep: parsed.keep,
-            ..script::Context::default()
         };
         let mut scoped = ScopedHost {
             inner: host,
@@ -293,6 +300,10 @@ impl ScopedScriptSession {
             }
             map.insert("scoped".into(), json!(true));
             map.insert("scope".into(), json!(draft.scope.describe()));
+            if !parsed.clear.is_empty() {
+                map.insert("clear".into(), json!(parsed.clear));
+                map.insert("clear_persisted".into(), json!(ok || kept));
+            }
         }
         (result, ok, kept, logs)
     }
@@ -334,13 +345,14 @@ struct Parsed {
     reset: bool,
     keep: bool,
     revision: Option<u64>,
+    clear: Vec<String>,
 }
 
 /// The scoped call's arguments. Unlike the headless tool there is no id (the draft is the
 /// caller's), no finish/export/canvas_open of its own, and on_error defaults to rollback:
 /// an unsuccessful scoped program changes nothing unless it asks to keep its checkpoint.
 fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
-    let known = ["code", "library", "reset", "on_error", "revision"];
+    let known = ["code", "library", "reset", "on_error", "revision", "clear"];
     let mut problems = Problems::default();
     let Some(map) = arguments.as_object() else {
         problems.add("", "arguments must be an object");
@@ -373,6 +385,29 @@ fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
             false
         }
     };
+    // Granular clears, as in the headless tool: saved with this run's checkpoint only,
+    // so a rolled-back run clears nothing in the session either.
+    let mut clear: Vec<String> = Vec::new();
+    match map.get("clear") {
+        None | Some(Value::Null) => {}
+        Some(Value::Array(items)) => {
+            for item in items {
+                match item.as_str() {
+                    Some(name @ ("memory" | "library" | "declarations")) => {
+                        if !clear.iter().any(|held| held == name) {
+                            clear.push(name.to_owned());
+                        }
+                    }
+                    Some(other) => problems.add(
+                        "clear",
+                        format!("\"{other}\" is not one of memory, library, declarations"),
+                    ),
+                    None => problems.add("clear", "must be a list of strings"),
+                }
+            }
+        }
+        Some(_) => problems.add("clear", "must be a list such as [\"memory\"]"),
+    }
     let library = match map.get("library") {
         None | Some(Value::Null) => None,
         Some(Value::String(text)) if text.chars().count() <= script::MAX_LIBRARY => {
@@ -392,7 +427,7 @@ fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
     };
     let code = match map.get("code") {
         Some(Value::String(code)) => code.clone(),
-        None | Some(Value::Null) if library.is_some() => String::new(),
+        None | Some(Value::Null) if library.is_some() || !clear.is_empty() => String::new(),
         _ => {
             problems.add(
                 "code",
@@ -423,6 +458,14 @@ fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
     {
         problems.add("revision", "expected a whole number");
     }
+    if clear.iter().any(|c| c == "library")
+        && library.as_deref().is_some_and(|text| !text.is_empty())
+    {
+        problems.add(
+            "clear",
+            "library and clear: [\"library\"] conflict: give one or the other",
+        );
+    }
     problems.check()?;
     Ok(Parsed {
         code,
@@ -430,6 +473,7 @@ fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
         reset,
         keep,
         revision,
+        clear,
     })
 }
 
@@ -863,6 +907,66 @@ mod tests {
         );
         session.forget();
         assert!(session.library().is_empty() && session.memory_keys().is_empty());
+        off();
+    }
+
+    #[test]
+    fn granular_clears_apply_to_the_job_checkpoint_only() {
+        let _guard = test_lock();
+        let mut session = on();
+        let mut draft = editor();
+        let seeded = session.run(
+            &mut draft,
+            &json!({"code": "memory.set('a', 1); return helper()", "library": "function helper() { return 7 }"}),
+            &mut Recorder::default(),
+        );
+        assert!(!seeded.error, "{}", seeded.value);
+        assert_eq!(seeded.value["value"], json!(7));
+        // Clearing memory alone leaves the library working in this job.
+        let cleared = session.run(
+            &mut draft,
+            &json!({"code": "return [memory.get('a'), helper()]", "clear": ["memory"]}),
+            &mut Recorder::default(),
+        );
+        assert!(!cleared.error, "{}", cleared.value);
+        assert_eq!(cleared.value["value"], json!([null, 7]));
+        assert_eq!(cleared.value["clear"], json!(["memory"]));
+        assert_eq!(cleared.value["clear_persisted"], true);
+        // A rolled-back run clears nothing: the library survives in the job. (Scoped
+        // runs default to rollback, and the cleared library is gone within that run,
+        // so helper() itself is what fails it.)
+        let failed = session.run(
+            &mut draft,
+            &json!({"code": "return helper()", "clear": ["library"]}),
+            &mut Recorder::default(),
+        );
+        assert!(failed.error, "{}", failed.value);
+        assert_eq!(failed.value["clear_persisted"], false);
+        let still = session.run_code(&mut draft, "return helper()", &mut Recorder::default());
+        assert!(!still.error, "{}", still.value);
+        assert_eq!(still.value["value"], json!(7));
+        // A clear-only call (no code) drops the library for the job.
+        let gone = session.run(
+            &mut draft,
+            &json!({"clear": ["library"]}),
+            &mut Recorder::default(),
+        );
+        assert!(!gone.error, "{}", gone.value);
+        assert_eq!(gone.value["clear_persisted"], true);
+        let broken = session.run_code(&mut draft, "return helper()", &mut Recorder::default());
+        assert!(broken.error, "{}", broken.value);
+        // Bad clears, a library/clear conflict and a preview flag are all refused
+        // before anything runs: previews stay headless-only, never bypassed here.
+        for arguments in [
+            json!({"code": "return 1", "clear": ["bogus"]}),
+            json!({"code": "return 1", "clear": "memory"}),
+            json!({"code": "return 1", "clear": [1]}),
+            json!({"code": "return 1", "library": "function g() {}", "clear": ["library"]}),
+            json!({"code": "return 1", "preview": true}),
+        ] {
+            let refused = session.run(&mut draft, &arguments, &mut Recorder::default());
+            assert!(refused.error, "{arguments}: {}", refused.value);
+        }
         off();
     }
 }

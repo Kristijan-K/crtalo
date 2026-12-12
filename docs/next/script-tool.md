@@ -40,8 +40,11 @@ Environment=CRTALO_SCRIPT=1
 { "name": "script", "input": { "id": "drawing id", "revision": 7, "code": "JavaScript, at most 200000 characters" } }
 ```
 
-`id`, `revision` and `code` are required. A drawing open in a live window is refused (v1 is headless only):
-"script works on headless drawings; this one is open in a window, so use the normal tools".
+`id`, `revision` and `code` are required (code may be omitted with `library` or a
+`clear` list). A drawing open in a live window delegates to that window's scoped
+runner when scripting is enabled in the window process too (see
+`docs/features/scoped.md`); `preview: true` and `apply_preview` on it are refused
+instead of delegated.
 
 Success (text content, JSON):
 

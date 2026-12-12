@@ -8,24 +8,59 @@ use super::dispatch::split_id;
 use super::persistence::{
     checksum, commit, dir, document_path, drawing_host, failure, load, write_preview, write_review,
 };
-use crate::canvas_api::{Draft, Host, Picture, script};
+use crate::canvas_api::{Draft, Host, Picture, live, script};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 /// The `script` tool: one program, one transaction, one save. Off unless CRTALO_SCRIPT is on (docs/next/script-tool.md).
 pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
-    let (id, rest) = split_id(args)?;
+    let (id, mut rest) = split_id(args)?;
     let window = s
         .live
         .lock()
         .map_err(|_| failure("Live canvas unavailable"))?
         .get(&id)
         .cloned();
-    if window.is_some() {
-        return Err(failure(
-            "script works on headless drawings; this one is open in a window, so use the normal tools",
-        ));
+    if let Some(window) = window {
+        // Scoped live script (docs/features/scoped.md): a drawing open in a window runs
+        // through the window's own scoped runner, which rechecks that scripting is
+        // enabled in its process, the revision, claim scope and locks, and refuses file
+        // and generation access; its in-memory per-draft session never touches this
+        // drawing's script sidecars. Previews are the exception: preview:true and
+        // apply_preview stay headless-only and are refused here, never delegated, so a
+        // dry run can never quietly become a real run in the window.
+        if matches!(
+            rest.get("apply_preview")
+                .or_else(|| rest.get("preview_token")),
+            Some(Value::String(_))
+        ) {
+            return Err(failure(
+                "apply_preview works on headless drawings; this one is open in a window, so make the edit there with the normal tools",
+            ));
+        }
+        match super::preview::flag(&rest) {
+            Ok(true) => {
+                return Err(failure(
+                    "preview:true is not supported for a drawing open in a window; close the window or open a headless copy. Live and editor previews are not implemented yet.",
+                ));
+            }
+            Ok(false) => {
+                if let Some(map) = rest.as_object_mut() {
+                    map.remove("preview");
+                }
+            }
+            Err(e) => return Err(failure(e)),
+        }
+        return match live::call(&window, &id, "script", &rest) {
+            Ok(answer) => Ok(answer),
+            Err(error) => {
+                if let Ok(mut windows) = s.live.lock() {
+                    windows.remove(&id);
+                }
+                Err(failure(error))
+            }
+        };
     }
     // Applying a preview through the script tool (for compact clients that have no
     // apply_preview tool): the token binds the revision, and nothing runs again.

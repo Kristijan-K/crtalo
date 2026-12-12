@@ -660,7 +660,7 @@ Answer on success: `ok` true, `value`, `logs`, `calls`, `warnings` and `revision
 
 Answer on failure: `isError` true, `ok` false, and `error` with `kind` and `message`; `location` (`line`, `column`), `failed_call`, `warnings` and `caught_errors` (tool errors the program caught) are included when known. Each warning is tagged `when`: `"current"` when it still describes the saved drawing (success or `kept`), `"historical"` when the run rolled back. With `kept: true` the work before the error was saved; use the returned `revision`. With `rolled_back: true` nothing was saved and `revision` is unchanged.
 
-A program cannot call `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy` or `open_in_editor`. A drawing open in a live window is refused: use the normal tools for it.
+A program cannot call `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy` or `open_in_editor`. A drawing open in a live window runs through that window's scoped runner instead (when scripting is enabled in the window process too): no sidecars are read or written, and `preview: true` / `apply_preview` on it are refused rather than delegated. A run that changes only the saved sidecars (library, memory or session) still moves the revision by one, so an edit based on the old revision is stale.
 
 ### `apply_preview`
 

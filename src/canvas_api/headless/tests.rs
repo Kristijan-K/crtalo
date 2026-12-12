@@ -643,6 +643,97 @@ fn two_live_chats_in_one_window_get_separate_ids_that_route_to_their_own_drawing
     let _ = fs::remove_dir_all(root);
 }
 
+#[test]
+fn a_live_drawings_script_call_delegates_to_the_window_and_preview_stays_headless_only() {
+    // The window-side gate is process-wide in tests; hold the scoped lock so no other
+    // scoped test flips it underneath this bridge.
+    let _guard = crate::canvas_api::scoped_script::test_lock();
+    crate::canvas_api::scoped_script::force_scoped_on(Some(true));
+    let (service, windows, root) = live_service();
+    let mut bridge = live::LiveBridge::in_directory(windows, Arc::new(Mutex::new(None)));
+    bridge.enable("Fake window").unwrap();
+    let asked = std::thread::spawn({
+        let service = service.clone();
+        move || tool(&service, "canvas_open", &json!({"live":true})).unwrap()
+    });
+    match bridge.wait_event(Duration::from_secs(5)) {
+        Some(live::LiveEvent::Open { reply, .. }) => {
+            reply
+                .send(Ok(live::LiveScene {
+                    document: Document::default(),
+                    revision: 0,
+                    selection: vec![],
+                    pointer: [0.0, 0.0],
+                    window: [1200.0, 800.0],
+                    dark: false,
+                    assets: None,
+                    claim: None,
+                    other_claims: vec![],
+                }))
+                .unwrap();
+        }
+        other => panic!("{other:?}"),
+    }
+    let opened = asked.join().unwrap();
+    assert!(opened.get("isError").is_none(), "{opened}");
+    let id = reply_json(&opened)["id"].as_str().unwrap().to_owned();
+    script::force_enabled(Some(true));
+    let script = |args: Value| {
+        let mut args = args;
+        args["id"] = json!(id);
+        run(&service, "script", args)
+    };
+    // preview:true and apply_preview are refused at this gate and never delegated:
+    // a dry run must not quietly become a real run in the window.
+    let previewed = script(
+        json!({"revision":0,"preview":true,"code":"canvas.shapes({shapes:[{id:'s1',kind:'rect',at:[10,10],box:[40,30]}]})"}),
+    );
+    assert!(
+        previewed
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("preview:true is not supported for a drawing open in a window"),
+        "{previewed:?}"
+    );
+    let applied = script(json!({"revision":0,"apply_preview":"tok"}));
+    assert!(
+        applied
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("apply_preview works on headless drawings"),
+        "{applied:?}"
+    );
+    // A normal call delegates over the real bridge: the window runs it scoped, the
+    // shape is staged in its draft and the job memory round-trips.
+    let ran = script(json!({"revision":0,"code":"canvas.shapes({shapes:[{id:'s1',kind:'rect',at:[10,10],box:[40,30]}]}); memory.set('k','v'); return canvas.ids()"})).unwrap();
+    assert_eq!(ran["value"], json!(["s1"]), "{ran}");
+    assert_eq!(ran["scoped"], true, "{ran}");
+    // preview:false is an ordinary call (the flag is stripped before delegating).
+    let plain = script(json!({"preview":false,"code":"return memory.get('k')"})).unwrap();
+    assert_eq!(plain["value"], json!("v"), "{plain}");
+    // With scripting off in the window process the same headless call is refused at
+    // the window gate and the draft (and its job memory) survives untouched.
+    crate::canvas_api::scoped_script::force_scoped_on(Some(false));
+    let refused = script(json!({"code":"memory.set('k','x'); return 1"}));
+    assert!(
+        refused
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("not enabled"),
+        "{refused:?}"
+    );
+    crate::canvas_api::scoped_script::force_scoped_on(Some(true));
+    let still = script(json!({"code":"return [memory.get('k'), canvas.ids()]"})).unwrap();
+    assert_eq!(still["value"], json!(["v", ["s1"]]), "{still}");
+    script::force_enabled(None);
+    crate::canvas_api::scoped_script::force_scoped_on(None);
+    bridge.disable();
+    let _ = fs::remove_dir_all(root);
+}
+
 fn run(service: &Service, name: &str, args: Value) -> Result<Value, Value> {
     let response = tool(service, name, &args).unwrap();
     let value = serde_json::from_str(response["content"][0]["text"].as_str().unwrap()).unwrap();

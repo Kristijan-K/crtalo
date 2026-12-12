@@ -947,7 +947,7 @@ fn script_tool() -> Value {
         "inputSchema": object(&["id", "revision"], json!({
             "id": text("Drawing id"),
             "revision": {"type":"integer","description":"Latest revision"},
-            "code": {"type":"string","maxLength":200000,"description":"JavaScript program, at most 200000 characters; required unless library is given"},
+            "code": {"type":"string","maxLength":200000,"description":"JavaScript program, at most 200000 characters; required unless library or clear is given"},
             "library": {"type":"string","maxLength":100000,"description":"Helper functions kept with the drawing and run when a session is built"},
             "reset": {"type":"boolean","description":"start a fresh session: drop the top-level declarations kept from earlier calls"},
             "preview": {"type":"boolean","description":"dry-run: save nothing; reply carries added/modified/deleted ids, warnings, before/after pictures and a preview_token to apply (requires on_error rollback)"},
@@ -972,10 +972,11 @@ fn scoped_script_tool() -> Value {
         "description": r##"Run a JavaScript program against this draft in one call, staying inside this run's scope (selection, region and locks). The program calls the drawing tools as functions on canvas with the same arguments as the direct tools (canvas.shapes, canvas.revise, canvas.get_state, canvas.look, canvas.draw, canvas.fill, canvas.letter, canvas.place, canvas.pins, canvas.callouts, canvas.layout_align, canvas.tidy, canvas.diagram, canvas.picture, canvas.edit_content, canvas.timeline_edit, canvas.chart_edit), each returning that tool's result and throwing a catchable Error on failure. console.log lines come back in logs; return a value to get it back. A failed program rolls back everything it did unless on_error is keep. Memory and a helper library stay in this job only and are never saved with the drawing. Scripts cannot read files, generate images, export, open or finish a drawing, or call script itself. Changes preview like any other call and reach the canvas as the run's one undo step at finish. No timers, fetch or imports; 20 s, 2000 calls. Example: canvas.shapes({shapes:[{id:'b1',kind:'rect',at:[0,0],box:[100,60],label:'Step 1'}]}); return memory.get('done')"##,
         "inputSchema": object(&[], json!({
             "revision": {"type":"integer","description":"The draft revision from get_state or the last call; when given it must match, or nothing runs"},
-            "code": {"type":"string","maxLength":200000,"description":"JavaScript program, at most 200000 characters; required unless library is given"},
+            "code": {"type":"string","maxLength":200000,"description":"JavaScript program, at most 200000 characters; required unless library or clear is given"},
             "library": {"type":"string","maxLength":100000,"description":"Helper functions kept for this job only and run when a session is built; empty string clears them for this job"},
             "reset": {"type":"boolean","description":"Start a fresh session for this job: drop declarations kept from earlier calls in this job"},
             "on_error": {"type":"string","enum":["keep","rollback"],"description":"rollback (default for scoped runs): a failed program changes nothing; keep: preserve what ran before the error, in this draft and this job's memory"},
+            "clear": {"type":"array","items":{"type":"string","enum":["memory","library","declarations"]},"description":"Granular clears kept with this run's checkpoint in this job only: memory empties the job memory, library drops the job library, declarations starts a fresh session. A rolled-back run clears nothing; code may be omitted for a clear-only call"},
         })),
         "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
     })
@@ -1266,7 +1267,10 @@ mod tests {
         // (its schema is built in auto_layout.rs). The script tool exists only with scripting
         // on, so its description (the jshelpers layout helpers and batch-first example) is
         // outside these caps. It grew by about 1,500 bytes more for edit previews: the
-        // apply_preview tool and the script tool's preview fields.
+        // apply_preview tool and the script tool's preview fields. Measured at the script stack
+        // consolidation: editor-off 41,196, headless-off 50,702, headless-on 55,709 (the script
+        // entry with its clear/engine_info/preview guidance is the 5,007-byte delta); the caps
+        // below keep a small headroom over those measured sizes.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 42_500, "{}", size(Profile::Editor));
         assert!(
@@ -1274,13 +1278,14 @@ mod tests {
             "{}",
             size(Profile::Headless)
         );
-        // With the script tool listed, its entry (clear, engine_info guidance) adds about
-        // 3,500 bytes over the bare list; the cap below covers that shape deliberately.
+        // With the script tool listed, its entry (jshelpers layout guidance, clear,
+        // engine_info and preview fields) adds 5,007 measured bytes over the bare list
+        // (55,709 on, 50,702 off); the cap below is that measured shape plus headroom.
         crate::canvas_api::script::force_enabled(Some(true));
         let with_script = size(Profile::Headless);
         crate::canvas_api::script::force_enabled(None);
         assert!(
-            with_script <= 52_000,
+            with_script <= 56_000,
             "headless tools with script: {with_script}"
         );
         for tool in tools(Profile::Headless) {
@@ -1434,7 +1439,7 @@ mod tests {
                     !props.contains_key("id"),
                     "a scoped draft needs no id: {props:?}"
                 );
-                for field in ["code", "library", "reset", "on_error", "revision"] {
+                for field in ["code", "library", "reset", "on_error", "revision", "clear"] {
                     assert!(props.contains_key(field), "missing {field}");
                 }
                 let text = tool["description"].as_str().unwrap();

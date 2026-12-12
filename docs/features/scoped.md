@@ -1,9 +1,10 @@
 # Scoped PsychoScript for the editor and live drafts
 
-Status: implemented in this branch for the editor Ask AI agent and the live bridge.
-The headless service needs the small delegation snippet at the end of this file after
-merge (the storage follow-up owns headless.rs); until then a live drawing's script call
-is refused by the headless service, while the window-side runner below is ready.
+Status: implemented for the editor Ask AI agent, the live bridge, and the headless
+service's live delegation (headless/script_tx.rs::script_call). A script call naming a
+drawing open in a window delegates to that window's scoped runner over the live
+bridge; preview:true and apply_preview on such a drawing are refused at the headless
+gate and never delegated (previews stay headless-only).
 
 ## What it is
 
@@ -41,11 +42,12 @@ cannot turn scripting on, and opening one never runs anything stored beside it.
 
 Editor/live shape (no id):
 
-    {"code": "..."}                                  # required unless library is given
+    {"code": "..."}                                  # required unless library or clear is given
     {"revision": 3, "code": "..."}                   # optional; must match the draft
     {"library": "function helper() {...}", "code": "..."}
     {"on_error": "keep", "code": "..."}              # default is rollback here
     {"reset": true, "code": "..."}                   # fresh session for this job
+    {"clear": ["memory","library","declarations"]}  # clear-only call; code may be omitted
 
 - revision, when given, must equal the draft's revision (the editor/live revision of
   the frozen base, from get_state or the live open reply). A stale revision refuses
@@ -55,13 +57,19 @@ Editor/live shape (no id):
   no strokes. With "keep", what ran before the error stays in the draft and the job's
   memory/session, previewed like any other kept work, and the reply says kept:true.
 - reset drops this job's saved TypeScript declarations, as headless reset does.
+- clear:["memory","library","declarations"] clears those pieces of this job's in-memory
+  state with the run's checkpoint, exactly as headless clear does for the saved sidecars:
+  a rolled-back run clears nothing and the reply says clear_persisted:false. A preview
+  field is not a scoped field at all: it is refused as unknown, never run as a real call.
 - Unknown fields, a non-string code, an over-long code/library, and a bad on_error or
   revision refuse the call before anything runs.
 
 The program surface is the headless one minus the doors a scoped draft must not open:
 canvas.shapes/revise/draw/fill/letter/place/pins/scenes/callouts/layout_align/tidy/
 diagram/picture/edit_content/timeline_edit/chart_edit/get_state/look, plus
-canvas.state/element/query/ids, canvas.erase, layout.row/column/grid/center, memory
+canvas.state/element/query/ids, canvas.erase, the layout helpers (row/column/grid/center/
+stack/wrap/flow/tree/graph/radial/fit/distribute/measureText/avoidCollisions/
+routeOrthogonal, docs/features/jshelpers.md), canvas.auto_layout, memory
 and console.log. There is no canvas.script (no recursion: it is simply not defined),
 no canvas.finish/canvas_open/export, and no canvas.generate_image.
 
@@ -151,47 +159,24 @@ Rules for the panel builder:
   ScopedRun.logs (run_console forwards each line to your callback after the bounded
   run finishes).
 
-## Follow-up needed after merge: headless live delegation
+## Headless live delegation (implemented, headless/script_tx.rs)
 
-src/canvas_api/headless.rs is owned by the storage follow-up and is intentionally
-untouched here. Today its script_call refuses live ids. After merge, replace that
-refusal block in script_call (the block that looks up s.live by id and returns the
-"script works on headless drawings" error) with the delegation drawing_call already
-uses for ordinary live tools:
+script_call looks the id up in the live registry first. For a drawing open in a
+window it delegates with live::call(window, id, "script", rest), exactly like
+drawing_call delegates ordinary tools, and drops the window registration if the
+call errors at the transport. It does not add "script" to drawing_call's list.
+rest carries revision/code/library/reset/on_error/clear from the headless-shaped
+call; the window rechecks scripting enabled in its own process, the revision,
+claim scope and locks, and refuses file/generation access. Its in-memory
+per-draft session never touches the drawing's script sidecars.
 
-    let window = s
-        .live
-        .lock()
-        .map_err(|_| failure("Live canvas unavailable"))?
-        .get(&id)
-        .cloned();
-    if let Some(window) = window {
-        // Scoped live script (docs/features/scoped.md): rest already has the
-        // headless-only id removed by split_id. The window rechecks that scripting
-        // is enabled in its own process, the revision, claim scope and locks, and
-        // refuses file/generation access; its in-memory per-draft session never
-        // touches this drawing's script sidecars.
-        return match live::call(&window, &id, "script", &rest) {
-            Ok(answer) => Ok(answer),
-            Err(error) => {
-                if let Ok(mut windows) = s.live.lock() {
-                    windows.remove(&id);
-                }
-                Err(failure(error))
-            }
-        };
-    }
-
-Notes for that follow-up:
-
-- Do not add "script" to drawing_call's tool list; script_call above it is the only
-  entry, and it now delegates before the headless revision/sidecar path.
-- rest carries revision/code/library/reset/on_error from the headless-shaped call, all
-  of which the window-side runner validates itself. The window refuses when scripting
-  is off in its process, so enabling only the service is not enough to run one.
-- script can never finish a draft, so no finish/bookkeeping branch is needed here.
-- The live call timeout (CALL_TIMEOUT, 120 s) comfortably bounds an engine run
-  (20 s budget plus render time for any looks the program makes).
+Two refusals happen at the headless gate before any delegation, so a preview can
+never become a real window run: preview:true gets the same "not supported for a
+drawing open in a window" refusal previews get elsewhere, and an apply_preview /
+preview_token gets the headless-only apply refusal. preview:false is stripped
+from rest and delegated as an ordinary call. Scripting off in the service means
+the script tool is not even routed; scripting off in the window means the
+delegated call is refused there and the draft survives.
 
 ## Tests
 
@@ -205,5 +190,12 @@ Notes for that follow-up:
 - src/canvas_api/live.rs (bridge boundary over its registration socket): disabled
   refusal leaves the draft alive, enabled script stays inside its claim, finish
   commits as one undo step.
+- src/canvas_api/scoped_script.rs: granular clear applies to the job checkpoint only
+  (a rolled-back run clears nothing); a preview field is refused as unknown.
+- src/canvas_api/headless/tests.rs (headless gate over the real live bridge): a live
+  drawing's script call delegates to the window, preview:true and apply_preview are
+  refused before delegation, preview:false delegates normally, and disabling
+  scripting in the window refuses the delegated call while the draft and its job
+  memory survive.
 - src/canvas_api/schema.rs: scoped tool listed for editor/live only when enabled, no
   id field, honest wait wording.

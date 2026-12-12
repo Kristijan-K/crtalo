@@ -85,3 +85,8 @@ evicts the oldest.
   also moves the drawing revision by one, previewed or not, so a following edit
   based on the older revision is refused as stale instead of silently landing
   on top of the new script state.
+- A previewed `clear: ["memory", "library", "declarations"]` rides the token's
+  sidecar checkpoint: the preview answer echoes `clear` with
+  `clear_persisted: false` (nothing is saved yet), and applying the token
+  persists the cleared pieces exactly as previewed. If a real run moves the
+  sidecars first, the token is stale and its cleared checkpoint never replays.
