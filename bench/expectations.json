@@ -294,6 +294,145 @@
       "png": "import-diagrams.png"
     }
   },
+  "inspector-repair": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.get_state",
+        "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.inspect",
+        "value": 2
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.revise",
+        "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.summary.total",
+        "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.summary.blocking",
+        "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.findings[0].code",
+        "value": "text_clipped"
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.findings[0].severity",
+        "value": "blocking"
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.findings[0].ids[0]",
+        "value": "step2"
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.findings[0].details.lines_needed",
+        "value": 4
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.findings[0].details.lines_shown",
+        "value": 3
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.findings[0].details.needed_height",
+        "value": 133
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.findings[0].fix.tool",
+        "value": "revise"
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.findings[0].fix.replace[0].id",
+        "value": "step2"
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.findings[0].fix.replace[0].box[0]",
+        "value": 280
+      },
+      {
+        "op": "eq",
+        "path": "results[4].result.findings[0].fix.replace[0].box[1]",
+        "value": 133
+      },
+      {
+        "op": "eq",
+        "path": "results[6].result.summary.total",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "results[6].result.summary.blocking",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "results[6].result.summary.warning",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "results[6].result.summary.info",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "results[8].result.finished",
+        "value": true
+      },
+      {
+        "op": "eq",
+        "path": "results[8].result.warnings",
+        "value": []
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].label",
+        "value": "Prepare the launch checklist and customer announcement"
+      }
+    ],
+    "labels_present": [
+      "Autumn launch plan",
+      "Prepare the launch"
+    ],
+    "min_elements": 6,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "inspector-repair.png"
+    }
+  },
   "large-document-bulk-edit": {
     "assertions": [
       {
@@ -404,6 +543,21 @@
         "op": "eq",
         "path": "meta.model_called",
         "value": false
+      },
+      {
+        "op": "eq",
+        "path": "results[5].result.finished",
+        "value": true
+      },
+      {
+        "op": "eq",
+        "path": "results[5].result.warnings",
+        "value": []
+      },
+      {
+        "op": "eq",
+        "path": "meta.warning_count",
+        "value": 0
       }
     ],
     "labels_present": [
@@ -437,6 +591,16 @@
         "op": "eq",
         "path": "meta.tool_counts.diagram",
         "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "results[5].result.finished",
+        "value": true
+      },
+      {
+        "op": "eq",
+        "path": "results[5].result.warnings",
+        "value": []
       }
     ],
     "labels_present": [
@@ -501,6 +665,16 @@
         "op": "eq",
         "path": "results[-1].result.status",
         "value": "succeeded"
+      },
+      {
+        "op": "eq",
+        "path": "results[10].result.finished",
+        "value": true
+      },
+      {
+        "op": "eq",
+        "path": "results[10].result.warnings",
+        "value": []
       }
     ],
     "labels_present": [
@@ -545,6 +719,11 @@
         "op": "eq",
         "path": "meta.tool_counts.pins",
         "value": 1
+      },
+      {
+        "op": "eq",
+        "path": "results[7].result.finished",
+        "value": true
       }
     ],
     "min_elements": 2,
@@ -664,6 +843,16 @@
         "op": "contains",
         "path": "results[4].result.full_elements[*].style.fill",
         "value": "#f3f0ff"
+      },
+      {
+        "op": "eq",
+        "path": "results[6].result.finished",
+        "value": true
+      },
+      {
+        "op": "eq",
+        "path": "results[6].result.accepted[0].code",
+        "value": "missing_colour"
       }
     ],
     "labels_present": [
@@ -823,6 +1012,11 @@
         "op": "contains",
         "path": "document.elements[*].label",
         "value": "Team lead"
+      },
+      {
+        "op": "eq",
+        "path": "results[9].result.finished",
+        "value": true
       }
     ],
     "labels_present": [

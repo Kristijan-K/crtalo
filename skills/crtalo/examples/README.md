@@ -45,6 +45,7 @@ For a multi-call script example covering persistent helpers and recovery after a
 | `annotate-screenshot.json` | Annotate mode: a picture, a grid look, a circle tied to the picture, a note |
 | `checkout-plan.json` | One `create_drawing` call, then `wait`, `get_drawing` and `canvas_open` on the job |
 | `import-diagrams.json` | Imports: a Mermaid flowchart sized with `box`, an SQL schema and a CSV table, each at its top-left `at`; then `look` and an export |
+| `inspector-repair.json` | Quality inspection and repair: `get_state` reads a box whose label is clipped, `inspect` reports the blocking `text_clipped` finding with its exact taller box as the suggested fix, one `revise` applies that fix verbatim, a second `inspect` proves the drawing clean, then `look`, `finish` and a PNG export |
 | `sales-chart.json` | A combo bar+line chart with a right `y2` axis, `chart_edit`, mark-bound callout and pin, and a speed-driven replay |
 | `feature-tour-scenes.json` | Two chapters framed with `scenes` (`hold`, `speed`, `transition`) for presentation mode (`F5`) and a captioned scene-camera replay |
 | `presentation-five-slides.json` | A five-slide deck, each slide designed differently, with per-slide `scenes` timing/transitions, private speaker `notes`, slide `intro` configuration read back through `get_state`, a PNG still and a one-page-per-scene PDF |
@@ -77,11 +78,10 @@ New examples are added **after** the API they show exists and is documented in `
 6. Add an entry to `bench/expectations.json`: minimum elements/looks, exports that must produce files, a `reference` (PNG name under `bench/references/`, tolerance and max differing share), meaningful `assertions` over document/results/meta (for `script` examples also set `"requires_script": true`; for deliberate failures set `expected_failures` as above, never just let a call fail), and `engine` only when the example is engine-specific (`"ts"`/`"rust"`; portable script examples leave it null). Generate the reference with `bench/run.py examples --only <name> --update-references`, eyeball the PNG, then run `bench/run.py validate` plus `bench/run.py examples --only <name>` without update flags.
 7. Prefer ordinary tools in examples. A `script` example is welcome when the script tool is the point (bulk query/edit, restyling, recovery): keep the program portable (declare helpers in the program or the drawing `library`, progress in `memory`; do not rely on TS-only persistent declarations in a shipped example), say `CRTALO_SCRIPT=1` in its `about`, and put engine-specific variants in `bench/fixtures/` (which carry their own assertions and reference images under `bench/fixtures/references/`).
 
-### Reserved: the next two examples
+### Reserved: the next example
 
-Two more skill examples are planned after the API wave that adds their features; they are not stubs to fill in early. When their APIs exist and are documented, add them in exactly this format (same JSON shape above, one file each, registered in `src/canvas_api/skill.rs`, row in the table, expectations entry with reference + assertions, reference PNG generated and eyeballed):
+One more skill example is planned after the API wave that adds its feature; it is not a stub to fill in early. When its API exists and is documented, add it in exactly this format (same JSON shape above, one file, registered in `src/canvas_api/skill.rs`, row in the table, expectations entry with reference + assertions, reference PNG generated and eyeballed):
 
 | Reserved file | Will show |
 |---|---|
 | `component-library.json` | Placing saved/components repeatedly (stamps or the component API) and editing instances without disturbing siblings |
-| `inspector-repair.json` | Reading a drawing with `get_state`, finding the defect the inspector reports, and repairing it in place |

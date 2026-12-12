@@ -1,0 +1,185 @@
+{
+  "title": "Repairing clipped text found by inspect",
+  "about": "Builds a three-step launch plan in which the middle box's label is taller than its box, reads the drawing back with get_state, looks at the cut label, then runs inspect: the inspector reports the clipped text as a blocking text_clipped finding whose fix names the exact taller box. Applies that suggested revise replace verbatim, re-runs inspect to prove the finding is gone, looks again, and finishes cleanly with a PNG export.",
+  "calls": [
+    {
+      "note": "Open a diagram canvas for a simple three-step plan. The brief names the steps so their labels are allowed.",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Launch plan repair",
+        "brief": "three-step launch plan diagram: pick the team, prepare the launch checklist and customer announcement, review weekly",
+        "mode": "diagram",
+        "size": [
+          1200,
+          800
+        ]
+      }
+    },
+    {
+      "note": "Build the plan: a title and three boxes linked left to right. The middle box is deliberately 120 units tall, too short for its four-line label at font_size 24, so its last line is cut off — the defect the inspector must find.",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "title",
+            "kind": "text",
+            "at": [
+              120,
+              120
+            ],
+            "box": [
+              960,
+              48
+            ],
+            "label": "Autumn launch plan",
+            "font_size": 36
+          },
+          {
+            "id": "step1",
+            "kind": "rect",
+            "at": [
+              120,
+              260
+            ],
+            "box": [
+              280,
+              120
+            ],
+            "label": "Pick the team",
+            "font_size": 24,
+            "fill": "#e7f5ff",
+            "color": "#1971c2"
+          },
+          {
+            "id": "step2",
+            "kind": "rect",
+            "at": [
+              460,
+              260
+            ],
+            "box": [
+              280,
+              120
+            ],
+            "label": "Prepare the launch checklist and customer announcement",
+            "font_size": 24,
+            "fill": "#fff4e6",
+            "color": "#e8833a"
+          },
+          {
+            "id": "step3",
+            "kind": "rect",
+            "at": [
+              800,
+              260
+            ],
+            "box": [
+              280,
+              120
+            ],
+            "label": "Review weekly",
+            "font_size": 24,
+            "fill": "#e6fcf5",
+            "color": "#0ca678"
+          }
+        ],
+        "arrows": [
+          {
+            "id": "a1",
+            "from": "step1",
+            "to": "step2"
+          },
+          {
+            "id": "a2",
+            "from": "step2",
+            "to": "step3"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Read the middle box back with get_state before judging it: its stored box is [280, 120] tall even though the label needs four lines.",
+      "tool": "get_state",
+      "arguments": {
+        "id": "$drawing",
+        "ids": [
+          "step2"
+        ]
+      }
+    },
+    {
+      "note": "Look at the plan: the middle box's last label line ('announcement') is cut off at the box edge.",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Run the inspector for clipped text. It measures the label as the renderer places it and reports one blocking text_clipped finding for step2 (3 of 4 lines show), whose fix is a revise replace giving step2 the needed height: box [280, 133].",
+      "tool": "inspect",
+      "arguments": {
+        "id": "$drawing",
+        "codes": [
+          "text_clipped"
+        ]
+      }
+    },
+    {
+      "note": "Apply the inspector's suggested fix verbatim: the same revise replace, with box [280, 133], and nothing else changed.",
+      "tool": "revise",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "replace": [
+          {
+            "id": "step2",
+            "box": [
+              280,
+              133
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "note": "Re-run the inspector over the whole drawing: the text_clipped finding is gone and the summary is completely clean (no findings at any severity).",
+      "tool": "inspect",
+      "arguments": {
+        "id": "$drawing"
+      }
+    },
+    {
+      "note": "Look again: all four lines of the middle label now show inside its box.",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish: with the blocking finding repaired, finish completes with no warnings.",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Launch plan with inspector-found clipped text repaired in place"
+      }
+    },
+    {
+      "note": "Export the repaired plan.",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "theme": "light"
+      }
+    }
+  ]
+}

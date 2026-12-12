@@ -75,7 +75,7 @@
       }
     },
     {
-      "note": "A numbered pin bound to the team-lead milestone, with its note. The milestone is unlabelled in the source, so the note ('Team lead', beside the pin) is the label and no timeline label is covered. There is no competing event label near 2016 either.",
+      "note": "A numbered pin bound to the team-lead milestone, with its note. The milestone is unlabelled in the source, so the note ('Team lead', beside the pin) is the label and no timeline label is covered. There is no competing event label near 2016 either. The pin colour is a darker red (#c92a2a) so its note text passes the 4.5:1 contrast check, where the default pin red is only about 4.3:1.",
       "tool": "pins",
       "arguments": {
         "id": "$drawing",
@@ -84,7 +84,8 @@
           {
             "on": "life",
             "mark": "lead",
-            "note": "Team lead"
+            "note": "Team lead",
+            "color": "#c92a2a"
           }
         ]
       }

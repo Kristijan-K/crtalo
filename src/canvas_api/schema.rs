@@ -196,7 +196,7 @@ fn revise() -> Tool {
                     "head":choice(Arrowhead::NAMES),
                     "tail":choice(Arrowhead::NAMES)
                 }), &[]), &["ids"]),
-                "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"}}), &["id"]),
+                "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"},"at":point(),"box":point()}), &["id"]),
                 "delete": ids(),
                 "duplicate": step(json!({"ids":ids(),"by":point(),"children":{"type":"boolean"},"group":{"type":"string"}}), &["ids"]),
                 "group": step(json!({"ids":ids(),"name":{"type":"string"}}), &["ids"]),
@@ -1237,11 +1237,13 @@ mod tests {
         // tool (the query filters, offset, limit and projection), then for auto_layout
         // (its schema is built in auto_layout.rs), and by about 1,500 bytes more for the
         // inspect tool (quality findings with paging) and its finish accept on the
-        // editor side. Caps re-measured after consolidation.
+        // editor side. Caps re-measured after consolidation (editor measured
+        // 43119 bytes (headless 51396), including the revise replace at/box fields that
+        // tools.md already documented and inspector fixes already use).
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 42_500, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 43_500, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 51_000,
+            size(Profile::Headless) <= 52_000,
             "{}",
             size(Profile::Headless)
         );

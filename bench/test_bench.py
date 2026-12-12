@@ -81,9 +81,9 @@ class ImagesTest(unittest.TestCase):
 
 class ExamplesValidationTest(unittest.TestCase):
     EXPECTED = {
-        "annotate-screenshot", "checkout-plan", "cloud-architecture",
+        "annotate-screenshot", "auto-layout-diagram", "checkout-plan", "cloud-architecture",
         "dashboard-linked-charts", "feature-tour-scenes", "fox-sleeping",
-        "import-diagrams", "large-document-bulk-edit", "login-sequence",
+        "import-diagrams", "inspector-repair", "large-document-bulk-edit", "login-sequence",
         "login-wireframe", "orders-erd", "presentation-five-slides",
         "sales-chart", "screenshot-pins-callouts", "script-restyle-existing",
         "script-rollback-recovery", "teapot-still-life", "timeline-milestones",
