@@ -2,14 +2,14 @@
 
 These are the tools of the `crtalo-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `script` (experimental).
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `auto_layout`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `script` (experimental).
 
 
 ## Rules for every call
 
 - `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list`, `stamps`, `import_copy` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
 - An element id and a group name cannot be the same word. A change that would make one is refused with a message that says so; a clash the drawing already had is left as it is.
-- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `layout_align`, `tidy`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
+- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `layout_align`, `tidy`, `auto_layout`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A refused ordinary tool call reports problems with a `path` and a `problem` and changes nothing. A `script` error can keep preceding operations; check `kept` versus `rolled_back` and use the returned revision before continuing. See `scripting.md`.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
@@ -31,6 +31,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `canvas_open` `size` | 50 to 20,000 on each side (default `[1200, 800]`) |
 | `layout_align` `gap` | 0 to 1,000 (default 24) |
 | `tidy` `ids` | 1 to 500 elements or group names, or one `region` |
+| `auto_layout` `ids` | 1 to 500 elements or group names, one `region`, the `selection`, or the whole drawing |
 | `timeline_edit` `ops` | 1 to 200 steps |
 | `chart_edit` `ops` | 1 to 100 steps |
 | `scenes` `set` | 1 to 50 scenes per call; `hold` 0 to 30 s; `speed` 0.25 to 10; `show_for` 0.5 to 120 s |
@@ -503,6 +504,32 @@ Runs the app's deterministic Region Tidy, not the AI Tidy. It snaps sizes and co
 Give exactly one of `ids` or `region`. Locked, hidden and rotated elements are skipped; lanes, frames and pictures keep their own geometry, and parents, field ids, labels and bound endpoints are kept. An empty `region` changes nothing and is not the whole canvas. A scope error leaves the drawing untouched and spends no revision. Use `layout_align` when you want to choose the row, column, gap or grid yourself; use the AI Tidy mode when a sketch should be redrawn rather than regularised.
 
 Answer: as for `draw`, plus `changed` (how many elements the engine changed) and `tidy` (`engine` and `scope`). A no-op answers `changed` 0 and a `note`.
+
+### `auto_layout`
+
+Runs a deterministic native layout engine over existing elements — no model, and the same input always gives the same positions. Engines: hierarchical `flow`, left-to-right dependency `graph`, `tree`, `mindmap`, `radial`, `swimlane`, `erd`, `sequence`, `grid` and `masonry`, or `auto` (the default) to infer one from lanes, ERD tables and edges. Elements stay editable shapes; nothing is flattened.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `ids` | Exact element ids or group names to lay out. Mutually exclusive with `region`. |
+| `region` | `[x, y, w, h]` in world units: lay out what is mostly inside it, starting at its top-left. Mutually exclusive with `ids`. |
+| `scope` | `selection`, `ids`, `region` or `drawing` (the whole drawing; the default when neither `ids` nor `region` is given). |
+| `kind` | `auto`, `flow`, `graph`, `tree`, `mindmap`, `radial`, `swimlane`, `erd`, `sequence`, `grid` or `masonry`. `graph` cycles are drawn as back edges, never looped. |
+| `direction` | `tb` (top-down, the default for `flow` and `tree`), `lr`, `rl` or `bt`; `graph` and `erd` default to `lr`. |
+| `gap` | Gap on both axes, 0 to 1,000 (default 48), when `h_gap` and `v_gap` are absent. |
+| `h_gap` | Horizontal gap, 0 to 1,000. |
+| `v_gap` | Vertical gap, 0 to 1,000. |
+| `columns` | Grid and masonry column count, 1 to 100; otherwise derived from `width`, then the element count. |
+| `at` | `[x, y]` top-left the layout starts at. |
+| `width` | Target width used to derive grid and masonry columns. |
+| `root` | One element id: the centre of a `mindmap` or `radial`, the root of a `tree`, or the first participant of a `sequence`. |
+| `preview` | Plan only: return `positions` and connector `routes` without changing anything or spending a revision. |
+| `route_connectors` | Reroute connectors bound to laid-out elements orthogonally around boxes (default true). |
+
+Locked and rotated elements never move and act as obstacles; lane and frame parents keep their children inside them (a lane or frame is resized only when it is itself in scope), element groups keep their internal spacing, and bindings are preserved. An empty `region` changes nothing. Use `tidy` to regularise what is already nearly placed and `layout_align` to choose a row, column or gap yourself.
+
+Answer: as for `draw`, plus `changed`, `preview`, `kind`, `direction`, `moved`, `rerouted` and `layout_warnings`. A preview answers `preview` true with `positions`, `routes` and `bounds` and changes nothing. Repeating a layout on its own output answers `changed` 0.
 
 ### `finish`
 

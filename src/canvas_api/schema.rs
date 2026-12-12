@@ -719,7 +719,7 @@ fn headless() -> Vec<Tool> {
                     "scope": {"description":"Live only: \"whole\", or one of {\"region\":[x,y,w,h]}, {\"scene\":\"id\"}, {\"elements\":[\"id\"]}. Default: the marked region, else whole.","anyOf":[{"const":"whole"},{"type":"object","properties":{"region":{"type":"array","items":{"type":"number"}},"scene":{"type":"string"},"elements":{"type":"array","items":{"type":"string"},"maxItems":500}},"additionalProperties":false}]},
                     "wait": {"type":"boolean","description":"Live only: queue rather than refuse when the area is busy."},
                     "accept_external": {"type":"boolean","description":"Owner-approved conflict recovery: adopt this exact file without merging; requires id, revision and external_digest"},
-                    "revision": {"type":"integer","description":"Recorded revision from the conflict, required with accept_external"},
+                    "revision": {"type":"integer","description":"Expected current revision; required for size, paper or mode changes, or conflict recovery"},
                     "external_digest": {"type":"string","description":"Exact digest from the reviewed conflict, required with accept_external"},
                     "folder": text("Your working directory, absolute. A new drawing is saved in <folder>/.crtalo/drawings and its exports in .crtalo/drawings/export"),
                     "file": text("With folder: open this .rune-canvas.json already in <folder>/.crtalo/drawings"),
