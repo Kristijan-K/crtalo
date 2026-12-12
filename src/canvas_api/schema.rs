@@ -341,10 +341,23 @@ pub(crate) fn components_tool(profile: Profile) -> Tool {
         "align": choice(Align::NAMES),
     });
     props[target] = text("Element id, or style id/name for update/remove style");
-    // Editor/live calls name the element `id`; `element_id` is the same name there and
-    // the only one that reaches a handler from inside a script (which strips `id`).
-    if !headless {
-        props["element_id"] = text("Element id, or style id/name for update/remove style");
+    if headless {
+        // Direct previews are a headless-service feature (apply_preview); the
+        // editor/live call path refuses preview:true by name. Read-only ops
+        // (list, get, export_library) refuse it too and change nothing.
+        props["preview"] = json!({"type":"boolean","description":"dry-run (mutating ops only): save nothing; reply carries added/modified/deleted ids, library_changes, warnings, before/after pictures and a preview_token to apply"});
+    } else {
+        // Editor/live calls name the element `id`; `element_id` is the same name there and
+        // the only one that reaches a handler from inside a script (which strips `id`).
+        // Scripts strip a top-level id (the run supplies the drawing's), so an
+        // instance-targeting components call made from a script names its
+        // element element_id; direct editor/live calls keep the legacy id.
+        // Both are offered, neither is required. Inside a script a top-level
+        // `id` is the drawing (stripped by normalization, never promoted), so
+        // `element_id` stands beside it even when the two differ.
+        props["element_id"] = text(
+            "Element id (alias of id; use this in scripts), or style id/name for update/remove style",
+        );
     }
     Tool {
         name: "components",
@@ -1297,6 +1310,66 @@ mod tests {
         ] {
             assert!(guide.contains(word), "guide does not mention {word}");
         }
+    }
+
+    #[test]
+    fn components_offers_element_id_everywhere_and_preview_only_headless() {
+        // Scripts strip a top-level id (the run supplies the drawing's), so a
+        // script's instance-targeting components call names its element
+        // element_id in every profile; the legacy editor/live id stays, and
+        // neither target is required (the op decides whether one is needed).
+        // The script-first editor lists no direct editing tools: components is
+        // reached as canvas.components inside script (the parity test pins the
+        // binding), while live still lists it directly.
+        assert!(
+            !tools(Profile::Editor)
+                .iter()
+                .any(|t| t["name"] == "components"),
+            "the script-first editor lists no direct components tool"
+        );
+        assert!(
+            crate::canvas_api::registry::script_names().contains(&"components"),
+            "canvas.components covers the editor"
+        );
+        for profile in [Profile::Live] {
+            let tool = tools(profile)
+                .into_iter()
+                .find(|tool| tool["name"] == "components")
+                .expect("components is offered");
+            let props = tool["inputSchema"]["properties"].as_object().unwrap();
+            assert!(props.contains_key("id"), "{profile:?} keeps the legacy id");
+            assert!(
+                props.contains_key("element_id"),
+                "{profile:?} offers the script-safe element_id"
+            );
+            assert!(
+                !props.contains_key("preview"),
+                "{profile:?} previews are refused by name, not offered"
+            );
+            let required = tool["inputSchema"]["required"].as_array().unwrap();
+            assert!(
+                !required.iter().any(|v| v == "id" || v == "element_id"),
+                "{profile:?} requires neither target: {required:?}"
+            );
+        }
+        // Headless: id is the drawing (required, with revision), element_id is
+        // the element, and preview is offered for the mutating ops.
+        let tool = tools(Profile::Headless)
+            .into_iter()
+            .find(|tool| tool["name"] == "components")
+            .expect("components is offered");
+        let props = tool["inputSchema"]["properties"].as_object().unwrap();
+        assert!(props.contains_key("element_id"), "headless element_id");
+        assert!(props.contains_key("preview"), "headless preview");
+        let required = tool["inputSchema"]["required"].as_array().unwrap();
+        assert!(
+            required.iter().any(|v| v == "id") && required.iter().any(|v| v == "revision"),
+            "headless drawing id and revision stay required: {required:?}"
+        );
+        assert!(
+            !required.iter().any(|v| v == "element_id" || v == "preview"),
+            "element_id and preview stay optional: {required:?}"
+        );
     }
 
     #[test]

@@ -1458,6 +1458,91 @@ mod tests {
         )
     }
 
+    /// The two engines must offer a program exactly the same canvas tools: the
+    /// TypeScript engine's registry (script-engine/src/protocol.ts) and the
+    /// Rust registry's engine tool names are one contract, and the committed
+    /// bundle the TS engine actually runs must carry every tool too. Drift
+    /// on any side fails here, instead of surfacing as a TypeError in a
+    /// program on the default engine.
+    #[test]
+    fn the_ts_engine_registry_matches_the_rust_one_and_the_committed_bundle() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("script-engine");
+        let protocol = std::fs::read_to_string(root.join("src/protocol.ts"))
+            .expect("script-engine/src/protocol.ts is readable");
+        let listed = protocol
+            .split("export const TOOLS = [")
+            .nth(1)
+            .and_then(|rest| rest.split("] as const").next())
+            .expect("protocol.ts declares TOOLS");
+        // Quoted names only, comments stripped: the block's comments name the
+        // shorthands in quotes too, and they are not tools.
+        let mut ts_tools: Vec<&str> = Vec::new();
+        for line in listed.lines() {
+            let line = line.split("//").next().unwrap_or(line);
+            let mut rest = line;
+            while let Some(open) = rest.find('"') {
+                let Some(close) = rest[open + 1..].find('"') else {
+                    break;
+                };
+                ts_tools.push(&rest[open + 1..open + 1 + close]);
+                rest = &rest[open + 1 + close + 1..];
+            }
+        }
+        let tools = crate::canvas_api::registry::engine_tool_names();
+        let mut want: Vec<&str> = tools.clone();
+        let mut got = ts_tools.clone();
+        want.sort_unstable();
+        got.sort_unstable();
+        assert_eq!(got, want, "TS and Rust script tool registries drifted");
+        assert!(got.contains(&"components"), "components: {got:?}");
+        // The shipped bundle, not just its source: every tool by its quoted name.
+        let bundle = std::fs::read_to_string(root.join("dist/engine.mjs"))
+            .expect("script-engine/dist/engine.mjs is readable");
+        for tool in tools {
+            assert!(
+                bundle.contains(&format!("\"{tool}\"")),
+                "committed bundle does not offer {tool}; rebuild with bun run build in script-engine/"
+            );
+        }
+    }
+
+    /// `canvas.components` end to end on the Rust engine: create a master from
+    /// shapes the program drew, define a token, insert an instance and read
+    /// the library back — all headless (element_id) addressing.
+    #[test]
+    fn components_calls_run_end_to_end_on_the_rust_engine() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "canvas.shapes({ shapes: [
+                 { id: 'bg', kind: 'rect', at: [100, 100], box: [160, 48] },
+                 { id: 'cap', kind: 'text', at: [110, 108], box: [140, 32], label: 'Save' },
+               ] });
+             const made = canvas.components({ op: 'create', name: 'Button', ids: ['bg', 'cap'],
+               parameters: [{ name: 'label', default: 'Save' }] });
+             const tok = canvas.components({ op: 'define_token', name: 'brand', kind: 'color', value: '#1971c2' });
+             const ins = canvas.components({ op: 'insert', master: 'Button', at: [400, 300], params: { label: 'Go' } });
+             const got = canvas.components({ op: 'get', element_id: ins.root_id });
+             const listed = canvas.components({ op: 'list' });
+             const changed = canvas.components({ op: 'set_param', element_id: ins.root_id, name: 'label', value: 'Run' });
+             [made.master_id === listed.masters[0].id, tok.token.name, ins.ids.length,
+              got.instance.params.label, listed.instances[0].params.label,
+              changed.id === ins.root_id, listed.tokens.length]",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.engine, "rust");
+        assert_eq!(
+            out.value,
+            json!([true, "brand", 2, "Go", "Go", true, 1]),
+            "{}",
+            out.value
+        );
+        assert_eq!(d.document.components.len(), 1);
+        assert_eq!(d.document.tokens.len(), 1);
+        assert!(d.document.elements.iter().any(|e| e.component.is_some()));
+        assert_eq!(out.calls, 7);
+    }
+
     #[test]
     fn a_loop_of_shape_calls_is_one_run_with_one_call_each() {
         let mut d = empty();
