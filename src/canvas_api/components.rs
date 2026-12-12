@@ -1914,9 +1914,25 @@ mod tests {
         let root = inserted["root_id"].as_str().unwrap().to_owned();
 
         let mut d = Draft::new((*whole.document).clone(), 9, Profile::Live, Mode::Diagram);
+        // Scope the whole instance, as selecting it in the editor does: the
+        // root plus its current members, so re-derivation replacing members
+        // stays inside the request.
+        let group = crate::components::instances(&d.document, None)
+            .into_iter()
+            .find(|i| i.root_id == root)
+            .map(|i| i.group)
+            .expect("the instance is listed");
+        let mut ids = HashSet::from([root.clone()]);
+        ids.extend(
+            d.document
+                .elements
+                .iter()
+                .filter(|e| e.group.as_deref() == Some(group.as_str()))
+                .map(|e| e.id.clone()),
+        );
         d.scope = Scope {
             add: true,
-            edit: Edit::Only(HashSet::from([root.clone()])),
+            edit: Edit::Only(ids),
             region: None,
         };
         let before = (*d.document).clone();
