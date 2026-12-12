@@ -74,6 +74,16 @@ pub struct Settings {
     pub last_update_check_build: String,
     /// A version the person chose to skip in the automatic update prompt. Empty when none.
     pub skipped_update: String,
+    /// Whether pointer drags snap to neighbours (alignment, equal spacing, resize and
+    /// shape-draw corners). A missing key means on, as snapping always was. See the
+    /// snapping module in app. Ctrl/Cmd grid snapping on a move is separate and stays
+    /// available while this is off.
+    #[serde(default = "default_true")]
+    pub smart_snap: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -88,6 +98,7 @@ impl Default for Settings {
             last_update_check: 0,
             last_update_check_build: String::new(),
             skipped_update: String::new(),
+            smart_snap: true,
         }
     }
 }

@@ -30,6 +30,7 @@ pub mod region;
 mod replay_bar;
 mod scene_edit;
 mod selection;
+mod snapping;
 mod setup;
 pub mod style;
 pub mod table;
