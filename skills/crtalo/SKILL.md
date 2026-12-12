@@ -9,7 +9,7 @@ Crtalo keeps each drawing on this computer as an editable document. You work on 
 
 If the server lists a `script` tool, read `scripting.md` and prefer scripts for multi-step work. Batch related shapes and arrows in one `canvas.shapes` call. For a bulk edit, select all matches with `canvas.query`: even full `get_state` returns a limited page. Look at the result, then correct it with small edits (`canvas.erase`, `canvas.revise`). Check `kept` versus `rolled_back` on failure and use the returned revision. A single program may advance it several times.
 
-Use ordinary tools for single edits when listed. In the compact profile, `tool_reference` describes the tools available inside `script`; use `canvas.<tool>` there without the outer `id` or `revision`. `get_state.capabilities` reports the active profile, schema fingerprint, script engine, API version and limits. A live window must allow scripting too.
+Use ordinary tools for single edits when listed. The in-app editor agent is the compact profile: it lists no direct editing tools at all, so every edit goes through `script` as `canvas.<tool>(args)` with no outer `id` or `revision` (the live window's owner switch must still be on for live chats). Its direct tools are only `get_state`, `look`, `inspect`, `generate_image`, `read_skill`, `set_mode` and `finish`; `tool_reference` describes the tools available inside `script`.
 
 ## Pick the reference
 

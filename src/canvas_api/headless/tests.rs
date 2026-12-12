@@ -713,8 +713,9 @@ fn a_live_drawings_script_call_delegates_to_the_window_and_preview_stays_headles
     // preview:false is an ordinary call (the flag is stripped before delegating).
     let plain = script(json!({"preview":false,"code":"return memory.get('k')"})).unwrap();
     assert_eq!(plain["value"], json!("v"), "{plain}");
-    // With scripting off in the window process the same headless call is refused at
-    // the window gate and the draft (and its job memory) survives untouched.
+    // With agent scripting explicitly off in the window process the same headless
+    // call is refused at the window gate and the draft (and its job memory)
+    // survives untouched.
     crate::canvas_api::scoped_script::force_scoped_on(Some(false));
     let refused = script(json!({"code":"memory.set('k','x'); return 1"}));
     assert!(
@@ -722,7 +723,7 @@ fn a_live_drawings_script_call_delegates_to_the_window_and_preview_stays_headles
             .as_ref()
             .unwrap_err()
             .to_string()
-            .contains("not enabled"),
+            .contains("turned off for agents"),
         "{refused:?}"
     );
     crate::canvas_api::scoped_script::force_scoped_on(Some(true));

@@ -9,7 +9,8 @@ export const PROTOCOL_VERSION = 2
 // The drawing tools a program may call as canvas.<name>(args): TOOLS in src/canvas_api/script.rs.
 export const TOOLS = [
   "draw", "fill", "letter", "shapes", "revise", "place", "pins", "scenes", "callouts", "layout_align",
-  "tidy", "auto_layout", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "get_state", "look",
+  "tidy", "auto_layout", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "components",
+  "get_state", "look", "inspect", "stamps",
   // Answered by Crtalo through revise: deletes by ids or by a rectangle.
   "erase",
   // Not tools: the canvas.state, canvas.element, canvas.ids and canvas.query shorthands travel

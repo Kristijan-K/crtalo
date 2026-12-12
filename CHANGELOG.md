@@ -10,6 +10,14 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Changed
+
+- **In-app AI edits through `script` first.** The editor agent (Ask AI panel) no longer lists the direct editing tools: it gets `get_state`/`look`/`inspect`/`generate_image`/`read_skill`/`set_mode`/`finish` plus the scoped `script` tool, which is now on by default for agent runs (set `CRTALO_SCRIPT=0`/`false`/`off` in the editor process to turn agent scripting off) and covers every editing tool as `canvas.<tool>` — including newly `canvas.inspect`, `canvas.stamps` and, on the TypeScript engine, `canvas.components`. One program per stage replaces dozens of one-tool calls (and the reasoning between them). The Automation panel's free-form scripts keep their `CRTALO_SCRIPT=1` opt-in, and the headless service's `script` tool is unchanged. The legacy `canvas_*` editor tools are no longer advertised anywhere; dispatch still accepts them by name.
+
+### Upgrade notes
+
+- Restart Crtalo so the in-app agent picks up its new tool list; OpenCode chats using the headless service are unaffected. If you launched the editor with `CRTALO_SCRIPT=1` for Ask AI, you no longer need it (leaving it set is harmless); set `CRTALO_SCRIPT=0` in the editor's environment only if you want agent scripting off.
+
 ## [0.9.0] - 2026-12-12
 
 This is the drawing-quality and automation release: a deterministic quality inspector, automatic layout and connector routing, reusable components, first-class PsychoScript in the editor, dry-run previews for agents, and one registry behind every MCP tool list. Nothing in a drawing, recipe, template or script file runs on its own; every execution still starts from an explicit action by you or by an agent you invoked.

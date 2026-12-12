@@ -37,6 +37,8 @@ pub const TOOLS: &[&str] = &[
     "components",
     "get_state",
     "look",
+    "inspect",
+    "stamps",
     // Not a tool of its own: deletes by id, group or rectangle through revise (Progress::erase).
     "erase",
 ];
@@ -94,6 +96,12 @@ thread_local! {
 #[cfg(test)]
 pub fn force_enabled(on: Option<bool>) {
     FORCED.with(|f| f.set(on));
+}
+
+/// Tests: this thread's forced choice, if any (see `force_enabled`).
+#[cfg(test)]
+pub(crate) fn forced() -> Option<bool> {
+    FORCED.with(std::cell::Cell::get)
 }
 
 #[cfg(test)]
