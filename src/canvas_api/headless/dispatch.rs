@@ -8,6 +8,7 @@ use super::lifecycle::{import_copy, list, open, open_editor, stamps, wait};
 use super::persistence::{
     commit, dir, document_path, drawing_host, failure, load, result, write_preview, write_review,
 };
+use super::preview;
 use super::script_tx::script_call;
 use crate::canvas_api::{self, live, script};
 use serde_json::{Value, json};
@@ -23,6 +24,7 @@ pub(crate) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Op
         "export" => result(export(s, args)),
         "import_copy" => result(import_copy(s, args)),
         "script" if script::enabled() => result(script_call(s, args)),
+        "apply_preview" => result(preview::apply_preview_call(s, args)),
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins" | "scenes"
         | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "auto_layout"
         | "diagram" | "picture"
@@ -50,7 +52,22 @@ pub(super) fn split_id(args: &Value) -> Result<(String, Value), Value> {
 }
 
 fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
-    let (id, rest) = split_id(args)?;
+    let (id, mut rest) = split_id(args)?;
+    // A preview never reaches a live window or the tool parsers: it is refused for
+    // non-editing tools here, refused for live drawings in preview::drawing_preview,
+    // and otherwise dry-run by that module. 'preview: false' is a normal call.
+    let is_preview = preview::flag(&rest).map_err(failure)?;
+    if is_preview {
+        if !preview::EDITING_TOOLS.contains(&name) {
+            return Err(failure(format!(
+                "preview:true is only supported for editing tools (draw, fill, letter, shapes, revise, place, pins, scenes, callouts, layout_align, tidy, diagram, picture, edit_content, timeline_edit, chart_edit and script); {name} changes nothing to save, so call it normally"
+            )));
+        }
+        return preview::drawing_preview(s, name, args);
+    }
+    if let Some(map) = rest.as_object_mut() {
+        map.remove("preview");
+    }
     let window = s
         .live
         .lock()

@@ -509,6 +509,21 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
             draft.revision
         ));
     }
+    // 'preview' is a headless-dispatch argument, stripped there before this call. One
+    // reaching a live or editor draft is refused by name instead of being silently
+    // applied (those previews are a separate editor feature); 'preview: false' goes away.
+    if let Some(map) = arguments.as_object_mut()
+        && let Some(preview) = map.remove("preview")
+    {
+        if !preview.is_boolean() {
+            return ToolResult::error("preview must be true or false");
+        }
+        if preview.as_bool() == Some(true) && draft.profile != Profile::Headless {
+            return ToolResult::error(
+                "preview:true is not supported here: previews are a headless-service feature. Run the edit as a headless preview and apply it with apply_preview, or run it normally.",
+            );
+        }
+    }
     if draft.finished.is_some() && !matches!(name, "get_state" | "look" | "canvas_get_state") {
         // A repeated patch is answered with its receipt, so a retry stays harmless.
         if !(name == "canvas_apply_patch" && draft.receipt.is_some()) {

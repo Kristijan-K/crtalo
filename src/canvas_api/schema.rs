@@ -807,6 +807,17 @@ fn headless() -> Vec<Tool> {
             schema: object(&["id"], json!({"id":job()})),
         },
         Tool {
+            name: "apply_preview",
+            title: "Apply a preview",
+            read_only: false,
+            destructive: true,
+            description: r##"Commit exactly the edit a preview returned, without running it again. Give the drawing id and the preview_token from the preview reply (commit_id works too); it applies once, within 15 minutes, only while the drawing is unchanged since the preview. Discard a preview with discard:true. Any editing tool and the script tool accept preview:true to make one. Example: {"id":"…","preview_token":"…"} or {"id":"…","preview_token":"…","discard":true}"##,
+            schema: object(
+                &["id", "preview_token"],
+                json!({"id":job(),"preview_token":text("Commit id returned by a preview"),"commit_id":text("Alias of preview_token"),"token":text("Alias of preview_token"),"discard":{"type":"boolean","description":"Delete the preview without applying it"}}),
+            ),
+        },
+        Tool {
             name: "create_drawing",
             title: "Create from a plan",
             read_only: false,
@@ -932,13 +943,16 @@ fn script_tool() -> Value {
     json!({
         "name": "script",
         "title": "Run a script against a drawing",
-        "description": r##"Run a JavaScript program against a drawing in one call, one save. Work in large chunks (a whole stage or slide set per call), then look and correct with small edits. The program calls the drawing tools as functions on `canvas` with the same arguments minus id and revision (canvas.shapes({shapes:[...]}), canvas.revise({...}), canvas.scenes({...}), canvas.get_state({...}), canvas.look({...}), and draw, fill, letter, place, pins, callouts, layout_align, tidy, auto_layout, diagram, picture, edit_content, timeline_edit, chart_edit), each returning that tool's result and throwing a catchable Error on failure. Shorthands: canvas.state(), canvas.element(id), canvas.ids(), canvas.query(filters) (every match as a list, brief by default; projection ids or full; limit/offset returns one page object). layout.row/column/grid/center/stack/wrap/distribute return slots {at, box} and layout.fit({box, in, mode}) one slot; layout.flow/tree/graph/radial({nodes, edges, at, gap, direction, root}) return {slots, positions, bounds, backEdges, warnings}; layout.measureText({text, size, font, width}) returns the renderer's measured {width, height, lines, wrapped}; layout.avoidCollisions({rects, obstacles, gap}) and layout.routeOrthogonal({from, to, obstacles, clearance}) return rects/points and also take those arguments positionally. console.log lines come back in logs; return a value to get it back. canvas.erase({ids}) or canvas.erase({in:[x,y,w,h]}) deletes by id, group or rectangle. An uncaught program error keeps a consistent checkpoint when available (drawing, memory, TS declarations); use its new revision and run the rest. Library or engine failures without a checkpoint roll back; on_error:"rollback" always rolls back. No timers, fetch or imports; 20 s, 2000 calls. library (JavaScript, kept with the drawing, run when a session is built; "" clears it) holds helpers, and memory.get/set/delete/all keeps JSON between calls; both follow successful or kept checkpoints. With the default engine, top-level let, const, function and class persist between calls for the drawing; reset:true clears them. canvas_open, finish and export stay separate tools. Example: const slots = layout.row({count:5, at:[40,100], size:[160,80], gap:60}); canvas.shapes({shapes: slots.map((s,i) => ({...s, id:'step'+i, kind:'rect', label:'Step '+(i+1)}))})"##,
+        "description": r##"Run a JavaScript program against a drawing in one call, one save. Work in large chunks (a whole stage or slide set per call), then look and correct with small edits. The program calls the drawing tools as functions on `canvas` with the same arguments minus id and revision (canvas.shapes({shapes:[...]}), canvas.revise({...}), canvas.scenes({...}), canvas.get_state({...}), canvas.look({...}), and draw, fill, letter, place, pins, callouts, layout_align, tidy, auto_layout, diagram, picture, edit_content, timeline_edit, chart_edit), each returning that tool's result and throwing a catchable Error on failure. Shorthands: canvas.state(), canvas.element(id), canvas.ids(), canvas.query(filters) (every match as a list, brief by default; projection ids or full; limit/offset returns one page object). layout.row/column/grid/center/stack/wrap/distribute return slots {at, box} and layout.fit({box, in, mode}) one slot; layout.flow/tree/graph/radial({nodes, edges, at, gap, direction, root}) return {slots, positions, bounds, backEdges, warnings}; layout.measureText({text, size, font, width}) returns the renderer's measured {width, height, lines, wrapped}; layout.avoidCollisions({rects, obstacles, gap}) and layout.routeOrthogonal({from, to, obstacles, clearance}) return rects/points and also take those arguments positionally. console.log lines come back in logs; return a value to get it back. canvas.erase({ids}) or canvas.erase({in:[x,y,w,h]}) deletes by id, group or rectangle. An uncaught program error keeps a consistent checkpoint when available (drawing, memory, TS declarations); use its new revision and run the rest. Library or engine failures without a checkpoint roll back; on_error:"rollback" always rolls back. No timers, fetch or imports; 20 s, 2000 calls. library (JavaScript, kept with the drawing, run when a session is built; "" clears it) holds helpers, and memory.get/set/delete/all keeps JSON between calls; both follow successful or kept checkpoints. With the default engine, top-level let, const, function and class persist between calls for the drawing; reset:true clears them. canvas_open, finish and export stay separate tools. With preview:true (and on_error:"rollback") a run saves nothing and returns a preview_token; apply it with the apply_preview tool or by calling script again with apply_preview set to the token and no code. Example: const slots = layout.row({count:5, at:[40,100], size:[160,80], gap:60}); canvas.shapes({shapes: slots.map((s,i) => ({...s, id:'step'+i, kind:'rect', label:'Step '+(i+1)}))})"##,
         "inputSchema": object(&["id", "revision"], json!({
             "id": text("Drawing id"),
             "revision": {"type":"integer","description":"Latest revision"},
             "code": {"type":"string","maxLength":200000,"description":"JavaScript program, at most 200000 characters; required unless library is given"},
             "library": {"type":"string","maxLength":100000,"description":"Helper functions kept with the drawing and run when a session is built"},
             "reset": {"type":"boolean","description":"start a fresh session: drop the top-level declarations kept from earlier calls"},
+            "preview": {"type":"boolean","description":"dry-run: save nothing; reply carries added/modified/deleted ids, warnings, before/after pictures and a preview_token to apply (requires on_error rollback)"},
+            "apply_preview": {"type":"string","description":"apply this preview_token without running code; cannot combine with code or library"},
+            "discard": {"type":"boolean","description":"with apply_preview: delete the preview without applying it"},
             "on_error": {"type":"string","enum":["keep","rollback"],"description":"keep (default): preserve an available consistent checkpoint; rollback: all or nothing"},
         })),
         "annotations": {"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false},
@@ -991,6 +1005,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
         "list",
         "stamps",
         "open_in_editor",
+        "apply_preview",
         "create_drawing",
         "get_drawing",
     ];
@@ -1215,7 +1230,8 @@ mod tests {
         // tool (the query filters, offset, limit and projection), and then for auto_layout
         // (its schema is built in auto_layout.rs). The script tool exists only with scripting
         // on, so its description (the jshelpers layout helpers and batch-first example) is
-        // outside these caps.
+        // outside these caps. It grew by about 1,500 bytes more for edit previews: the
+        // apply_preview tool and the script tool's preview fields.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 42_500, "{}", size(Profile::Editor));
         assert!(
@@ -1421,6 +1437,7 @@ mod tests {
                         | "open_in_editor"
                         | "create_drawing"
                         | "import_copy"
+                        | "apply_preview"
                         | "get_drawing"
                         // Needs existing Markdown, code or table elements, which this setup does not draw.
                         | "edit_content"
