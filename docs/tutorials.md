@@ -154,7 +154,7 @@ Measure your natural hand once, then draw with Mine.
 Get pressure, tilt, and the eraser end from a tablet.
 
 1. Connect the tablet before you start Crtalo.
-2. Start Crtalo with CRTALO_PRESSURE=1 to read pressure and tilt.
+2. Pressure and tilt are picked up automatically when a verified pen is present (set CRTALO_PRESSURE=0 to turn them off).
 3. Pressure changes stroke width; tilt widens Pencil strokes.
 4. The pen's eraser end erases while it is down.
 
