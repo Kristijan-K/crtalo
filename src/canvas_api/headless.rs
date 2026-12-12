@@ -854,7 +854,8 @@ pub(super) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Op
         "import_copy" => result(import_copy(s, args)),
         "script" if script::enabled() => result(script_call(s, args)),
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins" | "scenes"
-        | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "diagram" | "picture"
+        | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "auto_layout"
+        | "diagram" | "picture"
         | "edit_content" | "timeline_edit" | "chart_edit" => result(drawing_call(s, name, args)),
         _ => return None,
     })
@@ -1409,6 +1410,7 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
             | "callouts"
             | "layout_align"
             | "tidy"
+            | "auto_layout"
             | "diagram"
             | "picture"
             | "edit_content"
@@ -5370,6 +5372,50 @@ mod project_tests {
 
     fn rect(n: i64) -> Value {
         json!([{"id": format!("box{n}"), "kind": "rect", "at": [5, 5 + n * 60], "box": [80, 50]}])
+    }
+
+    #[test]
+    fn auto_layout_is_routed_by_the_headless_service() {
+        let (service, root) = service();
+        let guard = Tree(scratch("auto-layout"));
+        let project = guard.0.clone();
+        let opened = open_in(&service, &project, "Layout");
+        let id = id_of(&opened);
+        run(
+            &service,
+            "shapes",
+            json!({"id": id, "revision": 0,
+                "shapes": [
+                    {"id": "a", "kind": "rect", "at": [600, 600], "box": [120, 50]},
+                    {"id": "b", "kind": "rect", "at": [0, 700], "box": [120, 50]}],
+                "arrows": [{"from": "a", "to": "b"}]}),
+        )
+        .unwrap();
+        // Preview routes through the service and spends no revision.
+        let preview = run(
+            &service,
+            "auto_layout",
+            json!({"id": id, "revision": 1, "kind": "flow", "ids": ["a", "b"], "preview": true}),
+        )
+        .unwrap();
+        assert_eq!(preview["preview"], json!(true), "{preview}");
+        assert_eq!(preview["revision"], json!(1), "{preview}");
+        assert!(preview["positions"]["a"].is_array(), "{preview}");
+        // Applying moves the boxes and persists to the project file.
+        let applied = run(
+            &service,
+            "auto_layout",
+            json!({"id": id, "revision": 1, "kind": "flow", "ids": ["a", "b"]}),
+        )
+        .unwrap();
+        assert_eq!(applied["revision"], json!(2), "{applied}");
+        assert_eq!(applied["kind"], json!("flow"), "{applied}");
+        let document = project.join(".crtalo/drawings/layout.rune-canvas.json");
+        let (saved, _) = crate::persistence::load(&document).unwrap();
+        let get = |name: &str| saved.elements.iter().find(|e| e.id == name).unwrap();
+        assert!(get("a").y < get("b").y, "flow order persisted");
+        assert_eq!(get("a").kind, "rect", "still an editable shape");
+        let _ = &root;
     }
 
     #[test]

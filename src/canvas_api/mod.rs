@@ -2,6 +2,7 @@
 //! docs/next/contract.md. Nothing here knows about Rune windows; rendering, files and delivery are
 //! behind [Host], so the tools can be tested as plain functions.
 pub mod args;
+pub mod auto_layout;
 mod callouts;
 mod chart_edit;
 pub mod colour;
@@ -85,6 +86,7 @@ pub const EDITOR_TOOLS: &[&str] = &[
     "stamps",
     "layout_align",
     "tidy",
+    "auto_layout",
     "timeline_edit",
     "chart_edit",
     "finish",
@@ -227,6 +229,7 @@ impl Mode {
                 "stamps",
                 "layout_align",
                 "tidy",
+                "auto_layout",
                 "timeline_edit",
                 "chart_edit",
                 "draw",
@@ -240,6 +243,7 @@ impl Mode {
                 "diagram",
                 "layout_align",
                 "tidy",
+                "auto_layout",
                 "scenes",
                 "shapes",
                 "timeline_edit",
@@ -547,6 +551,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "diagram" => diagram::diagram(draft, &arguments, host),
         "layout_align" => shapes::layout_align(draft, &arguments, host, true),
         "tidy" => tidy::tidy_tool(draft, &arguments, host),
+        "auto_layout" => auto_layout::auto_layout_tool(draft, &arguments, host),
         "place" => place::place(draft, &arguments, host),
         "generate_image" => generate::generate_image(draft, &arguments, host),
         "pins" => pins::pins(draft, &arguments, host),

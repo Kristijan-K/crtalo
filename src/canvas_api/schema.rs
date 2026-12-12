@@ -1027,6 +1027,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             })
         })
         .collect();
+    out.push(super::auto_layout::tool_value(profile));
     if profile == Profile::Headless && super::script::enabled() {
         out.push(script_tool());
     }
@@ -1204,10 +1205,11 @@ mod tests {
         // order starting at 1 and canvas_open resizing an existing page, by about 60 more for
         // finish accept, and by about 50 more for align on each shapes item (left, center or right),
         // and about 500 bytes for the saved presentation intro settings and guidance.
+        // The caps then grew for auto_layout (its schema is built in auto_layout.rs).
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 38_000, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 41_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 46_000,
+            size(Profile::Headless) <= 49_000,
             "{}",
             size(Profile::Headless)
         );
