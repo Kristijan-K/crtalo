@@ -30,6 +30,7 @@ mod place;
 pub mod plan;
 pub(crate) mod project;
 pub(crate) mod query;
+pub mod registry;
 pub mod render;
 mod review;
 mod revise;
@@ -72,36 +73,10 @@ pub enum Profile {
 
 /// Every editing tool of the editor agent, whatever its working mode. Session tools (canvas_open,
 /// list, export and so on) are not here: the editor works on the drawing already open in the window.
-/// `read_skill` and `set_mode` belong to the agent itself.
-pub const EDITOR_TOOLS: &[&str] = &[
-    "get_state",
-    "look",
-    "inspect",
-    "draw",
-    "fill",
-    "letter",
-    "shapes",
-    "diagram",
-    "revise",
-    "edit_content",
-    "place",
-    "picture",
-    "generate_image",
-    "pins",
-    "callouts",
-    "scenes",
-    "stamps",
-    "layout_align",
-    "tidy",
-    "auto_layout",
-    "timeline_edit",
-    "chart_edit",
-    "components",
-    "script",
-    "finish",
-    "read_skill",
-    "set_mode",
-];
+/// `read_skill` and `set_mode` belong to the agent itself. Derived from the registry.
+pub fn editor_tools() -> Vec<&'static str> {
+    registry::editor_names()
+}
 
 /// What a person asked for. Each mode has its own instructions, tools and scope.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -186,95 +161,8 @@ impl Mode {
     }
 
     /// The tools a run in this mode may call.
-    pub fn allowed(self) -> &'static [&'static str] {
-        match self {
-            Mode::Draw => &[
-                "get_state",
-                "draw",
-                "fill",
-                "letter",
-                "look",
-                "inspect",
-                "revise",
-                "edit_content",
-                "shapes",
-                "diagram",
-                "place",
-                "generate_image",
-                "pins",
-                "scenes",
-                "callouts",
-                "stamps",
-                "picture",
-                "timeline_edit",
-                "chart_edit",
-                "components",
-                "script",
-                "finish",
-            ],
-            Mode::Annotate => &[
-                "get_state",
-                "draw",
-                "fill",
-                "letter",
-                "look",
-                "inspect",
-                "revise",
-                "shapes",
-                "diagram",
-                "pins",
-                "callouts",
-                "script",
-                "finish",
-            ],
-            Mode::Diagram => &[
-                "get_state",
-                "shapes",
-                "diagram",
-                "letter",
-                "look",
-                "inspect",
-                "revise",
-                "edit_content",
-                "place",
-                "generate_image",
-                "pins",
-                "scenes",
-                "callouts",
-                "stamps",
-                "layout_align",
-                "tidy",
-                "auto_layout",
-                "timeline_edit",
-                "chart_edit",
-                "components",
-                "draw",
-                "fill",
-                "script",
-                "finish",
-            ],
-            Mode::Tidy => &[
-                "get_state",
-                "inspect",
-                "revise",
-                "edit_content",
-                "diagram",
-                "layout_align",
-                "tidy",
-                "auto_layout",
-                "scenes",
-                "shapes",
-                "timeline_edit",
-                "chart_edit",
-                "components",
-                "draw",
-                "fill",
-                "letter",
-                "look",
-                "script",
-                "finish",
-            ],
-        }
+    pub fn allowed(self) -> Vec<&'static str> {
+        registry::mode_names(self)
     }
 
     /// What a run in this mode may touch. `owned` are elements an earlier turn of the same
@@ -558,16 +446,18 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
             );
         }
     }
-    // The editor agent has every editing tool in any working mode. A live run keeps the mode's list,
-    // so it cannot reach set_mode or read_skill, which are not in any mode's list.
+    // The registry decides what a profile or mode may call: the editor agent has every
+    // editor tool in any working mode, a live run keeps its mode's list, and headless
+    // reaches every draft handler (session tools are refused as unknown here, as before).
+    let entry = registry::find(name);
     let offered = match draft.profile {
         Profile::Headless => true,
-        Profile::Editor => EDITOR_TOOLS.contains(&name),
+        Profile::Editor => entry.is_some_and(|e| registry::advertised(e, Profile::Editor)),
         Profile::Live => draft.mode.allowed().contains(&name),
     };
     if !legacy && !offered {
         let list = match draft.profile {
-            Profile::Editor => EDITOR_TOOLS.join(", "),
+            Profile::Editor => registry::editor_names().join(", "),
             _ => draft.mode.allowed().join(", "),
         };
         return ToolResult::error(format!(
@@ -592,42 +482,9 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
     // aside for rollback, and read-only calls (get_state, look, stamps) never clone two
     // whole documents just to run.
     let checkpoint = draft.checkpoint();
-    let result = match name {
-        "draw" => draw::draw(draft, &arguments, host),
-        "fill" => draw::fill(draft, &arguments, host),
-        "letter" => draw::letter(draft, &arguments, host),
-        "look" => look::look(draft, &arguments, host),
-        "revise" => revise::revise(draft, &arguments, host),
-        "edit_content" => content::edit_content(draft, &arguments, host),
-        "shapes" => shapes::shapes(draft, &arguments, host),
-        "diagram" => diagram::diagram(draft, &arguments, host),
-        "layout_align" => shapes::layout_align(draft, &arguments, host, true),
-        "tidy" => tidy::tidy_tool(draft, &arguments, host),
-        "auto_layout" => auto_layout::auto_layout_tool(draft, &arguments, host),
-        "place" => place::place(draft, &arguments, host),
-        "generate_image" => generate::generate_image(draft, &arguments, host),
-        "pins" => pins::pins(draft, &arguments, host),
-        "scenes" => scenes::scenes(draft, &arguments, host),
-        "picture" => picture::picture(draft, &arguments, host),
-        "callouts" => callouts::callouts(draft, &arguments, host),
-        "stamps" => stamp::list(draft, &arguments, host),
-        "timeline_edit" => timeline_edit::timeline_edit(draft, &arguments, host),
-        "components" => components::components(draft, &arguments, host),
-        "chart_edit" => chart_edit::chart_edit(draft, &arguments, host),
-        "get_state" => state::get_state(draft, &arguments),
-        "inspect" => inspect::inspect_tool(draft, &arguments),
-        // Scoped scripts are dispatched by the editor MCP and live boundaries, which own
-        // the per-job session; a direct call here has no session to run them in.
-        "script" => Ok(ToolResult::error(
-            "script runs through the scoped editor/live runner (ScopedScriptSession), not through call directly; nothing was changed",
-        )),
-        "finish" => state::finish(draft, &arguments),
-        "canvas_get_state" => state::legacy_get_state(draft, &arguments),
-        "canvas_layout_align" => shapes::layout_align(draft, &arguments, host, false),
-        "canvas_apply_patch" => state::legacy_apply_patch(draft, &arguments, host),
-        "read_skill" => work_mode::read_skill(&arguments),
-        "set_mode" => work_mode::set_mode(draft, &arguments),
-        other => Ok(ToolResult::error(format!("Unknown tool {other}"))),
+    let result = match entry.and_then(|e| e.draft) {
+        Some(handler) => handler(draft, &arguments, host),
+        None => Ok(ToolResult::error(format!("Unknown tool {name}"))),
     };
     match result {
         Ok(result) => {
@@ -647,6 +504,8 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
 
 type Outcome = Result<ToolResult, Problems>;
 
+#[cfg(test)]
+mod capabilities_tests;
 #[cfg(test)]
 mod compat_tests;
 

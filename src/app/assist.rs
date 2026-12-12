@@ -20,6 +20,13 @@ pub struct AiPanel {
     pub last: Option<(String, ai::Mode)>,
     /// The follow-up field under a finished request.
     pub follow_up: TextEdit,
+    /// The model for this ask only. Empty means the server/agent default.
+    /// Reset to the saved default every time the panel opens.
+    pub ask_model: String,
+    /// Whether the Ask panel's inline model picker is expanded.
+    pub ask_picker_open: bool,
+    /// The filter typed into the Ask panel's model picker.
+    pub ask_search: TextEdit,
 }
 
 /// What one job has shown so far: its stage, the strokes it has staged, and what it looked at.
@@ -45,13 +52,31 @@ pub(super) struct PendingCommit {
 }
 
 impl AppState {
+    /// The saved default model for the agent the AI panel runs.
+    pub fn effective_model(&self) -> String {
+        if self.settings.agent == crate::agents::Agent::OpenCode {
+            self.settings.model.clone()
+        } else {
+            self.settings.agent_model.clone()
+        }
+    }
+
     /// Opens the AI panel with the prompt focused. The mode is guessed from the prompt text.
+    /// A new ask starts from the saved default; the picker changes the model for this ask only.
     pub fn show_prompt(&mut self) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
         self.ai_panel.open = true;
+        self.ai_panel.ask_model = self.effective_model();
+        self.ai_panel.ask_picker_open = false;
+        self.ai_panel.ask_search = TextEdit::new("");
         self.prompt.focused = true;
+        // Populate the picker list without clearing a cached one: a headless render and
+        // the tests never probe the network.
+        if !self.snapshot_only && self.models.is_empty() {
+            self.refresh_models_for_ask();
+        }
     }
 
     /// Request text the AI would receive for the current marking, without submitting it.
@@ -62,7 +87,96 @@ impl AppState {
 
     pub fn close_ai_panel(&mut self) {
         self.ai_panel.open = false;
+        self.ai_panel.ask_picker_open = false;
+        self.ai_panel.ask_search = TextEdit::new("");
         self.prompt.focused = false;
+    }
+
+    /// Expand or collapse the Ask panel's model picker, clearing its filter as it opens.
+    pub fn toggle_ask_picker(&mut self) {
+        self.ai_panel.ask_picker_open = !self.ai_panel.ask_picker_open;
+        self.ai_panel.ask_search = TextEdit::new("");
+        if self.ai_panel.ask_picker_open {
+            self.ai_panel.ask_search.focused = true;
+            if !self.snapshot_only && self.models.is_empty() {
+                self.refresh_models_for_ask();
+            }
+        }
+    }
+
+    /// Pick a model for this ask only, keeping a variant the new model also offers.
+    /// Never touches the saved settings.
+    pub fn pick_ask_model(&mut self, id: &str) {
+        let base = id.split('#').next().unwrap_or(id);
+        let previous = self
+            .ai_panel
+            .ask_model
+            .split_once('#')
+            .map(|(_, variant)| variant.to_owned());
+        let variants = self
+            .models
+            .iter()
+            .find(|m| m.id == base)
+            .map(|m| m.variants.clone())
+            .unwrap_or_default();
+        let keep = previous.filter(|v| variants.iter().any(|x| x == v));
+        self.ai_panel.ask_model = match keep {
+            Some(variant) => format!("{base}#{variant}"),
+            None => base.to_owned(),
+        };
+        self.ai_panel.ask_picker_open = false;
+        self.ai_panel.ask_search = TextEdit::new("");
+    }
+
+    /// Use the server/agent default for this ask only.
+    pub fn pick_ask_default(&mut self) {
+        self.ai_panel.ask_model = String::new();
+        self.ai_panel.ask_picker_open = false;
+        self.ai_panel.ask_search = TextEdit::new("");
+    }
+
+    /// Pick a reasoning variant of this ask's model; None restores its default.
+    pub fn pick_ask_variant(&mut self, variant: Option<&str>) {
+        let base = self
+            .ai_panel
+            .ask_model
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .to_owned();
+        if base.is_empty() {
+            return;
+        }
+        self.ai_panel.ask_model = match variant {
+            Some(v) if !v.is_empty() => format!("{base}#{v}"),
+            _ => base,
+        };
+    }
+
+    /// Refresh the shared model list for the agent the AI panel runs (not the
+    /// Settings editor's in-progress choice). Used by the Ask panel so opening
+    /// it never depends on Settings having been opened first.
+    pub fn refresh_models_for_ask(&mut self) {
+        let mut settings = self.settings.clone();
+        settings.server = self.settings.server.clone();
+        settings.agent = self.settings.agent;
+        self.model_message = if self.models.is_empty() {
+            "Loading models…".into()
+        } else {
+            self.model_message.clone()
+        };
+        self.default_model = None;
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        let location = self.client.as_ref().map(Client::location);
+        std::thread::spawn(move || {
+            let result = ai::discover(&settings, location.as_deref());
+            let _ = tx.send(Event::Models {
+                server: settings.server,
+                result,
+            });
+            ai::wake(&waker);
+        });
     }
 
     /// Switches drawing from OpenCode chats in this window on or off. Off by default, not saved.
@@ -473,8 +587,10 @@ impl AppState {
             changed = true;
             match event {
                 Event::Models { server, result }
-                    if matches!(self.modal, Modal::Settings | Modal::Setup)
-                        && server == self.settings_server.text.trim() =>
+                    if (matches!(self.modal, Modal::Settings | Modal::Setup)
+                        || self.ai_panel.open)
+                        && (server == self.settings_server.text.trim()
+                            || server == self.settings.server) =>
                 {
                     match result {
                         Ok((default, models)) => {

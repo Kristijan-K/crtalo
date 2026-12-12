@@ -1459,6 +1459,99 @@ fn spatial_hit_parity_at_scale_is_exact_and_fast() {
 }
 
 #[test]
+fn one_point_freehand_dot_stays_at_its_point() {
+    // True point is e.x/y + points[0] = (130, 140), box is zero-sized at (100, 100).
+    let mut e = shape("dot", "freehand", 100.0, 100.0, 0.0, 0.0);
+    e.points = vec![[30.0, 40.0]];
+    e.pressure = vec![0.85];
+    e.time_ms = vec![0];
+    e.brush = Some(crate::scene::Brush::Ink);
+    e.style.stroke_width = 6.0;
+    let d = document([e]);
+    let index = Index::new(&d);
+    let el = &d.elements[0];
+    let strokes = paths(&index, el);
+    assert_eq!(strokes, vec![vec![[130.0, 140.0], [130.0, 140.0]]]);
+    assert_eq!(bounds(&index, el), [130.0, 140.0, 130.0, 140.0]);
+    let painted = painted_bounds(el, &strokes);
+    assert!(
+        painted[0] > 120.0 && painted[2] < 140.0 && painted[1] > 130.0 && painted[3] < 150.0,
+        "painted {painted:?}"
+    );
+    assert!(touches(&index, el, [130.0, 140.0], 0.0), "at true point");
+    assert!(!touches(&index, el, [100.0, 100.0], 0.0), "not at box origin");
+    assert_eq!(d.hit(130.0, 140.0).as_deref(), Some("dot"));
+    assert_eq!(d.hit(100.0, 100.0), None);
+    // Plain (no recorded ink) dot at an offset, and a lone-move d dot.
+    let mut plain = shape("plain", "freehand", 100.0, 100.0, 0.0, 0.0);
+    plain.points = vec![[30.0, 40.0]];
+    plain.style.stroke_width = 6.0;
+    let d2 = document([plain.clone()]);
+    assert_eq!(d2.hit(130.0, 140.0).as_deref(), Some("plain"), "plain hit");
+    assert_eq!(d2.hit(100.0, 100.0), None, "plain miss at origin");
+    let mut in_d = shape("ind", "freehand", 100.0, 100.0, 0.0, 0.0);
+    in_d.d = Some("M30 40".into());
+    let d3 = document([in_d]);
+    let idx3 = Index::new(&d3);
+    let strokes3 = paths(&idx3, &d3.elements[0]);
+    assert_eq!(strokes3, vec![vec![[130.0, 140.0], [130.0, 140.0]]]);
+    assert_eq!(d3.hit(130.0, 140.0).as_deref(), Some("ind"), "d hit");
+    // Legacies kept: a freehand with no points, and a connector with one stored point, still
+    // fall back to the box diagonal.
+    let empty = shape("empty", "freehand", 100.0, 100.0, 10.0, 20.0);
+    let d4 = document([empty]);
+    assert_eq!(
+        paths(&Index::new(&d4), &d4.elements[0]),
+        vec![vec![[100.0, 100.0], [110.0, 120.0]]]
+    );
+    let mut conn = shape("conn", "line", 100.0, 100.0, 100.0, 50.0);
+    conn.points = vec![[30.0, 40.0]];
+    let d5 = document([conn]);
+    assert_eq!(
+        paths(&Index::new(&d5), &d5.elements[0]),
+        vec![vec![[100.0, 100.0], [200.0, 150.0]]]
+    );
+}
+
+#[test]
+fn one_point_freehand_dot_replays_at_its_point() {
+    // Replay: a later long stroke keeps the moment after the dot has finished.
+    let mut recorded = shape("dot", "freehand", 100.0, 100.0, 0.0, 0.0);
+    recorded.points = vec![[30.0, 40.0]];
+    recorded.pressure = vec![0.85];
+    recorded.time_ms = vec![0];
+    recorded.brush = Some(crate::scene::Brush::Ink);
+    recorded.style.stroke_width = 6.0;
+    let mut plain_dot = shape("dot", "freehand", 100.0, 100.0, 0.0, 0.0);
+    plain_dot.points = vec![[30.0, 40.0]];
+    plain_dot.style.stroke_width = 6.0;
+    for (label, mut dot) in [("recorded", recorded), ("plain", plain_dot)] {
+        dot.id = label.into();
+        let mut later = shape("later", "freehand", 0.0, 0.0, 300.0, 0.0);
+        later.points = vec![[0.0, 0.0], [300.0, 0.0]];
+        later.style.stroke_width = 6.0;
+        let rd = document([dot, later]);
+        let plan = crate::replay::ReplayPlan::new(&rd, Some(20.0), None);
+        let spans = plan.part_spans();
+        let end = spans.iter().find(|(src, _, _)| *src == 0).map(|(_, _, e)| *e).unwrap_or(0.0);
+        let mid = plan.moment(&rd, end + 0.05, false);
+        let covers = mid.elements.iter().any(|e| {
+            let idx = Index::new(&mid);
+            touches(&idx, e, [130.0, 140.0], 2.0)
+        });
+        assert!(
+            covers,
+            "{label} replay moment at {} has no mark at true point: {:?}",
+            end + 0.05,
+            mid.elements
+                .iter()
+                .map(|e| (e.id.clone(), e.points.clone(), e.closed))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
 fn a_giant_frame_stays_in_the_fallback_list_and_is_still_found() {
     let d = spatial_document();
     let cache = DocCache::build(&d);

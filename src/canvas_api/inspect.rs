@@ -3,7 +3,7 @@
 //! members, broken bindings and detail that vanishes at export size.
 //!
 //! The core is a plain function over a document and a page rectangle
-//! (inspect_document), so the editor UI can call it later without knowing about MCP.
+//! (inspect_document), so the editor UI panel can call it without knowing about MCP.
 //! One report is a sorted, capped list of findings; callers paginate it (see
 //! Report::page) instead of receiving unbounded output. Everything is measured with
 //! the renderer's own text placement, so a label the renderer would cut is the label
@@ -28,6 +28,16 @@ pub const MAX_FINDINGS: usize = 2_000;
 const MAX_ELEMENTS: usize = 5_000;
 /// Segment-pair tests shared by every crossing check in one inspection.
 const SEGMENT_BUDGET: usize = 300_000;
+/// Pairs one sweep may return. A drawing whose boxes all overlap can offer
+/// millions of candidate pairs (5000 considered elements, up to 4096 active
+/// at once); past this cap the sweep stops early and reports itself
+/// incomplete, which the overlap checks disclose as `truncated` (and the
+/// spacing check as advisory truncation) rather than spending unbounded
+/// time and memory listing pairs no page of findings could use. One
+/// inspection runs several sweeps, so this bounds each sweep, not the
+/// whole inspection; and repeated script calls are bounded only by the
+/// script call count, not by any clock here (see docs/features/quality.md).
+const MAX_SWEEP_PAIRS: usize = 300_000;
 /// Page size assumed for a still export when the caller names none, on its long side.
 const DEFAULT_EXPORT_LONG: f32 = 1_600.0;
 /// Findings per page when a caller does not say.
@@ -452,7 +462,8 @@ fn hex7(c: Color) -> String {
 
 /// Element pairs whose boxes can interact, from a sweep on the left edge. pad widens
 /// the reach so near misses (for spacing) are candidates too. Pairs are document-index
-/// ordered and de-duplicated.
+/// ordered and de-duplicated. The sweep stops early past [`MAX_SWEEP_PAIRS`] pairs
+/// and reports itself incomplete, for the same reason it stops at 4096 active boxes.
 fn sweep_pairs(items: &[(usize, Rect)], pad: f32) -> (Vec<(usize, usize)>, bool) {
     let mut order: Vec<usize> = (0..items.len()).collect();
     order.sort_by(|&i, &j| {
@@ -463,12 +474,19 @@ fn sweep_pairs(items: &[(usize, Rect)], pad: f32) -> (Vec<(usize, usize)>, bool)
     let mut active: Vec<usize> = Vec::new();
     let mut incomplete = false;
     let mut out: Vec<(usize, usize)> = Vec::new();
-    for &cur in &order {
+    'sweep: for &cur in &order {
         let left = items[cur].1[0];
         active.retain(|&i| items[i].1[0] + items[i].1[2] >= left - pad);
         for &i in &active {
             let (a, b) = (&items[i].1, &items[cur].1);
             if a[1] - pad <= b[1] + b[3] && b[1] - pad <= a[1] + a[3] {
+                if out.len() >= MAX_SWEEP_PAIRS {
+                    // More candidate pairs than any caller can use: stop here
+                    // and say the sweep is incomplete, instead of building a
+                    // multi-million-pair list (and findings from it) first.
+                    incomplete = true;
+                    break 'sweep;
+                }
                 let (x, y) = (items[i].0, items[cur].0);
                 out.push((x.min(y), x.max(y)));
             }
@@ -536,7 +554,8 @@ fn point_at(a: Point, b: Point, t: f32) -> Point {
 }
 
 /// Inspect a whole document against a page rectangle [x, y, w, h] in world units.
-/// This is the callable interface for later UI builders: it has no MCP or draft state.
+/// This is the callable interface the editor panel and other non-MCP callers use:
+/// it has no MCP or draft state.
 pub fn inspect_document(document: &Document, page: Rect, options: &InspectOptions) -> Report {
     inspect_document_for_target(document, InspectTarget::Page(page), options)
 }
@@ -3379,5 +3398,76 @@ mod tests {
             find_pair(&report, "label_overlap", "spin", "hit3").is_some(),
             "rotated connector real collision at its arc midpoint {mid:?}"
         );
+    }
+
+    #[test]
+    fn inspect_is_a_script_binding_and_the_call_changes_nothing() {
+        // Both engines bind canvas.<tool> from the registry list (the Rust
+        // engine directly, the TS engine from the list sent with each run),
+        // so inspect being registered as a Tool binding is what exposes it.
+        assert!(
+            super::super::registry::script_names().contains(&"inspect"),
+            "canvas.inspect is not in the registry script list"
+        );
+        assert!(
+            super::super::registry::engine_tool_names().contains(&"inspect"),
+            "canvas.inspect is not sent to the TS engine"
+        );
+        assert!(super::super::registry::script_callable("inspect"));
+        // The same draft call a script makes (arguments minus id/revision)
+        // reports the finding and spends no revision and changes nothing,
+        // however often a program repeats it.
+        let mut d = headless(Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "tiny", "kind": "rect", "at": [40, 40], "box": [160, 30], "label": "Quarterly results", "font_size": 40}]}),
+        );
+        let (revision, elements) = (d.revision, d.document.elements.len());
+        for _ in 0..3 {
+            let report = run(&mut d, "inspect", json!({"codes": ["text_clipped"]}));
+            assert_eq!(report["summary"]["total"], 1, "{report}");
+            assert_eq!(report["findings"][0]["severity"], "blocking", "{report}");
+            assert_eq!(report["summary"]["truncated"], false, "{report}");
+            assert_eq!(d.revision, revision, "inspect spent a revision");
+            assert_eq!(
+                d.document.elements.len(),
+                elements,
+                "inspect changed the drawing"
+            );
+        }
+    }
+
+    #[test]
+    fn sweep_pairs_stops_at_the_pair_cap_and_says_so() {
+        // A few candidates: complete.
+        let few: Vec<(usize, Rect)> = vec![
+            (0, [0.0, 0.0, 100.0, 100.0]),
+            (1, [50.0, 0.0, 100.0, 100.0]),
+            (2, [90.0, 0.0, 100.0, 100.0]),
+        ];
+        let (pairs, incomplete) = sweep_pairs(&few, 0.0);
+        assert_eq!(pairs.len(), 3, "{pairs:?}");
+        assert!(!incomplete);
+        // 2000 identical boxes offer ~2M candidate pairs: the sweep returns
+        // at most the cap and marks itself incomplete, so the overlap check
+        // discloses truncated instead of a clean bill over pairs it skipped.
+        let dense: Vec<(usize, Rect)> = (0..2000).map(|i| (i, [0.0, 0.0, 100.0, 100.0])).collect();
+        let (pairs, incomplete) = sweep_pairs(&dense, 0.0);
+        assert!(
+            pairs.len() <= MAX_SWEEP_PAIRS,
+            "sweep returned {} pairs past the {} cap",
+            pairs.len(),
+            MAX_SWEEP_PAIRS
+        );
+        assert!(incomplete, "a capped sweep must say it is incomplete");
+        // Boxes stacked in the same column never pair, however many there
+        // are: the cap is on pairs produced, not on candidates scanned.
+        let stacked: Vec<(usize, Rect)> = (0..2000)
+            .map(|i| (i, [0.0, i as f32 * 200.0, 100.0, 100.0]))
+            .collect();
+        let (pairs, incomplete) = sweep_pairs(&stacked, 0.0);
+        assert!(pairs.is_empty(), "{pairs:?}");
+        assert!(!incomplete);
     }
 }

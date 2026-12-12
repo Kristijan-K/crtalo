@@ -1279,7 +1279,11 @@ impl AppState {
             rect: plan.rect,
         };
         let mode = crate::ai::Mode::guess(&prompt);
-        if self.queue_job(mode, prompt, area, Some(tag)).is_none() {
+        let model = self.ai_panel.ask_model.trim().to_owned();
+        if self
+            .queue_job(mode, prompt, area, model, Some(tag))
+            .is_none()
+        {
             self.inspect.message =
                 "Ask AI to fix could not start: its area is already being worked on.".into();
             return false;

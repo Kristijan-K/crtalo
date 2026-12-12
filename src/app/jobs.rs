@@ -60,6 +60,8 @@ pub struct Job {
     pub mode: ai::Mode,
     /// What the person asked, as typed.
     pub prompt: String,
+    /// The model for this job. Empty means the saved default at submit time.
+    pub model: String,
     /// The prompt shortened for a row or a canvas label.
     pub label: String,
     pub area: Area,
@@ -102,6 +104,7 @@ impl Job {
             holder,
             mode,
             prompt,
+            model: String::new(),
             label,
             area,
             base: None,
@@ -332,6 +335,7 @@ impl AppState {
             dark: self.dark.get(),
             text,
             mode,
+            model: String::new(),
             assets: Some(self.assets.folder().to_path_buf()),
         }
     }
@@ -343,6 +347,7 @@ impl AppState {
         mode: ai::Mode,
         text: String,
         area: Area,
+        model: String,
         inspect_fix: Option<InspectFix>,
     ) -> Option<u64> {
         let claim = self
@@ -362,6 +367,7 @@ impl AppState {
             .get(claim)
             .is_some_and(|c| c.state == ClaimState::Running);
         let mut job = Job::new(claim, JobHolder::Run, mode, text, area);
+        job.model = model;
         job.inspect_fix = inspect_fix;
         job.state = JobState::Queued;
         self.jobs.push(job);
@@ -380,11 +386,12 @@ impl AppState {
             return;
         };
         let job = &self.jobs[index];
-        let (mode, text, area, session, inspect_fix) = (
+        let (mode, text, area, session, model, inspect_fix) = (
             job.mode,
             job.prompt.clone(),
             job.area.clone(),
             job.session.clone(),
+            job.model.clone(),
             job.inspect_fix.clone(),
         );
         // An inspector repair is revalidated when its job actually starts:
@@ -409,6 +416,10 @@ impl AppState {
             // repair that is the explicit allowlist, not the broader set the
             // claim owns inside the area rectangle.
             request.selection = tag.allowlist.clone();
+        }
+        // Fresh asks carry their per-ask model; follow-ups keep the session's own model.
+        if session.is_none() {
+            request.model = model;
         }
         let base = request.document.clone();
         let started = match (&self.client, &session) {
@@ -525,7 +536,8 @@ impl AppState {
             return;
         }
         let area = self.area_for_ai();
-        if self.queue_job(mode, text, area, None).is_some() {
+        let model = self.ai_panel.ask_model.trim().to_owned();
+        if self.queue_job(mode, text, area, model, None).is_some() {
             // The request owns what it was about: the selection does not outlive it.
             self.selected.clear();
             self.prompt = TextEdit::new("");
