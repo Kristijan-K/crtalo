@@ -714,29 +714,22 @@ pub(super) struct Progress {
 /// revisions itself, so a program cannot switch drawings or spend a stale revision),
 /// and `element_id` is left standing as the element name in every profile.
 ///
-/// A lone `id` is dropped, never promoted to `element_id`: inside a script it does not
-/// name an element, and silently re-reading a drawing id as one would act on the wrong
-/// element. Naming both with different values is refused instead of picking one; the
-/// same value under both names is one name spelled twice, so `id` comes off and the
-/// call proceeds. Only the top level is touched - the `id` of a shape, a fill item or
+/// Inside a script a top-level `id` is always the drawing, never an element: it is
+/// dropped outright, never promoted to `element_id` (silently re-reading a drawing
+/// id as an element would act on the wrong element), and it never conflicts with
+/// `element_id` — the two routinely differ, the drawing beside its element, so the
+/// call proceeds with `element_id`. A program that names an element `id` instead of
+/// `element_id` gets the handler's missing-target refusal, not a silent wrong
+/// target. Only the top level is touched - the `id` of a shape, a fill item or
 /// any other nested entry is the caller's and stays.
-pub(super) fn normalize_script_tool_args(_tool: &str, args: &Value) -> Result<Value, String> {
+pub(super) fn normalize_script_tool_args(_tool: &str, args: &Value) -> Value {
     let Some(map) = args.as_object() else {
-        return Ok(args.clone());
+        return args.clone();
     };
-    let id = map.get("id").filter(|v| !v.is_null());
-    let element_id = map.get("element_id").filter(|v| !v.is_null());
-    if let (Some(id), Some(element_id)) = (id, element_id)
-        && id != element_id
-    {
-        return Err(format!(
-            "`id` ({id}) and `element_id` ({element_id}) disagree: inside a script, name the element with `element_id` only and omit `id` (the run supplies the drawing and its revision)"
-        ));
-    }
     let mut map = map.clone();
     map.remove("id");
     map.remove("revision");
-    Ok(Value::Object(map))
+    Value::Object(map)
 }
 
 impl Progress {
@@ -759,14 +752,16 @@ impl Progress {
     pub(super) fn work(&mut self, draft: &mut Draft, host: &mut dyn Host, work: Work) -> Reply {
         match work {
             // Both engines land here, so this is the one place a tool call's top-level
-            // `id`/`revision` come off and a conflicting `element_id` is refused: the
-            // run supplies the drawing, and `element_id` is the element name inside a
-            // script in every profile.
-            Work::Tool { name, args } => match normalize_script_tool_args(&name, &args) {
-                Ok(args) if name == "erase" => self.erase(draft, host, &args),
-                Ok(args) => self.tool(draft, host, &name, &args),
-                Err(message) => self.fail_call(&name, message),
-            },
+            // `id`/`revision` come off: the run supplies the drawing, and `element_id`
+            // is the element name inside a script in every profile.
+            Work::Tool { name, args } => {
+                let args = normalize_script_tool_args(&name, &args);
+                if name == "erase" {
+                    self.erase(draft, host, &args)
+                } else {
+                    self.tool(draft, host, &name, &args)
+                }
+            }
             Work::Element { id } => self.start().map(|_| {
                 self.last_error = None;
                 // Straight to the element: the old path ran a whole get_state (summary, bounds
@@ -900,15 +895,6 @@ impl Progress {
             .collect();
         value["deleted"] = json!(deleted);
         Ok(value)
-    }
-
-    /// Refuses a call before it runs (the script normalization in `work`), counted and
-    /// recorded exactly like a tool's own refusal, so the program may catch it the same way.
-    fn fail_call(&mut self, name: &str, message: String) -> Reply {
-        let call = self.start()?;
-        let text = format!("{name}: {message}");
-        self.record_failure(call, name, &text, None);
-        Err(text)
     }
 
     /// Remembers one thrown tool error in the run's history (bounded), cleared by a later success.
@@ -1499,12 +1485,13 @@ mod tests {
     fn script_normalization_strips_the_drawing_names_and_keeps_nested_ids() {
         // The run supplies the drawing: top-level id/revision come off, element_id
         // stands, and ids nested in caller data (shapes, fill items) are untouched.
+        // A top-level id is always the drawing, so it never conflicts with
+        // element_id: the two routinely differ, the drawing beside its element.
         let out = normalize_script_tool_args(
             "components",
             &json!({"id":"drawing1","revision":9,"element_id":"root",
                 "shapes":[{"id":"nested"}],"fills":[{"id":"f1","element_id":"f1"}]}),
-        )
-        .unwrap();
+        );
         assert_eq!(
             out,
             json!({"element_id":"root","shapes":[{"id":"nested"}],"fills":[{"id":"f1","element_id":"f1"}]})
@@ -1512,22 +1499,20 @@ mod tests {
         // A lone id is dropped, never promoted to element_id: it does not name an
         // element inside a script, and re-reading a drawing id as one could act on
         // the wrong element. The handler then reports the missing target by name.
-        let out = normalize_script_tool_args("components", &json!({"id":"drawing1","op":"list"}))
-            .unwrap();
+        let out = normalize_script_tool_args("components", &json!({"id":"drawing1","op":"list"}));
         assert_eq!(out, json!({"op":"list"}));
-        // The same name under both spellings proceeds (id comes off); different
-        // names are refused rather than one silently winning.
-        let out = normalize_script_tool_args("fill", &json!({"id":"x","element_id":"x"})).unwrap();
+        // The same name under both spellings is one name; different names are the
+        // drawing beside its element, so the call still proceeds with element_id.
+        let out = normalize_script_tool_args("fill", &json!({"id":"x","element_id":"x"}));
         assert_eq!(out, json!({"element_id":"x"}));
-        let error = normalize_script_tool_args("fill", &json!({"id":"one","element_id":"two"}))
-            .unwrap_err();
-        assert!(error.contains("disagree"), "{error}");
-        // A null id names nothing, so it cannot conflict; non-objects pass through
-        // for the handler to refuse as it always has.
-        let out = normalize_script_tool_args("fill", &json!({"id":null,"element_id":"x"})).unwrap();
+        let out = normalize_script_tool_args("fill", &json!({"id":"one","element_id":"two"}));
+        assert_eq!(out, json!({"element_id":"two"}));
+        // A null id names nothing; non-objects pass through for the handler to
+        // refuse as it always has.
+        let out = normalize_script_tool_args("fill", &json!({"id":null,"element_id":"x"}));
         assert_eq!(out, json!({"element_id":"x"}));
         assert_eq!(
-            normalize_script_tool_args("fill", &json!([1, 2])).unwrap(),
+            normalize_script_tool_args("fill", &json!([1, 2])),
             json!([1, 2])
         );
     }
@@ -1630,7 +1615,14 @@ mod tests {
              true",
         );
         assert!(out.ok, "{:?}", out.error);
-        let root_el = d.element(&root).unwrap();
+        // Setting a parameter re-derives the instance with fresh element ids, so
+        // the saved root id is stale: find the surviving root and check the value.
+        let root_el = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.component.as_ref().is_some_and(|l| l.root))
+            .expect("an instance root survived set_param");
         assert_eq!(
             root_el.component.as_ref().unwrap().params.get("label"),
             Some(&crate::components::ParamValue::Text("Cancel".into()))
@@ -1660,7 +1652,7 @@ mod tests {
     }
 
     #[test]
-    fn a_script_conflicting_element_names_refuse_and_a_lone_id_is_not_a_target() {
+    fn a_script_drawing_id_is_stripped_and_a_lone_id_is_not_a_target() {
         let (mut d, root) = editor_with_targets();
         let before = d.document.clone();
         let out = go_with_root(
@@ -1668,37 +1660,47 @@ mod tests {
             &root,
             "const root = memory.get('root');
              const messages = [];
-             try { canvas.components({op:'set_param', id:'drawing1', element_id:root, name:'label', value:'Nope'}); } catch (e) { messages.push(String(e.message ?? e)); }
+             // A drawing id beside element_id is stripped: element_id wins.
+             canvas.components({op:'set_param', id:'drawing1', element_id:root, name:'label', value:'ViaBoth'});
+             messages.push('both-ok');
+             // A lone id names no element: the handler reports the missing target.
              try { canvas.components({op:'set_param', id:root, name:'label', value:'Nope'}); } catch (e) { messages.push(String(e.message ?? e)); }
-             try { canvas.fill({id:'one', element_id:'two', region:'M0 0 L10 0 L10 10 Z', color:'#ff0000'}); } catch (e) { messages.push(String(e.message ?? e)); }
-             canvas.components({op:'set_param', id:root, element_id:root, name:'label', value:'Both'});
+             // Different names are the drawing beside its element, not a conflict.
+             canvas.fill({id:'one', element_id:'two', region:'M0 0 L10 0 L10 10 Z', color:'#ff0000'});
+             messages.push('fill-ok');
+             // The first write re-derived the instance with fresh ids: look the
+             // root up again instead of reusing the stale one.
+             const fresh = canvas.components({op:'list'}).instances[0].root_id;
+             canvas.components({op:'set_param', id:fresh, element_id:fresh, name:'label', value:'Both'});
+             messages.push('same-ok');
              messages",
         );
         assert!(out.ok, "{:?}", out.error);
         let messages = out.value.as_array().unwrap();
-        assert_eq!(messages.len(), 3, "{}", out.value);
-        assert!(
-            messages[0].as_str().unwrap().contains("disagree"),
-            "{}",
-            messages[0]
-        );
+        assert_eq!(messages.len(), 4, "{}", out.value);
+        assert_eq!(messages[0], "both-ok");
         assert!(
             messages[1].as_str().unwrap().contains("components:"),
             "a lone id names no target: {}",
             messages[1]
         );
-        assert!(
-            messages[2].as_str().unwrap().contains("disagree"),
-            "{}",
-            messages[2]
-        );
-        // Only the well-formed last call landed; the refused ones changed nothing.
-        let root_el = d.element(&root).unwrap();
+        assert_eq!(messages[2], "fill-ok");
+        assert_eq!(messages[3], "same-ok");
+        // The drawing id never became a target; element_id did.
+        assert!(d.element("drawing1").is_none());
+        assert!(d.element("one").is_none());
+        assert!(d.element("two").is_some());
+        // The instance was re-derived with fresh ids; the last write won.
+        let root_el = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.component.as_ref().is_some_and(|l| l.root))
+            .expect("an instance root survived");
         assert_eq!(
             root_el.component.as_ref().unwrap().params.get("label"),
             Some(&crate::components::ParamValue::Text("Both".into()))
         );
-        assert!(d.element("one").is_none() && d.element("two").is_none());
         assert_ne!(*d.document, *before);
     }
 

@@ -1682,6 +1682,15 @@ mod tests {
                 .cloned()
         };
 
+        // Setting a parameter re-derives the instance with fresh element ids, so
+        // resolve the root again after every accepted op instead of reusing it.
+        let fresh_root = |d: &Draft, master: &str| -> String {
+            crate::components::instances(&d.document, None)
+                .into_iter()
+                .find(|i| i.master_id == master)
+                .map(|i| i.root_id)
+                .expect("the instance survived")
+        };
         for profile in [Profile::Live, Profile::Editor] {
             let mut d = Draft::new(doc.clone(), 0, profile, Mode::Diagram);
             d.scope = Scope::everything();
@@ -1691,6 +1700,7 @@ mod tests {
                 &mut d,
                 json!({"op":"set_param","element_id":root,"name":"label","value":"Cancel"}),
             );
+            let root = fresh_root(&d, &mid);
             assert_eq!(
                 label_of(&d, &root),
                 Some(ParamValue::Text("Cancel".into())),
@@ -1701,16 +1711,23 @@ mod tests {
                 &mut d,
                 json!({"op":"set_param","id":root,"name":"label","value":"Again"}),
             );
+            let root = fresh_root(&d, &mid);
             ok(
                 &mut d,
                 json!({"op":"set_param","id":root,"element_id":root,"name":"label","value":"Both"}),
             );
+            let root = fresh_root(&d, &mid);
             assert_eq!(label_of(&d, &root), Some(ParamValue::Text("Both".into())));
             // The two names with different values are a conflict, never one silently winning.
+            let other = crate::components::instances(&d.document, None)
+                .into_iter()
+                .find(|i| i.root_id != root)
+                .map(|i| i.root_id)
+                .expect("the second instance survived");
             let before = d.document.clone();
             let denied = call(
                 &mut d,
-                json!({"op":"set_param","id":root,"element_id":other_root,"name":"label","value":"Nope"}),
+                json!({"op":"set_param","id":root,"element_id":other,"name":"label","value":"Nope"}),
             );
             assert!(
                 denied.to_string().contains("given twice"),

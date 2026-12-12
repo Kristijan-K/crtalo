@@ -1480,7 +1480,7 @@ fn headless_routes_fill_by_element_id() {
         )
         .unwrap();
     assert_eq!(filled["revision"], 1);
-    assert!(filled["elements"]["wash"].is_object(), "{filled}");
+    assert!(filled["elements"]["wash"].is_array(), "{filled}");
     let (doc, _) = crate::persistence::load(&f.path).unwrap();
     let wash = doc.elements.iter().find(|e| e.id == "wash").unwrap();
     assert_eq!(wash.style.fill, "#ff0000");
@@ -1491,7 +1491,7 @@ fn headless_routes_fill_by_element_id() {
             json!({"revision":1,"fills":[{"id":"nested","region":"M200 0 L300 0 L300 100 Z","color":"#00ff00"}]}),
         )
         .unwrap();
-    assert!(filled["elements"]["nested"].is_object(), "{filled}");
+    assert!(filled["elements"]["nested"].is_array(), "{filled}");
     let (doc, _) = crate::persistence::load(&f.path).unwrap();
     assert!(doc.elements.iter().any(|e| e.id == "nested"));
 }
