@@ -31,6 +31,10 @@ mod persistence;
 mod script_tx;
 
 #[cfg(test)]
+#[path = "headless/components_tests.rs"]
+mod components_tests;
+
+#[cfg(test)]
 #[path = "headless/project_tests.rs"]
 mod project_tests;
 #[cfg(test)]

@@ -54,6 +54,7 @@ For a multi-call script example covering persistent helpers and recovery after a
 | `script-restyle-existing.json` | An existing fully-connected grey architecture (queue -> worker -> cache included) restyled by layer in one portable `script` program (`canvas.query` + `canvas.revise`), queue included; needs `CRTALO_SCRIPT=1` |
 | `large-document-bulk-edit.json` | A 384-task board over the 120000-byte `get_state` page budget: ordinary query paging (`page.total` / `next_offset`) beside a script `canvas.query` bulk edit that proves no Pending task was missed; needs `CRTALO_SCRIPT=1` |
 | `script-rollback-recovery.json` | Portable recovery walkthrough: a library helper plus `memory`, a kept-checkpoint failure (run only the rest), and an `on_error: "rollback"` attempt undone whole; needs `CRTALO_SCRIPT=1` |
+| `component-library.json` | A reusable Button master (token + named style, label parameter, auto ports), two linked instances with different labels, a manual override on one instance kept through update, an arrow bound to its right port, a library export/import round trip, and a token change both instances follow (except the override); the id-dependent steps run in one `script` call on the Rust engine, needs `CRTALO_SCRIPT=1` |
 
 ## Running them locally (repeatably)
 
@@ -83,5 +84,4 @@ Two more skill examples are planned after the API wave that adds their features;
 
 | Reserved file | Will show |
 |---|---|
-| `component-library.json` | Placing saved/components repeatedly (stamps or the component API) and editing instances without disturbing siblings |
 | `inspector-repair.json` | Reading a drawing with `get_state`, finding the defect the inspector reports, and repairing it in place |

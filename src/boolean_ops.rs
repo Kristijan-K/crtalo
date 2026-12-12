@@ -930,6 +930,7 @@ mod tests {
             end_id: Some(end.into()),
             start_anchor: None,
             end_anchor: Some(Anchor::At([0.5, 0.5])),
+            ..Bindings::default()
         });
         e
     }

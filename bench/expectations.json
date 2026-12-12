@@ -841,5 +841,87 @@
       "pixel_tolerance": 12,
       "png": "timeline-milestones.png"
     }
+  },
+  "component-library": {
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "op": "eq",
+        "path": "meta.tool_counts.script",
+        "value": 2
+      },
+      {
+        "op": "ge",
+        "path": "meta.tool_counts.components",
+        "value": 6
+      },
+      {
+        "op": "contains",
+        "path": "document.components[*].name",
+        "value": "Button"
+      },
+      {
+        "op": "contains",
+        "path": "document.components[*].name",
+        "value": "Button-2"
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].style.fill",
+        "value": "#2f9e44"
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].style.fill",
+        "value": "#e03131"
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].bindings.end_port",
+        "value": "right"
+      },
+      {
+        "op": "eq",
+        "path": "document.tokens[0].value",
+        "value": "#2f9e44"
+      },
+      {
+        "op": "contains",
+        "path": "results[9].result.masters[*].name",
+        "value": "Button-2"
+      },
+      {
+        "op": "contains",
+        "path": "results[9].result.instances[*].master",
+        "value": "Button"
+      }
+    ],
+    "labels_present": [
+      "Save",
+      "Send",
+      "Next step"
+    ],
+    "min_elements": 9,
+    "min_looks": 1,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "component-library.png"
+    },
+    "requires_script": true,
+    "engine": "rust"
   }
 }

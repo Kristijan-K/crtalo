@@ -922,6 +922,9 @@ impl Document {
         {
             return Err("Invalid viewport or grid".into());
         }
+        // Document-level component masters, tokens and styles: checked with the
+        // header so the incremental validation path (which calls this) covers them.
+        crate::components::validate_components(self)?;
         Ok(())
     }
 
@@ -999,7 +1002,6 @@ impl Document {
                 }
             }
         }
-        crate::components::validate_components(self)?;
         Ok(())
     }
 

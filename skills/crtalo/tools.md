@@ -2,14 +2,14 @@
 
 These are the tools of the `crtalo-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `auto_layout`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `script` (experimental).
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `components`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `auto_layout`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `script` (experimental).
 
 
 ## Rules for every call
 
 - `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list`, `stamps`, `import_copy` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
 - An element id and a group name cannot be the same word. A change that would make one is refused with a message that says so; a clash the drawing already had is left as it is.
-- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `layout_align`, `tidy`, `auto_layout`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
+- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `components`, `layout_align`, `tidy`, `auto_layout`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A refused ordinary tool call reports problems with a `path` and a `problem` and changes nothing. A `script` error can keep preceding operations; check `kept` versus `rolled_back` and use the returned revision before continuing. See `scripting.md`.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
@@ -34,6 +34,8 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `auto_layout` `ids` | 1 to 500 elements or group names, one `region`, the `selection`, or the whole drawing |
 | `timeline_edit` `ops` | 1 to 200 steps |
 | `chart_edit` `ops` | 1 to 100 steps |
+| `components` `parameters` | 1 to 64 parameter definitions on `create` |
+| `components` `library` | at most 16 MiB of JSON on `import_library` |
 | `scenes` `set` | 1 to 50 scenes per call; `hold` 0 to 30 s; `speed` 0.25 to 10; `show_for` 0.5 to 120 s |
 | `place` `box` | 4 to 20,000 |
 | Redactions on one picture | 1,000 |
@@ -321,8 +323,9 @@ Changes what is already there, without drawing it again. Every change is in one 
 | `forward` / `backward` | Ids or groups: moves them one layer up or down. In a live or editor request, elements already on the canvas keep their place, as with `front` and `back`. |
 | `front` | Ids or groups to bring to the front. |
 | `back` | Ids or groups to send to the back. |
+| `boolean` | Each `{op, ids}`: combine closed shapes (rect, ellipse, diamond, closed freehand, including earlier results). `op` is `union`, `intersect`, `subtract` or `xor`. `ids` are in operand order: the first shape is the subject (its style and label survive; for `subtract` it is what the rest cut away from). Locked, hidden or non-shape operands refuse the whole call. Connectors and pins bound to an operand are rebound to the result piece they attached to. |
 
-Answer: as for `draw`, plus `duplicated` (each old id to its new id) when `duplicate` was used.
+Answer: as for `draw`, plus `duplicated` (each old id to its new id) when `duplicate` was used, and `boolean` (`[{op, results, removed, area}]`) when `boolean` was used.
 
 ### `pins`
 
@@ -531,6 +534,43 @@ Locked and rotated elements never move and act as obstacles; lane and frame pare
 
 Answer: as for `draw`, plus `changed`, `preview`, `kind`, `direction`, `moved`, `rerouted` and `layout_warnings`. A preview answers `preview` true with `positions`, `routes` and `bounds` and changes nothing. Repeating a layout on its own output answers `changed` 0.
 
+### `components`
+
+Reusable masters (saved definitions, not on the canvas), linked instances (concrete clones that follow their master), parameters, connection points (ports), design tokens and named styles, plus the shared project library as data-only JSON. One `op` per call; a call that fails changes nothing and spends no revision. `list`, `get` and `export_library` are read-only and spend no revision either.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required (the drawing id, and for element ops `element_id` names the element). |
+| `op` | `list`, `get`, `create`, `insert`, `update`, `set_param`, `reset`, `detach`, `adopt`, `rename_master`, `delete_master`, `add_port`, `rename_port`, `move_port`, `remove_port`, `bind_port`, `define_token`, `set_token`, `rename_token`, `delete_token`, `define_style`, `update_style`, `apply_style`, `remove_style`, `clear_style`, `propagate`, `export_library`, `import_library`. |
+| `master` | Master id or name: `insert`, the port ops, `rename_master`, `delete_master`, `get` by master, and names in `masters` for export. |
+| `name` | By op: the new component name (`create`), a parameter name (`set_param`), a port name, a token name, or a style name (`define_style`). |
+| `ids` | Element ids or group names: sources for `create`, instances for `update`/`detach`, elements for `apply_style`/`clear_style`. |
+| `element_id` | One element: an instance element (`get`, `set_param`, `reset`, `adopt`), a connector (`bind_port`), or a style id or name (`update_style`, `remove_style`). |
+| `parameters` | For `create`: each `{name, kind?, default?, template_id?, property?}`. Kinds: `text`, `number`, `bool`, `color`; inferred from `property` when omitted. Properties: `label`, `stroke`, `fill`, `text_color`, `visible`, `width`, `height`. No `template_id` drives the master root (width/height drive the whole instance). At most 64. |
+| `params` | For `insert`: parameter values by name, text, number or boolean. |
+| `at` | `insert`: the centre `[x, y]` to place the instance at. Port ops: `[x, y]` fractions (0 to 1) of the template element. |
+| `value` | `set_param`: the new parameter value. `set_token`: the new token value (colours may be `$other-token`). |
+| `replace` | `create` only: also replace the source elements, in place, with a linked instance. Sources are locked-checked either way. |
+| `target`, `end`, `port` | `bind_port`: the element to bind to, which end of the connector (`start` or `end`), and the master's connection point name on that element. Omit `port` to bind the nearest edge and clear any port name. |
+| `template_id` | `add_port`: the template element the point sits on (see `list` for template ids). |
+| `old`, `new_name` | `rename_port` / `rename_token`: the name to rename and its replacement. |
+| `kind` | `define_token`: `color` (default) or `text`. |
+| `stroke`, `fill`, `text_color`, `stroke_width`, `corner_radius`, `opacity`, `font_size`, `dash`, `fill_style`, `font`, `align` | Named-style fields (`define_style`, `update_style`). Colours are `#rrggbb` or a `$token` reference. Absent fields stay unset (define) or unchanged (update). |
+| `style` | Named style id or name (`apply_style`, `update_style`, `remove_style`). |
+| `masters` | `export_library`: master ids or names to include; empty or absent exports every master, plus the tokens and styles they reference. |
+| `library` | `import_library`: the library JSON object exactly as `export_library` returned it. `text` accepts the same JSON as a string. At most 16 MiB. Nothing is read from or written to a file path. |
+| `conflict` | `import_library`: `rename` (default; fresh ids and suffixed names), `replace` (same id or name wins), or `skip`. |
+
+Semantics worth knowing:
+
+- `create` keeps the source elements; with `replace: true` they are replaced in place by one instance and connectors and parents are rebound. A master gets side and centre ports on its root automatically.
+- `insert` answers `ids`, `group` and `root_id`. Updating an instance re-derives it from the master; ids may be refreshed, so re-read them with `list`/`get` afterwards.
+- Manual edits to an instance element are kept on the next `update` as per-element overrides (see `get`, which lists them); fields a parameter or a token drives still flow from the master unless an override covers them. `reset` clears overrides and explicit parameters. `adopt` writes the instance back into its master and updates every instance of it. `detach` keeps the concrete elements and drops the links; `delete_master` detaches its instances the same way and never deletes content.
+- `set_token` re-resolves every style and instance that uses the token (overrides still win) and answers `re_resolved`; `propagate` does the same re-resolution without a token change. `update_style` likewise re-resolves the elements carrying the style.
+- Scope and locks are enforced as for every tool: named elements outside the request scope, and any locked element a propagation would touch, refuse the whole call unchanged. In a live/editor request, master-only definitions (create, token and style definitions, library import) are part of the draft document; the headless service persists them with the drawing.
+- The library is data only: `export_library` answers `{library}` and `import_library` takes that value back. No filesystem path is accepted or needed.
+
+Answer: as for `draw`, plus the op's fields (`master_id`, `ids`, `root_id`, `group`, `updated`, `elements`, `detached`, `re_resolved`, `report`, `library`, …). `list` answers `masters` (with templates, ports and parameters), `tokens`, `named_styles` and `instances`. `get` by element answers the instance, its master, `effective_params` and its elements with `overrides`; `get` with `master` answers that master's definition.
 ### `finish`
 
 Checks the drawing and reports what still needs attention. It does not stop you from calling more tools afterwards: a finished drawing can still be looked at, exported or changed.

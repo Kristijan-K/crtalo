@@ -173,7 +173,7 @@ fn revise() -> Tool {
         title: "Change the drawing",
         read_only: false,
         destructive: true,
-        description: r##"Change parts without resending the rest. ids: element ids or group names. In style, font, font_size, align and text_color set text, corner_radius rounds corners, and route, head and tail change a connector without detaching it. Duplicate keeps children, fresh groups and copied bindings; flip mirrors; match copies a size. Locked objects accept only unlock, and only in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
+        description: r##"Change parts without resending the rest. ids: element ids or group names. In style, font, font_size, align and text_color set text, corner_radius rounds corners, and route, head and tail change a connector without detaching it. Duplicate keeps children, fresh groups and copied bindings; flip mirrors; match copies a size; boolean combines closed shapes (op union|intersect|subtract|xor, ids in order, first is the subject) and answers boolean [{op,results,removed,area}]. Locked objects accept only unlock, and only in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
         schema: object(
             &[],
             json!({
@@ -207,6 +207,7 @@ fn revise() -> Tool {
                 "show": ids(),
                 "flip": step(json!({"ids":ids(),"axis":choice(&["horizontal","vertical"]),"about":point(),"children":{"type":"boolean"}}), &["ids","axis"]),
                 "match": step(json!({"ids":ids(),"of":{"type":"string"},"width":{"type":"boolean"},"height":{"type":"boolean"}}), &["ids"]),
+                "boolean": step(json!({"op":choice(&["union","intersect","subtract","xor"]),"ids":ids()}), &["op","ids"]),
                 "forward": ids(),
                 "backward": ids(),
                 "front": ids(),
@@ -254,6 +255,72 @@ fn timeline_edit(profile: Profile) -> Tool {
         destructive: false,
         description,
         schema: object(&[target], props),
+    }
+}
+
+fn components(profile: Profile) -> Tool {
+    let headless = profile == Profile::Headless;
+    let target = if headless { "element_id" } else { "id" };
+    let description = if headless {
+        r##"Reusable masters, linked instances, parameters, ports, tokens, named styles and the shared library. One op per call (see the op enum); a failing op changes nothing. create: name, ids, parameters? ({name, kind?, default?, template_id?, property?} driving label/stroke/fill/text_color/visible/width/height), replace?. insert: master, at, params?. bind_port: connector, end, target, port?. Manual edits become overrides on update. Library is data-only JSON. Headless: drawing id, element_id. Example: {"id":"<drawing id>","revision":3,"op":"insert","master":"Button","at":[400,300],"params":{"label":"Delete"}}"##
+    } else {
+        r##"Reusable masters, linked instances, parameters, ports, tokens, named styles and the shared library. One op per call (see the op enum); a failing op changes nothing. create: name, ids, parameters? ({name, kind?, default?, template_id?, property?} driving label/stroke/fill/text_color/visible/width/height), replace?. insert: master, at, params?. bind_port: connector, end, target, port?. Manual edits become overrides on update. Library is data-only JSON. Example: {"op":"insert","master":"Button","at":[400,300],"params":{"label":"Delete"}}"##
+    };
+    let mut props = json!({
+        "op": choice(&[
+            "list", "get", "create", "insert", "update", "set_param", "reset", "detach",
+            "adopt", "rename_master", "delete_master", "add_port", "rename_port",
+            "move_port", "remove_port", "bind_port", "define_token", "set_token",
+            "rename_token", "delete_token", "define_style", "update_style",
+            "apply_style", "remove_style", "clear_style", "propagate",
+            "export_library", "import_library",
+        ]),
+        "ids": ids(),
+        "master": text("Master id or name"),
+        "name": text("Name, by op"),
+        "new_name": text("New token or port name"),
+        "old": text("Port name to rename"),
+        "at": point(),
+        "params": json!({"type":"object","description":"Parameter values by name (insert)"}),
+        "parameters": list(object(&["name"], json!({
+            "name": text("Parameter name"),
+            "kind": choice(&["text", "number", "bool", "color"]),
+            "default": {"description":"Default value: text, number or boolean"},
+            "template_id": text("Driven template; absent = root"),
+            "property": choice(&["label", "stroke", "fill", "text_color", "visible", "width", "height"]),
+        }))),
+        "replace": {"type":"boolean","description":"Also replace sources with an instance"},
+        "value": {"description":"Parameter or token value: text, number or boolean"},
+        "kind": choice(&["color", "text"]),
+        "end": choice(&["start", "end"]),
+        "target": text("Bind target element"),
+        "port": text("Port name on target; omit = nearest edge"),
+        "template_id": text("Template the port sits on"),
+        "masters": list(text("Master id or name; empty = all")),
+        "library": {"type":"object","description":"Library JSON from export_library"},
+        "text": text("Library JSON as text"),
+        "conflict": choice(&["rename", "replace", "skip"]),
+        "style": text("Named style id or name"),
+        "stroke": text("#rrggbb or $token"),
+        "fill": text("#rrggbb, transparent or $token"),
+        "text_color": text("#rrggbb or $token"),
+        "stroke_width": number(),
+        "corner_radius": number(),
+        "opacity": number(),
+        "font_size": number(),
+        "dash": choice(Dash::NAMES),
+        "fill_style": choice(FillStyle::NAMES),
+        "font": choice(Font::NAMES),
+        "align": choice(Align::NAMES),
+    });
+    props[target] = text("Element id, or style id/name for update/remove style");
+    Tool {
+        name: "components",
+        title: "Reusable components, tokens and styles",
+        read_only: false,
+        destructive: false,
+        description,
+        schema: object(&["op"], props),
     }
 }
 
@@ -932,7 +999,7 @@ fn script_tool() -> Value {
     json!({
         "name": "script",
         "title": "Run a script against a drawing",
-        "description": r##"Run a JavaScript program against a drawing in one call, one save. Work in large chunks (a whole stage or slide set per call), then look and correct with small edits. The program calls the drawing tools as functions on `canvas` with the same arguments minus id and revision (canvas.shapes({shapes:[...]}), canvas.revise({...}), canvas.scenes({...}), canvas.get_state({...}), canvas.look({...}), and draw, fill, letter, place, pins, callouts, layout_align, tidy, diagram, picture, edit_content, timeline_edit, chart_edit), each returning that tool's result and throwing a catchable Error on failure. Shorthands: canvas.state(), canvas.element(id), canvas.ids(), canvas.query(filters) (every match as a list, brief by default; projection ids or full; limit/offset returns one page object). layout.row/column/grid({count, at, size, gap}) and layout.center({box, in}) return slots {at, box}. console.log lines come back in logs; return a value to get it back. canvas.erase({ids}) or canvas.erase({in:[x,y,w,h]}) deletes by id, group or rectangle. An uncaught program error keeps a consistent checkpoint when available (drawing, memory, TS declarations); use its new revision and run the rest. Library or engine failures without a checkpoint roll back; on_error:"rollback" always rolls back. No timers, fetch or imports; 20 s, 2000 calls. library (JavaScript, kept with the drawing, run when a session is built; "" clears it) holds helpers, and memory.get/set/delete/all keeps JSON between calls; both follow successful or kept checkpoints. With the default engine, top-level let, const, function and class persist between calls for the drawing; reset:true clears them. canvas_open, finish and export stay separate tools. Example: layout.row({count:3,at:[0,0],size:[400,240],gap:60}).forEach((s,i)=>canvas.shapes({shapes:[{id:'b'+i,kind:'rect',at:s.at,box:s.box,label:'Step '+(i+1)}]}))"##,
+        "description": r##"Run a JavaScript program against a drawing in one call, one save. Work in large chunks (a whole stage or slide set per call), then look and correct with small edits. The program calls the drawing tools as functions on `canvas` with the same arguments minus id and revision (canvas.shapes({shapes:[...]}), canvas.revise({...}), canvas.scenes({...}), canvas.get_state({...}), canvas.look({...}), and draw, fill, letter, place, pins, callouts, layout_align, tidy, diagram, picture, edit_content, timeline_edit, chart_edit, components), each returning that tool's result and throwing a catchable Error on failure. Shorthands: canvas.state(), canvas.element(id), canvas.ids(), canvas.query(filters) (every match as a list, brief by default; projection ids or full; limit/offset returns one page object). layout.row/column/grid({count, at, size, gap}) and layout.center({box, in}) return slots {at, box}. console.log lines come back in logs; return a value to get it back. canvas.erase({ids}) or canvas.erase({in:[x,y,w,h]}) deletes by id, group or rectangle. An uncaught program error keeps a consistent checkpoint when available (drawing, memory, TS declarations); use its new revision and run the rest. Library or engine failures without a checkpoint roll back; on_error:"rollback" always rolls back. No timers, fetch or imports; 20 s, 2000 calls. library (JavaScript, kept with the drawing, run when a session is built; "" clears it) holds helpers, and memory.get/set/delete/all keeps JSON between calls; both follow successful or kept checkpoints. With the default engine, top-level let, const, function and class persist between calls for the drawing; reset:true clears them. canvas_open, finish and export stay separate tools. Example: layout.row({count:3,at:[0,0],size:[400,240],gap:60}).forEach((s,i)=>canvas.shapes({shapes:[{id:'b'+i,kind:'rect',at:s.at,box:s.box,label:'Step '+(i+1)}]}))"##,
         "inputSchema": object(&["id", "revision"], json!({
             "id": text("Drawing id"),
             "revision": {"type":"integer","description":"Latest revision"},
@@ -952,6 +1019,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             let mut list = headless();
             list.push(timeline_edit(profile));
             list.push(chart_edit(profile));
+            list.push(components(profile));
             list
         }
         Profile::Editor | Profile::Live => vec![
@@ -974,6 +1042,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             tidy(),
             timeline_edit(profile),
             chart_edit(profile),
+            components(profile),
             finish(profile),
         ],
     };
@@ -1213,11 +1282,11 @@ mod tests {
         // and about 500 bytes for the saved presentation intro settings and guidance. The caps
         // grew by about 1,000 bytes for get_state query paging and canvas.query in the script
         // tool (the query filters, offset, limit and projection), and then for auto_layout
-        // (its schema is built in auto_layout.rs).
+        // (its schema is built in auto_layout.rs). The caps grew by about 4,500 bytes for the components tool (masters, instances, ports, tokens, styles and the data-only library).
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 42_500, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 47_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 51_000,
+            size(Profile::Headless) <= 55_000,
             "{}",
             size(Profile::Headless)
         );
@@ -1438,7 +1507,7 @@ mod tests {
                     let mut args: Value = serde_json::from_str(example.trim())
                         .unwrap_or_else(|e| panic!("{name}: {e}: {example}"));
                     if profile == Profile::Headless
-                        && matches!(name, "timeline_edit" | "chart_edit")
+                        && matches!(name, "timeline_edit" | "chart_edit" | "components")
                     {
                         // The headless service takes the drawing id and revision and passes the rest on.
                         args.as_object_mut()
@@ -1497,6 +1566,23 @@ mod tests {
                         timeline.timeline.as_mut().unwrap().text =
                             "timeline\nlane home Home\nlane work Work\ntrack ana #e03131 Ana\n1990 start ana home Born\n".into();
                         draft.document.elements.push(timeline);
+                    }
+                    if name == "components" {
+                        // The example inserts a Button instance, so the drawing has that master.
+                        let made = call(
+                            &mut draft,
+                            "shapes",
+                            &json!({"shapes":[{"id":"bg","kind":"rect","at":[0,0],"box":[160,48]},{"id":"cap","kind":"text","at":[10,10],"box":[140,32],"label":"Save"}]}),
+                            &mut host,
+                        );
+                        assert!(!made.error, "components setup shapes: {}", made.value);
+                        let created = call(
+                            &mut draft,
+                            "components",
+                            &json!({"op":"create","name":"Button","ids":["bg","cap"]}),
+                            &mut host,
+                        );
+                        assert!(!created.error, "components setup: {}", created.value);
                     }
                     if name == "chart_edit" {
                         // The example edits a chart, so the drawing it runs against has c1.
