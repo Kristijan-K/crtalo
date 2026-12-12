@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="320" height="200">
+<rect width="320" height="200" fill="#ffffff"/>
+<text x="12" y="24" font-family="sans-serif" font-size="13" font-weight="bold" fill="#212529">Event-driven architecture</text>
+<rect x="12" y="52" width="86" height="28" rx="6" fill="#e7f5ff" stroke="#1971c2"/><text x="55" y="70" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Order service</text>
+<rect x="12" y="92" width="86" height="28" rx="6" fill="#e7f5ff" stroke="#1971c2"/><text x="55" y="110" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Payment service</text>
+<rect x="222" y="52" width="86" height="28" rx="6" fill="#e6fcf5" stroke="#1971c2"/><text x="265" y="70" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Inventory</text>
+<rect x="222" y="92" width="86" height="28" rx="6" fill="#e6fcf5" stroke="#1971c2"/><text x="265" y="110" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Billing</text>
+<rect x="222" y="132" width="86" height="28" rx="6" fill="#e6fcf5" stroke="#1971c2"/><text x="265" y="150" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Notifications</text>
+<rect x="126" y="64" width="68" height="56" rx="6" fill="#fff4e6" stroke="#1971c2"/><text x="160" y="88" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Event broker</text><text x="160" y="102" text-anchor="middle" font-family="sans-serif" font-size="8" fill="#868e9b">2 event types</text>
+<path d="M98 66 L120 78" stroke="#495057"/><path d="M98 106 L120 100" stroke="#495057"/><path d="M194 82 L216 66" stroke="#495057"/><path d="M194 92 L216 106" stroke="#495057"/><path d="M194 104 L216 140" stroke="#495057"/>
+</svg>

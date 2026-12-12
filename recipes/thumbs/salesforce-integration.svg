@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="320" height="200">
+<rect width="320" height="200" fill="#ffffff"/>
+<text x="12" y="24" font-family="sans-serif" font-size="13" font-weight="bold" fill="#212529">Salesforce integration</text>
+<ellipse cx="58" cy="70" rx="46" ry="26" fill="#e7f5ff" stroke="#1971c2"/><text x="58" y="74" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Salesforce org</text>
+<rect x="128" y="46" width="80" height="48" rx="6" fill="#fff4e6" stroke="#1971c2"/><text x="168" y="66" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Middleware</text><text x="168" y="79" text-anchor="middle" font-family="sans-serif" font-size="8" fill="#868e9b">integration layer</text>
+<rect x="232" y="46" width="76" height="48" rx="6" fill="#e6fcf5" stroke="#1971c2"/><text x="270" y="74" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">External system</text>
+<path d="M104 70 L122 70" stroke="#495057"/><path d="M208 70 L226 70" stroke="#495057"/>
+<rect x="14" y="118" width="56" height="22" rx="5" fill="#ffffff" stroke="#1971c2"/><text x="42" y="133" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Account</text>
+<rect x="78" y="118" width="56" height="22" rx="5" fill="#ffffff" stroke="#1971c2"/><text x="106" y="133" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Contact</text>
+<rect x="142" y="118" width="72" height="22" rx="5" fill="#ffffff" stroke="#1971c2"/><text x="178" y="133" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Opportunity</text>
+<text x="128" y="112" font-family="sans-serif" font-size="9" fill="#868e9b">OAuth 2.0</text>
+<rect x="128" y="150" width="150" height="36" rx="3" fill="#ffe99a"/><text x="203" y="164" text-anchor="middle" font-family="sans-serif" font-size="8" fill="#212529">Dedupe and retry on failures;</text><text x="203" y="176" text-anchor="middle" font-family="sans-serif" font-size="8" fill="#212529">log every sync run</text>
+</svg>
