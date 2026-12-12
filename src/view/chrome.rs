@@ -109,7 +109,7 @@ pub(super) fn chrome(
                                 .on_press(|s: &mut AppState| s.show_prompt()),
                         )
                         // Scripts entry point: hidden while SHOW_AUTOMATION_UI is false
-                        // (scripts stay an agent surface; Ctrl+Alt+A still toggles).
+                        // (scripts stay an agent surface, with no editor entry point).
                         .child(if crate::app::automation::SHOW_AUTOMATION_UI {
                             chrome_button(p, "Scripts", s.automation.open)
                                 .px(p.sp(7.0).max(5.0))
@@ -176,17 +176,22 @@ pub(super) fn chrome(
                         .child(
                             chrome_button(p, "−", false)
                                 .key("zoom-out")
-                                .help(shortcut_label("Zoom out (Ctrl+-)"))
+                                .label("Drawing zoom out")
+                                .help(shortcut_label("Drawing zoom out (Ctrl+-)"))
                                 .on_press_tx(|s: &mut AppState, tx| {
                                     s.run(Command::ZoomBy(1.0 / 1.2), tx)
                                 }),
                         )
                         .child(
-                            // A live readout: a pan or zoom repaints it without a view run.
+                            // A live readout of the drawing zoom (1 world unit per logical
+                            // point at 100%), independent of Settings type and OS display
+                            // scaling: a pan or zoom repaints it without a view run.
                             chrome_button_live(p, "1000%", s.camera.zoom_label(), false)
                                 .key("zoom-level")
-                                .label("Zoom level, click for 100%")
-                                .help(shortcut_label("Click to reset the zoom to 100% (Ctrl+0)"))
+                                .label("Drawing zoom, click for 100%")
+                                .help(shortcut_label(
+                                    "Drawing zoom — click to reset to 100% (Ctrl+0)",
+                                ))
                                 .on_press_tx(|s: &mut AppState, tx| {
                                     s.run(Command::ZoomTo(1.0), tx)
                                 }),
@@ -194,7 +199,8 @@ pub(super) fn chrome(
                         .child(
                             chrome_button(p, "+", false)
                                 .key("zoom-in")
-                                .help(shortcut_label("Zoom in (Ctrl+=)"))
+                                .label("Drawing zoom in")
+                                .help(shortcut_label("Drawing zoom in (Ctrl+=)"))
                                 .on_press_tx(|s: &mut AppState, tx| {
                                     s.run(Command::ZoomBy(1.2), tx)
                                 }),

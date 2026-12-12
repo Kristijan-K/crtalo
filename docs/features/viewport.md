@@ -6,8 +6,18 @@ Every programmatic viewport move fits into the largest rectangular part of the
 window not covered by an open editor panel, instead of the whole window:
 
 - **Fit all** (navigation **Fit** button, Shift+1) and **fit selection**
-  (Shift+2) fit their content inside that rect with a 16 px margin.
-- **Opening a drawing** fits it the same way (apply_pending_fit on first layout).
+  (Shift+2) fit their content inside that rect with a 16 px margin, as large as
+  fits (up to 400%).
+- **Opening a drawing** fits automatically (apply_pending_fit on first layout)
+  with a 24 px margin, but the fitted zoom is capped at **100%** (1 world unit
+  per logical point) and the view recentres after the cap: a small drawing opens
+  at its natural size instead of magnified, a large one still fits below 100%.
+  This cap applies to automatic fit-on-open only — explicit Fit, fit-selection,
+  zoom-to-value, a new blank drawing, annotate, snapshots, headless renders and
+  replay/presentation keep their existing behaviour, and nothing silently
+  re-zooms while the person is drawing. The lower-left readout is the **drawing
+  zoom** (its accessible name says so; click or Ctrl+0 resets to 100%), separate
+  from the Fit action beside it and from interface type / OS display scaling.
 - **Zoom to a value** (zoom_to, + / -, Ctrl+= / Ctrl+-, the zoom readout)
   zooms around the rect's centre, so the visible centre does not drift under a panel.
 - **Centring** (center_on_world, used by minimap clicks/drags and scene jumps)
@@ -52,20 +62,26 @@ where fit.json taps open-ai then fit; Payments stays left of the AI panel.
 
 ## Settings
 
-Settings (gear button or Ctrl+,) is organised into sections, in order:
+Settings (gear button or Ctrl+,) is organised into categories, in order:
 **Appearance**, **Drawing & input**, **AI & models**, **Agent connections**,
-**Files & recovery**, **Updates**, **Advanced & scripting**. The title and a
-compact **Jump to:** row (one chip per section, `settings-jump-*`, wrapping rather
-than shrinking so every name stays whole) stay fixed above the fields; pressing a
-chip scrolls that section (`settings-section-*`) to the top of the scroll viewport.
-The fields scroll inside the card; Cancel, Save settings and the guided-tour button
-stay in the footer, reachable at any window size. On a short window the card
-padding and the theme list shrink.
+**Files & recovery**, **Updates**, **Advanced**. The card keeps its familiar
+width (up to about 600pt when space permits) and is capped at about 90% of the
+window height, always leaving an edge margin. The title and a compact,
+keyboard-accessible **Section:** selector stay fixed above the fields; pressing
+a chip (`settings-jump-*`, wrapping rather than shrinking so every name stays
+whole) shows that category (`settings-section-*`) alone — every existing
+setting is retained in its category, with the same save-on-press behaviour.
+The fields scroll inside the card; Cancel, Save settings and the guided-tour
+button stay in the footer, reachable at any window size. Settings text does
+not shrink with the window: at small sizes the layout reflows and scrolls
+instead of scaling the 13/12pt body and label type down, and OS display
+scaling is respected (there is no separate UI-scale preference).
 
-- **Appearance** — the theme list (Auto, System, named themes) with swatches.
-  The chosen theme carries a visible Current marker, and a line above the
-  list names the resolved theme and whether it is dark or light. Choosing a
-  theme saves at once, as before.
+- **Appearance** — the selected theme on one row (with the resolved theme named
+  beside it), opening a bounded, searchable, scrollable chooser
+  (`settings-theme-picker`, `settings-theme-search`, `theme-list`: Auto, System,
+  then the named themes, with swatches). The chosen theme carries a visible
+  Current marker. Choosing a theme saves at once, as before.
 - **Drawing & input** — the Smart snap switch (settings-smart-snap: the same
   persisted setting Alt+Shift+N toggles, saving at once; the guidance under it
   names the per-drag bypasses — Alt during a move for a free move, Ctrl/Cmd
@@ -84,37 +100,38 @@ padding and the theme list shrink.
   drawings count, the saved-versions count when known, Version history...
   (settings-history, opens History), and — only when one is waiting — a
   recovery-copy offer with Recover drawing (settings-recover-offer) and
-  Discard copy (settings-discard-offer). Recovery copies of an untitled
-  drawing are otherwise kept automatically while editing.
+  Discard copy (settings-discard-offer); where recovery cannot run without
+  overwriting work in progress, it explains that the person must first return
+  to a blank drawing instead of offering an inert Recover. Recovery copies of
+  an untitled drawing are otherwise kept automatically while editing.
 - **Updates** — Check for updates (settings-check-updates), the
   check-on-launch switch with its last-checked line (settings-auto-update),
   and a note when a version has been skipped.
-- **Advanced & scripting** — the running build and the local agent port
-  (settings-build); the scripting status, read-only
-  (settings-scripting-status: whether CRTALO_SCRIPT is on in this editor
-  process and its CRTALO_SCRIPT_ENGINE setting), condensed guidance
-  (settings-scripting-guidance) for the in-editor Automation panel
-  (Ctrl+Alt+A; see docs/features/automation.md): free scripts there need
-  CRTALO_SCRIPT=1 for the editor process and run against a scoped canvas
-  preview (Apply once as one undo step, Discard, stale guard), while
-  built-in and saved recipes run by Preview with no headless service;
-  TypeScript by default (Bun 1.4+/Node 24+ or CRTALO_SCRIPT_RUNTIME) with a
-  Rust fallback, not a sandbox. Platform opt-in instructions for both the
-  editor and the service (settings-scripting-instructions; the Linux form
-  leaves an existing systemd drop-in alone instead of overwriting it, the
-  macOS form reloads the plist with launchctl bootout/bootstrap), copied by
-  Copy opt-in instructions (settings-copy-scripting-instructions — copying
-  enables nothing), and Open Automation panel… (settings-open-automation,
-  closes Settings and opens the panel); Keyboard shortcuts...
-  (settings-shortcuts, opens the Help reference with the tutorial library,
-  including Ctrl+Alt+A), and Fit to visible area (settings-fit-view, closes
+- **Advanced** — the running build and the local agent port (settings-build);
+  Keyboard shortcuts... (settings-shortcuts, opens the Help reference with the
+  tutorial library), and Fit to visible area (settings-fit-view, closes
   Settings and fits the drawing clear of every open panel using the
   unobstructed rect above — the Automation panel is measured like the AI
-  panel).
+  panel). While `SHOW_AUTOMATION_UI` is false (see
+  docs/features/automation.md) Settings shows no scripting status, guidance or
+  copyable opt-in instructions and no Automation entry point exists anywhere
+  in the editor; the engine, recipes, internal commands and the gated
+  agent/headless script paths are unchanged, and existing settings and data
+  are preserved.
 
 Saving works as before: theme, live-agent, update-check and smart-snap choices
 already take effect (and save) when pressed; Save settings persists the
-agent/model/server selection held by the setup flow. The scripting status is
-never a switch: opting in relaunches the editor (or the headless service)
-with CRTALO_SCRIPT=1 in its own environment, with a service restart and a
-tool-list reload in the chat app for the service side.
+agent/model/server selection held by the setup flow.
+
+## Setup
+
+The setup guide (AI & chat setup) keeps its roughly 600pt width and a stable,
+modest height across both pages and across the model picker opening, clamped
+to the window with the page scrolling inside — opening the bounded model
+picker (searchable, long names truncated, keyboard-operable; Escape collapses
+the picker before closing the guide) never grows or recentres the frame
+toward the screen edges. The service-start and token-verification warnings
+and their explicit confirmations stay intact and readable, and setup text
+keeps its desktop sizes at small windows (reflow and scroll instead of
+shrinking). Starting the service and sending the token behave exactly as
+before: nothing starts or is sent without the on-page confirmation.

@@ -10,10 +10,12 @@ from a file: every execution starts from an explicit button press in the
 panel, in this window only.
 
 > Entry points currently hidden: the Scripts pill button, the palette's
-> Automation actions, the Settings shortcut button and the help row are gated
-> behind `SHOW_AUTOMATION_UI = false` in `src/app/automation.rs` (scripts are
-> an agent surface for now). The panel, engine, recipes, MCP/script tools and
-> the Ctrl+Alt+A shortcut are intact — set the flag true to re-expose the UI.
+> Automation actions, the Settings scripting block, the help row and the
+> Ctrl+Alt+A shortcut are gated behind `SHOW_AUTOMATION_UI = false` in
+> `src/app/automation.rs` (scripts are an agent surface for now) — with the flag
+> false there is no editor entry point, not even a secret shortcut. The panel,
+> engine, recipes, internal commands and MCP/script tools are intact — set the
+> flag true to re-expose the UI.
 
 ## Turning free scripts on (explicit opt-in)
 
@@ -136,10 +138,11 @@ them in the recipe run — bundle such helpers into the script itself.
 - Command::ToggleAutomation and Command::OpenAutomationRecipes (AppState::can
   guards modal/gesture/presentation), so the command palette can wire these
   names directly.
-- Ctrl+Alt+A toggles the panel (no clash with Ctrl+Shift+P, Ctrl+F,
-  Alt+I/J/K or Alt+Shift+L/R). Esc closes it from any field. The Scripts
-  button sits beside AI at top right; Settings → Scripting & Automation
-  links straight to the panel.
+- With the UI shown (flag true), Ctrl+Alt+A toggles the panel (no clash with
+  Ctrl+Shift+P, Ctrl+F, Alt+I/J/K or Alt+Shift+L/R), Esc closes it from any
+  field, the Scripts button sits beside AI at top right, and Settings →
+  Advanced links straight to the panel. While the flag is false none of these
+  entry points exists.
 
 ## Rust API
 
