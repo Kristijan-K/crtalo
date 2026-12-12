@@ -46,10 +46,23 @@ For a multi-call script example covering persistent helpers and recovery after a
 | `import-diagrams.json` | Imports: a Mermaid flowchart sized with `box`, an SQL schema and a CSV table, each at its top-left `at`; then `look` and an export |
 | `sales-chart.json` | A combo bar+line chart with a right `y2` axis, `chart_edit`, mark-bound callout and pin, and a speed-driven replay |
 | `feature-tour-scenes.json` | Two chapters framed with `scenes` (`hold`, `speed`, `transition`) for presentation mode (`F5`) and a captioned scene-camera replay |
+| `presentation-five-slides.json` | A five-slide deck, each slide designed differently, with per-slide `scenes` timing/transitions, private speaker `notes`, slide `intro` configuration read back through `get_state`, a PNG still and a one-page-per-scene PDF |
+| `dashboard-linked-charts.json` | An editable table with a bar chart and a line chart both linked to it by `data_from`; editing one cell moves both charts, then KPI cards and a data-point callout follow |
+| `timeline-milestones.json` | Named timeline milestones (on-track and drawing-wide) with callouts and a pin bound to the milestone diamonds, an arrow from a global milestone, and an in-place `timeline_edit` adding a later milestone |
+| `screenshot-pins-callouts.json` | Native annotation only: numbered `pins` bound to the picture and `callouts` on fractions of its box (compare the hand-drawn `annotate-screenshot.json`) |
+| `script-restyle-existing.json` | An existing grey drawing restyled by layer in one portable `script` program (`canvas.query` + `canvas.revise`); needs `CRTALO_SCRIPT=1` |
+| `large-document-bulk-edit.json` | A 384-task board over the 120000-byte `get_state` page budget: ordinary query paging (`page.total` / `next_offset`) beside a script `canvas.query` bulk edit that proves no Pending task was missed; needs `CRTALO_SCRIPT=1` |
+| `script-rollback-recovery.json` | Portable recovery walkthrough: a library helper plus `memory`, a kept-checkpoint failure (run only the rest), and an `on_error: "rollback"` attempt undone whole; needs `CRTALO_SCRIPT=1` |
 
 ## Running them locally (repeatably)
 
-`bench/run.py examples` (see `docs/features/bench.md`) replays these files against a real, isolated headless service: it supplies `$drawing`, `$revision`, `$job`, `$image` (a generated picture) and `$folder` (a fresh project folder per example under a scratch root), then checks the invariants in `bench/expectations.json` (calls succeed, revisions move forwards, the finish/export steps produce files, element counts). It never uses your running service, your token, or a model.
+`bench/run.py examples` (see `docs/features/bench.md` and `docs/features/examples.md`) replays these files against a real, isolated headless service: it supplies `$drawing`, `$revision`, `$job`, `$image` (a generated picture) and `$folder` (a fresh project folder per example under a scratch root), then checks `bench/expectations.json` (calls succeed, revisions move forwards, finish/export steps produce files, element counts, labels, and per-example `assertions`). It never uses your running service, your token, or a model.
+
+Every example also ships a rendered reference PNG in `bench/references/<name>.png` (a compact thumbnail: examples cap PNG export `width` so each stays under 600000 bytes). `bench/run.py validate` fails when one is missing or oversized, and `examples` compares the fresh render against it (tolerance/share per example in `expectations.json`). After an intended render change, review the new picture, then regenerate with `python3 bench/run.py examples --update-references` (add `--only <name>` for one example).
+
+Ordinary examples are replayed against a service with scripting off, as a default service runs. The three `script` examples opt the isolated service into `CRTALO_SCRIPT=1` explicitly and fail loudly if the `script` tool is not listed; their programs are portable (everything they use is declared in the program, the drawing `library`, or `memory`), so they run unchanged on the TS and Rust engines. Two engine-specific recovery fixtures live in `bench/fixtures/`: `script-recovery-ts.json` (top-level declarations persisting between calls, TS only; reported as an explicit SKIP, never a silent pass, when no bun/node runtime exists) and `script-recovery-rust.json` (the library+memory approach forced onto the Rust engine, including a rollback).
+
+Deliberate failures are declared, not hidden: `script-rollback-recovery.json` has two calls that must fail (a kept checkpoint and a rollback). They are listed under `expected_failures` in `bench/expectations.json` with the substring each failure must carry (`kept` / `rolled_back`); the runner takes the new revision from a kept failure so the following calls continue in sequence. Any other failed call, or a declared failure that succeeds, fails the run.
 
 ## Adding an example (for the next builder)
 
@@ -60,5 +73,15 @@ New examples are added **after** the API they show exists and is documented in `
 3. Every placeholder is one of `$drawing`, `$revision`, `$job`, `$image`, `$folder`. Do not invent new ones; if a value must come from an earlier result, say so in the `note` instead.
 4. Register the file in `FILES` in `src/canvas_api/skill.rs` (the skill tests fail while a file on disk is unlisted, and `SKILL.md` must point to every reference file but not to individual examples). Add a row to the table above.
 5. Keep the sequence runnable end to end: edits after `look` must use the then-current `$revision`, and `export`/`wait` calls must be satisfiable by the bench runner (it can skip mp4/gif with `--skip-video`, but the example must still make sense without them).
-6. Add an entry to `bench/expectations.json` (minimum elements/looks, exports that must produce files) and run `bench/run.py validate` plus the named example through `bench/run.py examples --only <name>`.
-7. Prefer ordinary tools in examples. Script-tool sequences belong in `bench/fixtures/`, which carry their own assertions and reference images.
+6. Add an entry to `bench/expectations.json`: minimum elements/looks, exports that must produce files, a `reference` (PNG name under `bench/references/`, tolerance and max differing share), meaningful `assertions` over document/results/meta (for `script` examples also set `"requires_script": true`; for deliberate failures set `expected_failures` as above, never just let a call fail), and `engine` only when the example is engine-specific (`"ts"`/`"rust"`; portable script examples leave it null). Generate the reference with `bench/run.py examples --only <name> --update-references`, eyeball the PNG, then run `bench/run.py validate` plus `bench/run.py examples --only <name>` without update flags.
+7. Prefer ordinary tools in examples. A `script` example is welcome when the script tool is the point (bulk query/edit, restyling, recovery): keep the program portable (declare helpers in the program or the drawing `library`, progress in `memory`; do not rely on TS-only persistent declarations in a shipped example), say `CRTALO_SCRIPT=1` in its `about`, and put engine-specific variants in `bench/fixtures/` (which carry their own assertions and reference images under `bench/fixtures/references/`).
+
+### Reserved: the next three examples
+
+Three more skill examples are planned after the API wave that adds their features; they are not stubs to fill in early. When their APIs exist and are documented, add them in exactly this format (same JSON shape above, one file each, registered in `src/canvas_api/skill.rs`, row in the table, expectations entry with reference + assertions, reference PNG generated and eyeballed):
+
+| Reserved file | Will show |
+|---|---|
+| `auto-layout-diagram.json` | The auto-layout API arranging a diagram, with a look before/after and bound arrows still attached |
+| `component-library.json` | Placing saved/components repeatedly (stamps or the component API) and editing instances without disturbing siblings |
+| `inspector-repair.json` | Reading a drawing with `get_state`, finding the defect the inspector reports, and repairing it in place |

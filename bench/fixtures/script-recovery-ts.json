@@ -1,0 +1,151 @@
+{
+  "id": "script-recovery-ts",
+  "title": "Script recovery fixture (TS persistent declarations)",
+  "about": "TS-engine variant of script-rollback-recovery: a top-level const and function persist between script calls on the same drawing. The second call deliberately fails after Beta and is kept as a checkpoint (kept true); the third call reuses the persisted helper without redefining it and draws Gamma. Skipped loudly (never silently passed) when no bun/node runtime is available.",
+  "engine": "ts",
+  "calls": [
+    {
+      "note": "Open diagram canvas",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Bench TS recovery",
+        "mode": "diagram",
+        "brief": "script recovery on the TS engine with persistent declarations",
+        "size": [
+          1200,
+          800
+        ]
+      }
+    },
+    {
+      "note": "Define palette and card at top level (persisted), draw Alpha",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "const palette = { fill: '#e7f5ff', color: '#1971c2' };\nfunction card(id, x, label) {\n  return { id: id, kind: 'rect', at: [x, 180], box: [220, 90], label: label, fill: palette.fill, color: palette.color };\n}\ncanvas.shapes({ shapes: [card('alpha', 80, 'Alpha')] });\nreturn { made: ['alpha'], fill: palette.fill };"
+      }
+    },
+    {
+      "note": "EXPECTED FAILURE (kept): reuse the persisted helper for Beta, then deliberately throw",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "canvas.shapes({ shapes: [card('beta', 380, 'Beta')] });\nthrow new Error('deliberate: beta kept by the checkpoint, gamma not reached');"
+      }
+    },
+    {
+      "note": "Recovery with the new revision: reuse the persisted helper again for Gamma",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "canvas.shapes({ shapes: [card('gamma', 680, 'Gamma')] });\nreturn { ids: canvas.ids(), fill: palette.fill };"
+      }
+    },
+    {
+      "note": "Look",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Bench TS recovery fixture"
+      }
+    },
+    {
+      "note": "PNG export (reference-compared)",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "width": 1200,
+        "theme": "light"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "path": "results[1].result.engine",
+      "op": "eq",
+      "value": "ts"
+    },
+    {
+      "path": "results[1].result.session",
+      "op": "eq",
+      "value": true
+    },
+    {
+      "path": "results[1].result.value.made",
+      "op": "contains",
+      "value": "alpha"
+    },
+    {
+      "path": "results[2].error.kept",
+      "op": "eq",
+      "value": true
+    },
+    {
+      "path": "results[3].result.value.ids",
+      "op": "contains",
+      "value": "gamma"
+    },
+    {
+      "path": "results[3].result.value.fill",
+      "op": "eq",
+      "value": "#e7f5ff"
+    },
+    {
+      "path": "document.elements[*].label",
+      "op": "contains",
+      "value": "Gamma"
+    },
+    {
+      "path": "document.elements[*].label",
+      "op": "contains",
+      "value": "Beta"
+    },
+    {
+      "path": "meta.elements",
+      "op": "ge",
+      "value": 3
+    },
+    {
+      "path": "meta.script_engines",
+      "op": "contains",
+      "value": "ts"
+    },
+    {
+      "path": "meta.failed_calls",
+      "op": "eq",
+      "value": 1
+    },
+    {
+      "path": "meta.model_called",
+      "op": "eq",
+      "value": false
+    }
+  ],
+  "expected_failures": [
+    {
+      "index": 2,
+      "contains": "kept"
+    }
+  ],
+  "reference": {
+    "png": "script-recovery-ts.png",
+    "pixel_tolerance": 8,
+    "max_differing_share": 0.01
+  }
+}

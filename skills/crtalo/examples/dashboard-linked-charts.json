@@ -1,0 +1,308 @@
+{
+  "title": "Dashboard with a table linked to two charts",
+  "about": "Places an editable sales table, links a bar chart and a line chart to it with data_from so both read the table live, edits the Q4 cell with edit_content (both charts move, no chart call needed), reads the chart summary back, corrects the KPI cards to match, and binds a callout to the Q4 data point. KPI cards are plain shapes, so keeping their text in step is a revise style label edit.",
+  "calls": [
+    {
+      "note": "Open a diagram canvas sized for a dashboard",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Spring dashboard",
+        "brief": "operations dashboard: one sales table drives a bar chart and a line chart, with KPI cards",
+        "mode": "diagram",
+        "size": [
+          1600,
+          1000
+        ],
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Dashboard title and the live-link promise",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "dash_title",
+            "kind": "text",
+            "at": [
+              60,
+              36
+            ],
+            "box": [
+              1000,
+              56
+            ],
+            "label": "Spring operations dashboard",
+            "font_size": 36
+          },
+          {
+            "id": "dash_sub",
+            "kind": "text",
+            "at": [
+              60,
+              100
+            ],
+            "box": [
+              1200,
+              36
+            ],
+            "label": "One table drives both charts: edit a cell and the charts move.",
+            "font_size": 20
+          }
+        ]
+      }
+    },
+    {
+      "note": "KPI cards across the top; the Q4 card label is corrected after the table edit below",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "kpi_q4",
+            "kind": "rect",
+            "at": [
+              60,
+              150
+            ],
+            "box": [
+              300,
+              84
+            ],
+            "label": "Q4 sales - 185k",
+            "color": "#1971c2",
+            "fill": "#e7f5ff"
+          },
+          {
+            "id": "kpi_target",
+            "kind": "rect",
+            "at": [
+              390,
+              150
+            ],
+            "box": [
+              300,
+              84
+            ],
+            "label": "Q4 target - 180k",
+            "color": "#e03131",
+            "fill": "#ffe3e3"
+          },
+          {
+            "id": "kpi_growth",
+            "kind": "rect",
+            "at": [
+              720,
+              150
+            ],
+            "box": [
+              300,
+              84
+            ],
+            "label": "Q1 to Q4 growth - live below",
+            "color": "#2f9e44",
+            "fill": "#ebfbee"
+          }
+        ]
+      }
+    },
+    {
+      "note": "The editable table that both charts read from (data_from)",
+      "tool": "place",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "element_id": "metrics",
+        "at": [
+          60,
+          280
+        ],
+        "box": [
+          620,
+          250
+        ],
+        "table": "Quarter,2026,Target\nQ1,140,130\nQ2,160,150\nQ3,171,165\nQ4,185,180"
+      }
+    },
+    {
+      "note": "Bar chart linked live to the metrics table",
+      "tool": "place",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "element_id": "sales_bar",
+        "at": [
+          740,
+          270
+        ],
+        "box": [
+          800,
+          380
+        ],
+        "chart": {
+          "type": "bar",
+          "title": "Sales vs target (from the table)",
+          "y": {
+            "title": "USD thousands",
+            "min": 0
+          },
+          "data_from": "metrics",
+          "labels": "values",
+          "legend": "bottom",
+          "grid": true,
+          "look": "clean",
+          "palette": [
+            "#1971c2",
+            "#e03131"
+          ]
+        }
+      }
+    },
+    {
+      "note": "Line chart linked to the same table",
+      "tool": "place",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "element_id": "sales_line",
+        "at": [
+          740,
+          680
+        ],
+        "box": [
+          800,
+          280
+        ],
+        "chart": {
+          "type": "line",
+          "title": "Sales trend (live from the table)",
+          "y": {
+            "title": "USD thousands",
+            "min": 0
+          },
+          "data_from": "metrics",
+          "legend": "bottom",
+          "grid": true,
+          "look": "clean",
+          "palette": [
+            "#1971c2",
+            "#e03131"
+          ]
+        }
+      }
+    },
+    {
+      "note": "Look before editing the table cell",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Edit the Q4 2026 cell in the table (row 4, column 1): 185 becomes 210. Both linked charts update on their own.",
+      "tool": "edit_content",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "edits": [
+          {
+            "id": "metrics",
+            "table": {
+              "ops": [
+                {
+                  "cell": {
+                    "row": 4,
+                    "column": 1,
+                    "text": "210"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "note": "Read the bar chart back: its summary datums still include 2026/Q4, now drawn from the edited cell",
+      "tool": "get_state",
+      "arguments": {
+        "id": "$drawing",
+        "ids": [
+          "sales_bar"
+        ]
+      }
+    },
+    {
+      "note": "Correct the Q4 KPI card to match the edited table",
+      "tool": "revise",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "style": [
+          {
+            "ids": [
+              "kpi_q4"
+            ],
+            "label": "Q4 sales - 210k"
+          },
+          {
+            "ids": [
+              "kpi_growth"
+            ],
+            "label": "Q1 to Q4 growth - 140 to 210"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Call out the edited Q4 bar, bound to its data point so it follows future table edits",
+      "tool": "callouts",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "callouts": [
+          {
+            "on": "sales_bar",
+            "mark": "2026/Q4",
+            "note": "Table edit: 185 to 210"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Look at the finished dashboard",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Dashboard: one table driving bar and line charts, KPI cards corrected after the edit"
+      }
+    },
+    {
+      "note": "Export the dashboard page",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "width": 1600,
+        "theme": "light"
+      }
+    }
+  ]
+}

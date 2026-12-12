@@ -2,7 +2,7 @@
   "kind": "perf",
   "schema": "crtalo-bench/1",
   "machine": "Linux-7.3.6-11-omarchy-x86_64-with-glibc2.44",
-  "binary": "/home/kkosu/.local/share/../bin/crtalo",
+  "binary": "crtalo",
   "binary_version": "crtalo 0.8.0 (5af45ca, linux-x86_64)",
   "results": {
     "100": {
@@ -146,5 +146,6 @@
       "document_bytes": 4488584
     }
   },
-  "note": "Generated with: bench/run.py perf --repeat 2 --update-baseline bench/baselines/perf.json on the machine in \"machine\". Timings are machine-specific; compare warns when machines differ. export_ms includes headless-process startup, so use --repeat 3+ for export-sensitive comparisons."
+  "note": "Workload is N shapes + N-1 connectors (2N-1 elements seen) for each N. Generated with: bench/run.py perf --repeat 2 --update-baseline bench/baselines/perf.json on the machine in \"machine\". Timings are machine-specific; compare warns when machines differ. export_ms includes headless-process startup, so use --repeat 3+ for export-sensitive comparisons.",
+  "workload": "N shapes + N-1 connectors (2N-1 elements seen)"
 }

@@ -1,0 +1,97 @@
+{
+  "title": "Script rollback and checkpoint recovery (portable)",
+  "about": "The recovery walkthrough that works on both script engines. The card helper lives in the drawing library (re-run whenever a session is built) and progress in memory, instead of relying on TS-only persistent declarations; bench/fixtures/script-recovery-ts.json shows that TS-persistent variant and bench/fixtures/script-recovery-rust.json the same recovery forced onto the Rust engine. Sequence: draw Alpha; a kept-checkpoint failure after Beta (EXPECTED FAILURE: kept true, new revision, run only the rest); recovery draws Gamma; an on_error rollback attempt whose Doomed card is undone whole (EXPECTED FAILURE: rolled_back true, revision unchanged); a verify program. Requires the script tool (CRTALO_SCRIPT=1).",
+  "calls": [
+    {
+      "note": "Open a diagram canvas for the recovery walkthrough",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Recovery cards",
+        "brief": "script recovery demonstration: kept checkpoint, then a rolled-back attempt",
+        "mode": "diagram",
+        "size": [
+          1280,
+          800
+        ],
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Portable setup: store the card helper as the drawing library and draw Alpha. The library is re-run whenever a session is built, so this works on the TS engine (persistent session) and on the Rust engine (no persistent declarations) alike.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "library": "function card(id, x, y, label) {\n  return { id: id, kind: 'rect', at: [x, y], box: [220, 90], label: label, fill: '#e7f5ff', color: '#1971c2' };\n}",
+        "code": "canvas.shapes({ shapes: [card('alpha', 80, 180, 'Alpha')] });\nmemory.set('stage', 'alpha');\nreturn { made: ['alpha'], stage: memory.get('stage') };"
+      }
+    },
+    {
+      "note": "EXPECTED FAILURE (kept checkpoint): draws Beta, records it in memory, then deliberately throws. With the default on_error keep, Beta and the memory are saved as a consistent checkpoint; Gamma is never reached.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "canvas.shapes({ shapes: [card('beta', 380, 180, 'Beta')] });\nmemory.set('stage', 'beta');\nthrow new Error('deliberate: beta is kept, gamma is not reached');"
+      }
+    },
+    {
+      "note": "Recovery: use the NEW revision from the kept failure and run only the rest. Beta already exists, so do not redraw it; verify it, then draw Gamma.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "const ids = canvas.ids();\nif (ids.indexOf('beta') < 0) throw new Error('beta missing after the kept checkpoint');\ncanvas.shapes({ shapes: [card('gamma', 680, 180, 'Gamma')] });\nmemory.set('stage', 'gamma');\nreturn { stage: memory.get('stage'), ids: canvas.ids() };"
+      }
+    },
+    {
+      "note": "EXPECTED FAILURE (rollback): on_error rollback makes the call all or nothing. Doomed is drawn, then the deliberate throw undoes the whole call, revision included.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "on_error": "rollback",
+        "code": "canvas.shapes({ shapes: [card('doomed', 980, 180, 'Doomed')] });\nthrow new Error('deliberate rollback');"
+      }
+    },
+    {
+      "note": "Verify the end state: Alpha, Beta and Gamma present, Doomed absent, memory stage gamma",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "const ids = canvas.ids();\nreturn { stage: memory.get('stage'), hasAlpha: ids.indexOf('alpha') >= 0, hasBeta: ids.indexOf('beta') >= 0, hasGamma: ids.indexOf('gamma') >= 0, hasDoomed: ids.indexOf('doomed') >= 0, count: ids.length };"
+      }
+    },
+    {
+      "note": "Look at the recovered drawing",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Script kept-checkpoint recovery plus an all-or-nothing rollback, portable across engines"
+      }
+    },
+    {
+      "note": "Export the page",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "width": 1280,
+        "theme": "light"
+      }
+    }
+  ]
+}

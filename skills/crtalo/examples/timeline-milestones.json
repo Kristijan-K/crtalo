@@ -1,0 +1,187 @@
+{
+  "title": "Timeline milestones with linked callouts, pin and arrow",
+  "about": "Places a two-track timeline with named milestones (on-track and drawing-wide), starts callouts on milestones so their arrows meet the diamonds exactly, binds a pin to a milestone, draws an arrow from a global milestone to a note box, then adds a new milestone in place with timeline_edit without losing the attachments.",
+  "calls": [
+    {
+      "note": "Open a diagram canvas for the timeline and its notes",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Ana and Ivo timeline",
+        "brief": "timeline with milestones: first job, team lead, remote-work year, with linked callouts and a pin",
+        "mode": "diagram",
+        "size": [
+          1440,
+          900
+        ],
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Title above the timeline",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "tl_title",
+            "kind": "text",
+            "at": [
+              80,
+              60
+            ],
+            "box": [
+              900,
+              50
+            ],
+            "label": "Two careers, three milestones",
+            "font_size": 32
+          }
+        ]
+      }
+    },
+    {
+      "note": "Place the timeline with named milestones: on a track (@job, @lead) and across every lane (@remote)",
+      "tool": "place",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "element_id": "life",
+        "at": [
+          60,
+          140
+        ],
+        "box": [
+          920,
+          560
+        ],
+        "timeline": "timeline\nlane home Home\nlane work Work\nlane club Club\ntrack ana #e03131 Ana\ntrack ivo #1971c2 Ivo\n1990 start ana home Born\n1994 start ivo home Born\n2008 move ana work First job\n2008 milestone ana @job First job\n2012 move ivo work Joins the team\n2016 milestone ana @lead Team lead\n2017 event ana Promotion\n2019 move ana club Weekend club\n2020 milestone * @remote Remote-work year\n2024 event ivo Ships a book\n2025 event ana Today"
+      }
+    },
+    {
+      "note": "A note box beside the timeline for the global milestone arrow to point at",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "note_remote",
+            "kind": "rect",
+            "at": [
+              1020,
+              300
+            ],
+            "box": [
+              340,
+              100
+            ],
+            "label": "Remote-work year: every lane at home",
+            "color": "#e8833a",
+            "fill": "#fff4e6"
+          }
+        ],
+        "arrows": [
+          {
+            "id": "a_remote",
+            "from": {
+              "id": "life",
+              "mark": "remote"
+            },
+            "to": "note_remote",
+            "label": "2020",
+            "color": "#e8833a"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Callouts starting on milestones: one to the note box, one with its own note text. The arrow meets the diamond exactly.",
+      "tool": "callouts",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "callouts": [
+          {
+            "on": "life",
+            "mark": "job",
+            "note": "First job at 18"
+          },
+          {
+            "on": "life",
+            "mark": "remote",
+            "note": "Pandemic year: both tracks remote"
+          }
+        ]
+      }
+    },
+    {
+      "note": "A numbered pin bound to the team-lead milestone (no pin note: the timeline already labels the milestone)",
+      "tool": "pins",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "pins": [
+          {
+            "on": "life",
+            "mark": "lead"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Look: callout arrows should start on the milestone diamonds, not near them",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Add a later milestone in place with timeline_edit; the existing milestone attachments keep working",
+      "tool": "timeline_edit",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "element_id": "life",
+        "ops": [
+          {
+            "op": "add_event",
+            "statement": "2027 milestone ana @book First book"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Look again after the timeline edit",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Timeline with milestone callouts, a bound pin and an in-place milestone edit"
+      }
+    },
+    {
+      "note": "Export the page",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "width": 1440,
+        "theme": "light"
+      }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "title": "Two-chapter feature tour with scenes, presentation slides and speed replay",
-  "about": "Lays out two chapters on a wide canvas, previews scene suggestions, sets numbered scenes with hold, speed and transitions for both full-screen presentation mode (F5) and scene-tracked replay, inspects each scene with look, and exports an MP4 with captions and replay speed.",
+  "about": "Lays out two chapters on a wide canvas, previews scene suggestions, sets numbered scenes with hold, speed and transitions for both full-screen presentation mode (F5) and scene-tracked replay, inspects each scene with look, exports a capped-width PNG still of both chapters, and an MP4 with captions and replay speed.",
   "calls": [
     {
       "note": "Open a wide diagram canvas for two chapters",
@@ -182,6 +182,17 @@
         "id": "$drawing",
         "revision": "$revision",
         "summary": "Two-chapter tour framed with scenes"
+      }
+    },
+    {
+      "note": "Export a still picture of both chapters (capped width keeps it a compact reference)",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "width": 1800,
+        "theme": "light"
       }
     },
     {

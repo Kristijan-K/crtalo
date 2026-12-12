@@ -58,14 +58,16 @@ def cmd_validate(args):
         problems.append(f"prompts.json: {exc}")
     examples = runner.load_json_dir(ROOT / "skills/crtalo/examples")
     expectations = read_json(HERE / "expectations.json")
-    problems += runner.validate_examples(examples, expectations)
+    problems += runner.validate_examples(examples, expectations,
+                                         references_dir=HERE / "references")
+    baseline = HERE / "baselines" / "perf.json"
+    if baseline.exists():
+        recorded = read_json(baseline).get("binary", "")
+        if pathlib.Path(str(recorded)).is_absolute() or "/home/" in str(recorded):
+            problems.append("baselines/perf.json: binary must be a base name, not an absolute path (it is committed)")
     fixtures = runner.load_fixtures(HERE / "fixtures")
     problems += runner.validate_fixtures(fixtures)
-    for spec in fixtures:
-        ref = spec.get("reference")
-        if ref and not (HERE / "fixtures/references" / ref.get("png", "")).exists():
-            problems.append(f"{spec.get('_name')}: reference image missing "
-                            f"(fixtures/references/{ref.get('png')}); run: fixtures --update-references")
+    # fixture reference presence is checked by validate_fixtures above
     if problems:
         print("VALIDATION FAILED:")
         for p in problems:
@@ -73,7 +75,7 @@ def cmd_validate(args):
         return 1
     print(f"validate: OK ({len(prompts)} prompts, {len(examples)} examples, {len(fixtures)} fixtures)")
     if not runner._ts_runtime_available():
-        print("  note: no bun/node on PATH; script-ts fixture will be skipped at run time")
+        print("  note: no bun/node on PATH; TS-engine examples/fixtures will be reported as explicit SKIPs at run time")
     return 0
 
 
@@ -87,16 +89,27 @@ def cmd_examples(args):
     expectations = read_json(HERE / "expectations.json")
     summary = runner.run_examples(binary, ROOT / "skills/crtalo/examples", expectations,
                                   only=_only(args.only), out_root=out,
-                                  skip_video=args.skip_video, wait_timeout=args.timeout)
+                                  skip_video=args.skip_video, wait_timeout=args.timeout,
+                                  update_references=args.update_references,
+                                  skip_reference=args.skip_reference)
     for r in summary["results"]:
+        if r.get("skipped"):
+            print(f"SKIP {r['id']}: {r.get('reason')}")
+            continue
         mark = "PASS" if r["ok"] else "FAIL"
         print(f"{mark} {r['id']}: {r['meta'].get('elements')} elements, "
               f"{r['meta'].get('looks')} looks, {r['meta'].get('seconds')}s")
         for f in r["failures"]:
             print(f"    {f}")
+        ref = r.get("reference") or {}
+        if ref.get("updated"):
+            print(f"    reference updated: {ref['updated']} ({ref.get('bytes')} bytes)")
+        elif ref.get("skipped"):
+            print(f"    reference SKIPPED: {ref.get('reason')}")
     if summary["missing"]:
         print(f"missing examples: {summary['missing']}")
-    print(f"examples: {summary['passed']}/{summary['total']} passed; artefacts in {out}")
+    print(f"examples: {summary['passed']} passed, {summary['skipped']} skipped, "
+          f"{summary['total']} total; artefacts in {out}")
     write_json(out / "examples-summary.json", summary)
     return 0 if summary["ok"] else 1
 
@@ -252,6 +265,8 @@ def main(argv=None):
     p = sub.add_parser("examples", help="replay skills examples on an isolated service")
     p.add_argument("--binary"); p.add_argument("--only"); p.add_argument("--out")
     p.add_argument("--skip-video", action="store_true", help="skip mp4/gif exports (recorded skipped)")
+    p.add_argument("--update-references", action="store_true", help="regenerate bench/references PNGs from this run")
+    p.add_argument("--skip-reference", action="store_true", help="skip reference comparison (recorded skipped, never silent)")
     p.add_argument("--timeout", type=float, default=180.0)
     p.set_defaults(fn=cmd_examples)
 
@@ -263,7 +278,7 @@ def main(argv=None):
     p.add_argument("--timeout", type=float, default=180.0)
     p.set_defaults(fn=cmd_fixtures)
 
-    p = sub.add_parser("perf", help="100/500/1000/5000-element workload baselines")
+    p = sub.add_parser("perf", help="N shapes + N-1 connectors workloads (N=100,500,1000,5000)")
     p.add_argument("--binary"); p.add_argument("--sizes", default="100,500,1000,5000")
     p.add_argument("--repeat", type=int, default=1); p.add_argument("--out")
     p.add_argument("--update-baseline", help="write this run as the baseline JSON")

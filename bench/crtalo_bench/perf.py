@@ -1,6 +1,9 @@
-"""Workload/performance baselines for 100/500/1000/5000-element drawings.
+"""Workload/performance baselines: N shapes + N-1 connectors per size.
 
-Each size is built for real through the MCP `shapes` tool (batches), then
+Each size N (100/500/1000/5000) builds N rect shapes joined by N-1 bound
+arrows, so the saved drawing holds 2N-1 elements (reported as
+``elements_seen``). Each size is built for real through the MCP `shapes`
+tool (batches), then
 measured three ways: build time (shapes calls), read time (get_state
 summary) and render time (the installed binary's headless PNG export of
 the saved document, at a fixed 1200x800 output so render cost tracks
@@ -20,8 +23,23 @@ SIZES = (100, 500, 1000, 5000)
 BATCH = 200
 
 
+WORKLOAD_LABEL = "N shapes + N-1 connectors (2N-1 elements seen)"
+
+
+def binary_label(binary):
+    """Label for a perf result: the binary base name only, never a path.
+
+    Baselines are committed, so an absolute path would leak the generating
+    machine's home directory into the repo.
+    """
+    return pathlib.Path(str(binary)).name or str(binary)
+
+
 def workload(n):
-    """Deterministic grid layout. Returns (canvas_size, shapes, arrows)."""
+    """Deterministic grid layout: N shapes + N-1 connectors.
+
+    Returns (canvas_size, shapes, arrows) with len(shapes) == n and
+    len(arrows) == n - 1."""
     cols = max(1, min(50, math.ceil(math.sqrt(n * 1.5))))
     pitch_x, pitch_y = 150, 110
     width = cols * pitch_x + 80
@@ -137,9 +155,10 @@ def run_perf(service, binary, scratch, sizes=SIZES, repeats=1):
         "kind": "perf",
         "schema": SCHEMA,
         "machine": platform.platform(),
-        "binary": binary,
+        "binary": binary_label(binary),
+        "workload": WORKLOAD_LABEL,
         "binary_version": binary_version(binary),
-        "note": "Timings are machine-specific; compare warns when machines differ. export_ms includes headless-process startup, so use --repeat 3+ for export-sensitive comparisons.",
+        "note": "Workload is N shapes + N-1 connectors (2N-1 elements seen) for each N. Timings are machine-specific; compare warns when machines differ. export_ms includes headless-process startup, so use --repeat 3+ for export-sensitive comparisons.",
         "results": results,
     }
 

@@ -1,0 +1,143 @@
+{
+  "title": "Screenshot annotated with native pins and callouts",
+  "about": "Annotate mode with the native annotation elements only: numbered pins bound to the picture (on, with world centres) and callouts bound to fractions of the picture box, sent in one call so their notes keep clear. No hand-drawn note boxes: moving or cropping the picture later carries or re-anchors every mark. Compare examples/annotate-screenshot.json, which draws the same kind of review by hand.",
+  "calls": [
+    {
+      "note": "Annotate mode. The brief asks for numbered notes, so words are allowed.",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Screenshot review",
+        "mode": "annotate",
+        "brief": "annotate the screenshot with numbered pins and callouts: pin the dark block centre and corner, call out its top, left and bottom-right edges",
+        "size": [
+          1200,
+          800
+        ],
+        "paper": "#fbf8f1",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Place the picture at a known position and width, named for the marks. $image is the absolute path the person gave.",
+      "tool": "place",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "image": "$image",
+        "at": [
+          80,
+          120
+        ],
+        "box": 640,
+        "element_id": "shot"
+      }
+    },
+    {
+      "note": "Look at the picture with a grid to read exact world positions before pinning.",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "ids": [
+          "shot"
+        ],
+        "grid": true,
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Native numbered pins on the picture itself: each pin belongs to the picture and moves with it (world centres, in picture space the block spans x 272-528, y 232-392).",
+      "tool": "pins",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "pins": [
+          {
+            "on": "shot",
+            "at": [
+              400,
+              312
+            ],
+            "note": "Centre of the dark block",
+            "color": "#e03131"
+          },
+          {
+            "on": "shot",
+            "at": [
+              528,
+              392
+            ],
+            "note": "Block ends here",
+            "color": "#e03131"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Native callouts on the picture, sent together so their notes keep clear of each other. at is a fraction of the picture box.",
+      "tool": "callouts",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "callouts": [
+          {
+            "on": "shot",
+            "at": [
+              0.5,
+              0.29
+            ],
+            "note": "Top edge of the dark block",
+            "color": "#1971c2"
+          },
+          {
+            "on": "shot",
+            "at": [
+              0.3,
+              0.5
+            ],
+            "note": "Left edge of the block",
+            "color": "#1971c2"
+          },
+          {
+            "on": "shot",
+            "at": [
+              0.7,
+              0.71
+            ],
+            "note": "Bottom-right corner",
+            "color": "#1971c2"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Check every pin and callout lands on the same pixel it was placed on.",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish, then export the page.",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Screenshot annotated with native pins and picture callouts"
+      }
+    },
+    {
+      "note": "Picture of the page.",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "width": 1200,
+        "theme": "light"
+      }
+    }
+  ]
+}
