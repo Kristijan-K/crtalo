@@ -375,4 +375,47 @@ mod tests {
             words("--headless-document d.json --replay --replay-style slides --fps 30")
         );
     }
+
+    #[test]
+    fn the_translucent_plan_fox_document_asked_for_segments_stays_in_one_run() {
+        // The exact document tests/headless_render.rs renders with --video-jobs 2: the legacy
+        // plan fox with its first element made translucent. run must refuse it, so its caller
+        // in main.rs falls through and draws the whole video in one run.
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy-plan-fox.json");
+        let (plain, _) = crate::persistence::load(&fixture).expect("the fixture loads");
+        assert!(
+            drawn_the_same_in_every_run(&plain),
+            "the plain fixture is splittable, so only its translucency can refuse the copy below"
+        );
+        let mut document: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&fixture).unwrap()).unwrap();
+        document["elements"][0]["hidden"] = serde_json::json!(false);
+        document["elements"][0]["style"]["opacity"] = serde_json::json!(0.5);
+        let root = std::env::temp_dir().join(format!(
+            "crtalo-translucent-plan-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let source = root.join("translucent.json");
+        fs::write(&source, document.to_string()).unwrap();
+        let (translucent, _) = crate::persistence::load(&source).expect("the copy loads");
+        assert!(
+            !drawn_the_same_in_every_run(&translucent),
+            "the translucent copy is not drawn the same in every run"
+        );
+        let out = root.join("asked.mp4");
+        let args = words(&format!(
+            "--headless-document {} --replay --video {} --frames 60 --video-jobs 2 --fps 30",
+            source.display(),
+            out.display()
+        ));
+        assert!(
+            run(&args).is_none(),
+            "asking for segments must not split the translucent document"
+        );
+        assert!(!out.exists(), "a refused split writes no video");
+        let _ = fs::remove_dir_all(&root);
+    }
 }
