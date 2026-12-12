@@ -379,7 +379,7 @@ fn finish_placed(
         }
     }
     let ids: Vec<String> = elements.iter().map(|e| e.id.clone()).collect();
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     draft.insert(&mut next, elements, None);
     draft.accept(next, None, host)?;
     warnings.extend(review::off_canvas(draft, &ids));

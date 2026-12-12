@@ -3,6 +3,7 @@ use super::args::Problems;
 use super::geometry::{self, Rect};
 use super::{Host, Mode, Picture, Profile, look::Snapshot};
 use crate::scene::{Document, Element, Patch, Stage, Store, VERSION, apply_patch, detach_deleted};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -207,8 +208,10 @@ impl Scope {
         if self.region.is_none() {
             return Ok(());
         }
+        // One index for the whole patch instead of one per element.
+        let index = crate::geometry::Index::new(document);
         for e in &patch.upsert_elements {
-            if !self.allows_bounds(geometry::element_bounds(document, e)) {
+            if !self.allows_bounds(geometry::element_bounds_with(&index, e)) {
                 return Err(format!(
                     "{} reaches outside the region this request is confined to: {}",
                     e.id,
@@ -355,9 +358,11 @@ pub struct Change {
 
 #[derive(Clone, Debug)]
 pub struct Draft {
-    /// The frozen scene this run started from.
-    pub base: Document,
-    pub document: Document,
+    /// The frozen scene this run started from, shared with `document` until the first
+    /// accepted change replaces `document`: [`Draft::new`] copies no document, a script
+    /// rebase ([`Draft::rebase`]) copies none either, and cloning a draft shares both.
+    pub base: Arc<Document>,
+    pub document: Arc<Document>,
     /// Editor and live: the revision of the base. Headless: the current revision.
     pub revision: u64,
     pub profile: Profile,
@@ -397,7 +402,7 @@ pub struct Draft {
     /// The document from before the first accepted change of the current tool call:
     /// `accept` moves the old document here instead of `call` cloning the whole draft
     /// for rollback. Empty between calls.
-    undo_document: Option<Document>,
+    undo_document: Option<Arc<Document>>,
     /// Whether `document` is known to pass `Document::validate`. Set by the first
     /// successful `accept`, which fully validates; later accepts may then validate only
     /// the elements they change. Cleared again when the element list's shape (length
@@ -406,6 +411,22 @@ pub struct Draft {
     validated: bool,
     validated_len: usize,
     validated_ptr: usize,
+    /// Arrow bounds remembered between the refreshes of one draft (receipts, queries,
+    /// checks), dropped for everything an accepted change touches. See `bounds_with`.
+    bounds_cache: RefCell<BoundsCache>,
+}
+
+/// How many arrow bounds are remembered at once; the store is emptied when full, the same
+/// bound the ink cache in `geometry` keeps.
+const BOUNDS_CACHE_LIMIT: usize = 16_384;
+
+#[derive(Clone, Debug, Default)]
+struct BoundsCache {
+    entries: HashMap<String, Rect>,
+    /// (element count, elements allocation, document allocation) the entries were
+    /// computed against. A document changed behind the draft's back (a direct push,
+    /// say) changes the shape and drops the entries, as the validated fingerprint does.
+    shape: (usize, usize, usize),
 }
 
 /// The small fields of a draft saved by [`Draft::checkpoint`].
@@ -438,7 +459,7 @@ pub(crate) struct Checkpoint {
     validated_len: usize,
     validated_ptr: usize,
     /// A stash an earlier direct `accept` left behind, dropped with the checkpoint.
-    discarded: Option<Document>,
+    discarded: Option<Arc<Document>>,
 }
 
 impl Draft {
@@ -447,9 +468,10 @@ impl Draft {
             Profile::Headless => "s".to_owned(),
             _ => format!("a{}", &uuid::Uuid::new_v4().simple().to_string()[..5]),
         };
+        let shared = Arc::new(document);
         Self {
-            base: document.clone(),
-            document,
+            base: shared.clone(),
+            document: shared,
             revision,
             profile,
             mode,
@@ -483,11 +505,121 @@ impl Draft {
             validated: false,
             validated_len: 0,
             validated_ptr: 0,
+            bounds_cache: RefCell::new(BoundsCache::default()),
         }
     }
 
     pub fn changed(&self) -> bool {
         self.document != self.base
+    }
+
+    /// The one copy a mutating tool makes: the next document, to change and `accept`.
+    /// Everything else (the base, a draft clone, a script rebase) shares snapshots.
+    pub fn stage(&self) -> Document {
+        (*self.document).clone()
+    }
+
+    /// The document itself, for the rare change that is not a tool staging a next
+    /// document (a page's paper on reopen, a test's setup). Copy-on-write: the shared
+    /// snapshot is cloned first when it is still shared, so the base never changes.
+    /// Element changes belong in `accept`, which tracks exactly what they touch.
+    pub(crate) fn document_mut(&mut self) -> &mut Document {
+        Arc::make_mut(&mut self.document)
+    }
+
+    /// Makes the current document the new base, sharing the snapshot instead of copying
+    /// it. The script engine rebases between its inner calls, so a deleted id is free
+    /// again for the next one; the drawing itself does not change, so remembered arrow
+    /// bounds stay valid.
+    pub(crate) fn rebase(&mut self) {
+        self.base = self.document.clone();
+    }
+
+    /// The shape fingerprint of the current document: (elements, their allocation, the
+    /// shared snapshot's allocation). A change made through `accept` is tracked exactly;
+    /// one made behind the draft's back is caught when it changes the list's shape.
+    fn document_shape(&self) -> (usize, usize, usize) {
+        (
+            self.document.elements.len(),
+            self.document.elements.as_ptr() as usize,
+            Arc::as_ptr(&self.document) as usize,
+        )
+    }
+
+    /// The bounds of an element as [`geometry::element_bounds_with`] reports them, with
+    /// one shared `index`. An arrow's bounds route between its bound shapes, so they are
+    /// remembered (bounded by `BOUNDS_CACHE_LIMIT`) and reused by the next receipt,
+    /// query or check; every other kind's bounds are its own box, read directly.
+    /// `accept` drops the entry of every element its change can reach (see
+    /// `invalidate_bounds`), and a rollback drops all of them.
+    pub fn bounds_with(&self, index: &crate::geometry::Index, e: &Element) -> Rect {
+        if e.kind != "arrow" {
+            return geometry::element_bounds_with(index, e);
+        }
+        let shape = self.document_shape();
+        {
+            let mut cache = self.bounds_cache.borrow_mut();
+            if cache.shape != shape {
+                cache.entries.clear();
+                cache.shape = shape;
+            }
+            if let Some(found) = cache.entries.get(&e.id) {
+                return *found;
+            }
+        }
+        let found = geometry::element_bounds_with(index, e);
+        let mut cache = self.bounds_cache.borrow_mut();
+        if cache.shape == shape {
+            if cache.entries.len() >= BOUNDS_CACHE_LIMIT {
+                cache.entries.clear();
+            }
+            cache.entries.insert(e.id.clone(), found);
+        }
+        found
+    }
+
+    /// Drops remembered bounds `seed` can reach: the changed and removed elements, every
+    /// arrow bound to one of them, every element in a changed parent, and every element
+    /// bound to a changed chart that reads its rows from a changed table. Reaching is
+    /// transitive (a chart changed through its table takes its arrows with it), so the
+    /// walk repeats until nothing new is reached. Unreached entries were computed from
+    /// inputs this change did not touch, so they stay.
+    fn invalidate_bounds(&self, seed: &[String]) {
+        let shape = self.document_shape();
+        let elements = &self.document.elements;
+        let mut cache = self.bounds_cache.borrow_mut();
+        if cache.entries.is_empty() {
+            cache.shape = shape;
+            return;
+        }
+        let mut dirty: HashSet<&str> = seed.iter().map(String::as_str).collect();
+        loop {
+            let mut grew = false;
+            for e in elements.iter() {
+                if dirty.contains(e.id.as_str()) {
+                    continue;
+                }
+                let bound = e.bindings.as_ref().is_some_and(|b| {
+                    [&b.start_id, &b.end_id]
+                        .into_iter()
+                        .flatten()
+                        .any(|t| dirty.contains(t.as_str()))
+                });
+                let housed = e.parent.as_deref().is_some_and(|p| dirty.contains(p));
+                let linked = e.kind == "chart"
+                    && crate::chart_source::linked_table(e)
+                        .is_some_and(|t| dirty.contains(t.as_str()));
+                if bound || housed || linked {
+                    dirty.insert(e.id.as_str());
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        cache.entries.retain(|id, _| !dirty.contains(id.as_str()));
+        cache.shape = shape;
     }
 
     /// Saves everything one tool call may change, except the documents: `accept` moves
@@ -561,6 +693,9 @@ impl Draft {
         self.validated = checkpoint.validated;
         self.validated_len = checkpoint.validated_len;
         self.validated_ptr = checkpoint.validated_ptr;
+        // Bounds remembered during the failed call were computed against documents it
+        // has now undone; none of them may be served for the restored one.
+        self.bounds_cache.borrow_mut().entries.clear();
     }
 
     /// Keeps a successful call's changes and releases the stashed pre-call document.
@@ -853,7 +988,7 @@ impl Draft {
         {
             return refuse("the drawing has too many points; simplify its strokes".into());
         }
-        if next == self.document {
+        if *self.document == next {
             return Ok(Change::default());
         }
         next.version = VERSION;
@@ -960,6 +1095,13 @@ impl Draft {
         if let Err(e) = self.scope.check_current(&self.base, &self.document, &patch) {
             return refuse(e);
         }
+        // The elements this change touches, by id: what remembered arrow bounds it must
+        // drop (see `invalidate_bounds`). Named before `next` moves into the draft.
+        let dirty: Vec<String> = {
+            let mut ids: Vec<String> = removed.clone();
+            ids.extend(raw_changed.iter().map(|&i| next.elements[i].id.clone()));
+            ids
+        };
         let change = Change {
             elements,
             removed,
@@ -968,13 +1110,14 @@ impl Draft {
         // Move the old document into the rollback slot instead of dropping it, so a
         // failed call can put it back without having cloned anything. A second accepted
         // change in the same call drops the intermediate document instead.
-        let previous = std::mem::replace(&mut self.document, next);
+        let previous = std::mem::replace(&mut self.document, Arc::new(next));
         if self.undo_document.is_none() {
             self.undo_document = Some(previous);
         }
         self.validated = true;
         self.validated_len = self.document.elements.len();
         self.validated_ptr = self.document.elements.as_ptr() as usize;
+        self.invalidate_bounds(&dirty);
         self.steps += 1;
         self.strokes_since_look += change.elements.len() as u32;
         if stage.is_some() {
@@ -1003,7 +1146,7 @@ impl Draft {
         let b = geometry::union_all(
             self.added()
                 .filter(|e| !e.hidden)
-                .map(|e| geometry::element_bounds_with(&index, e)),
+                .map(|e| self.bounds_with(&index, e)),
         )?;
         let c = self.canvas;
         if c[2] <= 0.0 || c[3] <= 0.0 {
@@ -1610,7 +1753,7 @@ mod tests {
         // stored under the same word.
         let mut shared = editor(Document::default(), Mode::Draw, &[]);
         let taken = format!("{}-1", shared.prefix);
-        shared.document.elements.push({
+        shared.document_mut().elements.push({
             let mut e = Element::new("rect", 0.0, 0.0);
             e.id = "a".into();
             e.group = Some(taken.clone());
@@ -1882,11 +2025,18 @@ mod tests {
             let start = Instant::now();
             run(&mut d, "get_state", json!({}));
             let state_ms = start.elapsed().as_secs_f64() * 1000.0;
+            // Ten arrow-only queries: the first remembers every arrow's bounds, the
+            // rest are served from them (see `bounds_with`).
+            let start = Instant::now();
+            for _ in 0..10 {
+                run(&mut d, "get_state", json!({"query": {"kinds": ["arrow"]}}));
+            }
+            let query_ms = start.elapsed().as_secs_f64() * 1000.0 / 10.0;
             let start = Instant::now();
             let cloned = d.clone();
             let clone_ms = start.elapsed().as_secs_f64() * 1000.0;
             eprintln!(
-                "PERF shapes={n} elements={} shapes_ms={shapes_ms:.1} arrows_ms={arrows_ms:.1} build_ms={:.1} get_state_ms={state_ms:.1} draft_clone_ms={clone_ms:.1}",
+                "PERF shapes={n} elements={} shapes_ms={shapes_ms:.1} arrows_ms={arrows_ms:.1} build_ms={:.1} get_state_ms={state_ms:.1} query_arrows_ms={query_ms:.1} draft_clone_ms={clone_ms:.1}",
                 d.document.elements.len(),
                 shapes_ms + arrows_ms,
             );
@@ -1903,7 +2053,7 @@ mod tests {
             json!({"shapes": [{"id": "a", "kind": "rect", "at": [0, 0], "box": [10, 10]}]}),
         );
         let checkpoint = d.checkpoint();
-        let mut next = d.document.clone();
+        let mut next = d.stage();
         next.elements[0].x = 500.0;
         d.accept(next, None, &mut Recorder::default()).unwrap();
         assert_eq!(d.element("a").unwrap().x, 500.0);
@@ -1913,7 +2063,7 @@ mod tests {
         assert_eq!(d.steps, 1);
         // And a committed checkpoint keeps the change.
         let checkpoint = d.checkpoint();
-        let mut next = d.document.clone();
+        let mut next = d.stage();
         next.elements[0].x = 700.0;
         d.accept(next, None, &mut Recorder::default()).unwrap();
         d.commit_checkpoint(checkpoint);
@@ -1955,7 +2105,7 @@ mod tests {
             "shapes",
             json!({"shapes": [{"id": "a", "kind": "rect", "at": [0, 0], "box": [10, 10]}]}),
         );
-        let mut next = d.document.clone();
+        let mut next = d.stage();
         next.elements[0].style.stroke = "not-a-colour".into();
         let error = d
             .accept(next, None, &mut Recorder::default())
@@ -1981,7 +2131,7 @@ mod tests {
         );
         // Delete b without detaching its arrow: only the full validation sees the
         // dangling binding, so the incremental check must fall back to it.
-        let mut next = d.document.clone();
+        let mut next = d.stage();
         next.elements.retain(|e| e.id != "b");
         let error = d
             .accept(next, None, &mut Recorder::default())
@@ -2002,16 +2152,226 @@ mod tests {
         let mut bad = Element::new("rect", 0.0, 0.0);
         bad.id = "bad".into();
         bad.style.stroke = "nope".into();
-        d.document.elements.push(bad);
+        d.document_mut().elements.push(bad);
         // A valid change elsewhere must not smuggle the pushed element past validation:
         // its length changed the document's shape, so accept validates in full.
-        let mut next = d.document.clone();
+        let mut next = d.stage();
         next.elements[0].x = 9.0;
         let error = d
             .accept(next, None, &mut Recorder::default())
             .unwrap_err()
             .to_string();
         assert!(error.contains("Invalid geometry"), "{error}");
+    }
+
+    #[test]
+    fn a_draft_shares_its_base_until_the_first_accept() {
+        let mut d = Draft::new(two_boxes(), 0, Profile::Headless, Mode::Draw);
+        assert!(Arc::ptr_eq(&d.base, &d.document), "new copies no document");
+        let shared = d.document.clone();
+        let clone = d.clone();
+        assert!(
+            Arc::ptr_eq(&clone.document, &shared),
+            "a draft clone shares the snapshot"
+        );
+        assert!(Arc::ptr_eq(&clone.base, &shared));
+        // A staged change replaces the document; the frozen base is untouched, which is
+        // what the scope checks read.
+        let mut next = d.stage();
+        next.elements[0].x += 10.0;
+        d.accept(next, None, &mut Recorder::default()).unwrap();
+        assert!(Arc::ptr_eq(&d.base, &shared));
+        assert!(!Arc::ptr_eq(&d.document, &shared));
+        let x = d.base.elements[0].x;
+        assert_eq!(d.element("a").unwrap().x, x + 10.0);
+        assert_eq!(d.base.elements[0].x, x, "the base snapshot did not move");
+        assert!(d.changed());
+        // A clone taken now still sees the old document, and restoring it (the script
+        // engine's rollback) brings its bounds cache back with it.
+        let before = d.clone();
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":["a"],"by":[50,0]}]}),
+        );
+        assert_eq!(before.element("a").unwrap().x, x + 10.0);
+        d = before;
+        assert_eq!(d.element("a").unwrap().x, x + 10.0);
+        // Rebase (the script engine, between inner calls) shares again, copying nothing.
+        d.rebase();
+        assert!(Arc::ptr_eq(&d.base, &d.document));
+        assert!(!d.changed());
+    }
+
+    /// The remembered bounds of every arrow, against a fresh reading that bypasses the cache.
+    fn bounds_match_fresh(d: &Draft) {
+        let index = crate::geometry::Index::new(&d.document);
+        for e in d.document.elements.iter().filter(|e| e.kind == "arrow") {
+            assert_eq!(
+                d.bounds_with(&index, e),
+                geometry::element_bounds_with(&index, e),
+                "stale remembered bounds for {}",
+                e.id
+            );
+        }
+    }
+
+    #[test]
+    fn remembered_arrow_bounds_survive_moves_deletes_and_restores() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        d.canvas = [0.0, 0.0, 1200.0, 800.0];
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"id": "a", "kind": "rect", "at": [100, 100], "box": [80, 40]},
+                {"id": "b", "kind": "rect", "at": [400, 100], "box": [80, 40]}
+            ], "arrows": [{"id": "ab", "from": "a", "to": "b"}]}),
+        );
+        bounds_match_fresh(&d);
+        assert!(
+            d.bounds_cache.borrow().entries.contains_key("ab"),
+            "the arrow's bounds are remembered"
+        );
+        // Moving an endpoint moves the arrow with it.
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":["a"],"by":[60,25]}]}),
+        );
+        bounds_match_fresh(&d);
+        // A multi-edit: move a and delete its partner in one call. The arrow detaches.
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":["a"],"by":[10,0]}],"delete":["b"]}),
+        );
+        bounds_match_fresh(&d);
+        assert!(d.element("ab").is_some());
+        // A rolled-back call restores the document and drops what it remembered.
+        // (A direct accept, as a tool call's checkpoint sees it: `call` commits its own
+        // checkpoint on success, so the outer one is exercised the way `call` uses it.)
+        let shared = d.document.clone();
+        let checkpoint = d.checkpoint();
+        let mut next = d.stage();
+        next.elements.iter_mut().find(|e| e.id == "a").unwrap().x += 5.0;
+        d.accept(next, None, &mut Recorder::default()).unwrap();
+        bounds_match_fresh(&d);
+        d.rollback(checkpoint);
+        assert!(
+            Arc::ptr_eq(&d.document, &shared),
+            "the snapshot itself is restored"
+        );
+        assert!(
+            d.bounds_cache.borrow().entries.is_empty(),
+            "bounds computed for the undone document are not served"
+        );
+        bounds_match_fresh(&d);
+        // The deleted id is free again, and an arrow bound to the new shape reads fresh.
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "b", "kind": "rect", "at": [700, 100], "box": [80, 40]}],
+                   "arrows": [{"id": "ab2", "from": "a", "to": "b"}]}),
+        );
+        bounds_match_fresh(&d);
+    }
+
+    #[test]
+    fn an_unrelated_move_keeps_other_arrows_remembered_bounds() {
+        let mut doc = two_boxes();
+        let mut c = Element::new("rect", 700.0, 100.0);
+        c.id = "c".into();
+        doc.elements.push(c);
+        let mut ac = Element::new("arrow", 0.0, 0.0);
+        ac.id = "ac".into();
+        ac.points = vec![[0.0, 0.0], [200.0, 0.0]];
+        ac.bindings = Some(Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("c".into()),
+            ..Bindings::default()
+        });
+        doc.elements.push(ac);
+        let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Draw);
+        bounds_match_fresh(&d);
+        assert_eq!(d.bounds_cache.borrow().entries.len(), 2);
+        // Moving b reaches ab but not ac: ac's entry is the expense saved.
+        let mut next = d.stage();
+        next.elements[1].x += 40.0;
+        d.accept(next, None, &mut Recorder::default()).unwrap();
+        let cache = d.bounds_cache.borrow();
+        assert!(!cache.entries.contains_key("ab"));
+        assert!(
+            cache.entries.contains_key("ac"),
+            "an untouched arrow stays remembered"
+        );
+        drop(cache);
+        bounds_match_fresh(&d);
+        // Moving their shared endpoint a reaches both.
+        let mut next = d.stage();
+        next.elements[0].x += 40.0;
+        d.accept(next, None, &mut Recorder::default()).unwrap();
+        assert_eq!(d.bounds_cache.borrow().entries.len(), 0);
+        bounds_match_fresh(&d);
+    }
+
+    #[test]
+    fn a_parent_move_and_a_linked_table_edit_drop_the_arrows_reaching_them() {
+        // An arrow housed in a frame: moving the frame alone (the child is stored
+        // unchanged) still drops the child's remembered bounds.
+        let mut doc = two_boxes();
+        let mut frame = Element::new("frame", 0.0, 300.0);
+        frame.id = "f".into();
+        (frame.w, frame.h) = (500.0, 300.0);
+        doc.elements.push(frame);
+        doc.elements[2].parent = Some("f".into());
+        let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Draw);
+        bounds_match_fresh(&d);
+        assert!(d.bounds_cache.borrow().entries.contains_key("ab"));
+        let mut next = d.stage();
+        next.elements.iter_mut().find(|e| e.id == "f").unwrap().x += 25.0;
+        d.accept(next, None, &mut Recorder::default()).unwrap();
+        assert!(
+            !d.bounds_cache.borrow().entries.contains_key("ab"),
+            "a changed parent reaches its housed arrow"
+        );
+        bounds_match_fresh(&d);
+
+        // An arrow bound to a chart whose table changed: the chart changes through its
+        // table, and the arrow through the chart.
+        let mut d = super::super::testing::linked_chart();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "r1", "kind": "rect", "at": [0, 400], "box": [80, 40]}],
+                   "arrows": [{"id": "ac", "from": "r1", "to": "c1"}]}),
+        );
+        bounds_match_fresh(&d);
+        assert!(d.bounds_cache.borrow().entries.contains_key("ac"));
+        let mut next = d.stage();
+        let table = next.elements.iter_mut().find(|e| e.id == "t1").unwrap();
+        table.table.as_mut().unwrap().rows[1][1] = "99".into();
+        d.accept(next, None, &mut Recorder::default()).unwrap();
+        assert!(
+            !d.bounds_cache.borrow().entries.contains_key("ac"),
+            "a table edit reaches the chart and its arrow"
+        );
+        bounds_match_fresh(&d);
+    }
+
+    #[test]
+    fn a_change_behind_the_drafts_back_drops_remembered_bounds() {
+        let mut d = Draft::new(two_boxes(), 0, Profile::Headless, Mode::Draw);
+        bounds_match_fresh(&d);
+        assert!(d.bounds_cache.borrow().entries.contains_key("ab"));
+        // Moving an endpoint in place (still shared with the base, so the snapshot is
+        // copied) and pushing a new element both change the document's shape.
+        d.document_mut().elements[0].x += 300.0;
+        bounds_match_fresh(&d);
+        let mut c = Element::new("rect", 900.0, 100.0);
+        c.id = "c".into();
+        d.document_mut().elements.push(c);
+        bounds_match_fresh(&d);
     }
 
     #[test]

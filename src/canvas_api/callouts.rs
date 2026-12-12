@@ -107,7 +107,7 @@ pub(super) fn callouts(draft: &mut Draft, arguments: &Value, host: &mut dyn Host
 
     // Only a headless drawing has a page to keep notes on; an editor view is what the person sees.
     let page = (draft.profile == Profile::Headless).then_some(draft.canvas);
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     let mut ids = Vec::new();
     let mut report = Vec::new();
     for callout in &wanted {
@@ -929,7 +929,7 @@ mod tests {
         );
         // A later call counts its ids from the start again, so it meets the group the callout made.
         let mut later = Draft::new(
-            d.document.clone(),
+            (*d.document).clone(),
             d.revision,
             Profile::Headless,
             Mode::Diagram,

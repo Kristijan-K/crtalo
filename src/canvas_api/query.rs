@@ -373,12 +373,15 @@ impl<'a> Context<'a> {
         let document = &draft.document;
         let scenes = crate::scenes::scenes(document);
         let assigned = crate::scenes::assign(document, &scenes);
+        // One index, and the draft's remembered arrow bounds: this used to build an
+        // index of the whole document per element.
+        let index = crate::geometry::Index::new(document);
         Context {
             draft,
             bounds: document
                 .elements
                 .iter()
-                .map(|e| geometry::element_bounds(document, e))
+                .map(|e| draft.bounds_with(&index, e))
                 .collect(),
             scene_of: assigned
                 .iter()
@@ -882,14 +885,14 @@ mod tests {
         });
         doc.elements.push(conn);
         let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Diagram);
-        d.document.elements[0].label = Some("Pending alpha".into());
-        d.document.elements[0].group = Some("todo".into());
-        d.document.elements[1].label = Some("Pending beta".into());
-        d.document.elements[1].style.fill = "#112233".into();
-        d.document.elements[2].label = Some("Done gamma".into());
-        d.document.elements[2].hidden = true;
-        d.document.elements[2].parent = Some("a".into());
-        d.document.elements[2].locked = true;
+        d.document_mut().elements[0].label = Some("Pending alpha".into());
+        d.document_mut().elements[0].group = Some("todo".into());
+        d.document_mut().elements[1].label = Some("Pending beta".into());
+        d.document_mut().elements[1].style.fill = "#112233".into();
+        d.document_mut().elements[2].label = Some("Done gamma".into());
+        d.document_mut().elements[2].hidden = true;
+        d.document_mut().elements[2].parent = Some("a".into());
+        d.document_mut().elements[2].locked = true;
         let ids = |args: Value| -> Vec<String> {
             let out = script_query(&d, &args).expect("query parses");
             out.as_array()

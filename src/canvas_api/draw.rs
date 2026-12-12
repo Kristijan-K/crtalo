@@ -469,7 +469,7 @@ pub(super) fn draw(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
         problems.add("strokes", "is empty");
     }
     problems.check()?;
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     let ids: Vec<String> = made.iter().map(|e| e.id.clone()).collect();
     let stage = made.iter().rev().find_map(|e| e.stage).or(defaults.stage);
     let in_order = draft.insert(&mut next, made, before.as_deref());
@@ -533,7 +533,7 @@ pub(super) fn receipt(draft: &Draft, ids: &[String], warnings: Vec<Value>) -> To
         .iter()
         .filter(|e| wanted.contains(e.id.as_str()))
     {
-        let b = geometry::element_bounds_with(&index, e);
+        let b = draft.bounds_with(&index, e);
         rects.push(b);
         if per_element.len() < 60 {
             per_element.insert(e.id.clone(), json!(geometry::report(b)));
@@ -827,7 +827,7 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     };
     let stage = call.stage(&mut problems).unwrap_or(Stage::Colour);
     let group = call.id("group", &mut problems);
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     let mut ids = Vec::new();
     let mut warnings = Vec::new();
     let mut fresh = HashSet::new();
@@ -1209,7 +1209,7 @@ pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     });
     e.parent = on.or_else(|| anchor(draft, &e));
     let ids = vec![e.id.clone()];
-    let mut next = draft.document.clone();
+    let mut next = draft.stage();
     draft.insert(&mut next, vec![e], None);
     draft.accept(next, Some(stage), host)?;
     let mut warnings = review::off_canvas(draft, &ids);
@@ -1894,7 +1894,7 @@ mod tests {
         );
         // Saved and read back by the next call, the order holds.
         let again = Draft::new(
-            d.document.clone(),
+            (*d.document).clone(),
             d.revision,
             Profile::Headless,
             Mode::Draw,
@@ -1945,7 +1945,7 @@ mod tests {
         assert_eq!(ids(&d), ["ground", "dot", "ink1"]);
         // The same from a fresh draft, as each headless call makes one.
         let mut next = Draft::new(
-            d.document.clone(),
+            (*d.document).clone(),
             d.revision,
             Profile::Headless,
             Mode::Draw,
@@ -1981,12 +1981,17 @@ mod tests {
             .iter()
             .position(|e| e.id == "sky")
             .unwrap();
-        let sky = d.document.elements.remove(at);
-        d.document.elements.push(sky);
+        let sky = d.document_mut().elements.remove(at);
+        d.document_mut().elements.push(sky);
         let value = covers_ink(&d.document, "sky", d.canvas).expect("covers_ink");
         assert_eq!(value["count"], json!(4), "{value}");
         assert!(value["say"].as_str().unwrap().contains("marker"));
-        d.document.elements.last_mut().unwrap().style.fill_style = FillStyle::Marker;
+        d.document_mut()
+            .elements
+            .last_mut()
+            .unwrap()
+            .style
+            .fill_style = FillStyle::Marker;
         assert!(covers_ink(&d.document, "sky", d.canvas).is_none());
     }
 

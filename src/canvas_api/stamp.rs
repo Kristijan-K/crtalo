@@ -520,7 +520,7 @@ mod tests {
                 Some(placed[0].id.as_str())
             );
             let round_trip: Document =
-                serde_json::from_slice(&serde_json::to_vec(&d.document).unwrap()).unwrap();
+                serde_json::from_slice(&serde_json::to_vec(&*d.document).unwrap()).unwrap();
             assert_eq!(
                 round_trip.elements[3].style.arrow_size,
                 placed[3].style.arrow_size

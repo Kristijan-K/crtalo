@@ -54,7 +54,7 @@ impl Stored {
     }
     fn from_draft(d: &Draft) -> Self {
         Self {
-            document: d.document.clone(),
+            document: (*d.document).clone(),
             revision: d.revision,
             canvas: d.canvas,
             mode: d.mode.name().into(),
@@ -588,7 +588,7 @@ pub(super) fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(
     // Every drawing this service saves is one self-contained file: its images are embedded in it.
     // A drawing saved before this rule is written in the new form by its next save. The file and
     // the record name the same form, and a reload reads the embedded file back as this version.
-    let mut current = draft.document.clone();
+    let mut current = draft.stage();
     current.embed_assets = true;
     current.version = crate::scene::VERSION;
     let document = crate::persistence::embedded(&current, &draft.assets)?;
