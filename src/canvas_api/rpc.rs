@@ -229,7 +229,9 @@ mod place_parity_tests {
         let excalidraw = r#"{"type":"excalidraw","elements":[{"id":"a","type":"rectangle","x":0,"y":0,"width":40,"height":20}]}"#;
         let compose = "services:\n  web:\n    image: nginx\n";
         let openapi = "openapi: 3.0.0\ninfo:\n  title: Store\n  version: '1'\npaths:\n  /pets:\n    get:\n      summary: List pets\n";
-        for profile in [Profile::Headless, Profile::Editor] {
+        // Live stands in for the script-first editor (which advertises no direct
+        // place tool): same place builder, same tools/list → tools/call path.
+        for profile in [Profile::Headless, Profile::Live] {
             let headless = profile == Profile::Headless;
             let element_key = if headless { "element_id" } else { "id" };
             let server = Server {

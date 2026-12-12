@@ -3996,8 +3996,8 @@ mod tests {
     }
 
     #[test]
-    fn schema_offers_auto_layout_in_each_profile_with_headless_revision() {
-        for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
+    fn schema_offers_auto_layout_directly_except_in_the_script_first_editor() {
+        for profile in [Profile::Headless, Profile::Live] {
             let tools = crate::canvas_api::tools(profile);
             let tool = tools
                 .iter()
@@ -4010,5 +4010,10 @@ mod tests {
                 assert!(required.contains(&json!("revision")));
             }
         }
+        // The editor agent reaches auto_layout only inside script (same schema
+        // builder, preview included) — see the parity test in schema.rs.
+        let editor = crate::canvas_api::tools(Profile::Editor);
+        assert!(!editor.iter().any(|t| t["name"] == "auto_layout"));
+        assert!(crate::canvas_api::registry::script_names().contains(&"auto_layout"));
     }
 }

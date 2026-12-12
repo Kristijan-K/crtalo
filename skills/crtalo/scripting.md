@@ -1,6 +1,6 @@
 # Scripting with the `script` tool
 
-The `script` tool is experimental. It is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. If you cannot see a `script` tool, do not read this file; use the normal tools.
+The `script` tool is experimental. On the headless service it is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. The in-app editor agent is the exception: it always lists `script` (unless `CRTALO_SCRIPT` is set to an off value such as `0` in the editor process) and edits only through it. If you cannot see a `script` tool, do not read this file; use the normal tools.
 
 ## When to use it
 
@@ -45,9 +45,9 @@ Globals: `canvas`, `layout`, `memory` and `console`, plus the JavaScript support
 
 Each drawing tool is a function on `canvas`. Its arguments are the same as the MCP tool's, without `id` and `revision`. It returns the tool's result, the same JSON the tool returns. A tool error throws `Error("<tool>: <message>")`.
 
-Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy auto_layout diagram picture edit_content timeline_edit chart_edit get_state look inspect`. `auto_layout` is a counted tool call that edits the draft (its `preview: true` plans without changing anything or spending a revision); scope and locks apply exactly as for a direct call. `inspect` is read-only and spends no revision: it checks the drawing as the calls before it in the program left it and returns the same paged findings (with suggested `fix` calls it never applies for you) as the direct tool. It re-inspects the whole drawing on every call, so call it once per stage, not in a loop over an unchanged drawing.
+Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy auto_layout diagram picture edit_content timeline_edit chart_edit components get_state look inspect stamps erase`. `auto_layout` is a counted tool call that edits the draft (its `preview: true` plans without changing anything or spending a revision); scope and locks apply exactly as for a direct call. `inspect` is read-only and spends no revision: it checks the drawing as the calls before it in the program left it and returns the same paged findings (with suggested `fix` calls it never applies for you) as the direct tool. It re-inspects the whole drawing on every call, so call it once per stage, not in a loop over an unchanged drawing.
 
-Not in a program: `canvas_open finish export wait list import_copy open_in_editor stamps create_drawing get_drawing apply_preview tool_reference` (applying a preview token through the script tool's own `apply_preview` argument is separate, and runs no code).
+Not in a program: `canvas_open finish export wait list import_copy open_in_editor create_drawing get_drawing apply_preview tool_reference` (applying a preview token through the script tool's own `apply_preview` argument is separate, and runs no code).
 
 Shorthands:
 
@@ -188,7 +188,7 @@ Two more things are kept with the drawing whatever the engine:
   ```
 
   Tokens live 15 minutes, at most four per drawing, apply exactly once to their own drawing, and go stale (and are discarded) if the revision, file bytes or sidecars move first; `discard: true` deletes one without applying. Applying needs no `CRTALO_SCRIPT`, but creating a script preview does.
-- **Drawings open in a window, and the editor Ask AI agent**: a `script` call delegates to that window's scoped runner when scripting is enabled in that process too (`CRTALO_SCRIPT=1` there; the headless service listing the tool is not enough - both processes must allow it, and a disabled window refuses at once, never queues). Scoped runs take no drawing `id`, check `revision` only when one is given, default to `on_error: "rollback"` (stricter than headless), and keep `library`/`memory`/declarations in memory for that job only - they die with the job and are never written to sidecars. Files cannot be read inside a scoped script, and there is no generation, export, open, finish or recursive `script`. `preview: true` and `apply_preview` on a window drawing are refused at the headless gate instead of delegated (previews are headless-only).
+- **Drawings open in a window, and the editor Ask AI agent**: a `script` call delegates to that window's scoped runner; agent runs there (Ask AI, live chats) script by default and are turned off only by an explicit off value (`CRTALO_SCRIPT=0`, `false` or `off`) in the window process - the headless service listing the tool is not enough on its own, and a turned-off window refuses at once, never queues. The editor Ask AI agent lists no direct editing tools: `script` is its only editing surface, with `get_state`/`look`/`inspect`/`generate_image`/`read_skill`/`set_mode`/`finish` direct. Scoped runs take no drawing `id`, check `revision` only when one is given, default to `on_error: "rollback"` (stricter than headless), and keep `library`/`memory`/declarations in memory for that job only - they die with the job and are never written to sidecars. Files cannot be read inside a scoped script, and there is no generation, export, open, finish or recursive `script`. `preview: true` and `apply_preview` on a window drawing are refused at the headless gate instead of delegated (previews are headless-only).
 
 ### Worked session and recovery
 
