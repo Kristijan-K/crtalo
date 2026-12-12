@@ -54,6 +54,7 @@ fn kitchen_sink() -> Document {
             end_id: Some("b".into()),
             start_anchor: Some(Anchor::At([0.5, 0.25])),
             end_anchor: Some(Anchor::Line(3)),
+            ..Bindings::default()
         }),
         rotation: 15.0,
         group: Some("group".into()),
@@ -129,6 +130,8 @@ fn kitchen_sink() -> Document {
             text: "bar\nA 1".into(),
             reveal: Some(0.5),
         }),
+        component: None,
+        style_ref: None,
     };
     // One element per anchor variant that a binding can hold, so each variant key is written.
     let anchored = |id: &str, start: Option<Anchor>, end: Option<Anchor>| Element {
@@ -139,6 +142,7 @@ fn kitchen_sink() -> Document {
             end_id: Some("y".into()),
             start_anchor: start,
             end_anchor: end,
+            ..Bindings::default()
         }),
         ..Element::default()
     };
@@ -178,6 +182,9 @@ fn kitchen_sink() -> Document {
         .into_iter()
         .collect(),
         requires: ["kitchen-sink".to_string()].into_iter().collect(),
+        components: Vec::new(),
+        tokens: Vec::new(),
+        named_styles: Vec::new(),
     }
 }
 

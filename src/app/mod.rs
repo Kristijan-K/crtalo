@@ -6,6 +6,7 @@ pub mod boolean;
 mod changes;
 pub mod chart;
 mod clipboard;
+pub mod components;
 mod command;
 pub mod command_palette;
 mod document;
@@ -100,6 +101,8 @@ pub enum Popover {
     MoreTools,
     /// The saved stamps, to place, rename or delete.
     Stamps,
+    /// The Components library panel: masters, instances, tokens and styles.
+    Components,
 }
 
 const SPINNER_FRAME: Duration = Duration::from_millis(350);
@@ -270,6 +273,8 @@ pub struct AppState {
     pub stamp_name: TextEdit,
     /// The stamp being renamed; `None` saves the selection as a new one.
     pub stamp_target: Option<String>,
+    /// The Components library panel's window state. See components.rs.
+    pub components_panel: components::ComponentsPanelState,
     /// The person's own hand, taught in Settings; drawn for `Hand::Mine`.
     pub mine_hand: Option<crate::ink::HandProfile>,
     /// Where the taught hand is saved; `None` uses `hand::default_path`.
@@ -603,6 +608,7 @@ impl AppState {
             stamps: Vec::new(),
             stamp_name: TextEdit::new(""),
             stamp_target: None,
+            components_panel: Default::default(),
             hand_path: None,
             calibration: hand::Calibration::default(),
             image_tool: annotate::ImageTool::default(),
@@ -1052,6 +1058,9 @@ pub fn replay_frame(
             embed_assets: false,
             embedded_assets: Default::default(),
             requires: document.requires.clone(),
+            components: Vec::new(),
+            tokens: Vec::new(),
+            named_styles: Vec::new(),
         };
     }
     match scenes {

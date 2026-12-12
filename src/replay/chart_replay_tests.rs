@@ -288,6 +288,7 @@ fn a_pin_bound_to_a_data_point_replays_resolved_not_stale() {
         start_anchor: Some(Anchor::Mark("q2".into())),
         end_id: None,
         end_anchor: None,
+        ..Bindings::default()
     });
     // A stale stored place, far from the data point it is bound to.
     (pin.x, pin.y) = (0.0, 0.0);

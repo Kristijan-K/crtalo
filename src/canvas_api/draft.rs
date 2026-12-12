@@ -874,7 +874,12 @@ impl Draft {
         );
         let incremental = self.validated && shape == (self.validated_len, self.validated_ptr);
         if incremental {
-            match validate_incremental(&next, &raw_changed, &removed) {
+            // Component masters, tokens and named styles live outside the element list
+            // the diff looks at, so a change to any of them is outside this proof.
+            let library_changed = self.document.components != next.components
+                || self.document.tokens != next.tokens
+                || self.document.named_styles != next.named_styles;
+            match validate_incremental(&next, &raw_changed, &removed, library_changed) {
                 Ok(()) => {}
                 Err(Incremental::Fallback) => {
                     if let Err(e) = next.validate() {
@@ -1067,12 +1072,19 @@ enum Incremental {
 /// elements at `raw_changed` differ (plus `removed` gone): the header, those elements,
 /// duplicate ids among them, and their bindings. Unchanged elements keep their validity;
 /// one still bound to a removed element is the one case this cannot prove, so it falls
-/// back to a full validation. Error strings match `Document::validate`.
+/// back to a full validation. The same goes for any change to the component library
+/// (masters, tokens, named styles) or to an element carrying a component link, a
+/// style reference or a named port: `components::validate_components` judges those
+/// against the whole document. Error strings match `Document::validate`.
 fn validate_incremental(
     next: &Document,
     raw_changed: &[usize],
     removed: &[String],
+    library_changed: bool,
 ) -> Result<(), Incremental> {
+    if library_changed {
+        return Err(Incremental::Fallback);
+    }
     next.validate_header().map_err(Incremental::Invalid)?;
     let mut counts: HashMap<&str, usize> = HashMap::with_capacity(next.elements.len());
     for e in &next.elements {
@@ -1089,6 +1101,16 @@ fn validate_incremental(
             ));
         }
         next.validate_element(e).map_err(Incremental::Invalid)?;
+        // Link shape, params, overrides, style references and port names are checked
+        // by components::validate_components, which this proof does not cover.
+        if e.component.is_some()
+            || e.style_ref.is_some()
+            || e.bindings
+                .as_ref()
+                .is_some_and(|b| b.start_port.is_some() || b.end_port.is_some())
+        {
+            return Err(Incremental::Fallback);
+        }
     }
     let ids: HashSet<&str> = counts.keys().copied().collect();
     for &i in raw_changed {
@@ -1164,6 +1186,58 @@ mod tests {
             "shapes",
             json!({"shapes": [{"id": "lamp", "kind": "rect", "at": [0, 0], "box": [50, 50]}]}),
         );
+    }
+
+    #[test]
+    fn incremental_validation_falls_back_for_component_changes() {
+        fn doc_with(e: Element) -> Document {
+            let mut doc = Document::default();
+            doc.elements.push(e);
+            doc
+        }
+        let plain_doc = || {
+            let mut e = Element::new("rect", 100.0, 100.0);
+            e.id = "a".into();
+            doc_with(e)
+        };
+        // An ordinary changed shape is decided incrementally.
+        assert!(validate_incremental(&plain_doc(), &[0], &[], false).is_ok());
+        // Any change to masters, tokens or named styles is outside the proof.
+        assert!(matches!(
+            validate_incremental(&plain_doc(), &[0], &[], true),
+            Err(Incremental::Fallback)
+        ));
+        // So is a changed element carrying a component link, a style reference,
+        // or a binding to a named port.
+        let mut linked = plain_doc();
+        linked.elements[0].component = Some(crate::components::ComponentLink {
+            master_id: "cmp_x".into(),
+            template_id: "t".into(),
+            root: true,
+            params: Default::default(),
+            last_derived: None,
+            overrides: None,
+        });
+        assert!(matches!(
+            validate_incremental(&linked, &[0], &[], false),
+            Err(Incremental::Fallback)
+        ));
+        let mut styled = plain_doc();
+        styled.elements[0].style_ref = Some("sty_x".into());
+        assert!(matches!(
+            validate_incremental(&styled, &[0], &[], false),
+            Err(Incremental::Fallback)
+        ));
+        let mut ported = plain_doc();
+        ported.elements[0].bindings = Some(Bindings {
+            start_id: Some("a".into()),
+            start_port: Some("right".into()),
+            ..Bindings::default()
+        });
+        assert!(matches!(
+            validate_incremental(&ported, &[0], &[], false),
+            Err(Incremental::Fallback)
+        ));
     }
 
     #[test]

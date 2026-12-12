@@ -85,6 +85,9 @@ fn timeline_document(text: &str) -> Document {
         embed_assets: false,
         embedded_assets: Default::default(),
         requires: Default::default(),
+        components: Vec::new(),
+        tokens: Vec::new(),
+        named_styles: Vec::new(),
         version: crate::scene::VERSION,
         meta: crate::scene::Meta {
             title: "clock".into(),

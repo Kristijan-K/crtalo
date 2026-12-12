@@ -5,6 +5,7 @@ mod canvas;
 mod chart_panel;
 mod chrome;
 mod command_palette;
+mod components_panel;
 mod export;
 mod files;
 mod guide;
@@ -293,6 +294,7 @@ const CHROME_KEYS: &[&str] = &[
     "brush-flyout",
     "palette-set-popover",
     "stamps",
+    "components-panel",
 ];
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -528,6 +530,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p, w)),
         Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(&p)),
         Some(Popover::Stamps) => root = root.child(stamps::popover(s, &p, w, h)),
+        Some(Popover::Components) => root = root.child(components_panel::popover(s, &p, w, h)),
         Some(Popover::MoreTools) => {
             root = root.child(toolbar::more_flyout(s, &p, w, h));
         }
@@ -764,6 +767,14 @@ const MENU: &[(&str, Command)] = &[
     ("Flip vertical", Command::FlipVertical),
     ("Paste style", Command::PasteStyle),
     ("Save as stamp", Command::SaveStamp),
+    ("Make reusable component", Command::CreateComponent),
+    ("Insert component", Command::InsertComponent),
+    ("Update component from master", Command::UpdateComponents),
+    ("Update all components", Command::UpdateAllComponents),
+    ("Update master from instance", Command::AdoptComponent),
+    ("Reset component", Command::ResetComponent),
+    ("Detach component", Command::DetachComponent),
+    ("Components & library", Command::ComponentLibrary),
     ("Stop tracing", Command::StopTracing),
     ("Renumber pins", Command::RenumberPins),
     ("Edit pin note", Command::EditPinNote),

@@ -304,6 +304,23 @@ pub enum Command {
     SelectTool(Tool),
     /// Save the selection as a stamp, after asking for its name.
     SaveStamp,
+    /// Make a reusable component master from the selection, replacing it in
+    /// place with a linked instance. See app/components.rs.
+    CreateComponent,
+    /// Place a linked instance of the newest component master at the pointer.
+    InsertComponent,
+    /// Update the selected instances from their masters.
+    UpdateComponents,
+    /// Update every instance in the drawing from its master.
+    UpdateAllComponents,
+    /// Write the selected instance back into its master, updating all its instances.
+    AdoptComponent,
+    /// Reset the selected instances to their masters (defaults, no overrides).
+    ResetComponent,
+    /// Detach the selected instances, keeping their elements as ordinary shapes.
+    DetachComponent,
+    /// Show or hide the Components library panel (masters, tokens, styles).
+    ComponentLibrary,
     /// Number the pins in the series of the selected pins or pictures, or in every series when neither is selected.
     RenumberPins,
     /// Restore the opacity and lock a traced picture had before it was traced.
@@ -437,6 +454,14 @@ impl AppState {
             Command::Group => !busy && self.can_group(),
             Command::Boolean(_) => !busy && self.can_boolean(),
             Command::SaveStamp => !busy && self.selected_any(|e| e.kind != "scene"),
+            Command::CreateComponent => !busy && self.can_create_component(),
+            Command::InsertComponent => !busy && !self.store.document.components.is_empty(),
+            Command::UpdateComponents | Command::ResetComponent | Command::DetachComponent => {
+                !busy && self.has_selected_instance()
+            }
+            Command::AdoptComponent => !busy && self.has_selected_instance(),
+            Command::ComponentLibrary => !busy,
+            Command::UpdateAllComponents => !busy && self.has_updatable_instance(),
             Command::Ungroup => !busy && self.selected_any(|e| e.group.is_some()),
             Command::Align(_) => !busy && self.unlocked_selected_count() >= 2,
             Command::FlipHorizontal => !busy && self.can_flip(true),
@@ -496,6 +521,14 @@ impl AppState {
                 self.boolean_selected(op);
             }
             Command::SaveStamp => self.begin_save_stamp(),
+            Command::CreateComponent => self.create_component_from_selection(),
+            Command::InsertComponent => self.insert_latest_component(),
+            Command::UpdateComponents => self.update_selected_components(),
+            Command::UpdateAllComponents => self.update_all_components(),
+            Command::AdoptComponent => self.adopt_selected_component(),
+            Command::ResetComponent => self.reset_selected_components(),
+            Command::DetachComponent => self.detach_selected_components(),
+            Command::ComponentLibrary => self.toggle_components_library(),
             Command::RenumberPins => self.renumber_pins_selected(),
             Command::StopTracing => self.stop_tracing_selected(),
             Command::EditPinNote => self.edit_pin_note(),

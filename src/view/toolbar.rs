@@ -1104,6 +1104,14 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
                     s.open_auto_layout();
                 },
             ),
+        )
+        .child(
+            item("insert-components", "Components & library", "Ctrl+Alt+Shift+L").on_press(
+                |s: &mut AppState| {
+                    s.popover = None;
+                    s.open_components_library();
+                },
+            ),
         );
     let layout = placement(w);
     let y = layout.y + 48.0;

@@ -66,6 +66,7 @@ pub(crate) fn state() -> AppState {
         stamps: Vec::new(),
         stamp_name: TextEdit::new(""),
         stamp_target: None,
+        components_panel: Default::default(),
         hand_path: None,
         calibration: super::hand::Calibration::default(),
         image_tool: annotate::ImageTool::default(),

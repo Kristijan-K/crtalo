@@ -151,6 +151,8 @@ fn hash_element(f: &mut Fp, e: &Element) {
         author: _,
         stage: _,
         scene: _,
+        component: _,
+        style_ref: _,
         brush,
         hand,
         closed,
