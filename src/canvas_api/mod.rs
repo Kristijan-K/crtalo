@@ -18,6 +18,7 @@ pub mod geometry;
 pub mod legacy;
 pub mod live;
 pub mod look;
+pub mod look_views;
 mod marks;
 mod objects;
 mod picture;

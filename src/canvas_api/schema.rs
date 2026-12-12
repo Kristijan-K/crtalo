@@ -151,15 +151,29 @@ fn look_tool() -> Tool {
         title: "Look at the drawing",
         read_only: true,
         destructive: false,
-        description: r##"See the drawing after the contour, before finishing. crop: [x,y,w,h], "drawing", "page", "all", id or group. Content crops include ink. Example: {"crop":"head","grid":true}"##,
+        description: r##"See the drawing after the contour, before finishing. crop [x,y,w,h], "drawing", "page", "all", id/group/scene. crops: up to 8 in one call (specs or {crop,label,scale,size,max_px,ids}). contact_sheet:true: one labelled grid of the scenes (columns, scenes:[ids]). before:"base"|image|{document} compares (compare side_by_side|overlay|diff). highlight:[ids] or highlight_changed outlines. problems:[ids,zones|{id|rect,label,code}] crops each, or true crops ids. size/max_px/max_bytes: export resolution within limits. Example: {"crops":["head",[0,0,400,300]],"highlight_changed":true}"##,
         schema: object(
             &[],
             json!({
-                "crop": {"description":"[x,y,w,h], drawing, page, all, an id, a group or a scene id","anyOf":[{"type":"array","items":{"type":"number"}},{"type":"string"}]},
+                "crop": {"description":"[x,y,w,h], drawing, page, all, id/group/scene or list of specs","anyOf":[{"type":"array"},{"type":"string"}]},
+                "crops": {"type":"array","description":"Up to 8 specs: [x,y,w,h], keyword/id, or {crop,label,scale,size,max_px,ids}","items":{"anyOf":[{"type":"array"},{"type":"string"},{"type":"object"}]}},
                 "scale": {"type":"number","description":"Pixels per unit"},
+                "max_px": {"type":"integer","description":"Long-side cap (default 1000)"},
+                "size": {"type":"array","items":{"type":"integer"},"description":"Exact pixels [w,h]; not with scale"},
+                "max_bytes": {"type":"integer","description":"Per-picture byte limit"},
                 "grid": {"type":"boolean","description":"Labelled coordinate grid"},
                 "ids": ids(),
-                "beside": text("Picture beside it: image id, base64 or absolute path"),
+                "beside": text("Reference at right: image id, base64 or path"),
+                "before": {"description":"\"base\"|true, image, or {document} prior state","anyOf":[{"type":"string"},{"type":"boolean"},{"type":"object"}]},
+                "compare": choice(&["side_by_side", "overlay", "diff"]),
+                "contact_sheet": {"type":"boolean","description":"Labelled grid of all scenes"},
+                "columns": {"type":"integer","description":"Sheet columns"},
+                "scenes": ids(),
+                "highlight": {"description":"Ids to outline, or \"changed\"","anyOf":[{"type":"array","items":{"type":"string"}},{"type":"string"}]},
+                "highlight_changed": {"type":"boolean","description":"Outline changed elements"},
+                "highlight_color": text("#rrggbb"),
+                "highlight_width": {"type":"integer","description":"Outline px width"},
+                "problems": {"description":"Ids/zones/{id|rect,label,code} cropped each; true crops ids","anyOf":[{"type":"boolean"},{"type":"array","items":{"anyOf":[{"type":"string"},{"type":"array"},{"type":"object"}]}}]},
                 "theme": choice(&["light", "dark"]),
             }),
         ),
@@ -1203,11 +1217,13 @@ mod tests {
         // by about 80 bytes more for folder on create_drawing, and by about 70 more for scenes
         // order starting at 1 and canvas_open resizing an existing page, by about 60 more for
         // finish accept, and by about 50 more for align on each shapes item (left, center or right),
-        // and about 500 bytes for the saved presentation intro settings and guidance.
+        // and about 500 bytes for the saved presentation intro settings and guidance, and about
+        // 1,900 bytes net for the look multi-crop, contact-sheet, comparison, highlight and
+        // problem fields (after trimming their descriptions to the bone).
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 38_000, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 39_500, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 46_000,
+            size(Profile::Headless) <= 47_500,
             "{}",
             size(Profile::Headless)
         );
@@ -1222,6 +1238,35 @@ mod tests {
         let props = &scenes["inputSchema"]["properties"]["slides"]["properties"];
         for field in ["intro", "intro_speed", "intro_pencil", "intro_duration"] {
             assert!(props.get(field).is_some(), "missing scenes.slides.{field}");
+        }
+    }
+
+    #[test]
+    fn look_schema_offers_multi_crop_sheet_compare_and_problem_fields() {
+        let tool = tools(Profile::Headless)
+            .into_iter()
+            .find(|t| t["name"] == "look")
+            .expect("the headless server offers look");
+        let props = tool["inputSchema"]["properties"].as_object().unwrap();
+        for field in [
+            "crops",
+            "max_px",
+            "size",
+            "max_bytes",
+            "before",
+            "compare",
+            "contact_sheet",
+            "columns",
+            "scenes",
+            "highlight",
+            "highlight_changed",
+            "problems",
+        ] {
+            assert!(props.contains_key(field), "missing look.{field}");
+        }
+        let text = tool["description"].as_str().unwrap();
+        for word in ["contact_sheet", "before", "problems", "highlight"] {
+            assert!(text.contains(word), "description lacks {word}");
         }
     }
 
