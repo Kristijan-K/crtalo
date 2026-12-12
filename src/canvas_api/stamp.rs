@@ -85,6 +85,11 @@ pub(super) fn elements(
         .iter()
         .map(|e| (e.id.clone(), draft.new_id()))
         .collect();
+    // A stamp is an independent copy. `fit` cloned the stamp's elements, so stripping links
+    // here touches neither the stamp file nor any other drawing: no master or named style is
+    // copied into this drawing, and a legacy stamp's links cannot bind the copy to a master or
+    // style this drawing happens to have under the same id.
+    stamps::make_independent(&mut elements);
     let mut groups: HashMap<String, String> = HashMap::new();
     for e in &mut elements {
         e.id = ids[&e.id].clone();
@@ -259,7 +264,11 @@ mod tests {
     use super::super::{Draft, Mode, Profile, call};
     use super::*;
     use crate::assets::Assets;
-    use crate::scene::{Document, ImageData};
+    use crate::components::{
+        ComponentLink, ComponentMaster, ComponentOverrides, ConnectionPort, DesignToken,
+        NamedStyle, ParamValue, TokenKind,
+    };
+    use crate::scene::{Anchor, Bindings, Document, ImageData};
 
     fn folder(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
@@ -626,6 +635,324 @@ mod tests {
             "scalar means width, not a square: {bounds:?}"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The linked fixture from the stamps tests: instance boxes in a resolved literal style,
+    /// with a parent link and connectors bound to named ports (the fraction kept as anchor).
+    fn linked_elements() -> Vec<Element> {
+        let mut derived = Element::new("rect", 100.0, 200.0);
+        derived.id = "derived-a".into();
+        derived.style.stroke = "#ff0000".into();
+        derived.style.fill = "#00ff00".into();
+        let link = |template: &str, root: bool, derived: Option<Element>| {
+            Some(ComponentLink {
+                master_id: "master-1".into(),
+                template_id: template.into(),
+                root,
+                params: if root {
+                    [("accent".to_owned(), ParamValue::Text("$accent".into()))].into()
+                } else {
+                    Default::default()
+                },
+                last_derived: derived.map(Box::new),
+                overrides: Some(ComponentOverrides {
+                    stroke: Some("#123456".into()),
+                    ..Default::default()
+                }),
+            })
+        };
+        let mut a = Element::new("rect", 100.0, 200.0);
+        a.id = "inst-a".into();
+        (a.w, a.h) = (80.0, 50.0);
+        a.label = Some("A".into());
+        a.style.stroke = "#123456".into();
+        a.style.fill = "#abcdef".into();
+        a.style.stroke_width = 3.0;
+        a.component = link("tpl-a", true, Some(derived));
+        a.style_ref = Some("style-1".into());
+        a.group = Some("pair".into());
+        let mut b = Element::new("ellipse", 200.0, 220.0);
+        b.id = "inst-b".into();
+        (b.w, b.h) = (60.0, 40.0);
+        b.style.stroke = "#123456".into();
+        b.style.fill = "#abcdef".into();
+        b.component = link("tpl-b", false, None);
+        b.style_ref = Some("style-1".into());
+        b.parent = Some("inst-a".into());
+        b.group = Some("pair".into());
+        let mut wire = Element::new("arrow", 180.0, 245.0);
+        wire.id = "wire".into();
+        (wire.w, wire.h) = (20.0, 0.0);
+        wire.points = vec![[0.0, 0.0], [20.0, 0.0]];
+        wire.style_ref = Some("style-1".into());
+        wire.bindings = Some(Bindings {
+            start_id: Some("inst-a".into()),
+            end_id: Some("inst-b".into()),
+            start_anchor: Some(Anchor::At([1.0, 0.5])),
+            end_anchor: Some(Anchor::At([0.0, 0.5])),
+            start_port: Some("out".into()),
+            end_port: Some("in".into()),
+        });
+        let mut outside = wire.clone();
+        outside.id = "outside-wire".into();
+        outside.y = 280.0;
+        if let Some(bindings) = &mut outside.bindings {
+            bindings.start_anchor = Some(Anchor::At([0.5, 1.0]));
+            bindings.end_anchor = Some(Anchor::At([0.25, 0.0]));
+            bindings.end_id = Some("elsewhere".into());
+        }
+        vec![a, b, wire, outside]
+    }
+
+    /// A target drawing whose master, token and style reuse the fixture's ids with a different
+    /// look, so a placed copy that stayed linked would follow these instead of its snapshot.
+    fn target_document() -> Document {
+        let mut tpl_a = Element::new("rect", 0.0, 0.0);
+        tpl_a.id = "tpl-a".into();
+        tpl_a.style.stroke = "#ff0000".into();
+        let mut tpl_b = Element::new("rect", 100.0, 0.0);
+        tpl_b.id = "tpl-b".into();
+        let mut document = Document::default();
+        document.components = vec![ComponentMaster {
+            id: "master-1".into(),
+            name: "Target master".into(),
+            description: String::new(),
+            revision: 1,
+            root_template_id: "tpl-a".into(),
+            size: [140.0, 50.0],
+            elements: vec![tpl_a, tpl_b],
+            ports: vec![
+                ConnectionPort {
+                    name: "out".into(),
+                    template_id: "tpl-a".into(),
+                    at: [1.0, 0.5],
+                },
+                ConnectionPort {
+                    name: "in".into(),
+                    template_id: "tpl-b".into(),
+                    at: [0.0, 0.5],
+                },
+            ],
+            parameters: Vec::new(),
+        }];
+        document.tokens = vec![DesignToken {
+            name: "accent".into(),
+            kind: TokenKind::Color,
+            value: "#0000ff".into(),
+        }];
+        document.named_styles = vec![NamedStyle {
+            id: "style-1".into(),
+            name: "Target style".into(),
+            stroke: Some("#ff0000".into()),
+            fill: Some("$accent".into()),
+            text_color: None,
+            stroke_width: None,
+            corner_radius: None,
+            opacity: None,
+            font_size: None,
+            dash: None,
+            fill_style: None,
+            font: None,
+            align: None,
+        }];
+        document
+    }
+
+    /// A stamp file as the old `save` wrote it: ids remapped, links verbatim, no definitions.
+    fn write_legacy_stamp(dir: &std::path::Path, slug: &str, elements: Vec<Element>) -> Vec<u8> {
+        let mut document = Document::default();
+        document.meta.title = "Legacy".into();
+        document.elements = elements;
+        for e in &mut document.elements {
+            if let Some(bindings) = &mut e.bindings
+                && bindings.end_id.as_deref() == Some("elsewhere")
+            {
+                bindings.end_id = None;
+            }
+        }
+        std::fs::create_dir_all(dir).expect("made");
+        let bytes = serde_json::to_vec_pretty(&document).expect("serializes");
+        let path = dir.join(format!("{slug}.rune-canvas.json"));
+        std::fs::write(&path, &bytes).expect("written");
+        bytes
+    }
+
+    fn stamp_file(dir: &std::path::Path, slug: &str) -> Vec<u8> {
+        std::fs::read(dir.join(format!("{slug}.rune-canvas.json"))).expect("stamp file")
+    }
+
+    fn assert_independent(placed: &[Element], source: &[Element]) {
+        assert_eq!(placed.len(), source.len());
+        for (copy, original) in placed.iter().zip(source) {
+            assert!(copy.component.is_none(), "no master link on {}", copy.id);
+            assert!(copy.style_ref.is_none(), "no style link on {}", copy.id);
+            if let Some(bindings) = &copy.bindings {
+                assert!(
+                    bindings.start_port.is_none(),
+                    "no start port on {}",
+                    copy.id
+                );
+                assert!(bindings.end_port.is_none(), "no end port on {}", copy.id);
+            }
+            assert_eq!(
+                copy.style, original.style,
+                "resolved look kept on {}",
+                copy.id
+            );
+            assert_eq!(copy.label, original.label);
+            assert_ne!(copy.id, original.id, "fresh id");
+        }
+        assert_eq!(placed[1].parent.as_deref(), Some(placed[0].id.as_str()));
+        let wire = placed[2].bindings.as_ref().expect("wire bindings");
+        assert_eq!(wire.start_id.as_deref(), Some(placed[0].id.as_str()));
+        assert_eq!(wire.end_id.as_deref(), Some(placed[1].id.as_str()));
+        assert_eq!(wire.start_anchor, Some(Anchor::At([1.0, 0.5])));
+        assert_eq!(wire.end_anchor, Some(Anchor::At([0.0, 0.5])));
+        let outside = placed[3].bindings.as_ref().expect("outside bindings");
+        assert_eq!(outside.start_id.as_deref(), Some(placed[0].id.as_str()));
+        assert_eq!(
+            outside.end_id, None,
+            "a target outside the stamp is dropped"
+        );
+        assert_eq!(outside.start_anchor, Some(Anchor::At([0.5, 1.0])));
+        assert_eq!(outside.end_anchor, Some(Anchor::At([0.25, 0.0])));
+        assert_eq!(placed[0].group, placed[1].group, "the group stays together");
+        assert_ne!(
+            placed[0].group.as_deref(),
+            Some("pair"),
+            "placed in a fresh group"
+        );
+    }
+
+    #[test]
+    fn placing_a_linked_stamp_twice_is_independent_of_the_target_definitions() {
+        let dir = folder("linked-place");
+        let source = Assets::at(dir.join("source"));
+        let added = source.add_bytes(&png(4, 4)).unwrap();
+        let mut elements = linked_elements();
+        let mut picture = Element::new("image", 100.0, 260.0);
+        picture.id = "inst-pic".into();
+        (picture.w, picture.h) = (40.0, 40.0);
+        picture.image = Some(ImageData {
+            asset: added.name.clone(),
+            natural: added.natural,
+            ..Default::default()
+        });
+        picture.component = Some(ComponentLink {
+            master_id: "master-1".into(),
+            template_id: "tpl-a".into(),
+            root: false,
+            params: Default::default(),
+            last_derived: None,
+            overrides: None,
+        });
+        picture.style_ref = Some("style-1".into());
+        elements.push(picture);
+        let source_elements = elements.clone();
+        crate::stamps::save(&dir, "Linked", elements, &source).expect("saves");
+        let saved_bytes = stamp_file(&dir, "linked");
+
+        let mut d = Draft::new(target_document(), 0, Profile::Editor, Mode::Draw);
+        d.document.validate().expect("the target drawing is valid");
+        let mut host = host_for(&dir);
+        for _ in 0..2 {
+            let reply = call(
+                &mut d,
+                "place",
+                &json!({"stamp":"Linked","at":[40,50]}),
+                &mut host,
+            );
+            assert!(!reply.error, "{}", reply.value);
+        }
+        let placed = &d.document.elements;
+        assert_eq!(placed.len(), 10);
+        assert_eq!(host.images.len(), 2, "the picture is copied in each time");
+        for set in [&placed[..5], &placed[5..]] {
+            assert_independent(&set[..4], &source_elements[..4]);
+            let picture = &set[4];
+            assert!(picture.component.is_none() && picture.style_ref.is_none());
+            let image = picture.image.as_ref().expect("image kept");
+            assert!(image.asset.starts_with("sha256-"), "{}", image.asset);
+            assert_eq!(
+                image.natural,
+                source_elements[4].image.as_ref().unwrap().natural
+            );
+        }
+        assert_ne!(
+            placed[0].group, placed[5].group,
+            "each placement its own group"
+        );
+        assert!(
+            placed[..5]
+                .iter()
+                .all(|e| !placed[5..].iter().any(|other| other.id == e.id)),
+            "placements do not share ids"
+        );
+        assert_eq!(d.document.components.len(), 1, "no master copied in");
+        assert_eq!(d.document.named_styles.len(), 1, "no style copied in");
+        assert_eq!(d.document.tokens.len(), 1, "no token copied in");
+        assert_eq!(
+            stamp_file(&dir, "linked"),
+            saved_bytes,
+            "the stamp is not rewritten"
+        );
+        d.document
+            .validate()
+            .expect("the drawing with the copies is valid");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn placing_a_legacy_linked_stamp_strips_its_copies_only() {
+        let dir = folder("linked-legacy");
+        let source_elements = linked_elements();
+        let legacy_bytes = write_legacy_stamp(&dir, "legacy", source_elements.clone());
+        let legacy = crate::stamps::load(&dir, "legacy").expect("a legacy stamp loads");
+        assert!(
+            legacy.document.elements[0].component.is_some(),
+            "the legacy file really carries links"
+        );
+        let mut d = Draft::new(target_document(), 0, Profile::Editor, Mode::Draw);
+        let reply = call(
+            &mut d,
+            "place",
+            &json!({"stamp":"Legacy","at":[40,50]}),
+            &mut host_for(&dir),
+        );
+        assert!(!reply.error, "{}", reply.value);
+        assert_independent(&d.document.elements, &source_elements);
+        assert_eq!(d.document.components.len(), 1, "no master copied in");
+        assert_eq!(d.document.named_styles.len(), 1, "no style copied in");
+        assert_eq!(
+            stamp_file(&dir, "legacy"),
+            legacy_bytes,
+            "the legacy original is not rewritten"
+        );
+        d.document
+            .validate()
+            .expect("the drawing with the copy is valid");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_broken_stamp_fails_without_placing_anything_or_its_image() {
+        let dir = folder("linked-broken");
+        let mut broken = Element::new("rect", 0.0, 0.0);
+        broken.id = "bad".into();
+        broken.style.stroke = "$accent".into();
+        let bytes = write_legacy_stamp(&dir, "broken", vec![broken]);
+        let mut d = Draft::new(target_document(), 0, Profile::Editor, Mode::Draw);
+        let mut host = host_for(&dir);
+        let reply = call(&mut d, "place", &json!({"stamp":"Broken"}), &mut host);
+        assert!(reply.error, "{}", reply.value);
+        assert!(d.document.elements.is_empty(), "nothing placed");
+        assert!(host.images.is_empty(), "no image copied in");
+        assert_eq!(
+            stamp_file(&dir, "broken"),
+            bytes,
+            "the original is untouched"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

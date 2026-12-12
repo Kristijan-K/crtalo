@@ -216,6 +216,9 @@ pub(super) fn get_state(draft: &mut Draft, arguments: &Value) -> Outcome {
     // The drawing slide preferences, with their defaults filled in: the same object the scenes
     // tool answers with, so a reader never has to guess the five-second default.
     value["slides"] = super::scenes::slides_json(&draft.document);
+    // Capability discovery: version, effective profile/engine/persistence, limits and the
+    // tool-list fingerprint, all read from the registry.
+    value["capabilities"] = super::registry::capabilities(draft.profile, draft.mode);
     if let Some(view) = &draft.claims {
         value["claim"] = json!(view.claim);
         value["other_claims"] = json!(view.others);

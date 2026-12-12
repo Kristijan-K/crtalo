@@ -24,6 +24,17 @@ A follow-up turn gets a newly frozen canvas and may change what earlier turns of
 
 Modes set defaults and allowed tools: `draw`/`annotate` start with the sketch hand, `diagram`/`tidy` with clean. `annotate` is deliberately narrow (marks and notes; the picture stays). Switch with `set_mode` when the request changes kind — do not fight a mode's defaults with per-call overrides.
 
+## Components in a scoped job
+
+Components split by reach, and scope decides which half you may touch:
+
+- **Instance-local** work inside your selection/region/claim is fine: inserting instances, `set_param`, `update`/`reset`/`detach` of named instances in scope, and hand edits to instance elements. Start with `components` `list`/`get` to find the instance root, its master, its parameters and its existing overrides (ids may refresh after an update, so re-read them).
+- **Shared definitions** need a whole-drawing (unscoped) job: creating/renaming/deleting a master, **adopt** (writing an instance back into its master, which updates every instance), port definitions, token and named-style definitions and changes, library import, and updating every instance. In a narrowed scope these are refused — never silently widen the selection, region or claim to make them fit; report that it needs a whole-canvas run (or the person's own panel) and stop there.
+- Editing an instance never changes the master. Pending manual edits become overrides on the next update or token/style propagation, so a shared change does not lose local work; only an explicit adopt changes the master, and only `reset` deliberately discards overrides/parameters — do not reset unless asked.
+- A stamp placed with `place` is a snapshot, not an instance: it keeps look, group and internal connections but no master/style link, even for an older component-origin stamp. Use `components` `insert` for a linked copy.
+
+Headless-only differences: a direct `components` call there can be dry-run with `preview: true` and committed with `apply_preview`, and there is no window claim, so the full tool applies subject to scope/lock checks. In the window there is no direct preview to apply later — make the change in the draft and finish.
+
 ## Live chats: scope and claims
 
 - Live drawing is off until the window's owner switches **Let agent chats draw in this window** on (Settings → Agent connections). It is off by default and the switch is not saved: it lasts for that window, and turning it off (or closing the window) ends every live draft in it.
@@ -31,7 +42,8 @@ Modes set defaults and allowed tools: `draw`/`annotate` start with the sketch ha
 - Claims are exclusive where they overlap: if another run or chat holds your area, a live-chat open is refused and names the holder (for example "Claude Code chat"). Ask for a free region or wait, then ask again. Do not rely on `wait: true` for live chats today: it reaches the window's open event, but the live handler ignores it and requests the claim without queueing. (In-app panel jobs are different: they queue and start when their area frees.)
 - `get_state` on a live drawing reports your claim and the other claims on the window. Stay inside yours; other chats may be drawing elsewhere in the same window at the same time.
 - Commits are rebased onto the canvas as it is now and land as one undo step.
-- Scoped `script` runs (live chats and the editor agent, when enabled in that process) execute inside the same claim/scope and tool list as direct calls: every inner call is scope- and lock-checked, and the result still lands as the one undo step at `finish`. They take no drawing `id`, check `revision` only when given, default to `on_error: "rollback"`, and keep their `library`/`memory`/TS session in memory for the job only (never in the drawing's script sidecars). Files cannot be read inside a scoped script; `preview: true`/`apply_preview` are refused for window drawings (headless-only). If the person is mid-gesture the commit is refused with a retry message — repeat the call shortly, do not redraw.
+- Component scope in a live claim follows the editor rule above: instance-local ops inside the claim are fine; shared master/token/style definitions and library imports need a `"whole"` claim, and a narrowed claim is refused for them rather than widened. Ask the person for a whole-drawing scope when the request really is shared, and say so in your report.
+- Scoped `script` runs (live chats and the editor agent, when enabled in that process) execute inside the same claim/scope and tool list as direct calls: every inner call is scope- and lock-checked, and the result still lands as the one undo step at `finish`. They take no drawing `id`, check `revision` only when given, default to `on_error: "rollback"`, and keep their `library`/`memory`/TS session in memory for the job only (never in the drawing's script sidecars). `canvas.components` is available in both the `ts` and `rust` engines under exactly these scope rules. Files cannot be read inside a scoped script; `preview: true`/`apply_preview` are refused for window drawings (headless-only — a headless direct `components` preview does not transfer into a live claim). If the person is mid-gesture the commit is refused with a retry message — repeat the call shortly, do not redraw.
 - A live draft that goes idle is given back; a closed window ends it. Reopen with `live` to continue rather than assuming the draft survived.
 
 ## Working rhythm (editor and live)

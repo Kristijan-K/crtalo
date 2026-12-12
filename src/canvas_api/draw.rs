@@ -587,7 +587,12 @@ const FILL: &[Field] = &[
     ("group", &["layer"]),
     ("stage", &[]),
     ("hand", &[]),
-    ("id", &[]),
+    // The new colour area's id. `element_id` is the same name in the profiles where the
+    // top-level `id` is already taken (headless: the drawing; inside a script: stripped
+    // by the run), as in letter and place. Each item of a `fills` list keeps its own
+    // `id` either way; both spellings are accepted there too, and naming both with
+    // different values is a conflict.
+    ("id", &["element_id"]),
 ];
 
 fn read_region(draft: &Draft, object: &Object, problems: &mut Problems) -> Option<Region> {
@@ -1839,6 +1844,45 @@ mod tests {
         );
         assert_eq!(d.element("f1").unwrap().style.fill, "#3366ff");
         assert_eq!(d.element("f2").unwrap().style.fill, "#ff0000");
+    }
+
+    #[test]
+    fn element_id_names_the_new_colour_area_and_a_conflict_refuses() {
+        // Where the top-level `id` is the drawing (headless) or is stripped by a script
+        // run, `element_id` is the name that reaches this handler for the new area.
+        let mut d = draft();
+        run(
+            &mut d,
+            "fill",
+            json!({"region":"M0 0 L100 0 L100 100 Z","color":"#ff0000","element_id":"wash"}),
+        );
+        assert_eq!(d.element("wash").unwrap().style.fill, "#ff0000");
+        // Both names with different values refuse, and change nothing.
+        let before = d.document.clone();
+        let error = fails(
+            &mut d,
+            "fill",
+            json!({"region":"M200 0 L300 0 L300 100 Z","color":"#ff0000","id":"one","element_id":"two"}),
+        );
+        assert!(error.contains("given twice"), "{error}");
+        assert_eq!(d.document, before);
+        // The same name under both spellings is one name.
+        run(
+            &mut d,
+            "fill",
+            json!({"region":"M200 0 L300 0 L300 100 Z","color":"#00ff00","id":"tint","element_id":"tint"}),
+        );
+        assert!(d.element("tint").is_some());
+        // Each item of several fills keeps its own `id`, nested below the top level.
+        run(
+            &mut d,
+            "fill",
+            json!({"fills":[
+                {"region":"M400 0 L500 0 L500 100 Z","color":"#0000ff","id":"nested1"},
+                {"region":"M600 0 L700 0 L700 100 Z","color":"#ffff00","element_id":"nested2"}]}),
+        );
+        assert!(d.element("nested1").is_some());
+        assert!(d.element("nested2").is_some());
     }
 
     #[test]

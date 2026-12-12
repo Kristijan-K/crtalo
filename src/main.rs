@@ -160,9 +160,8 @@ fn main() {
     }
     #[cfg(target_os = "linux")]
     linux_backend::prefer_tablet_backend();
-    if tablet::enabled() && !tablet::start() {
-        eprintln!("Crtalo: no pen pressure, tilt or eraser (it needs an X server and a tablet)");
-    }
+    // The stylus backend attaches when Rune creates the native window (see tablet::attach): it
+    // scopes itself to that X11 window and activates only for a verified pen device.
     // A Windows update moves the old executable aside; remove those copies now that this one is running.
     #[cfg(windows)]
     install::swap::cleanup_stale(&paths::launcher_path());
@@ -189,12 +188,17 @@ fn main() {
     };
     let mut app = rune::App::new(spec)
         .on_close_request(app::close_request)
-        .on_close(app::close);
+        .on_close(app::close)
+        .on_window(|window| tablet::attach(window))
+        .on_window_released(|_| tablet::detach());
     if transparent {
         app = app.window_options(rune::WindowOptions {
             transparent: true,
             ..Default::default()
         });
     }
+    // Open maximized on the monitor the window appears on (work area, honoring
+    // scale/taskbar/which-monitor). The 1200x800 spec above stays the restore size.
+    app = app.maximized(true);
     app.run();
 }

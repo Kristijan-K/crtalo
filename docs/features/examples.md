@@ -1,7 +1,7 @@
 # Shipped examples and their reference testing
 
 Every `skills/crtalo/examples/*.json` file is a complete, runnable MCP
-call sequence for a finished picture (18 today). This page is the usage
+call sequence for a finished picture (21 today). This page is the usage
 contract for replaying them, regenerating their reference renders, and
 adding the next ones. The format itself lives in
 `skills/crtalo/examples/README.md`; how the harness scores runs is in
@@ -52,7 +52,7 @@ Fixtures in `bench/fixtures/` use the same fields plus their own
 ## Reference renders
 
 `bench/references/<example>.png` holds one compact render per example
-(all 18). Examples cap their PNG export with `width` so each reference
+(all 21). Examples cap their PNG export with `width` so each reference
 stays under 600000 bytes; `validate` enforces that cap and fails on a
 missing or non-PNG reference.
 
@@ -82,16 +82,21 @@ Engine-specific recovery variants are fixtures, not shipped examples:
 declarations, TS) and `bench/fixtures/script-recovery-rust.json`
 (library+memory, Rust, with a rollback).
 
-## Adding the next examples (reserved)
+## Adding the next examples
 
-Three slots are reserved for the API wave (auto-layout, component
-library, inspector repair). When their APIs exist, add
 `auto-layout-diagram.json`, `component-library.json` and
-`inspector-repair.json` following `skills/crtalo/examples/README.md`:
-`{title, about, calls}` only, `"folder": "$folder"` on the creating call
-alone, register in `src/canvas_api/skill.rs` `FILES`, a row in the
-examples table, an expectations entry with reference + assertions, and a
-generated, eyeballed `bench/references/<name>.png`.
+`inspector-repair.json` have shipped with the API wave they were reserved
+for. `component-library.json` exercises the `components` tool (master,
+token and style, per-instance label parameter and override, a port-bound
+arrow, and a library export/import round trip); both script engines
+support `canvas.components` for the script form of such a sequence, and
+which engine a script example runs on is whatever
+`bench/expectations.json` selects. For a new example, follow
+`skills/crtalo/examples/README.md`: `{title, about, calls}` only,
+`"folder": "$folder"` on the creating call alone, register in
+`src/canvas_api/skill.rs` `FILES`, a row in the examples table, an
+expectations entry with reference + assertions, and a generated,
+eyeballed `bench/references/<name>.png`.
 
 ## Limitations
 

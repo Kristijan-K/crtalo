@@ -3578,6 +3578,9 @@ fn the_eyedropper_picks_up_an_elements_stroke_colour() {
 fn a_pen_stroke_held_still_at_its_end_snaps_to_a_line() {
     let mut s = state();
     s.tool = Tool::Pen;
+    // Hold-to-shape is opt-in and off by default; without this the held stroke
+    // would stay freehand.
+    s.set_hold_to_shape(true);
     let mut rt = rt_for(s);
     rt.pointer_down(300.0, 500.0);
     for x in [
@@ -3591,6 +3594,11 @@ fn a_pen_stroke_held_still_at_its_end_snaps_to_a_line() {
     rt.frame(0.04);
     assert_eq!(rt.state.store.document.elements.len(), 1);
     assert_eq!(rt.state.store.document.elements[0].kind, "line");
+    assert_eq!(
+        rt.state.tool,
+        Tool::Pen,
+        "conversion returns to Pen rather than leaving Select active"
+    );
 }
 
 #[test]
@@ -8934,6 +8942,36 @@ fn submitting_ai_prompt_or_follow_up_closes_ai_panel() {
     s.send_follow_up(&mut Tx::default());
     assert!(!s.ai_panel.open, "sending follow-up closes AI panel");
     assert!(s.error.is_none());
+}
+
+#[test]
+fn the_ask_model_overrides_only_the_submitted_job() {
+    let mut s = state();
+    s.client = Some(ai::Client::dummy_for_test());
+    s.settings.model = "openai/gpt-6-luna".into();
+    s.show_prompt();
+    assert_eq!(s.ai_panel.ask_model, "openai/gpt-6-luna");
+    // The picker changes this ask only: saved settings never move.
+    s.pick_ask_model("anthropic/claude-9");
+    assert_eq!(s.ai_panel.ask_model, "anthropic/claude-9");
+    assert_eq!(s.settings.model, "openai/gpt-6-luna");
+    s.prompt = TextEdit::new("draw a lighthouse");
+    s.submit_prompt(&mut Tx::default());
+    assert_eq!(s.jobs.len(), 1);
+    assert_eq!(s.jobs[0].model, "anthropic/claude-9");
+    assert_eq!(s.settings.model, "openai/gpt-6-luna");
+
+    // Choosing the server default for one ask sends empty without clearing settings.
+    let mut s = state();
+    s.client = Some(ai::Client::dummy_for_test());
+    s.settings.model = "openai/gpt-6-luna".into();
+    s.show_prompt();
+    s.pick_ask_default();
+    assert!(s.ai_panel.ask_model.is_empty());
+    s.prompt = TextEdit::new("draw a buoy");
+    s.submit_prompt(&mut Tx::default());
+    assert_eq!(s.jobs[0].model, "");
+    assert_eq!(s.settings.model, "openai/gpt-6-luna");
 }
 
 #[test]
