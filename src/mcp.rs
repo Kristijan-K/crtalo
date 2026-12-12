@@ -35,6 +35,9 @@ pub struct Run {
     pub control: Arc<Control>,
     /// Keeps one tool call at a time; parallel calls wait.
     pub serial: Arc<Mutex<()>>,
+    /// This job's in-memory scoped script session. It is dropped with the run and is
+    /// never read from or written to the drawing's script sidecars.
+    pub script: Arc<Mutex<crate::canvas_api::scoped_script::ScopedScriptSession>>,
     /// Private folder for renders.
     pub directory: PathBuf,
     /// Private folder for images this turn adds.
@@ -221,8 +224,8 @@ fn run_tool_in(
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let empty = json!({});
     let arguments = params.get("arguments").unwrap_or(&empty);
-    let (control, serial) = with_run(state, session, None, |r| {
-        (r.control.clone(), r.serial.clone())
+    let (control, serial, script) = with_run(state, session, None, |r| {
+        (r.control.clone(), r.serial.clone(), r.script.clone())
     })?;
     let _turn = serial.lock().map_err(|_| "Canvas unavailable")?;
     match control.wait(patience) {
@@ -237,11 +240,31 @@ fn run_tool_in(
         (r.draft.clone(), host)
     })?;
     let steps = draft.steps;
-    let result = canvas_api::call(&mut draft, name, arguments, &mut host);
+    // A scoped script runs on this same draft (scope, locks and the preview/commit path
+    // are unchanged) with this job's session, under a host that cannot read files,
+    // generate images or export. A direct generate_image call still uses the run's host.
+    let mut saved_script = None;
+    let result = if name == "script" {
+        let mut session = script.lock().map_err(|_| "Canvas unavailable")?;
+        // If the person takes the pen during the run, this call's draft is discarded
+        // below and the model repeats it; restore the session with it so the repeat
+        // does not see memory from a run whose drawing was thrown away.
+        saved_script = Some(session.clone());
+        session.run(&mut draft, arguments, &mut host)
+    } else {
+        canvas_api::call(&mut draft, name, arguments, &mut host)
+    };
     // A person may have taken the pen while rendering or processing this call.
     match control.wait(patience) {
         Gate::Open => {}
-        Gate::Paused => return Ok(ToolResult::ok(json!({"wait":PEN_MESSAGE})).to_mcp()),
+        Gate::Paused => {
+            if let Some(saved) = saved_script
+                && let Ok(mut restored) = script.lock()
+            {
+                *restored = saved;
+            }
+            return Ok(ToolResult::ok(json!({"wait":PEN_MESSAGE})).to_mcp());
+        }
         Gate::Stopped => return Err("This Crtalo request has ended. Stop.".into()),
     }
     with_run(state, session, Some(&control), |run| {
@@ -305,6 +328,9 @@ pub(crate) mod tests {
                     draft,
                     control: Arc::default(),
                     serial: Arc::default(),
+                    script: Arc::new(Mutex::new(
+                        crate::canvas_api::scoped_script::ScopedScriptSession::new("ses_own"),
+                    )),
                     assets: directory.join("crtalo-no-assets"),
                     directory,
                     tx,
@@ -520,6 +546,176 @@ pub(crate) mod tests {
             .control = Arc::default();
         assert!(with_run(&state, "ses_own", Some(&old), |_| ()).is_err());
         assert!(with_run(&state, "ses_own", None, |_| ()).is_ok());
+    }
+
+    fn script_on() {
+        crate::canvas_api::script::force_enabled(Some(true));
+        crate::canvas_api::scoped_script::force_scoped_on(Some(true));
+    }
+
+    fn script_off() {
+        crate::canvas_api::script::force_enabled(None);
+        crate::canvas_api::scoped_script::force_scoped_on(None);
+    }
+
+    fn reply_text(reply: &Value) -> String {
+        reply["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[test]
+    fn a_scoped_script_at_the_editor_boundary_draws_and_commits_as_one_undo_step() {
+        let _guard = crate::canvas_api::scoped_script::test_lock();
+        script_on();
+        let (state, rx) = state(Document::default(), Mode::Draw);
+        let code = "canvas.shapes({shapes:[{id:'b1',kind:'rect',at:[10,10],box:[50,40],label:'One'}]}); memory.set('done', true); return 'drew'";
+        let reply = call_tool(
+            &state,
+            &params("ses_own", "script", json!({"revision": 3, "code": code})),
+        );
+        assert!(reply["isError"].is_null(), "{reply}");
+        assert!(reply_text(&reply).contains(r#""ok":true"#), "{reply}");
+        let events: Vec<Event> = rx.try_iter().collect();
+        assert!(
+            events.iter().any(|e| matches!(e, Event::Strokes { .. })),
+            "{events:?}"
+        );
+        assert!(
+            events.iter().any(|e| matches!(e, Event::Preview { .. })),
+            "{events:?}"
+        );
+        {
+            let guard = state.active.lock().unwrap();
+            let run = guard.get("ses_own").unwrap();
+            assert_eq!(run.draft.document.elements.len(), 1);
+            assert!(
+                run.draft.base.elements.is_empty(),
+                "previewed, not committed"
+            );
+            assert!(run.draft.finished.is_none());
+        }
+        // Finish (twice: the first asks for a look) hands one patch to the existing commit.
+        for _ in 0..2 {
+            let reply = call_tool(
+                &state,
+                &params("ses_own", "finish", json!({"summary": "Scripted"})),
+            );
+            assert!(reply["isError"].is_null(), "{reply}");
+        }
+        let mut guard = state.active.lock().unwrap();
+        let run = guard.get_mut("ses_own").unwrap();
+        assert!(run.draft.finished.is_some());
+        let patch = run
+            .draft
+            .patch("AI drawing")
+            .expect("one patch for the run");
+        assert_eq!(patch.upsert_elements.len(), 1);
+        let mut store = crate::scene::Store::new(Document::default()).unwrap();
+        let scope = run.draft.scope.clone();
+        assert!(
+            scope
+                .commit_rebased(&mut store, &Document::default(), &patch)
+                .unwrap()
+        );
+        assert_eq!(store.document.elements.len(), 1);
+        assert!(store.undo(), "the scripted run is one undo step");
+        assert!(store.document.elements.is_empty());
+        assert!(!store.undo(), "and only one");
+        drop(guard);
+        script_off();
+    }
+
+    #[test]
+    fn a_disabled_or_failed_scoped_script_at_the_editor_boundary_changes_and_announces_nothing() {
+        let _guard = crate::canvas_api::scoped_script::test_lock();
+        // Disabled: the tool is refused even though a model that cached it calls it.
+        crate::canvas_api::script::force_enabled(Some(false));
+        crate::canvas_api::scoped_script::force_scoped_on(Some(false));
+        let (state1, rx1) = state(Document::default(), Mode::Draw);
+        let code = "canvas.shapes({shapes:[{id:'b1',kind:'rect',at:[10,10],box:[50,40]}]})";
+        let reply = call_tool(&state1, &params("ses_own", "script", json!({"code": code})));
+        assert_eq!(reply["isError"], true, "{reply}");
+        assert!(reply_text(&reply).contains("not enabled"), "{reply}");
+        assert!(rx1.try_recv().is_err(), "a refused call is silent");
+        assert!(
+            state1
+                .active
+                .lock()
+                .unwrap()
+                .get("ses_own")
+                .unwrap()
+                .draft
+                .document
+                .elements
+                .is_empty()
+        );
+        script_off();
+
+        // Enabled but the program fails: the draft is rolled back and nothing is announced.
+        script_on();
+        let (state2, rx2) = state(Document::default(), Mode::Draw);
+        let reply = call_tool(
+            &state2,
+            &params(
+                "ses_own",
+                "script",
+                json!({"code": "canvas.shapes({shapes:[{id:'b1',kind:'rect',at:[10,10],box:[50,40]}]}); throw new Error('boom')"}),
+            ),
+        );
+        assert_eq!(reply["isError"], true, "{reply}");
+        assert!(
+            rx2.try_recv().is_err(),
+            "a rolled-back run announces no strokes"
+        );
+        let guard = state2.active.lock().unwrap();
+        assert!(
+            guard
+                .get("ses_own")
+                .unwrap()
+                .draft
+                .document
+                .elements
+                .is_empty()
+        );
+        assert_eq!(guard.get("ses_own").unwrap().draft.steps, 0);
+        drop(guard);
+        script_off();
+    }
+
+    #[test]
+    fn a_stale_revision_recursive_or_out_of_scope_script_at_the_editor_boundary_changes_nothing() {
+        let _guard = crate::canvas_api::scoped_script::test_lock();
+        script_on();
+        let mut document = Document::default();
+        let mut keep = Element::new("rect", 0.0, 0.0);
+        keep.id = "keep".into();
+        document.elements.push(keep);
+        let (state, rx) = state(document, Mode::Draw);
+        for arguments in [
+            json!({"revision": 99, "code": "canvas.shapes({shapes:[{id:'b1',kind:'rect',at:[10,10],box:[50,40]}]})"}),
+            json!({"code": "canvas.script({code: 'canvas.shapes({shapes:[]})'})"}),
+            json!({"code": "canvas.generate_image({prompt: 'a cat'})"}),
+            // The run may add, but this draft's scope lets it change only selected/owned
+            // elements, and nothing is selected: deleting the existing box is refused.
+            json!({"code": "canvas.revise({delete:['keep']})"}),
+            json!({"code": "canvas.place({image: '/tmp/secret.png', at: [10, 10]})"}),
+        ] {
+            let reply = call_tool(&state, &params("ses_own", "script", arguments.clone()));
+            assert_eq!(reply["isError"], true, "{arguments}: {reply}");
+        }
+        assert!(
+            rx.try_recv().is_err(),
+            "no refused script announced anything"
+        );
+        let guard = state.active.lock().unwrap();
+        let run = guard.get("ses_own").unwrap();
+        assert_eq!(run.draft.document.elements.len(), 1);
+        assert_eq!(run.draft.document.elements[0].id, "keep");
+        assert_eq!(run.draft.steps, 0);
+        drop(guard);
+        script_off();
     }
 
     #[test]

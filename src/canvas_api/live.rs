@@ -170,7 +170,9 @@ pub enum LiveEvent {
         client: String,
         /// The part of the canvas asked for; None is the default (marked region, else whole).
         scope: Option<ChatScope>,
-        /// Queue behind overlapping work instead of being refused. Reserved: passed through only.
+        /// Accepted for compatibility and passed through only: the window does not queue
+        /// (see the editor's handle_live), so a busy area is refused at once and no
+        /// caller ever waits unboundedly for a window.
         wait: bool,
         reply: SyncSender<Result<LiveScene, String>>,
     },
@@ -198,6 +200,9 @@ struct LiveDraft {
     control: Arc<Control>,
     /// Keeps one tool call at a time.
     serial: Arc<Mutex<()>>,
+    /// This draft's in-memory scoped script session, dropped when the draft ends and
+    /// never read from or written to the drawing's script sidecars.
+    script: Arc<Mutex<super::scoped_script::ScopedScriptSession>>,
     assets: PathBuf,
 }
 
@@ -630,6 +635,9 @@ fn open_draft(
     drafts.insert(
         id.clone(),
         LiveDraft {
+            script: Arc::new(Mutex::new(super::scoped_script::ScopedScriptSession::new(
+                id.clone(),
+            ))),
             id,
             draft,
             used: Instant::now(),
@@ -659,7 +667,13 @@ fn run_tool(
     arguments: &Value,
 ) -> Result<Value, String> {
     const GONE: &str = "That live drawing has ended; open it again to continue";
-    type Snapshot = (Draft, Arc<Control>, Arc<Mutex<()>>, PathBuf);
+    type Snapshot = (
+        Draft,
+        Arc<Control>,
+        Arc<Mutex<()>>,
+        PathBuf,
+        Arc<Mutex<super::scoped_script::ScopedScriptSession>>,
+    );
     let current = |shared: &Shared| -> Result<Snapshot, String> {
         if !shared.on.load(Ordering::SeqCst) {
             return Err(OFF.into());
@@ -672,9 +686,10 @@ fn run_tool(
             live.control.clone(),
             live.serial.clone(),
             live.assets.clone(),
+            live.script.clone(),
         ))
     };
-    let (_, control, serial, assets) = current(shared)?;
+    let (_, control, serial, assets, script) = current(shared)?;
     let _turn = serial.lock().map_err(|_| "Unavailable")?;
     match control.wait(CALL_WAIT) {
         Gate::Open => {}
@@ -687,10 +702,27 @@ fn run_tool(
     let (mut draft, ..) = current(shared)?;
     let steps = draft.steps;
     let mut host = LocalHost::new(shared.directory.clone(), assets.clone(), &draft.assets);
-    let result = call_tool(&mut draft, tool, arguments, &mut host);
+    // A scoped script runs on this same draft: the claim's scope, locks, the pen gate
+    // above and the one-step commit at finish are unchanged, and this draft's in-memory
+    // session is the only script state. The script host cannot read files, generate
+    // images or export, whatever a direct tool on this host could do.
+    let mut saved_script = None;
+    let result = if tool == "script" {
+        let mut session = script.lock().map_err(|_| "Unavailable")?;
+        // As in the editor MCP: a call discarded for the pen restores its session.
+        saved_script = Some(session.clone());
+        session.run(&mut draft, arguments, &mut host)
+    } else {
+        call_tool(&mut draft, tool, arguments, &mut host)
+    };
     match control.wait(CALL_WAIT) {
         Gate::Open => {}
         Gate::Paused => {
+            if let Some(saved) = saved_script
+                && let Ok(mut restored) = script.lock()
+            {
+                *restored = saved;
+            }
             return Ok(json!({"result":ToolResult::ok(json!({"wait":PEN_MESSAGE})).to_mcp()}));
         }
         Gate::Stopped => return Err(GONE.into()),
@@ -1478,6 +1510,146 @@ mod tests {
             text.contains("did you mean `region`") && text.contains("scope.regoin"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_disabled_scoped_script_is_refused_at_the_live_boundary_and_the_draft_survives() {
+        let _guard = super::super::scoped_script::test_lock();
+        super::super::scoped_script::force_scoped_on(Some(false));
+        let mut w = window();
+        w.bridge.enable("x").unwrap();
+        let mut store = Store::new(Document::default()).unwrap();
+        let mut seen = Vec::new();
+        let id = opened(&w, &mut store, &mut seen);
+        let draft = id.clone();
+        let reply = serve_while(&w, &mut store, &mut seen, move |r| {
+            call(
+                &r,
+                &draft,
+                "script",
+                &json!({"code": "canvas.shapes({shapes:[{id:'s1',kind:'rect',at:[10,10],box:[40,30]}]})"}),
+            )
+        })
+        .unwrap();
+        assert_eq!(reply["isError"], true, "{reply}");
+        assert!(reply.to_string().contains("not enabled"), "{reply}");
+        assert_eq!(
+            w.bridge.drawing(),
+            Some(id.clone()),
+            "the draft is still open"
+        );
+        assert!(store.document.elements.is_empty());
+        assert!(!seen.iter().any(|s| s == "commit"), "{seen:?}");
+        // The same draft still takes ordinary tools.
+        let draft = id.clone();
+        let reply = serve_while(&w, &mut store, &mut seen, move |r| {
+            call(
+                &r,
+                &draft,
+                "draw",
+                &json!({"strokes":[{"points":[[1,2],[30,40]]}]}),
+            )
+        })
+        .unwrap();
+        assert!(reply.get("isError").is_none(), "{reply}");
+        super::super::scoped_script::force_scoped_on(None);
+    }
+
+    #[test]
+    fn a_scoped_script_at_the_live_boundary_stays_in_its_claim_and_commits_as_one_undo_step() {
+        let _guard = super::super::scoped_script::test_lock();
+        super::super::scoped_script::force_scoped_on(Some(true));
+        let mut w = window();
+        w.bridge.enable("x").unwrap();
+        let mut store = Store::new(Document::default()).unwrap();
+        let mut seen = Vec::new();
+        let claim = ClaimInfo {
+            holder: "AI run".into(),
+            label: "Left".into(),
+            rect: Some([0.0, 0.0, 200.0, 200.0]),
+        };
+        let opened_reply = serve_with(
+            &w,
+            &mut store,
+            &mut seen,
+            move |s| LiveScene {
+                claim: Some(claim.clone()),
+                ..scene(s)
+            },
+            |r| open(&r, "chat", "", "draw", None, false),
+        )
+        .unwrap();
+        let id = opened_reply["id"].as_str().unwrap().to_owned();
+        let revision = opened_reply["revision"].clone();
+
+        // Inside the claimed rectangle the script draws, previewed like any live call.
+        let draft = id.clone();
+        let inside = serve_while(&w, &mut store, &mut seen, move |r| {
+            call(
+                &r,
+                &draft,
+                "script",
+                &json!({"revision": revision, "code": "canvas.shapes({shapes:[{id:'s1',kind:'rect',at:[10,10],box:[50,40]}]}); memory.set('k', 'v'); return memory.get('k')"}),
+            )
+        })
+        .unwrap();
+        assert!(inside.get("isError").is_none(), "{inside}");
+        let inside_body: Value =
+            serde_json::from_str(inside["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(inside_body["value"], json!("v"), "{inside}");
+        assert!(store.document.elements.is_empty(), "staged, not applied");
+
+        // Outside the claim, a stale revision, recursion and generation are all refused
+        // at this boundary and change nothing in the staged draft or the store.
+        for arguments in [
+            json!({"code": "canvas.shapes({shapes:[{id:'s2',kind:'rect',at:[500,500],box:[40,30]}]})"}),
+            json!({"revision": 999, "code": "canvas.shapes({shapes:[{id:'s3',kind:'rect',at:[10,10],box:[40,30]}]})"}),
+            json!({"code": "canvas.script({code: '1'})"}),
+            json!({"code": "canvas.generate_image({prompt: 'a cat'})"}),
+            json!({"code": "canvas.place({image: '/tmp/secret.png', at: [10, 10]})"}),
+        ] {
+            let draft = id.clone();
+            let value = arguments.clone();
+            let refused = serve_while(&w, &mut store, &mut seen, move |r| {
+                call(&r, &draft, "script", &value)
+            })
+            .unwrap();
+            assert_eq!(refused["isError"], true, "{arguments}: {refused}");
+            assert!(store.document.elements.is_empty());
+        }
+
+        // The job's memory is still there for its next script in this draft.
+        let draft = id.clone();
+        let remembered = serve_while(&w, &mut store, &mut seen, move |r| {
+            call(
+                &r,
+                &draft,
+                "script",
+                &json!({"code": "return memory.get('k')"}),
+            )
+        })
+        .unwrap();
+        let remembered_body: Value =
+            serde_json::from_str(remembered["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(remembered_body["value"], json!("v"), "{remembered}");
+
+        // Finish (twice: the first asks for a look) commits the whole live draft,
+        // scripted shape included, as the existing one undo step.
+        for _ in 0..2 {
+            let draft = id.clone();
+            serve_while(&w, &mut store, &mut seen, move |r| {
+                call(&r, &draft, "finish", &json!({"summary": "Scripted live"}))
+            })
+            .unwrap();
+        }
+        assert_eq!(store.document.elements.len(), 1);
+        assert_eq!(store.document.elements[0].id, "s1");
+        assert!(store.undo());
+        assert!(store.document.elements.is_empty());
+        assert!(!store.undo(), "one undo step");
+        assert_eq!(seen.iter().filter(|s| *s == "commit").count(), 1);
+        assert!(w.bridge.drawing().is_none());
+        super::super::scoped_script::force_scoped_on(None);
     }
 
     fn open_claimed(
