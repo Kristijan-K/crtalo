@@ -5,6 +5,8 @@
 var X = P._at[0];
 var Y = P._at[1];
 var pre = __pre(P._prefix || 'r_timeline_');
+var titleW = 900;
+var titleLines = __lines(P.title, titleW, 28);
 var lines = ['timeline'];
 var i;
 for (i = 0; i < P.lanes.length; i++) {
@@ -31,7 +33,7 @@ for (i = 0; i < P.events.length; i++) {
 }
 canvas.shapes({
   shapes: [
-    { id: pre + 'root', kind: 'text', at: [X, Y], label: P.title, font_size: 28 }
+    __text(pre + 'root', X, Y, P.title, 28, titleW)
   ]
 });
-canvas.place({ timeline: lines.join('\n'), at: [X, Y + 54], box: [880, 540], element_id: pre + 'timeline' });
+canvas.place({ timeline: lines.join('\n'), at: [X, Y + titleLines * 40 + 16], box: [880, 540], element_id: pre + 'timeline' });

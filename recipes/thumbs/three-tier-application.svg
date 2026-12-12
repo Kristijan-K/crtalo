@@ -1,10 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="320" height="200">
 <rect width="320" height="200" fill="#ffffff"/>
 <text x="12" y="24" font-family="sans-serif" font-size="13" font-weight="bold" fill="#212529">Three-tier application</text>
-<rect x="12" y="86" width="76" height="34" rx="6" fill="#ffffff" stroke="#1971c2"/><text x="50" y="107" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#212529">Client</text>
-<rect x="128" y="44" width="180" height="34" rx="6" fill="#e7f5ff" stroke="#1971c2"/><text x="218" y="65" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#212529">Presentation - Web UI</text>
-<rect x="128" y="90" width="180" height="34" rx="6" fill="#e6fcf5" stroke="#1971c2"/><text x="218" y="111" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#212529">Application - API service</text>
-<rect x="128" y="136" width="180" height="34" rx="6" fill="#fff4e6" stroke="#1971c2"/><text x="218" y="157" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#212529">Data - Database</text>
-<path d="M88 103 L122 68" stroke="#495057" fill="none"/><path d="M218 78 L218 84" stroke="#495057"/><path d="M218 124 L218 130" stroke="#495057"/>
-<text x="50" y="40" font-family="sans-serif" font-size="9" fill="#868e9b">Client</text>
+<rect x="12" y="60" width="58" height="32" rx="6" fill="#ffffff" stroke="#1971c2"/><text x="41" y="80" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Client</text>
+<rect x="104" y="48" width="140" height="32" rx="6" fill="#e7f5ff" stroke="#1971c2"/><text x="174" y="68" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Presentation - Web UI</text>
+<rect x="104" y="96" width="140" height="32" rx="6" fill="#e6fcf5" stroke="#1971c2"/><text x="174" y="116" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Application - API service</text>
+<rect x="104" y="144" width="140" height="32" rx="6" fill="#fff4e6" stroke="#1971c2"/><text x="174" y="164" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Data - Database</text>
+<rect x="262" y="96" width="50" height="32" rx="6" fill="#f8f0fc" stroke="#1971c2"/><text x="287" y="116" text-anchor="middle" font-family="sans-serif" font-size="9" fill="#212529">Cache</text>
+<path d="M70 76 L98 70" stroke="#495057" fill="none"/><path d="M174 80 L174 90" stroke="#495057"/><path d="M174 128 L174 138" stroke="#495057"/><path d="M244 112 L256 112" stroke="#495057" stroke-dasharray="3 2"/>
+<text x="87" y="68" text-anchor="middle" font-family="sans-serif" font-size="7" fill="#868e9b">HTTPS</text>
+<text x="174" y="90" text-anchor="middle" font-family="sans-serif" font-size="7" fill="#868e9b">JSON / RPC</text>
+<text x="174" y="138" text-anchor="middle" font-family="sans-serif" font-size="7" fill="#868e9b">SQL</text>
 </svg>

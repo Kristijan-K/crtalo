@@ -845,7 +845,7 @@ pub fn builtin_recipes() -> Vec<RecipeDefinition> {
                     ParamKind::ObjectList,
                     json!([
                         {"label": "Revenue", "value": 120, "unit": "k", "delta": "+12%", "colour": "#1971c2"},
-                        {"label": "Active users", "value": 8400, "unit": "", "delta": "+8%", "colour": "#2f9e44"},
+                        {"label": "Active users", "value": 84, "unit": "k", "delta": "+8%", "colour": "#2f9e44"},
                         {"label": "Churn", "value": 2.1, "unit": "%", "delta": "-0.3 pts", "colour": "#f08c00"},
                         {"label": "Errors", "value": 17, "unit": "", "delta": "-4", "colour": "#e03131"}
                     ]),
@@ -1096,9 +1096,10 @@ pub fn builtin_recipes() -> Vec<RecipeDefinition> {
                         {"time": 1990, "verb": "start", "track": "ana", "lane": "home", "label": "Born"},
                         {"time": 2008, "verb": "move", "track": "ana", "lane": "work", "label": "First job"},
                         {"time": 2012, "verb": "start", "track": "ivo", "lane": "work", "label": "Joins"},
-                        {"time": 2019, "verb": "event", "track": "ana", "lane": "", "label": "Promotion"},
-                        {"time": 2024, "verb": "end", "track": "ana", "lane": "", "label": "Retires"},
-                        {"time": 2025, "verb": "milestone", "track": "", "lane": "", "label": "2025 review"}
+                        {"time": 2015, "verb": "event", "track": "ana", "lane": "", "label": "Promotion"},
+                        {"time": 2018, "verb": "event", "track": "ivo", "lane": "", "label": "Team lead"},
+                        {"time": 2020, "verb": "end", "track": "ana", "lane": "", "label": "Retires"},
+                        {"time": 2022, "verb": "milestone", "track": "", "lane": "", "label": "Team review"}
                     ]),
                     true,
                     "Start and move need a lane. A milestone track of * (or empty) spans every lane. Each track's events must read in time order: start before move or event, end last.",
@@ -1814,6 +1815,63 @@ function __num(s) {
   if (t === '' || t === '-') { return null; }
   var v = parseFloat(t);
   return isNaN(v) ? null : v;
+}
+function __tw(s, size) {
+  var str = String(s === null || s === undefined ? '' : s);
+  var w = 0;
+  for (var i = 0; i < str.length; i++) {
+    var c = str.charAt(i);
+    var f = 0.56;
+    if (c === ' ' || c === 'i' || c === 'l' || c === 'j' || c === '.' || c === ',' || c === ':' || c === ';' || c === "'" || c === '!' || c === '|') { f = 0.30; }
+    else if (c === 'm' || c === 'w' || c === 'M' || c === 'W' || c === '@' || c === '%') { f = 0.86; }
+    else if (c >= 'A' && c <= 'Z') { f = 0.68; }
+    else if (c >= '0' && c <= '9') { f = 0.60; }
+    else if (c === '-' || c === '/' || c === '_' || c === '(' || c === ')' || c === '+') { f = 0.38; }
+    w += f * size;
+  }
+  return Math.ceil(w * 1.12);
+}
+function __wrap(s, maxWidth, size) {
+  var out = [];
+  var paras = String(s === null || s === undefined ? '' : s).split('\n');
+  for (var p = 0; p < paras.length; p++) {
+    var words = paras[p].split(' ');
+    var line = '';
+    for (var i = 0; i < words.length; i++) {
+      var word = words[i];
+      if (word === '') { continue; }
+      while (__tw(word, size) > maxWidth && word.length > 1) {
+        var cut = 1;
+        while (cut < word.length && __tw(word.slice(0, cut + 1), size) <= maxWidth) { cut = cut + 1; }
+        if (line !== '') { out.push(line); line = ''; }
+        out.push(word.slice(0, cut));
+        word = word.slice(cut);
+      }
+      if (line === '') { line = word; }
+      else if (__tw(line + ' ' + word, size) <= maxWidth) { line = line + ' ' + word; }
+      else { out.push(line); line = word; }
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+function __lines(s, maxWidth, size) {
+  return __wrap(s, maxWidth, size).split('\n').length;
+}
+function __hgap(label, pad) {
+  var w = __tw(label, 13);
+  if (w > 180) { w = 180; }
+  return w + (pad || 56);
+}
+function __vgap(label, pad) {
+  var lines = __lines(label, 180, 13);
+  if (lines > 8) { lines = 8; }
+  return lines * 19 + (pad || 40);
+}
+function __text(id, x, y, label, size, width, align, color) {
+  var o = { id: id, kind: 'text', at: [x, y], box: [width, Math.ceil(size * 1.45)], label: String(label === null || label === undefined ? '' : label), font_size: size, align: align || 'left' };
+  if (color) { o.color = color; }
+  return o;
 }
 "##;
 

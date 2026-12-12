@@ -1,6 +1,7 @@
 // CSV to dashboard: parse the CSV text, chart every numeric column (except
 // the category column) on the left, and place the CSV itself as a table card
-// on the right so the numbers stay editable in place.
+// on the right so the numbers stay editable in place. The table box grows
+// with the row count so a long CSV is not squeezed into the chart's height.
 var X = P._at[0];
 var Y = P._at[1];
 var pre = __pre(P._prefix || 'r_csv_');
@@ -29,21 +30,25 @@ for (var c = 0; c < header.length; c++) {
 if (series.length === 0) {
   throw new Error('csv-to-dashboard: no numeric data column found; check the category column and the CSV values');
 }
+var titleW = 1180;
+var titleLines = __lines(P.title, titleW, 28);
+var summaryY = Y + titleLines * 40 + 8;
+var contentY = summaryY + 30;
 canvas.shapes({
   shapes: [
-    { id: pre + 'root', kind: 'text', at: [X, Y], label: P.title, font_size: 28 },
-    { id: pre + 'summary', kind: 'text', at: [X, Y + 42], label: data.length + ' rows - ' + series.length + ' numeric series', font_size: 16 }
+    __text(pre + 'root', X, Y, P.title, 28, titleW),
+    __text(pre + 'summary', X, summaryY, data.length + ' rows - ' + series.length + ' numeric series', 16, 700)
   ]
 });
 canvas.place({
   chart: { type: P.chart_type, title: P.chart_title, categories: cats, series: series },
-  at: [X, Y + 84],
+  at: [X, contentY],
   box: [640, 400],
   element_id: pre + 'chart'
 });
 canvas.place({
   table: P.csv,
-  at: [X + 676, Y + 84],
-  box: [540, 400],
+  at: [X + 684, contentY],
+  box: [560, Math.max(400, data.length * 40 + 56)],
   element_id: pre + 'table'
 });
