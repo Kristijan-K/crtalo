@@ -1,6 +1,6 @@
 # Presentations and slide decks
 
-Use this reference to turn a drawing into a presentation people can follow: scene-framed slides, a presenter view in the app, a slideshow video, or a PDF with one page per scene. Mechanics (every `scenes`/`export` argument) are in `export-and-replay.md`; this reference is the craft on top of them. A worked five-slide build is in `scripting.md` under "Four-slide presentation".
+Use this reference to turn a drawing into a presentation people can follow: scene-framed slides, a presenter view in the app, a slideshow video, or a PDF with one page per scene. Mechanics (every `scenes`/`export` argument) are in `export-and-replay.md`; this reference is the craft on top of them, including the app's Presentation settings panel and speaker notes. A worked five-slide build is in `scripting.md` under "Four-slide presentation".
 
 ## Structure
 
@@ -14,7 +14,7 @@ Use this reference to turn a drawing into a presentation people can follow: scen
 
 1. Lay chapters apart on the canvas with empty space between them. On a wide page, 1280×720 frames with a gap between them are a reliable slide size.
 2. Frame with `scenes` `set` (or `suggest` preview/apply for chapters that already exist), one scene per slide, in order. Give each scene a short `label`: it is the caption and HUD text, so write it for an audience, not as an id.
-3. `look` with `crop` set to each scene id. A scene rectangle that cuts a title, crops a chart axis or includes the neighbouring slide's edge will fail in presentation even if the whole-canvas look was fine.
+3. `look` with `crop` set to each scene id. A scene rectangle that cuts a title, crops a chart axis or includes the neighbouring slide's edge will fail in presentation even if the whole-canvas look was fine. For a quick pass over the whole deck, one `look` with `contact_sheet: true` returns every scene (at most 12, replay order; frames when there are no scenes) as one labelled grid — set `columns` (1–6) and `scenes` for a subset — then look at any problem scene on its own.
 4. An element belongs to the lowest-numbered scene containing its centre. Keep centres well inside the intended scene.
 
 Example — one scene per frame, timed as slides (arguments only; see `export-and-replay.md` for the full `scenes` call):
@@ -29,12 +29,22 @@ Example — one scene per frame, timed as slides (arguments only; see `export-an
 
 - `show_for` per scene (0.5–120 s) or one default for all scenes with `slides.show_for` (5 s when unset). Rehearsal beats export settings: a slide that needs a chart explained needs longer than a divider.
 - `transition` is `glide` (default feel) or `cut`. Use cut between unrelated chapters and glide within one argument; do not alternate randomly.
-- Slide intros are off by default and stay off unless the presenter asked for a draw-in: `slides.intro`, with `intro_duration` (default 3), `intro_speed` (default 1) and `intro_pencil` (default true), effective length clamped to 0.35–12 s. An intro plays only that scene's elements. Configure with `canvas.scenes({slides:{...}})` in a script or the `scenes` tool; the app exposes the same settings under File → Present.
+- Slide intros are off by default and stay off unless the presenter asked for a draw-in: `slides.intro`, with `intro_duration` (default 3), `intro_speed` (default 1) and `intro_pencil` (default true), effective length clamped to 0.35–12 s. An intro plays only that scene's elements. Configure with `canvas.scenes({slides:{...}})` in a script or the `scenes` tool; in the app the same settings live in the Presentation settings panel (below).
 - `hold` (0–30 s) paces a drawing replay; `show_for` paces a presentation and a slideshow. Do not set both expecting them to add up — see `export-and-replay.md`.
+
+## The Presentation settings panel and speaker notes
+
+In the app, all slide controls live in one **Presentation settings** panel — **File → Presentation settings…**, the Scenes panel's **Settings** button, or **Speaker notes** on a scene row. It shows a live, real miniature of the chosen slide (`presentation-live-preview`) that repaints after edits, a **Replay motion** preview of that slide's transition and intro at the saved timings, and a slides list with a miniature thumbnail, name, transition, time, author (by you / by AI / imported) and whether the slide has notes, with reorder and present-from-here. The same panel carries the drawing's default slide time, auto-advance and loop, the presenter bar a presentation starts with (Full / Pages / Hidden; `H` still cycles it live, unsaved), the intro settings, the previewed slide's transition, and the notes editor. Every change is one undo step saved in the drawing; Esc or clicking outside closes the panel. The miniatures are real renderings of each scene's assigned elements only — they are never saved, painted or exported, and never show speaker notes.
+
+Speaker notes are one plain-text note per scene (up to 4000 characters; empty clears it), written for the presenter, not the audience:
+
+- **Private by default.** Notes are stored on the never-painted scene element and are excluded from slide pictures, miniatures, every export (PNG/SVG/PDF/MP4/GIF) and recordings of a slide — even when notes are being shown live.
+- They appear during a presentation only when the presenter deliberately turns them on: the saved **Show notes on this screen while presenting** default (`slides.show_notes`), or for that presentation only with **N** or the HUD's **Notes** button. That per-presentation toggle is never saved. Shown notes appear on the presenting screen itself, so everyone who can see that screen — audience included — can see them. Never enable them by accident.
+- Over MCP, set them with `scenes` `set[].notes` (aliases `note`, `speaker_notes`): a string sets, `""` clears, omitting it keeps it. Listings return each scene's `notes` and `author`, and `slides.show_notes`. Notes only exist on real scenes; a frames-only drawing presents as before, with no per-slide notes.
 
 ## Presenting and exporting
 
-- In the app, presentation is F5 / View → Present / Present in the Scenes panel. Each scene (or frame, when there are no scenes) fills the window in order, with the scene label in the presenter HUD. To present a drawing you made headlessly, `open_in_editor` only when the person asked to see or present it.
+- In the app, presentation is F5 / View → Present / Present in the Scenes panel, and all its settings are in the Presentation settings panel above (File → Presentation settings…). Each scene (or frame, when there are no scenes) fills the window in order, with the scene label in the presenter HUD. To present a drawing you made headlessly, `open_in_editor` only when the person asked to see or present it.
 - Slideshow video: `export` `mp4` (or `gif`) with `camera: "scenes"`, `style: "slides"`, optional `scene_hold` for one hold for all slides, `captions: true` for labels, `seconds` for a fixed total length. Then `wait` until `succeeded`.
 - Deck PDF: `{"format":"pdf","pages":"scenes"}` — one page per scene, in order, bookmarked by scene label. Needs scenes or frames, at most 30 scenes, and the default crop; content in no scene is on no page. Export long decks in parts.
 - A single still picture of the whole deck is the default `png` export with `scope: "everything"`; a picture of only what a presentation shows is `scope: "scenes"`.
@@ -43,8 +53,9 @@ Example — one scene per frame, timed as slides (arguments only; see `export-an
 
 Before you report a deck as finished:
 
-1. `look` every scene by id — no clipped titles, no neighbouring-slide edges, no empty slide.
+1. `look` every scene by id — no clipped titles, no neighbouring-slide edges, no empty slide. A single `contact_sheet` look covers a deck of at most 12 scenes first; look closer at any scene it flags.
 2. Read the scene labels in order: do they form the argument without the body?
 3. Check each slide at presentation size: body text legible, chart axes not cut, nothing important in the dimmed matte outside the frame in presenter view.
 4. Confirm timing: a slideshow's total length, a PDF's page count and bookmarks, and that nothing sits outside all scenes unless `rest` was chosen deliberately.
-5. `finish`, then export the format asked for and report its path (see `quality-review.md`).
+5. Confirm the notes settings are deliberate: `slides.show_notes` off unless the presenter knowingly wants notes on the presenting screen, and no note the audience must not see is relied on being hidden in an export (exports never carry notes, but a live screen shows them to everyone watching it).
+6. `finish`, then export the format asked for and report its path (see `quality-review.md`).

@@ -101,6 +101,8 @@ Header words: `title`, `subtitle`, `x`, `y`, `y2`, `stack` (`stack` or `stack 10
 
 A chart with `data_from <table_id>` reads its rows live from an ordinary table in the drawing (not an ERD table). Edit the table's cells with `edit_content` and the chart updates automatically. Data-editing steps in `chart_edit` are refused on a linked chart, and edits or deletions that would break the linked chart or drop an anchored data point are refused.
 
+After a `chart_edit` or a linked-table edit, verify only what should have moved: `look` with `highlight_changed: true` outlines every element that differs from the document the run started from, and `before: "base"` with `compare: "diff"` (or `"overlay"`) shows the change itself with a changed-pixel share. A callout or pin bound to a data point follows it, so its new landing spot is what the diff should show — and nothing else. Run `inspect` before `finish` as for any drawing; see `quality-review.md`.
+
 ## Data points as marks
 
 Each data point of a chart has an id (spaces, `/` and `#` inside names become `-`):

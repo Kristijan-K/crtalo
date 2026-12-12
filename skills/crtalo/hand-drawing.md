@@ -69,7 +69,8 @@ Example, from the teapot: `{"stage": "colour", "fills": [{"region": ["body"], "c
 ## look and revise
 
 - `look` returns a picture and a `note` that maps pixels to world coordinates: `world = origin + pixel / scale`. The `shows` field gives `world` as `[x, y, w, h]` and `scale`.
-- `crop` zooms: `"page"` (the whole canvas), `"drawing"` (the ink), an element id, a group name, or `[x, y, w, h]`. `grid: true` draws a labelled coordinate grid for finding exact positions.
+- `crop` zooms: `"page"` (the whole canvas), `"drawing"` (the ink), an element id, a group name, or `[x, y, w, h]`. `grid: true` draws a labelled coordinate grid for finding exact positions. `crops` checks up to 8 parts (a head, a hand, a shadow) in one call, each returned labelled in `views[]`; `size` or `max_px` (up to 4096) renders a small detail at judging size instead of the default 1000px long side. `highlight` outlines named groups over the render, and `highlight_changed` outlines everything your last revise moved, added or deleted (deleted parts at their old bounds), so a fix can be checked without hunting for what changed. `problems` crops named groups or zones to their padded ink. All of these only draw on the returned picture; the drawing is unchanged.
+- Run `inspect` before `finish` for the coded faults a look leaves to judgement — overlapping or hidden parts, detail that vanishes at export size, off-page ink — and apply its ready `fix` calls; see `quality-review.md`. (The hand-style warnings in the table below, such as `small` and `overlapping_outlines`, remain separate.)
 - `revise` changes what is there: `move` (`by` or `to`), `scale` (`by` a factor; scales about the centre of the ids unless `about` is given), `rotate` (`degrees`), `style`, `replace` (a new `d` or `points` for the same id), `delete`, `front`, `back`.
 - Fix a drawn part by revising it, not by drawing over it. Overlaid strokes stack up and make the warnings worse.
 

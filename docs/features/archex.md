@@ -1,9 +1,11 @@
-# Example: auto-layout-diagram (archex)
+# Example: auto-layout-diagram
 
-A shipped skill example (`skills/crtalo/examples/auto-layout-diagram.json`) showing the native
-`auto_layout` tool arranging a large, real editable architecture diagram. It is the first of the
-three reserved examples in `skills/crtalo/examples/README.md`; the component-library and
-inspector-repair examples come separately.
+A shipped skill example
+([auto-layout-diagram.json](../../skills/crtalo/examples/auto-layout-diagram.json)) showing
+the native `auto_layout` tool arranging a large, real editable architecture diagram. It is
+one of the 21 shipped skill examples ([examples](examples.md),
+[examples README](../../skills/crtalo/examples/README.md)); the other two
+API examples alongside it are `inspector-repair` and `component-library`.
 
 ## What it shows
 

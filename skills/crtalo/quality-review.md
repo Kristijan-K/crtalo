@@ -1,16 +1,26 @@
 # Quality review and QA workflow
 
-Use this reference for the checking loop every drawing goes through before `finish` and export, whatever its kind. Warnings are the tool telling you what to fix: each answer lists them with a `code`, a `say` sentence and the ids involved. Fix the warnings that matter; accept the rest with a reason in `finish` `accept`, then finish again.
+Use this reference for the checking loop every drawing goes through before `finish` and export, whatever its kind. Warnings are the tool telling you what to fix: each answer lists them with a `code`, a `say` sentence and the ids involved. The deterministic `inspect` tool (and its editor panel, Alt+I) measures the drawing the way the renderer draws it and reports coded findings with a suggested fix; `finish` revalidates through it. Fix the warnings and findings that matter; accept the rest with a reason in `finish` `accept`, then finish again.
 
 ## The loop
 
 1. **Build a stage sized chunk** — contour, a group of boxes, one slide, one chart (see `automation.md`).
-2. **`look`** — whole drawing (`crop: "drawing"` or `"page"`) after the outline/placement, and again before finishing. Use `crop` on an id or group to inspect a part, `grid: true` when you need exact world positions, and `crop` on a scene id for each scene of a presentation. A `look` answer maps pixels back to world: `world = origin + pixel / scale`, with `shows.world` and `shows.scale`.
-3. **Read every warning.** `no_look` means the drawing changed since the last look — look before adding detail. The full code list with fixes is in `tools.md`.
+2. **`look`** — whole drawing (`crop: "drawing"` or `"page"`) after the outline/placement, and again before finishing. Use `crop` on an id or group to inspect a part, `grid: true` when you need exact world positions, and `crop` on a scene id for each scene of a presentation. A `look` answer maps pixels back to world: `world = origin + pixel / scale`, with `shows.world` and `shows.scale`. One call can now check more than one view: `crops` returns up to 8 labelled pictures at once (each described in `views[]`), `size` renders at an exact pixel size and `max_px` raises the long-side cap (default 1000, up to 4096) so small text can be judged at export size, `problems` crops each inspector finding area (at most 8; inspector findings pass straight through), `highlight` / `highlight_changed` outlines named elements — or everything that changed since the run started — over the picture, and `before` with `compare` (`side_by_side`, `overlay` or `diff`) shows what your edits changed against the starting document, a picture, or an explicit `{document}`. The plain single-crop call is unchanged. Full arguments are in `tools.md` under `look`.
+3. **Read every warning, then `inspect`.** `no_look` means the drawing changed since the last look — look before adding detail. The full warning code list with fixes is in `tools.md`. Then run `inspect` (below) before finishing.
 4. **Fix the worst two or three things** with `revise` (move, scale, replace, restyle, delete, front/back), `layout_align` or `tidy` for spacing, `diagram` for ERD fields/lane membership — not by drawing over them. Overlaid strokes stack up and make warnings worse.
 5. **Look again.** Repeat only while a visible defect remains; stop at the effort budget (`automation.md`) rather than chasing tiny fixes.
 
 `finish` repeats every warning that is still true and is finished only when none remain (or all remaining are accepted). A finished drawing can still be changed afterwards — fixing after a first `finish` is normal, then finish again.
+
+## The inspector: `inspect` tool and Alt+I panel
+
+`inspect` is read-only and deterministic: it checks clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, hidden shapes, connector crossings and connectors through boxes, tight or uneven spacing, low contrast, content off the page, elements in no scene and empty scenes, broken bindings and orphan parents, and detail that vanishes at export size. Call it with no arguments for the first page (50 findings, at most 200 per page; page with `limit`/`offset` and `next_offset`), or narrow it with `codes`, `min_severity` (`info`/`warning`/`blocking`), `ids`, `region`, and `export_width`/`export_height` (default a 1600px long-side still) for the detail checks. Each finding carries `code`, `severity`, `ids`, `at`, `rect`, `say`, `fix` and `details`; the `fix` is either a ready tool call (`revise`, `scenes` or `layout_align`, with ordinary arguments minus `id`/`revision`) or `{"action": "…"}` in words when no call expresses it. Apply the ready fixes, then inspect again until the finding is gone. `look` with `problems` accepts these findings directly to crop each area.
+
+`finish` revalidates the actual document through the same inspector: blocking findings (for example `text_clipped`, `shapes_overlap` at half the smaller shape, `off_canvas`, a missing connector end) keep the drawing unfinished until they are fixed or named in `accept`, as in `{"accept": ["text_clipped", "off_canvas"]}`. Advisory findings are capped (2,000 over the first 5,000 elements for pair checks); blocking findings are never capped, but when pair checks could not cover everything the summary says `truncated` and `finish` refuses a clean finish unless you accept `inspection_incomplete`. In an editor or live run only elements the run added or changed are finish-blocking; `inspect` itself always reports the whole document.
+
+In the app, **Alt+I** (or the **Inspect** button beside AI, which then shows the blocking count) opens the same engine as a panel: scope it to Full, Selection or Region (mark a region with `Z` first), cycle the assumed export size under **Detail at…**, and filter by severity and category without rescanning (Refresh rescans). Clicking a finding — or **Alt+J / Alt+K** to walk the filtered list while the panel is open — selects and focuses it clear of the panel. **Apply fix…** previews the exact change first and only commits on **Confirm apply**, revalidating the finding and landing as one undo step; locked, claimed, read-only or version-preview refusals are named in the panel, and advice-only findings show their remedy in words with nothing to apply. Large reports page 50 findings at a time behind **Show more** and say so when the engine cap truncated them.
+
+Inspector codes are not the same list as the ordinary tool warnings in `tools.md`: a drawing can finish with no warnings and still have a blocking `text_clipped`, and the reverse. Check both before reporting.
 
 ## Checks by kind
 
@@ -24,7 +34,7 @@ Apply the loop, then the row for your drawing:
 | Chart | Title, subtitle and axis titles/units present; `y` starts at 0 for bars unless the brief says otherwise; legend and labels match series; no data point annotation points at the wrong mark. See `charts.md`. |
 | Timeline | Lanes/tracks named, events in time order, milestone arrows bound (edit with `timeline_edit`, which refuses to remove a used milestone). See `timeline.md`. |
 | Annotation | The picture is untouched; every mark is on the exact spot (use `look` `grid`), notes sit beside their mark and off what they explain, one contrasting colour. See `annotate.md`. |
-| Presentation | Every scene looked at by id; no clipped title or neighbour-slide edge; labels in order tell the story; nothing unintended outside all scenes. See `presentations.md`. |
+| Presentation | Every scene looked at by id (or one `contact_sheet` look, then each problem scene); no clipped title or neighbour-slide edge; labels in order tell the story; nothing unintended outside all scenes; speaker-notes visibility deliberate (off by default, never in an export). See `presentations.md`. |
 | Card (Markdown/code/table) | Contents edited in place with `edit_content`; ERD tables go through `diagram`, not `edit_content`. |
 
 ## Adversarial checks
@@ -34,6 +44,8 @@ Apply the loop, then the row for your drawing:
 - **Crop test:** if the request crops to one element or scene, look at that crop — framing defects hide in whole-drawing looks.
 - **Words test:** every word was asked for or is a necessary label; nothing is cut with an ellipsis; hand lettering has no `missing_glyphs` boxes.
 - **Binding test:** arrows still end where they should after moves (bound ends follow shapes; a free point end does not). For ERD and lane parents, confirm with `get_state` `full` rather than by eye alone.
+- **Inspector test:** run `inspect` and read its severities, not only the tool warnings. A blocking `text_clipped` or `off_canvas` that no warning named still blocks `finish`; fix it (its `fix` is usually a ready `revise` call), apply any `inspection_incomplete` only when you have looked at the uncovered part yourself, and re-inspect to prove the finding is gone.
+- **Change test:** after a revise or restyle, `look` with `highlight_changed` (or `before` + `compare: "diff"`) to confirm only the intended elements moved — and that nothing else did.
 
 ## Reporting back
 

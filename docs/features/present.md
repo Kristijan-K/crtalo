@@ -1,5 +1,11 @@
 # Presentation settings, scenes and speaker notes
 
+The agent-facing craft guidance for building decks is in
+[presentations.md](../../skills/crtalo/presentations.md); the exact `scenes` and
+`export` arguments are in [tools.md](../../skills/crtalo/tools.md) and
+[export-and-replay.md](../../skills/crtalo/export-and-replay.md). This page documents the
+presentation settings panel, speaker notes and their file format.
+
 ## Presentation settings UI
 
 All slide/presentation controls live in one dedicated **Presentation settings** panel:

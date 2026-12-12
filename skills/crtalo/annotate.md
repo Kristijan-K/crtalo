@@ -29,7 +29,7 @@ The `note` returned with each `look` says where a picture pixel is on the canvas
 
 ## Crops and steps
 
-- To zoom into a detail, call `look` with `crop` set to `[x, y, w, h]` in world units, or to an element id.
+- To zoom into a detail, call `look` with `crop` set to `[x, y, w, h]` in world units, or to an element id. One call can return several labelled crops at once (`crops`, up to 8, each described in `views[]`), and `size` / `max_px` render a small mark at exactly export size so it can be judged properly. `problems` crops each area you name (at most 8), and `highlight` outlines your marks — or, with `highlight_changed`, everything that differs from the document the run started from — over the picture; outlines are drawn on the render only and never change the drawing.
 - For numbered steps, use `pins` (see Pins below). Each pin is numbered on its own host and moves with the picture.
 - A callout is a note box with an arrow to the spot, as in the example. Use the `callouts` tool for several at once: it places each note beside its spot without covering anything.
 

@@ -30,6 +30,14 @@ Use this reference to decide where things go before you draw or place a shape. I
 - Colour by meaning with at most four hues, reused for every element of one kind. Reserve the strongest contrast for the focal or required element, not for decoration.
 - For a slide deck, each frame is its own composition inside its scene rectangle: same title position, same margin, same reading order on every slide. Variation between slides should come from content, not from a moving layout.
 
+## When a hand layout fights you: `auto_layout`
+
+For a large or tangled diagram, stop nudging boxes one by one and let the deterministic `auto_layout` engine place them: `flow`, `graph`, `tree`, `mindmap`, `radial`, `swimlane`, `erd`, `sequence`, `grid` and `masonry`, or `auto` (the default) to infer one from lanes, ERD tables and edges. Scope it with `ids`, a `region`, a `scope` (`selection`, `drawing`) or the whole drawing; set `direction`, `gap`/`h_gap`/`v_gap`, `columns` for grid and masonry, `root` for a tree, mind map, radial centre or first sequence participant, and `at` for where the layout starts. Always preview first — `"preview": true` returns `positions` and connector `routes` and changes nothing, spending no revision — then send the identical call with `preview` false. Bound connectors are rerouted orthogonally around the boxes (`route_connectors`, on by default) with their bindings, labels and styles preserved, and repeating a layout on its own output changes nothing. Locked and rotated elements never move and act as obstacles other nodes are pushed around; lane and frame parents keep their children inside them, and groups keep their internal spacing. In the editor, the Layout panel (**Alt+Shift+L**, or the Layout button beside Tidy) previews the same engines on the real canvas and **Apply** commits as one undo step; **Alt+Shift+R** reroutes bound connectors without moving any box. See `layout.md` for spacing by hand and `diagrams.md` for choosing between them.
+
+## Combining closed shapes (editor)
+
+In the app, two or more closed shapes (rectangle, ellipse, diamond, closed freehand) can be combined with Union, Intersect, Subtract or XOR — selection-bar buttons, the context menu, or Alt+Shift+U / I / S / O. The first selected shape is the subject: the others cut away from it in Subtract, and its style and label carry to the result, which is one editable closed freehand element per connected piece, holes included. There is no MCP boolean tool: an agent should treat such a piece as an ordinary closed freehand outline (it can be filled, moved and combined again), not redraw it as the shapes it came from.
+
 ## Checking the composition
 
 After the contour or after placing shapes, `look` the whole drawing and ask, in order:
@@ -40,4 +48,4 @@ After the contour or after placing shapes, `look` the whole drawing and ask, in 
 4. Do any outlines cross where they should stop (`overlapping_outlines`), and is every accepted crossing a real join?
 5. At export size, does the focal still read, or has detail become noise? Shrink the mental image: silhouette first, then masses, then groups, then labels.
 
-Fix composition with `revise` moves, scales and `layout_align` (see `layout.md`), not by drawing over the top. Correct the worst two or three things, then look again — see `quality-review.md`.
+Fix composition with `revise` moves, scales and `layout_align` (see `layout.md`), not by drawing over the top. Correct the worst two or three things, then look again — see `quality-review.md`. For machine-checked spacing, run `inspect`: `spacing_tight` (top-level shapes under 6 units apart), `spacing_uneven` (a row or column of three or more whose gaps differ wildly), `shapes_overlap` and `connector_crosses_shape` name the composition faults a look makes you hunt for by eye.
