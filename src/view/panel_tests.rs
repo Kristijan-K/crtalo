@@ -2299,6 +2299,7 @@ fn picking_a_model_keeps_a_variant_only_when_the_new_model_offers_it() {
 fn the_settings_modal_points_to_the_setup_guide_instead_of_editing_the_model() {
     let mut s = state();
     s.modal = Modal::Settings;
+    s.settings_section = 2; // AI & models
     s.models = vec![model("openai/gpt-6-luna", "GPT-6 Luna")];
     s.settings_model = rune::TextEdit::new("openai/gpt-6-luna");
     let mut rt = rt_sized(s, 1200.0, 1600.0);
@@ -2320,6 +2321,7 @@ fn the_ai_panel_model_chip_opens_a_per_ask_picker() {
     let mut rt = rt_sized(s, 1200.0, 1000.0);
     assert!(has(&rt, "ai-panel-model"));
     click(&mut rt, "ai-panel-model");
+    assert!(rt.state.ai_panel.ask_picker_open);
     assert!(rt.state.ai_panel.ask_picker_open);
     assert!(has(&rt, "ai-panel-model-dropdown"));
     assert_eq!(rt.state.modal, Modal::None);

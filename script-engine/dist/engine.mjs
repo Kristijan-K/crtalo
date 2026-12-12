@@ -26517,6 +26517,7 @@ var TOOLS = [
   "get_state",
   "look",
   "inspect",
+  "stamps",
   "erase"
 ];
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);

@@ -93,6 +93,14 @@ pub(crate) fn state() -> AppState {
         menu_previews: Vec::new(),
         menu_thumbs: None,
         menu_thumbs_seen: 0,
+        quick_start_previews: Vec::new(),
+        quick_start_thumbs: None,
+        quick_start_thumbs_seen: 0,
+        quick_start_preview_sig: None,
+        quick_start_thumb_cancel: None,
+        settings_section: 0,
+        settings_theme_open: false,
+        settings_theme_search: TextEdit::new(""),
         slideshow: None,
         presentation_intro: None,
         presentation_intro_cache: std::collections::HashMap::new(),
@@ -1335,6 +1343,9 @@ fn switching_documents_invalidates_queued_ai_results() {
         summary: "old".into(),
         delete_ids: vec![],
         upsert_elements: vec![Element::new("rect", 100.0, 100.0)],
+        components: None,
+        tokens: None,
+        named_styles: None,
     };
     s.tx.send(Event::Finished {
         session_id: "ses_old".into(),
@@ -1380,6 +1391,9 @@ fn ai_completion_during_a_gesture_lands_when_the_gesture_ends() {
         summary: "p".into(),
         delete_ids: vec![],
         upsert_elements: vec![rect_at("ai-new", 300.0, 100.0)],
+        components: None,
+        tokens: None,
+        named_styles: None,
     };
     s.tx.send(Event::Finished {
         session_id: "ses_old".into(),
@@ -2063,6 +2077,9 @@ fn a_document_becomes_version_two_when_first_edited() {
         summary: "p".into(),
         delete_ids: vec![],
         upsert_elements: vec![Element::new("rect", 300.0, 100.0)],
+        components: None,
+        tokens: None,
+        named_styles: None,
     };
     store.patch(&patch, &[], true).unwrap();
     assert_eq!(store.document.version, 2);
@@ -3884,6 +3901,9 @@ fn an_edit_elsewhere_during_a_run_keeps_the_run_and_both_changes_land() {
         summary: "p".into(),
         delete_ids: vec![],
         upsert_elements: vec![rect_at("ai-new", 300.0, 300.0)],
+        components: None,
+        tokens: None,
+        named_styles: None,
     };
     s.tx.send(Event::Finished {
         session_id: "ses_run".into(),
@@ -4079,6 +4099,9 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
             summary: "x".into(),
             delete_ids: vec![],
             upsert_elements: vec![Element::new("rect", 1.0, 1.0)],
+            components: None,
+            tokens: None,
+            named_styles: None,
         },
         scope: crate::ai::Scope::default(),
         images: vec![],
@@ -4105,6 +4128,80 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
     s.set_live(false, |_| unreachable!());
     assert!(!s.live_drawing());
     assert!(s.working_jobs() == 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_live_library_commit_lands_only_under_the_windows_whole_claim() {
+    // The window checks its own claim record at commit, not the scope the
+    // commit event carries: a region chat sending a token patch with a
+    // whole-drawing scope is refused, a whole chat's identical patch lands.
+    use crate::canvas_api::live::{ChatScope, LiveEvent, LiveScene};
+    use std::sync::mpsc::sync_channel;
+
+    fn token_patch() -> crate::scene::Patch {
+        crate::scene::Patch {
+            base_revision: 0,
+            operation_id: "chat".into(),
+            summary: "token".into(),
+            delete_ids: vec![],
+            upsert_elements: vec![],
+            components: None,
+            tokens: Some(vec![crate::components::DesignToken {
+                name: "Brand".into(),
+                kind: crate::components::TokenKind::Color,
+                value: "#112233".into(),
+            }]),
+            named_styles: None,
+        }
+    }
+
+    let mut s = state();
+    s.store = Store::new(Document::default()).unwrap();
+    let dir = test_directory("live-library-claim");
+    s.set_live(true, |waker| {
+        crate::canvas_api::live::LiveBridge::in_directory(dir.clone(), waker)
+    });
+    let open = |s: &mut AppState, id: &str, scope: Option<ChatScope>| {
+        let (reply, answer) = sync_channel::<Result<LiveScene, String>>(1);
+        s.handle_live(LiveEvent::Open {
+            draft_id: id.into(),
+            client: "test".into(),
+            scope,
+            wait: false,
+            reply,
+        });
+        answer.recv().unwrap().expect("the chat opens");
+    };
+    let commit = |s: &mut AppState, id: &str| {
+        let (reply, answer) = sync_channel::<Result<u64, String>>(1);
+        s.handle_live(LiveEvent::Commit {
+            draft_id: id.into(),
+            patch: token_patch(),
+            scope: crate::canvas_api::Scope::everything(),
+            images: vec![],
+            reply,
+        });
+        answer.recv().unwrap()
+    };
+
+    // A region claim: refused, whatever scope the commit carries.
+    open(
+        &mut s,
+        "draft_region",
+        Some(ChatScope::Region([0.0, 0.0, 200.0, 200.0])),
+    );
+    let refused = commit(&mut s, "draft_region").unwrap_err();
+    assert!(refused.contains("whole drawing"), "{refused}");
+    assert!(s.store.document.tokens.is_empty(), "nothing landed");
+    s.cancel_ai();
+
+    // A whole-drawing claim: the same commit lands as one undo step.
+    open(&mut s, "draft_whole", None);
+    commit(&mut s, "draft_whole").expect("a whole claim commits the library");
+    assert_eq!(s.store.document.tokens.len(), 1);
+    assert!(s.store.undo());
+    assert!(s.store.document.tokens.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -4355,6 +4452,7 @@ fn settings_has_a_connect_button_for_each_agent_on_the_path_and_none_for_opencod
         let mut s = state();
         s.guide.testing = false;
         s.modal = Modal::Settings;
+        s.settings_section = 3; // Agent connections
         s.setup.agents = vec![crate::agents::Agent::Claude, crate::agents::Agent::Codex];
         s
     });
@@ -6913,6 +7011,9 @@ fn patch_adding(id: &str, x: f32, y: f32) -> crate::scene::Patch {
         summary: id.into(),
         delete_ids: vec![],
         upsert_elements: vec![rect_at(id, x, y)],
+        components: None,
+        tokens: None,
+        named_styles: None,
     }
 }
 
@@ -7058,6 +7159,102 @@ fn a_request_with_nothing_marked_locks_the_whole_drawing_and_the_next_waits() {
         s.claims.get(next).unwrap().state,
         crate::claims::ClaimState::Queued
     );
+}
+
+#[test]
+fn a_library_patch_commits_only_under_the_jobs_actual_whole_claim() {
+    // The commit checks the claim the window granted (registry + the job's
+    // retained area), not the scope the result carries: a region job whose
+    // patch somehow changes a token is refused whole even with a
+    // whole-drawing scope attached, while its element edits land as usual.
+    let token_patch = |base_revision: u64| crate::scene::Patch {
+        base_revision,
+        operation_id: "run".into(),
+        summary: "token".into(),
+        delete_ids: vec![],
+        upsert_elements: vec![],
+        components: None,
+        tokens: Some(vec![crate::components::DesignToken {
+            name: "Brand".into(),
+            kind: crate::components::TokenKind::Color,
+            value: "#112233".into(),
+        }]),
+        named_styles: None,
+    };
+
+    let mut s = state();
+    s.store = Store::new(Document::default()).unwrap();
+    let base = s.store.document.clone();
+    let scoped_claim = start_job_in(
+        &mut s,
+        "ses_region",
+        crate::claims::Area::Region([0.0, 0.0, 100.0, 100.0]),
+    );
+    s.apply_run_commit(super::assist::PendingCommit {
+        claim: scoped_claim,
+        // A whole-drawing scope, falsely carried by a region job.
+        scope: crate::canvas_api::Scope::everything(),
+        base: base.clone(),
+        patch: token_patch(s.store.revision),
+    });
+    assert!(s.store.document.tokens.is_empty(), "nothing landed");
+    assert!(
+        matches!(
+            s.job_by_claim(scoped_claim).unwrap().state,
+            super::jobs::JobState::Failed { .. }
+        ),
+        "the job failed rather than committing"
+    );
+    assert!(s.error.as_deref().is_some_and(|e| e.contains("whole")));
+
+    let mut s = state();
+    s.store = Store::new(Document::default()).unwrap();
+    let whole_claim = start_job_in(&mut s, "ses_whole", crate::claims::Area::Whole);
+    s.apply_run_commit(super::assist::PendingCommit {
+        claim: whole_claim,
+        scope: crate::canvas_api::Scope::everything(),
+        base: base.clone(),
+        patch: token_patch(s.store.revision),
+    });
+    assert_eq!(
+        s.store.document.tokens.len(),
+        1,
+        "the library change landed"
+    );
+    assert!(s.store.undo());
+    assert!(s.store.document.tokens.is_empty(), "one undo step");
+
+    // The same scoped job shape with an element-only patch (no library
+    // sections changed) is untouched by the claim check and lands normally.
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("a", 0.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    let base = s.store.document.clone();
+    let region_claim = start_job_in(
+        &mut s,
+        "ses_region2",
+        crate::claims::Area::Region([-10.0, -10.0, 210.0, 160.0]),
+    );
+    let element_patch = crate::scene::Patch {
+        base_revision: s.store.revision,
+        operation_id: "run".into(),
+        summary: "box".into(),
+        delete_ids: vec![],
+        upsert_elements: vec![rect_at("new", 20.0, 20.0)],
+        components: None,
+        tokens: None,
+        named_styles: None,
+    };
+    let region_scope =
+        crate::canvas_api::editor_scope(&["a".to_string()], &[], Some([0.0, 0.0, 200.0, 150.0]));
+    s.apply_run_commit(super::assist::PendingCommit {
+        claim: region_claim,
+        scope: region_scope,
+        base,
+        patch: element_patch,
+    });
+    assert_eq!(s.store.document.elements.len(), 2, "the scoped edit landed");
 }
 
 #[test]

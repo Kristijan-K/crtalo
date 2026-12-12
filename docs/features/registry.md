@@ -94,7 +94,7 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | `scenes` | headless, editor, live | id + revision | canvas tool | - |
 | `picture` | headless, editor, live | id + revision | canvas tool | - |
 | `callouts` | headless, editor, live | id + revision | canvas tool | - |
-| `stamps` | headless, editor, live | own | - | yes |
+| `stamps` | headless, editor, live | own | canvas tool | yes |
 | `layout_align` | headless, editor, live | id + revision | canvas tool | - |
 | `tidy` | headless, editor, live | id + revision | canvas tool | - |
 | `inspect` | headless, editor, live | id | canvas tool | yes |

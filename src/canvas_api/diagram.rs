@@ -135,9 +135,18 @@ mod tests {
     fn architecture_is_discoverable_and_works_in_all_profiles() {
         for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
             let tools = super::super::tools(profile);
-            assert!(tools.iter().any(|t| t["name"] == "diagram"));
-            let shapes = tools.iter().find(|t| t["name"] == "shapes").unwrap();
-            assert!(shapes.to_string().contains("erd_table"));
+            if profile == Profile::Editor {
+                // Script-first editor: shapes/diagram are not advertised directly,
+                // only callable as canvas.* inside script (dispatch below still
+                // accepts the names, as hard-coded callers may send them).
+                assert!(!tools.iter().any(|t| t["name"] == "diagram"));
+                assert!(crate::canvas_api::registry::script_names().contains(&"diagram"));
+                assert!(crate::canvas_api::registry::script_names().contains(&"shapes"));
+            } else {
+                assert!(tools.iter().any(|t| t["name"] == "diagram"));
+                let shapes = tools.iter().find(|t| t["name"] == "shapes").unwrap();
+                assert!(shapes.to_string().contains("erd_table"));
+            }
             for mode in [Mode::Diagram, Mode::Tidy] {
                 assert!(mode.allowed().contains(&"diagram"));
             }
@@ -255,7 +264,15 @@ mod tests {
     fn mcp_creates_and_restyles_each_optional_cardinality_without_detaching() {
         use crate::scene::Arrowhead;
         for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
-            let schema = super::super::tools(profile);
+            // Schema wording is asserted on a profile that lists the tools
+            // directly; the script-first editor uses the same builders inside
+            // script (dispatch below still runs on the editor profile itself).
+            let schema_profile = if profile == Profile::Editor {
+                Profile::Live
+            } else {
+                profile
+            };
+            let schema = super::super::tools(schema_profile);
             let shapes = schema
                 .iter()
                 .find(|t| t["name"] == "shapes")

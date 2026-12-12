@@ -34,7 +34,7 @@ pub mod paste;
 mod present;
 pub(crate) mod presentation_motion;
 pub use present::HudClock;
-mod recovery;
+pub(crate) mod recovery;
 pub mod region;
 mod replay_bar;
 mod scene_edit;
@@ -302,6 +302,23 @@ pub struct AppState {
     pub menu_thumbs: Option<crate::assets::Assets>,
     /// How far the menu's thumbnails had got when the window last drew it; see files_poll.
     pub menu_thumbs_seen: u64,
+    /// The quick-start card's recent-drawing previews, prepared by the poll when the card is
+    /// eligible (see files::ensure_quick_start_previews). Empty until then; the card falls
+    /// back to a plain tile for a recent whose preview has not been prepared yet.
+    pub quick_start_previews: Vec<files::Preview>,
+    pub quick_start_thumbs: Option<crate::assets::Assets>,
+    /// How far the quick-start thumbnails had got when the window last drew the card.
+    pub quick_start_thumbs_seen: u64,
+    /// The recents + theme the quick-start previews were built for; a change rebuilds them
+    /// and cancels the previous background worker.
+    pub(super) quick_start_preview_sig: Option<files::QuickStartPreviewSig>,
+    pub(super) quick_start_thumb_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The Settings category on show (0 = Appearance). Window state only.
+    pub settings_section: usize,
+    /// Whether Settings' theme chooser is expanded.
+    pub settings_theme_open: bool,
+    /// The theme chooser's search text.
+    pub settings_theme_search: TextEdit,
     /// The presentation running, if any: its slide and camera. See present.rs.
     pub slideshow: Option<present::Presenting>,
     /// Ephemeral, per-slide replay plan and frame for a presentation intro. Never saved/undone.
@@ -641,6 +658,14 @@ impl AppState {
             menu_previews: Vec::new(),
             menu_thumbs: None,
             menu_thumbs_seen: 0,
+            quick_start_previews: Vec::new(),
+            quick_start_thumbs: None,
+            quick_start_thumbs_seen: 0,
+            quick_start_preview_sig: None,
+            quick_start_thumb_cancel: None,
+            settings_section: 0,
+            settings_theme_open: false,
+            settings_theme_search: TextEdit::new(""),
             slideshow: None,
             presentation_intro: None,
             presentation_intro_cache: HashMap::new(),

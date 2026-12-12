@@ -650,6 +650,211 @@ fn a_ts_preview_leaves_the_saved_session_alone_until_applied() {
     script_ts::force_bundle(None);
 }
 
+/// A metadata-only components op (define_token) moves no element ids: its
+/// preview must still mint a token, name the library change, save nothing,
+/// and apply exactly once — the stored document, library included.
+#[test]
+fn a_metadata_only_components_preview_names_the_library_change_and_applies_once() {
+    let f = Fixture::new();
+    let before_bytes = fs::read(&f.path).unwrap();
+    let preview = f
+        .call(
+            "components",
+            json!({"revision": 0, "preview": true, "op": "define_token", "name": "brand", "kind": "color", "value": "#1971c2"}),
+        )
+        .unwrap();
+    assert_eq!(preview["preview"], true, "{preview}");
+    assert_eq!(preview["revision"], 0, "{preview}");
+    assert_eq!(preview["after_revision"], 1, "{preview}");
+    assert_eq!(preview["added"], json!([]), "{preview}");
+    assert_eq!(preview["modified"], json!([]), "{preview}");
+    assert_eq!(preview["deleted"], json!([]), "{preview}");
+    assert_eq!(
+        preview["library_changes"]["tokens_added"],
+        json!(["brand"]),
+        "{preview}"
+    );
+    let token = preview["preview_token"].as_str().unwrap().to_string();
+    assert_eq!(token.len(), 64, "{token}");
+    assert_eq!(
+        fs::read(&f.path).unwrap(),
+        before_bytes,
+        "preview rewrote the file"
+    );
+    assert_eq!(f.revision(), 0);
+    let listed = f
+        .call("components", json!({"revision": 0, "op": "list"}))
+        .unwrap();
+    assert_eq!(listed["tokens"], json!([]), "{listed}");
+
+    let applied = f.apply(&token).unwrap();
+    assert_eq!(applied["applied_preview"], true, "{applied}");
+    assert_eq!(applied["revision"], 1, "{applied}");
+    assert_eq!(
+        applied["library_changes"]["tokens_added"],
+        json!(["brand"]),
+        "{applied}"
+    );
+    assert_eq!(f.revision(), 1);
+    let listed = f
+        .call("components", json!({"revision": 1, "op": "list"}))
+        .unwrap();
+    assert_eq!(listed["tokens"][0]["name"], "brand", "{listed}");
+    assert_eq!(listed["tokens"][0]["value"], "#1971c2", "{listed}");
+    let reused = f.apply(&token).unwrap_err();
+    assert!(reused.to_string().contains("No preview"), "{reused}");
+}
+
+/// Creating a master without replace also changes no canvas element: the
+/// preview names the added master, and applying persists it.
+#[test]
+fn a_create_master_preview_names_the_added_master_and_applies() {
+    let f = Fixture::new();
+    let drawn = f
+        .call(
+            "shapes",
+            json!({"revision": 0, "shapes": [
+                {"id": "bg", "kind": "rect", "at": [100, 100], "box": [160, 48]},
+                {"id": "cap", "kind": "text", "at": [110, 108], "box": [140, 32], "label": "Save"},
+            ]}),
+        )
+        .unwrap();
+    assert_eq!(drawn["revision"], 1, "{drawn}");
+    let before_bytes = fs::read(&f.path).unwrap();
+    let preview = f
+        .call(
+            "components",
+            json!({"revision": 1, "preview": true, "op": "create", "name": "Button", "ids": ["bg", "cap"]}),
+        )
+        .unwrap();
+    assert_eq!(preview["added"], json!([]), "{preview}");
+    assert_eq!(
+        preview["library_changes"]["masters_added"],
+        json!(["Button"]),
+        "{preview}"
+    );
+    let token = preview["preview_token"].as_str().unwrap().to_string();
+    assert_eq!(fs::read(&f.path).unwrap(), before_bytes, "preview saved");
+    assert_eq!(f.revision(), 1);
+    let applied = f.apply(&token).unwrap();
+    assert_eq!(applied["revision"], 2, "{applied}");
+    let listed = f
+        .call("components", json!({"revision": 2, "op": "list"}))
+        .unwrap();
+    assert_eq!(listed["masters"][0]["name"], "Button", "{listed}");
+}
+
+/// Read-only components ops change nothing to save: preview:true on them is
+/// refused by name (no token, no write), while preview:false and no flag at
+/// all remain the ordinary read.
+#[test]
+fn read_only_components_ops_refuse_preview_by_name() {
+    let f = Fixture::new();
+    let before_bytes = fs::read(&f.path).unwrap();
+    for op in ["list", "get", "export_library"] {
+        let refused = f
+            .call(
+                "components",
+                json!({"revision": 0, "preview": true, "op": op}),
+            )
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("read-only components op"),
+            "{op}: {refused}"
+        );
+    }
+    assert_eq!(fs::read(&f.path).unwrap(), before_bytes, "refusal saved");
+    assert_eq!(f.revision(), 0);
+    let plain = f
+        .call(
+            "components",
+            json!({"revision": 0, "preview": false, "op": "list"}),
+        )
+        .unwrap();
+    assert_eq!(plain["masters"], json!([]), "{plain}");
+    assert_eq!(f.revision(), 0, "a read spends no revision: {plain}");
+}
+
+/// A components preview made at one revision goes stale when a real edit
+/// moves the drawing: applying it refuses, discards it, and the intervening
+/// library state is the one that survives.
+#[test]
+fn a_stale_components_preview_is_refused_and_discarded() {
+    let f = Fixture::new();
+    let preview = f
+        .call(
+            "components",
+            json!({"revision": 0, "preview": true, "op": "define_token", "name": "brand", "kind": "color", "value": "#1971c2"}),
+        )
+        .unwrap();
+    let token = preview["preview_token"].as_str().unwrap().to_string();
+    f.call(
+        "components",
+        json!({"revision": 0, "op": "define_token", "name": "other", "kind": "color", "value": "#000000"}),
+    )
+    .unwrap();
+    assert_eq!(f.revision(), 1);
+    let stale = f.apply(&token).unwrap_err();
+    assert!(stale.to_string().contains("stale"), "{stale}");
+    let again = f.apply(&token).unwrap_err();
+    assert!(again.to_string().contains("No preview"), "{again}");
+    let listed = f
+        .call("components", json!({"revision": 1, "op": "list"}))
+        .unwrap();
+    let names: Vec<&str> = listed["tokens"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["other"], "{listed}");
+}
+
+/// The script preview path names library changes too: a program whose only
+/// edit is a components token previews, stores and applies like a direct
+/// call, saving nothing until the token is applied.
+#[test]
+fn a_script_components_preview_names_the_library_change_until_applied() {
+    let f = Fixture::new();
+    script::force_enabled(Some(true));
+    script::force_engine(Some("rust"));
+    let before_bytes = fs::read(&f.path).unwrap();
+    let preview = f
+        .call(
+            "script",
+            json!({"revision": 0, "preview": true, "on_error": "rollback",
+                   "code": "canvas.components({op: 'define_token', name: 'brand', kind: 'color', value: '#1971c2'}); return 1"}),
+        )
+        .unwrap();
+    assert_eq!(preview["preview"], true, "{preview}");
+    assert_eq!(preview["added"], json!([]), "{preview}");
+    assert_eq!(
+        preview["library_changes"]["tokens_added"],
+        json!(["brand"]),
+        "{preview}"
+    );
+    let token = preview["preview_token"].as_str().unwrap().to_string();
+    assert_eq!(
+        fs::read(&f.path).unwrap(),
+        before_bytes,
+        "preview rewrote the file"
+    );
+    assert_eq!(f.revision(), 0);
+    let applied = f.apply(&token).unwrap();
+    assert_eq!(applied["revision"], 1, "{applied}");
+    assert_eq!(
+        applied["library_changes"]["tokens_added"],
+        json!(["brand"]),
+        "{applied}"
+    );
+    let listed = f
+        .call("components", json!({"revision": 1, "op": "list"}))
+        .unwrap();
+    assert_eq!(listed["tokens"][0]["name"], "brand", "{listed}");
+    script::force_engine(None);
+    script::force_enabled(None);
+}
+
 #[test]
 fn editor_and_live_drafts_refuse_preview_by_name() {
     let mut host = crate::canvas_api::testing::Recorder::default();
@@ -678,4 +883,22 @@ fn editor_and_live_drafts_refuse_preview_by_name() {
     );
     assert!(!allowed.error, "{}", allowed.value);
     assert!(draft.element("a").is_some());
+    // Components previews are headless-only too: the same refusal by name, and
+    // the token is not defined.
+    let refused_components = call(
+        &mut draft,
+        "components",
+        &json!({"preview": true, "op": "define_token", "name": "brand", "value": "#1971c2"}),
+        &mut host,
+    );
+    assert!(refused_components.error, "{}", refused_components.value);
+    assert!(
+        refused_components.value["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("preview:true is not supported"),
+        "{}",
+        refused_components.value
+    );
+    assert!(draft.document.tokens.is_empty());
 }

@@ -30,6 +30,14 @@ pub enum Area {
 }
 
 impl Area {
+    /// Whether this area is the whole drawing — the only claim a
+    /// library-changing commit may rest on. A whole drawing has no rectangle,
+    /// but the converse needs the area itself: an absent claim is not a
+    /// whole-drawing claim.
+    pub fn is_whole(&self) -> bool {
+        matches!(self, Area::Whole)
+    }
+
     /// The rectangle a claim's footprint occupies, or None for the whole drawing.
     pub fn rect(&self) -> Option<Rect> {
         match self {
@@ -159,7 +167,7 @@ impl Claims {
         }
         self.claims
             .iter()
-            .find(|c| c.area.rect().is_none() || ids.iter().any(|id| c.ids.contains(id)))
+            .find(|c| c.area.is_whole() || ids.iter().any(|id| c.ids.contains(id)))
     }
 
     /// The claim whose footprint overlaps `rect` (within the slack), if any. A whole-drawing claim
@@ -649,6 +657,31 @@ mod tests {
             .unwrap();
         assert_eq!(claims.by_holder(&chat).len(), 1);
         assert_eq!(claims.iter().count(), 2);
+    }
+
+    #[test]
+    fn only_the_whole_area_is_whole() {
+        // The distinction a library-changing commit rests on: a whole claim
+        // is an area of its own, not the absence of a rectangle on some
+        // other claim.
+        assert!(Area::Whole.is_whole());
+        assert!(!region(0.0, 0.0, 10.0, 10.0).is_whole());
+        assert!(
+            !Area::Scene {
+                id: "s".into(),
+                rect: [0.0, 0.0, 10.0, 10.0],
+            }
+            .is_whole()
+        );
+        assert!(
+            !Area::Elements {
+                ids: vec!["a".into()],
+                rect: [0.0, 0.0, 10.0, 10.0],
+            }
+            .is_whole()
+        );
+        // And only the whole area has no rectangle.
+        assert_eq!(Area::Whole.rect(), None);
     }
 
     #[test]
