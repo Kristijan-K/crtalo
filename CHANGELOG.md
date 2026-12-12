@@ -18,12 +18,15 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Fixed
 
+- **Pen taps and tiny marks are no longer lost.** A tap now commits as a one-point freehand stroke (one undo step, cancelled drags still commit nothing), pen points are filtered by screen distance at the current zoom instead of one world unit, so a tiny mark drawn zoomed in keeps its points.
+- **Hold-to-shape is opt-in and off by default.** Pausing at the end of a pen stroke no longer turns it into a shape unless **Hold to shape** is turned on under Settings → Drawing & input (persisted as `hold_to_shape`, separate from smart snap). When on, release converts a recognised line, rectangle or ellipse and returns to the Pen tool. A partially erased freehand stroke now keeps each fragment's recorded pressure, times and tilts aligned with its points.
 - **Script component targets.** `element_id` identifies a component instance consistently in headless, editor and live scripts; both script engines expose the same registered tools.
 - **MCP schema drift.** The registry audit added supported fields for `fill`, `revise.replace`, `letter`, `draw`, `shapes` and `create_drawing`. `canvas_open` with `wait:false` and no `live:true` is now accepted as a no-op.
 
 ### Upgrade notes
 
-Restart the headless service and reload agent chats (`/reload` in OpenCode): the tool-list fingerprint now tracks the actually advertised list, so switching compact/full or toggling scripting changes `capabilities.mcp.fingerprint` (compare it with the cached `tools/list`; `capabilities.mcp.full_fingerprint` stays stable across the compact selection). Inside scripts, name element targets with `element_id` (including `fill` and `components`); headless direct calls still use drawing `id` plus `element_id` for the element. Nothing in a drawing changes; no migration.
+- Nothing to do for pen input: a settings file written before `hold_to_shape` existed means off, so held strokes stay freehand until the opt-in is turned on.
+- Restart the headless service and reload agent chats (`/reload` in OpenCode): the tool-list fingerprint now tracks the actually advertised list, so switching compact/full or toggling scripting changes `capabilities.mcp.fingerprint` (compare it with the cached `tools/list`; `capabilities.mcp.full_fingerprint` stays stable across the compact selection). Inside scripts, name element targets with `element_id` (including `fill` and `components`); headless direct calls still use drawing `id` plus `element_id` for the element. Nothing in a drawing changes; no migration.
 
 ## [0.9.0] - 2026-12-12
 

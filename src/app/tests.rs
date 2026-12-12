@@ -3578,6 +3578,9 @@ fn the_eyedropper_picks_up_an_elements_stroke_colour() {
 fn a_pen_stroke_held_still_at_its_end_snaps_to_a_line() {
     let mut s = state();
     s.tool = Tool::Pen;
+    // Hold-to-shape is opt-in and off by default; without this the held stroke
+    // would stay freehand.
+    s.set_hold_to_shape(true);
     let mut rt = rt_for(s);
     rt.pointer_down(300.0, 500.0);
     for x in [
@@ -3591,6 +3594,11 @@ fn a_pen_stroke_held_still_at_its_end_snaps_to_a_line() {
     rt.frame(0.04);
     assert_eq!(rt.state.store.document.elements.len(), 1);
     assert_eq!(rt.state.store.document.elements[0].kind, "line");
+    assert_eq!(
+        rt.state.tool,
+        Tool::Pen,
+        "conversion returns to Pen rather than leaving Select active"
+    );
 }
 
 #[test]

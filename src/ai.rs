@@ -80,6 +80,11 @@ pub struct Settings {
     /// available while this is off.
     #[serde(default = "default_true")]
     pub smart_snap: bool,
+    /// Whether pausing at the end of a pen stroke turns a recognised line, rectangle or
+    /// ellipse into that shape on release. Off by default: a held stroke stays freehand,
+    /// as it was drawn, unless the person opts in under Settings > Drawing & input.
+    /// A missing key means off. See the gesture module in app.
+    pub hold_to_shape: bool,
 }
 
 fn default_true() -> bool {
@@ -99,6 +104,7 @@ impl Default for Settings {
             last_update_check_build: String::new(),
             skipped_update: String::new(),
             smart_snap: true,
+            hold_to_shape: false,
         }
     }
 }
