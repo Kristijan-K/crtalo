@@ -382,6 +382,11 @@ pub enum Command {
     InspectPrev,
     /// Turn smart neighbour snapping on or off. The choice is persisted.
     ToggleSmartSnap,
+    /// Toggle the auto-layout panel (opening previews the layout on the canvas).
+    /// Alt+Shift+L. See layoutui.rs.
+    ToggleAutoLayout,
+    /// Reroute bound connectors around boxes without moving any box. Alt+Shift+R.
+    RerouteConnectors,
 }
 
 impl AppState {
@@ -451,6 +456,10 @@ impl AppState {
             Command::InspectNext | Command::InspectPrev => {
                 !busy && self.inspect.open && !self.inspect_filtered().is_empty()
             }
+            Command::ToggleAutoLayout => {
+                !busy && !self.presenting() && self.versions.preview.is_none()
+            }
+            Command::RerouteConnectors => self.can_reroute_connectors(),
         }
     }
 
@@ -522,6 +531,8 @@ impl AppState {
             Command::ToggleInspect => self.toggle_inspect_panel(),
             Command::InspectNext => self.inspect_next(),
             Command::InspectPrev => self.inspect_prev(),
+            Command::ToggleAutoLayout => self.toggle_auto_layout(),
+            Command::RerouteConnectors => self.reroute_connectors_only(),
         }
     }
 
