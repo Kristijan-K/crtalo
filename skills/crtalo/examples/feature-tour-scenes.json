@@ -6,6 +6,7 @@
       "note": "Open a wide diagram canvas for two chapters",
       "tool": "canvas_open",
       "arguments": {
+        "folder": "$folder",
         "title": "Feature tour",
         "brief": "Two-chapter architecture tour: ingest pipeline and analytics dashboard",
         "size": [

@@ -6,6 +6,7 @@
       "note": "A diagram canvas, wide enough for the three imports side by side.",
       "tool": "canvas_open",
       "arguments": {
+        "folder": "$folder",
         "title": "Checkout imports",
         "brief": "A checkout flow, the orders schema and a status table",
         "mode": "diagram",
