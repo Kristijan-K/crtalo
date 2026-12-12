@@ -74,6 +74,8 @@ fn encode(bytes: &[u8]) -> Arc<str> {
     Arc::from(STANDARD.encode(bytes))
 }
 
+// The document is the payload; boxing it would churn every consumer for no saving here.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum Event {
     Saved(u64),
@@ -85,6 +87,7 @@ pub enum Event {
     Error(String),
 }
 
+#[allow(clippy::large_enum_variant)]
 enum Command {
     Save { document: Document, revision: u64 },
     AcceptExternal { revision: u64 },

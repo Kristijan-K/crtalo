@@ -218,6 +218,7 @@ mod tests {
             end_id: Some("tl1".into()),
             start_anchor: None,
             end_anchor: Some(Anchor::Mark("job".into())),
+            ..Bindings::default()
         });
         doc.elements.push(arrow);
         Draft::new(doc, 3, Profile::Headless, Mode::Diagram)
@@ -331,6 +332,7 @@ mod tests {
             start_anchor: Some(Anchor::Mark("job".into())),
             end_id: None,
             end_anchor: None,
+            ..Bindings::default()
         });
         d.document.elements.push(pin);
         let before = d.document.clone();

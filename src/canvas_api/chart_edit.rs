@@ -325,6 +325,7 @@ mod tests {
             end_id: Some("c1".into()),
             start_anchor: None,
             end_anchor: Some(Anchor::Mark("Q1".into())),
+            ..Bindings::default()
         });
         doc.elements.push(arrow);
         Draft::new(doc, 3, Profile::Headless, Mode::Diagram)
@@ -426,6 +427,7 @@ mod tests {
             end_id: Some("c1".into()),
             start_anchor: None,
             end_anchor: Some(Anchor::Mark("Q1".into())),
+            ..Bindings::default()
         });
         doc.elements.push(arrow);
         Draft::new(doc, 3, Profile::Headless, Mode::Diagram)

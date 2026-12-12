@@ -17,6 +17,7 @@ mod chart_source;
 mod claims;
 #[cfg(test)]
 mod compat_tests;
+pub mod components;
 mod connect;
 mod content;
 mod export;

@@ -5,6 +5,7 @@ pub mod boolean;
 mod changes;
 pub mod chart;
 mod clipboard;
+pub mod components;
 mod command;
 mod document;
 mod jobs;
@@ -1015,6 +1016,9 @@ pub fn replay_frame(
             embed_assets: false,
             embedded_assets: Default::default(),
             requires: document.requires.clone(),
+            components: Vec::new(),
+            tokens: Vec::new(),
+            named_styles: Vec::new(),
         };
     }
     match scenes {

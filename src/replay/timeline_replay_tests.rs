@@ -95,6 +95,9 @@ fn timeline_document(text: &str) -> Document {
         },
         viewport: crate::scene::Viewport::default(),
         elements: vec![e],
+        components: Vec::new(),
+        tokens: Vec::new(),
+        named_styles: Vec::new(),
     }
 }
 

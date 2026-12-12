@@ -1104,6 +1104,9 @@ fn expanded_parts(
         },
         viewport: Viewport::default(),
         elements: children.to_vec(),
+        components: Vec::new(),
+        tokens: Vec::new(),
+        named_styles: Vec::new(),
     };
     let index = Index::new(&document);
     let tile_world = local.tile_world;
@@ -1263,6 +1266,8 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         stage: _,
         // Replay settings only; a scene is never painted.
         scene: _,
+        component: _,
+        style_ref: _,
         brush,
         hand,
         closed,

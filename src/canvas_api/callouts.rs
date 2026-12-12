@@ -418,6 +418,7 @@ fn add_callout(
         start_anchor: callout.anchor.clone(),
         end_id: Some(end_id),
         end_anchor: None,
+        ..crate::scene::Bindings::default()
     });
     arrow.style.stroke = callout.colour.clone();
     arrow.style.stroke_width = CONNECTOR_WIDTH;
