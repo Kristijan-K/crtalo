@@ -32,10 +32,10 @@ Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a perso
 - One stroke is one pull of the pen. An outline is several strokes that meet end to start, not one endless loop.
 - A stroke has `d` or `points`, never both.
 - Vary `size`: 4–6 for the silhouette, 2–3 for inner lines, 1–1.5 for texture.
-- Brushes offered: `ink` lines and bold outlines, `pencil` construction and shading, `marker` colour areas, `highlighter` emphasis. (The retired `brush` value still loads from old files and draws as ink, but is not offered; never send it.)
-- Design references in the skill: `composition.md`, `typography.md`, `layout.md`, `presentations.md`, `automation.md`, `quality-review.md`, `live-editing.md`, `performance.md`.
+- Brushes: `ink` (lines, bold outlines), `pencil`, `marker`, `highlighter`. Retired `brush` loads as ink from old files but is not offered — never send it.
+- Skill references: `composition.md` `typography.md` `layout.md` `presentations.md` `automation.md` `quality-review.md` `live-editing.md` `performance.md`.
 - Hands: pen strokes start `sketch`; shapes start `clean` (exact); `careful`/`loose` sit between; `mine` is the calibrated hand (Settings).
-- Stamps: `stamps` lists the person's saved stamps by name; `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts one down whole. Use one only when the person asks for it.
+- Stamps: `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts a saved stamp down whole, only when asked; `stamps` lists them.
 - Markdown: `place` with `markdown` makes a card; `edit_content` changes existing cards and ordinary tables in place. ERD uses `diagram`.
 
 ## Colour
@@ -61,7 +61,7 @@ Write only what was asked for. Do not name the parts of a picture nobody asked t
 
 ## Working with the tools
 
-- Give every object a `group` name ("tail", "left wing"). `revise`, `look`, `fill` and `export` accept group names wherever they take ids.
+- Give every object a `group` ("tail"). `revise`/`look`/`fill`/`export` accept group names as ids.
 - `duplicate`, `group`, `flip` and `match` manage objects; locked ones accept only `unlock`.
 - Results carry measured bounds, coverage and warnings. Act on the warnings. `finish` repeats every warning that is still true.
 - Coverage is the larger of the drawing's share of the page width and of its height. Under 55%, scale it about its centre: `revise` with `{"scale":[{"ids":["…"],"by":1.3}]}`. The centre of the ids is the default.

@@ -35,7 +35,7 @@ Headless MCP clients can fetch any file as a resource, for example `resources/re
 
 - Guidance only: no tool, schema or document-format change. Later feature-wave contracts (new tools or arguments) are not described here; where those land, these files must be rechecked (below).
 - `tools.md`, `scripting.md`, `skills/crtalo/examples/`, `README.md`, `docs/features.md` and `docs/keyboard-shortcuts.md` were deliberately not edited (other builders own them). `tools.md` remains the exact argument contract; new guidance defers to it.
-- Live `wait` is described as passed through but not honoured, matching the window bridge today; if the window learns to queue, `live-editing.md`, `docs/agents.md` and `docs/limitations.md` all need the same sentence changed together.
+- Live `wait` is described from the code today: the bridge carries it to the window (`LiveEvent::Open`), but the live handler in `src/app/assist.rs` ignores it and requests a non-queueing claim, so an overlapping live open is refused — while in-app panel jobs (`src/app/jobs.rs`) queue with `queue=true`. (The `canvas_open` schema description still says "queue rather than refuse"; treat the code, not that sentence, as current.) If the live handler learns to queue, `live-editing.md`, `docs/agents.md` and `docs/limitations.md` all need the same sentence changed together.
 
 ## Revisit for the new feature wave
 
