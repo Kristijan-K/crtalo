@@ -79,6 +79,9 @@ fn the_settings_check_opens_the_dialog_and_checks() {
     let mut rt = rt_sized(s, 1440.0, 900.0);
     click(&mut rt, "settings-jump-updates");
     assert!(has(&rt, "settings-check-updates"));
+    // The dialog scrolls once content exceeds the card: jump to Updates first,
+    // as a person does, so the section's buttons are inside the viewport.
+    click(&mut rt, "settings-jump-updates");
     click(&mut rt, "settings-check-updates");
     assert_eq!(rt.state.modal, Modal::Updates);
     assert!(has(&rt, "updates-dialog"));
@@ -92,6 +95,9 @@ fn the_settings_switch_toggles_the_launch_check() {
     let before = rt.state.settings.update_check_on_launch;
     click(&mut rt, "settings-jump-updates");
     assert!(has(&rt, "settings-auto-update"));
+    // Reach the Updates section through the jump nav first: the dialog scrolls
+    // once content exceeds the card, and these buttons sit below the fold.
+    click(&mut rt, "settings-jump-updates");
     click(&mut rt, "settings-auto-update");
     assert_eq!(rt.state.settings.update_check_on_launch, !before);
 }

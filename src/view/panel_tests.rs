@@ -2313,16 +2313,52 @@ fn the_settings_modal_points_to_the_setup_guide_instead_of_editing_the_model() {
 }
 
 #[test]
-fn the_ai_panel_model_chip_opens_settings() {
+fn the_ai_panel_model_chip_opens_a_per_ask_picker() {
     let mut s = state();
     s.ai_panel.open = true;
     s.settings.model = "openai/gpt-6-luna".into();
+    s.ai_panel.ask_model = "openai/gpt-6-luna".into();
     let mut rt = rt_sized(s, 1200.0, 1000.0);
     assert!(has(&rt, "ai-panel-model"));
     click(&mut rt, "ai-panel-model");
-    assert_eq!(rt.state.modal, Modal::Settings);
-    click(&mut rt, "settings-jump-ai");
-    assert!(has(&rt, "settings-setup"));
+    assert!(rt.state.ai_panel.ask_picker_open);
+    assert!(rt.state.ai_panel.ask_picker_open);
+    assert!(has(&rt, "ai-panel-model-dropdown"));
+    assert_eq!(rt.state.modal, Modal::None);
+    // The saved default is untouched by opening the picker.
+    assert_eq!(rt.state.settings.model, "openai/gpt-6-luna");
+}
+
+#[test]
+fn the_ai_panel_model_picker_changes_only_this_ask() {
+    let mut s = state();
+    s.ai_panel.open = true;
+    s.settings.model = "openai/gpt-6-luna".into();
+    s.ai_panel.ask_model = "openai/gpt-6-luna".into();
+    s.models = vec![
+        model("openai/gpt-6-luna", "GPT-6 Luna"),
+        model("anthropic/claude-9", "Claude 9"),
+    ];
+    let mut rt = rt_sized(s, 1200.0, 1000.0);
+    click(&mut rt, "ai-panel-model");
+    assert!(has(&rt, "ai-panel-model-anthropic/claude-9"));
+    click(&mut rt, "ai-panel-model-anthropic/claude-9");
+    assert_eq!(rt.state.ai_panel.ask_model, "anthropic/claude-9");
+    assert!(!rt.state.ai_panel.ask_picker_open);
+    // Saved settings keep the old default.
+    assert_eq!(rt.state.settings.model, "openai/gpt-6-luna");
+    assert_eq!(rt.state.settings_model.text, "");
+}
+
+#[test]
+fn opening_the_ai_panel_resets_the_ask_model_to_the_saved_default() {
+    let mut s = state();
+    s.settings.model = "openai/gpt-6-luna".into();
+    s.ai_panel.ask_model = "anthropic/claude-9".into();
+    s.show_prompt();
+    assert!(s.ai_panel.open);
+    assert_eq!(s.ai_panel.ask_model, "openai/gpt-6-luna");
+    assert!(!s.ai_panel.ask_picker_open);
 }
 
 // --- AI panel: layout, mode switching and the local Tidy. See ai_panel.rs. ---

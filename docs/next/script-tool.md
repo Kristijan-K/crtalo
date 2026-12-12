@@ -84,7 +84,8 @@ One function per drawing tool, taking **the same arguments as the MCP tool witho
 the tool's result value (the JSON the MCP tool returns as text). A tool error throws `Error("<tool>: <message>")`.
 
 `draw fill letter shapes revise place pins scenes callouts layout_align tidy diagram picture edit_content timeline_edit
-chart_edit get_state look`
+chart_edit get_state look inspect` (the read-only quality inspector; the canonical
+list is the registry's script bindings in `src/canvas_api/registry.rs`)
 
 Not inside a script: `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy`, `open_in_editor`.
 
