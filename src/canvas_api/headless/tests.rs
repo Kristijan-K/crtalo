@@ -1469,6 +1469,34 @@ fn headless_routes_chart_edit_by_element_id() {
 }
 
 #[test]
+fn headless_routes_fill_by_element_id() {
+    // The headless `id` is the drawing (the fixture inserts it), so the new colour
+    // area is named by `element_id`, exactly as chart_edit and timeline_edit are.
+    let f = JobFixture::new();
+    let filled = f
+        .call(
+            "fill",
+            json!({"revision":0,"element_id":"wash","region":"M0 0 L100 0 L100 100 Z","color":"#ff0000"}),
+        )
+        .unwrap();
+    assert_eq!(filled["revision"], 1);
+    assert!(filled["elements"]["wash"].is_object(), "{filled}");
+    let (doc, _) = crate::persistence::load(&f.path).unwrap();
+    let wash = doc.elements.iter().find(|e| e.id == "wash").unwrap();
+    assert_eq!(wash.style.fill, "#ff0000");
+    // Nested fill items keep their own ids below the top level, untouched by routing.
+    let filled = f
+        .call(
+            "fill",
+            json!({"revision":1,"fills":[{"id":"nested","region":"M200 0 L300 0 L300 100 Z","color":"#00ff00"}]}),
+        )
+        .unwrap();
+    assert!(filled["elements"]["nested"].is_object(), "{filled}");
+    let (doc, _) = crate::persistence::load(&f.path).unwrap();
+    assert!(doc.elements.iter().any(|e| e.id == "nested"));
+}
+
+#[test]
 fn headless_routes_picture_to_the_picture_it_names() {
     let f = JobFixture::new();
     let (mut doc, _) = crate::persistence::load(&f.path).unwrap();

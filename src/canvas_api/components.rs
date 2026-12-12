@@ -53,18 +53,17 @@ const OPS: &[&str] = &[
     "import_library",
 ];
 
-fn target_field(profile: super::Profile) -> &'static str {
-    if profile == super::Profile::Headless {
-        "element_id"
-    } else {
-        "id"
-    }
-}
+/// The one element a call acts on. Direct editor/live calls name it `id` and headless
+/// calls name it `element_id` (their `id` is the drawing); accepting both spellings in
+/// every profile is what lets a script - which strips the drawing `id` before the call
+/// reaches a handler - address the element as `element_id` in editor and live drafts
+/// too. Naming both with different values is reported as a conflict by `Object::read`.
+const TARGET: &str = "id";
 
-fn fields(target: &'static str) -> Vec<Field> {
+fn fields() -> Vec<Field> {
     vec![
         ("op", &[]),
-        (target, &[]),
+        (TARGET, &["element_id"]),
         ("ids", &["elements"]),
         ("master", &["component"]),
         ("name", &[]),
@@ -440,9 +439,9 @@ fn instance_summary(document: &Document, info: &components::InstanceInfo) -> Val
 }
 
 pub(super) fn components(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
-    let target = target_field(draft.profile);
+    let target = TARGET;
     let mut problems = Problems::default();
-    let call = Object::read(arguments, "", &fields(target), &mut problems);
+    let call = Object::read(arguments, "", &fields(), &mut problems);
     let Some(op) = call.text("op", 40, &mut problems) else {
         problems.add("op", format!("give an op: {}", OPS.join(", ")));
         return Err(problems);
@@ -1615,6 +1614,145 @@ mod tests {
             None,
             "locked instance unchanged"
         );
+    }
+
+    #[test]
+    fn element_id_names_the_instance_in_editor_and_live_too() {
+        // A live draft with an instance already on the canvas, as the scope test builds one.
+        use crate::components::{ParamDef, ParamKind, ParamValue};
+        let mut doc = Document {
+            elements: vec![
+                rect("bg", 100.0, 100.0, 160.0, 48.0, ""),
+                text_el("cap", 110.0, 106.0, "Save"),
+            ],
+            ..Document::default()
+        };
+        let mid = crate::components::create_master(
+            &mut doc,
+            "Button",
+            &["bg".into(), "cap".into()],
+            vec![ParamDef {
+                name: "label".into(),
+                kind: ParamKind::Text,
+                default: ParamValue::Text("Save".into()),
+                template_id: None,
+                property: "label".into(),
+            }],
+        )
+        .unwrap();
+        let one = crate::components::instantiate(
+            &mut doc,
+            &mid,
+            [400.0, 300.0],
+            &std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+        let two = crate::components::instantiate(
+            &mut doc,
+            &mid,
+            [700.0, 300.0],
+            &std::collections::BTreeMap::new(),
+        )
+        .unwrap();
+        let root_of = |doc: &Document, ids: &[String]| {
+            ids.iter()
+                .find(|i| {
+                    doc.elements
+                        .iter()
+                        .find(|e| &e.id == *i)
+                        .unwrap()
+                        .component
+                        .as_ref()
+                        .unwrap()
+                        .root
+                })
+                .unwrap()
+                .clone()
+        };
+        let root = root_of(&doc, &one);
+        let other_root = root_of(&doc, &two);
+        let label_of = |d: &Draft, root: &str| {
+            d.element(root)
+                .unwrap()
+                .component
+                .as_ref()
+                .unwrap()
+                .params
+                .get("label")
+                .cloned()
+        };
+
+        for profile in [Profile::Live, Profile::Editor] {
+            let mut d = Draft::new(doc.clone(), 0, profile, Mode::Diagram);
+            d.scope = Scope::everything();
+            // Inside a script the drawing `id` is stripped before the call, so
+            // `element_id` is the name that reaches this handler in every profile.
+            ok(
+                &mut d,
+                json!({"op":"set_param","element_id":root,"name":"label","value":"Cancel"}),
+            );
+            assert_eq!(
+                label_of(&d, &root),
+                Some(ParamValue::Text("Cancel".into())),
+                "{profile:?} element_id set_param"
+            );
+            // Direct editor/live calls keep naming it `id`, and the same name twice is fine.
+            ok(
+                &mut d,
+                json!({"op":"set_param","id":root,"name":"label","value":"Again"}),
+            );
+            ok(
+                &mut d,
+                json!({"op":"set_param","id":root,"element_id":root,"name":"label","value":"Both"}),
+            );
+            assert_eq!(label_of(&d, &root), Some(ParamValue::Text("Both".into())));
+            // The two names with different values are a conflict, never one silently winning.
+            let before = d.document.clone();
+            let denied = call(
+                &mut d,
+                json!({"op":"set_param","id":root,"element_id":other_root,"name":"label","value":"Nope"}),
+            );
+            assert!(
+                denied.to_string().contains("given twice"),
+                "{profile:?}: {denied}"
+            );
+            assert_eq!(d.document, before, "{profile:?} conflict changed nothing");
+        }
+
+        // `element_id` does not widen what a live/editor draft may touch: out-of-scope
+        // and locked instances refuse by that name exactly as by `id`.
+        let mut d = Draft::new(doc, 0, Profile::Live, Mode::Diagram);
+        d.scope = Scope {
+            add: true,
+            edit: Edit::Only(HashSet::from([root.clone()])),
+            region: None,
+        };
+        let before = d.document.clone();
+        let denied = call(
+            &mut d,
+            json!({"op":"set_param","element_id":other_root,"name":"label","value":"Nope"}),
+        );
+        assert!(
+            denied
+                .to_string()
+                .contains("outside what this request may change"),
+            "out of scope by element_id: {denied}"
+        );
+        assert_eq!(d.document, before);
+        d.scope = Scope::everything();
+        if let Some(e) = d.document_mut().elements.iter_mut().find(|e| e.id == root) {
+            e.locked = true;
+        }
+        d.base = d.document.clone();
+        let denied = call(
+            &mut d,
+            json!({"op":"set_param","element_id":root,"name":"label","value":"Nope"}),
+        );
+        assert!(
+            denied.to_string().contains("locked"),
+            "locked by element_id: {denied}"
+        );
+        assert_eq!(label_of(&d, &root), None, "locked instance unchanged");
     }
 
     #[test]

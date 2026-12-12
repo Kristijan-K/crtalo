@@ -109,6 +109,7 @@ pub(crate) fn fill_tool(_profile: Profile) -> Tool {
         "opacity": number(),
         "group": text("Group name for the colour area"),
         "id": {"type":"string","description":"Id for the new colour area"},
+        "element_id": {"type":"string","description":"Id for the new colour area (same as id; the name to use where id is the drawing: headless calls and inside scripts)"},
     });
     let mut whole = area.clone();
     whole["stage"] = choice(Stage::NAMES);
@@ -340,6 +341,11 @@ pub(crate) fn components_tool(profile: Profile) -> Tool {
         "align": choice(Align::NAMES),
     });
     props[target] = text("Element id, or style id/name for update/remove style");
+    // Editor/live calls name the element `id`; `element_id` is the same name there and
+    // the only one that reaches a handler from inside a script (which strips `id`).
+    if !headless {
+        props["element_id"] = text("Element id, or style id/name for update/remove style");
+    }
     Tool {
         name: "components",
         title: "Reusable components, tokens and styles",
