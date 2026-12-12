@@ -1653,14 +1653,22 @@ mod settings_tests {
             on,
             "copying the instructions changed this process"
         );
-        // The section links to the panel itself: it closes Settings and opens it.
-        click(&mut rt, "settings-open-automation");
-        assert_eq!(rt.state.modal, Modal::None);
-        assert!(
-            rt.state.automation.open,
-            "the Automation panel opened from Settings"
-        );
-        assert!(has(&rt, "automation-panel"));
+        // The section links to the panel itself when that entry point is shown;
+        // while SHOW_AUTOMATION_UI is false the button must be gone entirely.
+        if crate::app::automation::SHOW_AUTOMATION_UI {
+            click(&mut rt, "settings-open-automation");
+            assert_eq!(rt.state.modal, Modal::None);
+            assert!(
+                rt.state.automation.open,
+                "the Automation panel opened from Settings"
+            );
+            assert!(has(&rt, "automation-panel"));
+        } else {
+            assert!(
+                !has(&rt, "settings-open-automation"),
+                "Settings must not link the hidden Automation panel"
+            );
+        }
     }
     #[test]
     fn the_shortcuts_button_opens_the_help_reference() {
