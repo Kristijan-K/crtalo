@@ -48,10 +48,29 @@ when opened.
 ## Quick starts
 
 A blank canvas (no elements, no tour, no dialog) shows a Start something card instead of the
-old one-line hint: Draw (pen), Open file, Insert image, Ask AI, Templates, Commands, up to
-three recent drawings that still exist, and Dismiss. Dismiss is remembered in quick-start.json in the app data folder;
+old one-line hint: Draw (pen), Open file, Insert image and Ask AI in two balanced rows,
+Commands on its own full-width row (without the shortcut in its label; Ctrl+Shift+P still
+opens the palette), up to three recent drawings that still exist, and Dismiss. Templates
+are not offered on this card (the palette's Templates mode and every other template entry
+point are unchanged, and the stored recent-template history is kept). Dismiss is remembered in quick-start.json in the app data folder;
 the classic one-line hint remains underneath it, and the palette action "Show quick starts"
 brings the card back. The guided tour always wins over the card.
+
+A recovery copy waiting from a closed window is offered inside the top of this card —
+timestamp, Recover and Discard, in normal layout — instead of under a floating banner;
+when the card is not showing, the standalone window-bounded banner offers it instead.
+Dismissing the card never dismisses the offer, opening a recent drawing never discards
+the orphaned copy implicitly, and Discard affects only the offered copy (the next waiting
+copy may then be offered). Recovery never overwrites work in progress: where it cannot
+run, the offer explains that the person must first return to a blank drawing.
+
+Recent drawings are one keyboard-accessible row each — thumbnail on the left (prepared
+in the background through the same thumbnail cache and worker as File/Open, refreshed
+when the recent list or theme changes), name on the right with long names truncated and
+the full name/path in the row's accessible label and help. The whole row opens via the
+usual guarded open path. A pending, empty, oversized, unreadable or failed preview
+shows the fallback tile, a missing file is skipped, and loading a thumbnail only reads
+the drawing — it never writes it.
 
 ## Templates
 

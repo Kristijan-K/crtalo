@@ -17,6 +17,12 @@ const MAX_RECENT_FILES: usize = 12;
 const MAX_RECENT_FOLDERS: usize = 8;
 /// Recent drawings shown as preview cards in the Open dialog.
 pub const MAX_PREVIEWS: usize = 8;
+/// Recent drawings the blank-canvas quick-start card offers, most recent first.
+pub const QUICK_START_RECENTS: usize = 3;
+/// What the quick-start previews were built for: the offered recents (existing files only,
+/// in order) and the theme's darkness. Any change rebuilds the previews and cancels the
+/// previous background worker, so an obsolete thumbnail is never shown for a new list.
+pub type QuickStartPreviewSig = (Vec<RecentItem>, bool);
 /// At most this many uncached drawings in one browsed folder get background previews and title reads.
 const MAX_FOLDER_PREVIEW_JOBS: usize = 48;
 /// Recent drawings listed in the File menu.
@@ -702,14 +708,62 @@ impl AppState {
         items: impl Iterator<Item = &'a RecentItem>,
         prune: bool,
     ) -> Vec<Preview> {
+        self.preview_list_with_cancel(items, Arc::new(AtomicBool::new(false)), prune)
+    }
+
+    /// As `preview_list`, with the caller's cancellation flag handed to the background
+    /// worker, so superseded work stops instead of finishing into previews nobody shows.
+    fn preview_list_with_cancel<'a>(
+        &self,
+        items: impl Iterator<Item = &'a RecentItem>,
+        cancel: Arc<AtomicBool>,
+        prune: bool,
+    ) -> Vec<Preview> {
         let dark = self.dark.get();
         let thumbs = self.thumbs_dir();
         let mut builder = PreviewBuilder::new(thumbs.as_deref(), dark);
         let previews = items
             .map(|item| builder.build(item.path.clone(), recent_name(item), item.at, true))
             .collect();
-        builder.spawn(&self.waker, Arc::new(AtomicBool::new(false)), prune);
+        builder.spawn(&self.waker, cancel, prune);
         previews
+    }
+
+    /// The recents the quick-start card offers: existing files only, most recent first,
+    /// at most three. A file that has disappeared is skipped, never opened silently.
+    fn quick_start_items(&self) -> Vec<RecentItem> {
+        self.recents
+            .files
+            .iter()
+            .filter(|item| item.path.is_file())
+            .take(QUICK_START_RECENTS)
+            .cloned()
+            .collect()
+    }
+
+    fn quick_start_signature(&self) -> QuickStartPreviewSig {
+        (self.quick_start_items(), self.dark.get())
+    }
+
+    /// Prepares the quick-start card's thumbnails for the current recents and theme,
+    /// reusing the Open dialog's cache and background worker. Called from the poll while
+    /// the card is eligible (and by tests); a no-op while the signature is unchanged, so
+    /// it never draws a drawing or builds preview jobs per view frame. Loading a
+    /// thumbnail only reads the drawing file; the cache lives beside the recent list.
+    pub fn ensure_quick_start_previews(&mut self) {
+        let sig = self.quick_start_signature();
+        if self.quick_start_preview_sig.as_ref() == Some(&sig) {
+            return;
+        }
+        if let Some(cancel) = self.quick_start_thumb_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.quick_start_thumb_cancel = Some(cancel.clone());
+        self.quick_start_previews = self.preview_list_with_cancel(sig.0.iter(), cancel, false);
+        self.quick_start_thumbs = self.thumbs_dir().map(|dir| self.assets.for_folder(dir));
+        self.quick_start_thumbs_seen = 0;
+        self.quick_start_preview_sig = Some(sig);
     }
 
     /// Rebuilds the preview cards for the drawings in the currently opened folder, reusing any
@@ -785,6 +839,21 @@ impl AppState {
             let progress = Self::preview_progress(&self.menu_previews, self.menu_thumbs.as_ref());
             changed |= progress != self.menu_thumbs_seen;
             self.menu_thumbs_seen = progress;
+        }
+        // The quick-start card's thumbnails: prepare them when the card becomes eligible,
+        // refresh them when the recent list or theme changes, and report progress so a
+        // finished thumbnail repaints the card without any other wake-up. Snapshot and
+        // canvas-only runs never prepare them: the thumbnail worker draws through a
+        // headless subprocess of this program, which must not recurse into preparing
+        // previews of its own.
+        if self.quick_start_visible() && !self.snapshot_only && !self.canvas_only {
+            self.ensure_quick_start_previews();
+            let progress = Self::preview_progress(
+                &self.quick_start_previews,
+                self.quick_start_thumbs.as_ref(),
+            );
+            changed |= progress != self.quick_start_thumbs_seen;
+            self.quick_start_thumbs_seen = progress;
         }
         changed
     }
@@ -1605,6 +1674,145 @@ mod tests {
         std::fs::write(dir.join("drawing.rune-canvas.json"), b"{}").unwrap();
         std::fs::write(dir.join("drawing-2.rune-canvas.json"), b"{}").unwrap();
         assert_eq!(free_name(&dir, "drawing"), "drawing-3");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Seeds the thumbnail cache for `file` in both themes, so preparing previews in a
+    /// test never spawns the background drawing worker.
+    fn seed_thumbnail(dir: &Path, file: &Path) {
+        let thumbs = dir.join("thumbnails");
+        std::fs::create_dir_all(&thumbs).unwrap();
+        let name = crate::assets::name_for(b"fake-png", "png");
+        std::fs::write(thumbs.join(&name), b"fake-png").unwrap();
+        let meta = std::fs::metadata(file).unwrap();
+        for dark in [false, true] {
+            let key = thumb_key(file, &meta, dark);
+            std::fs::write(thumbs.join(key), name.as_bytes()).unwrap();
+        }
+    }
+
+    #[test]
+    fn quick_start_previews_skip_missing_files_cap_at_three_and_rebuild_on_a_theme_change() {
+        use crate::app::tests::state;
+        use std::sync::atomic::Ordering;
+        let dir = temp("qs-previews");
+        let item = |path: PathBuf, title: &str, at: u64| RecentItem {
+            path,
+            at,
+            title: Some(title.to_string()),
+        };
+        let mut files = Vec::new();
+        for name in ["a", "b", "c", "d"] {
+            let path = dir.join(format!("{name}.rune-canvas.json"));
+            std::fs::write(&path, b"{}").unwrap();
+            seed_thumbnail(&dir, &path);
+            files.push(path);
+        }
+        let before: Vec<Vec<u8>> = files.iter().map(|p| std::fs::read(p).unwrap()).collect();
+        let mut s = state();
+        s.recents_path = Some(dir.join("recent.json"));
+        s.recents.files = vec![
+            item(dir.join("gone.rune-canvas.json"), "Gone", 50),
+            item(files[0].clone(), "Alpha", 40),
+            item(files[1].clone(), "Beta", 30),
+            item(files[2].clone(), "Gamma", 20),
+            item(files[3].clone(), "Delta", 10),
+        ];
+        s.ensure_quick_start_previews();
+        let paths: Vec<&Path> = s
+            .quick_start_previews
+            .iter()
+            .map(|p| p.path.as_path())
+            .collect();
+        assert_eq!(
+            paths,
+            files[..3],
+            "existing files only, most recent first, at most 3"
+        );
+        assert_eq!(s.quick_start_previews[0].label, "Alpha");
+        assert_eq!(
+            s.quick_start_previews[0].state(),
+            THUMB_READY,
+            "the seeded cached thumbnail is ready"
+        );
+        // Unchanged signature: the same previews are kept, no work is rebuilt.
+        let state_arc = s.quick_start_previews[0].state.clone();
+        s.ensure_quick_start_previews();
+        assert!(
+            Arc::ptr_eq(&state_arc, &s.quick_start_previews[0].state),
+            "an unchanged recent list and theme keep the prepared previews"
+        );
+        // A theme change rebuilds and cancels the previous worker's flag.
+        let cancel = s.quick_start_thumb_cancel.clone().expect("a worker flag");
+        s.dark.set(true);
+        s.ensure_quick_start_previews();
+        assert!(
+            cancel.load(Ordering::Acquire),
+            "superseded thumbnail work is cancelled"
+        );
+        assert!(
+            !Arc::ptr_eq(&state_arc, &s.quick_start_previews[0].state),
+            "a theme change prepares fresh previews"
+        );
+        // Loading thumbnails read the drawings; they never wrote them.
+        let after: Vec<Vec<u8>> = files.iter().map(|p| std::fs::read(p).unwrap()).collect();
+        assert_eq!(
+            before, after,
+            "drawing files are untouched by thumbnail loading"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn quick_start_previews_list_an_oversized_drawing_without_a_thumbnail() {
+        use crate::app::tests::state;
+        let dir = temp("qs-oversized");
+        let big = dir.join("big.rune-canvas.json");
+        std::fs::write(&big, vec![b' '; MAX_PREVIEW_BYTES as usize + 1]).unwrap();
+        let mut s = state();
+        s.recents_path = Some(dir.join("recent.json"));
+        s.recents.files = vec![RecentItem {
+            path: big.clone(),
+            at: 1,
+            title: Some("Big".into()),
+        }];
+        s.ensure_quick_start_previews();
+        assert_eq!(
+            s.quick_start_previews.len(),
+            1,
+            "the drawing is still offered"
+        );
+        assert_eq!(
+            s.quick_start_previews[0].state(),
+            THUMB_NONE,
+            "an oversized drawing gets the fallback tile, not a preview job"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn snapshot_poll_never_prepares_quick_start_previews() {
+        use crate::app::tests::state;
+        let dir = temp("qs-snapshot");
+        let file = dir.join("a.rune-canvas.json");
+        std::fs::write(&file, b"{}").unwrap();
+        let mut s = state();
+        assert!(s.snapshot_only, "the test state is a snapshot run");
+        s.recents_path = Some(dir.join("recent.json"));
+        s.recents.files = vec![RecentItem {
+            path: file,
+            at: 1,
+            title: Some("A".into()),
+        }];
+        assert!(
+            s.quick_start_visible(),
+            "the card would be eligible in a window"
+        );
+        s.files_poll();
+        assert!(
+            s.quick_start_previews.is_empty(),
+            "a snapshot run prepares no thumbnails (its headless subprocesses must not recurse)"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

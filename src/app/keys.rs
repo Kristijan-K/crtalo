@@ -156,6 +156,8 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Table => s.finish_table_edit(true),
             Modal::Tutorials if s.tutorials.selected.is_some() => s.tutorials.back(),
             Modal::Tutorials => s.close_tutorial_library(),
+            // Escape first closes the expanded model picker, then the guide.
+            Modal::Setup if s.model_picker_open => s.setup_toggle_model_picker(),
             Modal::Setup => s.close_setup_guide(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::Welcome => s.welcome_skip(),
@@ -282,7 +284,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Command('a') if ev.mods.alt && !ev.mods.shift => {
-            s.run(Command::ToggleAutomation, tx);
+            // While the Automation UI is hidden there is no editor entry point at all:
+            // Ctrl+Alt+A neither opens the panel nor falls through to select-all.
+            if crate::app::automation::SHOW_AUTOMATION_UI {
+                s.run(Command::ToggleAutomation, tx);
+            }
             true
         }
         // Ctrl+Alt+Shift+S is left unbound, so it neither saves nor opens Save As.

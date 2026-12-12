@@ -150,10 +150,19 @@ pub(super) struct Actions {
 /// The caller appends it last, on top of the canvas and the chrome:
 /// root.child(setup_wizard::view(w, h, &p, &wizard)).
 pub(super) fn view(w: f32, h: f32, p: &Palette, wizard: &SetupWizard<'_>) -> El {
+    // Setup keeps desktop type sizes at any window size: the responsive chrome scale
+    // must not shrink this dialog's text. Reflow and scrolling absorb small windows.
+    let unscaled = p.with_scale(1.0);
+    let p = &unscaled;
     let step = wizard.step.min(LAST_STEP);
     let page = STEPS[step];
     // A narrow window loses the margin first; the card's own padding keeps a readable column.
     let width = (w - 32.0).clamp(0.0, 600.0);
+    // The frame height is stable across page changes and across the model picker
+    // opening: a modest height derived only from the window, clamped to it with a
+    // margin on every side, with the page scrolling inside. Opening the bounded
+    // picker therefore never grows or recentres the frame toward the screen edges.
+    let card_height = (h - 32.0).clamp(0.0, 560.0);
     // A short window drops the hints and the progress chips first; the header still names the
     // step, and each field's placeholder keeps the short form of its hint.
     let compact = h < 560.0;
@@ -165,7 +174,7 @@ pub(super) fn view(w: f32, h: f32, p: &Palette, wizard: &SetupWizard<'_>) -> El 
     let mut card = panel(p)
         .key("setup-wizard-card")
         .w(width)
-        .max_h((h - 32.0).max(0.0))
+        .h(card_height)
         .padding(18.0)
         .gap(10.0)
         .child(header(p, page, step, wizard.actions.close));
@@ -178,7 +187,11 @@ pub(super) fn view(w: f32, h: f32, p: &Palette, wizard: &SetupWizard<'_>) -> El 
     // The page scrolls; the progress row and the footer stay in view, and the edge fades
     // while more of the page is hidden below or above.
     let card = card
-        .child(scroll_body("setup-scroll", body).scroll_edge_fade(18.0))
+        .child(
+            scroll_body("setup-scroll", body)
+                .grow(1.0)
+                .scroll_edge_fade(18.0),
+        )
         .child(footer(p, wizard, step));
     let close = wizard.actions.close;
     col()
@@ -189,8 +202,15 @@ pub(super) fn view(w: f32, h: f32, p: &Palette, wizard: &SetupWizard<'_>) -> El 
         .center()
         .role("dialog")
         .label("Set up AI and chat access")
-        // Focus stays inside and the canvas is inert; Escape closes, a stray click does not.
-        .modal(false, move |s: &mut AppState| close(s))
+        // Focus stays inside and the canvas is inert; a stray click does not close.
+        // Escape first collapses an expanded model picker, then closes the guide.
+        .modal(false, move |s: &mut AppState| {
+            if s.model_picker_open {
+                s.model_picker_open = false;
+            } else {
+                close(s);
+            }
+        })
         .child(card)
 }
 
@@ -616,10 +636,12 @@ fn model_option(
     vision: bool,
     active: bool,
 ) -> El {
-    let mut heading = row().gap(6.0).items_center().child(
+    let mut heading = row().gap(6.0).items_center().w_full().child(
         text(name.to_owned())
             .font(type_::BODY)
-            .color(if active { p.accent } else { p.ink }),
+            .color(if active { p.accent } else { p.ink })
+            .truncate()
+            .grow(1.0),
     );
     if vision {
         heading = heading.child(
@@ -1547,5 +1569,127 @@ mod tests {
         assert!(has(&rt, "setup-copy"));
         let card = rect_of(&rt, "setup-wizard-card");
         assert!(card[1] + card[3] <= 350.5, "{card:?} ends in the window");
+    }
+
+    #[test]
+    fn the_card_height_is_stable_across_steps_and_the_model_picker_opening() {
+        let closed = rt_sized(state(), 1200.0, 800.0);
+        let closed_h = rect_of(&closed, "setup-wizard-card")[3];
+
+        let mut s = state();
+        s.model_picker_open = true;
+        s.models = vec![crate::ai::Model {
+            id: "provider/a-very-long-model-name-for-testing".into(),
+            name: "A very long model name that must truncate inside the picker row".into(),
+            tools: true,
+            vision: true,
+            variants: Vec::new(),
+        }];
+        let open = rt_sized(s, 1200.0, 800.0);
+        assert!(has(&open, "setup-model-dropdown"), "the picker is expanded");
+        let open_card = rect_of(&open, "setup-wizard-card");
+        assert!(
+            (open_card[3] - closed_h).abs() < 1.0,
+            "opening the model picker grew the frame: {} -> {}",
+            closed_h,
+            open_card[3]
+        );
+        assert!(
+            open_card[1] >= 24.0 && open_card[1] + open_card[3] <= 800.0 - 24.0,
+            "the frame keeps a margin from the screen edges: {open_card:?}"
+        );
+        assert!(
+            inside_window(&open, "setup-footer", 1200.0, 800.0),
+            "the footer stays operable with the picker open"
+        );
+        let list = rect_of(&open, "setup-model-list");
+        assert!(
+            list[3] <= 205.0,
+            "the model list viewport is bounded: {list:?}"
+        );
+
+        let mut s = state();
+        s.setup.step = 1;
+        let second = rt_sized(s, 1200.0, 800.0);
+        let second_h = rect_of(&second, "setup-wizard-card")[3];
+        assert!(
+            (second_h - closed_h).abs() < 1.0,
+            "the second page changed the frame height: {closed_h} -> {second_h}"
+        );
+    }
+
+    fn inside_window(rt: &Runtime<AppState>, key: &str, w: f32, h: f32) -> bool {
+        let r = rect_of(rt, key);
+        r[0] >= 0.0 && r[1] >= 0.0 && r[0] + r[2] <= w && r[1] + r[3] <= h
+    }
+
+    #[test]
+    fn escape_collapses_the_model_picker_before_closing_the_guide() {
+        let mut s = state();
+        s.model_picker_open = true;
+        let mut rt = rt_sized(s, 1200.0, 800.0);
+        assert!(has(&rt, "setup-model-dropdown"));
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        rt.frame(0.05);
+        assert!(
+            !rt.state.model_picker_open,
+            "Escape collapsed the picker instead of closing the guide"
+        );
+        assert_ne!(
+            rt.state.status, "wizard closed",
+            "the guide is still open after the first Escape"
+        );
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        rt.frame(0.05);
+        assert_eq!(
+            rt.state.status, "wizard closed",
+            "a second Escape closes the guide"
+        );
+    }
+
+    #[test]
+    fn both_setup_steps_fit_920x640_and_a_very_small_window() {
+        for (w, h) in [(920.0, 640.0), (420.0, 350.0)] {
+            let mut s = state();
+            s.model_picker_open = true;
+            let rt = rt_sized(s, w, h);
+            let card = rect_of(&rt, "setup-wizard-card");
+            assert!(
+                card[0] >= 0.0
+                    && card[1] >= 0.0
+                    && card[0] + card[2] <= w
+                    && card[1] + card[3] <= h,
+                "{w}x{h}: card {card:?} escapes the window with the picker open"
+            );
+            assert!(
+                inside_window(&rt, "setup-next", w, h),
+                "{w}x{h}: Next/footer operable with the picker open"
+            );
+            assert!(
+                inside_window(&rt, "setup-close", w, h),
+                "{w}x{h}: Close operable with the picker open"
+            );
+
+            let mut s = state();
+            s.setup.step = 1;
+            s.edit_id = Some("review-start".into());
+            let mut rt = rt_sized(s, w, h);
+            let card = rect_of(&rt, "setup-wizard-card");
+            assert!(
+                card[0] + card[2] <= w && card[1] + card[3] <= h,
+                "{w}x{h}: second-page card {card:?} escapes the window"
+            );
+            // The service-start consent stays readable and reachable (scrolled to).
+            assert!(has(&rt, "setup-start-review"), "the review is present");
+            assert!(has(&rt, "setup-start-confirm"));
+            click(&mut rt, "setup-start-cancel");
+            assert!(!has(&rt, "setup-start-review"));
+        }
     }
 }

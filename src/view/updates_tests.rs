@@ -77,6 +77,7 @@ fn the_settings_check_opens_the_dialog_and_checks() {
     let mut s = state();
     s.modal = Modal::Settings;
     let mut rt = rt_sized(s, 1440.0, 900.0);
+    click(&mut rt, "settings-jump-updates");
     assert!(has(&rt, "settings-check-updates"));
     click(&mut rt, "settings-check-updates");
     assert_eq!(rt.state.modal, Modal::Updates);
@@ -89,6 +90,7 @@ fn the_settings_switch_toggles_the_launch_check() {
     s.modal = Modal::Settings;
     let mut rt = rt_sized(s, 1440.0, 900.0);
     let before = rt.state.settings.update_check_on_launch;
+    click(&mut rt, "settings-jump-updates");
     assert!(has(&rt, "settings-auto-update"));
     click(&mut rt, "settings-auto-update");
     assert_eq!(rt.state.settings.update_check_on_launch, !before);

@@ -93,6 +93,14 @@ pub(crate) fn state() -> AppState {
         menu_previews: Vec::new(),
         menu_thumbs: None,
         menu_thumbs_seen: 0,
+        quick_start_previews: Vec::new(),
+        quick_start_thumbs: None,
+        quick_start_thumbs_seen: 0,
+        quick_start_preview_sig: None,
+        quick_start_thumb_cancel: None,
+        settings_section: 0,
+        settings_theme_open: false,
+        settings_theme_search: TextEdit::new(""),
         slideshow: None,
         presentation_intro: None,
         presentation_intro_cache: std::collections::HashMap::new(),
@@ -4347,6 +4355,7 @@ fn settings_has_a_connect_button_for_each_agent_on_the_path_and_none_for_opencod
         let mut s = state();
         s.guide.testing = false;
         s.modal = Modal::Settings;
+        s.settings_section = 3; // Agent connections
         s.setup.agents = vec![crate::agents::Agent::Claude, crate::agents::Agent::Codex];
         s
     });
