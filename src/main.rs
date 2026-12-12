@@ -6,6 +6,7 @@ mod ai;
 mod app;
 mod architecture;
 mod assets;
+mod boolean_ops;
 mod bridge;
 mod camera;
 mod canvas_api;

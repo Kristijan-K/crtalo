@@ -165,6 +165,17 @@ pub fn place_scaled(e: &mut Element, original: &Element, x: f32, y: f32, w: f32,
             e.d = None;
             e.points = stroke.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
             (e.pressure, e.time_ms, e.tilt) = (Vec::new(), Vec::new(), Vec::new());
+        } else if let Some(scaled) = original.d.as_deref().and_then(|d| {
+            geometry::transform_svg_path(
+                d,
+                kurbo::Affine::new([f64::from(sx), 0.0, 0.0, f64::from(sy), 0.0, 0.0]),
+            )
+        }) {
+            // A compound path (a boolean result's rings) cannot flatten to one point list:
+            // scale its path data whole and keep every ring.
+            e.d = Some(scaled);
+            e.points.clear();
+            (e.pressure, e.time_ms, e.tilt) = (Vec::new(), Vec::new(), Vec::new());
         } else {
             e.points = original
                 .points

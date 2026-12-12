@@ -2,10 +2,13 @@
 //! elements. Both offer Tidy (no AI) and Ask AI about exactly that scope.
 use super::{Palette, button, panel, small};
 use crate::app::{AppState, Modal, Tool};
-use rune::{El, row};
+use crate::boolean_ops::BooleanOp;
+use rune::{El, col, row};
 
 const BAR_W: f32 = 412.0;
 const BAR_H: f32 = 48.0;
+/// Extra height of the boolean row under the selection bar, when the selection can combine.
+const BOOLEAN_ROW_H: f32 = 36.0;
 
 /// Mounts the bar under the region or selection (above it when there is no room), or returns
 /// `root` when there is nothing to act on or the person is busy with something else.
@@ -67,7 +70,12 @@ fn placement(
     let bar_w = (BAR_W * p.scale)
         .round()
         .min((right_edge - left_edge).max(180.0));
-    let bar_h = (BAR_H * p.scale).round().max(38.0);
+    let extra = if shows_boolean(s, bar_w, p) {
+        BOOLEAN_ROW_H
+    } else {
+        0.0
+    };
+    let bar_h = ((BAR_H + extra) * p.scale).round().max(38.0);
     let x = x0.clamp(left_edge, (right_edge - bar_w).max(left_edge));
 
     let top_bound = if super::toolbar::placement(w).y >= 60.0 {
@@ -141,6 +149,13 @@ fn region_panel(s: &AppState, at: [f32; 4], p: &Palette) -> El {
     )
 }
 
+/// Whether the selection bar grows a boolean row: a combinable selection (see
+/// AppState::can_boolean) and enough width for four buttons. On a narrow window the row is
+/// hidden and the operations stay reachable from the context menu and Alt+Shift+U/I/S/O.
+fn shows_boolean(s: &AppState, bar_w: f32, p: &Palette) -> bool {
+    s.region.is_none() && bar_w >= 330.0 * p.scale && s.can_boolean()
+}
+
 fn selection_panel(s: &AppState, at: [f32; 4], p: &Palette) -> El {
     let name = format!("Selection · {} objects", s.selected.len());
     let tidy = button(p, "Tidy", false)
@@ -149,24 +164,52 @@ fn selection_panel(s: &AppState, at: [f32; 4], p: &Palette) -> El {
     let ask = button(p, "Ask AI", true)
         .key("selection-ai")
         .on_press(|s: &mut AppState| s.ask_ai_in_scope());
+    let main = row()
+        .gap(p.sp(8.0).max(4.0))
+        .items_center()
+        .w_full()
+        .child(small(p, name).key("selection-label").truncate().grow(1.0))
+        .child(tidy)
+        .child(ask)
+        .child(
+            button(p, "×", false)
+                .key("selection-clear")
+                .label("Clear selection")
+                .on_press(|s: &mut AppState| s.clear_selection()),
+        );
+    if !shows_boolean(s, at[2], p) {
+        return frame(p, "selection-bar", at, main.h_full());
+    }
+    let mut boolean_row = row()
+        .gap(p.sp(6.0).max(3.0))
+        .items_center()
+        .w_full()
+        .child(small(p, "Shape").key("selection-boolean-label"));
+    for op in BooleanOp::ALL {
+        boolean_row = boolean_row.child(boolean_button(p, *op));
+    }
     frame(
         p,
         "selection-bar",
         at,
-        row()
-            .gap(p.sp(8.0).max(4.0))
-            .items_center()
+        col()
+            .w_full()
             .h_full()
-            .child(small(p, name).key("selection-label").truncate().grow(1.0))
-            .child(tidy)
-            .child(ask)
-            .child(
-                button(p, "×", false)
-                    .key("selection-clear")
-                    .label("Clear selection")
-                    .on_press(|s: &mut AppState| s.clear_selection()),
-            ),
+            .gap(p.sp(4.0).max(2.0))
+            .child(main.h((BAR_H * p.scale).round().max(38.0) - 8.0))
+            .child(boolean_row.h((BOOLEAN_ROW_H * p.scale).round().max(28.0) - 4.0)),
     )
+}
+
+/// One boolean operation button in the selection bar's second row.
+fn boolean_button(p: &Palette, op: BooleanOp) -> El {
+    let key = format!("selection-boolean-{}", op.name());
+    button(p, op.label(), false)
+        .key(key)
+        .label(format!("{} shapes", op.label()))
+        .on_press(move |s: &mut AppState| {
+            s.boolean_selected(op);
+        })
 }
 
 #[cfg(test)]
@@ -305,5 +348,86 @@ mod tests {
         s.selected = vec!["a".into(), "b".into()];
         s.modal = crate::app::Modal::Settings;
         assert!(!has(&rt_for(s), "selection-bar"), "a modal covers it");
+    }
+
+    #[test]
+    fn two_combinable_shapes_get_boolean_buttons_that_apply() {
+        let mut s = three_boxes();
+        // Move b exactly onto a so the union is one piece.
+        let a_at = {
+            let a = s
+                .store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == "a")
+                .unwrap();
+            (a.x, a.y)
+        };
+        let b = s
+            .store
+            .document
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "b")
+            .unwrap();
+        b.x = a_at.0;
+        b.y = a_at.1;
+        let mut rt = rt_for(s);
+        select(&mut rt, &["a", "b"]);
+        assert!(has(&rt, "selection-boolean-label"));
+        for key in [
+            "selection-boolean-union",
+            "selection-boolean-intersect",
+            "selection-boolean-subtract",
+            "selection-boolean-xor",
+        ] {
+            assert!(has(&rt, key), "{key} is on the bar");
+        }
+        click(&mut rt, "selection-boolean-union");
+        let ids: Vec<&str> = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(ids.len(), 2, "one result plus the unselected box: {ids:?}");
+        assert!(rt.state.status.starts_with("Union"), "{}", rt.state.status);
+        assert!(rt.state.store.undo(), "the union is one undo step");
+    }
+
+    #[test]
+    fn no_boolean_row_without_two_combinable_shapes() {
+        let mut lone = rt_for(three_boxes());
+        select(&mut lone, &["a"]);
+        assert!(!has(&lone, "selection-bar"));
+        assert!(!has(&lone, "selection-boolean-union"));
+
+        let mut rt = rt_for(three_boxes());
+        select(&mut rt, &["a", "b"]);
+        assert!(
+            has(&rt, "selection-boolean-union"),
+            "two shapes can combine"
+        );
+
+        // With b locked from the start only one operand remains: the bar stays, the row never comes.
+        let mut locked_state = three_boxes();
+        locked_state
+            .store
+            .document
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "b")
+            .unwrap()
+            .locked = true;
+        let mut locked_rt = rt_for(locked_state);
+        select(&mut locked_rt, &["a", "b"]);
+        assert!(has(&locked_rt, "selection-bar"), "the bar itself stays");
+        assert!(
+            !has(&locked_rt, "selection-boolean-union"),
+            "one operand cannot combine"
+        );
     }
 }

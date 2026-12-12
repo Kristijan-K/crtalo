@@ -286,6 +286,10 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             ("Ctrl+Shift+L", "Lock / unlock"),
                             ("Ctrl+Shift+H", "Hide / show"),
                             ("Alt+Arrows", "Align / move lane"),
+                            (
+                                "Alt+Shift+U / I / S / O",
+                                "Union / Intersect / Subtract / XOR shapes",
+                            ),
                         ],
                     ))
                     .child(group(

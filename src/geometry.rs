@@ -1683,8 +1683,8 @@ fn segment_distance(p: Point, a: Point, b: Point) -> f32 {
     distance(p, [a[0] + t * dx, a[1] + t * dy])
 }
 
-/// Nonzero winding, the rule fills are drawn with.
-pub fn inside(p: Point, polygon: &[Point]) -> bool {
+/// The winding number of a point around one ring: non-zero inside, signed by direction.
+pub fn winding(p: Point, polygon: &[Point]) -> i32 {
     let mut winding = 0;
     for (i, a) in polygon.iter().enumerate() {
         let b = polygon[(i + 1) % polygon.len()];
@@ -1695,7 +1695,19 @@ pub fn inside(p: Point, polygon: &[Point]) -> bool {
             }
         }
     }
-    winding != 0
+    winding
+}
+
+/// Nonzero winding, the rule fills are drawn with.
+pub fn inside(p: Point, polygon: &[Point]) -> bool {
+    winding(p, polygon) != 0
+}
+
+/// Whether a point lies in a compound region under the non-zero rule: inside an outer ring
+/// and not in a hole wound against it, or inside an island within a hole. This is the fill
+/// the renderer paints, so a boolean result's hole does not take a click.
+pub fn inside_compound(p: Point, regions: &[Vec<Point>]) -> bool {
+    regions.iter().map(|r| winding(p, r)).sum::<i32>() != 0
 }
 
 /// Whether a point is on an element, with `slack` world units of tolerance.
@@ -1709,7 +1721,7 @@ pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
             .iter()
             .flat_map(|s| s.windows(2))
             .any(|w| segment_distance(p, w[0], w[1]) <= reach)
-            || (has_fill(e, index.version) && regions_of(e, &strokes).iter().any(|r| inside(p, r)));
+            || (has_fill(e, index.version) && inside_compound(p, &regions_of(e, &strokes)));
         if body || !is_connector(e) {
             return body;
         }

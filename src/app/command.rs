@@ -2,6 +2,7 @@
 //! press and shortcut goes through, so the chrome agent's UI only needs to call `AppState::run`
 //! and `AppState::can`.
 use super::{AppState, Modal};
+use crate::boolean_ops::BooleanOp;
 use crate::scene::{Align, Arrowhead, Brush, Dash, Element, FillStyle, Font, Hand, Route, Style};
 
 /// The active tool: what a canvas gesture does. Replaces the old three-way `Mode`.
@@ -336,6 +337,9 @@ pub enum Command {
     },
     Group,
     Ungroup,
+    /// Combine the selected closed shapes (union, intersect, subtract or xor). See
+    /// `crate::boolean_ops` for the geometry and `boolean.rs` for the selection rules.
+    Boolean(BooleanOp),
     Lock,
     Unlock,
     Hide,
@@ -415,6 +419,7 @@ impl AppState {
             Command::SelectAll => !busy && !self.store.document.elements.is_empty(),
             Command::CycleSelection { .. } => !busy && !self.store.document.elements.is_empty(),
             Command::Group => !busy && self.can_group(),
+            Command::Boolean(_) => !busy && self.can_boolean(),
             Command::SaveStamp => !busy && self.selected_any(|e| e.kind != "scene"),
             Command::Ungroup => !busy && self.selected_any(|e| e.group.is_some()),
             Command::Align(_) => !busy && self.unlocked_selected_count() >= 2,
@@ -462,6 +467,9 @@ impl AppState {
             }
             Command::CycleSelection { backward } => self.cycle_selection(backward),
             Command::Group => self.group_selected(),
+            Command::Boolean(op) => {
+                self.boolean_selected(op);
+            }
             Command::SaveStamp => self.begin_save_stamp(),
             Command::RenumberPins => self.renumber_pins_selected(),
             Command::StopTracing => self.stop_tracing_selected(),

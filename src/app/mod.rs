@@ -1,6 +1,7 @@
 //! The editor's state. Behaviour lives in the sibling modules.
 pub mod annotate;
 mod assist;
+pub mod boolean;
 mod changes;
 pub mod chart;
 mod clipboard;
@@ -48,6 +49,10 @@ pub use jobs::{Job, JobHolder, JobState};
 pub use replay_bar::{ReplayBar, Speed};
 // Command and Align2 are the chrome agent's entry point into this module; re-exported for a
 // bin crate, where unused_imports cannot see a consumer outside this tree.
+/// The boolean operation a `Command::Boolean` carries, re-exported for callers outside the
+/// app module (the command palette and tool surfaces).
+#[allow(unused_imports)]
+pub use crate::boolean_ops::BooleanOp;
 #[allow(unused_imports)]
 pub use command::{Align2, Command, Defaults, Tool};
 pub use document::{ExportFormat, close, close_request};

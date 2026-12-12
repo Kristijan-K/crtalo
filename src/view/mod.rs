@@ -34,6 +34,7 @@ mod updates;
 mod updates_tests;
 
 use crate::app::{Align2, AppState, Command, Modal, Popover};
+use crate::boolean_ops::BooleanOp;
 use crate::render::{Theme, overlay};
 use crate::themes::Chrome;
 use rune::tok::{self, type_};
@@ -739,6 +740,10 @@ const MENU: &[(&str, Command)] = &[
     ("Send to back", Command::SendToBack),
     ("Group", Command::Group),
     ("Ungroup", Command::Ungroup),
+    ("Union shapes", Command::Boolean(BooleanOp::Union)),
+    ("Intersect shapes", Command::Boolean(BooleanOp::Intersect)),
+    ("Subtract shapes", Command::Boolean(BooleanOp::Subtract)),
+    ("XOR shapes", Command::Boolean(BooleanOp::Xor)),
     ("Lock", Command::Lock),
     ("Unlock", Command::Unlock),
     ("Hide", Command::Hide),
