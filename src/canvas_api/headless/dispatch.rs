@@ -157,6 +157,15 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
         {
             windows.remove(&id);
         }
+        // The window generated this get_state's capabilities from its own
+        // process; this gateway is the other scripting gate and the server
+        // that advertised tools/list to the client, so overlay both halves
+        // here. The window's engine/runtime scripting facts stay untouched.
+        let answer = if name == "get_state" {
+            canvas_api::registry::overlay_live_gateway_answer(answer, script::enabled())
+        } else {
+            answer
+        };
         return Ok(answer);
     }
     if canvas_api::registry::find(name).is_some_and(|e| e.revision.headless_revision())

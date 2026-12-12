@@ -505,6 +505,8 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
 type Outcome = Result<ToolResult, Problems>;
 
 #[cfg(test)]
+mod capabilities_tests;
+#[cfg(test)]
 mod compat_tests;
 
 #[cfg(test)]
