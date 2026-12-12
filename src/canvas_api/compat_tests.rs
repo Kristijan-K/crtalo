@@ -32,6 +32,7 @@ fn every_editing_tool_is_refused_with_the_editor_message() {
         "callouts",
         "layout_align",
         "tidy",
+        "auto_layout",
         "diagram",
         "picture",
         "edit_content",
