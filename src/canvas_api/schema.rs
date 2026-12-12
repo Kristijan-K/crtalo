@@ -1033,6 +1033,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             })
         })
         .collect();
+    out.push(super::auto_layout::tool_value(profile));
     if profile == Profile::Headless && super::script::enabled() {
         out.push(script_tool());
     }
@@ -1211,11 +1212,12 @@ mod tests {
         // finish accept, and by about 50 more for align on each shapes item (left, center or right),
         // and about 500 bytes for the saved presentation intro settings and guidance. The caps
         // grew by about 1,000 bytes for get_state query paging and canvas.query in the script
-        // tool (the query filters, offset, limit and projection).
+        // tool (the query filters, offset, limit and projection), and then for auto_layout
+        // (its schema is built in auto_layout.rs).
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 39_500, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 42_500, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 48_000,
+            size(Profile::Headless) <= 51_000,
             "{}",
             size(Profile::Headless)
         );

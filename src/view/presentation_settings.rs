@@ -2,15 +2,21 @@
 //! File, from the Scenes panel's Settings button, and from a scene's Speaker notes button.
 //! Every control here writes the drawing's saved slide settings (one undo step each, through the
 //! same AppState methods the presenter HUD and the Scenes panel use), so the live preview below
-//! is simply the current state re-read. Speaker notes are private authoring data: they are
-//! edited here, saved on the scene, never painted or exported, and shown during a presentation
-//! only when the presenter deliberately turns them on (saved default, or N / the HUD button).
-use super::scenes::scene_thumb;
+//! is simply the current state re-read, drawn by the real renderer at miniature size (see
+//! scene_preview.rs) with an inline replay of the slide's transition and intro. Speaker notes
+//! are private authoring data: they are edited here, saved on the scene, never painted or
+//! exported, and shown during a presentation only when the presenter deliberately turns them
+//! on (saved default, or N / the HUD button), and then on the presenting screen, where the
+//! audience there can see them too.
+use super::scene_preview::{SlidePicture, fit_rect, framed_picture, scene_preview};
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::AppState;
+use crate::app::presentation_motion::MotionFrame;
 use crate::scene::{PresentControls, SlideSettings, Transition};
 use crate::scenes;
+use crate::themes::Chrome;
 use rune::{Color, El, Key, col, el, row, text};
+use std::time::Instant;
 
 fn heading(p: &Palette, label: &str) -> El {
     small(p, label).key(format!(
@@ -77,12 +83,55 @@ fn summary_line(
     )
 }
 
-pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+/// The live preview's picture: the motion preview's frame while one runs for this slide,
+/// else the slide's finished miniature, rendered by the real canvas renderer either way.
+#[allow(clippy::too_many_arguments)]
+fn preview_picture(
+    s: &AppState,
+    scene_id: &str,
+    pic: Option<&SlidePicture>,
+    motion: Option<&MotionFrame>,
+    w: f32,
+    h: f32,
+    p: &Palette,
+    canvas: Option<Chrome>,
+) -> El {
+    if let Some(frame) = motion {
+        let viewport = fit_rect(frame.rect, [w, h]);
+        let doc = frame.document.as_ref().unwrap_or(&s.store.document);
+        return framed_picture(
+            doc,
+            s,
+            &viewport,
+            w,
+            h,
+            p,
+            canvas,
+            frame.only.as_ref(),
+            &format!("scene-thumb-{scene_id}"),
+        );
+    }
+    match pic {
+        Some(pic) => scene_preview(s, scene_id, pic, w, h, p, canvas),
+        None => el().key(format!("scene-thumb-{scene_id}")).w(w).h(h),
+    }
+}
+
+pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<Chrome>) -> El {
     let slides = s.store.document.meta.slides.clone().unwrap_or_default();
     let found = scenes::scenes(&s.store.document);
     let default_time = scenes::slide_default(&s.store.document);
     let shown_time = scenes::slide_seconds(None, None, default_time);
     let preview = preview_index(s).and_then(|i| found.get(i));
+    // One assignment pass for every miniature in the panel, so rebuilding a thumbnail after an
+    // edit never re-walks the document per row.
+    let pics = SlidePicture::all(&s.store.document, &found);
+    // The motion preview's current frame for the previewed slide, computed once for the picture
+    // and its status line; None (the finished miniature) when no preview is running.
+    let motion_frame = s.presentation_motion_frame_at(Instant::now()).filter(|_| {
+        s.presentation_motion()
+            .is_some_and(|m| preview.is_some_and(|sc| m.scene_id == sc.id))
+    });
 
     // Live preview: reads the very state the controls below change, so every press repaints it.
     let mut preview_card = col().key("presentation-live-preview").gap(6.0).w_full();
@@ -101,7 +150,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                 .gap(10.0)
                 .items_center()
                 .w_full()
-                .child(scene_thumb(s, &scene.id, 160.0, 100.0, p))
+                .child(preview_picture(s, &scene.id, pics.get(i), motion_frame.as_ref(), 240.0, 150.0, p, canvas))
                 .child(
                     col()
                         .grow(1.0)
@@ -127,16 +176,16 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                         .child(small(
                             p,
                             match notes {
-                                Some(_) => "Speaker notes saved (private)",
+                                Some(_) => "Speaker notes saved (never exported)",
                                 None => "No speaker notes",
                             },
                         ))
                         .child(small(
                             p,
                             if slides.show_notes {
-                                "Notes will show while presenting"
+                                "Notes will show on this screen while presenting — the audience there can see them too"
                             } else {
-                                "Notes hidden while presenting (N shows them)"
+                                "Notes hidden while presenting (N shows them on this screen)"
                             },
                         )),
                 ),
@@ -161,6 +210,14 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                 }),
         )
         .child(
+            button(p, "Replay motion", false)
+                .key("presentation-motion-play")
+                .label("Play this slide's transition and intro here")
+                .help("Play this slide's transition and intro here, at the saved timings")
+                .opacity(if preview.is_none() { 0.4 } else { 1.0 })
+                .on_press(|s: &mut AppState| s.start_presentation_motion_preview()),
+        )
+        .child(
             button(p, "Present (F5)", true)
                 .key("presentation-present")
                 .label("Present from the first slide")
@@ -168,6 +225,19 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                 .on_press_tx(|s: &mut AppState, tx| s.start_presenting(tx)),
         );
     preview_card = preview_card.child(preview_buttons);
+    if let Some(frame) = motion_frame.as_ref() {
+        preview_card = preview_card.child(
+            small(
+                p,
+                format!(
+                    "Motion preview · {} · {:.1}s total",
+                    frame.phase.label(),
+                    frame.total.as_secs_f32()
+                ),
+            )
+            .key("presentation-motion-status"),
+        );
+    }
 
     // Timing.
     let controls_row = row()
@@ -345,9 +415,9 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     // Speaker notes for the previewed slide.
     let mut notes_section = col().gap(6.0).w_full()
         .child(heading(p, "SPEAKER NOTES"))
-        .child(small(p, "Private presenter notes for each slide. They are saved with the drawing, never painted or exported, and stay hidden while presenting unless you show them deliberately."))
+        .child(small(p, "Private presenter notes for each slide. They are saved with the drawing, never painted or exported, and stay hidden while presenting unless you show them deliberately. When shown, they appear on the presenting screen, so the audience there can see them too; they are never in the slide picture.").w_full().wrap())
         .child(row().gap(4.0).items_center()
-            .child(toggle(p, "presentation-show-notes", "Show notes while presenting", "Start presentations with speaker notes showing on this screen (off by default; N toggles them for one presentation, unsaved)", slides.show_notes).on_press(|s: &mut AppState| s.toggle_show_notes())));
+            .child(toggle(p, "presentation-show-notes", "Show notes on this screen while presenting", "Start presentations with speaker notes showing on the presenting screen, where the audience can see them too (off by default; N toggles them for one presentation, unsaved)", slides.show_notes).on_press(|s: &mut AppState| s.toggle_show_notes())));
     if let Some((i, scene)) = preview_index(s).zip(preview) {
         let id = scene.id.clone();
         let name = scene
@@ -439,7 +509,10 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                 .py(4.0)
                 .radius(6.0)
                 .fill(if selected { p.wash } else { Color::TRANSPARENT })
-                .child(scene_thumb(s, &id, 64.0, 40.0, p))
+                .child(match pics.get(i) {
+                    Some(pic) => scene_preview(s, &id, pic, 64.0, 40.0, p, canvas),
+                    None => el().key(format!("scene-thumb-{id}")).w(64.0).h(40.0),
+                })
                 .child(
                     col()
                         .grow(1.0)

@@ -273,7 +273,14 @@ fn layer_row(s: &AppState, p: &Palette, slot: RowSlot) -> El {
 }
 
 /// The floating layers panel, toggled by the chrome's "Layers" button.
-pub(super) fn panel_view(root: El, s: &AppState, h: f32, minimap_shown: bool, p: &Palette) -> El {
+pub(super) fn panel_view(
+    root: El,
+    s: &AppState,
+    h: f32,
+    minimap_shown: bool,
+    p: &Palette,
+    canvas: Option<crate::themes::Chrome>,
+) -> El {
     if !s.layers_panel {
         return root;
     }
@@ -324,7 +331,7 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, minimap_shown: bool, p:
         body = body.child(small(p, "No objects yet"));
     }
     if s.scenes_layer {
-        body = body.child(super::scenes::section(s, p));
+        body = body.child(super::scenes::section(s, p, canvas));
     }
     let list = body;
     let panel_w = panel_width(p.scale);

@@ -1,6 +1,6 @@
 {
   "title": "Dashboard with a table linked to two charts",
-  "about": "Places an editable sales table, links a bar chart and a line chart to it with data_from so both read the table live, edits the Q4 cell with edit_content (both charts move, no chart call needed), reads the chart summary back, corrects the KPI cards to match, and binds a callout to the Q4 data point. KPI cards are plain shapes, so keeping their text in step is a revise style label edit.",
+  "about": "Places an editable sales table, links a bar chart and a line chart to it with data_from so both read the table live, edits the Q4 cell with edit_content (both charts move, no chart call needed), reads the chart summary back, corrects the KPI cards to match, and binds a callout arrow from the Q4 bar to a note box in the clear band under the KPI cards. The bar carries no value labels, so the arrow lands exactly on the top of the edited bar; the numbers live in the table and the KPI cards. KPI cards are plain shapes, so keeping their text in step is a revise style label edit.",
   "calls": [
     {
       "note": "Open a diagram canvas sized for a dashboard",
@@ -11,14 +11,14 @@
         "brief": "operations dashboard: one sales table drives a bar chart and a line chart, with KPI cards",
         "mode": "diagram",
         "size": [
-          1600,
-          1000
+          1500,
+          950
         ],
         "theme": "light"
       }
     },
     {
-      "note": "Dashboard title and the live-link promise",
+      "note": "Dashboard title and the live-link promise, set large enough to read at export size",
       "tool": "shapes",
       "arguments": {
         "id": "$drawing",
@@ -28,35 +28,35 @@
             "id": "dash_title",
             "kind": "text",
             "at": [
-              60,
-              36
+              50,
+              28
             ],
             "box": [
-              1000,
-              56
+              1150,
+              54
             ],
             "label": "Spring operations dashboard",
-            "font_size": 36
+            "font_size": 40
           },
           {
             "id": "dash_sub",
             "kind": "text",
             "at": [
-              60,
-              100
+              50,
+              94
             ],
             "box": [
-              1200,
+              1350,
               36
             ],
             "label": "One table drives both charts: edit a cell and the charts move.",
-            "font_size": 20
+            "font_size": 22
           }
         ]
       }
     },
     {
-      "note": "KPI cards across the top; the Q4 card label is corrected after the table edit below",
+      "note": "KPI cards across the top at readable size; the Q4 and growth card labels are corrected after the table edit below",
       "tool": "shapes",
       "arguments": {
         "id": "$drawing",
@@ -66,82 +66,85 @@
             "id": "kpi_q4",
             "kind": "rect",
             "at": [
-              60,
-              150
+              50,
+              146
             ],
             "box": [
-              300,
-              84
+              420,
+              92
             ],
             "label": "Q4 sales - 185k",
             "color": "#1971c2",
-            "fill": "#e7f5ff"
+            "fill": "#e7f5ff",
+            "font_size": 24
           },
           {
             "id": "kpi_target",
             "kind": "rect",
             "at": [
-              390,
-              150
+              490,
+              146
             ],
             "box": [
-              300,
-              84
+              420,
+              92
             ],
             "label": "Q4 target - 180k",
             "color": "#e03131",
-            "fill": "#ffe3e3"
+            "fill": "#ffe3e3",
+            "font_size": 24
           },
           {
             "id": "kpi_growth",
             "kind": "rect",
             "at": [
-              720,
-              150
+              930,
+              146
             ],
             "box": [
-              300,
-              84
+              520,
+              92
             ],
             "label": "Q1 to Q4 growth - live below",
             "color": "#2f9e44",
-            "fill": "#ebfbee"
+            "fill": "#ebfbee",
+            "font_size": 24
           }
         ]
       }
     },
     {
-      "note": "The editable table that both charts read from (data_from)",
+      "note": "The editable table that both charts read from (data_from), filling the left column beside the bar chart",
       "tool": "place",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
         "element_id": "metrics",
         "at": [
-          60,
-          280
+          50,
+          312
         ],
         "box": [
-          620,
-          250
+          480,
+          300
         ],
         "table": "Quarter,2026,Target\nQ1,140,130\nQ2,160,150\nQ3,171,165\nQ4,185,180"
       }
     },
     {
-      "note": "Bar chart linked live to the metrics table",
+      "note": "Bar chart linked live to the metrics table; value labels are off so the callout arrow below lands exactly on the bar top, not on a number",
       "tool": "place",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
         "element_id": "sales_bar",
         "at": [
-          740,
-          270
+          565,
+          312
         ],
         "box": [
-          800,
-          380
+          885,
+          603
         ],
         "chart": {
           "type": "bar",
@@ -151,7 +154,7 @@
             "min": 0
           },
           "data_from": "metrics",
-          "labels": "values",
+          "labels": "none",
           "legend": "bottom",
           "grid": true,
           "look": "clean",
@@ -163,19 +166,19 @@
       }
     },
     {
-      "note": "Line chart linked to the same table",
+      "note": "Line chart linked to the same table, under the table in the left column so the page has no dead corner",
       "tool": "place",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
         "element_id": "sales_line",
         "at": [
-          740,
-          680
+          50,
+          632
         ],
         "box": [
-          800,
-          280
+          480,
+          283
         ],
         "chart": {
           "type": "line",
@@ -239,7 +242,7 @@
       }
     },
     {
-      "note": "Correct the Q4 KPI card to match the edited table",
+      "note": "Correct the Q4 and growth KPI cards to match the edited table",
       "tool": "revise",
       "arguments": {
         "id": "$drawing",
@@ -261,7 +264,33 @@
       }
     },
     {
-      "note": "Call out the edited Q4 bar, bound to its data point so it follows future table edits",
+      "note": "The callout note box, placed by hand in the clear band between the KPI cards (ending y238) and the charts (starting y312), so the bound arrow lands in empty space and covers nothing",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "note_q4",
+            "kind": "rect",
+            "at": [
+              1010,
+              248
+            ],
+            "box": [
+              360,
+              58
+            ],
+            "label": "Table edit: Q4 185 to 210",
+            "color": "#1971c2",
+            "fill": "#e7f5ff",
+            "font_size": 21
+          }
+        ]
+      }
+    },
+    {
+      "note": "Callout bound to the Q4 data point and to the note box above: the arrow tip lands on the top edge of the edited bar and follows future table edits",
       "tool": "callouts",
       "arguments": {
         "id": "$drawing",
@@ -270,7 +299,7 @@
           {
             "on": "sales_bar",
             "mark": "2026/Q4",
-            "note": "Table edit: 185 to 210"
+            "to": "note_q4"
           }
         ]
       }
@@ -300,7 +329,7 @@
         "id": "$drawing",
         "format": "png",
         "crop": "page",
-        "width": 1600,
+        "width": 1500,
         "theme": "light"
       }
     }

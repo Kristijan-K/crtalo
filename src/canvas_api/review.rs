@@ -3,7 +3,7 @@ use super::geometry::{self, Rect};
 use super::{Draft, Mode, Profile, colour};
 use crate::scene::{Element, FillStyle, Hand, Stage};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 fn freehand(e: &Element) -> bool {
     e.kind == "freehand" && e.style.stroke != "transparent"
@@ -20,11 +20,12 @@ pub fn strokes(draft: &Draft, ids: &[String]) -> Vec<Value> {
     let mut straight = Vec::new();
     let mut sparse = Vec::new();
     let mut open = Vec::new();
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     for e in draft
         .document
         .elements
         .iter()
-        .filter(|e| ids.contains(&e.id) && freehand(e))
+        .filter(|e| wanted.contains(e.id.as_str()) && freehand(e))
     {
         if e.style.fill_style != FillStyle::None && e.style.fill != "transparent" && !e.closed {
             open.push(e.id.clone());
@@ -74,13 +75,15 @@ pub fn off_canvas(draft: &Draft, ids: &[String]) -> Vec<Value> {
     if draft.mode == Mode::Tidy {
         return Vec::new();
     }
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let index = crate::geometry::Index::new(&draft.document);
     let out: Vec<String> = draft
         .document
         .elements
         .iter()
-        .filter(|e| ids.contains(&e.id))
+        .filter(|e| wanted.contains(e.id.as_str()))
         .filter(|e| {
-            let b = geometry::element_bounds(&draft.document, e);
+            let b = geometry::element_bounds_with(&index, e);
             !geometry::inside(b, draft.canvas, 2.0)
         })
         .map(|e| e.id.clone())

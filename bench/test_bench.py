@@ -134,6 +134,45 @@ class ExampleReferencesTest(unittest.TestCase):
         self.assertTrue(any("expected_failures" in p for p in problems), problems)
 
 
+class ScreenshotFixtureTest(unittest.TestCase):
+    """The screenshot example annotates a real staged app window, not the
+    generated solid block: the fixture is a committed PNG under
+    bench/fixtures, declared per example as an image name.
+    """
+
+    def test_screenshot_example_declares_the_staged_app_fixture(self):
+        expectations = json.loads((HERE / "expectations.json").read_text())
+        self.assertEqual(expectations["screenshot-pins-callouts"].get("image"), "app-screenshot.png")
+        fixture = HERE / "fixtures" / "app-screenshot.png"
+        self.assertTrue(fixture.exists(), fixture)
+        self.assertTrue(images.is_png(fixture))
+        width, height, _px = images.decode_png_file(fixture)
+        self.assertEqual((width, height), (1120, 700))
+        stats = images.png_stats(fixture)
+        self.assertFalse(stats["blank"])
+        # A real app window, not a two-colour block: many sampled colours.
+        self.assertGreaterEqual(stats["sampled_distinct_colours"], 20)
+        self.assertGreater(stats["ink_coverage"], 0.02)
+        self.assertLess(stats["ink_coverage"], 0.8)
+
+    def test_declared_image_is_staged_into_the_run_root(self):
+        fixture = HERE / "fixtures" / "app-screenshot.png"
+        with tempfile.TemporaryDirectory() as tmp:
+            staged = runner._stage_example_image({"image": "app-screenshot.png"}, tmp)
+            self.assertEqual(staged.name, "screenshot.png")
+            self.assertEqual(staged.read_bytes(), fixture.read_bytes())
+            # No declaration: the generated tiny block (annotate examples).
+            tiny = runner._stage_example_image({}, pathlib.Path(tmp) / "other")
+            width, height, _px = images.decode_png_file(tiny)
+            self.assertEqual((width, height), (400, 240))
+
+    def test_bad_image_declaration_is_reported(self):
+        spec = {"calls": []}
+        for bad in ("../secret.png", "missing-fixture.png", "not-a-png.jpg"):
+            expect = {"reference": {"png": "x.png"}, "image": bad}
+            problems = runner._validate_expectation_bits("demo", spec, expect)
+            self.assertTrue(any("image" in p for p in problems), (bad, problems))
+
 class ExpectedFailuresTest(unittest.TestCase):
     def _record(self, calls):
         return {"meta": {"elements": 3, "looks": 0, "model_called": False, "script_tool_listed": True},

@@ -98,6 +98,54 @@
       "png": "cloud-architecture.png"
     }
   },
+  "auto-layout-diagram": {
+    "assertions": [
+      {"op": "eq", "path": "meta.failed_calls", "value": 0},
+      {"op": "eq", "path": "meta.model_called", "value": false},
+      {"op": "eq", "path": "meta.warning_count", "value": 0},
+      {"op": "ge", "path": "meta.looks", "value": 2},
+      {"op": "eq", "path": "meta.tool_counts.auto_layout", "value": 2},
+      {"op": "eq", "path": "meta.tool_counts.shapes", "value": 1},
+      {"op": "eq", "path": "results[3].result.preview", "value": true},
+      {"op": "eq", "path": "results[3].result.kind", "value": "flow"},
+      {"op": "eq", "path": "results[3].result.direction", "value": "tb"},
+      {"op": "ge", "path": "results[3].result.changed", "value": 40},
+      {"op": "eq", "path": "results[3].result.revision", "value": 1},
+      {"op": "eq", "path": "results[4].result.revision", "value": 2},
+      {"op": "contains", "path": "results[3].result.moved", "value": "gateway"},
+      {"op": "contains", "path": "results[3].result.moved", "value": "orders_db"},
+      {"op": "exists", "path": "results[3].result.positions.gateway"},
+      {"op": "exists", "path": "results[3].result.routes.e01"},
+      {"op": "eq", "path": "results[4].result.preview", "value": false},
+      {"op": "eq", "path": "results[4].result.kind", "value": "flow"},
+      {"op": "contains", "path": "results[4].result.moved", "value": "gateway"},
+      {"op": "contains", "path": "results[4].result.moved", "value": "identity_db"},
+      {"op": "contains", "path": "results[4].result.rerouted", "value": "e01"},
+      {"op": "contains", "path": "results[4].result.rerouted", "value": "e35"},
+      {"op": "eq", "path": "results[4].result.layout_warnings", "value": []},
+      {"op": "eq", "path": "results[6].result.finished", "value": true},
+      {"op": "contains", "path": "document.elements[*].bindings.start_id", "value": "gateway"},
+      {"op": "contains", "path": "document.elements[*].bindings.end_id", "value": "orders_db"},
+      {"op": "contains", "path": "document.elements[*].bindings.start_id", "value": "payments"},
+      {"op": "contains", "path": "document.elements[*].bindings.end_id", "value": "cdn"}
+    ],
+    "labels_present": [
+      "API gateway",
+      "Orders DB",
+      "Recommendations"
+    ],
+    "min_elements": 78,
+    "min_looks": 2,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "reference": {
+      "max_differing_share": 0.03,
+      "pixel_tolerance": 12,
+      "png": "auto-layout-diagram.png"
+    }
+  },
   "dashboard-linked-charts": {
     "assertions": [
       {
@@ -129,10 +177,16 @@
         "op": "contains",
         "path": "results[8].result.full_elements[*].chart_summary.datums[*]",
         "value": "2026/Q4"
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].label",
+        "value": "Table edit: Q4 185 to 210"
       }
     ],
     "labels_present": [
-      "Q4 sales - 210k"
+      "Q4 sales - 210k",
+      "Q1 to Q4 growth - 140 to 210"
     ],
     "min_elements": 8,
     "min_looks": 2,
@@ -526,13 +580,28 @@
         "op": "eq",
         "path": "meta.tool_counts.callouts",
         "value": 1
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].kind",
+        "value": "image"
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].label",
+        "value": "Orders DB cylinder under it"
       }
     ],
-    "labels_present": [
-      "Centre of the dark block",
-      "Top edge of the dark block"
+    "image": "app-screenshot.png",
+    "kinds_present": [
+      "image"
     ],
-    "min_elements": 8,
+    "labels_present": [
+      "API service box",
+      "Floating toolbar",
+      "Zoom pill"
+    ],
+    "min_elements": 11,
     "min_looks": 2,
     "must_export": [
       "png"
@@ -575,13 +644,36 @@
         "op": "contains",
         "path": "results[4].result.full_elements[*].style.fill",
         "value": "#e7f5ff"
+      },
+      {
+        "op": "contains",
+        "path": "results[3].result.value.queues",
+        "value": "queue"
+      },
+      {
+        "op": "contains",
+        "path": "results[3].result.value.services",
+        "value": "worker"
+      },
+      {
+        "op": "contains",
+        "path": "results[3].result.value.data",
+        "value": "cache"
+      },
+      {
+        "op": "contains",
+        "path": "results[4].result.full_elements[*].style.fill",
+        "value": "#f3f0ff"
       }
     ],
     "labels_present": [
       "API service",
-      "Orders DB"
+      "Orders DB",
+      "Worker service",
+      "Cache DB",
+      "cache reads"
     ],
-    "min_elements": 9,
+    "min_elements": 11,
     "min_looks": 2,
     "must_export": [
       "png"
@@ -710,7 +802,7 @@
       {
         "op": "eq",
         "path": "meta.tool_counts.callouts",
-        "value": 1
+        "value": 2
       },
       {
         "op": "eq",
@@ -721,11 +813,22 @@
         "op": "eq",
         "path": "meta.tool_counts.timeline_edit",
         "value": 1
+      },
+      {
+        "op": "contains",
+        "path": "results[6].result.timeline.source",
+        "value": "@book"
+      },
+      {
+        "op": "contains",
+        "path": "document.elements[*].label",
+        "value": "Team lead"
       }
     ],
     "labels_present": [
       "Two careers",
-      "Remote-work year"
+      "Team lead",
+      "Third milestone"
     ],
     "min_elements": 4,
     "min_looks": 2,

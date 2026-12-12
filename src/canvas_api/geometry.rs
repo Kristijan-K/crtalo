@@ -276,13 +276,24 @@ pub fn element_bounds(document: &Document, e: &Element) -> Rect {
     [e.x, e.y, e.w, e.h]
 }
 
+/// Bounds with a shared index, for passes over many elements: resolving every arrow used
+/// to build a fresh index of the whole document per arrow.
+pub fn element_bounds_with(index: &crate::geometry::Index, e: &Element) -> Rect {
+    if e.kind == "arrow" {
+        return bounds(&crate::geometry::arrow_points_with(index, e))
+            .unwrap_or([e.x, e.y, e.w, e.h]);
+    }
+    [e.x, e.y, e.w, e.h]
+}
+
 pub fn content_bounds(document: &Document) -> Option<Rect> {
+    let index = crate::geometry::Index::new(document);
     union_all(
         document
             .elements
             .iter()
             .filter(|e| !e.hidden && e.kind != "scene")
-            .map(|e| element_bounds(document, e)),
+            .map(|e| element_bounds_with(&index, e)),
     )
 }
 

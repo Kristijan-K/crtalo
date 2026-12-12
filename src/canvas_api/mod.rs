@@ -2,6 +2,7 @@
 //! docs/next/contract.md. Nothing here knows about Rune windows; rendering, files and delivery are
 //! behind [Host], so the tools can be tested as plain functions.
 pub mod args;
+pub mod auto_layout;
 mod callouts;
 mod chart_edit;
 pub mod colour;
@@ -86,6 +87,7 @@ pub const EDITOR_TOOLS: &[&str] = &[
     "stamps",
     "layout_align",
     "tidy",
+    "auto_layout",
     "timeline_edit",
     "chart_edit",
     "finish",
@@ -228,6 +230,7 @@ impl Mode {
                 "stamps",
                 "layout_align",
                 "tidy",
+                "auto_layout",
                 "timeline_edit",
                 "chart_edit",
                 "draw",
@@ -241,6 +244,7 @@ impl Mode {
                 "diagram",
                 "layout_align",
                 "tidy",
+                "auto_layout",
                 "scenes",
                 "shapes",
                 "timeline_edit",
@@ -536,7 +540,10 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
     {
         return ToolResult::error(message);
     }
-    let before = draft.clone();
+    // A checkpoint, not a clone of the draft: accepting a change moves the old document
+    // aside for rollback, and read-only calls (get_state, look, stamps) never clone two
+    // whole documents just to run.
+    let checkpoint = draft.checkpoint();
     let result = match name {
         "draw" => draw::draw(draft, &arguments, host),
         "fill" => draw::fill(draft, &arguments, host),
@@ -548,6 +555,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "diagram" => diagram::diagram(draft, &arguments, host),
         "layout_align" => shapes::layout_align(draft, &arguments, host, true),
         "tidy" => tidy::tidy_tool(draft, &arguments, host),
+        "auto_layout" => auto_layout::auto_layout_tool(draft, &arguments, host),
         "place" => place::place(draft, &arguments, host),
         "generate_image" => generate::generate_image(draft, &arguments, host),
         "pins" => pins::pins(draft, &arguments, host),
@@ -569,12 +577,14 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
     match result {
         Ok(result) => {
             if result.error {
-                *draft = before;
+                draft.rollback(checkpoint);
+            } else {
+                draft.commit_checkpoint(checkpoint);
             }
             result
         }
         Err(problems) => {
-            *draft = before;
+            draft.rollback(checkpoint);
             problems.into()
         }
     }

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" width="320" height="200">
+<rect width="320" height="200" fill="#ffffff"/>
+<text x="12" y="24" font-family="sans-serif" font-size="13" font-weight="bold" fill="#212529">Sales by quarter</text>
+<text x="12" y="40" font-family="sans-serif" font-size="9" fill="#868e9b">4 rows - 2 numeric series</text>
+<rect x="12" y="52" width="168" height="128" fill="#ffffff" stroke="#ced4da"/>
+<rect x="30" y="110" width="24" height="52" fill="#1971c2"/><rect x="66" y="96" width="24" height="66" fill="#1971c2"/><rect x="102" y="104" width="24" height="58" fill="#1971c2"/><rect x="138" y="88" width="24" height="74" fill="#1971c2"/>
+<rect x="188" y="52" width="120" height="128" fill="#ffffff" stroke="#ced4da"/>
+<rect x="188" y="52" width="120" height="18" fill="#e9ecef"/><text x="196" y="65" font-family="sans-serif" font-size="8" fill="#212529">Quarter</text><text x="244" y="65" font-family="sans-serif" font-size="8" fill="#212529">2025</text><text x="278" y="65" font-family="sans-serif" font-size="8" fill="#212529">2026</text>
+<text x="196" y="84" font-family="sans-serif" font-size="8" fill="#212529">Q1</text><text x="244" y="84" font-family="sans-serif" font-size="8" fill="#212529">120</text><text x="278" y="84" font-family="sans-serif" font-size="8" fill="#212529">140</text>
+<text x="196" y="102" font-family="sans-serif" font-size="8" fill="#212529">Q2</text><text x="244" y="102" font-family="sans-serif" font-size="8" fill="#212529">135</text><text x="278" y="102" font-family="sans-serif" font-size="8" fill="#212529">160</text>
+<text x="196" y="120" font-family="sans-serif" font-size="8" fill="#212529">Q3</text><text x="244" y="120" font-family="sans-serif" font-size="8" fill="#212529">128</text><text x="278" y="120" font-family="sans-serif" font-size="8" fill="#212529">171</text>
+<text x="196" y="138" font-family="sans-serif" font-size="8" fill="#212529">Q4</text><text x="244" y="138" font-family="sans-serif" font-size="8" fill="#212529">150</text><text x="278" y="138" font-family="sans-serif" font-size="8" fill="#212529">190</text>
+</svg>
