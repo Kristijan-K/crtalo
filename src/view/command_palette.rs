@@ -878,7 +878,8 @@ mod tests {
 
     #[test]
     fn quick_starts_show_on_blank_canvas_and_every_button_works() {
-        // Draw picks up the pen; Dismiss hides the card for good.
+        // Draw picks up the pen and hides the card while drawing; back on
+        // Select it returns, and Dismiss hides it for good.
         let mut rt = rt_sized(state(), 920.0, 700.0);
         assert!(
             has(&rt, "quick-start"),
@@ -891,8 +892,19 @@ mod tests {
         assert!(has(&rt, "quick-start-paste"));
         assert!(has(&rt, "quick-start-ai"));
         assert!(has(&rt, "quick-start-templates"));
+        assert!(has(&rt, "quick-start-dismiss"));
         click(&mut rt, "quick-start-draw");
         assert_eq!(rt.state.tool, crate::app::Tool::Pen);
+        assert!(
+            !has(&rt, "quick-start"),
+            "the card hides while the pen is out"
+        );
+        rt.update(|s, _| s.set_tool(crate::app::Tool::Select));
+        rt.frame(0.02);
+        assert!(
+            has(&rt, "quick-start-dismiss"),
+            "back on Select the card returns until dismissed"
+        );
         click(&mut rt, "quick-start-dismiss");
         assert!(rt.state.quick_start_dismissed);
         assert!(!has(&rt, "quick-start-draw"), "dismissed card is gone");

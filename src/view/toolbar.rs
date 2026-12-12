@@ -528,6 +528,9 @@ fn width_of(mode: ToolbarMode, btn: f32, gap: f32) -> f32 {
         1
     };
     // Three groups of primary tools, the More group, and Insert, separated by four rules.
+    // Trailing 8 pt matches the view's 4 pt row padding per side, and keeps the
+    // Wide bar fitting beside the five-button top-right pill at 1200 pt
+    // (see placement's RIGHT_RESERVE).
     let children = primary + extra + 1 + 4;
     primary as f32 * btn
         + 16.0
@@ -535,14 +538,16 @@ fn width_of(mode: ToolbarMode, btn: f32, gap: f32) -> f32 {
         + 66.0
         + 4.0
         + (children - 1) as f32 * gap
-        + 10.0
+        + 8.0
 }
 
 pub(super) fn placement(w: f32) -> ToolbarLayout {
     // Brand pill sits at x=20 with max_w=166 (right edge <= 186) plus breathing room.
     const LEFT_RESERVE: f32 = 194.0;
-    // Compact top-right pill holds AI | Scripts | ? | Settings (~170 pt + 20 pt margin + gap).
-    const RIGHT_RESERVE: f32 = 218.0;
+    // Top-right pill holds Ask AI | Scripts | inspector | ? | Settings (~202 pt
+    // measured with all five buttons + 20 pt right margin); the toolbar centres
+    // in what is left so the two never overlap at 1200 pt in Wide mode.
+    const RIGHT_RESERVE: f32 = 224.0;
     let btn = button_size_for(w);
     let gap = gap_for(w);
     let room = (w - LEFT_RESERVE - RIGHT_RESERVE).max(0.0);
@@ -765,7 +770,7 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
     let mut bar = row()
         .key("toolbar-row")
         .gap(gap_for(w))
-        .padding(5.0)
+        .padding(4.0)
         .items_center();
     for (i, item) in PRIMARY_TOOLS.iter().enumerate() {
         if !primary_visible(layout.mode, item.0) {
