@@ -2152,6 +2152,9 @@ fn live_commit_stays_in_editor_if_headless_saves_first() {
         summary: "live commit".into(),
         delete_ids: vec![],
         upsert_elements: vec![live],
+        components: None,
+        tokens: None,
+        named_styles: None,
     };
     assert!(
         crate::canvas_api::Scope::everything()

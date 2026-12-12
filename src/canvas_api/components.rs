@@ -183,21 +183,12 @@ fn finish(
     touched: Vec<String>,
     mut extra: Map<String, Value>,
 ) -> Outcome {
-    // Editor/live commits travel as element patches only (scene::Patch carries
-    // elements), so document-level library changes would be silently lost on
-    // the window. Refuse those ops explicitly here; headless saves whole
-    // documents and persists all of it. The registry pass will extend Patch
-    // with the library fields instead of this refusal.
-    if draft.profile != super::Profile::Headless
-        && (next.components != draft.document.components
-            || next.tokens != draft.document.tokens
-            || next.named_styles != draft.document.named_styles)
-    {
-        return Err(Problems::one(
-            "op",
-            "this components op changes masters, tokens or named styles, which the editor/live patch cannot carry yet; run it headless, or use an element-changing op (insert, update, detach) whose elements commit",
-        ));
-    }
+    // The patch carries the library sections this op changed (see
+    // Draft::patch and scene::Patch), so a masters/tokens/styles change
+    // commits on the window with its elements as one undo step. Whether it
+    // may is decided in Draft::accept through the scope check: only a
+    // whole-drawing scope may change the library, and a confined scope is
+    // refused there whole, before anything is accepted.
     draft.accept(next, None, host)?;
     let mut warnings = review::off_canvas(draft, &touched);
     warnings.extend(review::general(draft));
@@ -1820,5 +1811,219 @@ mod tests {
         ok(&mut d, json!({"op":"remove_style","element_id":id}));
         let listed = ok(&mut d, json!({"op":"list"}));
         assert!(listed["named_styles"].as_array().unwrap().is_empty());
+    }
+
+    /// A live draft on the button drawing, under a whole-drawing scope.
+    fn live_whole_draft() -> Draft {
+        let doc = Document {
+            elements: vec![
+                rect("bg", 100.0, 100.0, 160.0, 48.0, ""),
+                text_el("cap", 110.0, 106.0, "Save"),
+            ],
+            ..Document::default()
+        };
+        let mut d = Draft::new(doc, 3, Profile::Live, Mode::Diagram);
+        d.scope = Scope::everything();
+        d
+    }
+
+    fn instance_root(d: &mut Draft) -> String {
+        let listed = ok(d, json!({"op":"list"}));
+        listed["instances"][0]["root_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn library_ops_carry_through_a_live_whole_scope_to_one_undo_step() {
+        // The ops that used to be refused outright on a live draft now commit:
+        // token, style, master creation and adoption all ride the one patch.
+        let mut d = live_whole_draft();
+        let base = (*d.base).clone();
+        ok(
+            &mut d,
+            json!({"op":"define_token","name":"Brand","value":"#111111"}),
+        );
+        ok(
+            &mut d,
+            json!({"op":"define_style","name":"Alert","fill":"$Brand"}),
+        );
+        ok(
+            &mut d,
+            json!({"op":"create","name":"Button","ids":["bg","cap"],
+            "parameters":[{"name":"label","default":"Save"}]}),
+        );
+        let inserted = ok(
+            &mut d,
+            json!({"op":"insert","master":"Button","at":[400,300]}),
+        );
+        let root = inserted["root_id"].as_str().unwrap().to_owned();
+        ok(&mut d, json!({"op":"adopt","element_id":root}));
+        // A token change re-resolves the style (and the instance) with it.
+        ok(
+            &mut d,
+            json!({"op":"set_token","name":"Brand","value":"#222222"}),
+        );
+
+        let patch = d.patch("library").expect("library changes are not a no-op");
+        assert!(patch.tokens.is_some(), "token section rides along");
+        assert!(patch.components.is_some(), "master section rides along");
+        assert!(patch.named_styles.is_some(), "style section rides along");
+        assert_eq!(
+            patch.tokens.as_ref().unwrap()[0].value,
+            "#222222",
+            "the patch carries the final token value"
+        );
+
+        // The window lands it as one undoable change.
+        let mut store = crate::scene::Store::new(base.clone()).unwrap();
+        assert!(d.scope.commit_rebased(&mut store, &base, &patch).unwrap());
+        assert_eq!(store.document.tokens.len(), 1);
+        assert_eq!(store.document.components.len(), 1);
+        assert_eq!(store.document.named_styles.len(), 1);
+        assert_eq!(
+            store.document.elements.len(),
+            base.elements.len() + 2,
+            "the inserted instance landed with the library"
+        );
+        assert!(store.undo());
+        assert_eq!(
+            store.document, base,
+            "one undo step takes the library back too"
+        );
+        assert!(store.redo());
+        assert_eq!(store.document.tokens.len(), 1);
+    }
+
+    #[test]
+    fn a_scoped_draft_refuses_library_ops_but_still_works_with_instances() {
+        // First a whole-scope draft makes the master, then a fresh scoped run
+        // on that drawing: defining a token is drawing-global and refused,
+        // while inserting and setting an instance inside the scope lands.
+        let mut whole = live_whole_draft();
+        ok(
+            &mut whole,
+            json!({"op":"create","name":"Button","ids":["bg","cap"],
+            "parameters":[{"name":"label","default":"Save"}]}),
+        );
+        let inserted = ok(
+            &mut whole,
+            json!({"op":"insert","master":"Button","at":[400,300]}),
+        );
+        let root = inserted["root_id"].as_str().unwrap().to_owned();
+
+        let mut d = Draft::new((*whole.document).clone(), 9, Profile::Live, Mode::Diagram);
+        d.scope = Scope {
+            add: true,
+            edit: Edit::Only(HashSet::from([root.clone()])),
+            region: None,
+        };
+        let before = (*d.document).clone();
+        let denied = call(
+            &mut d,
+            json!({"op":"define_token","name":"Brand","value":"#112233"}),
+        );
+        let text = serde_json::to_string(&denied).unwrap();
+        assert!(text.contains("whole drawing"), "{denied}");
+        assert_eq!(*d.document, before, "the refused op changed nothing");
+        assert!(d.document.tokens.is_empty());
+
+        // Element-only instance work inside the scope is unaffected.
+        ok(
+            &mut d,
+            json!({"op":"insert","master":"Button","at":[700,300]}),
+        );
+        ok(
+            &mut d,
+            json!({"op":"set_param","element_id":root,"name":"label","value":"Cancel"}),
+        );
+        let patch = d.patch("scoped").expect("instance edits are a patch");
+        assert!(
+            patch.components.is_none() && patch.tokens.is_none() && patch.named_styles.is_none(),
+            "a scoped run's patch carries no library sections"
+        );
+    }
+
+    #[test]
+    fn a_locked_element_refuses_a_library_op_that_would_take_it() {
+        let mut d = live_whole_draft();
+        if let Some(e) = d.document_mut().elements.iter_mut().find(|e| e.id == "bg") {
+            e.locked = true;
+        }
+        d.base = d.document.clone();
+        // Making a master from a locked element refuses, master and all.
+        let denied = call(
+            &mut d,
+            json!({"op":"create","name":"Button","ids":["bg","cap"]}),
+        );
+        let text = serde_json::to_string(&denied).unwrap();
+        assert!(text.contains("locked"), "{denied}");
+        assert!(d.document.components.is_empty());
+        // A library-only op that touches no element is not in its blast radius.
+        ok(
+            &mut d,
+            json!({"op":"define_token","name":"Brand","value":"#112233"}),
+        );
+        assert_eq!(d.document.tokens.len(), 1);
+    }
+
+    #[test]
+    fn element_id_and_id_both_name_the_target_in_editor_and_live_profiles() {
+        for profile in [Profile::Live, Profile::Editor] {
+            let doc = Document {
+                elements: vec![
+                    rect("bg", 100.0, 100.0, 160.0, 48.0, ""),
+                    text_el("cap", 110.0, 106.0, "Save"),
+                ],
+                ..Document::default()
+            };
+            let mut d = Draft::new(doc, 3, profile, Mode::Diagram);
+            d.scope = Scope::everything();
+            ok(
+                &mut d,
+                json!({"op":"create","name":"Button","ids":["bg","cap"],
+                "parameters":[{"name":"label","default":"Save"}]}),
+            );
+            ok(
+                &mut d,
+                json!({"op":"insert","master":"Button","at":[400,300]}),
+            );
+            let root = instance_root(&mut d);
+            // The headless spelling works here (it is the one a script can
+            // send, since engines strip a top-level id)...
+            ok(
+                &mut d,
+                json!({"op":"set_param","element_id":root,"name":"label","value":"One"}),
+            );
+            // ...and the editor's own spelling still does.
+            let root = instance_root(&mut d);
+            ok(
+                &mut d,
+                json!({"op":"set_param","id":root,"name":"label","value":"Two"}),
+            );
+            // Both at once with different values is a conflict, not a guess.
+            let other = instance_root(&mut d);
+            let denied = call(
+                &mut d,
+                json!({"op":"set_param","id":other,"element_id":"bg",
+                "name":"label","value":"Three"}),
+            );
+            let text = serde_json::to_string(&denied).unwrap();
+            assert!(text.contains("given twice"), "{denied}");
+            let got = ok(&mut d, json!({"op":"get","element_id":other}));
+            assert_eq!(got["effective_params"]["label"], "Two");
+            // Styles take the alias too, on update and remove.
+            let made = ok(
+                &mut d,
+                json!({"op":"define_style","name":"Alert","stroke":"#e03131"}),
+            );
+            let style_id = made["style_id"].as_str().unwrap().to_owned();
+            ok(
+                &mut d,
+                json!({"op":"update_style","element_id":style_id,"fill":"#fff3bf"}),
+            );
+            ok(&mut d, json!({"op":"remove_style","id":style_id}));
+        }
     }
 }

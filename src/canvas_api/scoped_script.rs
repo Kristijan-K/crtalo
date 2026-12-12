@@ -1124,4 +1124,124 @@ mod tests {
         assert_ne!((a.x, a.y), (600.0, 600.0), "preview:false did not move a");
         off();
     }
+
+    /// A whole-drawing editor draft (no selection, no region), keeping the
+    /// base allocation so a test can tell whether anything rebased it.
+    fn whole_editor() -> Draft {
+        let mut doc = Document::default();
+        doc.elements.push(boxed("a", 0.0, 0.0, false));
+        doc.elements.push(boxed("b", 400.0, 0.0, false));
+        scoped_draft(doc, 7, &[], &[], None)
+    }
+
+    #[test]
+    fn a_scoped_script_library_only_change_keeps_the_base_and_commits_as_one_step() {
+        // The scoped engine runs inner calls without rebasing the draft
+        // (Progress::tool rebases headless drafts only), so a library-only
+        // program still diffs against the original base: its token reaches
+        // the final patch instead of becoming the new base and vanishing.
+        let _guard = test_lock();
+        let mut session = on();
+        let mut draft = whole_editor();
+        let base_doc = (*draft.base).clone();
+        let base_arc = draft.base.clone();
+        let result = session.run_code(
+            &mut draft,
+            "canvas.components({op:'define_token',name:'Brand',value:'#112233'}); return 1",
+            &mut Recorder::default(),
+        );
+        assert!(!result.error, "{}", result.value);
+        assert!(
+            std::sync::Arc::ptr_eq(&draft.base, &base_arc),
+            "the scoped run preserved the original base"
+        );
+        assert!(draft.base.tokens.is_empty());
+        let patch = draft
+            .patch("scoped")
+            .expect("a library-only script change is a patch, not a no-op");
+        assert!(patch.upsert_elements.is_empty() && patch.delete_ids.is_empty());
+        assert_eq!(patch.tokens.as_ref().unwrap().len(), 1);
+        assert_eq!(patch.tokens.as_ref().unwrap()[0].name, "Brand");
+
+        let mut store = crate::scene::Store::new(base_doc.clone()).unwrap();
+        assert!(
+            draft
+                .scope
+                .commit_rebased(&mut store, &base_doc, &patch)
+                .unwrap()
+        );
+        assert_eq!(store.document.tokens.len(), 1);
+        assert!(store.undo());
+        assert_eq!(store.document, base_doc, "one undo step for the script");
+        off();
+    }
+
+    #[test]
+    fn a_scoped_script_mixed_element_and_library_change_commits_as_one_step() {
+        // Master creation (library) plus an instance insert and a parameter
+        // set (elements, naming the target by element_id, the spelling a
+        // script can send) land together in the final editor patch.
+        let _guard = test_lock();
+        let mut session = on();
+        let mut doc = Document::default();
+        let mut bg = boxed("bg", 100.0, 100.0, false);
+        (bg.w, bg.h) = (160.0, 48.0);
+        let mut cap = Element::new("text", 110.0, 106.0);
+        cap.id = "cap".into();
+        (cap.x, cap.y, cap.w, cap.h) = (110.0, 106.0, 160.0, 36.0);
+        cap.label = Some("Save".into());
+        doc.elements.push(bg);
+        doc.elements.push(cap);
+        let mut draft = scoped_draft(doc, 7, &[], &[], None);
+        let base_doc = (*draft.base).clone();
+        let result = session.run_code(
+            &mut draft,
+            "canvas.components({op:'create',name:'Button',ids:['bg','cap'],parameters:[{name:'label',default:'Save'}]}); \
+             var ins = canvas.components({op:'insert',master:'Button',at:[400,300],params:{label:'Go'}}); \
+             canvas.components({op:'set_param',element_id:ins.root_id,name:'label',value:'Stop'}); \
+             return ins.root_id",
+            &mut Recorder::default(),
+        );
+        assert!(!result.error, "{}", result.value);
+        assert!(draft.base.components.is_empty(), "the base was not rebased");
+        let patch = draft.patch("scoped").expect("the mixed change is a patch");
+        assert!(patch.components.is_some(), "the new master rides along");
+        assert!(
+            !patch.upsert_elements.is_empty(),
+            "the instance rides along"
+        );
+        assert!(
+            result.value["value"].as_str().is_some(),
+            "the script read the instance root back: {}",
+            result.value
+        );
+
+        let mut store = crate::scene::Store::new(base_doc.clone()).unwrap();
+        assert!(
+            draft
+                .scope
+                .commit_rebased(&mut store, &base_doc, &patch)
+                .unwrap()
+        );
+        assert_eq!(store.document.components.len(), 1);
+        assert_eq!(store.document.elements.len(), base_doc.elements.len() + 2);
+        let labels: Vec<Option<String>> = store
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.component.is_some())
+            .map(|e| e.label.clone())
+            .collect();
+        assert!(
+            labels.iter().any(|l| l.as_deref() == Some("Stop")),
+            "the script's set_param landed: {labels:?}"
+        );
+        assert!(store.undo());
+        assert_eq!(
+            store.document, base_doc,
+            "one undo step for the whole script"
+        );
+        assert!(!store.undo(), "exactly one step for the run");
+        off();
+    }
 }

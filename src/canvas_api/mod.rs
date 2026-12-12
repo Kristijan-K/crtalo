@@ -644,6 +644,9 @@ mod editor_scope_tests {
             summary: String::new(),
             delete_ids: Vec::new(),
             upsert_elements: vec![boxed(id, x, y)],
+            components: None,
+            tokens: None,
+            named_styles: None,
         }
     }
 

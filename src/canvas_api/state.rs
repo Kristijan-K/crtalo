@@ -507,6 +507,9 @@ pub(super) fn legacy_apply_patch(
         summary,
         delete_ids,
         upsert_elements,
+        components: None,
+        tokens: None,
+        named_styles: None,
     };
     if let Some(existing) = &draft.receipt {
         let same = existing.operation_id == patch.operation_id

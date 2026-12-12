@@ -9,7 +9,7 @@ use super::args::{Object, Problems};
 use super::control::{CALL_WAIT, Control, Gate, PEN_MESSAGE};
 use super::geometry::{self, Rect};
 use super::render::{LocalHost, private_directory, write_private};
-use super::{Draft, Mode, Profile, Scope, ToolResult, call as call_tool};
+use super::{Draft, Edit, Mode, Profile, Scope, ToolResult, call as call_tool};
 use crate::ai::{self, SharedWake, wake};
 use crate::claims::{self, Area};
 use crate::mcp::constant_time_equal;
@@ -552,6 +552,34 @@ fn handle(shared: &Arc<Shared>, request: &Value) -> Result<Value, String> {
     }
 }
 
+/// The scope a live draft works under, from the claim the window granted:
+/// the claim confines every change the chat makes, and no claim means no
+/// region.
+///
+/// A granted whole-drawing claim (a claim is present and its rect is None)
+/// is confined by nothing: the editor's incidental selection must not narrow
+/// it, or a whole claim could still only touch the selected shapes — and
+/// could never change the component library. The mode still governs what
+/// its tools may do and its add flag, and Annotate keeps its
+/// own-elements-only rule. A region, scene or selection claim (rect Some)
+/// is never broadened, and no claim at all is not a whole claim: both keep
+/// the selection-bounded scope they had.
+fn claim_scope(mode: Mode, selection: &[String], claim: Option<&ClaimInfo>) -> Scope {
+    let rect = claim
+        .and_then(|c| c.rect)
+        .map(|[x, y, w, h]| [x, y, x + w, y + h]);
+    let whole_claim = claim.is_some_and(|c| c.rect.is_none());
+    let mut scope = if whole_claim {
+        mode.scope(&[], &[])
+    } else {
+        mode.scope(selection, &[])
+    };
+    if whole_claim && mode != Mode::Annotate {
+        scope.edit = Edit::All;
+    }
+    scope.within(rect)
+}
+
 fn open_draft(
     shared: &Arc<Shared>,
     client: &str,
@@ -588,13 +616,7 @@ fn open_draft(
     scene.document.validate()?;
     let view = view(&scene.document, scene.window);
     let mut draft = Draft::new(scene.document, scene.revision, Profile::Live, mode);
-    // The window's claim confines every change this chat makes; no claim means no region.
-    let rect = scene
-        .claim
-        .as_ref()
-        .and_then(|c| c.rect)
-        .map(|[x, y, w, h]| [x, y, x + w, y + h]);
-    draft.scope = mode.scope(&scene.selection, &[]).within(rect);
+    draft.scope = claim_scope(mode, &scene.selection, scene.claim.as_ref());
     draft.claims = Some(ClaimView {
         claim: scene.claim.clone(),
         others: scene.other_claims.clone(),
@@ -1422,6 +1444,86 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_claim_chat_edits_beyond_the_selection_and_defines_a_token() {
+        let mut w = window();
+        w.bridge.enable("Sketch").unwrap();
+        let mut doc = Document::default();
+        for (id, x) in [("sel", 100.0), ("other", 400.0)] {
+            let mut e = Element::new("rect", x, 100.0);
+            e.id = id.into();
+            doc.elements.push(e);
+        }
+        let original_other_x = doc.elements[1].x;
+        let mut store = Store::new(doc.clone()).unwrap();
+        let mut seen = Vec::new();
+        // The window has "sel" selected, but it granted a whole-drawing claim:
+        // the selection must not narrow the chat to it.
+        let whole = ClaimInfo {
+            holder: "chat".into(),
+            label: "All".into(),
+            rect: None,
+        };
+        let opened = serve_with(
+            &w,
+            &mut store,
+            &mut seen,
+            move |s| LiveScene {
+                claim: Some(whole.clone()),
+                selection: vec!["sel".into()],
+                ..scene(s)
+            },
+            |r| open(&r, "chat", "", "diagram", None, false),
+        )
+        .unwrap();
+        let id = opened["id"].as_str().unwrap().to_owned();
+        assert!(
+            opened["you_may"].as_str().unwrap().contains("anything"),
+            "{opened}"
+        );
+
+        let draft = id.clone();
+        let token = serve_while(&w, &mut store, &mut seen, move |r| {
+            call(
+                &r,
+                &draft,
+                "components",
+                &json!({"op":"define_token","name":"Brand","value":"#112233"}),
+            )
+        })
+        .unwrap();
+        assert!(token.get("isError").is_none(), "{token}");
+        let draft = id.clone();
+        let moved = serve_while(&w, &mut store, &mut seen, move |r| {
+            call(
+                &r,
+                &draft,
+                "revise",
+                &json!({"move":[{"ids":["other"],"by":[10,0]}]}),
+            )
+        })
+        .unwrap();
+        assert!(moved.get("isError").is_none(), "{moved}");
+        assert_eq!(store.document, doc, "staged, not applied");
+
+        for _ in 0..2 {
+            let draft = id.clone();
+            serve_while(&w, &mut store, &mut seen, move |r| {
+                call(&r, &draft, "finish", &json!({}))
+            })
+            .unwrap();
+        }
+        assert_eq!(store.document.tokens.len(), 1, "the library change landed");
+        assert_eq!(
+            store.document.elements[1].x,
+            original_other_x + 10.0,
+            "an element outside the editor selection moved under a whole claim"
+        );
+        assert!(store.undo());
+        assert_eq!(store.document, doc, "one undo step for element and library");
+        assert!(!store.undo());
+    }
+
+    #[test]
     fn chat_areas_follow_the_scope_and_name_what_is_missing() {
         let mut doc = Document::default();
         // Element::new centres on the point, so the corner is set on its own.
@@ -1468,6 +1570,45 @@ mod tests {
         // The box is the element's bounds, padded by the 120-unit minimum on every side.
         assert_eq!(rect, [-110.0, -100.0, 160.0, 180.0]);
         assert!(chat_area(&doc, &ChatScope::Elements(vec!["r1".into(), "nope".into()])).is_err());
+    }
+
+    #[test]
+    fn a_whole_claim_gives_a_whole_scope_and_a_partial_claim_is_never_broadened() {
+        let claim = |rect: Option<[f32; 4]>| ClaimInfo {
+            holder: "AI run".into(),
+            label: "x".into(),
+            rect,
+        };
+        let selection = vec!["a".to_string()];
+        // A granted whole claim (present, no rect): the incidental editor
+        // selection does not narrow it, whatever it contains.
+        for mode in [Mode::Draw, Mode::Diagram, Mode::Tidy] {
+            let scope = claim_scope(mode, &selection, Some(&claim(None)));
+            assert!(scope.covers_whole_drawing(), "{mode:?}: {scope:?}");
+            assert!(scope.allows_library_edits(), "{mode:?}");
+            assert!(scope.may_edit("anything"), "{mode:?}");
+        }
+        // Annotate keeps its own-elements-only rule even under a whole claim
+        // (and its tool list has no components tool at all).
+        let annotate = claim_scope(Mode::Annotate, &selection, Some(&claim(None)));
+        assert!(!annotate.covers_whole_drawing(), "{annotate:?}");
+        assert!(!annotate.allows_library_edits());
+        // A region claim stays confined to the region and the selection,
+        // however the whole-claim rule above reads.
+        let region = claim_scope(
+            Mode::Draw,
+            &selection,
+            Some(&claim(Some([10.0, 20.0, 300.0, 400.0]))),
+        );
+        assert_eq!(region.region, Some([10.0, 20.0, 310.0, 420.0]));
+        assert!(!region.covers_whole_drawing());
+        assert!(!region.allows_library_edits());
+        assert!(region.may_edit("a") && !region.may_edit("b"));
+        // No claim at all is not a whole claim: the selection still bounds it.
+        let none = claim_scope(Mode::Draw, &selection, None);
+        assert!(!none.covers_whole_drawing());
+        assert!(!none.allows_library_edits());
+        assert!(none.may_edit("a") && !none.may_edit("b"));
     }
 
     #[test]

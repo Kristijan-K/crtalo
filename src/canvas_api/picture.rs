@@ -963,6 +963,9 @@ mod tests {
             summary: String::new(),
             delete_ids: vec![],
             upsert_elements: upserts,
+            components: None,
+            tokens: None,
+            named_styles: None,
         };
         let mut restored = traced.clone();
         restored.style.opacity = 1.0;
