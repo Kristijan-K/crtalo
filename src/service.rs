@@ -23,7 +23,7 @@ use std::{
     path::{Path as FsPath, PathBuf},
     process::Command,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -274,7 +274,14 @@ struct Service {
     active: Arc<AtomicUsize>,
     prompt_lock: Arc<Mutex<()>>,
     prompt_client: Arc<Mutex<Option<ai::Client>>>,
-    canvas_lock: Arc<Mutex<()>>,
+    /// Serializes only catalogue publication: adopting a project file, claiming a project
+    /// file name, and writing the job record that publishes the claim. It is never held
+    /// during drawing work, scripts, rendering or other IO; see docs/features/storage.md.
+    catalogue_lock: Arc<Mutex<()>>,
+    /// Per-drawing locks, resolved through this brief catalogue map (held only to
+    /// create or look up the `Arc`). A drawing's own lock serializes its edits, scripts
+    /// and exports; unrelated drawings proceed in parallel.
+    drawing_locks: Arc<Mutex<std::collections::HashMap<String, std::sync::Weak<Mutex<()>>>>>,
     live: Arc<Mutex<std::collections::HashMap<String, canvas_api::live::Registration>>>,
     /// Where chat windows register: the live canvas folder, or a test's own.
     live_directory: Arc<PathBuf>,
@@ -282,6 +289,26 @@ struct Service {
     import_root: Option<Arc<PathBuf>>,
     /// Where drawing writers leave their claims, shared with the editor window. See file_lease.rs.
     leases: crate::file_lease::Registry,
+}
+
+impl Service {
+    /// The lock for one drawing. The map mutex is held only to look up or create the
+    /// per-drawing `Arc` (pruning entries whose last holder has gone); the caller then
+    /// locks the returned mutex itself, so unrelated drawings never wait on each other.
+    /// Callers keep the `Arc` alive for as long as they hold its guard.
+    fn drawing_lock(&self, id: &str) -> Result<Arc<Mutex<()>>, String> {
+        let mut locks = self
+            .drawing_locks
+            .lock()
+            .map_err(|_| "Drawing catalogue unavailable")?;
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = locks.get(id).and_then(std::sync::Weak::upgrade) {
+            return Ok(lock);
+        }
+        let lock = Arc::new(Mutex::new(()));
+        locks.insert(id.to_owned(), Arc::downgrade(&lock));
+        Ok(lock)
+    }
 }
 
 fn argument(name: &str) -> Option<String> {
@@ -418,7 +445,8 @@ pub fn run() -> Result<(), String> {
         active: Arc::new(AtomicUsize::new(0)),
         prompt_lock: Arc::new(Mutex::new(())),
         prompt_client: Arc::new(Mutex::new(None)),
-        canvas_lock: Arc::new(Mutex::new(())),
+        catalogue_lock: Arc::new(Mutex::new(())),
+        drawing_locks: Arc::new(Mutex::new(std::collections::HashMap::new())),
         live: Arc::new(Mutex::new(std::collections::HashMap::new())),
         live_directory: Arc::new(canvas_api::live::directory()),
     };
@@ -639,8 +667,29 @@ fn recover_interrupted(s: &Service) {
         }
     }
 }
-/// Where a new job's document goes when the chat named a folder: the folder is checked, its
-/// drawings folder is made and a file name is claimed from the title. Nothing is written here.
+/// Where a new job's document goes when the chat named a folder, with the catalogue lock
+/// held: the folder is checked and prepared first, then a name is claimed (see
+/// `staged::claim_project_location`). The caller keeps the guard until the claim is
+/// published in the new job folder, so a concurrent claim cannot take the same name;
+/// rendering the document itself happens after the guard is dropped.
+fn project_location_locked<'a>(
+    s: &'a Service,
+    requested: &str,
+    title: Option<&str>,
+) -> Result<(canvas_api::project::Location, MutexGuard<'a, ()>), String> {
+    let folder = canvas_api::project::check_folder(requested, &staged::private_folders(s))?;
+    canvas_api::project::prepare(&folder)?;
+    let guard = s
+        .catalogue_lock
+        .lock()
+        .map_err(|_| "Drawing catalogue unavailable")?;
+    let location = staged::claim_project_location(s, &folder, title.unwrap_or("drawing"))?;
+    Ok((location, guard))
+}
+/// The claiming half of `project_location_locked`, for callers that publish the claim
+/// themselves under their own synchronization. Nothing is written here. Test-only:
+/// production callers keep the catalogue guard from `project_location_locked`.
+#[cfg(test)]
 fn project_location(
     s: &Service,
     folder: Option<&str>,
@@ -649,15 +698,7 @@ fn project_location(
     let Some(requested) = folder else {
         return Ok(None);
     };
-    let folder = canvas_api::project::check_folder(requested, &staged::private_folders(s))?;
-    canvas_api::project::prepare(&folder)?;
-    let drawings = canvas_api::project::Location {
-        folder: folder.clone(),
-        name: String::new(),
-    }
-    .drawings();
-    let name = canvas_api::project::claim_name(&drawings, title.unwrap_or("drawing"));
-    Ok(Some(canvas_api::project::Location { folder, name }))
+    Ok(Some(project_location_locked(s, requested, title)?.0))
 }
 /// Writes a new job's document: into its project when the job records a location, else into the
 /// job folder. Returns the path it was written to.
@@ -670,13 +711,25 @@ fn save_document(dir: &FsPath, doc: &Document) -> Result<PathBuf, String> {
     let mut embedded_doc = doc.clone();
     embedded_doc.embed_assets = true;
     let document = persistence::embedded(&embedded_doc, &[crate::assets::folder_for(&path)])?;
-    persistence::create_new(&path, &document)?;
+    // Never point a job at a file another creator got to first.
+    persistence::create_new(&path, &document)?
+        .ok_or_else(|| format!("{} already exists; nothing was overwritten", path.display()))?;
     Ok(path)
 }
 fn submit(s: &Service, req: JobRequest) -> Result<Job, String> {
     validate(&req)?;
     let title = req.plan.as_ref().and_then(|plan| plan.title.as_deref());
-    let location = project_location(s, req.folder.as_deref(), title)?;
+    // A folder job claims its file name under the catalogue lock and keeps it until the
+    // claim (location.json) and queued job record are published; the worker below then
+    // renders without it. A claim is also visible to later claims through the published
+    // location, so two jobs cannot claim one name.
+    let (location, catalogue_guard) = match req.folder.as_deref() {
+        Some(requested) => {
+            let (location, guard) = project_location_locked(s, requested, title)?;
+            (Some(location), Some(guard))
+        }
+        None => (None, None),
+    };
     s.active
         .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
             (n < MAX_JOBS).then_some(n + 1)
@@ -709,6 +762,7 @@ fn submit(s: &Service, req: JobRequest) -> Result<Job, String> {
         s.active.fetch_sub(1, Ordering::SeqCst);
         return Err(e);
     }
+    drop(catalogue_guard);
     let state = s.clone();
     let result = job.clone();
     std::thread::spawn(move || {
@@ -1435,7 +1489,8 @@ mod tests {
             active: Arc::new(AtomicUsize::new(0)),
             prompt_lock: Arc::new(Mutex::new(())),
             prompt_client: Arc::new(Mutex::new(None)),
-            canvas_lock: Arc::new(Mutex::new(())),
+            catalogue_lock: Arc::new(Mutex::new(())),
+            drawing_locks: Arc::new(Mutex::new(std::collections::HashMap::new())),
             live: Arc::new(Mutex::new(std::collections::HashMap::new())),
             live_directory: Arc::new(dir.join("live")),
         };
@@ -1576,7 +1631,8 @@ mod project_job_tests {
             active: Arc::new(AtomicUsize::new(0)),
             prompt_lock: Arc::new(Mutex::new(())),
             prompt_client: Arc::new(Mutex::new(None)),
-            canvas_lock: Arc::new(Mutex::new(())),
+            catalogue_lock: Arc::new(Mutex::new(())),
+            drawing_locks: Arc::new(Mutex::new(std::collections::HashMap::new())),
             live: Arc::new(Mutex::new(std::collections::HashMap::new())),
             live_directory: Arc::new(root.join("live")),
             import_root: None,
@@ -1725,6 +1781,41 @@ mod project_job_tests {
         assert!(
             fs::read(&only_elsewhere).is_err(),
             "served from the project only"
+        );
+    }
+
+    #[test]
+    fn drawing_locks_are_per_drawing_and_dead_entries_are_pruned() {
+        let root = scratch("locks");
+        let service = service_in(&root.0);
+        let a1 = service.drawing_lock("a").unwrap();
+        let a2 = service.drawing_lock("a").unwrap();
+        assert!(Arc::ptr_eq(&a1, &a2), "same drawing, same lock");
+        let b = service.drawing_lock("b").unwrap();
+        assert!(
+            !Arc::ptr_eq(&a1, &b),
+            "unrelated drawings lock independently"
+        );
+
+        let guard = a1.lock().unwrap();
+        assert!(
+            a2.try_lock().is_err(),
+            "the holder excludes the same drawing"
+        );
+        assert!(b.try_lock().is_ok(), "another drawing is not excluded");
+        drop(guard);
+        drop(a1);
+        drop(a2);
+        drop(b);
+
+        // Resolving another drawing prunes entries whose last holder has gone.
+        let _c = service.drawing_lock("c").unwrap();
+        let locks = service.drawing_locks.lock().unwrap();
+        assert!(locks.contains_key("c"));
+        assert!(
+            !locks.contains_key("a") && !locks.contains_key("b"),
+            "dead entries pruned: {}",
+            locks.len()
         );
     }
 

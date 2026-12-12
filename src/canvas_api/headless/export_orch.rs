@@ -1,0 +1,758 @@
+//! Export orchestration: turning one drawing at one revision into PNG, SVG, PDF, MP4
+//! or GIF files. Still exports run under the drawing lock; a video export hands its
+//! rendering to a worker thread (the job reads running meanwhile, so edits wait) and
+//! re-acquires the drawing lock only to publish the finished job record.
+
+use super::super::{Service, read_job, write_job};
+use super::persistence::{
+    asset_dir, checked, dir, document_path, drawing_host, export_dir, failure, load, location,
+};
+use crate::canvas_api::{
+    self, ExportFormat, ExportRequest, Host, ImageSource, LookRequest, ToolResult,
+    args::{Object, Problems},
+    colour, look, plan, project, render,
+};
+use crate::export::spec;
+use crate::scene::Document;
+use serde_json::{Value, json};
+use std::{
+    path::{Path, PathBuf},
+    sync::atomic::Ordering,
+};
+pub(super) struct ServiceHost {
+    pub(super) local: render::LocalHost,
+    pub(super) dir: PathBuf,
+    /// Where exports go: the project's export folder, or the job folder.
+    pub(super) exports: PathBuf,
+    /// The project location of the drawing, when it has one.
+    pub(super) location: Option<project::Location>,
+    /// The crop the export was asked for; it names the file.
+    pub(super) crop: String,
+    /// The content scope, which names the file when it is not everything.
+    pub(super) scope: String,
+    /// The ids the scope draws; empty when the scope is everything.
+    pub(super) only: Vec<String>,
+}
+
+impl ServiceHost {
+    /// The new file for one export: in the project's export folder when the drawing has a location,
+    /// else in the job folder. Never an existing file.
+    pub(super) fn export_path(&self, label: &str, extension: &str) -> PathBuf {
+        match &self.location {
+            Some(location) => project::export_file(&self.exports, &location.name, label, extension),
+            None => export_file(&self.dir, label, extension),
+        }
+    }
+    pub(super) fn image_folders(&self) -> Vec<PathBuf> {
+        let mut folders = self.local.readable.clone();
+        folders.push(asset_dir(&self.dir));
+        folders
+    }
+}
+
+/// A replay longer than this is noted when its length came from its pace rather than from
+/// `seconds`: a long paced video is easy to start without meaning to.
+const LONG_REPLAY_SECONDS: f64 = 60.0;
+
+/// The note for a video whose length was worked out from its pace (speed, or a slideshow's slides)
+/// and runs past LONG_REPLAY_SECONDS. None for stills, for a length the caller asked for, and for
+/// a short replay.
+pub(super) fn long_replay_note(
+    format: Option<ExportFormat>,
+    seconds_explicit: bool,
+    seconds: f64,
+    speed: Option<f32>,
+) -> Option<String> {
+    if !format.is_some_and(ExportFormat::is_video)
+        || seconds_explicit
+        || seconds <= LONG_REPLAY_SECONDS
+    {
+        return None;
+    }
+    Some(match speed {
+        Some(speed) => format!(
+            "At speed {speed} this replay lasts {seconds:.0} s; pass seconds for a fixed length."
+        ),
+        None => format!("This replay lasts {seconds:.0} s; pass seconds for a fixed length."),
+    })
+}
+
+/// What an export's file name says about it: its crop, and its scope when the scope is not the
+/// whole drawing. Every format, video included, is named this way.
+pub(super) fn export_label(crop: &str, scope: &str) -> String {
+    if scope == "everything" {
+        crop.to_owned()
+    } else {
+        format!("{crop}-{scope}")
+    }
+}
+
+/// A new file in the drawing's folder for one export, named by crop and format with a counter,
+/// so an earlier export is never overwritten.
+pub(super) fn export_file(dir: &Path, crop: &str, extension: &str) -> PathBuf {
+    let mut label: String = crop
+        .chars()
+        .filter_map(|c| match c {
+            'a'..='z' | '0'..='9' => Some(c),
+            'A'..='Z' => Some(c.to_ascii_lowercase()),
+            '-' | '_' | ' ' => Some('-'),
+            _ => None,
+        })
+        .take(32)
+        .collect();
+    if label.is_empty() {
+        label = "drawing".into();
+    }
+    let mut n = 1;
+    loop {
+        let path = dir.join(format!("export-{label}-{n:03}.{extension}"));
+        if !path.exists() {
+            return path;
+        }
+        n += 1;
+    }
+}
+impl Host for ServiceHost {
+    fn look(&mut self, r: &LookRequest) -> Result<Vec<u8>, String> {
+        self.local.look(r)
+    }
+    fn read_image(&mut self, source: &ImageSource) -> Result<Vec<u8>, String> {
+        self.local.read_image(source)
+    }
+    fn place_image(&mut self, bytes: &[u8], ext: &str) -> Result<String, String> {
+        self.local.place_image(bytes, ext)
+    }
+    fn strokes_added(&mut self, change: &canvas_api::Change) {
+        self.local.strokes_added(change);
+    }
+    fn export(&mut self, document: &Document, request: &ExportRequest) -> Result<Value, String> {
+        let assets = self.image_folders();
+        let mine = crate::app::hand::saved();
+        let shot = render::Shot {
+            document,
+            assets: &assets,
+            frame: request.frame,
+            dark: request.dark,
+            paper: request.paper.as_deref(),
+            plain: true,
+            grid: false,
+            only: &self.only,
+            mine: mine.as_ref(),
+        };
+        let extension = request.format.extension();
+        let label = export_label(&self.crop, &self.scope);
+        let path = self.export_path(&label, extension);
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        render::export(&shot, request, &path, &self.dir)?;
+        let mut answer = json!({
+            "path":path,
+            "file":name,
+            "format":extension,
+            "frame":request.frame.describe(),
+        });
+        if let Some(relative) = self.location.as_ref().and_then(|l| l.relative(&path)) {
+            answer["relative_path"] = json!(relative);
+        }
+        if request.chrome {
+            answer["chrome"] = json!(true);
+        }
+        answer["scope"] = json!(self.scope);
+        answer["camera"] = json!(if request.motion.scenes {
+            "scenes"
+        } else {
+            "fixed"
+        });
+        answer["scenes"] = json!(crate::scenes::scenes(document).len());
+        if request.pages.is_scenes() {
+            let pages = crate::export::pages::plan(document, request.page_size, request.page_scale);
+            answer["pages"] = json!(pages.map_or(0, |pages| pages.len()));
+        }
+        Ok(answer)
+    }
+}
+
+pub(super) fn export(s: &Service, args: &Value) -> Result<Value, Value> {
+    let mut p = Problems::default();
+    let a = Object::read(
+        args,
+        "",
+        &[
+            ("id", &[]),
+            ("format", &[]),
+            ("crop", &[]),
+            ("scope", &[]),
+            ("scale", &[]),
+            ("width", &[]),
+            ("height", &[]),
+            ("theme", &[]),
+            ("paper", &[]),
+            ("seconds", &[]),
+            ("speed", &[]),
+            ("show_tip", &[]),
+            ("chrome", &[]),
+            ("ui_script", &[]),
+            ("camera", &[]),
+            ("captions", &[]),
+            ("rest", &[]),
+            ("scene_hold", &[]),
+            ("pages", &[]),
+            ("style", &[]),
+        ],
+        &mut p,
+    );
+    let id = a.text("id", 128, &mut p).unwrap_or_default();
+    let format = a.one_of(
+        "format",
+        &["png", "svg", "pdf", "mp4", "gif"],
+        |v| match v {
+            "png" => Some(ExportFormat::Png),
+            "svg" => Some(ExportFormat::Svg),
+            "pdf" => Some(ExportFormat::Pdf),
+            "mp4" => Some(ExportFormat::Mp4),
+            "gif" => Some(ExportFormat::Gif),
+            _ => None,
+        },
+        &[],
+        &mut p,
+    );
+    let crop = a
+        .text("crop", 128, &mut p)
+        .unwrap_or_else(|| "drawing".into());
+    let scope = a
+        .text("scope", 128, &mut p)
+        .unwrap_or_else(|| "everything".into());
+    let scale = a.number("scale", 0.05..=8.0, &mut p);
+    let width = a
+        .number(
+            "width",
+            spec::MIN_SIDE as f32..=spec::MAX_SIDE as f32,
+            &mut p,
+        )
+        .and_then(|n| {
+            if n.fract() == 0.0 {
+                Some(n as u32)
+            } else {
+                p.add("width", "must be a whole number of pixels");
+                None
+            }
+        });
+    let height = a
+        .number(
+            "height",
+            spec::MIN_SIDE as f32..=spec::MAX_SIDE as f32,
+            &mut p,
+        )
+        .and_then(|n| {
+            if n.fract() == 0.0 {
+                Some(n as u32)
+            } else {
+                p.add("height", "must be a whole number of pixels");
+                None
+            }
+        });
+    // One side alone keeps the picture's shape: the other is worked out once the target is known.
+    let one_side = match (width, height) {
+        (Some(w), None) => Some((Some(w), None)),
+        (None, Some(h)) => Some((None, Some(h))),
+        _ => None,
+    };
+    let mut size = match (width, height) {
+        (Some(width), Some(height)) => Some([width, height]),
+        (None, None) | (Some(_), None) | (None, Some(_)) => None,
+    };
+    let theme = a.one_of(
+        "theme",
+        &["light", "dark"],
+        |v| match v {
+            "light" => Some(false),
+            "dark" => Some(true),
+            _ => None,
+        },
+        &[],
+        &mut p,
+    );
+    let paper = a.text("paper", 100, &mut p).and_then(|v| {
+        if v == "none" {
+            Some(v)
+        } else {
+            match colour::parse(&v) {
+                Some(c) if c != "auto" && c != "transparent" => Some(c),
+                _ => {
+                    p.add("paper", "expected a colour or none");
+                    None
+                }
+            }
+        }
+    });
+    let seconds_given = a.number("seconds", 0.5..=spec::MAX_SCENE_SECONDS as f32, &mut p);
+    let seconds_explicit = args.get("seconds").is_some_and(|value| !value.is_null());
+    let speed = a.number(
+        "speed",
+        crate::scenes::MIN_SPEED..=crate::scenes::MAX_SPEED,
+        &mut p,
+    );
+    let style = a
+        .one_of(
+            "style",
+            &["draw", "slides"],
+            |word| match word {
+                "draw" => Some(crate::scene_plan::Style::Draw),
+                "slides" => Some(crate::scene_plan::Style::Slides),
+                _ => None,
+            },
+            &[],
+            &mut p,
+        )
+        .unwrap_or_default();
+    let slides = style == crate::scene_plan::Style::Slides;
+    let hold_range = if slides {
+        crate::scenes::MIN_SHOW_FOR..=crate::scenes::MAX_SHOW_FOR
+    } else {
+        0.0..=crate::scenes::MAX_HOLD
+    };
+    let scene_hold = a.number("scene_hold", hold_range, &mut p);
+    // With a hold but no length or speed, a drawing plays at natural pace so the hold is the only
+    // change. A slideshow's length is the sum of its slides, so it is worked out from the plan.
+    let speed = speed.or_else(|| {
+        (!slides && scene_hold.is_some() && !seconds_explicit && seconds_given.is_none())
+            .then_some(1.0)
+    });
+    let seconds = seconds_given.unwrap_or(8.0) as f64;
+    let show_tip = a.flag("show_tip", &mut p).unwrap_or(false);
+    let chrome = a.flag("chrome", &mut p).unwrap_or(false);
+    let mut camera = a
+        .one_of(
+            "camera",
+            &spec::Camera::NAMES,
+            spec::Camera::parse,
+            &[],
+            &mut p,
+        )
+        .unwrap_or_default();
+    let captions = a.flag("captions", &mut p).unwrap_or(false);
+    let rest = a
+        .one_of("rest", &spec::REST_NAMES, spec::rest, &[], &mut p)
+        .unwrap_or(crate::scene_plan::Rest::Overview);
+    let pages_mode = a
+        .one_of(
+            "pages",
+            &spec::Pages::NAMES,
+            spec::Pages::parse,
+            &[],
+            &mut p,
+        )
+        .unwrap_or_default();
+    let raw_script = args.get("ui_script").filter(|v| !v.is_null());
+    if raw_script.is_some() && !chrome {
+        p.add(
+            "ui_script",
+            "needs chrome: true, which draws the app window",
+        );
+    }
+    if id.is_empty() {
+        p.add("id", "required");
+    }
+    if format.is_none() {
+        p.add("format", "required: png, svg, pdf, mp4 or gif");
+    }
+    // A PDF is one picture per page, not a replay: its rest has nothing to apply to.
+    if format == Some(ExportFormat::Pdf) && args.get("rest").is_some_and(|v| !v.is_null()) {
+        p.add(
+            "rest",
+            "rest applies to MP4 and GIF replays that follow scenes; a PDF is not a replay",
+        );
+    }
+    checked(p)?;
+    let lock = s.drawing_lock(&id).map_err(failure)?;
+    let _guard = lock.lock().map_err(|_| failure("Drawing unavailable"))?;
+    let dir = dir(s, &id).map_err(failure)?;
+    let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
+    let (draft, mut job, dir, _) = load(s, &id).map_err(|e| e.to_mcp())?;
+    if matches!(job.status.as_str(), "queued" | "running") {
+        return Err(failure("The drawing is busy; wait first"));
+    }
+    // Scenes and frames are known only now, and a longer replay needs them.
+    let scene_list = crate::scenes::scenes(&draft.document);
+    let has_scenes = !scene_list.is_empty();
+    let mut late = Problems::default();
+    let scope = match scope.as_str() {
+        "everything" | "all" => spec::ExportScope::Everything,
+        // A page per scene already is the scenes: asking for both means the deck.
+        "scenes" if pages_mode.is_scenes() => spec::ExportScope::Everything,
+        "scenes" => spec::ExportScope::Scenes,
+        "outside" => spec::ExportScope::Outside,
+        id if scene_list.iter().any(|scene| scene.id == id) => {
+            spec::ExportScope::Scene(id.to_string())
+        }
+        _ => {
+            late.add(
+                "scope",
+                "expected everything, scenes, outside, or the id of a scene",
+            );
+            spec::ExportScope::Everything
+        }
+    };
+    if scope != spec::ExportScope::Everything && scene_list.is_empty() {
+        late.add(
+            "scope",
+            "the drawing has no scenes; use scope \"everything\"",
+        );
+    }
+    let mut only = plan::scope_ids(&draft.document, &scope).unwrap_or_default();
+    if scope != spec::ExportScope::Everything && only.is_empty() {
+        late.add(
+            "scope",
+            match &scope {
+                spec::ExportScope::Scenes => "the scenes hold no elements to export".into(),
+                spec::ExportScope::Scene(id) => {
+                    format!("scene {id:?} holds no elements to export")
+                }
+                spec::ExportScope::Outside => "no element is outside every scene".into(),
+                spec::ExportScope::Everything => unreachable!(),
+            },
+        );
+    }
+    let (content, selected) = match crop.as_str() {
+        "page" | "canvas" => (spec::Crop::Page, None),
+        "drawing" | "all" => (spec::Crop::Drawing, None),
+        _ => {
+            let mut problems = Problems::default();
+            let ids = draft.resolve(std::slice::from_ref(&crop), "crop", &mut problems);
+            checked(problems)?;
+            (spec::Crop::Selection, Some(ids))
+        }
+    };
+    if chrome && content != spec::Crop::Drawing {
+        late.add(
+            "crop",
+            "the app window shows the whole drawing; use crop \"drawing\"",
+        );
+    }
+    if chrome && scope != spec::ExportScope::Everything {
+        late.add(
+            "scope",
+            "the app window shows the whole drawing; use scope \"everything\"",
+        );
+    }
+    if pages_mode.is_scenes() {
+        if scope != spec::ExportScope::Everything {
+            late.add(
+                "scope",
+                "one page per scene shows each scene whole; for a slide deck send only pages \"scenes\" (scope \"scenes\" works too), or use pages \"one\" with this scope",
+            );
+        }
+        if content != spec::Crop::Drawing {
+            late.add(
+                "crop",
+                "each page is one scene's rectangle, so crop does not apply; leave crop out with pages \"scenes\"",
+            );
+        }
+    }
+    checked(late)?;
+    // One scene or the world outside them has no scene camera to follow: stay on its frame.
+    let requested_camera = camera;
+    if matches!(
+        scope,
+        spec::ExportScope::Scene(_) | spec::ExportScope::Outside
+    ) {
+        camera = spec::Camera::Fixed;
+    }
+    let scenes_used =
+        format.is_some_and(ExportFormat::is_video) && camera.follows_scenes(has_scenes);
+    let motion = spec::Motion {
+        scenes: scenes_used,
+        captions,
+        rest,
+        scene_hold: scene_hold.filter(|_| scenes_used),
+        style,
+    };
+    // A scene camera needs its (invisible) scene elements inside the filtered shot.
+    if !only.is_empty() && scenes_used {
+        only.extend(scene_list.iter().map(|scene| scene.id.clone()));
+    }
+    let scope_name = match &scope {
+        spec::ExportScope::Everything => "everything".to_string(),
+        spec::ExportScope::Scenes => "scenes".to_string(),
+        spec::ExportScope::Outside => "outside".to_string(),
+        spec::ExportScope::Scene(id) => id.clone(),
+    };
+    let mut notes: Vec<String> = Vec::new();
+    if scenes_used && crop != "drawing" && args.get("crop").is_some() {
+        notes.push("The camera follows the scenes, so crop does not frame the replay; it only sets the drawing's size.".into());
+    }
+    if camera != requested_camera
+        && matches!(
+            scope,
+            spec::ExportScope::Scene(_) | spec::ExportScope::Outside
+        )
+    {
+        notes.push("The content scope is one area, so the camera stays fixed on it.".into());
+    }
+    if pages_mode.is_scenes()
+        && let Some(note) =
+            crate::export::pages::unplaced_note(crate::export::pages::unplaced(&draft.document))
+    {
+        notes.push(note);
+    }
+    // A scene has no ink: its crop is its rectangle, exactly, and takes no video padding.
+    let scene = crate::canvas_api::scenes::frame_of(&draft.document, &crop);
+    let mut target = match scene {
+        Some(rect) => rect,
+        None => plan::scope_target(
+            &draft.document,
+            &scope,
+            content,
+            selected.as_deref().unwrap_or(&[]),
+            draft.canvas,
+        ),
+    };
+    if format.is_some_and(ExportFormat::is_video) && scene.is_none() {
+        let hand = crate::app::hand::saved();
+        target = plan::scope_video_target(
+            &draft.document,
+            &scope,
+            content,
+            target,
+            selected.as_deref().unwrap_or(&[]),
+            show_tip,
+            hand.as_ref(),
+        );
+    }
+    if let Some((w, h)) = one_side {
+        let aspect = (target[2] / target[3].max(1.0)).max(1e-3);
+        let side = |n: f32| (n.round() as u32).clamp(16, 4_096);
+        size = Some(match (w, h) {
+            (Some(w), _) => [w, side(w as f32 / aspect)],
+            (_, Some(h)) => [side(h as f32 * aspect), h],
+            _ => unreachable!("one side is given"),
+        });
+    }
+    let frame = if chrome {
+        render::chrome::frame(&draft.document, render::chrome::WINDOW)
+    } else {
+        // A still picture of a wide target gets a longer side, so a deck is not a thin strip.
+        let max = if format.is_some_and(ExportFormat::is_video) || scale.is_some() {
+            1600
+        } else {
+            look::still_max(target, 1600, 540)
+        };
+        plan::frame(target, size, scale, max)
+    };
+    // Elements named in the script are placed in the window this frame draws.
+    let script = match raw_script {
+        Some(value) => {
+            let place = render::chrome::place_in_window(&draft.document, &frame);
+            render::chrome::script(value, &place).map_err(|why| {
+                let mut p = Problems::default();
+                p.add("ui_script", why);
+                checked(p)
+                    .err()
+                    .unwrap_or_else(|| failure("ui_script is not valid"))
+            })?
+        }
+        None => Vec::new(),
+    };
+    let dark = theme.unwrap_or(draft.dark);
+    // A speed-driven video's exact length is known here, before the child renderer starts, so
+    // its frame count and the plan it plays agree to the last frame.
+    let (seconds, speed) = match speed {
+        Some(speed) => {
+            let pace = crate::replay::ReplayPace::Speed(speed);
+            let aspect = (frame.world[2] - frame.world[0]).max(1e-6)
+                / (frame.world[3] - frame.world[1]).max(1e-6);
+            let hand = crate::app::hand::saved();
+            let seconds = if scenes_used {
+                crate::scene_plan::ScenePlan::new(
+                    &draft.document,
+                    pace,
+                    scene_hold,
+                    hand.as_ref(),
+                    dark,
+                    aspect,
+                    frame.px[0] as f32,
+                    rest,
+                    crate::scene_plan::Style::Draw,
+                )
+                .map_or(seconds, |plan| plan.duration() as f64)
+            } else {
+                // A fixed camera holds the finished drawing for half a second at the end.
+                f64::from(
+                    crate::replay::ReplayPlan::paced(&draft.document, pace, hand.as_ref(), dark)
+                        .ink_duration(),
+                ) + 0.5
+            };
+            (seconds, Some(speed))
+        }
+        // A slideshow's length is its slides: without a length asked for, the plan says how long
+        // it lasts; with one, every slide is scaled to fit it, and it must be long enough.
+        None if slides && scenes_used => {
+            let pace = if seconds_explicit {
+                crate::replay::ReplayPace::Duration(seconds as f32)
+            } else {
+                crate::replay::ReplayPace::Speed(1.0)
+            };
+            let aspect = (frame.world[2] - frame.world[0]).max(1e-6)
+                / (frame.world[3] - frame.world[1]).max(1e-6);
+            let hand = crate::app::hand::saved();
+            let plan = crate::scene_plan::ScenePlan::new(
+                &draft.document,
+                pace,
+                scene_hold,
+                hand.as_ref(),
+                dark,
+                aspect,
+                frame.px[0] as f32,
+                rest,
+                style,
+            );
+            let mut timing = Problems::default();
+            let seconds = match plan {
+                Some(plan) if seconds_explicit => {
+                    if let Err(why) = plan.check_seconds(seconds as f32) {
+                        timing.add("seconds", &why);
+                    }
+                    seconds
+                }
+                Some(plan) => plan.duration() as f64,
+                None => seconds,
+            };
+            checked(timing)?;
+            (seconds, None)
+        }
+        None => (seconds, None),
+    };
+    notes.extend(long_replay_note(format, seconds_explicit, seconds, speed));
+    if let Some(format) = format {
+        let checks = spec::Checks {
+            format,
+            size,
+            scale,
+            seconds,
+            chrome,
+            camera,
+            has_scenes,
+            captions,
+            speed,
+            scene_hold,
+            seconds_explicit,
+            pages: pages_mode,
+            whole: scope == spec::ExportScope::Everything && content == spec::Crop::Drawing,
+            style,
+        };
+        let mut checked_options = Problems::default();
+        if let Err(problem) = spec::validate(&checks) {
+            checked_options.add(problem.field, &problem.message);
+        }
+        checked(checked_options)?;
+    }
+    let request = ExportRequest {
+        format: format.unwrap(),
+        frame,
+        dark,
+        paper: paper.or(draft.paper.clone()),
+        seconds,
+        show_tip,
+        chrome,
+        script,
+        motion,
+        speed,
+        pages: pages_mode,
+        page_size: size,
+        page_scale: scale,
+    };
+    let scene_count = scene_list.len();
+    let camera_used = if scenes_used { "scenes" } else { "fixed" };
+    let exports = export_dir(&dir);
+    let project_location = location(&dir);
+    let host = || ServiceHost {
+        local: drawing_host(&dir, &draft.assets),
+        dir: dir.clone(),
+        exports: exports.clone(),
+        location: project_location.clone(),
+        crop: crop.clone(),
+        scope: scope_name.clone(),
+        only: only.clone(),
+    };
+    if matches!(
+        request.format,
+        ExportFormat::Png | ExportFormat::Svg | ExportFormat::Pdf
+    ) {
+        let mut output = host().export(&draft.document, &request).map_err(failure)?;
+        if !notes.is_empty() {
+            output["notes"] = json!(notes);
+        }
+        if request.format == ExportFormat::Png {
+            let file = output["file"].as_str().unwrap_or_default().to_string();
+            job.png = Some(format!("/v1/jobs/{id}/files/{file}"));
+            job.png_path = output["path"].as_str().map(str::to_string);
+            write_job(s, &job).map_err(failure)?;
+        }
+        return Ok(ToolResult::ok(
+            json!({"id":id,"revision":draft.revision,"status":"succeeded","export":output}),
+        )
+        .to_mcp());
+    }
+    s.active
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+            (n < super::super::MAX_JOBS).then_some(n + 1)
+        })
+        .map_err(|_| failure("Too many active jobs; retry later"))?;
+    job.status = "running".into();
+    job.stage = "exporting".into();
+    job.error = None;
+    if let Err(e) = write_job(s, &job) {
+        s.active.fetch_sub(1, Ordering::SeqCst);
+        return Err(failure(e));
+    }
+    let state = s.clone();
+    let id2 = id.clone();
+    std::thread::spawn(move || {
+        let mut host = ServiceHost {
+            local: drawing_host(&dir, &draft.assets),
+            dir: dir.clone(),
+            exports,
+            location: project_location,
+            crop,
+            scope: scope_name,
+            only,
+        };
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            host.export(&draft.document, &request)
+        }))
+        .unwrap_or_else(|_| Err("Export worker crashed".into()));
+        if let Ok(lock) = state.drawing_lock(&id2)
+            && let Ok(_guard) = lock.lock()
+            && let Ok(mut job) = read_job(&state, &id2)
+        {
+            match outcome {
+                Ok(output) => {
+                    job.status = "succeeded".into();
+                    job.stage = "complete".into();
+                    let file = output["file"].as_str().unwrap_or_default().to_string();
+                    let path = output["path"].as_str().map(str::to_string);
+                    if request.format == ExportFormat::Mp4 {
+                        job.mp4 = Some(format!("/v1/jobs/{id2}/files/{file}"));
+                        job.mp4_path = path;
+                    } else if request.format == ExportFormat::Gif {
+                        job.gif = Some(format!("/v1/jobs/{id2}/files/{file}"));
+                        job.gif_path = path;
+                    }
+                }
+                Err(e) => {
+                    job.status = "failed".into();
+                    job.stage = "failed".into();
+                    job.error = Some(e);
+                }
+            }
+            let _ = write_job(&state, &job);
+        }
+        state.active.fetch_sub(1, Ordering::SeqCst);
+    });
+    Ok(ToolResult::ok(
+        json!({"id":id,"status":"running","stage":"exporting","camera":camera_used,"scenes":scene_count,"notes":notes,"say":"Call wait for the export."}),
+    )
+    .to_mcp())
+}
