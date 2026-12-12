@@ -61,11 +61,19 @@ fn signers_have_entries(text: &str) -> bool {
     })
 }
 
-/// The lowercase sha256 hex of the headless service's tools/list result.
+/// The lowercase sha256 hex of the headless service's actually advertised
+/// tools/list result (the compact list while the compact profile is in
+/// effect, otherwise the full list, with `script` only while scripting is
+/// on for the computing process).
 ///
-/// The result has the same shape the service sends for `tools/list`, so the digest changes exactly when a
-/// client would see a different tool list. Clients that cache the list compare this value to know whether a
-/// chat needs `/reload`.
+/// The digest is [`crate::canvas_api::registry::fingerprint`] for the
+/// headless profile: a hash of the same `{"tools": [...]}` payload the
+/// service sends for `tools/list`, so it changes exactly when a client
+/// would see a different tool list — a full/compact switch included.
+/// Clients that cache the list compare this value to know whether a chat
+/// needs `/reload`. The `--mcp-tools-digest` CLI inherits the caller's
+/// environment, so an updater comparing builds should run both sides under
+/// the service's environment for a like-for-like read.
 pub fn tools_digest() -> String {
     crate::canvas_api::registry::fingerprint(Profile::Headless)
 }

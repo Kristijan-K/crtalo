@@ -881,7 +881,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
 }
 
 /// The full (never compact) tool definitions for a profile, as `tools/list`
-/// would show them with the compact profile off. The fingerprint and the
+/// would show them with the compact profile off. [`full_fingerprint`] and the
 /// `tool_reference` discovery tool are built from these, so they stay stable
 /// whatever surface the client was offered. `include_script` adds the
 /// script tool's definition even while scripting is off, for a complete
@@ -896,28 +896,212 @@ pub fn full_tools(profile: Profile, include_script: bool) -> Vec<Value> {
     )
 }
 
-/// The stable fingerprint of a profile's real (full) tool list: the sha256
-/// of its canonical JSON (object keys sorted at every level), hex encoded.
-/// Clients compare it with the fingerprint in `get_state` capabilities to
-/// detect a stale cached tool list.
-pub fn fingerprint(profile: Profile) -> String {
-    let result = json!({"tools": full_tools(profile, false)});
+/// The sha256 of one `tools/list` result, `{"tools": [...]}`, as canonical
+/// JSON (object keys sorted at every level), hex encoded. This is the whole
+/// fingerprint computation: callers pass the exact list a server advertises
+/// (see [`tools`]) or the full list (see [`full_tools`]), never a capabilities
+/// payload, so digesting cannot recurse into capability discovery.
+fn hash_tools(list: &[Value]) -> String {
+    let result = json!({"tools": list});
     crate::version::sha256_hex(&crate::version::canonical_json(&result))
 }
 
+/// The fingerprint of the tool list a profile's server actually advertises
+/// right now: the compact list while the compact profile is in effect for
+/// the headless server, the full list otherwise, with the `script` tool
+/// present exactly while scripting is enabled for that profile's process.
+/// A full/compact switch and a scripting flip therefore change it, which is
+/// what a client caching `tools/list` needs. Clients compare it with the
+/// fingerprint in `get_state` capabilities to detect a stale cached list.
+pub fn fingerprint(profile: Profile) -> String {
+    list_facts(profile).advertised_hash.clone()
+}
+
+/// The fingerprint of a profile's full (never compact) advertised list. It
+/// stays stable across the compact selection, so it identifies the complete
+/// tool surface a compact client reaches through `tool_reference` and
+/// `script`; it still follows the scripting gate, because the full list
+/// itself lists `script` only while scripting is on.
+pub fn full_fingerprint(profile: Profile) -> String {
+    list_facts(profile).full_hash.clone()
+}
+
+/// The advertised/full names and hashes of one profile's tool lists, cached
+/// behind the gates that decide them (compact in effect, scripting on for
+/// the list builders). Building every schema and hashing the ~66 KB result
+/// on each `get_state` would make capability discovery in a polling loop
+/// re-serialize the whole tool surface every call; the builders are pure
+/// functions of the profile, so keying on the gate outcomes is exact, test
+/// forces included. `tools()` itself always builds a fresh list.
+#[derive(Clone)]
+struct ListFacts {
+    advertised_names: Vec<String>,
+    advertised_hash: String,
+    full_names: Vec<String>,
+    full_hash: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct FactsKey {
+    profile: u8,
+    compact: bool,
+    script: bool,
+}
+
+fn list_facts(profile: Profile) -> ListFacts {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<FactsKey, ListFacts>>> = OnceLock::new();
+    let key = FactsKey {
+        profile: match profile {
+            Profile::Headless => 0,
+            Profile::Editor => 1,
+            Profile::Live => 2,
+        },
+        compact: compact_effective(profile),
+        script: super::script::enabled(),
+    };
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(held) = cache.lock()
+        && let Some(facts) = held.get(&key)
+    {
+        return facts.clone();
+    }
+    let advertised = tools(profile);
+    let full = full_tools(profile, false);
+    let facts = ListFacts {
+        advertised_hash: hash_tools(&advertised),
+        full_hash: hash_tools(&full),
+        advertised_names: tool_names(&advertised),
+        full_names: tool_names(&full),
+    };
+    if let Ok(mut held) = cache.lock() {
+        held.insert(key, facts.clone());
+    }
+    facts
+}
+
+/// The names of one built tool list, in `tools/list` order.
+fn tool_names(list: &[Value]) -> Vec<String> {
+    list.iter()
+        .filter_map(|t| t["name"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// How long the TypeScript engine's saved session (its top-level
+/// declarations) lives, for one executor. A headless drawing keeps its
+/// session in a sidecar file beside the drawing, so it survives the service;
+/// an editor or live run keeps it only in memory for the length of the job
+/// (one `ScopedScriptSession`), so it dies with the job. The Rust fallback
+/// has no saved session at all.
+fn session_lifetime(profile: Profile, engine: &str) -> &'static str {
+    if engine != "ts" {
+        return "none";
+    }
+    match profile {
+        Profile::Headless => "file-sidecar",
+        Profile::Editor | Profile::Live => "job",
+    }
+}
+
+/// The bound script tools a direct call may actually make in this profile
+/// and mode: the engine bindings ([`engine_tool_names`]) narrowed by the
+/// same gates `call` applies. A headless draft offers every registered tool
+/// (the compact profile gates the MCP surface, not inner script calls), an
+/// editor run offers its advertised tools in any mode, and a live run offers
+/// only its working mode's list — so in live annotate, say, `canvas.picture`
+/// is bound but refused. `erase` goes through `revise`.
+pub fn script_allowed_tools(profile: Profile, mode: Mode) -> Vec<&'static str> {
+    engine_tool_names()
+        .into_iter()
+        .filter(|name| {
+            if *name == "erase" {
+                return match profile {
+                    Profile::Headless => true,
+                    Profile::Editor => {
+                        find("revise").is_some_and(|e| advertised(e, Profile::Editor))
+                    }
+                    Profile::Live => mode_names(mode).contains(&"revise"),
+                };
+            }
+            match profile {
+                Profile::Headless => true,
+                Profile::Editor => find(name).is_some_and(|e| advertised(e, Profile::Editor)),
+                Profile::Live => mode_names(mode).contains(name),
+            }
+        })
+        .collect()
+}
+
 /// The capability discovery `get_state` reports: the build version, the
-/// effective profile and compact state, the real tool-list fingerprint, the
-/// scripting surface (enabled, effective engine, runtime, persistence and
-/// limits) and the drawing limits a client needs to plan calls. Everything
-/// here is read from the registry and the script limits, never restated.
+/// effective profile and compact state, the advertised tool-list
+/// fingerprints, the scripting surface (enabled, effective engine, runtime,
+/// persistence and limits) and the drawing limits a client needs to plan
+/// calls. Everything here is read from the registry and the script limits,
+/// never restated.
+///
+/// Scripting availability is reported for the process that would execute a
+/// run, with the gates named rather than folded into one claim:
+///
+/// - `script.gateway_enabled` is the front door's gate: the headless
+///   service for a headless run, this process's own server for an editor
+///   run, and `null` (unknown here) for a live run seen from inside its
+///   window — a headless gateway that forwards the call fills it in (see
+///   [`overlay_live_gateway`]).
+/// - `script.window_enabled` is the executing window's gate
+///   (`scoped_script::enabled`): a bool for a live run, `null` when the
+///   executor is not a separate window.
+/// - `script.enabled` (and its alias `script.usable`) is the end-to-end
+///   answer for this connection: both gates where there are two, the one
+///   gate where there is one. `script.blocked_by` names the gate that
+///   refuses, when one does. `engine` and `runtime` always describe the
+///   executor process, so a gateway-blocked live run still reports the
+///   window's engine while `usable` stays false.
 pub fn capabilities(profile: Profile, mode: Mode) -> Value {
     let profile_name = match profile {
         Profile::Headless => "headless",
         Profile::Editor => "editor",
         Profile::Live => "live",
     };
-    let script_on = profile == Profile::Headless && super::script::enabled();
-    let engine = if script_on {
+    // The gates, for the process this answer is generated in. A headless run
+    // executes in the service process; an editor or live run executes
+    // through the scoped runner in this (window/editor) process, whose gate
+    // is scoped_script::enabled (the same CRTALO_SCRIPT switch in production).
+    let (gateway_enabled, window_enabled, executor, executor_on): (
+        Option<bool>,
+        Option<bool>,
+        &'static str,
+        bool,
+    ) = match profile {
+        Profile::Headless => {
+            let on = super::script::enabled();
+            (Some(on), None, "service", on)
+        }
+        Profile::Editor => {
+            let on = super::scoped_script::enabled();
+            (Some(on), None, "editor", on)
+        }
+        Profile::Live => {
+            let on = super::scoped_script::enabled();
+            (None, Some(on), "window", on)
+        }
+    };
+    let usable = match (gateway_enabled, window_enabled) {
+        (Some(g), None) => g,
+        (None, Some(w)) => w,
+        (Some(g), Some(w)) => g && w,
+        (None, None) => false,
+    };
+    let blocked_by: Option<&'static str> = if usable {
+        None
+    } else {
+        Some(match profile {
+            Profile::Headless => "gateway",
+            Profile::Editor => "editor",
+            Profile::Live => "window",
+        })
+    };
+    let engine = if executor_on {
         super::script::effective_engine()
     } else {
         "none"
@@ -929,23 +1113,39 @@ pub fn capabilities(profile: Profile, mode: Mode) -> Value {
         None
     };
     let timing = super::script_ts::Timing::standard();
+    // Names and hashes come from the cached list facts: the fingerprint must
+    // stay a digest of the real `tools/list` payload, with no detour through
+    // capabilities (which would recurse), and a polling client must not make
+    // every `get_state` rebuild and rehash the whole tool surface.
+    let facts = list_facts(profile);
     json!({
         "version": crate::version::VERSION,
         "profile": profile_name,
+        "connection_profile": profile_name,
         "mode": mode.name(),
         "mcp": {
             "profile": if compact_effective(profile) { "compact" } else { "full" },
             "compact_requested": compact_requested(),
-            "fingerprint": fingerprint(profile),
-            "tools": full_tools(profile, false).iter().filter_map(|t| t["name"].as_str().map(str::to_owned)).collect::<Vec<_>>(),
+            "fingerprint": facts.advertised_hash,
+            "full_fingerprint": facts.full_hash,
+            "tools": facts.advertised_names,
+            "full_tools": facts.full_names,
         },
         "script": {
-            "enabled": script_on,
+            "enabled": usable,
+            "usable": usable,
+            "gateway_enabled": gateway_enabled,
+            "window_enabled": window_enabled,
+            "blocked_by": blocked_by,
+            "executor": executor,
             "api_version": super::script::SCRIPT_API_VERSION,
             "engine": engine,
             "runtime": runtime,
             "persistent": engine == "ts",
+            "session_lifetime": session_lifetime(profile, engine),
             "tools": script_names(),
+            "bound_tools": engine_tool_names(),
+            "allowed_tools": script_allowed_tools(profile, mode),
             "extras": SCRIPT_EXTRAS,
         },
         "persistence": {
@@ -968,6 +1168,86 @@ pub fn capabilities(profile: Profile, mode: Mode) -> Value {
             "get_state_page_limit": 1000,
         },
     })
+}
+
+/// Applies the headless gateway's half of a live drawing's capabilities to a
+/// capabilities object the window generated for its own live draft.
+///
+/// `get_state` on a live drawing is delegated to the window, so the window
+/// can only report its own gate (`script.window_enabled`); the gateway is
+/// the other gate — it refuses a `script` call before delegating while
+/// scripting is off in the service process. This overlay fills in
+/// `script.gateway_enabled` from the gateway process, recomputes the
+/// end-to-end `enabled`/`usable` (both gates) and `blocked_by`, and replaces
+/// `mcp` with the list this client was actually advertised by the gateway
+/// (compact or full, gateway scripting gate), keeping `profile` as the
+/// draft's (`live`) and recording `connection_profile: "headless"`.
+/// `engine`, `runtime` and `session_lifetime` are left as the window
+/// computed them: the window is the executor, in whichever engine it would
+/// run. A missing/non-bool `window_enabled` is treated as off, never as on.
+pub fn overlay_live_gateway(caps: &mut Value, gateway_enabled: bool) {
+    let window_enabled = caps["script"]["window_enabled"].as_bool().unwrap_or(false);
+    let usable = gateway_enabled && window_enabled;
+    let facts = list_facts(Profile::Headless);
+    caps["connection_profile"] = json!("headless");
+    caps["mcp"] = json!({
+        "profile": if compact_effective(Profile::Headless) { "compact" } else { "full" },
+        "compact_requested": compact_requested(),
+        "fingerprint": facts.advertised_hash,
+        "full_fingerprint": facts.full_hash,
+        "tools": facts.advertised_names,
+        "full_tools": facts.full_names,
+    });
+    let Some(script) = caps["script"].as_object_mut() else {
+        return;
+    };
+    script.insert("gateway_enabled".into(), json!(gateway_enabled));
+    script.insert("window_enabled".into(), json!(window_enabled));
+    script.insert("enabled".into(), json!(usable));
+    script.insert("usable".into(), json!(usable));
+    script.insert(
+        "blocked_by".into(),
+        if !gateway_enabled {
+            json!("gateway")
+        } else if !window_enabled {
+            json!("window")
+        } else {
+            Value::Null
+        },
+    );
+}
+
+/// Applies [`overlay_live_gateway`] to a live `get_state` MCP answer: the
+/// capabilities object inside the first text content item. Only that text
+/// is rewritten; pictures, error shape and every other field pass through
+/// untouched, and an error answer (or one whose text is not a JSON object
+/// with capabilities) is returned unchanged.
+pub fn overlay_live_gateway_answer(answer: Value, gateway_enabled: bool) -> Value {
+    if answer.get("isError").and_then(Value::as_bool) == Some(true) {
+        return answer;
+    }
+    let mut answer = answer;
+    let Some(content) = answer.get_mut("content").and_then(Value::as_array_mut) else {
+        return answer;
+    };
+    for item in content.iter_mut() {
+        if item.get("type").and_then(Value::as_str) != Some("text") {
+            continue;
+        }
+        let Some(text) = item.get("text").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(mut value) = serde_json::from_str::<Value>(text) else {
+            return answer;
+        };
+        if value.get("capabilities").is_none_or(|c| !c.is_object()) {
+            return answer;
+        }
+        overlay_live_gateway(&mut value["capabilities"], gateway_enabled);
+        item["text"] = json!(value.to_string());
+        return answer;
+    }
+    answer
 }
 
 /// The generated reference tables: one row per registered tool (profiles,
@@ -1038,9 +1318,18 @@ pub fn reference(names: &[&str], markdown: bool) -> Result<Value, String> {
         .into_iter()
         .filter(|t| names.is_empty() || names.contains(&t["name"].as_str().unwrap_or("")))
         .collect();
+    // `tools` is the complete reference (the script definition is included
+    // even while scripting is off, so it is readable before enabling it);
+    // the two fingerprints name the lists a client can compare against:
+    // `fingerprint` is the actually advertised list (the same value as
+    // capabilities' `mcp.fingerprint` for this connection), and
+    // `full_fingerprint` the full non-compact advertised list.
     let mut answer = json!({
         "profile": if compact_effective(Profile::Headless) { "compact" } else { "full" },
         "fingerprint": fingerprint(Profile::Headless),
+        "full_fingerprint": full_fingerprint(Profile::Headless),
+        "reference_scope": "complete",
+        "script_listed": super::script::enabled(),
         "tools": tools,
         "script": {
             "api_version": super::script::SCRIPT_API_VERSION,
@@ -1222,7 +1511,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_advertises_only_its_surface_and_keeps_the_full_fingerprint() {
+    fn compact_advertises_only_its_surface_and_changes_the_advertised_fingerprint() {
         super::super::script::force_enabled(Some(true));
         force_compact(Some(true));
         let names: Vec<String> = tools(Profile::Headless)
@@ -1244,11 +1533,16 @@ mod tests {
         ] {
             assert!(names.contains(&expected.to_owned()), "{expected}");
         }
-        // The fingerprint is of the real (full) list, stable across profiles.
-        let fp = fingerprint(Profile::Headless);
+        // The advertised fingerprint follows the compact selection (a cached
+        // full list must not survive the switch), while the full fingerprint
+        // stays stable across it.
+        let compact_fp = fingerprint(Profile::Headless);
+        let compact_full = full_fingerprint(Profile::Headless);
+        assert_ne!(compact_fp, compact_full);
         force_compact(Some(false));
-        assert_eq!(fp, fingerprint(Profile::Headless));
-        assert_eq!(fp.len(), 64);
+        assert_ne!(compact_fp, fingerprint(Profile::Headless));
+        assert_eq!(compact_full, full_fingerprint(Profile::Headless));
+        assert_eq!(compact_fp.len(), 64);
         force_compact(None);
         super::super::script::force_enabled(None);
     }
@@ -1308,6 +1602,10 @@ mod tests {
             Some(u64::from(super::super::script::SCRIPT_API_VERSION))
         );
         assert!(caps["script"]["enabled"].as_bool().unwrap());
+        assert_eq!(caps["script"]["gateway_enabled"], true);
+        assert!(caps["script"]["window_enabled"].is_null());
+        assert!(caps["script"]["blocked_by"].is_null());
+        assert_eq!(caps["mcp"]["full_fingerprint"].as_str().unwrap().len(), 64);
         assert_eq!(
             caps["limits"]["script_calls"].as_u64(),
             Some(super::super::script::MAX_CALLS as u64)
@@ -1324,10 +1622,25 @@ mod tests {
                 .any(|t| t == "draw")
         );
         super::super::script::force_enabled(None);
+        // Editor scripting is the scoped runner's gate in this process;
+        // drive both forces (under the scoped lock) so the answer does not
+        // depend on the ambient environment or a parallel test.
+        let _guard = super::super::scoped_script::test_lock();
+        super::super::scoped_script::force_scoped_on(Some(false));
+        super::super::script::force_enabled(Some(false));
         let off = capabilities(Profile::Editor, M::Draw);
         assert_eq!(off["script"]["enabled"], false);
         assert_eq!(off["script"]["engine"], "none");
+        assert_eq!(off["script"]["executor"], "editor");
         assert_eq!(off["persistence"]["kind"], "draft");
+        super::super::scoped_script::force_scoped_on(Some(true));
+        super::super::script::force_enabled(Some(true));
+        let on = capabilities(Profile::Editor, M::Draw);
+        assert_eq!(on["script"]["enabled"], true);
+        assert_eq!(on["script"]["gateway_enabled"], true);
+        assert_ne!(on["script"]["engine"], "none");
+        super::super::scoped_script::force_scoped_on(None);
+        super::super::script::force_enabled(None);
     }
 
     #[test]
