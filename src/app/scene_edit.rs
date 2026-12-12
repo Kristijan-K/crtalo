@@ -292,11 +292,8 @@ impl AppState {
         else {
             return;
         };
-        let zoom = self.store.document.viewport.zoom;
-        let [w, h] = self.canvas_size;
-        let viewport = &mut self.store.document.viewport;
-        viewport.pan_x = w / 2.0 - cx * zoom;
-        viewport.pan_y = h / 2.0 - cy * zoom;
+        // Centre in the unobstructed rect, so the scene is not jumped to under a panel.
+        self.center_on_world([cx, cy]);
         self.camera.snap_tile_zoom(&self.store.document.viewport);
     }
 
