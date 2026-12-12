@@ -6,6 +6,7 @@
       "note": "Open a clean diagram canvas",
       "tool": "canvas_open",
       "arguments": {
+        "folder": "$folder",
         "title": "Quarterly sales",
         "brief": "Quarterly sales bar and margin line chart with Q4 peak callout and pin",
         "size": [

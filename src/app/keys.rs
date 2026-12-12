@@ -583,6 +583,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.run(Command::Boolean(BooleanOp::Xor), tx);
                 true
             }
+            "n" => {
+                s.run(Command::ToggleSmartSnap, tx);
+                true
+            }
             _ => false,
         },
         Key::Text(c) if alt_only(ev) => match c.to_ascii_lowercase().as_str() {

@@ -1,0 +1,427 @@
+{
+  "schema": "crtalo-bench/1",
+  "note": "Fixed representative prompts for selected-model quality runs. The prompt text is sent verbatim; expect{} is the deterministic part of the score. Edit prompts only by appending a new versioned id (old scorecards must stay comparable).",
+  "prompts": [
+    {
+      "id": "hand-fox-sleeping",
+      "category": "hand-drawing",
+      "mode": "draw",
+      "size": [
+        1200,
+        800
+      ],
+      "prompt": "a sleeping orange fox curled up nose to tail, with a bushy tail, closed eyes and pointed ears",
+      "expect": {
+        "kinds_min": {
+          "freehand": 5
+        },
+        "element_min": 8,
+        "groups_min": 2,
+        "tools_min": {
+          "draw": 3
+        },
+        "looks_min": 2,
+        "export": "png"
+      },
+      "rubric": [
+        {
+          "id": "recognisable",
+          "label": "Reads as a sleeping fox at a glance (5) or not at all (1)"
+        },
+        {
+          "id": "anatomy",
+          "label": "Head, ears, body and tail proportions are plausible (5) or broken (1)"
+        },
+        {
+          "id": "colour-shade",
+          "label": "Orange marker colour with a shaded far side (5) or flat/uncoloured (1)"
+        },
+        {
+          "id": "line-quality",
+          "label": "Confident varied ink lines, no scratchy double outlines (5) vs hesitant (1)"
+        },
+        {
+          "id": "composition",
+          "label": "Subject centred with breathing room and a ground shadow (5) or cropped/adrift (1)"
+        }
+      ]
+    },
+    {
+      "id": "hand-teapot-still-life",
+      "category": "hand-drawing",
+      "mode": "draw",
+      "size": [
+        1200,
+        800
+      ],
+      "prompt": "a blue teapot on a saucer, still life with soft shadow",
+      "expect": {
+        "kinds_min": {
+          "freehand": 4
+        },
+        "element_min": 6,
+        "groups_min": 3,
+        "tools_min": {
+          "draw": 2,
+          "fill": 1
+        },
+        "looks_min": 2,
+        "export": "png"
+      },
+      "rubric": [
+        {
+          "id": "recognisable",
+          "label": "Reads as a teapot on a saucer (5) or an unidentifiable blob (1)"
+        },
+        {
+          "id": "parts",
+          "label": "Body, lid, spout, handle, foot and saucer all present and joined sensibly (5)"
+        },
+        {
+          "id": "colour-shade",
+          "label": "Blue body with darker shade side and highlights (5) or flat (1)"
+        },
+        {
+          "id": "line-quality",
+          "label": "Clean closed outlines that fill without bleeding (5)"
+        },
+        {
+          "id": "composition",
+          "label": "Still life sits on its shadow, centred (5) or floating/cut off (1)"
+        }
+      ]
+    },
+    {
+      "id": "diagram-web-architecture",
+      "category": "diagram",
+      "mode": "diagram",
+      "size": [
+        1400,
+        900
+      ],
+      "prompt": "cloud web architecture: browser, CDN and load balancer at the edge; web API, auth service and worker in the application tier; orders database, cache and object store in the data tier, with labelled arrows between them",
+      "expect": {
+        "labels": [
+          "Browser",
+          "CDN",
+          "Load balancer",
+          "Web API",
+          "Auth service",
+          "Worker",
+          "Orders DB",
+          "Cache",
+          "Object store"
+        ],
+        "kinds_min": {
+          "database": 2,
+          "rect": 4
+        },
+        "element_min": 12,
+        "tools_min": {
+          "shapes": 1
+        },
+        "looks_min": 1,
+        "export": "png"
+      },
+      "rubric": [
+        {
+          "id": "completeness",
+          "label": "Every named component present and sensibly tiered (5)"
+        },
+        {
+          "id": "routing",
+          "label": "Arrows connect the right pairs, labelled where useful, none crossing boxes (5)"
+        },
+        {
+          "id": "layout",
+          "label": "Aligned grid, no overlaps, labels fit (5)"
+        },
+        {
+          "id": "colour-code",
+          "label": "Colour used consistently (e.g. by tier) without rainbow noise (5)"
+        }
+      ]
+    },
+    {
+      "id": "erd-orders",
+      "category": "diagram",
+      "mode": "diagram",
+      "size": [
+        1280,
+        800
+      ],
+      "prompt": "entity-relationship diagram: customers, orders, order items and products; a customer places many orders, an order contains many items, each item references one product; show primary and foreign keys",
+      "expect": {
+        "labels": [
+          "Customers",
+          "Orders",
+          "Order items",
+          "Products"
+        ],
+        "element_min": 4,
+        "tools_min": {
+          "shapes": 1
+        },
+        "looks_min": 1,
+        "export": "png"
+      },
+      "rubric": [
+        {
+          "id": "schema",
+          "label": "Tables, fields, types and PK/FK keys correct (5)"
+        },
+        {
+          "id": "relationships",
+          "label": "Relationships bound to the right fields with correct cardinalities (5)"
+        },
+        {
+          "id": "layout",
+          "label": "No overlapping tables or crossing relationship lines (5)"
+        },
+        {
+          "id": "legibility",
+          "label": "All field text readable at page size (5)"
+        }
+      ]
+    },
+    {
+      "id": "sequence-login",
+      "category": "diagram",
+      "mode": "diagram",
+      "size": [
+        1200,
+        800
+      ],
+      "prompt": "sequence diagram of a user login through the browser, API, auth service and database, with dashed lifelines and labelled request/response messages",
+      "expect": {
+        "labels": [
+          "User",
+          "Browser",
+          "API",
+          "Auth service",
+          "Database"
+        ],
+        "element_min": 10,
+        "tools_min": {
+          "shapes": 1
+        },
+        "looks_min": 1,
+        "export": "png"
+      },
+      "rubric": [
+        {
+          "id": "participants",
+          "label": "All five participants in order with lifelines (5)"
+        },
+        {
+          "id": "messages",
+          "label": "Messages in chronological order, responses dashed back (5)"
+        },
+        {
+          "id": "labels",
+          "label": "Every message labelled legibly (5)"
+        },
+        {
+          "id": "layout",
+          "label": "Lifelines straight, messages evenly spaced (5)"
+        }
+      ]
+    },
+    {
+      "id": "wireframe-login",
+      "category": "diagram",
+      "mode": "diagram",
+      "size": [
+        1200,
+        800
+      ],
+      "prompt": "a login screen wireframe: navbar, centred login card with a heading, email and password fields, a sign in button and a forgot password link",
+      "expect": {
+        "labels": [
+          "Sign in",
+          "Email",
+          "Password"
+        ],
+        "element_min": 6,
+        "tools_min": {
+          "shapes": 1
+        },
+        "looks_min": 1,
+        "export": "png"
+      },
+      "rubric": [
+        {
+          "id": "controls",
+          "label": "Navbar, card, heading, two inputs, button and link all present (5)"
+        },
+        {
+          "id": "alignment",
+          "label": "Controls share one column and width, evenly spaced (5)"
+        },
+        {
+          "id": "hierarchy",
+          "label": "Heading/button clearly primary (5)"
+        },
+        {
+          "id": "fit",
+          "label": "No clipped labels or overflowing card (5)"
+        }
+      ]
+    },
+    {
+      "id": "chart-quarterly-sales",
+      "category": "chart",
+      "mode": "diagram",
+      "size": [
+        1200,
+        800
+      ],
+      "prompt": "bar chart of quarterly sales for 2025 and 2026 with a dashed margin-percentage line on a second axis; call out the record quarter",
+      "expect": {
+        "kinds_min": {},
+        "element_min": 1,
+        "tools_min": {
+          "place": 1
+        },
+        "looks_min": 1,
+        "export": "png"
+      },
+      "rubric": [
+        {
+          "id": "data",
+          "label": "Correct series, categories and second axis (5)"
+        },
+        {
+          "id": "annotation",
+          "label": "Record quarter called out and tied to its data point (5)"
+        },
+        {
+          "id": "axes",
+          "label": "Axis titles, ranges and legend correct and legible (5)"
+        },
+        {
+          "id": "cleanliness",
+          "label": "No overlapping labels or clipped values (5)"
+        }
+      ]
+    },
+    {
+      "id": "tour-feature-scenes",
+      "category": "presentation",
+      "mode": "diagram",
+      "size": [
+        1800,
+        800
+      ],
+      "prompt": "two-chapter feature tour: an ingest pipeline (event stream, queue) then an analytics warehouse and dashboard, framed as two presentation scenes in order",
+      "expect": {
+        "labels": [
+          "Event Stream",
+          "Queue",
+          "Warehouse",
+          "Dashboard"
+        ],
+        "element_min": 6,
+        "tools_min": {
+          "shapes": 1,
+          "scenes": 1
+        },
+        "looks_min": 1,
+        "export": "png"
+      },
+      "rubric": [
+        {
+          "id": "chapters",
+          "label": "Two chapters cleanly separated left/right (5)"
+        },
+        {
+          "id": "scenes",
+          "label": "Two scenes framed exactly on the chapters, in order (5)"
+        },
+        {
+          "id": "flow",
+          "label": "Arrows read left to right across the chapter boundary (5)"
+        },
+        {
+          "id": "presentation",
+          "label": "Would present full-screen without confusion (5)"
+        }
+      ]
+    },
+    {
+      "id": "annotate-screenshot",
+      "category": "annotate",
+      "mode": "annotate",
+      "size": [
+        1200,
+        800
+      ],
+      "prompt": "annotate the screenshot: circle the dark block and add one numbered note with a short label beside the picture",
+      "assets": {
+        "image": "generated:dark-block (harness supplies the path in the transport payload as assets.image_path)"
+      },
+      "expect": {
+        "element_min": 3,
+        "tools_min": {
+          "place": 1
+        },
+        "looks_min": 1,
+        "export": "png"
+      },
+      "rubric": [
+        {
+          "id": "targeting",
+          "label": "Circle on the dark block, note arrow touches the circle edge (5)"
+        },
+        {
+          "id": "non-destructive",
+          "label": "Picture content itself untouched and readable (5)"
+        },
+        {
+          "id": "note",
+          "label": "Numbered note beside (not over) the picture, short label (5)"
+        },
+        {
+          "id": "contrast",
+          "label": "Marks clearly visible against the picture (5)"
+        }
+      ]
+    },
+    {
+      "id": "import-checkout-tables",
+      "category": "import",
+      "mode": "diagram",
+      "size": [
+        1400,
+        900
+      ],
+      "prompt": "a checkout flow diagram imported from Mermaid, the orders SQL schema as ERD tables, and a status/meaning CSV table, laid out without overlaps",
+      "expect": {
+        "element_min": 6,
+        "tools_min": {
+          "place": 3
+        },
+        "looks_min": 1,
+        "export": "png"
+      },
+      "rubric": [
+        {
+          "id": "imports",
+          "label": "Flowchart, schema tables and CSV table all present and complete (5)"
+        },
+        {
+          "id": "layout",
+          "label": "No overlaps between the three imports (5)"
+        },
+        {
+          "id": "fidelity",
+          "label": "SQL keys/references and CSV rows preserved (5)"
+        },
+        {
+          "id": "legibility",
+          "label": "Everything readable at page size (5)"
+        }
+      ]
+    }
+  ]
+}

@@ -25,6 +25,7 @@ mod pins;
 mod place;
 pub mod plan;
 pub(crate) mod project;
+pub(crate) mod query;
 pub mod render;
 mod review;
 mod revise;

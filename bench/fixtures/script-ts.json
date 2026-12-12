@@ -1,0 +1,97 @@
+{
+  "id": "script-ts",
+  "title": "Script fixture (ts engine)",
+  "about": "Five-step flowchart built by one script call through layout.row and bound arrows, with a look inside the program. The same program must produce the same drawing on both engines.",
+  "engine": "ts",
+  "calls": [
+    {
+      "note": "Open diagram canvas",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Bench script flow",
+        "mode": "diagram",
+        "brief": "five step checkout flow",
+        "size": [
+          1200,
+          800
+        ]
+      }
+    },
+    {
+      "note": "One script call (ts engine) builds the flow and looks",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "const steps = ['Order received', 'Check stock', 'Pack', 'Ship', 'Delivered'];\nconst slots = layout.row({ count: steps.length, at: [40, 320], size: [160, 90], gap: 80 });\nconst shapes = steps.map((label, i) => ({ id: 'step' + i, kind: 'rect', at: slots[i].at, box: slots[i].box, label }));\nconst arrows = steps.slice(1).map((_, i) => ({ id: 'link' + i, from: 'step' + i, to: 'step' + (i + 1) }));\ncanvas.shapes({ shapes, arrows });\ncanvas.look({ crop: 'page' });\nreturn { count: steps.length, ids: canvas.ids() };"
+      }
+    },
+    {
+      "note": "Finish",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Bench script fixture"
+      }
+    },
+    {
+      "note": "PNG export (reference-compared)",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "theme": "light"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "path": "results[1].result.engine",
+      "op": "eq",
+      "value": "ts"
+    },
+    {
+      "path": "results[1].result.ok",
+      "op": "eq",
+      "value": true
+    },
+    {
+      "path": "results[1].result.value.count",
+      "op": "eq",
+      "value": 5
+    },
+    {
+      "path": "document.elements[*].label",
+      "op": "contains",
+      "value": "Delivered"
+    },
+    {
+      "path": "document.elements[*].label",
+      "op": "contains",
+      "value": "Order received"
+    },
+    {
+      "path": "meta.elements",
+      "op": "ge",
+      "value": 9
+    },
+    {
+      "path": "meta.failed_calls",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "path": "meta.model_called",
+      "op": "eq",
+      "value": false
+    }
+  ],
+  "reference": {
+    "png": "script-ts.png",
+    "pixel_tolerance": 8,
+    "max_differing_share": 0.01
+  }
+}

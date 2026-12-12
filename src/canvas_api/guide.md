@@ -15,7 +15,7 @@ In short: sketch, ink, colour, then shade and highlights.
 5. **detail**: eyes, ears, folds, texture that follows the form.
 6. **colour**: marker passes over each region, under its lines (see Colour below).
 7. **shade**: one light source; a darker marker pass on the far side of each mass, and a loose pencil scribble for the cast shadow.
-8. **highlights** (optional, stage `finish`): a few short white strokes (`#ffffff`, `brush` `brush`, `size` 2–3) on the lit side.
+8. **highlights** (optional, stage `finish`): a few short white strokes (`#ffffff`, `brush` `ink`, `size` 5–6) on the lit side.
 9. **look** again, fix the two or three worst things, `finish`.
 
 Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a person 30–60. More strokes do not make it better; fur is clumps at the turns of the form, not a fringe everywhere.
@@ -32,9 +32,10 @@ Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a perso
 - One stroke is one pull of the pen. An outline is several strokes that meet end to start, not one endless loop.
 - A stroke has `d` or `points`, never both.
 - Vary `size`: 4–6 for the silhouette, 2–3 for inner lines, 1–1.5 for texture.
-- Brushes: `ink` lines, `pencil` construction and shading, `brush` bold outlines, `marker` colour areas, `highlighter` emphasis.
+- Brushes: `ink` (lines, bold outlines), `pencil`, `marker`, `highlighter`. Retired `brush` loads as ink from old files but is not offered — never send it.
+- Skill references: `composition.md` `typography.md` `layout.md` `presentations.md` `automation.md` `quality-review.md` `live-editing.md` `performance.md`.
 - Hands: pen strokes start `sketch`; shapes start `clean` (exact); `careful`/`loose` sit between; `mine` is the calibrated hand (Settings).
-- Stamps: `stamps` lists the person's saved stamps by name; `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts one down whole. Use one only when the person asks for it.
+- Stamps: `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts a saved stamp down whole, only when asked; `stamps` lists them.
 - Markdown: `place` with `markdown` makes a card; `edit_content` changes existing cards and ordinary tables in place. ERD uses `diagram`.
 
 ## Colour
@@ -60,7 +61,7 @@ Write only what was asked for. Do not name the parts of a picture nobody asked t
 
 ## Working with the tools
 
-- Give every object a `group` name ("tail", "left wing"). `revise`, `look`, `fill` and `export` accept group names wherever they take ids.
+- Give every object a `group` ("tail"). `revise`/`look`/`fill`/`export` accept group names as ids.
 - `duplicate`, `group`, `flip` and `match` manage objects; locked ones accept only `unlock`.
 - Results carry measured bounds, coverage and warnings. Act on the warnings. `finish` repeats every warning that is still true.
 - Coverage is the larger of the drawing's share of the page width and of its height. Under 55%, scale it about its centre: `revise` with `{"scale":[{"ids":["…"],"by":1.3}]}`. The centre of the ids is the default.

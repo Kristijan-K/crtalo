@@ -43,8 +43,10 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             })
             .w(width)
             .max_h((h - 32.0).max(0.0))
-            .padding(22.0)
-            .gap(11.0)
+            // A short or merely non-tall window gets a tighter card, so more sections
+            // show before scrolling (at 900px tall the Updates rows stay in view).
+            .padding(if settings && h < 1000.0 { 14.0 } else { 22.0 })
+            .gap(if settings && h < 1000.0 { 8.0 } else { 11.0 })
     } else {
         panel(p)
             .absolute(left, top)
@@ -110,69 +112,41 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         // The Updates dialog is returned by its own view above.
         Modal::Picker | Modal::InsertOptions | Modal::Updates => body,
         Modal::Settings => {
-            let content = col()
-                .gap(12.0)
+            // Seven sections, in the order they are asked for below. Everything scrolls
+            // inside the card (the footer buttons stay put), so a short window still
+            // reaches every control; the hint says so when the card cannot show it all.
+            let mut content = col()
+                .gap(if h < 1000.0 { 7.0 } else { 9.0 })
                 .w_full()
-                .child(small(p, "SETTINGS"))
-                .child(title(p, "Appearance"))
-                .child(theme_section(s, p))
+                .child(title(p, "Settings"));
+            if h < 900.0 {
+                content = content.child(small(
+                    p,
+                    "Scroll down for drawing, files, updates and advanced options.",
+                ));
+            }
+            content = content
+                .child(section_heading(p, "Appearance"))
+                .child(theme_section(s, p, h))
                 .child(divider(p))
-                .child(title(p, "AI & model"))
+                .child(section_heading(p, "Drawing & input"))
+                .child(drawing_section(s, p))
+                .child(divider(p))
+                .child(section_heading(p, "AI & models"))
                 .child(ai_summary(s, p))
                 .child(divider(p))
-                .child(title(p, "Agent connections"))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(10.0)
-                        .items_center()
-                        .child(
-                            col()
-                                .gap(2.0)
-                                .grow(1.0)
-                                .child(
-                                    text("Let agent chats draw in this window")
-                                        .font(type_::BODY)
-                                        .color(p.ink),
-                                )
-                                .child(small(
-                                    p,
-                                    "Remote chats may add and edit shapes in this window",
-                                )),
-                        )
-                        .child(
-                            button(
-                                p,
-                                if s.live.is_some() { "On" } else { "Off" },
-                                s.live.is_some(),
-                            )
-                            .key("live-switch")
-                            .label("Allow agent chats to draw in this window")
-                            .on_press(|s: &mut AppState| s.toggle_live()),
-                        ),
-                )
+                .child(section_heading(p, "Agent connections"))
+                .child(live_row(s, p))
                 .child(agent_connections(s, p))
                 .child(divider(p))
-                .child(title(p, "Tools & setup"))
-                .child(
-                    row().w_full().gap(8.0).child(
-                        button(p, "Handwriting calibration", false)
-                            .key("settings-calibrate")
-                            .grow(1.0)
-                            .h(38.0)
-                            .on_press(|s: &mut AppState| s.start_calibration()),
-                    ),
-                )
-                .child(
-                    row().w_full().gap(8.0).child(
-                        button(p, "Check for updates", false)
-                            .key("settings-check-updates")
-                            .grow(1.0)
-                            .h(38.0)
-                            .on_press(|s: &mut AppState| s.check_now()),
-                    ),
-                )
-                .child(update_check_row(s, p));
+                .child(section_heading(p, "Files & recovery"))
+                .child(files_section(s, p))
+                .child(divider(p))
+                .child(section_heading(p, "Updates"))
+                .child(updates_section(s, p))
+                .child(divider(p))
+                .child(section_heading(p, "Advanced & scripting"))
+                .child(advanced_section(s, p));
             // The fields scroll; the buttons stay in view below them.
             let buttons = row()
                 .w_full()
@@ -599,6 +573,253 @@ fn divider(p: &Palette) -> El {
     el().h(1.0).w_full().fill(p.border)
 }
 
+/// A Settings section heading: smaller than the dialog title, so seven sections fit a
+/// short window's scroll without shouting over each other.
+fn section_heading(p: &Palette, label: &str) -> El {
+    text(label.to_owned()).font(p.font_label()).color(p.ink)
+}
+
+/// The switch for agent chats drawing in this window (Agent connections).
+fn live_row(s: &AppState, p: &Palette) -> El {
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(
+            col()
+                .gap(2.0)
+                .grow(1.0)
+                .child(
+                    text("Let agent chats draw in this window")
+                        .font(type_::BODY)
+                        .color(p.ink),
+                )
+                .child(small(
+                    p,
+                    "Remote chats may add and edit shapes in this window",
+                )),
+        )
+        .child(
+            button(
+                p,
+                if s.live.is_some() { "On" } else { "Off" },
+                s.live.is_some(),
+            )
+            .key("live-switch")
+            .label("Allow agent chats to draw in this window")
+            .on_press(|s: &mut AppState| s.toggle_live()),
+        )
+}
+
+/// Drawing & input: whether a calibrated hand is loaded, the starting widths a new
+/// stroke, shape and connector begin with, and the calibration flow itself. The brush,
+/// colours, fill and hand of a new element are changed in the style panel and toolbar,
+/// so this section states where those live instead of duplicating them here.
+fn drawing_section(s: &AppState, p: &Palette) -> El {
+    let hand = if s.mine_hand.is_some() {
+        "A calibrated handwriting profile is loaded and shapes hand-drawn strokes."
+    } else {
+        "No calibrated handwriting profile is loaded. Calibrate once to teach Crtalo your hand."
+    };
+    let d = &s.defaults;
+    let starts = format!(
+        "New strokes: width {}, {}% opacity · shapes {}, connectors {} · stroke {}. Brush, colour, fill and hand: style panel and toolbar.",
+        d.width,
+        (d.opacity * 100.0).round(),
+        d.shape.width,
+        d.connector.width,
+        d.stroke
+    );
+    col()
+        .gap(8.0)
+        .w_full()
+        .child(small(p, hand).w_full().wrap())
+        .child(small(p, starts).w_full().wrap())
+        .child(
+            row().w_full().gap(8.0).child(
+                button(p, "Handwriting calibration", false)
+                    .key("settings-calibrate")
+                    .help("Draw six short strokes to teach Crtalo your handwriting")
+                    .grow(1.0)
+                    .h(34.0)
+                    .on_press(|s: &mut AppState| s.start_calibration()),
+            ),
+        )
+}
+
+/// Files & recovery: the drawing this window holds, its recent-list and version counts,
+/// the History flow, and — only when one is actually waiting — the recovery-copy offer
+/// that the banner would otherwise show. Recovering closes Settings first so the
+/// recovered drawing is what the person returns to; discarding keeps Settings open.
+fn files_section(s: &AppState, p: &Palette) -> El {
+    let mut lines = col().gap(2.0).w_full();
+    match &s.file {
+        Some(path) => {
+            lines = lines.child(
+                small(p, format!("Drawing: {}", path.display()))
+                    .key("settings-current-file")
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        None => {
+            lines = lines.child(
+                small(p, "Drawing: Untitled — not saved to a file yet")
+                    .key("settings-current-file"),
+            );
+        }
+    }
+    let recents = s.recents.files.len();
+    lines = lines.child(small(
+        p,
+        if recents == 0 {
+            "No recent drawings yet.".to_owned()
+        } else {
+            format!(
+                "{recents} recent drawing{} in the File menu.",
+                if recents == 1 { "" } else { "s" }
+            )
+        },
+    ));
+    let versions = s.versions.list.len();
+    lines = lines.child(small(
+        p,
+        if versions == 0 {
+            "Saved drawings keep dated versions beside the file, in History.".to_owned()
+        } else {
+            format!(
+                "{versions} saved version{} beside this drawing.",
+                if versions == 1 { "" } else { "s" }
+            )
+        },
+    ));
+    let mut section = col().gap(8.0).w_full().child(lines).child(
+        row().w_full().gap(8.0).child(
+            button(p, "Version history…", false)
+                .key("settings-history")
+                .help("Open the saved versions of this drawing (Ctrl+H)")
+                .grow(1.0)
+                .h(34.0)
+                .on_press(|s: &mut AppState| {
+                    s.close_settings();
+                    s.open_history();
+                }),
+        ),
+    );
+    if let Some(offer) = &s.recovery.offer {
+        section = section
+            .child(small(
+                p,
+                format!(
+                    "A recovery copy of an untitled drawing from {} is waiting.",
+                    offer.when
+                ),
+            ))
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .child(
+                        button(p, "Recover drawing", true)
+                            .key("settings-recover-offer")
+                            .grow(1.0)
+                            .h(34.0)
+                            .on_press(|s: &mut AppState| {
+                                s.close_settings();
+                                s.recover_offer();
+                            }),
+                    )
+                    .child(
+                        button(p, "Discard copy", false)
+                            .key("settings-discard-offer")
+                            .grow(1.0)
+                            .h(34.0)
+                            .on_press(|s: &mut AppState| s.discard_offer()),
+                    ),
+            );
+    } else if s.recovery.path.is_some() {
+        section = section.child(small(
+            p,
+            "A recovery copy of this untitled drawing is kept automatically while you edit.",
+        ));
+    }
+    section
+}
+
+/// Updates: the on-demand check, the launch-check switch with its last-checked line,
+/// and — when the person has skipped a version — what that skip means.
+fn updates_section(s: &AppState, p: &Palette) -> El {
+    let mut section = col()
+        .gap(8.0)
+        .w_full()
+        .child(
+            row().w_full().gap(8.0).child(
+                button(p, "Check for updates", false)
+                    .key("settings-check-updates")
+                    .grow(1.0)
+                    .h(34.0)
+                    .on_press(|s: &mut AppState| s.check_now()),
+            ),
+        )
+        .child(update_check_row(s, p));
+    if !s.settings.skipped_update.is_empty() {
+        section = section.child(small(
+            p,
+            format!(
+                "Version {} is skipped: the launch check stays quiet about it. Checking manually above still shows it.",
+                s.settings.skipped_update
+            ),
+        ));
+    }
+    section
+}
+
+/// Advanced & scripting: the local agent port and build, the keyboard-shortcut
+/// reference (which also links the tutorial library and the guided tour), and a refit
+/// of the drawing into the part of the canvas no panel covers. Theme choices and the
+/// switches above save at once, so leaving Settings here loses nothing unsaved.
+fn advanced_section(s: &AppState, p: &Palette) -> El {
+    col()
+        .gap(8.0)
+        .w_full()
+        .child(
+            small(
+                p,
+                format!(
+                    "Crtalo {} · local agent connections on port {}.",
+                    crate::version::long(),
+                    s.settings.mcp_port
+                ),
+            )
+            .key("settings-build")
+            .w_full()
+            .wrap(),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    button(p, "Keyboard shortcuts…", false)
+                        .key("settings-shortcuts")
+                        .grow(1.0)
+                        .h(34.0)
+                        .on_press(|s: &mut AppState| s.modal = Modal::Help),
+                )
+                .child(
+                    button(p, "Fit to visible area", false)
+                        .key("settings-fit-view")
+                        .help("Close Settings and fit the drawing clear of every open panel")
+                        .grow(1.0)
+                        .h(34.0)
+                        .on_press(|s: &mut AppState| {
+                            s.close_settings();
+                            s.fit(false);
+                        }),
+                ),
+        )
+}
+
 /// The agents on PATH that Settings can connect, one row each, with the exact command and a Connect
 /// button. The press runs the command; nothing runs before it.
 fn agent_connections(s: &AppState, p: &Palette) -> El {
@@ -714,23 +935,31 @@ fn ai_summary(s: &AppState, p: &Palette) -> El {
         button(p, "AI & chat setup…", true)
             .key("settings-setup")
             .w_full()
-            .h(38.0)
+            .h(34.0)
             .on_press(|s: &mut AppState| s.open_setup_guide()),
     )
 }
 
-/// The height of the theme list. It scrolls, so long lists fit beside the other settings.
-const THEME_LIST_HEIGHT: f32 = 200.0;
-
 /// The colour theme list: Auto, System, then every catalogued theme. Each row shows the theme's
-/// name and a few of its colours; the chosen one is marked.
-fn theme_section(s: &AppState, p: &Palette) -> El {
+/// name and a few of its colours; the chosen one carries a visible "Current" marker as well
+/// as its tint. The list scrolls inside its own height, which shrinks on a short window so
+/// the outer Settings scroll is not fighting a tall nested one.
+fn theme_section(s: &AppState, p: &Palette, h: f32) -> El {
+    let list_height = if h < 620.0 {
+        100.0
+    } else if h < 950.0 {
+        104.0
+    } else if h < 1200.0 {
+        140.0
+    } else {
+        200.0
+    };
     let mut list = col()
         .key("theme-list")
         .role("list")
         .label("Colour themes")
         .w_full()
-        .h(THEME_LIST_HEIGHT)
+        .h(list_height)
         .gap(3.0)
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
@@ -739,9 +968,25 @@ fn theme_section(s: &AppState, p: &Palette) -> El {
         let active = *s.themes.choice() == theme.choice;
         list = list.child(theme_row(p, &theme, active));
     }
+    let resolved = s.resolved_theme(s.system_dark.get());
     col()
         .gap(6.0)
         .w_full()
+        .child(
+            small(
+                p,
+                format!(
+                    "Current: {} ({})",
+                    resolved.name,
+                    if resolved.chrome.dark {
+                        "dark"
+                    } else {
+                        "light"
+                    }
+                ),
+            )
+            .key("settings-theme-current"),
+        )
         .child(small(
             p,
             "Auto follows Omarchy when installed, else system light or dark",
@@ -769,7 +1014,7 @@ fn theme_row(p: &Palette, theme: &ThemeRow, active: bool) -> El {
                 .border(1.0, p.border),
         );
     }
-    row()
+    let mut row_el = row()
         .key(format!("theme-{}", choice.to_setting()))
         .gap(10.0)
         .px(10.0)
@@ -786,5 +1031,161 @@ fn theme_row(p: &Palette, theme: &ThemeRow, active: bool) -> El {
             text(theme.label.clone())
                 .font(type_::BODY)
                 .color(if active { p.accent } else { p.ink }),
-        )
+        );
+    if active {
+        // The tint alone is easy to miss, so the chosen theme also says so in words.
+        row_el = row_el.child(el().grow(1.0)).child(
+            text("Current")
+                .key("theme-current")
+                .font(p.font_label())
+                .color(p.accent),
+        );
+    }
+    row_el
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use crate::app::tests::{rect_at, state};
+    use crate::app::{AppState, Modal};
+    use crate::view;
+    use rune::{Env, Runtime};
+
+    fn rt_sized(s: AppState, w: f32, h: f32) -> Runtime<AppState> {
+        let mut rt = Runtime::new(
+            s,
+            view::view,
+            (w, h),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(crate::app::on_key);
+        rt.frame(0.0);
+        rt
+    }
+
+    fn has(rt: &Runtime<AppState>, key: &str) -> bool {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    }
+
+    fn rect_of(rt: &Runtime<AppState>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not on screen"))
+            .rect
+    }
+
+    fn click(rt: &mut Runtime<AppState>, key: &str) {
+        let [x, y, w, h] = rect_of(rt, key);
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(0.02);
+    }
+
+    fn inside(outer: [f32; 4], inner: [f32; 4]) -> bool {
+        inner[0] >= outer[0]
+            && inner[1] >= outer[1]
+            && inner[0] + inner[2] <= outer[0] + outer[2]
+            && inner[1] + inner[3] <= outer[1] + outer[3]
+    }
+
+    #[test]
+    fn every_settings_section_and_existing_flow_is_present_at_a_small_size() {
+        let mut s = state();
+        s.modal = Modal::Settings;
+        s.setup.agents = vec![crate::agents::Agent::Claude, crate::agents::Agent::Codex];
+        let rt = rt_sized(s, 920.0, 640.0);
+        let dialog = rect_of(&rt, "settings-dialog");
+        assert!(
+            dialog[0] >= 0.0
+                && dialog[1] >= 0.0
+                && dialog[0] + dialog[2] <= 920.0
+                && dialog[1] + dialog[3] <= 640.0,
+            "dialog {dialog:?} escapes the 920x640 window"
+        );
+        // Appearance (theme choice in the test state is System).
+        for key in [
+            "settings-scroll",
+            "theme-list",
+            "theme-auto",
+            "theme-system",
+            "settings-theme-current",
+            "theme-current",
+        ] {
+            assert!(has(&rt, key), "{key} is missing from Settings");
+        }
+        assert!(
+            inside(rect_of(&rt, "theme-system"), rect_of(&rt, "theme-current")),
+            "the Current marker is not on the active (System) theme row"
+        );
+        // Drawing & input, AI & models, Agent connections.
+        for key in [
+            "settings-calibrate",
+            "settings-setup",
+            "live-switch",
+            "connect-claude",
+            "connect-codex",
+        ] {
+            assert!(has(&rt, key), "{key} is missing from Settings");
+        }
+        // Files & recovery, Updates, Advanced & scripting, and the footer flows.
+        for key in [
+            "settings-current-file",
+            "settings-history",
+            "settings-check-updates",
+            "settings-auto-update",
+            "settings-shortcuts",
+            "settings-fit-view",
+            "settings-tour",
+            "settings-cancel",
+            "settings-save",
+        ] {
+            assert!(has(&rt, key), "{key} is missing from Settings");
+        }
+    }
+
+    #[test]
+    fn the_fit_to_visible_area_button_closes_settings_and_fits_clear_of_the_panels() {
+        let mut s = state();
+        s.modal = Modal::Settings;
+        s.store.document.elements.push(rect_at("a", 0.0, 0.0));
+        s.store.document.elements.push(rect_at("b", 700.0, 0.0));
+        let mut rt = rt_sized(s, 1200.0, 1600.0);
+        click(&mut rt, "settings-fit-view");
+        assert_eq!(rt.state.modal, Modal::None);
+        let rect = rt.state.unobstructed_canvas_rect();
+        for e in rt.state.store.document.elements.clone() {
+            for (x, y) in [(e.x, e.y), (e.x + e.w, e.y + e.h)] {
+                let [sx, sy] = rt.state.world_to_screen(x, y);
+                assert!(
+                    sx >= rect[0] && sx <= rect[2] && sy >= rect[1] && sy <= rect[3],
+                    "element {e_id} corner ({sx}, {sy}) outside the unobstructed rect {rect:?}",
+                    e_id = e.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_history_button_closes_settings_and_opens_history() {
+        let mut s = state();
+        s.modal = Modal::Settings;
+        let mut rt = rt_sized(s, 1200.0, 1600.0);
+        click(&mut rt, "settings-history");
+        assert_eq!(rt.state.modal, Modal::None);
+        assert!(rt.state.versions.open, "history did not open");
+    }
+
+    #[test]
+    fn the_shortcuts_button_opens_the_help_reference() {
+        let mut s = state();
+        s.modal = Modal::Settings;
+        let mut rt = rt_sized(s, 1200.0, 1600.0);
+        click(&mut rt, "settings-shortcuts");
+        assert_eq!(rt.state.modal, Modal::Help);
+        assert!(has(&rt, "help-dialog"));
+    }
 }

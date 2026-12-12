@@ -208,6 +208,17 @@ fn full_bar(
         .child(
             hud_button(
                 p,
+                "Notes",
+                "present-notes-toggle",
+                clock.show_notes,
+                clock.has_notes,
+                "Show speaker notes on this screen only (N)",
+            )
+            .on_press(|s: &mut AppState| s.toggle_present_notes()),
+        )
+        .child(
+            hud_button(
+                p,
                 "Loop",
                 "present-loop",
                 clock.looping,
@@ -265,6 +276,35 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
         && let Some(matte) = matte(rect, w, h, p)
     {
         root = root.child(matte);
+    }
+    // Speaker notes: private by default, shown only when the presenter deliberately turned
+    // them on for this presentation (N, the HUD Notes button, or the saved default). They sit
+    // on this screen only; they are never part of the slide, any export, or a recording of the
+    // slide area the audience sees beyond this deliberate choice.
+    if s.presenting_notes_shown()
+        && let Some(notes) = s.current_slide_notes()
+    {
+        let notes_w = 360.0_f32.min((w - 24.0).max(120.0));
+        root = root.child(
+            panel(p)
+                .key("present-notes")
+                .absolute(12.0, (h - 190.0).max(12.0))
+                .w(notes_w)
+                .max_h(170.0)
+                .child(
+                    col()
+                        .w_full()
+                        .px(12.0)
+                        .py(10.0)
+                        .gap(4.0)
+                        .child(
+                            text("Speaker notes · N hides")
+                                .font(type_::LABEL)
+                                .color(p.accent),
+                        )
+                        .child(small(p, notes)),
+                ),
+        );
     }
     let hud_y = h - HUD_HEIGHT - HUD_BOTTOM;
     if s.modal == Modal::Replay {
@@ -340,6 +380,8 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
         seconds: 5.0,
         own_time: false,
         progress: None,
+        show_notes: false,
+        has_notes: false,
     });
     let bar = if pages {
         pages_bar(p, index, count, counter, alpha)
