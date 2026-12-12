@@ -24,8 +24,10 @@ pub(crate) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Op
         "import_copy" => result(import_copy(s, args)),
         "script" if script::enabled() => result(script_call(s, args)),
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins" | "scenes"
-        | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "diagram" | "picture"
-        | "edit_content" | "timeline_edit" | "chart_edit" => result(drawing_call(s, name, args)),
+        | "callouts" | "finish" | "get_state" | "inspect" | "layout_align" | "tidy" | "diagram"
+        | "picture" | "edit_content" | "timeline_edit" | "chart_edit" => {
+            result(drawing_call(s, name, args))
+        }
         _ => return None,
     })
 }
