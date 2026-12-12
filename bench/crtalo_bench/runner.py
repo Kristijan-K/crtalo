@@ -21,6 +21,11 @@ Expectations (examples) and fixtures may also declare:
   under bench/references/ (examples) or bench/fixtures/references/
   (fixtures). Every shipped example declares one; a missing or oversized
   reference is a validation failure, a differing one a run failure.
+- ``image``: a plain .png file name under bench/fixtures/ to supply as
+  the `$image` placeholder (copied into the scratch run root). Examples
+  without it get the generated tiny block picture. The screenshot
+  example declares the staged app-window fixture (see
+  bench/fixtures/stage-app-screenshot.py).
 
 Script examples are recognised by their calls: the isolated service is
 started with CRTALO_SCRIPT=1 only for them (ordinary examples must pass
@@ -124,6 +129,17 @@ def _validate_expectation_bits(name, spec, expect, references_dir=None):
     for a in expect.get("assertions") or []:
         if not isinstance(a, dict) or "path" not in a or a.get("op") not in _ASSERTION_OPS:
             problems.append(f"{name}: bad assertion {a!r} (needs path and a known op)")
+    image = expect.get("image")
+    if image is not None:
+        if not isinstance(image, str) or not image.endswith(".png") or pathlib.Path(image).name != image:
+            problems.append(f"{name}: image must be a plain .png file name under bench/fixtures/, got {image!r}")
+        else:
+            image_path = BENCH_DIR / "fixtures" / image
+            if not image_path.exists():
+                problems.append(f"{name}: image fixture missing ({image_path}); "
+                                "stage it with bench/fixtures/stage-app-screenshot.py")
+            elif not images.is_png(image_path):
+                problems.append(f"{name}: image fixture {image_path} is not a PNG")
     if expect.get("engine") not in (None, "ts", "rust", "any"):
         problems.append(f"{name}: engine must be null, ts, rust or any, got {expect.get('engine')!r}")
     return problems
@@ -266,12 +282,26 @@ def _apply_reference(record, ref_spec, references_dir, update=False, skip=False)
     return info, failures
 
 
+def _stage_example_image(expect, run_root):
+    """The $image picture for one run: the declared bench/fixtures PNG
+    copied into the scratch root, else the generated tiny block picture
+    the annotate examples were measured against. Never a user file."""
+    run_root = pathlib.Path(run_root)
+    image_path = run_root / "screenshot.png"
+    image_path.parent.mkdir(parents=True, exist_ok=True)
+    declared = (expect or {}).get("image")
+    if declared:
+        source = BENCH_DIR / "fixtures" / pathlib.Path(str(declared)).name
+        shutil.copyfile(source, image_path)
+    else:
+        images.write_tiny_png(image_path)
+    return image_path
+
+
 def _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=None):
     run_root = pathlib.Path(run_root)
     project = run_root / "project"
-    image_path = run_root / "screenshot.png"
-    image_path.parent.mkdir(parents=True, exist_ok=True)
-    images.write_tiny_png(image_path)
+    image_path = _stage_example_image(expect, run_root)
     ctx = make_context(project, image_path)
     calls = spec.get("calls") or []
     # Ordinary examples run against a scripting-off service, exactly as a
@@ -367,6 +397,12 @@ def validate_fixtures(specs):
                 problems.append(f"{name}: missing {field}")
         if spec.get("engine") not in (None, "ts", "rust"):
             problems.append(f"{name}: engine must be null, ts or rust")
+        image = spec.get("image")
+        if image is not None:
+            if not isinstance(image, str) or not image.endswith(".png") or pathlib.Path(image).name != image:
+                problems.append(f"{name}: image must be a plain .png file name under bench/fixtures/, got {image!r}")
+            elif not (BENCH_DIR / "fixtures" / image).exists():
+                problems.append(f"{name}: image fixture missing (fixtures/{image})")
         for a in spec.get("assertions") or []:
             if not isinstance(a, dict) or "path" not in a or a.get("op") not in _ASSERTION_OPS:
                 problems.append(f"{name}: bad assertion {a!r}")
@@ -404,7 +440,7 @@ def run_fixtures(binary, fixtures_dir, only=None, out_root=None, skip_video=True
             results.append(_ts_skip_result(name, engine))
             continue
         run_root = pathlib.Path(out_root) / name if out_root else None
-        expect = {"expected_failures": spec.get("expected_failures") or []}
+        expect = {"expected_failures": spec.get("expected_failures") or [], "image": spec.get("image")}
         if engine in ("ts", "rust"):
             expect["engine"] = engine
         record, failures = _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=engine)

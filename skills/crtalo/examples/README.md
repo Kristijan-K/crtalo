@@ -26,7 +26,7 @@ Replace these as you go. They are not literal values.
 | `$drawing` | the `id` returned by `canvas_open` (or the job id from `create_drawing`) |
 | `$revision` | the `revision` in the latest result of an edit call, or from `canvas_open` |
 | `$job` | the `id` returned by `create_drawing` |
-| `$image` | the absolute path of the picture the person gave you (not in a hidden folder) |
+| `$image` | the absolute path of the picture the person gave you (not in a hidden folder). In the bench replay, `screenshot-pins-callouts` declares `"image": "app-screenshot.png"` in `bench/expectations.json` and gets the committed app-window fixture `bench/fixtures/app-screenshot.png` (staged offscreen by `bench/fixtures/stage-app-screenshot.py`); other picture examples get a generated tiny block picture |
 | `$folder` | your working directory: an absolute path to an existing folder you own, with no hidden part. The creating call (`canvas_open` for a new drawing, or `create_drawing`) carries `"folder": "$folder"` so the drawing and its exports are kept in `<folder>/.crtalo/drawings`. Never put `$folder` on a call that continues an existing drawing (`id` given, or `live`): the service refuses it there. |
 
 ## The examples
@@ -47,16 +47,16 @@ For a multi-call script example covering persistent helpers and recovery after a
 | `sales-chart.json` | A combo bar+line chart with a right `y2` axis, `chart_edit`, mark-bound callout and pin, and a speed-driven replay |
 | `feature-tour-scenes.json` | Two chapters framed with `scenes` (`hold`, `speed`, `transition`) for presentation mode (`F5`) and a captioned scene-camera replay |
 | `presentation-five-slides.json` | A five-slide deck, each slide designed differently, with per-slide `scenes` timing/transitions, private speaker `notes`, slide `intro` configuration read back through `get_state`, a PNG still and a one-page-per-scene PDF |
-| `dashboard-linked-charts.json` | An editable table with a bar chart and a line chart both linked to it by `data_from`; editing one cell moves both charts, then KPI cards and a data-point callout follow |
-| `timeline-milestones.json` | Named timeline milestones (on-track and drawing-wide) with callouts and a pin bound to the milestone diamonds, an arrow from a global milestone, and an in-place `timeline_edit` adding a later milestone |
-| `screenshot-pins-callouts.json` | Native annotation only: numbered `pins` bound to the picture and `callouts` on fractions of its box (compare the hand-drawn `annotate-screenshot.json`) |
-| `script-restyle-existing.json` | An existing grey drawing restyled by layer in one portable `script` program (`canvas.query` + `canvas.revise`); needs `CRTALO_SCRIPT=1` |
+| `dashboard-linked-charts.json` | An editable table with a bar chart and a line chart both linked to it by `data_from`; editing one cell moves both charts, then KPI cards and a callout arrow bound to the edited bar (its note box sits in the clear band under the KPI cards) follow |
+| `timeline-milestones.json` | Named on-track milestones with callouts bound to the diamonds, a pin (with its note) on an unlabelled milestone so no label is covered, and an in-place `timeline_edit` promoting an event to a meaningful third milestone, then a callout on it |
+| `screenshot-pins-callouts.json` | Native annotation only on a real Crtalo app-window screenshot (the `$image` fixture): numbered `pins` bound to the picture and `callouts` on fractions of its box, measured from that fixture (compare the hand-drawn `annotate-screenshot.json`) |
+| `script-restyle-existing.json` | An existing fully-connected grey architecture (queue -> worker -> cache included) restyled by layer in one portable `script` program (`canvas.query` + `canvas.revise`), queue included; needs `CRTALO_SCRIPT=1` |
 | `large-document-bulk-edit.json` | A 384-task board over the 120000-byte `get_state` page budget: ordinary query paging (`page.total` / `next_offset`) beside a script `canvas.query` bulk edit that proves no Pending task was missed; needs `CRTALO_SCRIPT=1` |
 | `script-rollback-recovery.json` | Portable recovery walkthrough: a library helper plus `memory`, a kept-checkpoint failure (run only the rest), and an `on_error: "rollback"` attempt undone whole; needs `CRTALO_SCRIPT=1` |
 
 ## Running them locally (repeatably)
 
-`bench/run.py examples` (see `docs/features/bench.md` and `docs/features/examples.md`) replays these files against a real, isolated headless service: it supplies `$drawing`, `$revision`, `$job`, `$image` (a generated picture) and `$folder` (a fresh project folder per example under a scratch root), then checks `bench/expectations.json` (calls succeed, revisions move forwards, finish/export steps produce files, element counts, labels, and per-example `assertions`). It never uses your running service, your token, or a model.
+`bench/run.py examples` (see `docs/features/bench.md` and `docs/features/examples.md`) replays these files against a real, isolated headless service: it supplies `$drawing`, `$revision`, `$job`, `$image` (the fixture the example declares under `image` in `bench/expectations.json`, else a generated tiny block picture) and `$folder` (a fresh project folder per example under a scratch root), then checks `bench/expectations.json` (calls succeed, revisions move forwards, finish/export steps produce files, element counts, labels, and per-example `assertions`). It never uses your running service, your token, or a model.
 
 Every example also ships a rendered reference PNG in `bench/references/<name>.png` (a compact thumbnail: examples cap PNG export `width` so each stays under 600000 bytes). `bench/run.py validate` fails when one is missing or oversized, and `examples` compares the fresh render against it (tolerance/share per example in `expectations.json`). After an intended render change, review the new picture, then regenerate with `python3 bench/run.py examples --update-references` (add `--only <name>` for one example).
 

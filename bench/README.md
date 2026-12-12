@@ -59,6 +59,7 @@ output. Exit codes: 0 pass, 1 check/regression failure, 2 refused opt-in run.
 | `expectations.json` | Per-example invariants for the 18 skill examples: counts, labels, assertions, expected failures, engine, reference |
 | `references/*.png` | Compact rendered reference PNG for every skill example (regenerate with `examples --update-references`) |
 | `fixtures/*.json` + `fixtures/references/*.png` | Offline deterministic scenarios (ordinary diagram/hand/chart; script on TS and Rust engines) |
+| `fixtures/app-screenshot.png` + `fixtures/stage-app-screenshot.py` | Real Crtalo app-window PNG staged offscreen from a scratch drawing (isolated service + `--snap`, no user files); supplied as `$image` to examples declaring `image` in expectations. Re-stage after UI changes and re-measure the screenshot example's fractions |
 | `baselines/perf.json` | Perf baseline generated on one machine (see its `note`) |
 
 ## Scorecards
@@ -104,7 +105,7 @@ language over document/results/meta/exports), `expected_failures`
 the substring; undeclared failures fail, declared non-failures fail),
 `engine` (`ts`/`rust` to force a script engine; a `ts` item with no
 bun/node runtime is an explicit SKIP with a reason, counted in the
-summary) and `reference` (`{png, pixel_tolerance, max_differing_share}`;
+summary), `image` (a plain .png file name under `bench/fixtures/` staged as the run's `$image`; absent = the generated tiny block picture) and `reference` (`{png, pixel_tolerance, max_differing_share}`;
 examples resolve under `bench/references/`, fixtures under
 `bench/fixtures/references/`). Every example declares a reference;
 `validate` fails on a missing or >600000-byte reference PNG, and

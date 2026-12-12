@@ -1,6 +1,6 @@
 {
   "title": "Restyle an existing drawing through the script tool",
-  "about": "Starts from a finished grey architecture drawn with ordinary tools, looks, then restyles it by layer in one portable script program: canvas.query finds every rect and database, labels classify services, clients and data stores, and canvas.revise applies a fill, stroke and corner radius per layer. A get_state read-back verifies the styles, then look, finish and export. Requires the script tool (CRTALO_SCRIPT=1 on the service); the program declares everything it uses, so it runs unchanged on the TS and Rust engines.",
+  "about": "Starts from a finished grey architecture drawn with ordinary tools, looks, then restyles it by layer in one portable script program: canvas.query finds every rect and database, labels classify services, clients, the queue and data stores, and canvas.revise applies a fill, stroke and corner radius per layer. Every box is connected in the original: the API publishes jobs to the queue, the worker consumes them and reads the cache, and the API writes orders SQL. A get_state read-back verifies the styles, then look, finish and export. Requires the script tool (CRTALO_SCRIPT=1 on the service); the program declares everything it uses, so it runs unchanged on the TS and Rust engines.",
   "calls": [
     {
       "note": "Open a diagram canvas whose drawing will be restyled in place",
@@ -18,7 +18,7 @@
       }
     },
     {
-      "note": "The existing drawing: six grey boxes and three bound arrows, as an earlier session left it",
+      "note": "The existing drawing: six grey boxes and five bound arrows, as an earlier session left it. Worker and Cache DB are connected too (queue -> worker -> cache), so no element floats unconnected.",
       "tool": "shapes",
       "arguments": {
         "id": "$drawing",
@@ -133,6 +133,18 @@
             "from": "api",
             "to": "orders_db",
             "label": "SQL"
+          },
+          {
+            "id": "r4",
+            "from": "queue",
+            "to": "worker",
+            "label": "jobs"
+          },
+          {
+            "id": "r5",
+            "from": "worker",
+            "to": "cache",
+            "label": "cache reads"
           }
         ]
       }
@@ -147,12 +159,12 @@
       }
     },
     {
-      "note": "Restyle every layer through one script program: query rects and databases, classify by label, revise style per layer. Needs the script tool (CRTALO_SCRIPT=1); the program is portable: it declares everything it uses, so it runs the same on both engines.",
+      "note": "Restyle every layer through one script program: query rects and databases, classify by label (services, client, queue, data), revise style per layer so the queue gets its own messaging colour instead of staying grey. Needs the script tool (CRTALO_SCRIPT=1); the program is portable: it declares everything it uses, so it runs the same on both engines.",
       "tool": "script",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
-        "code": "const rects = canvas.query({ kind: 'rect', projection: 'brief' });\nconst dbs = canvas.query({ kind: 'database', projection: 'brief' });\nfunction byLabel(items, needle) { return items.filter(function (e) { return e.label && e.label.indexOf(needle) >= 0; }).map(function (e) { return e.id; }); }\nconst services = byLabel(rects, 'service');\nconst clients = byLabel(rects, 'client');\nconst dataIds = dbs.map(function (e) { return e.id; });\nif (services.length === 0) throw new Error('no service rects found to restyle');\ncanvas.revise({ style: [{ ids: services, fill: '#e7f5ff', color: '#1971c2', corner_radius: 10 }] });\ncanvas.revise({ style: [{ ids: clients, fill: '#fff4e6', color: '#e8833a', corner_radius: 10 }] });\ncanvas.revise({ style: [{ ids: dataIds, fill: '#ebfbee', color: '#2f9e44', corner_radius: 6 }] });\nreturn { rects: rects.length, databases: dbs.length, services: services, clients: clients, data: dataIds };"
+        "code": "const rects = canvas.query({ kind: 'rect', projection: 'brief' });\nconst dbs = canvas.query({ kind: 'database', projection: 'brief' });\nfunction byLabel(items, needle) { return items.filter(function (e) { return e.label && e.label.indexOf(needle) >= 0; }).map(function (e) { return e.id; }); }\nconst services = byLabel(rects, 'service');\nconst clients = byLabel(rects, 'client');\nconst queues = byLabel(rects, 'Queue');\nconst dataIds = dbs.map(function (e) { return e.id; });\nif (services.length === 0) throw new Error('no service rects found to restyle');\ncanvas.revise({ style: [{ ids: services, fill: '#e7f5ff', color: '#1971c2', corner_radius: 10 }] });\ncanvas.revise({ style: [{ ids: clients, fill: '#fff4e6', color: '#e8833a', corner_radius: 10 }] });\ncanvas.revise({ style: [{ ids: queues, fill: '#f3f0ff', color: '#7048e8', corner_radius: 10 }] });\ncanvas.revise({ style: [{ ids: dataIds, fill: '#ebfbee', color: '#2f9e44', corner_radius: 6 }] });\nreturn { rects: rects.length, databases: dbs.length, services: services, clients: clients, queues: queues, data: dataIds };"
       }
     },
     {
@@ -163,7 +175,10 @@
         "ids": [
           "api",
           "web",
-          "orders_db"
+          "queue",
+          "worker",
+          "orders_db",
+          "cache"
         ]
       }
     },
