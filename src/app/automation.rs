@@ -1744,7 +1744,7 @@ impl RecipeForm {
             return;
         };
         match self.values.get_mut(index) {
-            Some(ParamState::Text(field)) => *field = Box::new(TextEdit::new(text)),
+            Some(ParamState::Text(field)) => **field = TextEdit::new(text),
             Some(ParamState::Choice(choice)) => *choice = text.to_owned(),
             _ => {}
         }

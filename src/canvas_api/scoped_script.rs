@@ -25,9 +25,9 @@
 
 //! A few `script::Context` literals below use `..script::Context::default()` for the
 //! fields this module does not set, so a newer Context field defaults instead of
-//! breaking this module. Session APIs the Automation panel will call
-//! (`run_console`, `scoped_draft`, `forget`, …) carry targeted `dead_code` allows
-//! until that panel lands; everything else must earn its keep here.
+//! breaking this module. The console-driving session APIs (`run_console`, `run_code`,
+//! `ScopedRun`) carry targeted `dead_code` allows: the Automation panel runs through
+//! its own worker with `run`, and Ask AI through the live/editor runners.
 
 use super::args::{Problems, closest};
 use super::geometry::Rect;
@@ -103,7 +103,11 @@ impl Default for ScopedScriptSession {
 }
 
 /// What one scoped run did, for a caller that drives a console (the Automation panel).
+/// Reserved console-driving API: the panel runs through its own worker with `run`,
+/// and Ask AI through the live/editor runners; `run_console`/`run_code` stay for
+/// console-driven callers.
 #[derive(Debug)]
+#[allow(dead_code)]
 pub struct ScopedRun {
     /// The MCP-shaped tool result (script::tool_result plus scoped fields).
     pub result: ToolResult,
@@ -182,6 +186,8 @@ impl ScopedScriptSession {
 
     /// Runs code and reports each console.log line to console as it is collected (lines
     /// arrive with the outcome; a run is bounded, so nothing streams unboundedly).
+    /// Reserved for console-driven callers; the panel worker and live/editor use `run`.
+    #[allow(dead_code)]
     pub fn run_console(
         &mut self,
         draft: &mut Draft,
@@ -203,6 +209,8 @@ impl ScopedScriptSession {
     }
 
     /// Runs code with this session's saved library and memory.
+    /// Reserved for console-driven callers; the panel worker and live/editor use `run`.
+    #[allow(dead_code)]
     pub fn run_code(&mut self, draft: &mut Draft, code: &str, host: &mut dyn Host) -> ToolResult {
         self.run(draft, &json!({"code": code}), host)
     }

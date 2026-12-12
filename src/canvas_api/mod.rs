@@ -582,10 +582,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
             arguments.get("op").and_then(Value::as_str),
             Some("list" | "get" | "export_library")
         );
-    if !matches!(
-        name,
-        "get_state" | "look" | "inspect" | "canvas_get_state"
-    )
+    if !matches!(name, "get_state" | "look" | "inspect" | "canvas_get_state")
         && !components_read
         && let Some(message) = crate::scene::read_only_refusal(&draft.document)
     {

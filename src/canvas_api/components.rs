@@ -1218,7 +1218,7 @@ mod tests {
     }
 
     fn button_draft() -> Draft {
-        let mut doc = Document {
+        let doc = Document {
             elements: vec![
                 rect("bg", 100.0, 100.0, 160.0, 48.0, ""),
                 text_el("cap", 110.0, 106.0, "Save"),
@@ -1595,12 +1595,7 @@ mod tests {
 
         // Locked: even in scope, a locked instance root refuses edits.
         d.scope = Scope::everything();
-        if let Some(e) = d
-            .document_mut()
-            .elements
-            .iter_mut()
-            .find(|e| e.id == root)
-        {
+        if let Some(e) = d.document_mut().elements.iter_mut().find(|e| e.id == root) {
             e.locked = true;
         }
         d.base = d.document.clone();

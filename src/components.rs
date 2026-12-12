@@ -2771,8 +2771,7 @@ pub fn export_library_file_full(
 /// (where the platform offers it), so what was checked is what is read.
 fn plain_file_bytes(path: &Path, max: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let meta =
-        std::fs::symlink_metadata(path).map_err(|e| format!("No such file: {e}"))?;
+    let meta = std::fs::symlink_metadata(path).map_err(|e| format!("No such file: {e}"))?;
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Err("That is not a plain file".into());
     }
@@ -2863,8 +2862,8 @@ fn check_asset_bytes(name: &str, bytes: &[u8]) -> Result<(), String> {
     if !crate::assets::matches_name(name, bytes) {
         return Err(format!("Picture {name} does not match its name"));
     }
-    let (extension, _) = crate::assets::sniff(bytes)
-        .map_err(|e| format!("Picture {name} cannot be used: {e}"))?;
+    let (extension, _) =
+        crate::assets::sniff(bytes).map_err(|e| format!("Picture {name} cannot be used: {e}"))?;
     let claimed = name.rsplit('.').next().unwrap_or("");
     if claimed != extension {
         return Err(format!(
@@ -2952,11 +2951,8 @@ fn write_library_file(
                     if meta.file_type().is_symlink() || !meta.is_file() {
                         return Err(format!("Picture {name} there is not a plain file"));
                     }
-                    let existing = plain_file_bytes(
-                        &folder.join(name),
-                        crate::assets::MAX_BYTES,
-                    )
-                    .map_err(|e| format!("Picture {name}: {e}"))?;
+                    let existing = plain_file_bytes(&folder.join(name), crate::assets::MAX_BYTES)
+                        .map_err(|e| format!("Picture {name}: {e}"))?;
                     check_asset_bytes(name, &existing)?;
                     if existing != *bytes {
                         return Err(format!(
@@ -3466,7 +3462,8 @@ mod tests {
         // Neither the token nor the style is referenced by the master, so the
         // selective export leaves them out and the full one keeps them.
         let selective: ComponentLibrary =
-            serde_json::from_str(&export_library(&doc, std::slice::from_ref(&mid)).unwrap()).unwrap();
+            serde_json::from_str(&export_library(&doc, std::slice::from_ref(&mid)).unwrap())
+                .unwrap();
         assert!(selective.tokens.is_empty() && selective.named_styles.is_empty());
         let full: ComponentLibrary =
             serde_json::from_str(&export_library_full(&doc, &[mid]).unwrap()).unwrap();

@@ -1705,9 +1705,9 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
                 "No bound connectors to reroute".into()
             }
         }),
-        Command::ToggleAutomation | Command::OpenAutomationRecipes => {
-            s.presenting().then(|| "Close the presentation first".into())
-        }
+        Command::ToggleAutomation | Command::OpenAutomationRecipes => s
+            .presenting()
+            .then(|| "Close the presentation first".into()),
     }
 }
 
