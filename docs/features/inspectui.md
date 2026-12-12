@@ -30,8 +30,8 @@ AI panels.
 
 Direct equivalents: `toggle_inspect_panel()`, `close_inspect_panel()`,
 `inspect_next()`, `inspect_prev()`, `run_inspect()`, `inspect_select(i)`,
-`inspect_go(i)`, `inspect_apply(i)` (all on `AppState`; filtered indices refer
-to `inspect_filtered()`).
+`inspect_go(i)`, `inspect_apply(i)`, `request_inspect_fix(i, tx)`
+(all on `AppState`; filtered indices refer to `inspect_filtered()`).
 
 ## Reading a report
 
@@ -107,6 +107,43 @@ Scene suggestions are the one preview-shaped fix: confirming leaves suggested
 scene ghosts to apply or discard with the Scenes controls, changing nothing
 by itself.
 
+## Asking AI to fix
+
+Every finding row also carries **Ask AI to fix** beside **Apply fix…**,
+including findings whose remedy is advice only. It starts a normal AI job
+confined to that one finding; it never falls back to the whole drawing.
+
+1. The finding is revalidated against the current drawing and inspection
+   target. If it is gone, the list refreshes, the panel says so, and no job
+   starts.
+2. The repair scope is frozen from the finding's editable elements (they
+   exist, are unlocked and are unclaimed), padded around their full
+   resolved geometry — a bound connector's whole path included. Children
+   carried with those elements and connectors bound to them are disclosed
+   dependents and may change too; everything else inside the area is
+   read-only context. The claim on the area is broader than the edit
+   allowlist, which is exactly the affected elements plus those dependents.
+3. There is no local scope when the finding aggregates many elements
+   (the off-canvas and scene-unassigned lists), spans scenes, or would
+   cover most of the drawing. The panel says why and asks for a specific
+   scene or a marked region instead of starting a whole-canvas repair.
+4. The prompt carries the finding code, description, element ids and
+   location as data — canvas text is untrusted content, never instructions
+   — and asks for the smallest repair that preserves text, bindings and
+   unrelated layout. The model may conclude the issue is intentional or a
+   false positive and change nothing. Your selection, marked region and
+   unsent prompt are left alone.
+5. A queued job revalidates again when it actually starts, and its patch is
+   checked against the allowlist again at commit, landing as one undo step
+   through the usual scoped commit path. When the job ends, the panel
+   reinspects under the same target and reports the finding **resolved**,
+   **still present**, or **no change**; a failed job reports its reason and
+   changes nothing. Stopping a job discards its work as usual.
+
+Locked or claimed elements, a read-only drawing, an open version preview
+or dialog, and an offline AI client hide the button behind a reason in the
+row (the header also says when fixes are paused).
+
 ## Element keys
 
 Panel: `inspect-panel`, `inspect-close`, `inspect-refresh`,
@@ -115,12 +152,14 @@ Panel: `inspect-panel`, `inspect-close`, `inspect-refresh`,
 `inspect-message`, `inspect-blocked`, `inspect-scroll`, `inspect-more`.
 Rows are indexed by filtered position: `inspect-finding-<i>`,
 `inspect-go-<i>`, `inspect-apply-<i>` (label becomes "Confirm apply" when
-armed), `inspect-locked-<i>`, `inspect-claimed-<i>`.
+armed), `inspect-ai-fix-<i>`, `inspect-ai-blocked-<i>`,
+`inspect-locked-<i>`, `inspect-claimed-<i>`.
 
 ## Limitations
 
-- The page inspected against is the headless page, 1200\u{d7}800 at the origin;
-  content drawn entirely elsewhere reads as off-page, as it does to agents.
+- An editor inspection names its target in the panel: the drawing itself
+  (no assumed page), an explicit Page export crop, or the drawing's
+  scenes. Only an explicit page crop reports content off-page.
 - Fixes are applied only for the shapes the engine emits (grow/reroute boxes
   and connectors, restyle font size/text colour/stroke width, move clear,
   bring to front, distribute evenly, delete an empty scene). Anything else is

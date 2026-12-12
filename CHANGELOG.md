@@ -10,6 +10,16 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Added
+
+- **A trustworthy inspector.** Findings now name what they are measured against — the drawing itself, an explicit page crop, or the scenes — instead of an assumed 1200×800 page. Connector labels are measured at their midpoint along the resolved path, slide backdrops no longer count as crossings, deterministic fixes are previewed and verified on a clone before they can be confirmed as one undo step, and the aggregate off-canvas bulk move is no longer offered.
+- **Quickstart, hidden scripting UI and steadier dialogs.** When a recovery offer and the blank-canvas card are both eligible, the offer sits inside the card; the card shows the last three drawings with thumbnails and no templates (templates stay in the command palette). The scripting panels and **Ctrl+Alt+A** are hidden from the editor while scripting itself stays available to agents. Opening a small drawing no longer magnifies it past 100%, Settings gains a compact category selector and theme chooser, and the setup frame keeps a stable size while its model picker opens.
+- **Ask AI to fix, scoped to one finding.** Every inspector row gains **Ask AI to fix** beside **Apply fix…**. It revalidates the finding, then starts an AI job confined to the finding's editable elements and their disclosed dependents (carried children and bound connectors) inside a frozen local area — never the whole drawing — and revalidates again when a queued job starts and at commit. Aggregate, multi-scene or drawing-sized scopes are refused with a reason instead. When the job ends the panel reinspects and reports the finding resolved, still present, no change, or failed; your selection, region and unsent prompt are left alone.
+
+### Upgrade notes
+
+- Restart Crtalo windows to use the new panel and quickstart behaviour. Nothing changes in existing drawings, settings or files, and there is nothing to migrate.
+
 ## [0.9.0] - 2026-12-12
 
 This is the drawing-quality and automation release: a deterministic quality inspector, automatic layout and connector routing, reusable components, first-class PsychoScript in the editor, dry-run previews for agents, and one registry behind every MCP tool list. Nothing in a drawing, recipe, template or script file runs on its own; every execution still starts from an explicit action by you or by an agent you invoked.
