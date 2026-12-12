@@ -196,5 +196,8 @@ fn main() {
             ..Default::default()
         });
     }
+    // Open maximized on the monitor the window appears on (work area, honoring
+    // scale/taskbar/which-monitor). The 1200x800 spec above stays the restore size.
+    app = app.maximized(true);
     app.run();
 }
