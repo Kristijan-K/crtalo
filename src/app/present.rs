@@ -14,7 +14,7 @@ use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 /// How long a glide between slides takes.
-const MOVE: Duration = Duration::from_millis(500);
+pub(super) const MOVE: Duration = Duration::from_millis(500);
 /// The presenter HUD stays this long after the pointer or a slide change.
 const HUD_SHOWN: Duration = Duration::from_millis(2600);
 /// It fades out over this long at the end of HUD_SHOWN.
@@ -54,11 +54,11 @@ pub struct PresentationIntro {
 }
 
 /// A prebuilt replay of just one slide's assigned content.
-pub(super) struct PresentationIntroPlan {
-    source: Document,
-    plan: ReplayPlan,
-    duration: Duration,
-    show_tip: bool,
+pub struct PresentationIntroPlan {
+    pub(super) source: Document,
+    pub(super) plan: ReplayPlan,
+    pub(super) duration: Duration,
+    pub(super) show_tip: bool,
 }
 
 fn blank_like(document: &Document) -> Document {
@@ -793,7 +793,7 @@ impl AppState {
         });
     }
 
-    fn build_slide_intro_plan(
+    pub(super) fn build_slide_intro_plan(
         document: &Document,
         index: usize,
         settings: &SlideSettings,

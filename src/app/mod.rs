@@ -25,6 +25,7 @@ mod lease;
 pub mod palette;
 pub mod paste;
 mod present;
+pub(crate) mod presentation_motion;
 pub use present::HudClock;
 mod recovery;
 pub mod region;
@@ -285,6 +286,9 @@ pub struct AppState {
     pub presentation_intro: Option<present::PresentationIntro>,
     /// Lazily built once per slide, retained for loops/revisits without per-frame plan work.
     presentation_intro_cache: HashMap<usize, present::PresentationIntroPlan>,
+    /// The Presentation settings panel's inline motion preview, while one runs. Window state
+    /// only: never saved, never undoable. See presentation_motion.rs.
+    pub presentation_motion: Option<presentation_motion::PresentationMotion>,
     pub presentation_frame: Option<Document>,
     /// Named versions of this drawing: the History panel and a preview. See history.rs.
     pub versions: history::VersionState,
@@ -564,6 +568,7 @@ impl AppState {
             scenes_layer: false,
             scene_suggestions: None,
             presentation_preview: None,
+            presentation_motion: None,
             scene_notes_edit: None,
             style_more: false,
             paste_intent: PasteIntent::default(),
@@ -1063,6 +1068,12 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     if laser {
         tx.wake_after(Duration::from_millis(30));
     }
+    // A motion preview in the Presentation settings panel animates its preview box at frame
+    // pace while it runs, and asks for no frames once it lands. See presentation_motion.rs.
+    let motion_tick = s.tick_presentation_motion(now);
+    if let Some(wait) = motion_tick.wake {
+        tx.wake_after(wait);
+    }
     // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
     // so the view reruns and the tiles rasterize at the new zoom. See `camera::ZOOM_SETTLE`.
     let settle_now = Instant::now();
@@ -1079,7 +1090,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         s.overview_tiles.set_panning(false);
         s.overview_tiles.clear();
     }
-    let any_changed = changed || updates || settled || pan_settled || laser;
+    let any_changed = changed || updates || settled || pan_settled || laser || motion_tick.changed;
     if s.tiled_view()
         && !any_changed
         && s.gesture.is_none()

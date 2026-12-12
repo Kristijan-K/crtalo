@@ -17,19 +17,31 @@ Stable keys in the panel (`presentation-settings-dialog`, scrolling body
 
 | Area | Keys | Effect (each one undo step, saved in the drawing) |
 |---|---|---|
-| Live preview | `presentation-live-preview`, `presentation-preview-play`, `presentation-present` | Schematic preview of the chosen slide that repaints as settings change; Preview slide presents from it, Present (F5) from slide 1 |
+| Live preview | `presentation-live-preview`, `presentation-preview-play`, `presentation-motion-play`, `presentation-motion-status`, `presentation-present` | A real miniature of the chosen slide (see below) that repaints after edits; Replay motion plays its transition and intro inline at the saved timings; Preview slide presents from it, Present (F5) from slide 1 |
 | Timing | `presentation-slide-time-less/more/reset`, `presentation-slide-time` | Drawing default slide time (Auto = 5 s) |
 | Timing | `presentation-auto-advance`, `presentation-loop` | Auto-advance on/off; loop back to slide 1 |
 | Presenter bar | `presentation-controls-full/pages/none` | Saved starting bar (Full / Pages / Hidden); H still cycles it live, unsaved |
 | Intro | `presentation-intro`, `presentation-intro-duration`, `presentation-intro-speed`, `presentation-intro-pencil` | Draw each slide's elements on entry, target length (1.5/3/6 s), pace (0.5/1/2x), animated pencil |
 | This slide | `presentation-selected-transition` | Glide/Cut for the previewed slide |
-| Slides list | `presentation-slide-<n>`, `presentation-slide-preview-<n>`, `presentation-slide-up-<n>`, `presentation-slide-down-<n>`, `presentation-slide-present-<n>` | Schematic thumbnail (`scene-thumb-<id>`), name, transition/time/author/notes summary, reorder, present from here |
+| Slides list | `presentation-slide-<n>`, `presentation-slide-preview-<n>`, `presentation-slide-up-<n>`, `presentation-slide-down-<n>`, `presentation-slide-present-<n>` | Real miniature thumbnail (`scene-thumb-<id>`), name, transition/time/author/notes summary, reorder, present from here |
 | Notes | `presentation-show-notes`, `presentation-notes-input`, `presentation-notes-save`, `presentation-notes-clear` | Saved show-by-default toggle and the per-slide notes editor |
 | Close | `presentation-settings-close`, Esc, click outside | Close (scrim) |
 
-Scene thumbnails are live schematic previews: the elements assigned to the scene drawn as blocks
-scaled into the box. They update with the drawing and are never saved, painted or exported.
-The Scenes panel rows show the same thumbnail (`scene-thumb-<id>`), the author (by you / by AI /
+Slide miniatures are real renderings, not schematics: each scene's assigned elements are drawn
+by the same renderer as the canvas (text, pictures with their redactions, ink, charts,
+connectors and cards), fitted to the scene's rectangle with the presentation's own framing, on
+the drawing's paper. They are bounded and cached: a miniature rebuilds only when the drawing,
+the scene rectangle, the box size, the theme or a picture's decoded state changes, never on
+pan, hover or scroll, and a panel of them shares one assignment pass. They update live after
+edits and are never saved, painted or exported, and they never show speaker notes (only
+assigned elements are drawn, and a scene element itself is never painted).
+`presentation-motion-play` (`presentation-motion-status`) replays the previewed slide's actual
+transition and intro inline in the live preview box at the saved timings: a glide moves the
+framing from the previous slide exactly as presenting does, then the intro draws the slide on
+from the same per-slide replay plan a presentation builds (honouring intro length, speed and
+pencil); a cut, or a first slide, lands at once and rests briefly. An edit, choosing another
+slide or closing the panel stops it. The existing Preview slide button still presents for real.
+The Scenes panel rows show the same miniature (`scene-thumb-<id>`), the author (by you / by AI /
 imported), and a Speaker notes button.
 
 ## Speaker notes
@@ -38,9 +50,14 @@ imported), and a Speaker notes button.
 - **Private by default.** Notes are stored on the (never painted) scene element. They are
   excluded from slide output and from every export (PNG/SVG/PDF/MP4/GIF) and from replays.
 - During a presentation they are shown only when the presenter deliberately turns them on:
-  the saved **Show notes while presenting** default, or for that presentation only with
-  **N** (or the HUD **Notes** button, `present-notes-toggle`). The card (`present-notes`) sits
-  on the presenter's screen; N hides it again. The per-presentation toggle is never saved.
+  the saved **Show notes on this screen while presenting** default, or for that presentation
+  only with **N** (or the HUD **Notes** button, `present-notes-toggle`). Shown notes appear on
+  the presenting screen itself, so everyone on that screen — the audience included — can see
+  them; the card (`present-notes`) and the panel say so, and N hides it again. The
+  per-presentation toggle is never saved. Notes still never enter the slide picture, the
+  miniatures, any export or any recording of the slide.
+- The presenter HUD keeps every control inside its panel down to narrow windows (900 px wide
+  and below): the slide label gives way to the counter first, the controls never overflow.
 - Editing notes in the panel (Save notes, or Enter in the field) is one undo step.
 
 ## File format and compatibility
@@ -64,8 +81,15 @@ them. Listings return `notes` and `author` per scene, and `slides.show_notes`.
 
 ## Limitations
 
-- Thumbnails are schematics of assigned-element bounds, not rasterised slide pictures.
-- Notes are plain text (no formatting), shown on the presenter's screen only during a live
-  presentation; they never appear in exports or recordings of the slide.
+- Miniatures render a slide's assigned elements only; content that merely overlaps the scene
+  rectangle from outside belongs to another slide (or none) and is not drawn, exactly as the
+  slide assignment that drives intros assigns it. At the smallest row size, fine text is of
+  course only a texture: judge words in the large live preview or the slide itself.
+- The inline motion preview plays one slide's transition and intro; it is not a dress rehearsal
+  of the whole deck (Preview slide / Present still do that), and a glide is shown from the
+  previous slide, or a landing hold for the first slide and for cuts.
+- Notes are plain text (no formatting), shown on the presenting screen only during a live
+  presentation, visible to everyone on that screen while shown; they never appear in slide
+  pictures, miniatures, exports or recordings of the slide.
 - Notes only exist on real `scene` elements; a frames-only drawing presents as before with
   no per-slide notes.
