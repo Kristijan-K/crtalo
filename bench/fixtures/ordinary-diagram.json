@@ -1,0 +1,192 @@
+{
+  "id": "ordinary-diagram",
+  "title": "Ordinary diagram fixture",
+  "about": "Lanes, boxes, a database cylinder, a bound arrow, layout_align, look, finish and a PNG export through ordinary tools.",
+  "engine": null,
+  "calls": [
+    {
+      "note": "Open diagram canvas in the project folder",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Bench diagram",
+        "mode": "diagram",
+        "brief": "bench fixture: edge and data lanes with a database",
+        "size": [
+          1200,
+          800
+        ]
+      }
+    },
+    {
+      "note": "Two lanes, two boxes, one database, two arrows",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "lane_edge",
+            "kind": "lane",
+            "at": [
+              40,
+              40
+            ],
+            "box": [
+              1120,
+              200
+            ],
+            "label": "Edge",
+            "orientation": "horizontal"
+          },
+          {
+            "id": "lane_data",
+            "kind": "lane",
+            "at": [
+              40,
+              300
+            ],
+            "box": [
+              1120,
+              200
+            ],
+            "label": "Data",
+            "orientation": "horizontal"
+          },
+          {
+            "id": "browser",
+            "kind": "rect",
+            "at": [
+              260,
+              100
+            ],
+            "box": [
+              180,
+              80
+            ],
+            "label": "Browser",
+            "parent": "lane_edge",
+            "color": "#1971c2",
+            "fill": "#e7f5ff"
+          },
+          {
+            "id": "api",
+            "kind": "rect",
+            "at": [
+              600,
+              100
+            ],
+            "box": [
+              180,
+              80
+            ],
+            "label": "Web API",
+            "parent": "lane_edge",
+            "color": "#5541bf",
+            "fill": "#eeebff"
+          },
+          {
+            "id": "orders_db",
+            "kind": "database",
+            "at": [
+              600,
+              360
+            ],
+            "box": [
+              180,
+              90
+            ],
+            "label": "Orders DB",
+            "parent": "lane_data",
+            "color": "#2f9e44",
+            "fill": "#ebfbee"
+          }
+        ],
+        "arrows": [
+          {
+            "id": "f1",
+            "from": "browser",
+            "to": "api",
+            "label": "HTTPS"
+          },
+          {
+            "id": "f2",
+            "from": "api",
+            "to": "orders_db",
+            "label": "SQL"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Look at the whole page",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Bench diagram fixture"
+      }
+    },
+    {
+      "note": "PNG export (reference-compared)",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "theme": "light"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "path": "document.elements",
+      "op": "is_type",
+      "value": "array"
+    },
+    {
+      "path": "meta.elements",
+      "op": "ge",
+      "value": 7
+    },
+    {
+      "path": "document.elements[*].label",
+      "op": "contains",
+      "value": "Orders DB"
+    },
+    {
+      "path": "document.elements[*].label",
+      "op": "contains",
+      "value": "Web API"
+    },
+    {
+      "path": "meta.looks",
+      "op": "ge",
+      "value": 1
+    },
+    {
+      "path": "meta.failed_calls",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "path": "meta.model_called",
+      "op": "eq",
+      "value": false
+    }
+  ],
+  "reference": {
+    "png": "ordinary-diagram.png",
+    "pixel_tolerance": 8,
+    "max_differing_share": 0.01
+  }
+}

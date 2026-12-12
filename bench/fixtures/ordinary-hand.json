@@ -1,0 +1,154 @@
+{
+  "id": "ordinary-hand",
+  "title": "Ordinary hand fixture",
+  "about": "A small still life: pencil construction, one closed ink body filled by group, a look after contour and after colour, finish and PNG export.",
+  "engine": null,
+  "calls": [
+    {
+      "note": "Open light paper canvas",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Bench teapot",
+        "brief": "a blue teapot still life",
+        "size": [
+          1000,
+          700
+        ],
+        "paper": "#fbf8f1",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Construction oval",
+      "tool": "draw",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "stage": "construct",
+        "group": "construction",
+        "color": "#8d8f98",
+        "brush": "pencil",
+        "hand": "loose",
+        "strokes": [
+          {
+            "d": "M300 350 C300 260 380 220 500 220 C620 220 700 260 700 350 C700 440 620 480 500 480 C380 480 300 440 300 350 Z",
+            "size": 2.2
+          }
+        ]
+      }
+    },
+    {
+      "note": "Closed body contour in its own group",
+      "tool": "draw",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "stage": "contour",
+        "color": "#1b3a4b",
+        "brush": "ink",
+        "hand": "sketch",
+        "strokes": [
+          {
+            "d": "M320 340 C340 270 410 235 500 235 C590 235 660 270 680 340 C700 410 660 470 500 470 C340 470 300 410 320 340 Z",
+            "size": 5,
+            "closed": true,
+            "group": "body"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Look after contour",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Marker colour by group name",
+      "tool": "fill",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "stage": "colour",
+        "fills": [
+          {
+            "region": [
+              "body"
+            ],
+            "color": "#2c6e8f",
+            "style": "marker"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Look after colour",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page",
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Finish",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Bench teapot fixture"
+      }
+    },
+    {
+      "note": "PNG export (reference-compared)",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "theme": "light"
+      }
+    }
+  ],
+  "assertions": [
+    {
+      "path": "meta.elements",
+      "op": "ge",
+      "value": 3
+    },
+    {
+      "path": "document.elements[*].group",
+      "op": "contains",
+      "value": "body"
+    },
+    {
+      "path": "meta.tool_counts.fill",
+      "op": "ge",
+      "value": 1
+    },
+    {
+      "path": "meta.looks",
+      "op": "ge",
+      "value": 2
+    },
+    {
+      "path": "meta.failed_calls",
+      "op": "eq",
+      "value": 0
+    },
+    {
+      "path": "meta.model_called",
+      "op": "eq",
+      "value": false
+    }
+  ],
+  "reference": {
+    "png": "ordinary-hand.png",
+    "pixel_tolerance": 8,
+    "max_differing_share": 0.01
+  }
+}

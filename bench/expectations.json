@@ -1,0 +1,105 @@
+{
+  "annotate-screenshot": {
+    "min_elements": 3,
+    "min_looks": 1,
+    "must_finish": true,
+    "must_export": [
+      "png"
+    ]
+  },
+  "checkout-plan": {
+    "min_elements": 5,
+    "min_looks": 0,
+    "must_finish": false,
+    "must_export": []
+  },
+  "cloud-architecture": {
+    "min_elements": 12,
+    "min_looks": 2,
+    "must_finish": true,
+    "must_export": [
+      "png"
+    ],
+    "labels_present": [
+      "Browser",
+      "Orders DB"
+    ]
+  },
+  "feature-tour-scenes": {
+    "min_elements": 7,
+    "min_looks": 2,
+    "must_finish": true,
+    "must_export": [],
+    "labels_present": [
+      "Event Stream",
+      "Warehouse"
+    ]
+  },
+  "fox-sleeping": {
+    "min_elements": 20,
+    "min_looks": 2,
+    "must_finish": true,
+    "must_export": [
+      "png"
+    ]
+  },
+  "import-diagrams": {
+    "min_elements": 6,
+    "min_looks": 1,
+    "must_finish": true,
+    "must_export": [
+      "png"
+    ]
+  },
+  "login-sequence": {
+    "min_elements": 15,
+    "min_looks": 1,
+    "must_finish": true,
+    "must_export": [
+      "png"
+    ],
+    "labels_present": [
+      "Auth service",
+      "Database"
+    ]
+  },
+  "login-wireframe": {
+    "min_elements": 7,
+    "min_looks": 2,
+    "must_finish": true,
+    "must_export": [
+      "png"
+    ],
+    "labels_present": [
+      "Sign in"
+    ]
+  },
+  "orders-erd": {
+    "min_elements": 7,
+    "min_looks": 2,
+    "must_finish": true,
+    "must_export": [
+      "png"
+    ],
+    "labels_present": [
+      "Customers",
+      "Order items"
+    ]
+  },
+  "sales-chart": {
+    "min_elements": 2,
+    "min_looks": 1,
+    "must_finish": true,
+    "must_export": [
+      "png"
+    ]
+  },
+  "teapot-still-life": {
+    "min_elements": 8,
+    "min_looks": 2,
+    "must_finish": true,
+    "must_export": [
+      "png"
+    ]
+  }
+}
