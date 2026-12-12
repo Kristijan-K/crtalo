@@ -1327,6 +1327,133 @@ mod tests {
     }
 
     #[test]
+    fn one_point_freehand_dot_exports_at_its_point() {
+        let make = |pressure: Vec<f32>| {
+            let mut e = Element::new("freehand", 100.0, 100.0);
+            e.id = "dot".into();
+            (e.x, e.y, e.w, e.h) = (100.0, 100.0, 0.0, 0.0);
+            e.points = vec![[30.0, 40.0]];
+            e.pressure = pressure;
+            e.time_ms = vec![0];
+            e.brush = Some(crate::scene::Brush::Ink);
+            e.style.stroke = "#222222".into();
+            e.style.stroke_width = 6.0;
+            let mut d = Document::default();
+            d.elements.push(e);
+            d
+        };
+        let viewport = Viewport::default();
+        let out = |d: &Document| {
+            svg(
+                d,
+                &Options {
+                    viewport: &viewport,
+                    size: [400.0, 300.0],
+                    dark: false,
+                    paper: Some("#ffffff"),
+                    only: None,
+                    assets: &[],
+                    mine: None,
+                },
+            )
+        };
+        let parse_points = |s: &str| -> Vec<Point> {
+            let xml = roxmltree::Document::parse(s).unwrap();
+            let mut pts = Vec::new();
+            for n in xml.descendants().filter(|n| n.has_tag_name("path")) {
+                let mut words = n.attribute("d").unwrap().split_whitespace();
+                while let Some(w) = words.next() {
+                    if w == "Z" {
+                        continue;
+                    }
+                    pts.push([
+                        w[1..].parse().unwrap(),
+                        words.next().unwrap().parse().unwrap(),
+                    ]);
+                }
+            }
+            pts
+        };
+        for (pressure, label) in [
+            (vec![0.85f32], "heavy"),
+            (vec![], "none"),
+            (vec![0.12f32], "light"),
+        ] {
+            let d = make(pressure);
+            let s = out(&d);
+            let pts = parse_points(&s);
+            assert!(!pts.is_empty(), "{label} no path: {s}");
+            let mid = |k: usize| {
+                (pts.iter().map(|p| p[k]).fold(f32::INFINITY, f32::min)
+                    + pts.iter().map(|p| p[k]).fold(f32::NEG_INFINITY, f32::max))
+                    / 2.0
+            };
+            assert!(
+                (mid(0) - 130.0).abs() < 1.0 && (mid(1) - 140.0).abs() < 1.0,
+                "{label} centre {} {}: {s}",
+                mid(0),
+                mid(1)
+            );
+            assert!(geometry::inside([130.0, 140.0], &pts), "{label} centre inside");
+            let pdf = pdf::from_svg(&s).unwrap();
+            assert!(pdf.starts_with(b"%PDF-1.4"), "{label} pdf");
+            assert!(pdf::inflated(&pdf).contains(" f"), "{label} pdf fill");
+        }
+        let heavy = parse_points(&out(&make(vec![0.85])));
+        let light = parse_points(&out(&make(vec![0.12])));
+        let width = |pts: &[Point]| {
+            pts.iter().map(|p| p[0]).fold(f32::MIN, f32::max)
+                - pts.iter().map(|p| p[0]).fold(f32::MAX, f32::min)
+        };
+        assert!(
+            width(&heavy) > width(&light) * 1.3,
+            "pressure width heavy {} light {}",
+            width(&heavy),
+            width(&light)
+        );
+        // Save round-trip preserves the one-point source.
+        let d = make(vec![0.85]);
+        let json = serde_json::to_string(&d).unwrap();
+        let back: Document = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.elements[0].points, vec![[30.0, 40.0]]);
+        assert_eq!(
+            (
+                back.elements[0].x,
+                back.elements[0].y,
+                back.elements[0].w,
+                back.elements[0].h
+            ),
+            (100.0, 100.0, 0.0, 0.0)
+        );
+        assert_eq!(back.elements[0].pressure, vec![0.85]);
+        back.validate().unwrap();
+        // A plain one-point dot on a PDF page that covers its true point (but not its
+        // zero-sized box origin) must not be culled.
+        let mut plain = make(vec![]);
+        plain.elements[0].brush = None;
+        plain.elements[0].time_ms = Vec::new();
+        let mut vp = Viewport::default();
+        (vp.pan_x, vp.pan_y) = (-120.0, -120.0);
+        let page = page_svg(
+            &plain,
+            &Options {
+                viewport: &vp,
+                size: [100.0, 100.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        let pts = parse_points(&page);
+        assert!(
+            geometry::inside([130.0, 140.0], &pts),
+            "plain dot culled from its page: {page}"
+        );
+    }
+
+    #[test]
     fn colours_are_written_as_srgb_hex() {
         assert_eq!(css(rune::color::hex("#fbf8f1").unwrap()), "#fbf8f1");
         assert_eq!(css(rune::color::hex("#3a241a").unwrap()), "#3a241a");

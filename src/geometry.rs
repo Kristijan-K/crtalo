@@ -173,7 +173,8 @@ pub fn rounded_rect([x, y, w, h]: [f32; 4], radius: f32, tolerance: f32) -> Vec<
 }
 
 /// The strokes of a freehand, line or arrow exactly as they are drawn. Every stroke has at least
-/// two points. An arrow with a milestone end that does not resolve has none.
+/// two points: a one-point freehand dot is a zero-length stroke at its true point. An arrow with a
+/// milestone end that does not resolve has none.
 pub fn paths(index: &Index, e: &Element) -> Vec<Vec<Point>> {
     if e.kind != "freehand" {
         let path = connector(index, e);
@@ -184,17 +185,39 @@ pub fn paths(index: &Index, e: &Element) -> Vec<Vec<Point>> {
         };
     }
     let mut strokes: Vec<Vec<Point>> = e.d.as_deref().map(svg_path).unwrap_or_default();
+    if strokes.is_empty()
+        && let Some(d) = e.d.as_deref()
+        && let Ok(flat) = crate::ink::path::flatten(d, 0.15)
+    {
+        // `svg_path` drops a lone move, but the ink engine draws it as a dot at that point, so
+        // geometry (bounds, hit-testing, culling) must see the same dot. A mixed path keeps the
+        // strokes above and drops its lone moves, exactly as the ink engine does.
+        strokes = flat
+            .into_iter()
+            .map(|s| s.points)
+            .filter(|p| !p.is_empty() && p.iter().flatten().all(|n| n.is_finite()))
+            .collect();
+    }
     for p in strokes.iter_mut().flatten() {
         *p = turned(e, [e.x + p[0], e.y + p[1]]);
     }
     if strokes.is_empty() {
         strokes = vec![raw_points(e)];
     }
+    // Keep the at-least-two-points invariant consumers rely on: a dot is `[p, p]`.
+    for stroke in &mut strokes {
+        if stroke.len() == 1 {
+            let p = stroke[0];
+            stroke.push(p);
+        }
+    }
     if e.closed {
         for stroke in &mut strokes {
-            let first = stroke[0];
-            if stroke.len() >= 3 && stroke[stroke.len() - 1] != first {
-                stroke.push(first);
+            if stroke.len() >= 3 {
+                let first = stroke[0];
+                if stroke[stroke.len() - 1] != first {
+                    stroke.push(first);
+                }
             }
         }
     }
@@ -308,8 +331,15 @@ pub fn has_fill(e: &Element, version: u32) -> bool {
 
 fn raw_points(e: &Element) -> Vec<Point> {
     let mut points: Vec<Point> = e.points.iter().map(|p| [e.x + p[0], e.y + p[1]]).collect();
-    if points.len() < 2 {
+    if points.is_empty() {
+        // No stored points at all: keep the box diagonal callers have always fallen back to.
         points = vec![[e.x, e.y], [e.x + e.w, e.y + e.h]];
+    } else if points.len() == 1 {
+        // A dot: its one stored point, twice. Replacing it with the box diagonal misplaces the
+        // dot whenever the local point is not the box origin (and invents a line when the box
+        // is not zero-sized).
+        let p = points[0];
+        points = vec![p, p];
     }
     points.into_iter().map(|p| turned(e, p)).collect()
 }
@@ -435,6 +465,14 @@ struct End {
 
 fn vertices(index: &Index, e: &Element) -> Vec<Point> {
     let mut points = raw_points(e);
+    if e.points.len() < 2 {
+        // A connector needs two ends. With fewer than two stored points it keeps the box
+        // diagonal it has always had; `raw_points`'s true one-point dot is for freehand only.
+        points = vec![
+            turned(e, [e.x, e.y]),
+            turned(e, [e.x + e.w, e.y + e.h]),
+        ];
+    }
     let last = points.len() - 1;
     let route = e.style.route;
     let mut outs = [None, None];
@@ -1729,6 +1767,13 @@ pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
             .iter()
             .flat_map(|s| s.windows(2))
             .any(|w| segment_distance(p, w[0], w[1]) <= reach)
+            // A one-point stroke has no segment to measure; its point is the whole mark. For
+            // longer strokes this adds nothing: a vertex within reach is an endpoint of a
+            // segment already within reach.
+            || strokes
+                .iter()
+                .flat_map(|s| s.iter())
+                .any(|&v| distance(p, v) <= reach)
             || (has_fill(e, index.version) && inside_compound(p, &regions_of(e, &strokes)));
         if body || !is_connector(e) {
             return body;
