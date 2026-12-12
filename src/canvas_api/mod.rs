@@ -35,7 +35,9 @@ mod revise;
 pub mod rpc;
 pub mod scenes;
 mod schema;
+pub mod scoped_script;
 pub mod script;
+pub(crate) mod script_layout;
 pub(crate) mod script_ts;
 pub mod segments;
 mod shapes;
@@ -93,6 +95,7 @@ pub const EDITOR_TOOLS: &[&str] = &[
     "auto_layout",
     "timeline_edit",
     "chart_edit",
+    "script",
     "finish",
     "read_skill",
     "set_mode",
@@ -203,6 +206,7 @@ impl Mode {
                 "picture",
                 "timeline_edit",
                 "chart_edit",
+                "script",
                 "finish",
             ],
             Mode::Annotate => &[
@@ -217,6 +221,7 @@ impl Mode {
                 "diagram",
                 "pins",
                 "callouts",
+                "script",
                 "finish",
             ],
             Mode::Diagram => &[
@@ -241,6 +246,7 @@ impl Mode {
                 "chart_edit",
                 "draw",
                 "fill",
+                "script",
                 "finish",
             ],
             Mode::Tidy => &[
@@ -260,6 +266,7 @@ impl Mode {
                 "fill",
                 "letter",
                 "look",
+                "script",
                 "finish",
             ],
         }
@@ -515,6 +522,27 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
             draft.revision
         ));
     }
+    // 'preview' is a headless-dispatch argument, stripped there before this call. One
+    // reaching a live or editor draft is refused by name instead of being silently
+    // applied (those previews are a separate editor feature); 'preview: false' goes away.
+    // auto_layout is the exception: its own preview:true is native plan-only semantics
+    // (positions/routes, no mutation, no revision) in every mode — direct, editor,
+    // live and inside scripts — and the general preview machinery must neither
+    // intercept nor strip it (headless dispatch exempts it too). preview:false is an
+    // ordinary applying layout call, handled by the tool itself.
+    if name != "auto_layout"
+        && let Some(map) = arguments.as_object_mut()
+        && let Some(preview) = map.remove("preview")
+    {
+        if !preview.is_boolean() {
+            return ToolResult::error("preview must be true or false");
+        }
+        if preview.as_bool() == Some(true) && draft.profile != Profile::Headless {
+            return ToolResult::error(
+                "preview:true is not supported here: previews are a headless-service feature. Run the edit as a headless preview and apply it with apply_preview, or run it normally.",
+            );
+        }
+    }
     if draft.finished.is_some()
         && !matches!(name, "get_state" | "look" | "inspect" | "canvas_get_state")
     {
@@ -576,6 +604,11 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "chart_edit" => chart_edit::chart_edit(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),
         "inspect" => inspect::inspect_tool(draft, &arguments),
+        // Scoped scripts are dispatched by the editor MCP and live boundaries, which own
+        // the per-job session; a direct call here has no session to run them in.
+        "script" => Ok(ToolResult::error(
+            "script runs through the scoped editor/live runner (ScopedScriptSession), not through call directly; nothing was changed",
+        )),
         "finish" => state::finish(draft, &arguments),
         "canvas_get_state" => state::legacy_get_state(draft, &arguments),
         "canvas_layout_align" => shapes::layout_align(draft, &arguments, host, false),

@@ -13,6 +13,8 @@ Use this reference to keep a drawing cheap to build, look at, save and export. L
 
 - Every ordinary call round-trips the service and re-validates the drawing. Prefer one `shapes` call with many shapes/arrows, one `fill` with many `fills`, one `layout_align`/`tidy`/`revise` with many ids, over dozens of single edits. With `script`, the same rule at program scale (see `automation.md`): large chunks per call, then correct.
 - Read cheaply: `get_state` summary by default; `detail: "full"` or `ids`/`region` only when you need styles, parents, ERD field ids or bindings. In a script, `canvas.state()` is the summary and `canvas.element(id)` is one element — do not pull full state per element.
+- Inside a script, batch to each tool's per-call cap (200 shapes/strokes), then chunk: 260 rects are two `shapes` calls (200 + 60), and 60 one-shape calls cost 60 revisions and 60 revalidations where one batched call costs one of each. For bulk edits use `canvas.query({..., projection: 'ids'})` - it matches the draft directly with no 120 KB response cap in between - then revise in ~100-id chunks and re-query to prove completion. A paged full-state answer filtered in the program can silently miss matches on large drawings.
+- Script execution itself is pooled and per-drawing: TS workers are a bounded pool (default 4, `CRTALO_SCRIPT_WORKERS` 1-8) so scripts on independent drawings run in parallel while runs on one drawing serialize (queue wait is reported as `queue_ms`); the pool is separate from the export/render job pool below. Memory bounds differ by runtime: Node enforces its heap flag (default 128 MiB); Bun is bounded by the host RSS watchdog (default 512 MiB, Linux only - elsewhere `peak_rss_bytes` is `null`); the Rust engine has its own 128 MiB heap cap. Every answer's `engine_info.budgets` states the active numbers.
 - `look` renders a picture every time. Look at stage boundaries and before finishing, not after every stroke. In a script at most six look pictures come back; make them count.
 
 ## Colour and fill cost
@@ -27,7 +29,7 @@ Use this reference to keep a drawing cheap to build, look at, save and export. L
 - Saving an embedded drawing rewrites each image's base64 text (cached, not re-encoded, up to a 512 MiB text cache). Very image-heavy drawings save slower; that is inherent, so keep placed pictures to the ones the drawing uses.
 - Exports: stills default to a 1,600 px longer side (wide stills up to 4,096 px so the short side is readable); `scale` is 0.05–8 and `width`/`height` are 16–4,096 px. Asking for more pixels than the crop needs buys file size, not clarity.
 - Video replays reconstruct every stroke: long durations and many strokes take real time (a 12 s replay of a 63-stroke drawing took about 5 s on a release build). Choose `seconds` (2–300) or `speed` (0.25–10), not both; if a render is slow, shorten `seconds` or lower the stroke count — and `wait` again while `running` rather than submitting a second export.
-- Jobs: at most four run at once on the service; a fifth is refused until one finishes. Do not pile up exports.
+- Export/render jobs: at most four run at once on the service; a fifth is refused until one finishes. Do not pile up exports. (The script worker pool above is a separate bound.)
 
 ## When a result is slow or refuses
 

@@ -10,11 +10,12 @@ use super::{Draft, Host};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
-use std::io::{BufRead, BufReader, Write};
+use std::collections::HashMap;
+use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -27,20 +28,81 @@ const BUNDLE: &str = include_str!("../../script-engine/dist/engine.mjs");
 /// How long a freshly started engine may take to say it is ready.
 const READY_WAIT: Duration = Duration::from_secs(10);
 
+/// The most bytes one line from an engine may carry before the host treats the engine as broken.
+/// A valid line (a done message with a 64 MiB session as base64) fits well under this.
+pub(super) const MAX_LINE_BYTES: usize = 96 << 20;
+
+/// The default worker pool size: independent drawings run in parallel on separate engine
+/// processes, at most this many. `CRTALO_SCRIPT_WORKERS` (1–8) overrides it.
+const DEFAULT_WORKERS: usize = 4;
+
+/// The default host RSS cap for one worker process, in megabytes. The psychoscript heap budget
+/// cannot bound a Bun worker (its JavaScriptCore has no heap-cap flag), so this watchdog is
+/// the hard bound there; Node additionally gets the V8 flag. `CRTALO_SCRIPT_MAX_RSS_MB`
+/// (64–4096) overrides it.
+const DEFAULT_RSS_MB: u64 = 512;
+
+/// The V8 heap flag value, in megabytes, from `CRTALO_SCRIPT_HEAP_MB` (16–1024).
+fn heap_mb() -> u64 {
+    env_clamped("CRTALO_SCRIPT_HEAP_MB", 128, 16, 1024)
+}
+
+/// The RSS cap applied by the watchdog, in bytes.
+pub(super) fn max_rss_bytes() -> u64 {
+    env_clamped("CRTALO_SCRIPT_MAX_RSS_MB", DEFAULT_RSS_MB, 64, 4096) << 20
+}
+
+/// The worker pool's size bound.
+pub(super) fn pool_max() -> usize {
+    #[cfg(test)]
+    if let Some(size) = POOL_FORCED.with(|f| f.get()) {
+        return size;
+    }
+    env_clamped_usize("CRTALO_SCRIPT_WORKERS", DEFAULT_WORKERS, 1, 8)
+}
+
+fn env_clamped(name: &str, default: u64, min: u64, max: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(default, |v| v.clamp(min, max))
+}
+
+fn env_clamped_usize(name: &str, default: usize, min: usize, max: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .map_or(default, |v| v.clamp(min, max))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: the pool size this thread asks for.
+    static POOL_FORCED: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Tests: force the pool bound for this thread; None restores the environment.
+#[cfg(test)]
+pub(crate) fn force_pool_max(size: Option<usize>) {
+    POOL_FORCED.with(|f| f.set(size));
+}
+
 /// The limits sent with each run, and how long the engine may stay silent past its own time limit.
 pub(super) struct Timing {
     pub(super) timeout_ms: u64,
     pub(super) grace: Duration,
     pub(super) max_output_bytes: usize,
+    pub(super) max_session_bytes: usize,
 }
 
 impl Timing {
     /// docs/next/script-tool.md section 5, and the five seconds of grace of docs/next/script-ts-engine.md section 5.
     pub(super) fn standard() -> Self {
         Self {
-            timeout_ms: 20_000,
+            timeout_ms: script::MAX_TIMEOUT_MS,
             grace: Duration::from_secs(5),
-            max_output_bytes: 64 * 1024,
+            max_output_bytes: script::MAX_OUTPUT_BYTES,
+            max_session_bytes: script::MAX_SESSION_BYTES,
         }
     }
 }
@@ -54,6 +116,10 @@ struct EngineProcess {
     config: (PathBuf, PathBuf),
     /// Runs sent so far; the number of the next run is one more.
     runs: u64,
+    /// The child's pid, for the RSS watchdog and the answer.
+    pid: u32,
+    /// The engine version from its ready line (its psychoscript version).
+    version: String,
 }
 
 impl EngineProcess {
@@ -64,14 +130,113 @@ impl EngineProcess {
     }
 }
 
-/// The one engine of this service, started on first use. Held for the whole of a run, so runs never overlap.
-static ENGINE_PROCESS: OnceLock<Mutex<Option<EngineProcess>>> = OnceLock::new();
+impl Drop for EngineProcess {
+    /// No worker outlives its slot: dropping a process kills and reaps it.
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
 
-fn slot() -> MutexGuard<'static, Option<EngineProcess>> {
-    ENGINE_PROCESS
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+/// The bounded pool of engine workers. Each slot holds at most one process behind its own
+/// mutex; the pool state only tracks which slots are busy, so independent drawings run in
+/// parallel while a slot serves one run at a time.
+struct Pool {
+    slots: Mutex<Vec<Arc<Mutex<Option<EngineProcess>>>>>,
+    busy: Mutex<Vec<bool>>,
+    free: Condvar,
+}
+
+static POOL: OnceLock<Pool> = OnceLock::new();
+
+fn pool() -> &'static Pool {
+    POOL.get_or_init(|| Pool {
+        slots: Mutex::new(Vec::new()),
+        busy: Mutex::new(Vec::new()),
+        free: Condvar::new(),
+    })
+}
+
+impl Pool {
+    /// Claims a free slot, creating one while under the bound; waits while every slot is busy.
+    /// The caller owns the slot until `release`.
+    fn acquire(&self) -> (usize, Arc<Mutex<Option<EngineProcess>>>) {
+        let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(at) = busy.iter().position(|b| !*b) {
+                busy[at] = true;
+                let slot = self.slots.lock().unwrap_or_else(PoisonError::into_inner)[at].clone();
+                return (at, slot);
+            }
+            if busy.len() < pool_max() {
+                let at = busy.len();
+                busy.push(true);
+                self.slots
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(Arc::new(Mutex::new(None)));
+                let slot = self.slots.lock().unwrap_or_else(PoisonError::into_inner)[at].clone();
+                return (at, slot);
+            }
+            busy = self.free.wait(busy).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Frees a claimed slot and wakes the waiters.
+    fn release(&self, at: usize) {
+        let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(slot) = busy.get_mut(at) {
+            *slot = false;
+        }
+        drop(busy);
+        self.free.notify_all();
+    }
+}
+
+/// Per-drawing-key ownership: runs for one key never overlap (its session must not race
+/// itself), while different keys proceed in parallel on different workers. Entries exist
+/// only while a key is held or waited on.
+struct KeyLocks {
+    held: Mutex<HashMap<String, bool>>,
+    free: Condvar,
+}
+
+static KEY_LOCKS: OnceLock<KeyLocks> = OnceLock::new();
+
+fn key_locks() -> &'static KeyLocks {
+    KEY_LOCKS.get_or_init(|| KeyLocks {
+        held: Mutex::new(HashMap::new()),
+        free: Condvar::new(),
+    })
+}
+
+/// Claims a key, waiting while another run holds it.
+fn acquire_key(key: &str) {
+    let locks = key_locks();
+    let mut held = locks.held.lock().unwrap_or_else(PoisonError::into_inner);
+    loop {
+        if held.get(key).copied().unwrap_or(false) {
+            held = locks
+                .free
+                .wait(held)
+                .unwrap_or_else(PoisonError::into_inner);
+        } else {
+            held.insert(key.to_owned(), true);
+            return;
+        }
+    }
+}
+
+/// Releases a claimed key and wakes its waiters.
+fn release_key(key: &str) {
+    {
+        let mut held = key_locks()
+            .held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        held.remove(key);
+    }
+    key_locks().free.notify_all();
 }
 
 /// The JavaScript runtime that runs the engine, or None when there is none. Found once per service, in the order
@@ -186,7 +351,11 @@ fn materialize_bundle(path: &Path) -> Result<(), String> {
 
 /// Starts the engine and waits for its ready line. A reader thread sends each line it prints down a channel.
 fn start(runtime: &Path, bundle: &Path) -> Result<EngineProcess, String> {
+    // Node enforces this V8 heap cap; Bun accepts the flag but ignores it, so the RSS
+    // watchdog in `talk` is Bun's hard bound. Both get the flag: it is the documented
+    // constraint, not a silent no-op anywhere it works.
     let mut child = Command::new(runtime)
+        .arg(format!("--max-old-space-size={}", heap_mb()))
         .arg(bundle)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -198,15 +367,41 @@ fn start(runtime: &Path, bundle: &Path) -> Result<EngineProcess, String> {
         let _ = child.wait();
         return Err("the script engine has no pipes".into());
     };
+    let pid = child.id();
     let (sender, lines) = mpsc::channel();
     let reader = thread::Builder::new()
         .name("crtalo-script-engine".into())
         .spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                if sender.send(line).is_err() {
-                    break;
+            // Bounded lines: an engine that streams one enormous line stops here (the
+            // channel closes and the run fails as a stopped engine) instead of growing
+            // this process without bound.
+            let mut buffered = BufReader::new(stdout);
+            let mut chunk = [0u8; 64 * 1024];
+            let mut line: Vec<u8> = Vec::new();
+            loop {
+                match buffered.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(count) => {
+                        for &byte in &chunk[..count] {
+                            if byte == b'\n' {
+                                let text = String::from_utf8_lossy(&line).into_owned();
+                                line.clear();
+                                if sender.send(text).is_err() {
+                                    return;
+                                }
+                            } else {
+                                line.push(byte);
+                                if line.len() > MAX_LINE_BYTES {
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    Err(_) => break,
                 }
+            }
+            if !line.is_empty() {
+                let _ = sender.send(String::from_utf8_lossy(&line).into_owned());
             }
         });
     if let Err(e) = reader {
@@ -235,12 +430,14 @@ fn start(runtime: &Path, bundle: &Path) -> Result<EngineProcess, String> {
         let _ = child.wait();
         return Err(format!("could not write to the script engine: {e}"));
     }
-    let process = EngineProcess {
+    let mut process = EngineProcess {
         child,
         writer,
         lines,
         config: (runtime.to_path_buf(), bundle.to_path_buf()),
         runs: 0,
+        pid,
+        version: String::new(),
     };
     let deadline = Instant::now() + READY_WAIT;
     loop {
@@ -252,7 +449,12 @@ fn start(runtime: &Path, bundle: &Path) -> Result<EngineProcess, String> {
             .lines
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         {
-            Ok(line) if parse(&line).is_some_and(|m| m["type"] == "ready") => return Ok(process),
+            Ok(line) if parse(&line).is_some_and(|m| m["type"] == "ready") => {
+                if let Some(m) = parse(&line) {
+                    process.version = m["version"].as_str().unwrap_or("unknown").to_owned();
+                }
+                return Ok(process);
+            }
             Ok(_) => {}
             Err(RecvTimeoutError::Timeout) => {
                 process.stop();
@@ -301,6 +503,7 @@ pub(super) fn run(
     if let Some(refused) = script::too_long_outcome(code, ENGINE) {
         return refused;
     }
+    let started = Instant::now();
     let before = draft.clone();
     let bundle = match bundle_file() {
         Ok(bundle) => bundle,
@@ -320,24 +523,49 @@ pub(super) fn run(
             );
         }
     };
+    // Same-key runs serialize on their key lock; independent keys run in parallel on the
+    // bounded pool. Queue time is both waits together.
+    let key_started = Instant::now();
+    acquire_key(&context.key);
+    let key_wait = key_started.elapsed();
+    let worker_started = Instant::now();
+    let (slot_at, slot) = pool().acquire();
+    let queue_ms = (key_wait + worker_started.elapsed()).as_millis() as u64;
     let mut progress = Progress::default();
-    let mut guard = slot();
-    let (result, logs, broken) = match ensure(&mut guard, runtime, &bundle) {
-        Ok(process) => talk(process, draft, code, context, host, timing, &mut progress),
-        Err(e) => (
-            Err(Failure::new(
-                "Internal",
-                format!("could not start the script engine: {e}"),
-            )),
-            Vec::new(),
-            false,
-        ),
+    let (mut outcome, pid, peak_rss) = {
+        let mut pid = None;
+        let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut engine_version = String::new();
+        let (result, logs, broken, peak) = match ensure(&mut guard, runtime, &bundle) {
+            Ok(process) => {
+                pid = Some(process.pid);
+                engine_version = process.version.clone();
+                talk(process, draft, code, context, host, timing, &mut progress)
+            }
+            Err(e) => (
+                Err(Failure::new(
+                    "Internal",
+                    format!("could not start the script engine: {e}"),
+                )),
+                Vec::new(),
+                false,
+                None,
+            ),
+        };
+        // A broken worker is stopped and reaped here; the slot starts fresh next run.
+        if broken && let Some(process) = guard.take() {
+            process.stop();
+        }
+        let mut outcome = conclude(progress, draft, before, result, logs, ENGINE, context.keep);
+        outcome.engine_version = engine_version;
+        (outcome, pid, peak)
     };
-    if broken && let Some(process) = guard.take() {
-        process.stop();
-    }
-    drop(guard);
-    conclude(progress, draft, before, result, logs, ENGINE, context.keep)
+    pool().release(slot_at);
+    release_key(&context.key);
+    outcome.worker_pid = pid;
+    outcome.peak_rss_bytes = peak_rss;
+    script::enrich(&mut outcome, context, started, queue_ms);
+    outcome
 }
 
 /// Sends the run, answers its calls until its done line, and returns the result, the logs, and whether the engine
@@ -351,25 +579,33 @@ fn talk(
     host: &mut dyn Host,
     timing: &Timing,
     progress: &mut Progress,
-) -> (Result<Completed, Failure>, Vec<String>, bool) {
+) -> (Result<Completed, Failure>, Vec<String>, bool, Option<u64>) {
     process.runs += 1;
     let run = process.runs;
     let request = run_message(run, code, context, timing);
     let silence = Duration::from_millis(timing.timeout_ms) + timing.grace;
+    let rss_cap = max_rss_bytes();
+    let mut peak_rss: Option<u64> = None;
     if write_line(process, &request, silence).is_err() {
         let failure = Failure::new(
             "Internal",
             "could not send the program to the script engine",
         );
-        return (Err(failure), Vec::new(), true);
+        return (Err(failure), Vec::new(), true, peak_rss);
     }
     let mut deadline = Instant::now() + silence;
     loop {
-        match process
-            .lines
-            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        {
+        // Poll in short slices so the RSS watchdog runs even while the engine is silent:
+        // a memory-hungry program must be stopped by its size, not only by its silence.
+        let slice = std::cmp::min(
+            deadline.saturating_duration_since(Instant::now()),
+            Duration::from_millis(100),
+        );
+        match process.lines.recv_timeout(slice) {
             Ok(line) => {
+                if let Some(rss) = rss_bytes(process.pid) {
+                    peak_rss = Some(peak_rss.map_or(rss, |old| old.max(rss)));
+                }
                 if Instant::now() >= deadline {
                     return (
                         Err(Failure::new(
@@ -378,6 +614,7 @@ fn talk(
                         )),
                         Vec::new(),
                         true,
+                        peak_rss,
                     );
                 }
                 // A malformed line is ignored, as the engine ignores ours.
@@ -394,43 +631,97 @@ fn talk(
                         if write_line(process, &reply, silence).is_err() {
                             let failure =
                                 Failure::new("Internal", "could not answer a call of the program");
-                            return (Err(failure), Vec::new(), true);
+                            return (Err(failure), Vec::new(), true, peak_rss);
                         }
                         deadline = Instant::now() + silence;
                     }
-                    Some("done") => return (finished(&message), strings(&message["logs"]), false),
+                    Some("done") => {
+                        return (
+                            finished(&message, timing),
+                            strings(&message["logs"]),
+                            false,
+                            peak_rss,
+                        );
+                    }
                     _ => {}
                 }
             }
             Err(RecvTimeoutError::Timeout) => {
-                let failure = Failure::new(
-                    "TimeoutExceeded",
-                    format!(
-                        "the script engine sent nothing for {} seconds, so it was stopped",
-                        silence.as_secs()
-                    ),
-                );
-                return (Err(failure), Vec::new(), true);
+                if let Some(rss) = rss_bytes(process.pid) {
+                    peak_rss = Some(peak_rss.map_or(rss, |old| old.max(rss)));
+                    if rss > rss_cap {
+                        let failure = Failure::new(
+                            "MemoryExceeded",
+                            format!(
+                                "the script engine worker used {rss} bytes of memory (peak {} bytes), over the {rss_cap} byte cap, so it was stopped; the next program starts a fresh worker",
+                                peak_rss.unwrap_or(rss)
+                            ),
+                        );
+                        return (Err(failure), Vec::new(), true, peak_rss);
+                    }
+                }
+                if Instant::now() >= deadline {
+                    let failure = Failure::new(
+                        "TimeoutExceeded",
+                        format!(
+                            "the script engine sent nothing for {} seconds, so it was stopped",
+                            silence.as_secs()
+                        ),
+                    );
+                    return (Err(failure), Vec::new(), true, peak_rss);
+                }
             }
             Err(RecvTimeoutError::Disconnected) => {
                 let failure = Failure::new("Internal", "the script engine stopped unexpectedly");
-                return (Err(failure), Vec::new(), true);
+                return (Err(failure), Vec::new(), true, peak_rss);
             }
         }
     }
 }
 
-/// The run line of docs/next/script-ts-engine.md section 3. The engine starts a new session whenever a run has a
-/// library, so the library goes only with a library the call gave, a reset, or a lost session (none saved) that a
-/// saved library can rebuild. Any other run sends the saved session back with no library, so its declarations stay.
+/// The worker's resident set, in bytes, from /proc on Linux; None where that is unavailable
+/// (the heap flag and the protocol budgets still apply there).
+#[cfg(target_os = "linux")]
+fn rss_bytes(pid: u32) -> Option<u64> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("VmRSS:") {
+            let kib: u64 = rest.trim().trim_end_matches("kB").trim().parse().ok()?;
+            return Some(kib << 10);
+        }
+    }
+    None
+}
+
+#[cfg(not(target_os = "linux"))]
+fn rss_bytes(_pid: u32) -> Option<u64> {
+    None
+}
+
 fn run_message(run: u64, code: &str, context: &Context, timing: &Timing) -> Value {
-    let reset = context.reset || context.library_given;
+    // Clearing declarations or the library both start a fresh session; a cleared library
+    // sends no library text. A cleared memory sends an empty object. The clears themselves
+    // are saved only with the run's checkpoint (see script.rs Context).
+    let reset = context.reset
+        || context.library_given
+        || context.clear_declarations
+        || context.clear_library;
     let fresh = reset || context.session.is_none();
-    let library = (fresh && !context.library.is_empty()).then_some(context.library.as_str());
+    let library_text = if context.clear_library {
+        ""
+    } else {
+        context.library.as_str()
+    };
+    let library = (fresh && !library_text.is_empty()).then_some(library_text);
     let session = if reset {
         None
     } else {
         context.session.as_ref().map(|bytes| STANDARD.encode(bytes))
+    };
+    let memory = if context.clear_memory {
+        Value::Object(Map::new())
+    } else {
+        Value::Object(context.memory.clone())
     };
     json!({
         "type": "run",
@@ -441,9 +732,10 @@ fn run_message(run: u64, code: &str, context: &Context, timing: &Timing) -> Valu
         "reset": reset,
         "keep": context.keep,
         "session": session,
-        "memory": context.memory,
+        "memory": memory,
         "timeout_ms": timing.timeout_ms,
         "max_output_bytes": timing.max_output_bytes,
+        "max_session_bytes": timing.max_session_bytes,
     })
 }
 
@@ -463,6 +755,15 @@ fn answer_call(
         },
         "ids" => Work::Ids,
         "query" => Work::Query { args },
+        "layout" => {
+            let Some(name) = args["name"].as_str() else {
+                return Err("layout: give a layout helper name".into());
+            };
+            Work::Layout {
+                name: name.to_owned(),
+                args: args.get("args").cloned().unwrap_or_else(|| json!([])),
+            }
+        }
         name if script::TOOLS.contains(&name) => {
             if let Some(map) = args.as_object_mut() {
                 map.remove("id");
@@ -489,7 +790,7 @@ fn reply_message(run: u64, call: &Value, answer: Result<Value, String>) -> Value
 }
 
 /// The result of a done line: the program's value, memory and session, or its failure.
-fn finished(message: &Value) -> Result<Completed, Failure> {
+fn finished(message: &Value, timing: &Timing) -> Result<Completed, Failure> {
     if message["ok"] != true {
         let error = &message["error"];
         let location = match (
@@ -500,9 +801,11 @@ fn finished(message: &Value) -> Result<Completed, Failure> {
             _ => None,
         };
         // A run that kept what it did (on_error "keep") sends its memory and session with the failure.
+        // An oversized session is not a checkpoint: the failure stands without one.
         let partial = message["session"]
             .as_str()
             .and_then(|text| STANDARD.decode(text).ok())
+            .filter(|session| session.len() <= timing.max_session_bytes)
             .map(|session| Partial {
                 memory: message["memory"].as_object().cloned().unwrap_or_default(),
                 session: Some(session),
@@ -538,6 +841,16 @@ fn finished(message: &Value) -> Result<Completed, Failure> {
             "the script engine sent no valid session",
         ));
     };
+    if session.len() > timing.max_session_bytes {
+        return Err(Failure::new(
+            "SessionTooLarge",
+            format!(
+                "the script engine sent a session of {} bytes, over the {} byte limit",
+                session.len(),
+                timing.max_session_bytes
+            ),
+        ));
+    }
     Ok(Completed {
         value: message.get("value").cloned().unwrap_or(Value::Null),
         memory,
@@ -736,6 +1049,7 @@ mod tests {
             timeout_ms: 200,
             grace: Duration::from_millis(300),
             max_output_bytes: 64 * 1024,
+            max_session_bytes: script::MAX_SESSION_BYTES,
         }
     }
 
@@ -1217,6 +1531,155 @@ mod tests {
         assert_eq!(c.value["reset_in"], false);
         assert_eq!(c.value["session_in"], STANDARD.encode(&kept));
         unpoint();
+    }
+
+    /// A fake engine that busy-waits ~400 ms per run and reports its interval and pid, so
+    /// tests can see whether two runs overlapped.
+    const TIMING_FAKE: &str = r#"import readline from "node:readline";
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
+const runs = new Map();
+send({ type: "ready", engine: "fake", version: "test", api: 2, pid: process.pid });
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.type === "run") {
+    const started = Date.now();
+    const until = started + 400;
+    while (Date.now() < until) {}
+    runs.set(message.run, { message, started });
+    send({ type: "call", run: message.run, call: 1, tool: "shapes",
+      args: { shapes: [{ id: "t" + message.run + "-" + process.pid, kind: "rect", at: [0, 0], box: [80, 50] }] } });
+  } else if (message.type === "reply") {
+    const held = runs.get(message.run);
+    runs.delete(message.run);
+    send({ type: "done", run: message.run, ok: true,
+      value: { pid: process.pid, key: held.message.key, started: held.started, ended: Date.now() },
+      logs: [], memory: {}, session: Buffer.from("s-" + held.message.key).toString("base64") });
+  }
+});
+"#;
+
+    fn timing_fake() -> Option<Fake> {
+        let fake = fake()?;
+        std::fs::write(&fake.bundle, TIMING_FAKE).ok()?;
+        Some(fake)
+    }
+
+    fn run_timed(f: &Fake, key: &str) -> ScriptOutcome {
+        force_runtime(Some(Some(f.runtime.clone())));
+        force_bundle(Some(f.bundle.clone()));
+        script::force_engine(Some("ts"));
+        let mut d = empty();
+        let out = script::run_in(
+            &mut d,
+            "return 1",
+            &Context {
+                key: key.to_owned(),
+                ..Context::default()
+            },
+            &mut Recorder::default(),
+        );
+        unpoint();
+        out
+    }
+
+    #[test]
+    fn independent_keys_run_in_parallel_on_the_pool() {
+        let Some(f) = timing_fake() else { return };
+        force_pool_max(Some(4));
+        let (a, b) = std::thread::scope(|scope| {
+            let ha = scope.spawn(|| run_timed(&f, "draw-a"));
+            let hb = scope.spawn(|| run_timed(&f, "draw-b"));
+            (ha.join().unwrap(), hb.join().unwrap())
+        });
+        force_pool_max(None);
+        assert!(a.ok && b.ok, "{:?} {:?}", a.error, b.error);
+        assert_eq!(a.engine_version, "test");
+        assert!(a.worker_pid.is_some() && b.worker_pid.is_some());
+        let (a0, a1) = (
+            a.value["started"].as_u64().unwrap(),
+            a.value["ended"].as_u64().unwrap(),
+        );
+        let (b0, b1) = (
+            b.value["started"].as_u64().unwrap(),
+            b.value["ended"].as_u64().unwrap(),
+        );
+        assert!(
+            a0 < b1 && b0 < a1,
+            "runs did not overlap: {a0}-{a1} vs {b0}-{b1}"
+        );
+        assert!(
+            a.duration_ms >= 300,
+            "duration not reported: {}",
+            a.duration_ms
+        );
+    }
+
+    #[test]
+    fn the_same_key_serializes_on_the_pool() {
+        let Some(f) = timing_fake() else { return };
+        force_pool_max(Some(4));
+        let (a, b) = std::thread::scope(|scope| {
+            let ha = scope.spawn(|| run_timed(&f, "same-key"));
+            let hb = scope.spawn(|| run_timed(&f, "same-key"));
+            (ha.join().unwrap(), hb.join().unwrap())
+        });
+        force_pool_max(None);
+        assert!(a.ok && b.ok, "{:?} {:?}", a.error, b.error);
+        let (a0, a1) = (
+            a.value["started"].as_u64().unwrap(),
+            a.value["ended"].as_u64().unwrap(),
+        );
+        let (b0, b1) = (
+            b.value["started"].as_u64().unwrap(),
+            b.value["ended"].as_u64().unwrap(),
+        );
+        assert!(
+            a1 <= b0 || b1 <= a0,
+            "same-key runs overlapped: {a0}-{a1} vs {b0}-{b1}"
+        );
+        // The second run waited for the key, and says so.
+        assert!(a.queue_ms > 0 || b.queue_ms > 0, "no queue wait reported");
+    }
+
+    #[test]
+    fn a_crashing_engine_fails_cleanly_and_the_next_run_recovers() {
+        let Some(f) = fake() else { return };
+        std::fs::write(
+            &f.bundle,
+            "process.stdout.write(JSON.stringify({type:'ready',version:'x',api:2})+'\\n'); process.stdin.on('data', () => process.exit(3)); setInterval(() => {}, 1000);",
+        )
+        .unwrap();
+        point_at(&f);
+        let mut d = empty();
+        let crashed = script::run_in(
+            &mut d,
+            "return 1",
+            &Context::default(),
+            &mut Recorder::default(),
+        );
+        assert!(!crashed.ok);
+        assert_eq!(crashed.error.as_ref().unwrap()["kind"], "Internal");
+        assert!(ids_of(&d).is_empty());
+        unpoint();
+        let Some(good) = fake() else { return };
+        point_at(&good);
+        let again = script::run_in(
+            &mut empty(),
+            "return 1",
+            &Context::default(),
+            &mut Recorder::default(),
+        );
+        assert!(again.ok, "{:?}", again.error);
+        unpoint();
+    }
+
+    #[test]
+    fn rss_reads_this_process_and_the_cap_is_sane() {
+        #[cfg(target_os = "linux")]
+        assert!(rss_bytes(std::process::id()).is_some_and(|rss| rss > 0));
+        let cap = max_rss_bytes();
+        assert!(((64 << 20)..=(4096 << 20)).contains(&cap), "{cap}");
+        assert_eq!(pool_max(), 4);
     }
 
     #[test]

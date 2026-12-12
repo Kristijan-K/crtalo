@@ -643,6 +643,97 @@ fn two_live_chats_in_one_window_get_separate_ids_that_route_to_their_own_drawing
     let _ = fs::remove_dir_all(root);
 }
 
+#[test]
+fn a_live_drawings_script_call_delegates_to_the_window_and_preview_stays_headless_only() {
+    // The window-side gate is process-wide in tests; hold the scoped lock so no other
+    // scoped test flips it underneath this bridge.
+    let _guard = crate::canvas_api::scoped_script::test_lock();
+    crate::canvas_api::scoped_script::force_scoped_on(Some(true));
+    let (service, windows, root) = live_service();
+    let mut bridge = live::LiveBridge::in_directory(windows, Arc::new(Mutex::new(None)));
+    bridge.enable("Fake window").unwrap();
+    let asked = std::thread::spawn({
+        let service = service.clone();
+        move || tool(&service, "canvas_open", &json!({"live":true})).unwrap()
+    });
+    match bridge.wait_event(Duration::from_secs(5)) {
+        Some(live::LiveEvent::Open { reply, .. }) => {
+            reply
+                .send(Ok(live::LiveScene {
+                    document: Document::default(),
+                    revision: 0,
+                    selection: vec![],
+                    pointer: [0.0, 0.0],
+                    window: [1200.0, 800.0],
+                    dark: false,
+                    assets: None,
+                    claim: None,
+                    other_claims: vec![],
+                }))
+                .unwrap();
+        }
+        other => panic!("{other:?}"),
+    }
+    let opened = asked.join().unwrap();
+    assert!(opened.get("isError").is_none(), "{opened}");
+    let id = reply_json(&opened)["id"].as_str().unwrap().to_owned();
+    script::force_enabled(Some(true));
+    let script = |args: Value| {
+        let mut args = args;
+        args["id"] = json!(id);
+        run(&service, "script", args)
+    };
+    // preview:true and apply_preview are refused at this gate and never delegated:
+    // a dry run must not quietly become a real run in the window.
+    let previewed = script(
+        json!({"revision":0,"preview":true,"code":"canvas.shapes({shapes:[{id:'s1',kind:'rect',at:[10,10],box:[40,30]}]})"}),
+    );
+    assert!(
+        previewed
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("preview:true is not supported for a drawing open in a window"),
+        "{previewed:?}"
+    );
+    let applied = script(json!({"revision":0,"apply_preview":"tok"}));
+    assert!(
+        applied
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("apply_preview works on headless drawings"),
+        "{applied:?}"
+    );
+    // A normal call delegates over the real bridge: the window runs it scoped, the
+    // shape is staged in its draft and the job memory round-trips.
+    let ran = script(json!({"revision":0,"code":"canvas.shapes({shapes:[{id:'s1',kind:'rect',at:[10,10],box:[40,30]}]}); memory.set('k','v'); return canvas.ids()"})).unwrap();
+    assert_eq!(ran["value"], json!(["s1"]), "{ran}");
+    assert_eq!(ran["scoped"], true, "{ran}");
+    // preview:false is an ordinary call (the flag is stripped before delegating).
+    let plain = script(json!({"preview":false,"code":"return memory.get('k')"})).unwrap();
+    assert_eq!(plain["value"], json!("v"), "{plain}");
+    // With scripting off in the window process the same headless call is refused at
+    // the window gate and the draft (and its job memory) survives untouched.
+    crate::canvas_api::scoped_script::force_scoped_on(Some(false));
+    let refused = script(json!({"code":"memory.set('k','x'); return 1"}));
+    assert!(
+        refused
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("not enabled"),
+        "{refused:?}"
+    );
+    crate::canvas_api::scoped_script::force_scoped_on(Some(true));
+    let still = script(json!({"code":"return [memory.get('k'), canvas.ids()]"})).unwrap();
+    assert_eq!(still["value"], json!(["v", ["s1"]]), "{still}");
+    script::force_enabled(None);
+    crate::canvas_api::scoped_script::force_scoped_on(None);
+    bridge.disable();
+    let _ = fs::remove_dir_all(root);
+}
+
 fn run(service: &Service, name: &str, args: Value) -> Result<Value, Value> {
     let response = tool(service, name, &args).unwrap();
     let value = serde_json::from_str(response["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -2892,6 +2983,190 @@ fn a_script_that_succeeds_keeps_its_engine_session_and_a_failure_keeps_the_old_o
     assert_eq!(reset["value"]["reset_in"], true, "{reset}");
     assert_ne!(fs::read(&session).unwrap(), saved);
 
+    script::force_enabled(None);
+    script::force_engine(None);
+    script_ts::force_runtime(None);
+    script_ts::force_bundle(None);
+}
+
+#[test]
+fn granular_clears_persist_with_their_checkpoint_only() {
+    let f = JobFixture::new();
+    script::force_enabled(Some(true));
+    script::force_engine(Some("rust"));
+    let mut revision = f.call("get_state", json!({})).unwrap()["revision"]
+        .as_u64()
+        .unwrap();
+    let call = |args: Value| f.call("script", args);
+    // Seed a library and a memory entry.
+    let seeded = call(json!({"revision": revision, "code": "memory.set('a', 1); return helper()", "library": "function helper() { return 7 }"})).unwrap();
+    assert_eq!(seeded["value"], 7, "{seeded}");
+    assert_eq!(seeded["memory_keys"], json!(["a"]));
+    revision = seeded["revision"].as_u64().unwrap();
+    // Clearing memory alone leaves the library working.
+    let cleared = call(json!({"revision": revision, "code": "return [memory.get('a'), helper()]", "clear": ["memory"]})).unwrap();
+    assert_eq!(cleared["value"], json!([null, 7]), "{cleared}");
+    assert_eq!(cleared["clear"], json!(["memory"]));
+    assert_eq!(cleared["clear_persisted"], true);
+    revision = cleared["revision"].as_u64().unwrap();
+    // A rolled-back failure does not persist its clear: the library survives.
+    let failed = call(json!({"revision": revision, "code": "return helper()", "clear": ["library"], "on_error": "rollback"})).unwrap_err();
+    // helper still exists for this run (the clear applies to what the run starts from is
+    // beside the point): with rollback the saved library is untouched either way below.
+    let _ = failed;
+    let still = call(json!({"revision": revision, "code": "return helper()"})).unwrap();
+    assert_eq!(still["value"], 7, "{still}");
+    revision = still["revision"].as_u64().unwrap();
+    // A successful clear of the library persists on its own (no code needed).
+    let gone = call(json!({"revision": revision, "clear": ["library"]})).unwrap();
+    assert_eq!(gone["clear_persisted"], true, "{gone}");
+    revision = gone["revision"].as_u64().unwrap();
+    let broken = call(json!({"revision": revision, "code": "return helper()"}));
+    assert!(broken.is_err(), "helper survived its clear: {broken:?}");
+    // Bad clear values are refused before anything runs.
+    for bad in [json!(["bogus"]), json!("memory"), json!([1])] {
+        let refused = call(json!({"revision": revision, "code": "return 1", "clear": bad}));
+        assert!(refused.is_err(), "{bad} accepted");
+    }
+    // Library and clear-library together conflict.
+    let conflict = call(
+        json!({"revision": revision, "code": "return 1", "library": "function g() {}", "clear": ["library"]}),
+    );
+    assert!(conflict.is_err(), "{conflict:?}");
+    script::force_engine(None);
+    script::force_enabled(None);
+}
+
+#[test]
+fn scripts_on_two_drawings_run_in_parallel() {
+    let Some(fake) = script_ts::testing::fake() else {
+        eprintln!("skipped: no bun or node to run the fake engine");
+        return;
+    };
+    // The rendezvous fake only answers once both drawings' runs have started, so a
+    // serialized service (or a one-worker pool) cannot pass: the first run would time
+    // out waiting for the second.
+    let dir = fake.bundle.parent().unwrap().join("rendezvous");
+    fs::create_dir_all(&dir).unwrap();
+    let bundle = r#"import readline from "node:readline";
+import fs from "node:fs";
+const dir = "__DIR__";
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
+const runs = new Map();
+send({ type: "ready", engine: "fake", version: "rendezvous", api: 2, pid: process.pid });
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (message.type === "run") {
+    fs.writeFileSync(dir + "/started-" + message.key, "x");
+    let saw = false;
+    const start = Date.now();
+    while (Date.now() - start < 5000) {
+      if (fs.readdirSync(dir).filter((n) => n.startsWith("started-")).length >= 2) { saw = true; break; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+    runs.set(message.run, saw);
+    send({ type: "call", run: message.run, call: 1, tool: "shapes",
+      args: { shapes: [{ id: "rr" + message.run + "-" + process.pid, kind: "rect", at: [0, 0], box: [80, 50] }] } });
+  } else if (message.type === "reply") {
+    send({ type: "done", run: message.run, ok: true,
+      value: { saw_other: runs.get(message.run), pid: process.pid },
+      logs: [], memory: {}, session: Buffer.from("s").toString("base64") });
+    runs.delete(message.run);
+  }
+});
+"#
+        .replace("__DIR__", &dir.to_string_lossy());
+    fs::write(&fake.bundle, bundle).unwrap();
+    let f = JobFixture::new();
+    let second = run(&f.service, "canvas_open", json!({"title": "Second"})).unwrap();
+    let second_id = second["id"].as_str().unwrap().to_owned();
+    script::force_enabled(Some(true));
+    let first_rev = f.call("get_state", json!({})).unwrap()["revision"].clone();
+    let second_rev =
+        run(&f.service, "get_state", json!({"id": second_id.clone()})).unwrap()["revision"].clone();
+    let first_id = f.id.clone();
+    let runtime = fake.runtime.clone();
+    let bundle_path = fake.bundle.clone();
+    let service = &f.service;
+    let (one, two) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            script::force_enabled(Some(true));
+            script_ts::force_runtime(Some(Some(runtime.clone())));
+            script_ts::force_bundle(Some(bundle_path.clone()));
+            script::force_engine(Some("ts"));
+            run(
+                service,
+                "script",
+                json!({"id": first_id.clone(), "revision": first_rev, "code": "return 1"}),
+            )
+        });
+        let second = scope.spawn(|| {
+            script::force_enabled(Some(true));
+            script_ts::force_runtime(Some(Some(runtime.clone())));
+            script_ts::force_bundle(Some(bundle_path.clone()));
+            script::force_engine(Some("ts"));
+            run(
+                service,
+                "script",
+                json!({"id": second_id.clone(), "revision": second_rev, "code": "return 1"}),
+            )
+        });
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    let one = one.unwrap();
+    let two = two.unwrap();
+    assert_eq!(
+        one["value"]["saw_other"], true,
+        "first run never saw the second: {one}"
+    );
+    assert_eq!(
+        two["value"]["saw_other"], true,
+        "second run never saw the first: {two}"
+    );
+    assert_eq!(one["engine"], "ts");
+    assert_eq!(one["engine_info"]["api"], 2);
+    assert_eq!(one["engine_info"]["version"], "rendezvous");
+    script::force_enabled(None);
+    script::force_engine(None);
+    script_ts::force_runtime(None);
+    script_ts::force_bundle(None);
+}
+
+#[test]
+fn a_crashing_runtime_fails_the_script_and_the_next_one_recovers() {
+    let Some(fake) = script_ts::testing::fake() else {
+        eprintln!("skipped: no bun or node to run the fake engine");
+        return;
+    };
+    fs::write(
+            &fake.bundle,
+            "process.stdout.write(JSON.stringify({type:'ready',version:'x',api:2})+'\\n'); process.stdin.on('data', () => process.exit(3)); setInterval(() => {}, 1000);",
+        )
+        .unwrap();
+    let f = JobFixture::new();
+    script::force_enabled(Some(true));
+    script::force_engine(Some("ts"));
+    script_ts::force_runtime(Some(Some(fake.runtime.clone())));
+    script_ts::force_bundle(Some(fake.bundle.clone()));
+    let revision = f.call("get_state", json!({})).unwrap()["revision"].clone();
+    let crashed = f
+        .call("script", json!({"revision": revision, "code": "return 1"}))
+        .unwrap_err();
+    assert_eq!(crashed["rolled_back"], true, "{crashed}");
+    assert_eq!(crashed["engine"], "ts");
+    assert_eq!(
+        f.call("get_state", json!({})).unwrap()["revision"],
+        revision
+    );
+    let Some(good) = script_ts::testing::fake() else {
+        return;
+    };
+    script_ts::force_runtime(Some(Some(good.runtime.clone())));
+    script_ts::force_bundle(Some(good.bundle.clone()));
+    let recovered = f
+        .call("script", json!({"revision": revision, "code": "return 1"}))
+        .unwrap();
+    assert_eq!(recovered["ok"], true, "{recovered}");
     script::force_enabled(None);
     script::force_engine(None);
     script_ts::force_runtime(None);

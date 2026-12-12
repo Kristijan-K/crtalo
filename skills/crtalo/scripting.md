@@ -19,8 +19,8 @@ Freehand drawing: a program may draw one stage, but you must still `look` betwee
 ## The workflow
 
 1. `canvas_open` (a normal tool). Keep the `id` and the `revision`.
-2. `script` with `id`, `revision` and `code`. Edits are saved together. If it fails halfway, the preceding work is kept by default only when a consistent checkpoint is available; check `kept` versus `rolled_back` (see "When something fails").
-3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one.
+2. `script` with `id`, `revision` and `code`. The program's edits are saved together at the end. If it fails halfway, the preceding work is kept by default only when a consistent checkpoint is available; check `kept` versus `rolled_back` (see "When something fails").
+3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one. Revisions advance **per mutating inner call**, not per program: one `canvas.shapes(...)` with 200 shapes is +1, sixty one-shape calls are +60, and read-only calls (`look`, `get_state`, `query`, `element`, `ids`, every `layout.*` helper) are +0. A run that changes no element but changes its saved sidecars (library, `memory` or TS session) still advances by one. The same rule applies outside scripts: reopening `canvas_open` with a new `size`, `paper` or `mode` needs the current revision and commits as one new revision; a stale revision is refused and nothing is written.
 4. Look: at the end of the program, call `canvas.look({ crop: "all" })`, or use the normal `look` tool.
 5. Fix with another `script` (or `revise`). When it is right, call `finish` and `export` with the normal tools. Those two are not available inside a program.
 
@@ -45,7 +45,7 @@ Globals: `canvas`, `layout`, `memory` and `console`, plus the JavaScript support
 
 Each drawing tool is a function on `canvas`. Its arguments are the same as the MCP tool's, without `id` and `revision`. It returns the tool's result, the same JSON the tool returns. A tool error throws `Error("<tool>: <message>")`.
 
-Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy diagram picture edit_content timeline_edit chart_edit get_state look`.
+Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy auto_layout diagram picture edit_content timeline_edit chart_edit get_state look`. `auto_layout` is a counted tool call that edits the draft (its `preview: true` plans without changing anything or spending a revision); scope and locks apply exactly as for a direct call.
 
 Not in a program: `canvas_open finish export wait list import_copy open_in_editor`.
 
@@ -72,27 +72,48 @@ Scenes: `order` starts at 1 for the first scene. You rarely need it: scenes are 
 
 ### layout (geometry only, draws nothing)
 
+Typed helpers, identical answers on both engines (the Rust engine computes them; the TS engine forwards them to Crtalo). Most take one options object; unknown extra keys are ignored, and bad arguments throw a catchable `TypeError` named `layout.<helper>: ...`. List arguments hold at most 5,000 entries; `count`/`columns` at most 1,000. Helpers spend no tool call and no revision.
+
 | Call | Returns |
 |---|---|
 | `layout.row({ count, at, size, gap })` | `count` slots, left to right |
 | `layout.column({ count, at, size, gap })` | slots, top to bottom |
 | `layout.grid({ count, cols, at, size, gap })` | slots, row by row; `gap` a number or `[gx, gy]` |
 | `layout.center({ box, in })` | one slot, centred in `in: [x, y, w, h]` |
+| `layout.stack({ sizes, at, gap, direction })` | one slot per size, laid one after another (`tb` default, `lr`/`rl`/`bt` too); `sizes` entries are `[w, h]`, `{box}` or `{w, h}`, or use `count` + `size` |
+| `layout.wrap({ sizes, at, gap, width })` | slots packed into rows no wider than `width` (or `columns` widest-item columns); a row is as tall as its tallest item |
+| `layout.distribute({ sizes, at, in, direction, gap })` | slots spread first-to-last with equal gaps inside `in: [x, y, w, h]`, never closer than `gap` |
+| `layout.fit({ box, in, mode })` | one slot: `box` scaled into `in` and centred; `mode` is `contain` (default), `cover` or `stretch` |
+| `layout.flow/tree/graph/radial({ nodes, edges, at, gap, direction, root })` | `{kind, direction, slots: [{id, at, box}], positions, bounds, backEdges, warnings}` over plain nodes (id strings or `{id, size/box}`, default `[160, 80]`) and `[from, to]` or `{from, to}` edges; positional `layout.graph(nodes, edges, options)` works too |
+| `layout.measureText({ text, size, font, weight, width })` | `{width, height, lines, wrapped}` (`cut: true` only if the renderer cut text) - the renderer's own metrics, the same measurement behind `text_clipped` warnings; also `layout.measureText(text, options)` |
+| `layout.avoidCollisions({ rects, obstacles, gap })` | each rect pushed straight down past whatever it overlaps, kept in its own form; also positional `(rects, obstacles, gap)` |
+| `layout.routeOrthogonal({ from, to, obstacles, clearance })` | `[[x, y], ...]` axis-aligned route between two points around obstacle rects; also positional |
 
-Each slot is `{ at: [x, y], box: [w, h] }`. Pass `slot.at` and `slot.box` as a shape's `at` and `box`.
+Each slot is `{ at: [x, y], box: [w, h] }`. Pass `slot.at` and `slot.box` as a shape's `at` and `box`, or spread the slot: `{ ...slot, id: 'step' + i, kind: 'rect', label }`.
+
+Sizing text with `measureText` instead of guessing (defaults mirror a shape label: size 14, font `sans`, weight 550; `width` wraps exactly as the renderer wraps):
+
+    const m = layout.measureText({ text: 'Node a label', size: 14, width: 60 });
+    canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [200, m.height + 8], label: 'Node a label' }] });
+
+For layout that respects lanes, locks, groups and bound connectors in the actual drawing, use `canvas.auto_layout` (above), not the pure `layout.graph` family.
 
 ### Limits
 
-- 20 seconds of run time.
-- 2,000 tool calls in one program.
-- 200,000 characters of source.
+- 20 seconds of run time; 2,000 tool calls in one program; 200,000 characters of `code`, 100,000 of `library`.
 - 64 KiB of logs and of the returned value.
+- At most the latest six `canvas.look` pictures are retained **during** the run (older ones are dropped as the run goes and counted in `engine_info.pictures_dropped`), not only in the answer.
+- Per-call caps still apply inside a program: one `shapes` call carries at most 200 items, one `draw` at most 200 strokes, and so on. Batch up to the cap, then chunk (see the bulk-edit example).
+- Every answer carries `engine_info.budgets` with the exact numbers for that run (source/library chars, timeout, calls, output, heap, RSS, memory, session, pictures, workers); trust it over any remembered figure.
+- Memory: 256 KiB of JSON. TS session: 64 MiB saved. TS workers run on a bounded pool (default 4, `CRTALO_SCRIPT_WORKERS` 1-8): independent drawings run in parallel in the pool, runs for one drawing serialize. Under Node the worker heap flag (default 128 MiB) is enforced; under Bun the host RSS watchdog (default 512 MiB, Linux `/proc` only) stops an over-limit worker, which fails the run rolled back and starts fresh next time. On non-Linux hosts there is no RSS polling (`peak_rss_bytes` is `null`). The Rust engine uses its own 128 MiB heap cap and no worker pool.
 
 ### When something fails
 
 - By default (`on_error: "keep"`) an uncaught program error **keeps what ran before it** when the engine can save a consistent checkpoint: the drawing edits, `memory` and, with the TS engine, declarations are saved. The answer has `ok: false`, `kept: true`, the latest `revision` and the error (location and failed call when known). Fix that line and send **only the rest**. A failed library or an engine failure without a checkpoint rolls back instead; always check `kept` versus `rolled_back`.
 - `on_error: "rollback"` makes a call all or nothing: an uncaught error undoes everything that call did (`rolled_back: true`, same revision). Use it for a risky change you want to try as a whole.
 - `try { ... } catch (e) { ... }` around a call lets a program carry on past a refused call; `e.message` starts with the tool's name and names each wrong argument.
+
+Failures keep their warnings, tagged `when`: `"current"` when the warning still describes the saved drawing (a successful run, or a kept failure), `"historical"` when the run rolled back and the warning describes an attempt that is no longer on the canvas - do not chase historical warnings as if they were present. Tool errors the program caught and carried on past are listed separately in `caught_errors` (with the total in `engine_info.caught_errors`), distinct from `failed_call`, the error that ended the run.
 
 ## Work in large chunks, then correct
 
@@ -138,10 +159,36 @@ made.push('glint1', 'glint2')
 - `reset: true` starts a fresh session (the library, if any, runs again).
 - The answer says `engine: "ts"` and `session: true`. If it says `engine: "rust"` (no JavaScript runtime on this computer), declarations do not carry over: use `library` and `memory` below.
 
+Three kinds of script state, three lifetimes (headless drawings):
+
+| State | Persists between calls | Survives `reset: true` | Cleared by `clear: [...]` | On the Rust engine |
+|---|---|---|---|---|
+| Top-level declarations (`let`/`const`/`function`/`class`) | TS only, per drawing | No - a fresh session starts and a saved `library` runs again | `"declarations"` | Nothing persists; every call is fresh |
+| `library` (saved helper source) | Runs when a session is built: first call, after `reset`, when replaced, and on every Rust call | Yes - it reruns | `"library"`, or sending `library: ""` | Runs every call, so helpers written for it work on both engines |
+| `memory` (JSON, `memory.get/set/delete/all`, at most 256 KiB) | Both engines | Yes | `"memory"` | Same |
+
+Write programs that run on either engine unless you check `engine`/`session` first: a helper needed later belongs in `library`, data in `memory`, and only TS-only convenience state in declarations. `reset: true` is exactly `clear: ["declarations"]` - it keeps `memory` and the saved `library` (which reruns). All three follow the run's checkpoint: a successful or kept run saves them, a rolled-back run saves none of them, and an error inside `library` itself (`error.in: "library"`) rolls back.
+
+**Sidecars do not travel with the drawing file.** `library`, `memory` and the TS session live in the service's private job folder for that drawing (`script-library.js`, `script-memory.json`, `script-session.bin`), not inside the `.rune-canvas.json`. Copying, moving or exporting the drawing file alone loses them; the next session on a fresh job starts empty (a saved `library` is only replayed when it is in that job folder).
+
 Two more things are kept with the drawing whatever the engine:
 
 - **`library`**: send `{id, revision, library: "function brick(x, y) {...}"}` (with or without `code`). It starts a fresh session and runs first; it is kept with the drawing and runs again whenever a session has to be rebuilt. Send a new `library` to replace it, `""` to clear it. An error inside the library has `error.in: "library"`.
 - **`memory`**: `memory.set(key, value)`, `memory.get(key)` (`null` when missing), `memory.delete(key)`, `memory.all()`. Any JSON, up to 256 KB, kept with the drawing.
+- **`clear`**: `{clear: ["memory", "library", "declarations"]}` clears those saved pieces with the run's checkpoint (a rolled-back run clears nothing, and the answer echoes `clear_persisted`). Code may be omitted for a clear-only call. A run that changes only sidecars still moves the revision, so older revisions cannot apply over it.
+- **Failures keep their warnings**: a failed answer carries the run's `warnings` (tagged `when: "current"` for a kept or successful run, `"historical"` for a rolled-back one) and `caught_errors` for tool errors the program caught. Every answer carries `engine_info` (engine and API versions, run and queue durations, call counts, session and memory sizes, and every budget). At most the latest six `canvas.look` pictures are retained during a run.
+- **`preview: true`**: dry-runs the program and saves nothing (drawing, sidecars, review and preview images all unchanged); the answer carries added/modified/deleted ids, warnings, before/after pictures and a `preview_token`. Apply that exact result with the `apply_preview` tool (or a `script` call with only `apply_preview` set to the token): it runs no code again, works once, and is refused as stale once the drawing, its file or its script sidecars have moved. A preview needs `on_error: "rollback"`.
+
+  ```js
+  // script with preview: true and on_error: "rollback" - revision unchanged, nothing saved
+  canvas.shapes({ shapes: [{ id: 'pv1', kind: 'rect', at: [1150, 800], box: [80, 40], label: 'Previewed' }] });
+  // reply: {preview: true, revision: <current>, after_revision: <current + 1>, added: ['pv1'], preview_token: '...', ...}
+  // then the normal apply_preview tool (no code runs again):
+  // {"id": "<drawing>", "preview_token": "<token from the reply>"}  ->  new revision = after_revision
+  ```
+
+  Tokens live 15 minutes, at most four per drawing, apply exactly once to their own drawing, and go stale (and are discarded) if the revision, file bytes or sidecars move first; `discard: true` deletes one without applying. Applying needs no `CRTALO_SCRIPT`, but creating a script preview does.
+- **Drawings open in a window, and the editor Ask AI agent**: a `script` call delegates to that window's scoped runner when scripting is enabled in that process too (`CRTALO_SCRIPT=1` there; the headless service listing the tool is not enough - both processes must allow it, and a disabled window refuses at once, never queues). Scoped runs take no drawing `id`, check `revision` only when one is given, default to `on_error: "rollback"` (stricter than headless), and keep `library`/`memory`/declarations in memory for that job only - they die with the job and are never written to sidecars. Files cannot be read inside a scoped script, and there is no generation, export, open, finish or recursive `script`. `preview: true` and `apply_preview` on a window drawing are refused at the headless gate instead of delegated (previews are headless-only).
 
 ### Worked session and recovery
 
@@ -180,7 +227,7 @@ canvas.shapes({shapes:[card('four',350,'Fourth')]});
 return {palette, ids:canvas.ids()};
 ```
 
-If it says `rolled_back: true`, the third call saved nothing: correct the failed operation and rerun the necessary work with the unchanged revision. In this example `three` and `four` intentionally overlap the first two cards so the recovery is easy to see in `ids`; move them to different positions for a finished layout. Finish and export using the normal tools.
+If it says `rolled_back: true`, the third call saved nothing: correct the failed operation and rerun the necessary work with the unchanged revision. (Each successful `card` shapes call above is one mutating inner call, so each moves the revision by exactly one.) In this example `three` and `four` intentionally overlap the first two cards so the recovery is easy to see in `ids`; move them to different positions for a finished layout. Finish and export using the normal tools.
 
 ## Worked examples
 
@@ -212,18 +259,15 @@ const bullets = [
   ["Approve the pilot", "Name one owner"],
 ];
 const slots = layout.row({ count: 4, at: [0, 0], size: [1280, 720], gap: 160 });
+const shapes = [];
 slots.forEach((s, i) => {
   const [x, y] = s.at;
-  const lines = bullets[i].map((text, j) => ({
-    id: "s" + i + "_b" + j, kind: "text", at: [x + 80, y + 200 + j * 90], box: [1120, 70], label: "• " + text, font_size: 28,
-  }));
-  canvas.shapes({ shapes: [
-    { id: "slide" + i, kind: "frame", at: s.at, box: s.box, label: "Slide " + (i + 1) },
-    { id: "s" + i + "_title", kind: "text", at: [x + 80, y + 60], box: [1120, 80], label: titles[i], font_size: 48 },
-    ...lines,
-  ] });
-  canvas.scenes({ set: [{ id: "scene" + i, at: s.at, box: s.box, label: titles[i] }] });
+  shapes.push({ id: "slide" + i, kind: "frame", at: s.at, box: s.box, label: "Slide " + (i + 1) });
+  shapes.push({ id: "s" + i + "_title", kind: "text", at: [x + 80, y + 60], box: [1120, 80], label: titles[i], font_size: 48 });
+  bullets[i].forEach((text, j) => shapes.push({ id: "s" + i + "_b" + j, kind: "text", at: [x + 80, y + 200 + j * 90], box: [1120, 70], label: "• " + text, font_size: 28 }));
 });
+canvas.shapes({ shapes }); // one call for the whole deck, not one call per slide
+canvas.scenes({ set: slots.map((s, i) => ({ id: "scene" + i, at: s.at, box: s.box, label: titles[i] })) });
 const look = canvas.look({ crop: "all" });
 return { slides: slots.length, revision_note: look.note };
 ```
@@ -259,20 +303,23 @@ Check the picture with `look` afterwards: lanes can overlap their children, and 
 
 ### (d) Read, then edit every match
 
-Read the labels first, then change only the matches.
+Find every match with `canvas.query` - never by filtering `canvas.state({detail: "full"})`, whose answer is paged and can silently omit matches on a large drawing. `query` matches the draft directly and pages internally, so no match is lost to a response cap. Chunk the edits: each `revise` is +1 revision, so one style call per 100 ids is both fast and auditable.
 
 ```js
-const state = canvas.state({ detail: "full" });
-const hits = state.full_elements.filter((e) => e.label && /^Pending/.test(e.label)).map((e) => e.id);
-if (hits.length === 0) return { changed: [] };
-canvas.revise({ style: [{ ids: hits, color: "#e03131" }] });
-canvas.revise({ move: [{ ids: hits, by: [0, 40] }] });
-return { changed: hits };
+const pending = canvas.query({ kind: "rect", label_prefix: "Pending", projection: "ids" });
+for (let i = 0; i < pending.length; i += 100) {
+  canvas.revise({ style: [{ ids: pending.slice(i, i + 100), fill: "#112233" }] });
+}
+const still = canvas.query({ kind: "rect", label_prefix: "Pending", style: { fill: "#eeebff" }, projection: "ids" });
+return { changed: pending.length, stillPending: still.length }; // e.g. {changed: 600, stillPending: 0}
 ```
+
+Other filters (`group`, `scene`, `parent`, `text`, `style`, `region`/`inside`, `hidden`/`locked`/`visible`, `bound_to`/`related_to`) combine with AND; omit `limit`/`offset` to get every match as one list (brief entries by default), or pass them for one page object (`elements`, `total`, `next_offset`, ...). See `docs/features/query.md` for the full filter table.
 
 ## Tips for weak models
 
-- Build from data: an array of objects and `map`, not one copy-pasted call per shape.
+- Build from data: an array of objects and `map`, not one copy-pasted call per shape. Batch up to each tool's per-call cap (200 shapes or strokes), then chunk - one batched call is one revision and measurably faster than one call per shape.
+- For bulk edits, query first (`canvas.query` with `projection: "ids"`), then revise in chunks of about 100 ids, then query again to prove none is left. Do not filter a paged full-state answer.
 - Give every element an `id`. Arrows and later calls need them. Names such as `step0` are fine.
 - Return a small summary, such as the ids you made. Do not return the whole state.
 - One program per logical step: build, then style, then look.

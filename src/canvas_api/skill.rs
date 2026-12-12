@@ -584,9 +584,21 @@ mod tests {
                             .get("reset")
                             .and_then(Value::as_bool)
                             .unwrap_or(false);
-                        let library_now = library_given
-                            .clone()
-                            .unwrap_or_else(|| script_library.clone());
+                        let has_clear = |name: &str| {
+                            arguments
+                                .get("clear")
+                                .and_then(Value::as_array)
+                                .is_some_and(|items| {
+                                    items.iter().any(|item| item.as_str() == Some(name))
+                                })
+                        };
+                        let library_now = if has_clear("library") && library_given.is_none() {
+                            String::new()
+                        } else {
+                            library_given
+                                .clone()
+                                .unwrap_or_else(|| script_library.clone())
+                        };
                         let context = crate::canvas_api::script::Context {
                             library: library_now.clone(),
                             memory: script_memory.clone(),
@@ -596,7 +608,10 @@ mod tests {
                                 script_session.clone()
                             },
                             reset,
-                            library_given: library_given.is_some(),
+                            library_given: library_given.is_some() || has_clear("library"),
+                            clear_memory: has_clear("memory"),
+                            clear_library: has_clear("library"),
+                            clear_declarations: has_clear("declarations"),
                             key: name.to_owned(),
                             keep,
                         };

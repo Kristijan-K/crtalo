@@ -2,7 +2,7 @@
 
 These are the tools of the `crtalo-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `auto_layout`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `script` (experimental).
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `auto_layout`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `apply_preview`, `script` (experimental).
 
 
 ## Rules for every call
@@ -11,6 +11,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 - An element id and a group name cannot be the same word. A change that would make one is refused with a message that says so; a clash the drawing already had is left as it is.
 - `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `layout_align`, `tidy`, `auto_layout`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A refused ordinary tool call reports problems with a `path` and a `problem` and changes nothing. A `script` error can keep preceding operations; check `kept` versus `rolled_back` and use the returned revision before continuing. See `scripting.md`.
+- Any editing tool and `script` accept `preview: true` to dry-run: nothing is saved (no drawing, sidecar, review, preview image or asset-cache change), and the answer adds `added`, `modified`, `deleted`, `warnings`, before/after pictures and a `preview_token` (also `commit_id`). Apply that exact result with `apply_preview`; see its section. `preview: true` is refused on tools that save nothing (`look`, `get_state`, `finish`) and on drawings open in a window.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
 - `folder` is given to `canvas_open` (for a new drawing, or with `file`), `create_drawing` and `list`. Other calls use the `id`; the drawing keeps its folder, so it is not repeated.
@@ -680,10 +681,26 @@ Experimental. Runs a JavaScript program against one drawing, with the drawing to
 | `code` | The program, JavaScript, at most 200,000 characters. |
 | `on_error` | `keep` (default) saves a consistent checkpoint when available; `rollback` makes a failed run all-or-nothing. |
 | `reset` | `true` starts a fresh session for this drawing. |
+| `clear` | A list naming saved pieces to clear with this run's checkpoint: `"memory"`, `"library"`, `"declarations"`. Code may be omitted for a clear-only call. A rolled-back run clears nothing; the answer echoes `clear` with `clear_persisted`. |
 | `library` | JavaScript helpers stored with the drawing and run when a session is built; an empty string clears them. |
+| `preview` | `true` dry-runs the program and saves nothing (requires `on_error: "rollback"`, the preview default). The answer adds `preview_token`/`commit_id`, `added`, `modified`, `deleted`, `before_revision`, `after_revision`, `before_image` and `after_image`; `revision` stays the current one. A failed previewed run reports the error with `rolled_back: true` and no token. |
+| `apply_preview` | A `preview_token` to apply without running any code; cannot combine with `code` or `library`. With `discard: true` it deletes the preview instead. |
+| `discard` | With `apply_preview`, delete the preview without applying it. |
 
-Answer on success: `ok` true, `value`, `logs`, `calls`, `warnings` and `revision`. `engine` identifies `ts` or `rust`; `session: true` indicates a persistent TS session. Top-level declarations persist between TS calls for the same drawing. Both engines have `library` and JSON `memory`; see `scripting.md`.
+Answer on success: `ok` true, `value`, `logs`, `calls`, `warnings` and `revision`. `engine` identifies `ts` or `rust`; `session: true` indicates a persistent TS session. Top-level declarations persist between TS calls for the same drawing. Both engines have `library` and JSON `memory`; see `scripting.md`. Every answer also carries `engine_info`: engine and API versions, `duration_ms` and `queue_ms`, call counts, `session_bytes`, `memory_bytes`, worker pid and peak RSS when a TS worker ran, `pictures_dropped`, and every budget. A run retains at most the latest six `canvas.look` pictures, dropping older ones as it goes.
 
-Answer on failure: `isError` true, `ok` false, and `error` with `kind` and `message`; `location` (`line`, `column`) and `failed_call` are included when known. With `kept: true` the work before the error was saved; use the returned `revision`. With `rolled_back: true` nothing was saved and `revision` is unchanged.
+Answer on failure: `isError` true, `ok` false, and `error` with `kind` and `message`; `location` (`line`, `column`), `failed_call`, `warnings` and `caught_errors` (tool errors the program caught) are included when known. Each warning is tagged `when`: `"current"` when it still describes the saved drawing (success or `kept`), `"historical"` when the run rolled back. With `kept: true` the work before the error was saved; use the returned `revision`. With `rolled_back: true` nothing was saved and `revision` is unchanged.
 
-A program cannot call `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy` or `open_in_editor`. A drawing open in a live window is refused: use the normal tools for it.
+A program cannot call `canvas_open`, `finish`, `export`, `wait`, `list`, `import_copy` or `open_in_editor`. A drawing open in a live window runs through that window's scoped runner instead (when scripting is enabled in the window process too): no sidecars are read or written, and `preview: true` / `apply_preview` on it are refused rather than delegated. A run that changes only the saved sidecars (library, memory or session) still moves the revision by one, so an edit based on the old revision is stale.
+
+### `apply_preview`
+
+Commits exactly the edit a preview returned, without running the tool or script again. Give the `preview_token` from the preview reply (the same value as `commit_id`); the stored draft — and, for a script preview, its library, memory and session — is saved as previewed, and the answer is the normal edit reply with the new `revision`. A token applies once, only to its own drawing, for 15 minutes, and only while the drawing's revision, editable file and script sidecars are unchanged since the preview; a stale, drifted or expired token is discarded, and an already-applied one is refused. At most four previews are kept per drawing. `discard: true` deletes a preview without applying it. Applying works whether or not the script tool is enabled.
+
+| Argument | Meaning |
+|---|---|
+| `id` | Required. The drawing the preview was made on. |
+| `preview_token` | Required. The commit id a preview returned. |
+| `commit_id` | Alias of `preview_token`. |
+| `token` | Alias of `preview_token`. |
+| `discard` | `true` deletes the preview without applying it. |

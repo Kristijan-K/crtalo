@@ -145,7 +145,9 @@ so on), and the call counts once, like any other.
 
 A drawing holds 600 rects labelled "Pending ..." with the default fill.
 This script finds them all (the full set is over the old 120 KB cap) and
-restyles them in chunked revise calls, then proves none is left:
+restyles them in chunked revise calls, then proves none is left. Each
+chunked `revise` is one mutating inner call, so six chunks advance the
+revision by six - budget revision arithmetic by inner call, not by program:
 
     const pending = canvas.query({
       kind: "rect", label_prefix: "Pending", projection: "ids",

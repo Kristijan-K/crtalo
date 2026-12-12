@@ -3,6 +3,16 @@
 2026-12-11, branch `feat/script-ts`. Builds on docs/next/script-tool.md (the `script` MCP tool, merged on main with
 the Rust engine). This replaces the engine, not the tool: same `script` arguments and answer, same transaction.
 
+**Superseded in part:** the shipped engine now runs on a bounded pool of TS workers (default 4,
+`CRTALO_SCRIPT_WORKERS` 1-8; independent drawings in parallel, one drawing serialized), bounds
+preview pictures during the run (latest six retained), reports `engine_info` on every answer,
+and shares the Rust-computed `layout.*` helpers other than `row/column/grid/center` via host
+forwarding. Node enforces the heap flag; Bun workers are bounded by a host RSS watchdog on
+Linux. `reset` is exactly `clear: ["declarations"]` (memory and library retained), alongside
+granular `clear`, `preview`/`apply_preview`, and scoped editor/live runs. Current contract:
+`docs/features/engine.md` and `skills/crtalo/scripting.md`; the protocol and session design
+below otherwise stands.
+
 ## 1. Why
 
 The Rust psychoscript crate has no REPL: each program is separate, so agents re-send helpers (`library`) and keep data

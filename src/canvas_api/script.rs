@@ -28,6 +28,7 @@ pub const TOOLS: &[&str] = &[
     "callouts",
     "layout_align",
     "tidy",
+    "auto_layout",
     "diagram",
     "picture",
     "edit_content",
@@ -43,8 +44,32 @@ pub const TOOLS: &[&str] = &[
 pub const MAX_SOURCE: usize = 200_000;
 /// Tool calls one run may make.
 pub const MAX_CALLS: usize = 2_000;
-/// Pictures one result carries: the latest `canvas.look` ones.
+/// Pictures one result carries: the latest `canvas.look` ones. A run retains at most this many
+/// preview images at any moment, not only in the answer: older ones are dropped as new looks
+/// arrive, so a program that looks hundreds of times cannot grow memory without bound.
 pub const MAX_PICTURES: usize = 6;
+
+/// The script answer's API version. Version 2 adds failures' warnings, `engine_info` (engine and
+/// host versions, durations, queue wait, call counts, session and memory sizes, budgets) and the
+/// granular `clear` argument; version 1 answers had none of those and no warnings on failure.
+pub const SCRIPT_API_VERSION: u32 = 2;
+
+/// The Rust engine's version: the psychoscript crate version in Cargo.toml.
+pub const RUST_ENGINE_VERSION: &str = "0.7.0";
+
+/// Run time budget, in milliseconds, for both engines.
+pub const MAX_TIMEOUT_MS: u64 = 20_000;
+/// Heap budget in bytes. The Rust engine enforces it in psychoscript. The TypeScript engine
+/// passes it to the runtime as `--max-old-space-size`, which Node enforces and Bun accepts but
+/// ignores (Bun's JavaScriptCore has no such flag); see `script_ts` for the host RSS watchdog
+/// that bounds a Bun worker.
+pub const MAX_HEAP_BYTES: u64 = 128 << 20;
+/// Output budget: result plus logs, in bytes (psychoscript `maxOutputBytes`).
+pub const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+/// The most bytes a saved TypeScript session may hold.
+pub const MAX_SESSION_BYTES: usize = 64 << 20;
+/// Caught tool errors retained in an answer: the most recent this many, plus the total count.
+pub const MAX_CAUGHT_ERRORS: usize = 50;
 
 /// Stack for the worker thread that runs the interpreter.
 const WORKER_STACK: usize = 16 << 20;
@@ -104,6 +129,15 @@ pub struct Context {
     pub key: String,
     /// On an uncaught error keep what ran before it (drawing, memory and session) instead of rolling back.
     pub keep: bool,
+    /// Start this run with an empty memory instead of the saved one. The cleared memory is part
+    /// of the run's transaction: it is saved after success or a kept checkpoint, and a rolled
+    /// back run leaves the saved memory untouched.
+    pub clear_memory: bool,
+    /// Start with no library (see `clear_memory` for when the clearing is saved).
+    pub clear_library: bool,
+    /// Drop the saved top-level declarations, as `reset` does. Kept separate so a caller can
+    /// ask for it by name (`clear: ["declarations"]`) distinctly from a plain reset.
+    pub clear_declarations: bool,
 }
 
 /// What one run did.
@@ -133,14 +167,39 @@ pub struct ScriptOutcome {
     pub note: Option<String>,
     /// A failed run whose edits before the error were kept (on_error "keep").
     pub kept: bool,
+    /// Tool errors the program caught and carried on past, oldest first, at most the latest
+    /// `MAX_CAUGHT_ERRORS`; they are history, not the current failure (that is `failed_call`).
+    pub caught_errors: Vec<Value>,
+    /// How many tool errors the program caught in total.
+    pub caught_count: usize,
+    /// Preview images dropped during the run to keep the latest `MAX_PICTURES`.
+    pub pictures_dropped: usize,
+    /// Wall-clock run time in milliseconds, not counting queue wait.
+    pub duration_ms: u64,
+    /// Time spent waiting for the drawing's key lock and a TS worker, in milliseconds.
+    /// Always 0 for the Rust engine, which runs inline.
+    pub queue_ms: u64,
+    /// The engine's own version: the psychoscript crate for Rust, the TS engine's ready line
+    /// (its psychoscript version) for TypeScript.
+    pub engine_version: String,
+    /// Bytes of the session this answer reports: the saved session after success or a kept
+    /// checkpoint, or the unchanged saved session after a rollback. None when there is none
+    /// (the Rust engine never has one).
+    pub session_bytes: Option<usize>,
+    /// Bytes of memory as serialized JSON, on the same basis as `session_bytes`.
+    pub memory_bytes: usize,
+    /// The TS worker's pid, when a worker ran this.
+    pub worker_pid: Option<u32>,
+    /// The highest RSS observed for the TS worker during the run, when measured.
+    pub peak_rss_bytes: Option<u64>,
 }
 
 /// The limits of a run, docs/next/script-tool.md section 5.
 fn limits() -> Limits {
     Limits {
-        timeout_ms: Some(20_000),
-        max_heap_bytes: Some(128 << 20),
-        max_output_bytes: Some(64 * 1024),
+        timeout_ms: Some(MAX_TIMEOUT_MS),
+        max_heap_bytes: Some(MAX_HEAP_BYTES),
+        max_output_bytes: Some(MAX_OUTPUT_BYTES),
         // The program is checked in characters first; this bounds its bytes, at most four per character.
         max_source_bytes: Some(MAX_SOURCE * 4),
         ..Limits::default()
@@ -221,19 +280,37 @@ fn run_with(
     if let Some(refused) = too_long_outcome(code, "rust") {
         return refused;
     }
+    let started = std::time::Instant::now();
     let before = draft.clone();
+    // A cleared library is not run and a cleared memory starts empty; the Rust engine keeps no
+    // declarations between runs, so clearing them changes nothing here.
+    let library = if context.clear_library {
+        ""
+    } else {
+        context.library.as_str()
+    };
     // The library runs first, as part of the same program, so what it declares is in scope.
-    let offset = if context.library.is_empty() {
+    let offset = if library.is_empty() {
         0
     } else {
-        context.library.matches('\n').count() as u32 + 1
+        library.matches('\n').count() as u32 + 1
     };
-    let source = if context.library.is_empty() {
+    let mut source = if library.is_empty() {
         code.to_owned()
     } else {
-        format!("{}\n{code}", context.library)
+        format!("{library}\n{code}")
     };
-    let memory = Arc::new(Mutex::new(context.memory.clone()));
+    // A clear-only call (or an empty program) has no source at all, which psychoscript
+    // refuses; run a literal null instead, as the TS engine answers for an empty program.
+    if source.trim().is_empty() {
+        source = "null".to_owned();
+    }
+    let initial_memory = if context.clear_memory {
+        Map::new()
+    } else {
+        context.memory.clone()
+    };
+    let memory = Arc::new(Mutex::new(initial_memory));
     let (requests, inbox) = mpsc::channel::<Request>();
     let mut progress = Progress::default();
     let kept = memory.clone();
@@ -273,7 +350,41 @@ fn run_with(
             Err(failure)
         }
     };
-    conclude(progress, draft, before, result, logs, "rust", context.keep)
+    let mut outcome = conclude(progress, draft, before, result, logs, "rust", context.keep);
+    enrich(&mut outcome, context, started, 0);
+    outcome
+}
+
+/// Fills an outcome's reported sizes, versions and times. Session and memory sizes describe what
+/// is saved after the run: the outcome's own after success or a kept checkpoint, and the
+/// context's unchanged saved state after a rollback (whose outcome carries neither).
+pub(super) fn enrich(
+    outcome: &mut ScriptOutcome,
+    context: &Context,
+    started: std::time::Instant,
+    queue_ms: u64,
+) {
+    outcome.duration_ms = started.elapsed().as_millis() as u64;
+    outcome.queue_ms = queue_ms;
+    if outcome.engine_version.is_empty() {
+        outcome.engine_version = if outcome.engine == "ts" {
+            "unknown".into()
+        } else {
+            RUST_ENGINE_VERSION.into()
+        };
+    }
+    if outcome.session.is_none() && !(outcome.ok || outcome.kept) {
+        outcome.session_bytes = context.session.as_ref().map(Vec::len);
+        outcome.memory_bytes = memory_bytes(&context.memory);
+    } else {
+        outcome.session_bytes = outcome.session.as_ref().map(Vec::len);
+        outcome.memory_bytes = memory_bytes(&outcome.memory);
+    }
+}
+
+/// The serialized size of a memory map, as JSON.
+fn memory_bytes(memory: &Map<String, Value>) -> usize {
+    serde_json::to_vec(&Value::Object(memory.clone())).map_or(0, |b| b.len())
 }
 
 /// The outcome of a program longer than MAX_SOURCE, refused before anything runs.
@@ -311,13 +422,20 @@ pub(super) fn conclude(
     keep: bool,
 ) -> ScriptOutcome {
     let calls = progress.calls;
+    let caught_errors = progress.caught_errors.clone();
+    let caught_count = progress.caught_count;
+    let pictures_dropped = progress.pictures_dropped;
     match result {
         Ok(done) => ScriptOutcome {
             ok: true,
             value: done.value,
             logs,
             calls,
-            warnings: collapse(progress.warnings, progress.last_look),
+            // Warnings on a successful run describe the drawing as saved: they are current.
+            warnings: annotate(collapse(progress.warnings, progress.last_look), true),
+            caught_errors,
+            caught_count,
+            pictures_dropped,
             pictures: progress.pictures,
             memory: done.memory,
             session: done.session,
@@ -353,6 +471,13 @@ pub(super) fn conclude(
                 logs,
                 calls,
                 failed_call,
+                // A failure used to drop its warnings. They are kept now, tagged by whether
+                // they still describe the saved drawing (`kept`) or only the rolled-back
+                // attempt (`historical`).
+                warnings: annotate(collapse(progress.warnings, progress.last_look), kept),
+                caught_errors,
+                caught_count,
+                pictures_dropped,
                 pictures: progress.pictures,
                 error: Some(failure.to_json()),
                 engine,
@@ -366,8 +491,47 @@ pub(super) fn conclude(
 }
 
 /// The MCP answer for an outcome: the JSON of docs/next/script-tool.md section 3, the last two pictures, isError on failure.
+/// The run's engine facts for the answer: versions, times, counts, sizes and the budgets a run
+/// is held to, so a caller can see what a run cost and what it was allowed without guessing.
+fn engine_info(outcome: &ScriptOutcome) -> Value {
+    let ts = outcome.engine == "ts";
+    let version = if outcome.engine_version.is_empty() {
+        if ts { "unknown" } else { RUST_ENGINE_VERSION }
+    } else {
+        outcome.engine_version.as_str()
+    };
+    json!({
+        "name": outcome.engine,
+        "version": version,
+        "api": SCRIPT_API_VERSION,
+        "duration_ms": outcome.duration_ms,
+        "queue_ms": outcome.queue_ms,
+        "calls": outcome.calls,
+        "caught_errors": outcome.caught_count,
+        "pictures": outcome.pictures.len(),
+        "pictures_dropped": outcome.pictures_dropped,
+        "session_bytes": outcome.session_bytes,
+        "memory_bytes": outcome.memory_bytes,
+        "pid": outcome.worker_pid,
+        "peak_rss_bytes": outcome.peak_rss_bytes,
+        "budgets": {
+            "timeout_ms": MAX_TIMEOUT_MS,
+            "max_calls": MAX_CALLS,
+            "source_chars": MAX_SOURCE,
+            "library_chars": MAX_LIBRARY,
+            "memory_bytes": MAX_MEMORY_BYTES,
+            "output_bytes": MAX_OUTPUT_BYTES,
+            "heap_bytes": MAX_HEAP_BYTES,
+            "rss_bytes": if ts { super::script_ts::max_rss_bytes() } else { 0 },
+            "session_bytes": MAX_SESSION_BYTES,
+            "pictures": MAX_PICTURES,
+            "workers": if ts { super::script_ts::pool_max() } else { 0 },
+        },
+    })
+}
+
 pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
-    let body = if outcome.ok {
+    let mut body = if outcome.ok {
         json!({
             "ok": true,
             "value": outcome.value,
@@ -401,6 +565,15 @@ pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
         }
         body
     };
+    // Failures carry their warnings too (tagged current or historical in `conclude`), and a
+    // run that caught tool errors lists them as history beside the current failure.
+    if !outcome.ok && !outcome.warnings.is_empty() {
+        body["warnings"] = json!(outcome.warnings);
+    }
+    if !outcome.caught_errors.is_empty() {
+        body["caught_errors"] = json!(outcome.caught_errors);
+    }
+    body["engine_info"] = engine_info(outcome);
     let start = outcome.pictures.len().saturating_sub(MAX_PICTURES);
     ToolResult {
         value: body,
@@ -512,6 +685,9 @@ pub(super) enum Work {
     Tool { name: String, args: Value },
     /// `canvas.element(id)`: that element, or null when there is none.
     Element { id: String },
+    /// One forwarded `layout` helper (script_layout::compute): the helper name and its
+    /// JSON arguments. Pure: it draws nothing and spends no tool call, as in the Rust engine.
+    Layout { name: String, args: Value },
     /// `canvas.query(filters)`: every element matching the filters, against the draft itself.
     Query { args: Value },
     /// `canvas.ids()`: every element id.
@@ -536,6 +712,12 @@ pub(super) struct Progress {
     last_error: Option<(usize, String, String, Option<Value>)>,
     warnings: Vec<Value>,
     pictures: Vec<Picture>,
+    /// Previews dropped to hold the latest `MAX_PICTURES` during the run.
+    pictures_dropped: usize,
+    /// Tool errors thrown to the program (kept bounded to the latest `MAX_CAUGHT_ERRORS`).
+    caught_errors: Vec<Value>,
+    /// Every tool error thrown, including ones since dropped from `caught_errors`.
+    caught_count: usize,
     /// The call number of the latest successful look.
     last_look: Option<usize>,
 }
@@ -586,6 +768,13 @@ impl Progress {
                         Err(text)
                     }
                 }
+            }
+            Work::Layout { name, args } => {
+                // Pure helpers, answered by the shared Rust implementation and, as the worker-local
+                // row/column/grid/center are, not counted as tool calls.
+                let list = args.as_array().cloned().unwrap_or_default();
+                super::script_layout::compute(&name, &list)
+                    .map_err(|message| format!("layout.{name}: {message}"))
             }
             Work::Ids => self.start().map(|_| {
                 let ids: Vec<&str> = draft
@@ -721,12 +910,28 @@ impl Progress {
                 message = format!("{message} {}", named.join("; "));
             }
             let text = format!("{name}: {message}");
-            self.last_error = Some((call, name.to_owned(), text.clone(), problems));
+            self.last_error = Some((call, name.to_owned(), text.clone(), problems.clone()));
+            // The program may catch this and carry on; either way it is part of the run's
+            // history, kept (bounded) beside the error that ends the run uncaught.
+            self.caught_count += 1;
+            self.caught_errors
+                .push(json!({"call": call, "tool": name, "error": text}));
+            let overflow = self.caught_errors.len().saturating_sub(MAX_CAUGHT_ERRORS);
+            if overflow > 0 {
+                self.caught_errors.drain(..overflow);
+            }
             return Err(text);
         }
         self.last_error = None;
         self.warnings.extend(warnings_of(call, name, &result.value));
         self.pictures.extend(result.pictures);
+        // Bound previews throughout the run, not only in the answer: retain the latest
+        // MAX_PICTURES and count the rest as dropped.
+        let overflow = self.pictures.len().saturating_sub(MAX_PICTURES);
+        if overflow > 0 {
+            self.pictures.drain(..overflow);
+            self.pictures_dropped += overflow;
+        }
         // A program reads every answer the same way: warnings is always a list, empty when none.
         let mut value = result.value;
         if let Some(map) = value.as_object_mut() {
@@ -774,6 +979,19 @@ fn collapse(warnings: Vec<Value>, last_look: Option<usize>) -> Vec<Value> {
         }
     }
     kept
+}
+
+/// Tags each warning `current` when it describes the drawing as saved (a successful run, or a
+/// failure whose work was kept) and `historical` when the run was rolled back, so the warning
+/// describes an attempt that is no longer on the canvas.
+fn annotate(mut warnings: Vec<Value>, current: bool) -> Vec<Value> {
+    for warning in &mut warnings {
+        if let Some(map) = warning.as_object_mut() {
+            map.entry("when")
+                .or_insert_with(|| json!(if current { "current" } else { "historical" }));
+        }
+    }
+    warnings
 }
 
 /// The `warnings` (a list) or `warning` a successful tool result carried, each with its call.
@@ -831,12 +1049,18 @@ fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
     canvas.push(("element", HostValue::from(element_function(tx.clone()))));
     canvas.push(("query", HostValue::from(query_function(tx.clone()))));
     canvas.push(("ids", HostValue::from(ids_function(tx.clone()))));
-    let layout = HostValue::object([
+    let mut layout_entries: Vec<(&str, HostValue)> = vec![
         ("row", HostValue::from(layout_function("row", row))),
         ("column", HostValue::from(layout_function("column", column))),
         ("grid", HostValue::from(layout_function("grid", grid))),
         ("center", HostValue::from(layout_function("center", center))),
-    ]);
+    ];
+    // The remaining helpers share one Rust implementation (script_layout::compute) with
+    // the TypeScript engine, which forwards its calls here instead of reimplementing them.
+    for &name in super::script_layout::NAMES {
+        layout_entries.push((name, HostValue::from(layout_compute_function(name))));
+    }
+    let layout = HostValue::object(layout_entries);
     vec![("canvas", HostValue::object(canvas)), ("layout", layout)]
 }
 
@@ -1012,6 +1236,36 @@ fn layout_function(name: &'static str, f: fn(&Value) -> Result<Value, String>) -
             )
         })?;
         match f(&input) {
+            Ok(value) => Ok(HostValue::from_json(&value)),
+            Err(message) => Err(HostError::located(
+                "TypeError",
+                format!("layout.{name}: {message}"),
+            )),
+        }
+    })
+}
+
+/// A forwarded `layout` helper: every argument as plain JSON (undefined is null, as a
+/// missing positional slot), computed by script_layout::compute on this worker thread.
+fn layout_compute_function(name: &'static str) -> HostFunction {
+    HostFunction::new(move |args: Vec<HostValue>, _call: &Call| -> HostResult {
+        let mut json_args = Vec::with_capacity(args.len());
+        for arg in &args {
+            if matches!(arg, HostValue::Undefined) {
+                json_args.push(Value::Null);
+                continue;
+            }
+            match arg.to_json() {
+                Some(value) => json_args.push(value),
+                None => {
+                    return Err(HostError::located(
+                        "TypeError",
+                        format!("layout.{name}: the arguments must be plain data"),
+                    ));
+                }
+            }
+        }
+        match super::script_layout::compute(name, &json_args) {
             Ok(value) => Ok(HostValue::from_json(&value)),
             Err(message) => Err(HostError::located(
                 "TypeError",
@@ -1642,9 +1896,12 @@ missing();"
             "for (let i = 0; i < 8; i++) canvas.look({}); 'seen'",
         );
         assert!(out.ok, "{:?}", out.error);
-        assert_eq!(out.pictures.len(), 8);
+        // Retention is bounded during the run itself, not only in the answer.
+        assert_eq!(out.pictures.len(), MAX_PICTURES);
+        assert_eq!(out.pictures_dropped, 2);
         let result = tool_result(&out, 4);
         assert_eq!(result.pictures.len(), MAX_PICTURES);
+        assert_eq!(result.value["engine_info"]["pictures_dropped"], 2);
         assert!(!result.error);
     }
 
@@ -1670,11 +1927,24 @@ missing();"
         };
         let result = tool_result(&outcome, 19);
         assert!(!result.error);
+        assert_eq!(result.value["ok"], true);
+        assert_eq!(result.value["value"], 7);
+        assert_eq!(result.value["logs"], json!(["hi"]));
+        assert_eq!(result.value["calls"], 3);
         assert_eq!(
-            result.value,
-            json!({"ok": true, "value": 7, "logs": ["hi"], "calls": 3,
-                   "warnings": [{"call": 2, "tool": "shapes", "warning": "w"}], "revision": 19})
+            result.value["warnings"],
+            json!([{"call": 2, "tool": "shapes", "warning": "w"}])
         );
+        assert_eq!(result.value["revision"], 19);
+        let info = &result.value["engine_info"];
+        assert_eq!(info["api"], SCRIPT_API_VERSION);
+        assert_eq!(info["version"], RUST_ENGINE_VERSION);
+        assert_eq!(info["duration_ms"], 0);
+        assert_eq!(info["queue_ms"], 0);
+        assert_eq!(info["budgets"]["max_calls"], MAX_CALLS);
+        assert_eq!(info["budgets"]["memory_bytes"], MAX_MEMORY_BYTES);
+        assert_eq!(info["budgets"]["heap_bytes"], MAX_HEAP_BYTES);
+        assert_eq!(info["budgets"]["pictures"], MAX_PICTURES);
     }
 
     #[test]
@@ -1690,11 +1960,158 @@ missing();"
         };
         let result = tool_result(&outcome, 7);
         assert!(result.error);
+        assert_eq!(result.value["ok"], false);
+        assert_eq!(result.value["rolled_back"], true);
         assert_eq!(
-            result.value,
-            json!({"ok": false, "rolled_back": true,
-                   "error": {"kind": "ExecutionFailure", "message": "Error: revise: No element zz", "location": {"line": 4, "column": 3}},
-                   "logs": [], "calls": 4, "failed_call": {"call": 4, "tool": "revise"}, "revision": 7})
+            result.value["error"],
+            json!({"kind": "ExecutionFailure", "message": "Error: revise: No element zz", "location": {"line": 4, "column": 3}})
         );
+        assert_eq!(result.value["logs"], json!([]));
+        assert_eq!(result.value["calls"], 4);
+        assert_eq!(
+            result.value["failed_call"],
+            json!({"call": 4, "tool": "revise"})
+        );
+        assert_eq!(result.value["revision"], 7);
+        assert_eq!(result.value["engine_info"]["api"], SCRIPT_API_VERSION);
+    }
+
+    #[test]
+    fn previews_are_bounded_throughout_a_run() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "for (let i = 0; i < 20; i++) canvas.look({}); 'seen'",
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.pictures.len(), MAX_PICTURES);
+        assert_eq!(out.pictures_dropped, 14);
+    }
+
+    #[test]
+    fn caught_tool_errors_are_history_beside_the_current_failure() {
+        let mut d = empty();
+        let out = go(
+            &mut d,
+            "for (let i = 0; i < 3; i++) { try { canvas.revise({ delete: ['zz'] }); } catch (e) {} }\ncanvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [10, 10] }] });\nthrow new Error('later')",
+        );
+        assert!(!out.ok);
+        assert_eq!(out.caught_count, 3);
+        assert_eq!(out.caught_errors.len(), 3);
+        assert_eq!(out.caught_errors[0]["tool"], "revise");
+        assert_eq!(out.failed_call, None);
+        let answer = tool_result(&out, 1);
+        assert_eq!(answer.value["caught_errors"].as_array().unwrap().len(), 3);
+        assert_eq!(answer.value["engine_info"]["caught_errors"], 3);
+    }
+
+    #[test]
+    fn a_failure_keeps_its_warnings_tagged_current_or_historical() {
+        let warnings =
+            || vec![json!({"call": 1, "tool": "draw", "warning": {"code": "overlap", "say": "x"}})];
+        // Kept checkpoint: the warning still describes the saved drawing.
+        let progress = Progress {
+            calls: 2,
+            warnings: warnings(),
+            ..Progress::default()
+        };
+        let mut d = empty();
+        let before = d.clone();
+        let mut failure = Failure::new("ExecutionFailure", "boom");
+        failure.partial = Some(Partial {
+            memory: Map::new(),
+            session: None,
+        });
+        let kept = conclude(
+            progress,
+            &mut d,
+            before,
+            Err(failure),
+            Vec::new(),
+            "rust",
+            true,
+        );
+        assert!(kept.kept);
+        assert_eq!(kept.warnings.len(), 1);
+        assert_eq!(kept.warnings[0]["when"], "current");
+        assert_eq!(
+            tool_result(&kept, 1).value["warnings"][0]["when"],
+            "current"
+        );
+        // Rolled back: the warning describes an attempt that is no longer on the canvas.
+        let progress = Progress {
+            calls: 2,
+            warnings: warnings(),
+            ..Progress::default()
+        };
+        let mut d = empty();
+        let before = d.clone();
+        let failure = Failure::new("ExecutionFailure", "boom");
+        let rolled = conclude(
+            progress,
+            &mut d,
+            before,
+            Err(failure),
+            Vec::new(),
+            "rust",
+            true,
+        );
+        assert!(!rolled.kept);
+        assert_eq!(rolled.warnings[0]["when"], "historical");
+        assert_eq!(
+            tool_result(&rolled, 1).value["warnings"][0]["when"],
+            "historical"
+        );
+    }
+
+    #[test]
+    fn clearing_memory_and_library_starts_empty_and_reports_sizes() {
+        let mut d = empty();
+        let mut memory = Map::new();
+        memory.insert("kept".into(), json!(1));
+        let context = Context {
+            library: "function helper() { return 7 }".into(),
+            memory: memory.clone(),
+            clear_memory: true,
+            clear_library: true,
+            ..Context::default()
+        };
+        let out = run_with(
+            &mut d,
+            "memory.set('fresh', helperMissing()); return memory.get('kept')",
+            &context,
+            &mut Recorder::default(),
+            limits(),
+        );
+        // helperMissing is not defined either way; the run fails and clears roll back with it.
+        assert!(!out.ok);
+        let out = run_with(
+            &mut d,
+            "const before = memory.get('kept'); memory.set('fresh', 2); return before",
+            &context,
+            &mut Recorder::default(),
+            limits(),
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.value, Value::Null);
+        assert_eq!(out.memory.len(), 1);
+        assert_eq!(out.memory["fresh"], 2);
+        assert_eq!(out.memory_bytes, memory_bytes(&out.memory));
+        assert_eq!(out.session_bytes, None);
+        assert_eq!(out.engine_version, RUST_ENGINE_VERSION);
+        assert_eq!(out.queue_ms, 0);
+        // Without the clears, the saved memory is still there.
+        let saved = Context {
+            memory,
+            ..Context::default()
+        };
+        let out = run_with(
+            &mut d,
+            "memory.get('kept')",
+            &saved,
+            &mut Recorder::default(),
+            limits(),
+        );
+        assert_eq!(out.value, json!(1));
     }
 }

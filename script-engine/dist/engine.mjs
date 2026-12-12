@@ -26494,6 +26494,7 @@ var aborting = (promise, signal) => promise.catch((error) => {
 // src/protocol.ts
 var ENGINE = "psychoscript-ts";
 var ENGINE_VERSION = "0.17.1";
+var PROTOCOL_VERSION = 2;
 var TOOLS = [
   "draw",
   "fill",
@@ -26506,6 +26507,7 @@ var TOOLS = [
   "callouts",
   "layout_align",
   "tidy",
+  "auto_layout",
   "diagram",
   "picture",
   "edit_content",
@@ -26518,6 +26520,7 @@ var TOOLS = [
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
 var DEFAULT_TIMEOUT_MS = 20000;
 var DEFAULT_MAX_OUTPUT_BYTES = 65536;
+var DEFAULT_MAX_SESSION_BYTES = 64 * 1024 * 1024;
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -26597,6 +26600,9 @@ function parseRun(raw) {
   const maxOutput = positive(raw.max_output_bytes, DEFAULT_MAX_OUTPUT_BYTES);
   if (maxOutput === undefined)
     return bad("max_output_bytes must be a positive number");
+  const maxSession = positive(raw.max_session_bytes, DEFAULT_MAX_SESSION_BYTES);
+  if (maxSession === undefined)
+    return bad("max_session_bytes must be a positive number");
   return {
     ok: true,
     message: {
@@ -26610,7 +26616,8 @@ function parseRun(raw) {
       session,
       memory,
       timeout_ms: timeout,
-      max_output_bytes: maxOutput
+      max_output_bytes: maxOutput,
+      max_session_bytes: maxSession
     }
   };
 }
@@ -26707,6 +26714,19 @@ function center(input) {
   return slot(x + (rw - w) / 2, y + (rh - h) / 2, w, h);
 }
 var layoutFunctions = { row, column, grid, center };
+var forwardedLayout = [
+  "stack",
+  "wrap",
+  "flow",
+  "tree",
+  "graph",
+  "radial",
+  "fit",
+  "distribute",
+  "measureText",
+  "avoidCollisions",
+  "routeOrthogonal"
+];
 
 // src/memory.ts
 var MAX_MEMORY_BYTES = 256 * 1024;
@@ -26761,7 +26781,9 @@ function memoryGlobal(current) {
 
 // src/engine.ts
 var MAX_SESSIONS = 32;
+var MAX_RETAINED_SESSION_BYTES = 256 * 1024 * 1024;
 var MAX_RUNTIMES = 8;
+var MAX_DEFERRED = 1024;
 function createEngine(io, log = () => {}) {
   let active = null;
   const deferred = [];
@@ -26790,13 +26812,17 @@ function createEngine(io, log = () => {}) {
         log("ignored a reply for run " + parsed.message.run + ", call " + parsed.message.call);
         continue;
       }
+      if (deferred.length >= MAX_DEFERRED) {
+        deferred.shift();
+        log("dropped the oldest deferred line at the cap");
+      }
       deferred.push(line);
     }
   }
   function globals() {
     return {
       canvas: canvasGlobals(call),
-      layout: layoutGlobals(),
+      layout: layoutGlobals(call),
       memory: memoryGlobal(() => {
         if (active === null)
           throw new Error("memory is unavailable");
@@ -26818,12 +26844,17 @@ function createEngine(io, log = () => {}) {
   function keep(key, kept) {
     sessions.delete(key);
     sessions.set(key, kept);
-    while (sessions.size > MAX_SESSIONS) {
+    const retained = () => [...sessions.values()].reduce((sum, s) => sum + s.bytes, 0);
+    while (sessions.size > MAX_SESSIONS || retained() > MAX_RETAINED_SESSION_BYTES) {
       const oldest = sessions.keys().next().value;
-      if (oldest === undefined)
+      if (oldest === undefined || oldest === key)
         break;
       sessions.delete(oldest);
     }
+  }
+  function saveBounded(session, maxBytes) {
+    const bytes = toBytes(session.save());
+    return bytes.length <= maxBytes ? bytes : null;
   }
   function touch(key) {
     const kept = sessions.get(key);
@@ -26867,17 +26898,21 @@ function createEngine(io, log = () => {}) {
         logs.push(...result.logs ?? []);
         if (!result.ok) {
           if (request.keep) {
-            const bytes = toBytes(session.save());
-            keep(request.key, { session, digest: sha256(bytes), limits });
-            io.send({
-              type: "done",
-              run: request.run,
-              ok: false,
-              error: { ...result.error },
-              logs,
-              memory: Object.fromEntries(run.memory),
-              session: Buffer2.from(bytes).toString("base64")
-            });
+            const bytes = saveBounded(session, request.max_session_bytes);
+            if (bytes !== null) {
+              keep(request.key, { session, digest: sha256(bytes), limits, bytes: bytes.length });
+              io.send({
+                type: "done",
+                run: request.run,
+                ok: false,
+                error: { ...result.error },
+                logs,
+                memory: Object.fromEntries(run.memory),
+                session: Buffer2.from(bytes).toString("base64")
+              });
+              return;
+            }
+            failed(request, { ...result.error }, logs);
             return;
           }
           failed(request, { ...result.error }, logs);
@@ -26885,8 +26920,15 @@ function createEngine(io, log = () => {}) {
         }
         value = result.value;
       }
-      const bytes = toBytes(session.save());
-      keep(request.key, { session, digest: sha256(bytes), limits });
+      const bytes = saveBounded(session, request.max_session_bytes);
+      if (bytes === null) {
+        failed(request, {
+          kind: "SessionTooLarge",
+          message: "the saved session is over the " + request.max_session_bytes + " byte limit, so nothing was kept; start fresh with reset and smaller declarations"
+        }, logs);
+        return;
+      }
+      keep(request.key, { session, digest: sha256(bytes), limits, bytes: bytes.length });
       io.send({
         type: "done",
         run: request.run,
@@ -26934,7 +26976,7 @@ function createEngine(io, log = () => {}) {
   }
   return {
     ready() {
-      io.send({ type: "ready", engine: ENGINE, version: ENGINE_VERSION });
+      io.send({ type: "ready", engine: ENGINE, version: ENGINE_VERSION, api: PROTOCOL_VERSION });
     },
     handle,
     serve
@@ -26981,7 +27023,7 @@ function canvasGlobals(call) {
   canvas.query = fn((args) => call("query", args[0] === undefined ? {} : args[0]));
   return canvas;
 }
-function layoutGlobals() {
+function layoutGlobals(call) {
   const layout = {};
   for (const name of Object.keys(layoutFunctions)) {
     const f = layoutFunctions[name];
@@ -26992,6 +27034,16 @@ function layoutGlobals() {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         throw new TypeError("layout." + name + ": " + message);
+      }
+    });
+  }
+  for (const name of forwardedLayout) {
+    layout[name] = fn((args) => {
+      try {
+        return call("layout", { name, args: args.map((a) => a === undefined ? null : a) });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        throw new TypeError(message.startsWith("layout.") ? message : "layout." + name + ": " + message);
       }
     });
   }

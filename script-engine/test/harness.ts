@@ -45,6 +45,7 @@ export type RunInput = {
   memory?: Record<string, unknown>
   timeout_ms?: number
   max_output_bytes?: number
+  max_session_bytes?: number
 }
 
 let serial = 0
@@ -62,6 +63,7 @@ export function runLine(id: string, input: RunInput): string {
     memory: input.memory ?? {},
     timeout_ms: input.timeout_ms ?? 2000,
     max_output_bytes: input.max_output_bytes ?? 65536,
+    ...(input.max_session_bytes === undefined ? {} : { max_session_bytes: input.max_session_bytes }),
   })
 }
 
