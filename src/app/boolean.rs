@@ -58,12 +58,18 @@ impl AppState {
             .map(|e| e.id.clone())
             .collect();
         let mut fresh: HashSet<String> = HashSet::new();
-        let outcome = boolean_ops::apply(&self.store.document, ids, op, &mut || loop {
+        let outcome = match boolean_ops::apply(&self.store.document, ids, op, &mut || loop {
             let id = format!("el_{}", Uuid::new_v4().simple());
             if !taken.contains(&id) && fresh.insert(id.clone()) {
                 return id;
             }
-        })?;
+        }) {
+            Ok(outcome) => outcome,
+            Err(message) => {
+                self.error = Some(message.clone());
+                return Err(message);
+            }
+        };
         if let Some(message) = self.claim_refusal(&self.store.document, &outcome.document) {
             self.error = Some(message.clone());
             return Err(message);
@@ -267,6 +273,26 @@ mod tests {
         assert!(error.contains("AI is working"), "{error}");
         assert_eq!(s.store.document, before);
         assert_eq!(s.store.revision, revision);
+    }
+
+    #[test]
+    fn a_result_past_the_ring_budget_is_refused_with_the_reason_shown() {
+        let mut elements = vec![rect("big", 0.0, 0.0, 900.0, 100.0)];
+        let mut selected = vec!["big".to_string()];
+        for i in 0..70 {
+            let id = format!("cut{i}");
+            elements.push(rect(&id, 10.0 + i as f32 * 13.0, 40.0, 10.0, 10.0));
+            selected.push(id);
+        }
+        let mut s = state_with(elements, &[]);
+        s.selected = selected;
+        let before = s.store.document.clone();
+        assert!(!s.boolean_selected(BooleanOp::Subtract));
+        let error = s.error.clone().unwrap_or_default();
+        assert!(error.contains("64 rings"), "{error}");
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert_eq!(s.store.document, before, "every operand is left as it was");
+        assert_eq!(s.selected.len(), 71, "the selection is left as it was");
     }
 
     #[test]

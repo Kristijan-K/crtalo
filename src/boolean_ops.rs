@@ -30,6 +30,11 @@ pub type Compound = Vec<Ring>;
 const OUTLINE_TOLERANCE: f32 = 0.1;
 /// Twice-area below which a ring is a speck, not a shape.
 const MIN_AREA2: f64 = 1e-7;
+/// The most rings (outer boundary plus holes) one result shape may carry. The fill engine
+/// shared by the canvas renderer and the vector exports (`ink::fill::region` and
+/// `solid_loops`) reads at most this many loops from a path, so a piece past it would be
+/// drawn with rings silently missing. [`apply`] refuses such a result instead.
+pub const MAX_RESULT_RINGS: usize = 64;
 
 /// The boolean operation to perform. `Subtract` and the style source follow operand order:
 /// the first operand is the subject (for `Subtract`, what the rest cut away from).
@@ -205,7 +210,8 @@ pub fn contains_point(compound: &Compound, point: [f64; 2]) -> bool {
 /// The result takes the first operand's style and label and the earliest operand's place in
 /// the stack. One editable element is made per connected piece, so disjoint results stay
 /// separate elements and holes stay holes. When nothing is left, no element is made and the
-/// operands simply go.
+/// operands simply go. A piece carrying more than [`MAX_RESULT_RINGS`] rings is refused
+/// before anything changes, because the shared canvas/export fill would draw it wrong.
 ///
 /// Connectors and pins bound to an operand follow the result: they are rebound to the piece
 /// covering (else nearest) the point they attached at, keeping a fractional anchor and
@@ -274,6 +280,16 @@ pub fn apply(
         result_ids.push(id);
         kept.push(component.clone());
         kept_bounds.push(bounds_of(component));
+    }
+
+    // A piece past the ring budget would render incorrectly (see MAX_RESULT_RINGS): refuse
+    // the whole operation before anything is built, leaving every operand as it was.
+    if let Some(component) = kept.iter().find(|c| c.len() > MAX_RESULT_RINGS) {
+        return Err(format!(
+            "That would make one shape with {} rings (holes included); the canvas fill handles at most {} rings per shape and would draw it wrong, so nothing was changed. Combine fewer shapes at a time.",
+            component.len(),
+            MAX_RESULT_RINGS
+        ));
     }
 
     // Where each bound connector currently ends, for choosing the piece it follows.
@@ -1225,6 +1241,46 @@ mod tests {
         let pdf = crate::export::pdf::from_svg(&svg).unwrap();
         assert!(pdf.starts_with(b"%PDF"), "a PDF comes out");
         assert!(!crate::export::pdf::inflated(&pdf).is_empty());
+    }
+
+    #[test]
+    fn a_result_with_more_rings_than_the_fill_budget_is_refused_unchanged() {
+        // One big rectangle minus N small disjoint cutters inside it: one piece with
+        // N+1 rings. At the budget (63 holes = 64 rings) it applies; past it, refused.
+        let holed = |cutters: usize| {
+            let mut elements = vec![rect("big", 0.0, 0.0, 900.0, 100.0)];
+            let mut ids = vec!["big".to_string()];
+            for i in 0..cutters {
+                let id = format!("cut{i}");
+                elements.push(rect(&id, 10.0 + i as f64 * 13.0, 40.0, 10.0, 10.0));
+                ids.push(id);
+            }
+            (document(elements), ids)
+        };
+
+        let (doc, ids) = holed(MAX_RESULT_RINGS - 1);
+        let mut n = 0;
+        let out = apply(&doc, &ids, BooleanOp::Subtract, &mut || {
+            n += 1;
+            format!("bool{n}")
+        })
+        .expect("64 rings applies");
+        assert_eq!(out.result_ids.len(), 1);
+        let index = Index::new(&out.document);
+        let strokes = geometry::paths(&index, &out.document.elements[0]);
+        assert_eq!(strokes.len(), MAX_RESULT_RINGS);
+
+        let (doc, ids) = holed(MAX_RESULT_RINGS);
+        let before = doc.clone();
+        let mut n = 0;
+        let err = apply(&doc, &ids, BooleanOp::Subtract, &mut || {
+            n += 1;
+            format!("bool{n}")
+        })
+        .unwrap_err();
+        assert!(err.contains("64 rings"), "{err}");
+        assert!(err.contains("nothing was changed"), "{err}");
+        assert_eq!(doc, before, "the refusal leaves the document untouched");
     }
 
     #[test]

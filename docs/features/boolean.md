@@ -76,6 +76,8 @@ and shortcuts use. There is no MCP tool yet; a later surface can call apply_bool
   reason naming the element.
 - The result is always clean/exact: a hand-drawn subject's wobble is not carried over.
 - Only the subject's label survives, on the first result piece.
-- Results with more than 64 rings (extreme xor/subtract chains on intricate freehands)
-  lose their innermost rings in the ink fill used by the live canvas; the stored path
-  and the vector exports keep every ring.
+- A result piece with more than 64 rings (outer boundary plus holes) is refused before
+  applying, with every operand left unchanged and a message saying why: the fill engine
+  shared by the canvas and the vector exports handles at most 64 rings per shape and
+  would draw a more complex piece wrongly. Split the operation into smaller steps (for
+  example subtract in two passes, or keep the pieces as separate elements).
