@@ -24,7 +24,12 @@ Use this reference whenever a drawing carries words: labels, titles, notes, slid
 ## Fitting words in boxes
 
 - A `text` shape with a long label in a narrow box is cut with an ellipsis. Shorten the label or widen the box; never accept an ellipsis the reader was meant to read past.
-- Estimate before you place: roughly, characters per line ≈ box width / (0.55 × font size) for sans text. If the estimate needs more lines than the box height allows, widen the box, shorten the text, or split into a second box.
+- Measure before you place. In a script, `layout.measureText` uses the renderer's own metrics - the same measurement behind `text_clipped` warnings - so a box sized from it does not clip:
+
+      const m = layout.measureText({ text: 'Node a label', size: 14, width: 60 });
+      canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [200, m.height + 8], label: 'Node a label' }] });
+
+  `measureText({text, size, font, weight, width})` defaults mirror a shape label (size 14, `sans`, weight 550) and wraps at `width` exactly as the renderer does; it returns `{width, height, lines, wrapped}`. Outside a script there is no measurement call, so estimate roughly (characters per line ≈ box width / (0.55 × font size) for sans text) and then `look` - if the estimate needs more lines than the box height allows, widen the box, shorten the text, or split into a second box.
 - Keep labels short: a noun phrase in a box (`Checkout API`), a verb phrase on an arrow (`writes`, `approves`), a full sentence only in a note or slide body.
 - Numbers keep one format in a picture: same decimals, same unit, same thousand separator. Put the unit in the axis, title or subtitle once (see `charts.md`), not on every value.
 

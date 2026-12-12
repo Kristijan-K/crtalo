@@ -89,6 +89,15 @@ call on that drawing) serialize one drawing against its other calls, while scrip
 other drawings proceed in parallel. A drawing open in a window delegates to the
 window's scoped runner instead (docs/features/scoped.md); previews of it are refused.
 
+## Revisions
+
+Revision advances **per accepted mutating inner call**, not per program (headless draft: each applied change increments the revision). A program with one batched `canvas.shapes` call advances by one however many shapes it carried; sixty one-shape calls advance by sixty; read-only calls (`look`, `get_state`, `canvas.query/element/ids`) and pure `layout.*` helpers advance by zero. Inner calls take no `id`/`revision` of their own - the host strips them. Two further rules complete the contract:
+
+- **Sidecar-only runs still advance by one**: if a run changes no element but its saved checkpoint (library, memory or TS session) differs, the revision moves by one, so an edit based on the older revision is refused as stale instead of silently landing over new script state.
+- **Metadata changes behave the same outside scripts**: reopening with a new page `size`, `paper` or `mode` requires the current revision and commits as one new revision (see storage.md); a no-op reopen does not bump.
+
+A rolled-back run leaves the revision unchanged; a kept run reports the advanced revision and only the remaining work should be resent. Per-call tool caps still apply inside a program (for example `shapes` at most 200 items per call), so large batches chunk - each chunk is its own inner call and its own revision increment.
+
 ## Granular clear
 
 `clear: ["memory", "library", "declarations"]` (any subset, duplicates ignored) clears those
@@ -144,3 +153,13 @@ together or not at all.
 - TS tests in `script-engine/test/` (`bun test`): protocol, sessions (including the session
   budget), memory, layout, loop. Rebuild the committed bundle with `bun run build` after
   changing `script-engine/src/`.
+- Layout helpers and query/preview integration: `script_layout.rs` tests (both engines,
+  including `canvas.auto_layout`), `query.rs` paging/bulk-edit tests, and
+  `headless/preview_tests.rs` (preview saves nothing, apply commits exactly it, stale
+  tokens refused, clear-carrying previews).
+- Guardrails for the shipped text: the schema-size caps in `schema.rs`
+  (`each_server_lists_its_tools_compactly`, run with scripting on and off) bound every
+  tool description including `script`, and `skill.rs` tests schema-check the JSON
+  examples in `skills/crtalo/examples/` against the tool schemas. JS snippets in the
+  markdown guides are not covered by those tests - verify them against a real binary
+  on both engines before publishing a change.

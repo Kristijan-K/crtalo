@@ -5,7 +5,7 @@ Use this reference when one step would take many calls: a diagram built from a l
 ## First: is there a script tool?
 
 - `script` exists only when the server lists it (the headless service runs with `CRTALO_SCRIPT=1`). If it is not listed, do not invent it: batch with the normal tools instead (below).
-- `script` works on headless drawings only. On a drawing open in a window (a live drawing) it is refused — use the normal tools there. It is not an editor-agent tool.
+- `script` works on headless drawings, and - when scripting is also enabled in that process (`CRTALO_SCRIPT=1`) - through the scoped runner on a drawing open in a window (live chat) and in the editor Ask AI agent. Both processes must allow it; a disabled window refuses at once and never queues. Scoped runs default to `on_error: "rollback"`, keep state in memory for the job only, and cannot read files. See `live-editing.md` and `scripting.md`.
 - A script is one transaction per call, not a session with the person. You still `look` between stages, especially for freehand work: never draw a whole picture in one program with no look.
 
 ## Batch without script (normal tools)
@@ -29,8 +29,16 @@ return { shapes: shapes.length, arrows: arrows.length };
 ```
 
 - Data first, calls second: an array plus `map` beats copy-pasted calls. Give every element a stable id (`step0`, `slide1_title`) before an arrow or a later call needs it.
+- Batch up to each tool's per-call cap, then chunk: one `shapes` call carries at most 200 items (one `draw` at most 200 strokes), so 260 rects are two calls of 200 + 60, not 260 calls. Every mutating inner call is +1 revision and revalidates the drawing, so batching is measurably faster and keeps revision arithmetic obvious (`60` one-shape calls = +60 revisions; one batched call = +1). Read-only calls and `layout.*` helpers cost no revision.
+- Bulk edits start with `canvas.query(...)` (projection `ids`), never with filtering a paged `canvas.state({detail: "full"})` answer, which can silently omit matches on large drawings. Revise in chunks of about 100 ids, then query again to prove none is left:
+
+      const pending = canvas.query({ kind: 'rect', label_prefix: 'Pending', projection: 'ids' });
+      for (let i = 0; i < pending.length; i += 100) canvas.revise({ style: [{ ids: pending.slice(i, i + 100), fill: '#112233' }] });
+      return canvas.query({ kind: 'rect', label_prefix: 'Pending', style: { fill: '#eeebff' }, projection: 'ids' }).length; // 0 when done
+
+- For a risky batch, dry-run it first: `script` with `preview: true` and `on_error: "rollback"` saves nothing and returns a `preview_token` (plus added/modified/deleted ids, warnings and before/after pictures); `apply_preview` then commits exactly that result once, or goes stale if anything moved. Creating a script preview needs the script tool; applying does not.
 - End the program with `canvas.look(...)` when a picture would change what you do next, and `return` a small summary (ids made, revision note). Do not return the whole state.
-- Limits: 20 seconds, 2,000 tool calls, 200,000 characters of source, 64 KiB of logs and of the returned value, at most six look pictures come back. If a batch approaches these, split it by stage.
+- Limits: 20 seconds, 2,000 tool calls, 200,000 characters of source, 64 KiB of logs and of the returned value, at most six look pictures retained during the run. Every answer's `engine_info.budgets` carries the exact numbers (heap, RSS/workers on the TS engine, memory and session sizes); trust it over remembered figures. If a batch approaches these, split it by stage.
 - Keep helpers honest: top-level declarations persist between calls only on the TypeScript engine (`engine: "ts"`, `session: true`). On the Rust fallback (`engine: "rust"`) they do not — reuse a saved `library` and `memory` instead (see `scripting.md`). Never invent a helper merely to exercise the session.
 
 ## Partial state: what a failure kept
@@ -44,6 +52,7 @@ A program error does not always mean "nothing happened". Read the answer before 
 | Ordinary tool refusal (outside `script`) | Nothing was changed; every problem is listed with its path. | Fix every listed problem, then resend the same call. |
 
 - Use `on_error: "rollback"` only for a risky change you want to trial as a whole. The default `keep` is faster to recover from: fix one line, send the rest.
+- Failures keep their warnings, tagged `when: "current"` (describes the saved drawing: success or kept failure) or `when: "historical"` (describes a rolled-back attempt that is no longer on the canvas - do not chase those as if present). Errors the program caught are in `caught_errors`, separate from `failed_call`.
 - A refused call inside a program throws; `try/catch` around one call lets the program continue past it, with `e.message` naming the tool and its problems.
 - After any failure, `look` or `get_state` before assuming what exists. Erase mistakes by id or group (`canvas.erase`) and redraw just that part; a fill is its own element in the outline's group, so erase the group to remove outline and colour together.
 
