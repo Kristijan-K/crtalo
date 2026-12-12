@@ -1211,6 +1211,7 @@ mod tests {
             start_anchor: Some(crate::scene::Anchor::Mark("q2".into())),
             end_id: None,
             end_anchor: None,
+            ..crate::scene::Bindings::default()
         });
         // A stale stored place, as if the data had moved the mark since the pin was placed.
         (pin.x, pin.y) = (0.0, 0.0);
@@ -1528,6 +1529,9 @@ mod timeline_export_tests {
             },
             viewport: Viewport::default(),
             elements: vec![e],
+            components: Vec::new(),
+            tokens: Vec::new(),
+            named_styles: Vec::new(),
         };
         let viewport = Viewport::default();
         let svg = svg(
@@ -1574,6 +1578,9 @@ mod chart_export_tests {
             },
             viewport: Viewport::default(),
             elements: vec![e],
+            components: Vec::new(),
+            tokens: Vec::new(),
+            named_styles: Vec::new(),
         };
         let viewport = Viewport::default();
         let svg = svg(

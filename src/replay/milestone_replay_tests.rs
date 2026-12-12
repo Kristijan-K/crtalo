@@ -21,6 +21,7 @@ fn document(linked: bool) -> Document {
             end_id: Some("shot".into()),
             start_anchor: Some(Anchor::Mark("job".into())),
             end_anchor: None,
+            ..Bindings::default()
         });
         elements.push(arrow);
     }
@@ -161,6 +162,7 @@ fn callout_document() -> Document {
         start_anchor: Some(Anchor::Mark("job".into())),
         end_id: Some("shot".into()),
         end_anchor: None,
+        ..Bindings::default()
     });
     Document {
         elements: vec![life, shot, arrow],

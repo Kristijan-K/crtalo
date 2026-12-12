@@ -344,6 +344,22 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::MatchSize, tx);
             true
         }
+        Key::Command('m') if ev.mods.alt && ev.mods.shift => {
+            s.run(Command::CreateComponent, tx);
+            true
+        }
+        Key::Command('u') if ev.mods.alt && ev.mods.shift => {
+            s.run(Command::UpdateComponents, tx);
+            true
+        }
+        Key::Command('a') if ev.mods.alt && ev.mods.shift => {
+            s.run(Command::UpdateAllComponents, tx);
+            true
+        }
+        Key::Command('d') if ev.mods.alt && ev.mods.shift => {
+            s.run(Command::DetachComponent, tx);
+            true
+        }
         Key::Enter if ev.mods.alt && ev.mods.shift && !has_cmd(ev) => {
             s.run(Command::InsertLane { after: false }, tx);
             true

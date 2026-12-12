@@ -959,6 +959,7 @@ impl AppState {
                 start_anchor: Some(Anchor::Mark(mark.clone())),
                 end_id: None,
                 end_anchor: None,
+                ..Bindings::default()
             });
         }
         let mut next = self.store.document.clone();
@@ -1008,6 +1009,7 @@ impl AppState {
             start_anchor,
             end_id,
             end_anchor: None,
+            ..Bindings::default()
         });
         arrow.style.stroke = self.defaults.stroke.clone();
         arrow.style.stroke_width = width;

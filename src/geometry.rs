@@ -1602,6 +1602,8 @@ fn ink_key(e: &Element) -> u64 {
         stage: _,
         // Replay settings only; a scene is never painted.
         scene: _,
+        component: _,
+        style_ref: _,
         brush,
         hand,
         closed,
@@ -1881,6 +1883,7 @@ mod milestone_arrow_tests {
             end_id: Some("shot".into()),
             start_anchor: Some(Anchor::Mark(mark.into())),
             end_anchor: None,
+            ..Bindings::default()
         });
         Document {
             elements: vec![tl, shot, arrow],
@@ -1932,6 +1935,7 @@ mod pin_mark_tests {
             start_anchor: Some(Anchor::Mark(mark.into())),
             end_id: None,
             end_anchor: None,
+            ..Bindings::default()
         });
         Document {
             elements: vec![host, pin],
