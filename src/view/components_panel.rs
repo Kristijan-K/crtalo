@@ -254,6 +254,24 @@ fn import_preview(
         }
     }
     let conflict = s.components_panel.import_conflict;
+    // Replace only applies to the same component (same id). A name that
+    // belongs to a different component, an id/name pair belonging to two
+    // different components, or a same-id change that would lose instance
+    // edits or bindings makes the whole import refuse, so the preview must
+    // say so instead of promising that instances will follow.
+    let replace_blockers: Vec<String> = if conflict == components::ImportConflict::Replace {
+        pending
+            .library
+            .masters
+            .iter()
+            .filter_map(|m| {
+                components::replace_import_blocker(document, m)
+                    .map(|reason| format!("{}: {reason}", m.name))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let strategy = |key: &str, label: &str, value: components::ImportConflict| {
         let on = conflict == value;
         button(p, label, on)
@@ -283,17 +301,24 @@ fn import_preview(
                     components::ImportConflict::Skip,
                 )),
         )
-        .child(small(
+        .child(note(
             p,
             match conflict {
                 components::ImportConflict::Rename => {
-                    "The imported copy gets a fresh name; nothing here changes."
+                    "The imported copy gets a fresh name; nothing here changes.".to_owned()
                 }
                 components::ImportConflict::Replace => {
-                    "The imported definition replaces the one here; its instances follow."
+                    if replace_blockers.is_empty() {
+                        "The imported definition replaces the same component here; its instances are updated and keep their manual edits.".to_owned()
+                    } else {
+                        format!(
+                            "Replace is not available for this import — nothing will be imported. {} Use Keep both or Keep existing.",
+                            replace_blockers.join(" ")
+                        )
+                    }
                 }
                 components::ImportConflict::Skip => {
-                    "What is already here stays; the imported copy is left out."
+                    "What is already here stays; the imported copy is left out.".to_owned()
                 }
             },
         ))
