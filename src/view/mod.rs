@@ -10,6 +10,7 @@ mod guide;
 mod history;
 mod image_tools;
 mod inline_text;
+mod inspect_panel;
 mod layers;
 mod lease;
 mod minimap;
@@ -261,6 +262,7 @@ const CHROME_KEYS: &[&str] = &[
     "style-panel",
     "layers-panel",
     "history-panel",
+    "inspect-panel",
     "ai-panel",
     "region-bar",
     "selection-bar",
@@ -457,6 +459,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = chrome::chrome(root, s, w, h, minimap_shown, &p);
     root = style_panel::panel_view(root, s, h, &p);
     root = layers::panel_view(root, s, h, minimap_shown, &p, context.canvas);
+    root = inspect_panel::panel_view(root, s, w, h, minimap_shown, &p);
     root = history::panel_view(root, s, w, h, minimap_shown, &p);
     root = ai_panel::panel_view(root, s, w, h, minimap_shown, &p);
     root = region_bar::bar(root, s, w, h, minimap_shown, &p);

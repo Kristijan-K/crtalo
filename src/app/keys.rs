@@ -129,6 +129,16 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.clear_image_tool() {
             return true;
         }
+        // Escape closes the inspector before the AI panel and the region, once
+        // dialogs and presentations (handled below) are out of the way.
+        if s.modal == Modal::None
+            && s.popover.is_none()
+            && s.versions.preview.is_none()
+            && !s.presenting()
+            && s.close_inspect_panel()
+        {
+            return true;
+        }
         match s.modal {
             Modal::Text => s.finish_text(true),
             Modal::Replay => s.close_replay(),
@@ -613,6 +623,19 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             "m" => {
                 s.run(Command::ToggleMinimap, tx);
+                true
+            }
+            "i" => {
+                s.popover = None;
+                s.run(Command::ToggleInspect, tx);
+                true
+            }
+            "j" if s.inspect.open => {
+                s.run(Command::InspectNext, tx);
+                true
+            }
+            "k" if s.inspect.open => {
+                s.run(Command::InspectPrev, tx);
                 true
             }
             "d" => {
