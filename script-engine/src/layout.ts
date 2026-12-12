@@ -107,3 +107,24 @@ export function center(input: Input): Slot {
 }
 
 export const layoutFunctions = { row, column, grid, center }
+
+// The remaining layout helpers have no local arithmetic: Crtalo computes them in Rust
+// (src/canvas_api/script_layout.rs, NAMES there must match this list) and the engine forwards
+// each call as a "layout" call. That keeps stack/wrap/flow/tree/graph/radial/fit/distribute/
+// measureText/avoidCollisions/routeOrthogonal identical in both engines, and measureText uses
+// the renderer's real font metrics, which only Rust has.
+export const forwardedLayout = [
+  "stack",
+  "wrap",
+  "flow",
+  "tree",
+  "graph",
+  "radial",
+  "fit",
+  "distribute",
+  "measureText",
+  "avoidCollisions",
+  "routeOrthogonal",
+] as const
+
+export type ForwardedLayout = (typeof forwardedLayout)[number]

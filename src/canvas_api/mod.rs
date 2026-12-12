@@ -34,6 +34,7 @@ pub mod rpc;
 pub mod scenes;
 mod schema;
 pub mod script;
+pub(crate) mod script_layout;
 pub(crate) mod script_ts;
 pub mod segments;
 mod shapes;

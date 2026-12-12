@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { center, column, grid, row } from "../src/layout"
-import { harness, run } from "./harness"
+import { center, column, forwardedLayout, grid, row } from "../src/layout"
+import { callsOf, harness, run } from "./harness"
 
 const err = (fn: () => unknown): string => {
   try {
@@ -57,5 +57,56 @@ describe("layout errors (as the Rust engine's messages)", () => {
       code: "try { layout.row({ count: 0, size: [1, 1] }) } catch (e) { return [e.name, e.message] }",
     })
     expect(done.value).toEqual(["TypeError", "layout.row: count must be a whole number from 1 to 1000"])
+  })
+})
+
+describe("forwarded layout helpers (computed in Rust, as in the Rust engine)", () => {
+  test("the forwarded names are the Rust NAMES list", () => {
+    expect([...forwardedLayout]).toEqual([
+      "stack",
+      "wrap",
+      "flow",
+      "tree",
+      "graph",
+      "radial",
+      "fit",
+      "distribute",
+      "measureText",
+      "avoidCollisions",
+      "routeOrthogonal",
+    ])
+  })
+
+  test("object and positional calls travel as one layout call each, with their arguments", async () => {
+    const h = harness((tool, args) => ({ ok: true, value: { tool, echo: args } }))
+    const done = await run(h, {
+      code: "const a = layout.graph({ nodes: ['a', 'b'], edges: [['a', 'b']] }); const b = layout.avoidCollisions([[0, 0, 10, 10]], [], 4); const m = layout.measureText('hi', { size: 20 }); return [a.echo.name, b.echo.name, b.echo.args[2], m.echo.args]",
+    })
+    expect(done.ok).toBe(true)
+    expect(done.value).toEqual(["graph", "avoidCollisions", 4, ["hi", { size: 20 }]])
+    expect(callsOf(h).map((c) => [c.tool, c.args])).toEqual([
+      ["layout", { name: "graph", args: [{ nodes: ["a", "b"], edges: [["a", "b"]] }] }],
+      ["layout", { name: "avoidCollisions", args: [[[0, 0, 10, 10]], [], 4] }],
+      ["layout", { name: "measureText", args: ["hi", { size: 20 }] }],
+    ])
+  })
+
+  test("a refused forwarded helper is the same TypeError the Rust engine throws", async () => {
+    const h = harness(() => ({ ok: false, error: "layout.graph: nodes is required" }))
+    const done = await run(h, {
+      code: "try { layout.graph({}) } catch (e) { return [e.name, e.message] }",
+    })
+    expect(done.value).toEqual(["TypeError", "layout.graph: nodes is required"])
+  })
+
+  test("canvas.auto_layout is offered and travels as the auto_layout tool", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "canvas.auto_layout({ kind: 'graph', preview: true }); return typeof canvas.auto_layout",
+    })
+    expect(done.value).toBe("function")
+    expect(callsOf(h).map((c) => [c.tool, c.args])).toEqual([
+      ["auto_layout", { kind: "graph", preview: true }],
+    ])
   })
 })
