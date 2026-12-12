@@ -2,6 +2,7 @@
 //! for things Command does not cover (the dialogs, AI prompt and modal-specific keys).
 use super::command::{Align2, Command, Tool};
 use super::{AppState, ExportFormat, InsertKind, Modal, Popover};
+use crate::boolean_ops::BooleanOp;
 use crate::scene::{Brush, LaneOrientation};
 use rune::{Key, KeyEvent, Tx};
 
@@ -564,6 +565,22 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             "y" => {
                 s.run(Command::DistributeVertical, tx);
+                true
+            }
+            "u" => {
+                s.run(Command::Boolean(BooleanOp::Union), tx);
+                true
+            }
+            "i" => {
+                s.run(Command::Boolean(BooleanOp::Intersect), tx);
+                true
+            }
+            "s" => {
+                s.run(Command::Boolean(BooleanOp::Subtract), tx);
+                true
+            }
+            "o" => {
+                s.run(Command::Boolean(BooleanOp::Xor), tx);
                 true
             }
             "n" => {

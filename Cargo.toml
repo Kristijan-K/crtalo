@@ -31,6 +31,9 @@ directories = "6"
 sha2 = "0.10"
 strsim = "0.11"
 kurbo = "0.11"
+# Polygon boolean overlay (union/intersect/difference/xor) for shape operations; exact pin so the
+# geometry engine cannot change under a lock update. The i64 float engine is selected in code.
+i_overlay = "=9.3.0"
 roxmltree = "0.20"
 serde_yaml_ng = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
