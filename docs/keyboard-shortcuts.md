@@ -75,7 +75,13 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Arrow keys | Nudge the selection by 1 unit |
 | Shift+Arrow keys | Nudge the selection by 10 units |
 | Enter | Apply crop (while cropping), edit selected pin note, or edit source; save label while typing (`Shift+Enter` for a new line, `Esc` cancels) |
-| Ctrl+Alt+K | Save the selection as a stamp |
+| Ctrl+Alt+K | Save the selection as a stamp (placing a stamp puts down an independent snapshot, not a linked component instance) |
+| **Components** | |
+| Ctrl+Alt+Shift+L | Components & library panel (toggle) |
+| Ctrl+Alt+Shift+M | Make reusable component from the selection |
+| Ctrl+Alt+Shift+U | Update selected component instance(s) from their master |
+| Ctrl+Alt+Shift+A | Update all component instances in the drawing |
+| Ctrl+Alt+Shift+D | Detach selected component instance(s) |
 | **View & panels** | |
 | Shift+1 | Fit all content |
 | Shift+2 | Fit the selection |
@@ -109,5 +115,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | **Replay bar** | |
 | Space | Play or pause |
 | Esc | Close the replay |
+
+Component actions with no direct shortcut (use the Components & library panel or the right-click menu): Insert component, Update master from instance (adopt), and Reset component. Ctrl+Alt+Shift+L is the component panel; Alt+Shift+L alone is Auto-layout.
 
 Mouse and trackpad: scroll pans; Ctrl+scroll zooms at the pointer; the zoom buttons zoom around the view centre. Right-click opens a context menu.

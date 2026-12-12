@@ -324,6 +324,8 @@ pub struct Request {
     pub dark: bool,
     pub text: String,
     pub mode: Mode,
+    /// The model for this request. Empty means the saved default.
+    pub model: String,
     /// The folder with the document's images.
     pub assets: Option<PathBuf>,
     /// A part of the canvas the person marked, `[left, top, right, bottom]` in world units.
@@ -423,8 +425,15 @@ impl Client {
         waker: SharedWake,
     ) -> Result<String, String> {
         let id = format!("ses_{}", Uuid::new_v4().simple());
+        let mut session_settings = self.settings.clone();
+        // The Ask panel's per-ask model rides on the request; it never changes saved settings.
+        if session_settings.agent == Agent::OpenCode {
+            session_settings.model = request.model.trim().to_owned();
+        } else {
+            session_settings.agent_model = request.model.trim().to_owned();
+        }
         let session = Session {
-            settings: self.settings.clone(),
+            settings: session_settings,
             mode: request.mode,
             scope: Scope::default(),
             owned: Vec::new(),
@@ -1072,11 +1081,10 @@ fn finish_archive(
 
 fn permissions() -> Value {
     let mut rules = vec![json!({"action":"*","resource":"*","effect":"deny"})];
-    for name in canvas_api::EDITOR_TOOLS.iter().copied().chain([
-        "canvas_get_state",
-        "canvas_layout_align",
-        "canvas_apply_patch",
-    ]) {
+    for name in canvas_api::editor_tools()
+        .into_iter()
+        .chain(canvas_api::registry::legacy_names())
+    {
         rules.push(json!({"action":format!("crtalo_{name}"),"resource":"*","effect":"allow"}));
     }
     json!(rules)
@@ -1711,7 +1719,7 @@ pub fn smoke() -> Result<(), String> {
     let client = Client::start(settings)?;
     let (tx, rx) = std::sync::mpsc::channel();
     let id = client.submit(
-        Request { document: Document::default(), revision: 0, selection: Vec::new(), pointer: [500.0, 360.0], window: [1200.0, 800.0], dark: false, text: "Create a simple left-to-right checkout diagram with three labelled boxes: Browser, Checkout API, Payments. Connect them with arrows.".into(), mode: Mode::Diagram, assets: None, region: None },
+        Request { document: Document::default(), revision: 0, selection: Vec::new(), pointer: [500.0, 360.0], window: [1200.0, 800.0], dark: false, text: "Create a simple left-to-right checkout diagram with three labelled boxes: Browser, Checkout API, Payments. Connect them with arrows.".into(), mode: Mode::Diagram, model: String::new(), assets: None, region: None },
         tx, Arc::new(Mutex::new(None)),
     )?;
     println!("Crtalo live AI check started: {id}");
@@ -1877,6 +1885,7 @@ mod tests {
             dark: false,
             text: "draw".into(),
             mode: Mode::Draw,
+            model: String::new(),
             assets: None,
             region: None,
         };
@@ -1909,7 +1918,7 @@ mod tests {
             .filter(|r| r["effect"] == "allow")
             .map(|r| r["action"].as_str().unwrap())
             .collect();
-        for name in canvas_api::EDITOR_TOOLS {
+        for name in canvas_api::editor_tools() {
             assert!(
                 allowed.contains(&format!("crtalo_{name}").as_str()),
                 "{name} is not allowed"
@@ -1959,6 +1968,7 @@ mod tests {
             dark: false,
             text: "annotate the bug".into(),
             mode: Mode::Annotate,
+            model: String::new(),
             assets: None,
             region: None,
         };
@@ -1999,6 +2009,50 @@ mod tests {
     }
 
     #[test]
+    fn submit_carries_the_per_ask_model_into_its_session() {
+        fn request_with(model: &str) -> Request {
+            Request {
+                document: Document::default(),
+                revision: 1,
+                selection: vec![],
+                pointer: [0.0, 0.0],
+                window: [1200.0, 800.0],
+                dark: false,
+                text: "draw".into(),
+                mode: Mode::Draw,
+                model: model.into(),
+                assets: None,
+                region: None,
+            }
+        }
+        // OpenCode: the request model becomes the session's model, saved settings untouched.
+        let client = Client::dummy_for_test();
+        let (tx, _) = std::sync::mpsc::channel();
+        let id = client
+            .submit(request_with("example/text"), tx, Arc::default())
+            .unwrap();
+        let stored = client.sessions.lock().unwrap()[&id].settings.clone();
+        assert_eq!(stored.model, "example/text");
+        assert!(client.settings.model.is_empty());
+
+        // Empty means the server default for this ask.
+        let (tx, _) = std::sync::mpsc::channel();
+        let id = client.submit(request_with(""), tx, Arc::default()).unwrap();
+        let stored = client.sessions.lock().unwrap()[&id].settings.clone();
+        assert!(stored.model.is_empty());
+
+        // Other agents carry the request model in agent_model instead.
+        let mut cli_client = Client::dummy_for_test();
+        cli_client.settings.agent = Agent::Codex;
+        let (tx, _) = std::sync::mpsc::channel();
+        let id = cli_client
+            .submit(request_with("gpt-5"), tx, Arc::default())
+            .unwrap();
+        let stored = cli_client.sessions.lock().unwrap()[&id].settings.clone();
+        assert_eq!(stored.agent_model, "gpt-5");
+    }
+
+    #[test]
     fn follow_up_cannot_overlap_the_previous_turn_cleanup() {
         let (server, _) = crate::mcp::tests::state(Document::default(), Mode::Draw);
         server.active.lock().unwrap().clear();
@@ -2031,6 +2085,7 @@ mod tests {
             dark: false,
             text: "continue".into(),
             mode: Mode::Draw,
+            model: String::new(),
             assets: None,
             region: None,
         };
