@@ -7,7 +7,9 @@ description: Draw, sketch, illustrate, diagram, chart or annotate with Crtalo, t
 
 Crtalo keeps each drawing on this computer as an editable document. You work on it through the `crtalo-headless` MCP tools: open a drawing, add strokes or shapes in calls, look at the picture, fix what is wrong, finish, export. Each call that changes a drawing takes the `revision` from the previous answer. Each answer lists measured bounds, coverage and warnings. Read the warnings before you go on.
 
-If the server lists a `script` tool (it appears only when the server runs with `CRTALO_SCRIPT=1`), prefer it for multi-step work: many shapes and arrows, slide decks, grids, bulk restyling, or reading the drawing and acting on it. Build large chunks per `script` call, look, then correct with small edits (`canvas.erase`, `canvas.revise`) rather than starting over; a failed call may keep what ran before the error — check `kept` versus `rolled_back` and the returned revision before continuing (see `scripting.md` and `automation.md`). Read `scripting.md` before you use it. Keep single edits on the normal tools.
+If the server lists a `script` tool, read `scripting.md` and prefer scripts for multi-step work. Batch related shapes and arrows in one `canvas.shapes` call. For a bulk edit, select all matches with `canvas.query`: even full `get_state` returns a limited page. Look at the result, then correct it with small edits (`canvas.erase`, `canvas.revise`). Check `kept` versus `rolled_back` on failure and use the returned revision. A single program may advance it several times.
+
+Use ordinary tools for single edits when listed. In the compact profile, `tool_reference` describes the tools available inside `script`; use `canvas.<tool>` there without the outer `id` or `revision`. `get_state.capabilities` reports the active profile, schema fingerprint, script engine, API version and limits. A live window must allow scripting too.
 
 ## Pick the reference
 
@@ -18,7 +20,8 @@ Read only what the task needs.
 | Hand drawing of an animal, person, object or scene | `hand-drawing.md`, then `examples/fox-sleeping.json` |
 | Where things go: focal point, balance, margins, depth, reading path (any kind of drawing) | `composition.md` |
 | Words: lettering vs typeset text, hierarchy, fitting labels in boxes | `typography.md` |
-| Grids, gaps, alignment, lanes/frames placement, `layout_align` vs `tidy` | `layout.md` |
+| Graphs, routing, grids, gaps, alignment and lanes | `layout.md`, `examples/auto-layout-diagram.json` |
+| Reusable masters, linked instances, ports, named styles and tokens | `tools.md`, `examples/component-library.json` |
 | Flowchart, sequence, boxes and arrows, UI wireframe | `diagrams.md` |
 | Swimlanes, database cylinder, ERD tables and cardinalities, Mermaid or SQL import | `architecture.md` |
 | Lanes, tracks and events over time: a life, a project history, a clock replay | `timeline.md` |
@@ -30,7 +33,7 @@ Read only what the task needs.
 | A scene-tracked replay (feature tour) or full-screen presentation | `export-and-replay.md`, then `examples/feature-tour-scenes.json` |
 | Slide decks and presenting: one message per slide, framing scenes, timing, rehearsal | `presentations.md` |
 | Several edits batched, and what a failed batch kept (`kept` vs `rolled_back`) | `automation.md`, then `scripting.md` |
-| Checking the work before `finish`: the look/warnings/fix loop and per-kind checks | `quality-review.md` |
+| Checking the work before `finish`: inspect, look, correct and recheck | `quality-review.md`, `examples/inspector-repair.json` |
 | Drawing in an open window: editor agent scope/modes, live chats, claims, `read_skill`/`set_mode` | `live-editing.md` |
 | Keeping a drawing cheap: stroke/element budgets, batching, fill/export costs | `performance.md` |
 | Complete call sequences to copy | `examples/README.md` and the JSON files in `examples/` |
@@ -41,8 +44,8 @@ If your client reads MCP resources instead of this folder, the same files are at
 
 1. `canvas_open` with `brief` set to the person's request, so colours and words can be checked against it. Pass `folder` set to your working directory, as an absolute path, so the drawing is saved in that project. Later calls do not repeat it. Without `folder` the drawing stays in Crtalo's private folder, and the answer warns you. Keep the `id` and the `revision` from the answer. `mode` is `draw` for a sketch in pen strokes, `diagram` for clean shapes and arrows, `annotate` for marks over a picture, `tidy` to clean up.
 2. Make changes in stages. Each edit passes `id` and the latest `revision`. Draw the big masses first, then the detail. Give every object its own `group` (or, for diagrams, its own id).
-3. `look` after the outline, and again before you finish. Fix what is wrong with `revise`, not by drawing over it.
-4. `finish` with a short `summary`. `finished` is true only when no warnings remain. Fix the warnings that matter, or accept them with a reason, then finish again.
+3. `look` after the outline, and again before you finish. Use `inspect` for measured problems and `look` with `crops` to check details. For slides, start with `contact_sheet:true`, then check individual slides at export size. Correct issues with `revise`, then check again.
+4. `finish` with a short `summary`. Check `finished`, not just whether the call succeeded. Resolve any blocking findings and finish again. Only use `accept` for warning codes you deliberately keep, and explain why.
 5. `export` a `png` (and an `mp4` or `gif` when a replay was asked for, using `seconds` or `speed` and `camera: "scenes"` for a tour). `wait` for a video. Exports of a project drawing go to `<folder>/.crtalo/drawings/export/`, named `<name>-<label>-<nnn>.<ext>`, and are never overwritten. Give the person the absolute `path` from the answer (and the `relative_path`, when there is one).
 
 ## Rules that prevent most failures
@@ -52,6 +55,7 @@ If your client reads MCP resources instead of this folder, the same files are at
 - A refused ordinary tool call changes nothing; fix its reported problems and retry. A `script` may have saved earlier operations before an error: check `kept` or `rolled_back` and the returned revision before continuing, as explained in `scripting.md`.
 - Warnings are the tool telling you what to fix. Each code has a fix in `tools.md` and in the reference for the task.
 - `tidy` is the deterministic Region Tidy: exact `ids` or a `region`, no model, same result every time. It only grids, levels, spaces and straightens; it is not the AI Tidy and never redraws a sketch.
+- `auto_layout` with `preview:true` returns proposed positions and routes. Repeat without `preview` to apply. For a larger headless edit, run `script` with `preview:true` and `on_error:"rollback"`, review the images and changed ids, then use `apply_preview` with the returned token to commit that exact result once.
 - Write words only when the request asks for them. Unrequested words get an `unasked_label` warning.
 - Never invent a file path. A `place` image must be an absolute path to a real picture (not inside a hidden folder such as `~/.cache`, except a drawing's own `.crtalo/drawings` folder), or base64 data.
 - Keep the strokes you draw as a person would: one pull of the pen per stroke, curves for organic shapes, no fringe of identical hairs.
