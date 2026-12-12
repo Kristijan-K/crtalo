@@ -7,15 +7,24 @@
 //! filters are applied to the cached report, so paging through a capped report
 //! (2,000 findings over at most 5,000 elements) never rescans either.
 //!
-//! Applying a fix is deliberately two presses: the first selects and focuses the
-//! finding's elements (the preview), the second confirms. The fresh fix is then
-//! revalidated against the current document, checked against locked, claimed and
-//! read-only state, and committed through AppState::commit, so it is one undo
-//! step and every guard the editor already has still applies.
+//! Applying a fix is deliberately two presses. The first builds the proposed
+//! fix on a clone, verifies on the clone that it clears the finding, moves
+//! what is actually drawn and introduces no new blocking finding, and holds
+//! that clone as a non-destructive preview (the changed elements are selected
+//! and focused, and the exact before/after bounds are recorded in
+//! [`FixPreview`]). The second press revalidates everything against the
+//! current drawing and commits as one undo step. If safety cannot be
+//! established, no confirm is offered: the refusal reason is kept per finding
+//! as advice instead. Cancel, closing the panel or a stale finding discards
+//! the preview. Committing goes through AppState::commit, so every guard the
+//! editor already has (locks, claims, read-only) still applies.
 
 use super::{AppState, Modal};
 use crate::canvas_api::geometry::element_bounds;
-use crate::canvas_api::inspect::{Finding, InspectOptions, Report, Severity, inspect_document};
+use crate::canvas_api::inspect::{
+    Finding, InspectOptions, InspectTarget, Report, Severity, inspect_document_for_target,
+};
+use crate::export::spec::{Crop, PAGE as EXPORT_PAGE};
 use crate::scene::{Document, Element};
 use std::collections::{HashMap, HashSet};
 
@@ -61,13 +70,11 @@ impl InspectExport {
     }
 }
 
-/// The page every inspection is measured against, as the headless service sees it.
-const PAGE: [f32; 4] = [0.0, 0.0, 1200.0, 800.0];
 /// Findings shown at once; the rest wait behind "Show more".
 const PAGE_FINDINGS: usize = 50;
 
 /// Which finding a row selection refers to, stable across a rescan.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct FindingKey {
     code: String,
     ids: Vec<String>,
@@ -80,6 +87,42 @@ fn key_of(finding: &Finding) -> FindingKey {
         ids: finding.ids.clone(),
         at: finding.at.map(|[x, y]| [x.to_bits(), y.to_bits()]),
     }
+}
+
+/// One touched element's actual geometry change in a fix preview, as world
+/// rectangles [x, y, w, h] before and after the proposed fix.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewChange {
+    pub id: String,
+    pub before: [f32; 4],
+    pub after: [f32; 4],
+}
+
+/// A deterministic fix built and verified on a clone, held as a
+/// non-destructive preview until confirmed or discarded. This is the
+/// preview-state interface later work (scoped AI repair) builds on: the
+/// finding identity, the revision and target it was verified against, every
+/// touched element with its before/after geometry, and the full proposed
+/// document. Nothing here has touched the live drawing.
+#[derive(Clone, Debug)]
+pub struct FixPreview {
+    /// The finding code this preview repairs.
+    pub code: String,
+    /// The finding's element ids, in report order.
+    pub ids: Vec<String>,
+    /// The drawing revision the proposal was built and verified against.
+    /// Confirming at any other revision discards the preview as stale.
+    pub revision: u64,
+    /// The inspection target the proposal was verified under.
+    pub target: InspectTarget,
+    /// Every element the fix touches, including carried children.
+    pub touched: Vec<String>,
+    /// A one-line account of the change, for the panel.
+    pub summary: String,
+    /// The actual geometry change per touched element.
+    pub changes: Vec<PreviewChange>,
+    /// The full proposed document (a clone; the live drawing is unchanged).
+    pub document: Document,
 }
 
 /// The inspector panel: open or closed, what to scan, the last report and the
@@ -100,10 +143,23 @@ pub struct InspectState {
     scanned_export: InspectExport,
     scanned_selection: Vec<String>,
     scanned_region: Option<[f32; 4]>,
+    /// The staleness key beyond scope: target, theme, paper and the resolved
+    /// export size the cached report was scanned under. Changing any of them
+    /// makes the report stale instead of silently judging by old settings.
+    scanned_target: Option<InspectTarget>,
+    scanned_dark: bool,
+    scanned_paper: Option<String>,
+    scanned_export_size: (Option<u32>, Option<u32>),
     /// The finding whose elements are selected as a preview.
     selected: Option<FindingKey>,
     /// The finding armed for a confirming second press.
     armed: Option<FindingKey>,
+    /// The verified proposed fix held for confirmation, if any. Discarded on
+    /// cancel, on closing the panel, on a new scan and on any stale finding.
+    preview: Option<FixPreview>,
+    /// Why a concrete fix was refused (unsafe, a no-op, or unverifiable),
+    /// per finding, so the row shows advice instead of a confirm action.
+    fix_refusals: HashMap<FindingKey, String>,
     /// How many filtered findings the list shows.
     shown: usize,
     /// What the panel last did, in words a person can act on.
@@ -124,8 +180,14 @@ impl Default for InspectState {
             scanned_export: InspectExport::Dialog,
             scanned_selection: Vec::new(),
             scanned_region: None,
+            scanned_target: None,
+            scanned_dark: false,
+            scanned_paper: None,
+            scanned_export_size: (None, None),
             selected: None,
             armed: None,
+            preview: None,
+            fix_refusals: HashMap::new(),
             shown: PAGE_FINDINGS,
             message: String::new(),
         }
@@ -141,7 +203,7 @@ pub fn category_of(code: &str) -> &'static str {
         "spacing_tight" | "spacing_uneven" => "Spacing",
         "low_contrast" => "Contrast",
         "off_canvas" | "blank_result" => "Page",
-        "scene_empty" | "scene_unassigned" => "Scenes",
+        "scene_empty" | "scene_unassigned" | "scene_clip" => "Scenes",
         "broken_binding" | "orphan_parent" => "Bindings",
         "excessive_detail" => "Export detail",
         _ => "Other",
@@ -189,23 +251,52 @@ fn export_size(judge: InspectExport, state: &AppState) -> (Option<f32>, Option<f
 
 impl AppState {
     /// Open or close the inspector. Opening scans when there is no report yet or
-    /// the drawing changed since the last scan; closing changes nothing else.
+    /// the drawing changed since the last scan; closing discards any fix
+    /// preview, so reopening never confirms a stale proposal.
     pub fn toggle_inspect_panel(&mut self) {
         self.inspect.open = !self.inspect.open;
         if self.inspect.open && self.inspect_stale() {
             self.run_inspect();
+        } else if !self.inspect.open {
+            self.inspect.preview = None;
+            self.inspect.armed = None;
         }
     }
 
     /// Close the inspector, returning whether it was open (for Escape).
+    /// Closing discards any fix preview.
     pub fn close_inspect_panel(&mut self) -> bool {
         if self.inspect.open {
             self.inspect.open = false;
+            self.inspect.preview = None;
             self.inspect.armed = None;
             true
         } else {
             false
         }
+    }
+
+    /// What an editor inspection is measured against. An explicit Page
+    /// export crop checks that real crop (`export::spec::PAGE`, named with
+    /// its dimensions in the report); a drawing with scenes is judged per
+    /// scene, as a slide export shows it; anything else is the drawing
+    /// itself, with no assumed finite page. A selection or region scope
+    /// filters findings but never becomes the page boundary.
+    pub fn editor_inspect_target(&self) -> InspectTarget {
+        if self.export.crop == Crop::Page {
+            InspectTarget::Page(EXPORT_PAGE)
+        } else if crate::scenes::scenes(&self.store.document).is_empty() {
+            InspectTarget::Drawing
+        } else {
+            InspectTarget::Scenes
+        }
+    }
+
+    /// The resolved export pixel size a judge setting means, as comparable
+    /// bits for the staleness key.
+    fn export_size_bits(&self, export: InspectExport) -> (Option<u32>, Option<u32>) {
+        let (w, h) = export_size(export, self);
+        (w.map(|n| n.to_bits()), h.map(|n| n.to_bits()))
     }
 
     /// Whether the cached report no longer describes the drawing or the settings.
@@ -217,6 +308,10 @@ impl AppState {
         if panel.scanned_revision != Some(self.store.revision)
             || panel.scanned_scope != panel.scope
             || panel.scanned_export != panel.export
+            || panel.scanned_target != Some(self.editor_inspect_target())
+            || panel.scanned_dark != self.dark.get()
+            || panel.scanned_paper != self.store.document.meta.paper
+            || panel.scanned_export_size != self.export_size_bits(panel.export)
         {
             return true;
         }
@@ -270,6 +365,8 @@ impl AppState {
             self.inspect.report = None;
             self.inspect.scanned_revision = None;
             self.inspect.armed = None;
+            self.inspect.preview = None;
+            self.inspect.fix_refusals.clear();
             self.inspect.message = "Select an element first, then inspect the selection.".into();
             return;
         }
@@ -277,18 +374,26 @@ impl AppState {
             self.inspect.report = None;
             self.inspect.scanned_revision = None;
             self.inspect.armed = None;
+            self.inspect.preview = None;
+            self.inspect.fix_refusals.clear();
             self.inspect.message =
                 "Mark a region with the Region tool (Z) first, then inspect it.".into();
             return;
         }
         let options = self.scan_options(scope, export, &selection, region);
-        let report = inspect_document(&self.store.document, PAGE, &options);
+        let target = self.editor_inspect_target();
+        let export_size_bits = (
+            options.export_width.map(|n| n.to_bits()),
+            options.export_height.map(|n| n.to_bits()),
+        );
+        let report = inspect_document_for_target(&self.store.document, target, &options);
         let counts = (
             report.count(Severity::Blocking),
             report.count(Severity::Warning),
             report.count(Severity::Info),
             report.elements_checked,
         );
+        let truncated = report.truncated;
         let panel = &mut self.inspect;
         panel.report = Some(report);
         panel.scanned_revision = Some(self.store.revision);
@@ -296,8 +401,14 @@ impl AppState {
         panel.scanned_export = export;
         panel.scanned_selection = selection;
         panel.scanned_region = region.map(|r| [r[0], r[1], r[2] - r[0], r[3] - r[1]]);
+        panel.scanned_target = Some(target);
+        panel.scanned_dark = options.dark;
+        panel.scanned_paper = options.paper.clone();
+        panel.scanned_export_size = export_size_bits;
         panel.shown = PAGE_FINDINGS;
         panel.armed = None;
+        panel.preview = None;
+        panel.fix_refusals.clear();
         let still_there = panel.selected.as_ref().is_some_and(|key| {
             panel
                 .report
@@ -318,6 +429,11 @@ impl AppState {
             counts.3,
             if counts.3 == 1 { "element" } else { "elements" }
         );
+        if truncated {
+            panel
+                .message
+                .push_str(" The inspection was truncated, so this is not a complete clean bill.");
+        }
     }
 
     /// The cached report's findings after the severity and category filters.
@@ -376,6 +492,7 @@ impl AppState {
         };
         self.inspect.shown = PAGE_FINDINGS;
         self.inspect.armed = None;
+        self.inspect.preview = None;
     }
 
     /// Set the scope and mark the report stale; the next Refresh (or reopening
@@ -383,6 +500,7 @@ impl AppState {
     pub fn set_inspect_scope(&mut self, scope: InspectScope) {
         self.inspect.scope = scope;
         self.inspect.armed = None;
+        self.inspect.preview = None;
         if scope == InspectScope::Selection && self.selected.is_empty() {
             self.inspect.message =
                 "Select an element first, then press Refresh to inspect the selection.".into();
@@ -400,6 +518,7 @@ impl AppState {
             InspectExport::Large => InspectExport::Dialog,
         };
         self.inspect.armed = None;
+        self.inspect.preview = None;
     }
 
     /// The filtered finding at index, if there is one.
@@ -420,6 +539,7 @@ impl AppState {
         self.drop_claimed_selection();
         self.inspect.selected = Some(key_of(finding));
         self.inspect.armed = None;
+        self.inspect.preview = None;
         if self.inspect.scanned_scope == InspectScope::Selection {
             // The report was scanned for the selection that previewing replaces;
             // track the preview so it does not read as stale.
@@ -514,80 +634,240 @@ impl AppState {
         None
     }
 
-    /// Apply the suggested fix for the filtered finding at index.
-    ///
-    /// Two presses: the first previews (selects and focuses the elements and
-    /// arms the fix), the second revalidates against the current drawing and
-    /// commits as one undo step. Returns whether the drawing changed.
-    pub fn inspect_apply(&mut self, index: usize) -> bool {
-        let Some(finding) = self.filtered_at(index) else {
-            return false;
-        };
-        let key = key_of(&finding);
-        if self.inspect.armed.as_ref() != Some(&key) {
-            self.preview_finding(&finding);
-            self.focus_finding(&finding);
-            self.inspect.armed = Some(key);
-            self.inspect.message = format!(
-                "Previewing the fix: {}. Press Confirm apply to make this one change (Ctrl+Z undoes it).",
-                fix_summary(&finding.fix)
-            );
-            return false;
-        }
-        self.inspect.armed = None;
-        // Revalidate: the fix must still describe a problem in the drawing as it
-        // is now, under the settings the report was scanned with.
+    /// The options the cached report was scanned under, rebuilt from the
+    /// snapshot, for revalidating a fix against the same settings.
+    fn scanned_options(&self) -> (InspectTarget, InspectOptions) {
         let panel = &self.inspect;
-        let fresh = inspect_document(
-            &self.store.document,
-            PAGE,
-            &self.scan_options(
-                panel.scanned_scope,
-                panel.scanned_export,
-                &panel.scanned_selection,
-                panel
-                    .scanned_region
-                    .map(|r| [r[0], r[1], r[0] + r[2], r[1] + r[3]]),
-            ),
+        let target = panel
+            .report
+            .as_ref()
+            .map(|r| r.target)
+            .unwrap_or_else(|| self.editor_inspect_target());
+        let options = self.scan_options(
+            panel.scanned_scope,
+            panel.scanned_export,
+            &panel.scanned_selection,
+            panel
+                .scanned_region
+                .map(|r| [r[0], r[1], r[0] + r[2], r[1] + r[3]]),
         );
+        (target, options)
+    }
+
+    /// Build and verify a fix for `finding` on a clone of the live drawing.
+    /// Ok(preview) only when the clone inspection proves the finding clears,
+    /// what is drawn actually changes, and no new blocking finding appears;
+    /// Err(reason) is advice a person (or a later AI repair) can act on, never
+    /// a confirmable action. Validation runs here, on the Apply press, never
+    /// per row per frame.
+    fn build_fix_preview(&self, finding: &Finding) -> Result<FixPreview, String> {
+        let (target, options) = self.scanned_options();
+        if self.editor_inspect_target() != target {
+            return Err(
+                "The inspection target changed since this report was scanned; press Refresh, then try again."
+                    .into(),
+            );
+        }
+        let fresh = inspect_document_for_target(&self.store.document, target, &options);
+        if fresh.truncated {
+            return Err(
+                "This inspection was truncated, so a fix cannot be verified complete; narrow the scope or refresh before applying."
+                    .into(),
+            );
+        }
         let Some(fresh_finding) = fresh
             .findings
             .iter()
             .find(|f| f.code == finding.code && f.ids == finding.ids)
-            .cloned()
         else {
+            return Err("That problem is no longer there; the list has been refreshed.".into());
+        };
+        if !fix_is_concrete(&fresh_finding.fix) {
+            return Err(fix_summary(&fresh_finding.fix));
+        }
+        let mut next = self.store.document.clone();
+        let touched = apply_fix_to_document(&mut next, &fresh_finding.fix)
+            .map_err(|reason| format!("No safe automatic fix here: {reason}"))?;
+        if touched.is_empty() {
+            return Err("This finding has no automatic fix; see its remedy above.".into());
+        }
+        if let Some(reason) = self.fix_refusal(&touched) {
+            return Err(reason);
+        }
+        if rendered_fingerprint(&self.store.document, &touched)
+            == rendered_fingerprint(&next, &touched)
+        {
+            return Err(format!(
+                "Moving {} would not change what is drawn (a bound connector's ends resolve from its targets), so this is not offered as a fix. Reroute or rebind it, or repair that place directly.",
+                touched.join(", ")
+            ));
+        }
+        let clone_report = inspect_document_for_target(&next, target, &options);
+        if clone_report.truncated {
+            return Err(
+                "The proposed fix could not be verified completely (the check was truncated), so it is not offered. Narrow the scope or repair this one by hand."
+                    .into(),
+            );
+        }
+        if clone_report
+            .findings
+            .iter()
+            .any(|f| f.code == finding.code && f.ids == finding.ids)
+        {
+            return Err(
+                "The suggested change does not clear this problem, so it is not offered as a fix; repair it directly or see its remedy above."
+                    .into(),
+            );
+        }
+        let baseline: HashSet<(String, Vec<String>)> = fresh
+            .blocking()
+            .iter()
+            .map(|f| (f.code.clone(), f.ids.clone()))
+            .collect();
+        if let Some(created) = clone_report
+            .blocking()
+            .iter()
+            .find(|f| !baseline.contains(&(f.code.clone(), f.ids.clone())))
+        {
+            return Err(format!(
+                "The suggested change would create a new problem ({} on {}), so it was not applied. Repair these one at a time instead.",
+                created.code,
+                created.ids.join(", ")
+            ));
+        }
+        let before_index = crate::geometry::Index::new(&self.store.document);
+        let after_index = crate::geometry::Index::new(&next);
+        let mut changes = Vec::new();
+        for id in &touched {
+            if let (Some(before_e), Some(after_e)) = (
+                self.store.document.elements.iter().find(|e| &e.id == id),
+                next.elements.iter().find(|e| &e.id == id),
+            ) {
+                let bb = crate::geometry::bounds(&before_index, before_e);
+                let aa = crate::geometry::bounds(&after_index, after_e);
+                changes.push(PreviewChange {
+                    id: id.clone(),
+                    before: [bb[0], bb[1], bb[2] - bb[0], bb[3] - bb[1]],
+                    after: [aa[0], aa[1], aa[2] - aa[0], aa[3] - aa[1]],
+                });
+            }
+        }
+        Ok(FixPreview {
+            code: finding.code.clone(),
+            ids: finding.ids.clone(),
+            revision: self.store.revision,
+            target,
+            touched,
+            summary: fix_summary(&fresh_finding.fix),
+            changes,
+            document: next,
+        })
+    }
+
+    /// Apply or preview the suggested fix for the filtered finding at index.
+    ///
+    /// Two presses: the first builds and verifies the fix on a clone and
+    /// holds it as a non-destructive preview (selecting and focusing the
+    /// elements, recording the actual before/after geometry); the second
+    /// revalidates against the current drawing and commits as one undo step.
+    /// Returns whether the drawing changed.
+    pub fn inspect_apply(&mut self, index: usize) -> bool {
+        let Some(finding) = self.filtered_at(index) else {
+            return false;
+        };
+        // Suggesting scenes changes no drawing content: it leaves ghosts to
+        // apply or discard, through the Scenes controls.
+        if finding.fix.get("tool").and_then(|t| t.as_str()) == Some("scenes")
+            && finding.fix.get("suggest").is_some()
+        {
+            self.suggest_scenes();
+            self.inspect.message = "Suggested scenes are shown as ghosts. Apply or discard them with the Scenes controls.".into();
+            return false;
+        }
+        let key = key_of(&finding);
+        let confirming = self
+            .inspect
+            .preview
+            .as_ref()
+            .is_some_and(|p| p.code == finding.code && p.ids == finding.ids);
+        if confirming {
+            return self.confirm_fix_preview();
+        }
+        match self.build_fix_preview(&finding) {
+            Ok(preview) => {
+                let summary = preview.summary.clone();
+                self.preview_finding(&finding);
+                self.focus_finding(&finding);
+                self.inspect.fix_refusals.remove(&key);
+                self.inspect.armed = Some(key);
+                self.inspect.preview = Some(preview);
+                self.inspect.message = format!(
+                    "Previewing the actual change: {summary}. Press Confirm apply to make this one change (Ctrl+Z undoes it), or Cancel to discard the preview."
+                );
+                false
+            }
+            Err(reason) => {
+                self.inspect.preview = None;
+                self.inspect.armed = None;
+                let stale = reason.contains("no longer there");
+                self.inspect.fix_refusals.insert(key, reason.clone());
+                if stale {
+                    self.run_inspect();
+                }
+                self.inspect.message = reason;
+                false
+            }
+        }
+    }
+
+    /// Commit the held preview, after revalidating it against the current
+    /// revision, target and finding identity (locks, claims, read-only and
+    /// the clone verification all run again). Any staleness discards it.
+    fn confirm_fix_preview(&mut self) -> bool {
+        let Some(preview) = self.inspect.preview.clone() else {
+            return false;
+        };
+        if preview.revision != self.store.revision {
+            self.inspect.preview = None;
+            self.inspect.armed = None;
+            self.inspect.message =
+                "The drawing changed since this preview was built, so it was discarded. Press Apply fix again to preview against the current drawing."
+                    .into();
+            return false;
+        }
+        let Some(finding) = self.inspect.report.as_ref().and_then(|report| {
+            report
+                .findings
+                .iter()
+                .find(|f| f.code == preview.code && f.ids == preview.ids)
+                .cloned()
+        }) else {
+            self.inspect.preview = None;
+            self.inspect.armed = None;
             self.run_inspect();
             self.inspect.message =
                 "That problem is no longer there; the list has been refreshed.".into();
             return false;
         };
-        if fresh_finding.fix.get("tool").and_then(|t| t.as_str()) == Some("scenes")
-            && fresh_finding.fix.get("suggest").is_some()
-        {
-            // Suggesting scenes changes no drawing content: it leaves ghosts to
-            // apply or discard, through the Scenes controls.
-            self.suggest_scenes();
-            self.inspect.message = "Suggested scenes are shown as ghosts. Apply or discard them with the Scenes controls.".into();
-            return false;
-        }
-        let mut next = self.store.document.clone();
-        let touched = match apply_fix_to_document(&mut next, &fresh_finding.fix) {
-            Ok(touched) => touched,
+        let rebuilt = match self.build_fix_preview(&finding) {
+            Ok(rebuilt) => rebuilt,
             Err(reason) => {
-                self.inspect.message = format!("No safe automatic fix here: {reason}");
+                self.inspect.preview = None;
+                self.inspect.armed = None;
+                if reason.contains("no longer there") {
+                    self.run_inspect();
+                    self.inspect.message =
+                        "That problem is no longer there; the list has been refreshed.".into();
+                } else {
+                    self.inspect.message = reason;
+                }
                 return false;
             }
         };
-        if touched.is_empty() {
-            self.inspect.message =
-                "This finding has no automatic fix; see its remedy above.".into();
-            return false;
-        }
-        if let Some(reason) = self.fix_refusal(&touched) {
-            self.inspect.message = reason;
-            return false;
-        }
-        if !self.commit(next) {
+        let touched = rebuilt.touched.clone();
+        self.inspect.preview = None;
+        self.inspect.armed = None;
+        if !self.commit(rebuilt.document) {
             self.inspect.message =
                 "The fix was not applied; the drawing refused the change.".into();
             return false;
@@ -616,10 +896,43 @@ impl AppState {
         true
     }
 
-    /// Whether the filtered finding at index is armed for confirming.
+    /// The verified fix preview held for confirmation, if any: its finding
+    /// identity, revision, target, touched elements with actual before/after
+    /// geometry, and the full proposed document. Later scoped repair builds
+    /// on this state instead of trusting a stale row.
+    pub fn inspect_preview(&self) -> Option<&FixPreview> {
+        self.inspect.preview.as_ref()
+    }
+
+    /// Discard the held fix preview without touching the drawing.
+    pub fn cancel_inspect_preview(&mut self) -> bool {
+        if self.inspect.preview.is_some() {
+            self.inspect.preview = None;
+            self.inspect.armed = None;
+            self.inspect.message = "Preview discarded; nothing was changed.".into();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Why the filtered finding at index has no confirmable automatic fix, if
+    /// that was established this session. The row shows this as advice (and
+    /// leaves room for a later Ask-AI action) instead of a misleading confirm.
+    pub fn inspect_refusal(&self, index: usize) -> Option<String> {
+        let finding = self.filtered_at(index)?;
+        self.inspect.fix_refusals.get(&key_of(&finding)).cloned()
+    }
+
+    /// Whether the filtered finding at index has a verified preview held for
+    /// confirming. Only a preview that passed clone verification arms this.
     pub fn inspect_armed(&self, index: usize) -> bool {
-        self.filtered_at(index)
-            .is_some_and(|f| self.inspect.armed.as_ref() == Some(&key_of(&f)))
+        self.filtered_at(index).is_some_and(|f| {
+            self.inspect
+                .preview
+                .as_ref()
+                .is_some_and(|p| p.code == f.code && p.ids == f.ids)
+        })
     }
 
     /// Whether the filtered finding at index is the previewed one.
@@ -629,11 +942,54 @@ impl AppState {
     }
 
     /// Whether a finding can be applied at all (a concrete fix, no action-only
-    /// remedy), ignoring locked and claimed state, which the apply press checks.
+    /// remedy, and no recorded refusal that it cannot be verified safely),
+    /// ignoring locked and claimed state, which the apply press checks.
     pub fn inspect_fixable(&self, index: usize) -> bool {
-        self.filtered_at(index)
-            .is_some_and(|f| fix_is_concrete(&f.fix))
+        self.filtered_at(index).is_some_and(|f| {
+            fix_is_concrete(&f.fix) && !self.inspect.fix_refusals.contains_key(&key_of(&f))
+        })
     }
+}
+
+/// What is actually drawn for these elements: drawing order, resolved bounds
+/// and connector paths, labels and the style fields that paint them. A fix
+/// that only moves a bound connector's stored coordinates leaves this
+/// unchanged (its ends resolve from its targets) and must not be offered.
+fn rendered_fingerprint(document: &Document, ids: &[String]) -> Vec<String> {
+    let index = crate::geometry::Index::new(document);
+    ids.iter()
+        .map(|id| {
+            let Some(pos) = document.elements.iter().position(|e| &e.id == id) else {
+                return format!("{id}:missing");
+            };
+            let e = &document.elements[pos];
+            let b = crate::geometry::bounds(&index, e);
+            let mut s = format!(
+                "{id}@{pos} bounds={:?} kind={} label={:?} stroke={} fill={} fill_style={:?} stroke_width={} opacity={} font_size={:?} text_color={:?} dash={:?} route={:?}",
+                b.map(|v| v.to_bits()),
+                e.kind,
+                e.label,
+                e.style.stroke,
+                e.style.fill,
+                e.style.fill_style,
+                e.style.stroke_width.to_bits(),
+                e.style.opacity.to_bits(),
+                e.style.font_size.map(|v| v.to_bits()),
+                e.style.text_color,
+                e.style.dash,
+                e.style.route,
+            );
+            if matches!(e.kind.as_str(), "arrow" | "line" | "freehand") {
+                for line in crate::canvas_api::geometry::lines(document, e) {
+                    for p in line {
+                        s.push_str(&format!("({},{})", p[0].to_bits(), p[1].to_bits()));
+                    }
+                    s.push('|');
+                }
+            }
+            s
+        })
+        .collect()
 }
 
 /// The world rect ([left, top, right, bottom]) a finding is about: its own
@@ -1293,5 +1649,268 @@ mod tests {
         let fix = json!({"tool": "revise", "front": ["a"]});
         apply_fix_to_document(&mut doc, &fix).unwrap();
         assert_eq!(doc.elements.last().unwrap().id, "a");
+    }
+
+    fn scene_el(id: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new("scene", x, y);
+        e.id = id.into();
+        (e.x, e.y, e.w, e.h) = (x, y, 1600.0, 900.0);
+        e
+    }
+
+    fn box_el(id: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = Element::new("rect", x, y);
+        e.id = id.into();
+        (e.x, e.y, e.w, e.h) = (x, y, w, h);
+        e
+    }
+
+    #[test]
+    fn editor_deck_is_checked_against_scenes_not_a_1200x800_page() {
+        let mut s = state();
+        s.store.document.elements.push(scene_el("s1", 0.0, 0.0));
+        s.store.document.elements.push(scene_el("s2", 1700.0, 0.0));
+        s.store
+            .document
+            .elements
+            .push(box_el("bg1", 0.0, 0.0, 1600.0, 900.0));
+        s.store
+            .document
+            .elements
+            .push(box_el("a1", 100.0, 120.0, 200.0, 90.0));
+        s.store
+            .document
+            .elements
+            .push(box_el("a2", 700.0, 500.0, 200.0, 90.0));
+        let mut rel = Element::new("arrow", 0.0, 0.0);
+        rel.id = "rel".into();
+        (rel.w, rel.h) = (800.0, 470.0);
+        rel.points = vec![[300.0, 165.0], [700.0, 545.0]];
+        rel.style.route = crate::scene::Route::Elbow;
+        s.store.document.elements.push(rel);
+        // Bleed past scene 2's edge, and stray content beyond every scene.
+        s.store
+            .document
+            .elements
+            .push(box_el("bleed", 3220.0, 300.0, 160.0, 80.0));
+        s.store
+            .document
+            .elements
+            .push(box_el("stray", 9000.0, 9000.0, 160.0, 80.0));
+        s.run_inspect();
+        let report = s.inspect.report.as_ref().unwrap();
+        assert_eq!(report.target, InspectTarget::Scenes);
+        assert_eq!(report.target.label(), "Checking scenes");
+        assert!(
+            report.findings.iter().all(|f| f.code != "off_canvas"),
+            "no false 1200x800 editor blocker: {:?}",
+            report
+                .findings
+                .iter()
+                .filter(|f| f.code == "off_canvas")
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|f| !(f.code == "connector_crosses_shape" && f.ids.iter().any(|i| i == "bg1"))),
+            "no background crossing: {:?}",
+            report
+                .findings
+                .iter()
+                .filter(|f| f.code == "connector_crosses_shape")
+                .collect::<Vec<_>>()
+        );
+        let bleed = report
+            .findings
+            .iter()
+            .find(|f| f.code == "scene_clip" && f.ids == ["bleed"])
+            .expect("bleed is reported per scene");
+        assert_eq!(bleed.severity, Severity::Info);
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == "scene_unassigned" && f.ids.iter().any(|i| i == "stray"))
+        );
+        // Target, theme and export crop are part of the staleness key.
+        assert!(!s.inspect_stale());
+        s.dark.set(true);
+        assert!(s.inspect_stale(), "theme change stales the report");
+        s.dark.set(false);
+        assert!(!s.inspect_stale());
+        s.export.crop = crate::export::spec::Crop::Page;
+        assert_eq!(
+            s.editor_inspect_target().label(),
+            "Checking page crop 1200\u{d7}800"
+        );
+        assert!(s.inspect_stale(), "explicit page crop stales the report");
+        s.export.crop = crate::export::spec::Crop::Drawing;
+        assert!(!s.inspect_stale());
+    }
+
+    #[test]
+    fn a_bound_arrow_move_that_changes_nothing_drawn_is_not_offered() {
+        let mut s = state();
+        // Cover first, so the label-overlap fix proposes moving the arrow.
+        let mut cover = rect_at("cover", 0.0, 0.0);
+        cover.label = Some("Cover label".into());
+        s.store.document.elements.push(cover);
+        let mut a = rect_at("a", 100.0, 100.0);
+        a.label = Some("Alpha".into());
+        let mut b = rect_at("b", 620.0, 440.0);
+        b.label = Some("Beta".into());
+        let mut eval = Element::new("arrow", 0.0, 0.0);
+        eval.id = "eval".into();
+        (eval.w, eval.h) = (780.0, 540.0);
+        eval.points = vec![[260.0, 150.0], [620.0, 490.0]];
+        eval.style.route = crate::scene::Route::Elbow;
+        eval.label = Some("evaluate".into());
+        eval.bindings = Some(crate::scene::Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("b".into()),
+            ..Default::default()
+        });
+        s.store.document.elements.push(a);
+        s.store.document.elements.push(b);
+        s.store.document.elements.push(eval);
+        // Put the cover's label exactly over the arrow's drawn label.
+        let index = crate::geometry::Index::new(&s.store.document);
+        let arrow = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| &e.id == "eval")
+            .unwrap();
+        let path = crate::geometry::arrow_points_with(&index, arrow);
+        let total = crate::geometry::path_length(&path);
+        let mid = crate::geometry::along(&path, total / 2.0);
+        let cover = s
+            .store
+            .document
+            .elements
+            .iter_mut()
+            .find(|e| &e.id == "cover")
+            .unwrap();
+        (cover.x, cover.y) = (mid[0] - 80.0, mid[1] - 50.0);
+        s.run_inspect();
+        let at = s
+            .inspect_filtered()
+            .iter()
+            .position(|f| f.code == "label_overlap" && f.ids == ["cover", "eval"])
+            .expect("label collision finding");
+        assert!(!s.inspect_apply(at), "first press must not confirm a no-op");
+        assert!(s.inspect_preview().is_none(), "no preview is held");
+        assert!(
+            s.inspect.message.contains("would not change"),
+            "advice instead of a misleading confirm: {}",
+            s.inspect.message
+        );
+        assert!(s.inspect_refusal(at).is_some(), "refusal is recorded");
+        assert!(!s.inspect_fixable(at), "no confirm action is offered");
+        assert!(!s.store.can_undo(), "nothing was committed");
+    }
+
+    #[test]
+    fn preview_cancel_stale_discard_and_confirm_are_one_undo_step() {
+        let mut s = state();
+        clipped(&mut s);
+        s.run_inspect();
+        let index = clipped_index(&s);
+        assert!(!s.inspect_apply(index));
+        let preview = s.inspect_preview().expect("verified preview held");
+        assert_eq!(preview.code, "text_clipped");
+        assert_eq!(preview.touched, vec!["tiny".to_string()]);
+        let change = preview
+            .changes
+            .iter()
+            .find(|c| c.id == "tiny")
+            .expect("actual geometry change recorded");
+        assert_eq!(change.before[3], 30.0);
+        assert!(change.after[3] > 30.0, "after height {}", change.after[3]);
+        assert_eq!(
+            s.store.document.elements[0].h, 30.0,
+            "preview is non-destructive"
+        );
+        assert!(s.cancel_inspect_preview());
+        assert!(s.inspect_preview().is_none());
+        assert!(
+            s.inspect.message.contains("discarded"),
+            "{}",
+            s.inspect.message
+        );
+        assert_eq!(s.store.document.elements[0].h, 30.0);
+        // Rebuild, then change the drawing: confirm must discard as stale.
+        assert!(!s.inspect_apply(index));
+        assert!(s.inspect_preview().is_some());
+        s.store.revision += 1;
+        assert!(!s.inspect_apply(index));
+        assert!(s.inspect_preview().is_none(), "stale preview discarded");
+        assert!(
+            s.inspect.message.contains("drawing changed since"),
+            "{}",
+            s.inspect.message
+        );
+        assert_eq!(
+            s.store.document.elements[0].h, 30.0,
+            "stale clone not applied"
+        );
+        // A fresh preview confirms and undoes in one step.
+        assert!(!s.inspect_apply(index));
+        assert!(s.inspect_apply(index));
+        assert!(s.store.document.elements[0].h > 30.0);
+        assert!(s.inspect_preview().is_none());
+        assert!(s.store.undo());
+        assert_eq!(s.store.document.elements[0].h, 30.0);
+    }
+
+    #[test]
+    fn a_fix_that_creates_a_new_blocking_problem_is_refused() {
+        let mut s = state();
+        s.store.document.elements.push(rect_at("a", 0.0, 0.0));
+        s.store.document.elements.push(rect_at("b", 60.0, 10.0));
+        // Exactly where the suggested separation move puts b.
+        s.store.document.elements.push(rect_at("c", 60.0, 104.0));
+        s.run_inspect();
+        let index = s
+            .inspect_filtered()
+            .iter()
+            .position(|f| f.code == "shapes_overlap" && f.ids == ["a", "b"])
+            .expect("overlap finding");
+        assert!(!s.inspect_apply(index));
+        assert!(s.inspect_preview().is_none());
+        assert!(
+            s.inspect.message.contains("new problem"),
+            "refusal names the created problem: {}",
+            s.inspect.message
+        );
+        assert_eq!(s.store.document.elements[1].y, 10.0, "b did not move");
+        assert!(!s.store.can_undo());
+    }
+
+    #[test]
+    fn a_truncated_inspection_does_not_claim_clean() {
+        let mut s = state();
+        for i in 0..5001 {
+            let mut e = Element::new("rect", 0.0, 0.0);
+            e.id = format!("r{i}");
+            (e.x, e.y, e.w, e.h) = (
+                (i % 80) as f32 * 300.0,
+                (i / 80) as f32 * 300.0,
+                100.0,
+                60.0,
+            );
+            s.store.document.elements.push(e);
+        }
+        s.run_inspect();
+        let report = s.inspect.report.as_ref().unwrap();
+        assert!(report.truncated);
+        assert!(
+            s.inspect.message.contains("not a complete clean bill"),
+            "truncated must not claim clean: {}",
+            s.inspect.message
+        );
     }
 }

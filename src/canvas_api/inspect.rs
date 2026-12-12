@@ -181,6 +181,53 @@ impl Default for InspectOptions {
     }
 }
 
+/// What an inspection is measured against, kept separate from the finding
+/// filters in [`InspectOptions`] (codes, severity, ids, region). A filter
+/// narrows the report; the target decides what "off the page" or "clipped by
+/// a scene" even means, so the report can always name its boundary.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum InspectTarget {
+    /// The whole drawing, with no assumed finite page. A normal editor
+    /// inspection: nothing is off-page merely for lying outside a legacy
+    /// rectangle, and detail is judged against the drawing's own content.
+    #[default]
+    Drawing,
+    /// An explicit page crop [x, y, w, h] in world units: the headless
+    /// draft's `canvas_open` canvas, or the editor export's Page crop
+    /// (`crate::export::spec::PAGE`). Real clipping against it is blocking.
+    Page(Rect),
+    /// A scene/slide export: each element is judged against the actual
+    /// scene rectangle `scenes::assign` puts it in, with stroke/edge
+    /// tolerance. Intentional bleed is advisory, never an automatic blocker.
+    Scenes,
+}
+
+impl InspectTarget {
+    /// The machine word reported to callers, e.g. `"drawing"`.
+    pub fn word(self) -> &'static str {
+        match self {
+            InspectTarget::Drawing => "drawing",
+            InspectTarget::Page(_) => "page",
+            InspectTarget::Scenes => "scenes",
+        }
+    }
+
+    /// The human label the inspector shows, so an off-page report always has
+    /// an understandable boundary: "Checking drawing", "Checking page crop
+    /// 1200×800" or "Checking scenes".
+    pub fn label(self) -> String {
+        match self {
+            InspectTarget::Drawing => "Checking drawing".to_owned(),
+            InspectTarget::Page(rect) => format!(
+                "Checking page crop {}\u{d7}{}",
+                rect[2].abs().round(),
+                rect[3].abs().round()
+            ),
+            InspectTarget::Scenes => "Checking scenes".to_owned(),
+        }
+    }
+}
+
 /// The result of one inspection: every finding found (capped), already filtered and
 /// sorted, plus the tallies a caller needs to page through them.
 #[derive(Clone, Debug)]
@@ -199,7 +246,14 @@ pub struct Report {
     /// are never capped, so this alone never blocks a finish.
     pub advisory_truncated: bool,
     pub elements_checked: usize,
-    /// The page rectangle findings were measured against.
+    /// The target findings were measured against. For an explicit page this
+    /// is that page; for a drawing it is the content bounds and for scenes
+    /// the union of the scene rectangles (see `page`).
+    pub target: InspectTarget,
+    /// The page rectangle findings were measured against. Kept for explicit
+    /// headless pages, where it is the draft's canvas exactly as before; for
+    /// a drawing target it is the content bounds, and for scenes the union
+    /// of the scene rectangles, so it is never an assumed page.
     pub page: Rect,
     /// Pixels per world unit at the assumed export size.
     pub export_scale: f32,
@@ -249,6 +303,8 @@ impl Report {
             .collect::<serde_json::Map<_, _>>();
         let mut out = json!({
             "page": geometry::report(self.page),
+            "target": self.target.word(),
+            "target_label": self.target.label(),
             "export_scale": r2(self.export_scale),
             "elements_checked": self.elements_checked,
             "blank": self.blank,
@@ -297,7 +353,15 @@ struct LabelInfo {
 
 struct Ctx<'a> {
     doc: &'a Document,
+    target: InspectTarget,
     page: Rect,
+    /// Scene rectangles [left, top, right, bottom] in replay order, shared by
+    /// the scene clipping and backdrop checks.
+    scene_rects: Vec<[f32; 4]>,
+    /// One geometry index for the whole inspection: connector labels and
+    /// crossings resolve their paths through it, exactly as the renderer does,
+    /// instead of rebuilding an index (or guessing a bounds centre) per element.
+    index: crate::geometry::Index<'a>,
     theme: Theme,
     by_id: HashMap<&'a str, usize>,
     /// [left, top, right, bottom] per element, rotation included.
@@ -493,6 +557,18 @@ fn point_at(a: Point, b: Point, t: f32) -> Point {
 /// This is the callable interface the editor panel and other non-MCP callers use:
 /// it has no MCP or draft state.
 pub fn inspect_document(document: &Document, page: Rect, options: &InspectOptions) -> Report {
+    inspect_document_for_target(document, InspectTarget::Page(page), options)
+}
+
+/// Inspect a whole document against an explicit [`InspectTarget`]: a drawing
+/// with no assumed page, a named page crop, or the drawing's scenes. This is
+/// the callable interface for UI builders; `inspect_document` above is the
+/// explicit-page form the headless service has always used.
+pub fn inspect_document_for_target(
+    document: &Document,
+    target: InspectTarget,
+    options: &InspectOptions,
+) -> Report {
     let theme = Theme::on_paper(
         options.paper.as_deref().or(document.meta.paper.as_deref()),
         options.dark,
@@ -511,9 +587,45 @@ pub fn inspect_document(document: &Document, page: Rect, options: &InspectOption
             [e.x, e.y, e.x + e.w, e.y + e.h]
         });
     }
+    // The rectangle the report names as its page: the explicit crop for a
+    // page target, the content bounds for a drawing, the scene union for
+    // scenes. It frames a blank result and the export scale; it is never
+    // treated as a boundary unless the target is an explicit page.
+    let scene_rects: Vec<[f32; 4]> = crate::scenes::scenes(document)
+        .iter()
+        .map(|s| s.rect)
+        .collect();
+    let content: Rect = {
+        let mut u: Option<Rect> = None;
+        for (i, e) in document.elements.iter().enumerate() {
+            if e.hidden || e.kind == "scene" {
+                continue;
+            }
+            let r = to_rect(bounds[i]);
+            u = Some(u.map_or(r, |acc| geometry::union(acc, r)));
+        }
+        u.unwrap_or([0.0, 0.0, 0.0, 0.0])
+    };
+    let scene_union: Rect = {
+        let mut u: Option<Rect> = None;
+        for r in &scene_rects {
+            let rect = to_rect(*r);
+            u = Some(u.map_or(rect, |acc| geometry::union(acc, rect)));
+        }
+        u.unwrap_or(content)
+    };
+    let page: Rect = match target {
+        InspectTarget::Page(rect) => rect,
+        InspectTarget::Drawing => content,
+        InspectTarget::Scenes => scene_union,
+    };
+    let (relevant_w, relevant_h) = relevant_dims(target, page, &scene_rects, content);
     let mut ctx = Ctx {
         doc: document,
+        target,
         page,
+        scene_rects,
+        index,
         theme,
         by_id,
         bounds,
@@ -523,7 +635,7 @@ pub fn inspect_document(document: &Document, page: Rect, options: &InspectOption
         advisory_truncated: false,
         findings: Vec::new(),
     };
-    let export_scale = export_scale_of(document, page, options);
+    let export_scale = export_scale_of(target, relevant_w, relevant_h, &ctx.scene_rects, options);
     let blank = !(0..document.elements.len()).any(|i| ctx.visible(i));
     if blank {
         ctx.push(Finding {
@@ -542,8 +654,14 @@ pub fn inspect_document(document: &Document, page: Rect, options: &InspectOption
     // and text clipping among them is blocking, so no cap may hide one.
     build_labels(&mut ctx);
     check_tables(&mut ctx);
-    if options.off_page {
+    // Off-page only means something against an explicit page crop. A drawing
+    // inspection has no assumed boundary, and a scene inspection judges
+    // clipping per scene below.
+    if options.off_page && matches!(target, InspectTarget::Page(_)) {
         check_off_page(&mut ctx);
+    }
+    if matches!(target, InspectTarget::Scenes) {
+        check_scene_clips(&mut ctx, considered);
     }
     check_overlaps(&mut ctx, considered);
     check_crossings(&mut ctx, considered);
@@ -551,7 +669,12 @@ pub fn inspect_document(document: &Document, page: Rect, options: &InspectOption
     check_contrast(&mut ctx, considered);
     check_scenes(&mut ctx);
     check_bindings(&mut ctx);
-    check_detail(&mut ctx, considered, export_scale, page);
+    check_detail(
+        &mut ctx,
+        considered,
+        export_scale,
+        relevant_w.max(relevant_h).max(1.0),
+    );
     let mut findings = ctx.findings;
     sort_findings(&mut findings);
     apply_filters(&mut findings, options);
@@ -563,8 +686,32 @@ pub fn inspect_document(document: &Document, page: Rect, options: &InspectOption
         truncated: ctx.truncated,
         advisory_truncated: ctx.advisory_truncated,
         elements_checked: considered,
+        target,
         page,
         export_scale,
+    }
+}
+
+/// The (width, height) detail-at-export is judged against for a target: the
+/// page crop itself, the drawing's content bounds, or the largest scene (a
+/// scene export shows one scene at a time). Never an unrelated rectangle.
+fn relevant_dims(
+    target: InspectTarget,
+    page: Rect,
+    scene_rects: &[[f32; 4]],
+    content: Rect,
+) -> (f32, f32) {
+    let largest_scene = scene_rects
+        .iter()
+        .map(|r| ((r[2] - r[0]).abs(), (r[3] - r[1]).abs()))
+        .filter(|(w, h)| *w > 0.0 && *h > 0.0)
+        .max_by(|a, b| a.0.max(a.1).total_cmp(&b.0.max(b.1)));
+    match target {
+        InspectTarget::Drawing => (content[2].abs().max(1.0), content[3].abs().max(1.0)),
+        InspectTarget::Scenes => {
+            largest_scene.unwrap_or((page[2].abs().max(1.0), page[3].abs().max(1.0)))
+        }
+        InspectTarget::Page(_) => (page[2].abs().max(1.0), page[3].abs().max(1.0)),
     }
 }
 
@@ -580,25 +727,34 @@ pub fn inspect_draft(draft: &Draft, options: &InspectOptions) -> Report {
     inspect_document(&draft.document, draft.canvas, &opts)
 }
 
-fn export_scale_of(document: &Document, page: Rect, options: &InspectOptions) -> f32 {
-    let (w, h) = (page[2].abs().max(1.0), page[3].abs().max(1.0));
+fn export_scale_of(
+    target: InspectTarget,
+    relevant_w: f32,
+    relevant_h: f32,
+    scene_rects: &[[f32; 4]],
+    options: &InspectOptions,
+) -> f32 {
     let mut scale: Option<f32> = None;
     if let Some(ew) = options.export_width {
-        scale = Some(scale.map_or(ew / w, |s: f32| s.min(ew / w)));
+        scale = Some(scale.map_or(ew / relevant_w, |s: f32| s.min(ew / relevant_w)));
     }
     if let Some(eh) = options.export_height {
-        scale = Some(scale.map_or(eh / h, |s: f32| s.min(eh / h)));
+        scale = Some(scale.map_or(eh / relevant_h, |s: f32| s.min(eh / relevant_h)));
     }
     scale.unwrap_or_else(|| {
         // With no export size named, a drawing with scenes is exported a scene
         // at a time (slides, per-scene crops), so judge detail at the largest
-        // scene rather than the whole strip of slides.
-        let scene_dims = crate::scenes::scenes(document)
+        // scene rather than the whole strip of slides. A drawing target with
+        // no scenes judges its own content bounds.
+        let scene_dims = scene_rects
             .iter()
-            .map(|s| ((s.rect[2] - s.rect[0]).abs(), (s.rect[3] - s.rect[1]).abs()))
+            .map(|r| ((r[2] - r[0]).abs(), (r[3] - r[1]).abs()))
             .filter(|(sw, sh)| *sw > 0.0 && *sh > 0.0)
             .max_by(|a, b| a.0.max(a.1).total_cmp(&b.0.max(b.1)));
-        let (w, h) = scene_dims.unwrap_or((w, h));
+        let (w, h) = match target {
+            InspectTarget::Page(_) => scene_dims.unwrap_or((relevant_w, relevant_h)),
+            _ => (relevant_w, relevant_h),
+        };
         (DEFAULT_EXPORT_LONG / w.max(h).max(1.0)).min(1.0)
     })
 }
@@ -834,7 +990,18 @@ fn connector_label(ctx: &mut Ctx, i: usize, e: &Element, content: &str, centre: 
         weight: 500.0,
     };
     let width = 180.0_f32.max(look.size * 8.0);
-    let Some(placed) = text::place_on_line_text(e, content, centre) else {
+    // The renderer centres a connector label on the midpoint *along the
+    // resolved path* (bindings, routing and rounded corners included), which
+    // for an elbow or a curve is nowhere near the bounding-box centre. Judge
+    // the label where it is actually drawn, sharing the one geometry index.
+    let path = crate::geometry::arrow_points_with(&ctx.index, e);
+    let middle = if path.len() >= 2 {
+        let total = crate::geometry::path_length(&path);
+        crate::geometry::along(&path, total / 2.0)
+    } else {
+        centre
+    };
+    let Some(placed) = text::place_on_line_text(e, content, middle) else {
         return;
     };
     let whole = text::wrap(content, look, width, 1000);
@@ -844,7 +1011,7 @@ fn connector_label(ctx: &mut Ctx, i: usize, e: &Element, content: &str, centre: 
             code: "text_clipped".into(),
             severity: Severity::Blocking,
             ids: vec![e.id.clone()],
-            at: Some(centre),
+            at: Some(middle),
             rect: Some(label_rect),
             say: format!(
                 "The label on {} is cut: a connector label shows at most {} lines, but this one needs {}. Shorten the label.",
@@ -864,7 +1031,7 @@ fn connector_label(ctx: &mut Ctx, i: usize, e: &Element, content: &str, centre: 
             code: "text_awkward_wrap".into(),
             severity: Severity::Warning,
             ids: vec![e.id.clone()],
-            at: Some(centre),
+            at: Some(middle),
             rect: Some(label_rect),
             say: format!(
                 "A long word in the label on {} is split across lines. Shorten the word.",
@@ -966,9 +1133,15 @@ fn check_tables(ctx: &mut Ctx) {
     }
 }
 
-/// Visible content reaching outside the page, as one aggregated finding (the code the
-/// older off-canvas warning used), with a per-element move fix.
+/// Visible content reaching outside an explicit page crop, as one aggregated
+/// finding (the code the older off-canvas warning used). There is deliberately
+/// no bulk-move fix: piling a whole composition into the page would destroy
+/// the layout. The remedy names what is cut and prefers changing the crop or
+/// page, or repairing one chosen element at a time.
 fn check_off_page(ctx: &mut Ctx) {
+    if !matches!(ctx.target, InspectTarget::Page(_)) {
+        return;
+    }
     let considered = ctx.doc.elements.len();
     let page_r = ctx.page[0] + ctx.page[2];
     let page_b = ctx.page[1] + ctx.page[3];
@@ -1019,7 +1192,6 @@ fn check_off_page(ctx: &mut Ctx) {
     }
     let first = offenders[0];
     let mut elements: Vec<Value> = Vec::new();
-    let mut moves: Vec<Value> = Vec::new();
     let mut union = to_rect(first.1);
     for &(i, grown, by) in &offenders {
         union = geometry::union(union, to_rect(grown));
@@ -1030,10 +1202,12 @@ fn check_off_page(ctx: &mut Ctx) {
                 "move_by": [r2(by[0]), r2(by[1])],
             }));
         }
-        if moves.len() < 12 {
-            moves.push(json!({"ids": [ctx.doc.elements[i].id], "by": [r2(by[0]), r2(by[1])]}));
-        }
     }
+    let cut: Vec<String> = offenders
+        .iter()
+        .take(12)
+        .map(|&(i, _, _)| ctx.doc.elements[i].id.clone())
+        .collect();
     ctx.push(Finding {
         code: "off_canvas".into(),
         severity: Severity::Blocking,
@@ -1045,14 +1219,81 @@ fn check_off_page(ctx: &mut Ctx) {
         at: Some(centre_of(to_rect(first.1))),
         rect: Some(union),
         say: format!(
-            "{} element{} run off the page {:?}. Move them back inside, unless they are meant to bleed off the edge.",
+            "{} element{} run off the page {:?} and will be cut there: {}. Change the page or crop to include them, or repair one at a time, unless they are meant to bleed off the edge.",
             offenders.len(),
             if offenders.len() == 1 { "" } else { "s" },
-            geometry::report(ctx.page)
+            geometry::report(ctx.page),
+            cut.join(", ")
         ),
-        fix: json!({"tool": "revise", "move": moves}),
+        fix: json!({"action": format!(
+            "Content cut by the page {:?}: {}. Prefer changing the page or export crop to include it, or repair one element at a time; there is no bulk move that piles a whole composition into the page.",
+            geometry::report(ctx.page),
+            cut.join(", ")
+        )}),
         details: json!({"count": offenders.len(), "elements": elements}),
     });
+}
+
+/// Elements that reach past the scene a scene/slide export puts them in.
+/// Judged per scene (the actual rectangle `scenes::assign` assigns them to)
+/// with stroke/edge tolerance, and only ever advisory: deliberate bleed past
+/// a slide edge is a common design choice, and content in no scene is the
+/// separate `scene_unassigned` note, not a clipping fault.
+fn check_scene_clips(ctx: &mut Ctx, considered: usize) {
+    if ctx.scene_rects.is_empty() {
+        return;
+    }
+    let scenes = crate::scenes::scenes(ctx.doc);
+    let assigned = crate::scenes::assign(ctx.doc, &scenes);
+    for i in 0..considered.min(assigned.len()) {
+        if !ctx.visible(i) || ctx.doc.elements[i].pin {
+            continue;
+        }
+        let Some(si) = assigned[i] else { continue };
+        let Some(scene) = scenes.get(si) else {
+            continue;
+        };
+        let e = &ctx.doc.elements[i];
+        let b = ctx.bounds[i];
+        let tolerance = 2.0 + (e.style.stroke_width.max(0.0) / 2.0);
+        let over = [
+            scene.rect[0] - b[0],
+            scene.rect[1] - b[1],
+            b[2] - scene.rect[2],
+            b[3] - scene.rect[3],
+        ];
+        if over.iter().all(|o| *o <= tolerance) {
+            continue;
+        }
+        let rect = to_rect(b);
+        let centre = centre_of(rect);
+        let at = [
+            centre[0].clamp(scene.rect[0], scene.rect[2]),
+            centre[1].clamp(scene.rect[1], scene.rect[3]),
+        ];
+        ctx.push(Finding {
+            code: "scene_clip".into(),
+            severity: Severity::Info,
+            ids: vec![e.id.clone()],
+            at: Some(at),
+            rect: Some(rect),
+            say: format!(
+                "{} reaches {} past the edge of scene {}, so a slide or scene export cuts it there. Shrink or move it inside the scene, or keep the bleed on purpose.",
+                e.id,
+                over.iter().copied().fold(0.0_f32, f32::max).round(),
+                scene.id
+            ),
+            fix: json!({"action": format!(
+                "{} extends past scene {}. Move or shrink that one element inside the scene, change the scene rectangle, or accept the bleed.",
+                e.id, scene.id
+            )}),
+            details: json!({
+                "scene": scene.id,
+                "overflow": over.iter().map(|o| r2(o.max(0.0))).collect::<Vec<_>>(),
+                "tolerance": r2(tolerance),
+            }),
+        });
+    }
 }
 
 fn fill_bg(ctx: &Ctx, e: &Element) -> Color {
@@ -1338,6 +1579,30 @@ fn check_overlaps(ctx: &mut Ctx, considered: usize) {
     }
 }
 
+/// Whether element `j` is a clear backdrop for connector `conn`: drawn behind
+/// it, matching a scene's bounds edge for edge (within a few units), and
+/// containing the connector's whole path. Merely being large or containing
+/// the path is not enough — a connector through a real node still warns.
+fn is_scene_backdrop(ctx: &Ctx, j: usize, conn: usize, conn_bounds: [f32; 4]) -> bool {
+    if j >= conn {
+        return false;
+    }
+    let b = ctx.bounds[j];
+    let on_scene = ctx.scene_rects.iter().any(|s| {
+        (b[0] - s[0]).abs() <= 4.0
+            && (b[1] - s[1]).abs() <= 4.0
+            && (b[2] - s[2]).abs() <= 4.0
+            && (b[3] - s[3]).abs() <= 4.0
+    });
+    if !on_scene {
+        return false;
+    }
+    conn_bounds[0] >= b[0] - 2.0
+        && conn_bounds[1] >= b[1] - 2.0
+        && conn_bounds[2] <= b[2] + 2.0
+        && conn_bounds[3] <= b[3] + 2.0
+}
+
 /// Connector-against-connector crossings and connectors passing through unrelated
 /// boxes. Both are warnings with a reroute fix; crossing at a shared junction or at
 /// a bound end's own box is expected and skipped.
@@ -1356,10 +1621,12 @@ fn check_crossings(ctx: &mut Ctx, considered: usize) {
         if !matches!(e.kind.as_str(), "arrow" | "line") {
             continue;
         }
-        let lines: Vec<Vec<Point>> = geometry::lines(ctx.doc, e)
-            .into_iter()
-            .filter(|l| l.len() >= 2)
-            .collect();
+        let resolved = crate::geometry::arrow_points_with(&ctx.index, e);
+        let lines: Vec<Vec<Point>> = if resolved.len() >= 2 {
+            vec![resolved]
+        } else {
+            Vec::new()
+        };
         if lines.is_empty() {
             continue;
         }
@@ -1497,6 +1764,14 @@ fn check_crossings(ctx: &mut Ctx, considered: usize) {
             if target_inside {
                 continue;
             }
+            // A clear backdrop is not a box the connector wrongly passes
+            // through: a behind-the-content rectangle that matches a scene's
+            // bounds and contains the whole path is the slide the connector
+            // is drawn on. Anything else containing the path (a real panel
+            // or node) still warns below.
+            if is_scene_backdrop(ctx, j, conn.idx, conn.bounds) {
+                continue;
+            }
             let b = ctx.bounds[j];
             let shrunk = [
                 b[0] + ((b[2] - b[0]) * 0.12).max(2.0),
@@ -1577,18 +1852,26 @@ fn check_crossings(ctx: &mut Ctx, considered: usize) {
                 }
                 push(&mut points, detour_exit);
                 points.extend_from_slice(&line[si + 1..]);
+                // Go to and repair are about where the path actually enters
+                // the box, not the box's whole bounds (which, for a slide
+                // background, would frame an entire slide).
+                let near_entry: Rect = [entry[0] - 24.0, entry[1] - 24.0, 48.0, 48.0];
                 ctx.push(Finding {
                     code: "connector_crosses_shape".into(),
                     severity: Severity::Warning,
                     ids: vec![e.id.clone(), other.id.clone()],
                     at: Some(entry),
-                    rect: Some(to_rect(b)),
+                    rect: Some(near_entry),
                     say: format!(
                         "{} passes through {}, which it is not attached to. Reroute it around the box.",
                         e.id, other.id
                     ),
                     fix: json!({"tool": "revise", "replace": [{"id": e.id, "points": points_json(&points)}]}),
-                    details: json!({"inside_length": r2(inside)}),
+                    details: json!({
+                        "inside_length": r2(inside),
+                        "box": other.id,
+                        "box_rect": geometry::report(to_rect(b)),
+                    }),
                 });
             }
         }
@@ -2082,8 +2365,8 @@ fn nearest_box(ctx: &Ctx, from: usize, centre: Point) -> Option<String> {
 
 /// Detail that disappears or clogs at the assumed export size: text projected under
 /// six pixels, hairline strokes, and strokes sampled far denser than their length.
-fn check_detail(ctx: &mut Ctx, considered: usize, export_scale: f32, page: Rect) {
-    let page_long = page[2].abs().max(page[3].abs()).max(1.0);
+fn check_detail(ctx: &mut Ctx, considered: usize, export_scale: f32, relevant_long: f32) {
+    let page_long = relevant_long.max(1.0);
     for i in 0..considered {
         if !ctx.visible(i) {
             continue;
@@ -2435,8 +2718,24 @@ mod tests {
         let report = inspect(&mut d);
         let finding = find_ids(&report, "off_canvas", &["edge"]).expect("off page");
         assert_eq!(finding["severity"], "blocking", "{finding}");
-        let finding = finding.clone();
-        apply_fix(&mut d, &finding);
+        // No aggregate bulk move is offered: the remedy is advice in words
+        // naming the cut content, never a revise that piles the drawing
+        // into the page. An individual repair still clears it.
+        assert!(
+            finding["fix"].get("tool").is_none(),
+            "off-canvas must not offer a bulk move: {finding}"
+        );
+        assert!(
+            finding["fix"]["action"]
+                .as_str()
+                .is_some_and(|a| a.contains("edge")),
+            "{finding}"
+        );
+        run(
+            &mut d,
+            "revise",
+            json!({"move": [{"ids": ["edge"], "by": [100.0, -100.0]}]}),
+        );
         let report = inspect(&mut d);
         assert!(
             find_ids(&report, "off_canvas", &["edge"]).is_none(),
@@ -2737,6 +3036,368 @@ mod tests {
         let mut live = Draft::new(Document::default(), 0, Profile::Live, Mode::Annotate);
         let report = run(&mut live, "inspect", json!({}));
         assert_eq!(report["blank"], true, "{report}");
+    }
+
+    fn el(kind: &str, id: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = Element::new(kind, x, y);
+        e.id = id.into();
+        (e.x, e.y, e.w, e.h) = (x, y, w, h);
+        e
+    }
+
+    fn find_pair<'a>(report: &'a Report, code: &str, a: &str, b: &str) -> Option<&'a Finding> {
+        report.findings.iter().find(|f| {
+            f.code == code && f.ids.iter().any(|i| i == a) && f.ids.iter().any(|i| i == b)
+        })
+    }
+
+    /// A synthetic six-slide deck: scene-matching backgrounds behind their
+    /// content, a connector drawn on the first slide's background, a real
+    /// node crossing, a large non-scene panel a connector passes through,
+    /// one intentional bleed past a scene edge, and one unassigned element
+    /// far beyond any 1200x800 rectangle.
+    fn six_scene_deck() -> Document {
+        let mut doc = Document::default();
+        let scene_xy = |n: usize| (((n - 1) % 3) as f32 * 1700.0, ((n - 1) / 3) as f32 * 1100.0);
+        for n in 1..=6 {
+            let (x, y) = scene_xy(n);
+            doc.elements
+                .push(el("scene", &format!("s{n}"), x, y, 1600.0, 900.0));
+        }
+        for n in 1..=6 {
+            let (x, y) = scene_xy(n);
+            doc.elements
+                .push(el("rect", &format!("bg{n}"), x, y, 1600.0, 900.0));
+        }
+        // Slide 1 content over bg1, with a bound connector between them.
+        doc.elements
+            .push(el("rect", "a1", 100.0, 120.0, 200.0, 90.0));
+        doc.elements
+            .push(el("rect", "a2", 700.0, 500.0, 200.0, 90.0));
+        // Unbound, so only the backdrop rule itself can spare bg1: the
+        // bound-inside exemption cannot apply without bindings.
+        let mut rel = el("arrow", "rel", 0.0, 0.0, 800.0, 470.0);
+        rel.points = vec![[300.0, 165.0], [700.0, 545.0]];
+        rel.style.route = crate::scene::Route::Elbow;
+        doc.elements.push(rel);
+        // Slide 3: a connector through a real node (must still warn).
+        doc.elements
+            .push(el("rect", "p", 3500.0, 300.0, 160.0, 80.0));
+        doc.elements
+            .push(el("rect", "mid", 3850.0, 290.0, 180.0, 100.0));
+        doc.elements
+            .push(el("rect", "q", 4300.0, 300.0, 160.0, 80.0));
+        let mut thru = el("arrow", "thru", 0.0, 0.0, 960.0, 80.0);
+        thru.points = vec![[3660.0, 340.0], [4300.0, 340.0]];
+        thru.bindings = Some(crate::scene::Bindings {
+            start_id: Some("p".into()),
+            end_id: Some("q".into()),
+            ..Default::default()
+        });
+        doc.elements.push(thru);
+        // A large panel that matches no scene: a connector across it warns.
+        let (sx, sy) = scene_xy(4);
+        doc.elements
+            .push(el("rect", "panel", sx + 100.0, sy + 100.0, 1200.0, 700.0));
+        doc.elements
+            .push(el("rect", "in1", sx + 200.0, sy + 400.0, 160.0, 80.0));
+        doc.elements
+            .push(el("rect", "in2", sx + 1000.0, sy + 400.0, 160.0, 80.0));
+        // Unbound across the panel interior: no bound-end exemption, and
+        // the panel matches no scene, so the backdrop rule cannot spare it.
+        let mut across = el("arrow", "across", 0.0, 0.0, 1000.0, 80.0);
+        across.points = vec![[sx + 150.0, sy + 440.0], [sx + 1150.0, sy + 440.0]];
+        doc.elements.push(across);
+        // Intentional bleed: centred in scene 2, reaching 80 past its edge.
+        let (x2, y2) = scene_xy(2);
+        doc.elements
+            .push(el("rect", "bleed", x2 + 1520.0, y2 + 300.0, 160.0, 80.0));
+        // Unassigned content beyond every scene (and beyond 1200x800).
+        doc.elements
+            .push(el("rect", "stray", 9000.0, 9000.0, 160.0, 80.0));
+        doc
+    }
+
+    #[test]
+    fn six_scene_deck_has_no_false_1200x800_blocker_or_background_crossing() {
+        let doc = six_scene_deck();
+        // Drawing target: no assumed page, so nothing is off-page.
+        let drawing =
+            inspect_document_for_target(&doc, InspectTarget::Drawing, &InspectOptions::default());
+        assert_eq!(drawing.target.word(), "drawing");
+        assert_eq!(drawing.target.label(), "Checking drawing");
+        assert!(
+            drawing.findings.iter().all(|f| f.code != "off_canvas"),
+            "drawing inspection must not assume a 1200x800 page: {:?}",
+            drawing
+                .findings
+                .iter()
+                .filter(|f| f.code == "off_canvas")
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            find_pair(&drawing, "connector_crosses_shape", "rel", "bg1").is_none(),
+            "a connector on its own scene background is not crossing it"
+        );
+        assert!(find_pair(&drawing, "connector_crosses_shape", "thru", "mid").is_some());
+        assert!(
+            find_pair(&drawing, "connector_crosses_shape", "across", "panel").is_some(),
+            "a large containing panel that matches no scene still warns"
+        );
+        // Scenes target: per-scene judgement, bleed advisory, stray unassigned.
+        let scenes =
+            inspect_document_for_target(&doc, InspectTarget::Scenes, &InspectOptions::default());
+        assert_eq!(scenes.target.label(), "Checking scenes");
+        assert!(
+            scenes.findings.iter().all(|f| f.code != "off_canvas"),
+            "scene inspection has no page blocker: {:?}",
+            scenes
+                .findings
+                .iter()
+                .filter(|f| f.code == "off_canvas")
+                .collect::<Vec<_>>()
+        );
+        assert!(find_pair(&scenes, "connector_crosses_shape", "rel", "bg1").is_none());
+        assert!(find_pair(&scenes, "connector_crosses_shape", "thru", "mid").is_some());
+        assert!(find_pair(&scenes, "connector_crosses_shape", "across", "panel").is_some());
+        let bleed = scenes
+            .findings
+            .iter()
+            .find(|f| f.code == "scene_clip" && f.ids == ["bleed"])
+            .expect("bleed past its scene edge is reported");
+        assert_eq!(bleed.severity, Severity::Info, "{bleed:?}");
+        assert!(
+            scenes
+                .findings
+                .iter()
+                .all(|f| !(f.code == "scene_clip" && f.ids.iter().any(|i| i.starts_with("bg")))),
+            "scene-matching backgrounds are not clipped by their own scene"
+        );
+        let stray = scenes
+            .findings
+            .iter()
+            .find(|f| f.code == "scene_unassigned")
+            .expect("unassigned advisory");
+        assert_eq!(stray.severity, Severity::Info);
+        assert!(stray.ids.iter().any(|i| i == "stray"), "{stray:?}");
+        assert!(stray.say.contains("closing overview"), "{}", stray.say);
+        // Explicit page target: the real 1200x800 crop blocks, with advice
+        // in words (no bulk move), and the background crossing stays gone.
+        let page = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        assert_eq!(page.target.label(), "Checking page crop 1200\u{d7}800");
+        let off = page
+            .findings
+            .iter()
+            .find(|f| f.code == "off_canvas")
+            .expect("real explicit-page overrun is blocking");
+        assert_eq!(off.severity, Severity::Blocking);
+        assert!(
+            off.fix.get("tool").is_none(),
+            "no aggregate bulk move is offered: {off:?}"
+        );
+        assert!(off.details["count"].as_u64().unwrap() > 1, "{off:?}");
+        assert!(find_pair(&page, "connector_crosses_shape", "rel", "bg1").is_none());
+        assert!(find_pair(&page, "connector_crosses_shape", "thru", "mid").is_some());
+        // Headless finish over an explicit canvas still refuses, and its
+        // warning carries the advice fix, not a destructive bulk move.
+        let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Diagram);
+        d.canvas = [0.0, 0.0, 1200.0, 800.0];
+        d.looks = 1;
+        let done = run(&mut d, "finish", json!({}));
+        assert_eq!(done["finished"], false, "{done}");
+        let warning = done["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["code"] == "off_canvas")
+            .expect("finish reports the page overrun");
+        assert!(
+            warning["fix"].get("tool").is_none(),
+            "finish must not recommend a bulk move: {warning}"
+        );
+    }
+
+    fn arc_midpoint(doc: &Document, id: &str) -> Point {
+        let index = crate::geometry::Index::new(doc);
+        let e = doc.elements.iter().find(|e| e.id == id).unwrap();
+        let path = crate::geometry::arrow_points_with(&index, e);
+        let total = crate::geometry::path_length(&path);
+        crate::geometry::along(&path, total / 2.0)
+    }
+
+    fn labelled_box(id: &str, cx: f32, cy: f32, label: &str) -> Element {
+        let mut e = el("rect", id, cx - 100.0, cy - 40.0, 200.0, 80.0);
+        e.label = Some(label.into());
+        e
+    }
+
+    #[test]
+    fn elbow_connector_label_is_judged_at_its_arc_midpoint_not_bounds_centre() {
+        let mut doc = Document::default();
+        let mut a = el("rect", "a", 100.0, 100.0, 120.0, 60.0);
+        a.label = Some("Alpha".into());
+        let mut b = el("rect", "b", 620.0, 440.0, 120.0, 60.0);
+        b.label = Some("Beta".into());
+        let mut eval = el("arrow", "eval", 0.0, 0.0, 740.0, 500.0);
+        eval.points = vec![[220.0, 130.0], [220.0, 500.0], [620.0, 470.0]];
+        eval.style.route = crate::scene::Route::Elbow;
+        eval.label = Some("evaluate".into());
+        eval.bindings = Some(crate::scene::Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("b".into()),
+            ..Default::default()
+        });
+        doc.elements.push(a);
+        doc.elements.push(b);
+        doc.elements.push(eval);
+        let mid = arc_midpoint(&doc, "eval");
+        // A box whose label sits over the resolved path's bounds centre
+        // (where the old bounds-centre placement wrongly put the label).
+        // For this L-shaped elbow the arc midpoint is far from that centre.
+        let index = crate::geometry::Index::new(&doc);
+        let eb = crate::geometry::bounds(
+            &index,
+            doc.elements.iter().find(|e| &e.id == "eval").unwrap(),
+        );
+        let centre = [(eb[0] + eb[2]) / 2.0, (eb[1] + eb[3]) / 2.0];
+        assert!(
+            geometry::distance(mid, centre) > 80.0,
+            "fixture: arc midpoint {mid:?} must differ from bounds centre {centre:?}"
+        );
+        doc.elements
+            .push(labelled_box("cover", centre[0], centre[1], "Gamma gamma"));
+        let report = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        assert!(
+            find_pair(&report, "label_overlap", "eval", "cover").is_none(),
+            "no false overlap at the bounds centre: {:?}",
+            report
+                .findings
+                .iter()
+                .filter(|f| f.code == "label_overlap")
+                .collect::<Vec<_>>()
+        );
+        // ... while a real collision at the arc midpoint is still found.
+        doc.elements
+            .push(labelled_box("hit", mid[0], mid[1], "Delta delta"));
+        let report = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        assert!(
+            find_pair(&report, "label_overlap", "eval", "hit").is_some(),
+            "real label collision at the arc midpoint: {:?}",
+            report
+                .findings
+                .iter()
+                .filter(|f| f.code == "label_overlap")
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn straight_curved_and_rotated_connector_labels_collide_where_drawn() {
+        // Straight, bound: midpoint is the chord centre; a box there collides.
+        let mut doc = Document::default();
+        doc.elements
+            .push(el("rect", "l", 100.0, 700.0, 120.0, 60.0));
+        doc.elements
+            .push(el("rect", "r", 500.0, 700.0, 120.0, 60.0));
+        let mut flow = el("arrow", "flow", 0.0, 0.0, 400.0, 60.0);
+        flow.points = vec![[220.0, 730.0], [500.0, 730.0]];
+        flow.label = Some("flows".into());
+        flow.bindings = Some(crate::scene::Bindings {
+            start_id: Some("l".into()),
+            end_id: Some("r".into()),
+            ..Default::default()
+        });
+        doc.elements.push(flow);
+        let mid = arc_midpoint(&doc, "flow");
+        doc.elements
+            .push(labelled_box("shot", mid[0], mid[1], "Target text"));
+        let report = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        assert!(
+            find_pair(&report, "label_overlap", "flow", "shot").is_some(),
+            "straight connector real collision"
+        );
+        // Curved, bound: the arc midpoint bows away from the chord centre,
+        // and judging there still finds a real collision.
+        let mut doc = Document::default();
+        doc.elements
+            .push(el("rect", "l2", 100.0, 100.0, 120.0, 60.0));
+        doc.elements
+            .push(el("rect", "r2", 500.0, 400.0, 120.0, 60.0));
+        let mut bend = el("arrow", "bend", 0.0, 0.0, 620.0, 460.0);
+        bend.points = vec![[220.0, 130.0], [500.0, 430.0]];
+        bend.style.route = crate::scene::Route::Curved;
+        bend.label = Some("curves".into());
+        bend.bindings = Some(crate::scene::Bindings {
+            start_id: Some("l2".into()),
+            end_id: Some("r2".into()),
+            ..Default::default()
+        });
+        doc.elements.push(bend);
+        let mid = arc_midpoint(&doc, "bend");
+        doc.elements
+            .push(labelled_box("shot2", mid[0], mid[1], "Target text"));
+        let report = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        assert!(
+            find_pair(&report, "label_overlap", "bend", "shot2").is_some(),
+            "curved connector real collision at its arc midpoint {mid:?}"
+        );
+        // Rotated, unbound elbow: rotation moves the arc midpoint away from
+        // the bounds centre. Nothing collides at the centre; a real box at
+        // the rotated midpoint does collide.
+        let mut doc = Document::default();
+        let mut spin = el("arrow", "spin", 100.0, 300.0, 300.0, 200.0);
+        spin.points = vec![[0.0, 0.0], [300.0, 0.0], [300.0, 200.0]];
+        spin.rotation = 90.0;
+        spin.label = Some("spins".into());
+        doc.elements.push(spin);
+        let mid = arc_midpoint(&doc, "spin");
+        let centre = [250.0, 400.0];
+        assert!(
+            geometry::distance(mid, centre) > 40.0,
+            "fixture: rotated arc midpoint {mid:?} differs from centre {centre:?}"
+        );
+        doc.elements
+            .push(labelled_box("away", centre[0], centre[1], "Elsewhere"));
+        let report = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        assert!(
+            find_pair(&report, "label_overlap", "spin", "away").is_none(),
+            "rotated label is not judged at the bounds centre"
+        );
+        doc.elements
+            .push(labelled_box("hit3", mid[0], mid[1], "Target text"));
+        let report = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        assert!(
+            find_pair(&report, "label_overlap", "spin", "hit3").is_some(),
+            "rotated connector real collision at its arc midpoint {mid:?}"
+        );
     }
 
     #[test]
