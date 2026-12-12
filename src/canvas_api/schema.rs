@@ -1954,10 +1954,9 @@ mod tests {
                             &mut host,
                         );
                         assert!(!made.error, "components setup shapes: {}", made.value);
-                        // Seed the Button master directly in the draft document: the
-                        // components tool refuses master-only ops in editor/live
-                        // drafts (the element patch cannot carry them to the window),
-                        // and this setup is preparing state, not testing that op.
+                        // Seed the Button master as pre-existing state, then align
+                        // the base so the example's own patch carries no library
+                        // change: the setup is preparing state, not testing that op.
                         crate::components::create_master(
                             draft.document_mut(),
                             "Button",
@@ -1965,6 +1964,7 @@ mod tests {
                             Vec::new(),
                         )
                         .unwrap_or_else(|e| panic!("components setup: {e}"));
+                        draft.base = draft.document.clone();
                     }
                     if name == "chart_edit" {
                         // The example edits a chart, so the drawing it runs against has c1.

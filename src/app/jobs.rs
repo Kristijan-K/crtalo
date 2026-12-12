@@ -856,10 +856,18 @@ impl AppState {
     pub(super) fn apply_run_commit(&mut self, pending: PendingCommit) {
         let before = self.store.document.clone();
         let now = Instant::now();
-        match pending
-            .scope
-            .commit_rebased(&mut self.store, &pending.base, &pending.patch)
+        // A library-changing result commits only under the whole-drawing
+        // claim this window granted the job (its registry entry and retained
+        // area), not on the scope the run carries: a scoped run that somehow
+        // produced a library patch is refused whole, and lands nothing.
+        let result = match self.library_claim_refusal(pending.claim, &pending.patch, &pending.base)
         {
+            Some(message) => Err(message),
+            None => pending
+                .scope
+                .commit_rebased(&mut self.store, &pending.base, &pending.patch),
+        };
+        match result {
             Ok(changed) => {
                 if changed {
                     self.changes = super::changes::between(&before, &self.store.document);

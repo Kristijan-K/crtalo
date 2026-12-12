@@ -97,6 +97,9 @@ pub(super) fn edit_content(draft: &mut Draft, arguments: &Value, host: &mut dyn 
         summary: summary.to_owned(),
         delete_ids: Vec::new(),
         upsert_elements: upsert,
+        components: None,
+        tokens: None,
+        named_styles: None,
     };
     if let Err(message) = draft.scope.check(&draft.base, &patch) {
         return Ok(ToolResult::error(message));

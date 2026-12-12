@@ -1121,6 +1121,84 @@ pub struct Patch {
     pub delete_ids: Vec<String>,
     #[serde(default)]
     pub upsert_elements: Vec<Element>,
+    /// The component masters after this patch, or None to leave the drawing's
+    /// masters as they are. Legacy element-only patches carry None everywhere
+    /// here and apply exactly as they always did; a library-only change carries
+    /// Some (possibly an empty list) and no elements, so it is never a no-op.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub components: Option<Vec<crate::components::ComponentMaster>>,
+    /// The design tokens after this patch, or None to leave them unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tokens: Option<Vec<crate::components::DesignToken>>,
+    /// The named styles after this patch, or None to leave them unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named_styles: Option<Vec<crate::components::NamedStyle>>,
+}
+
+impl Patch {
+    /// Whether this patch changes any part of the component library (masters,
+    /// tokens or named styles) relative to `base`.
+    pub fn library_differs_from(&self, base: &Document) -> bool {
+        self.components
+            .as_ref()
+            .is_some_and(|c| *c != base.components)
+            || self.tokens.as_ref().is_some_and(|t| *t != base.tokens)
+            || self
+                .named_styles
+                .as_ref()
+                .is_some_and(|s| *s != base.named_styles)
+    }
+
+    /// Whether the patch's elements were derived from `base`'s component
+    /// library: an instance or styled element (a component link, a style
+    /// reference, a binding to a named port), or the deletion of one. Such a
+    /// result rests on the masters, tokens and styles it was drawn against.
+    pub fn depends_on_library(&self, base: &Document) -> bool {
+        if self.upsert_elements.iter().any(element_uses_library) {
+            return true;
+        }
+        let deleted: HashSet<&str> = self.delete_ids.iter().map(String::as_str).collect();
+        base.elements
+            .iter()
+            .filter(|e| deleted.contains(e.id.as_str()))
+            .any(element_uses_library)
+    }
+
+    /// Whether rebasing this patch onto `current` would ride over a library
+    /// change made since `base`: the patch changes or rests on the library, so
+    /// all three sections must still be as `base` had them. An unrelated
+    /// element-only patch never conflicts here.
+    pub fn library_conflict(&self, current: &Document, base: &Document) -> bool {
+        if !self.library_differs_from(base) && !self.depends_on_library(base) {
+            return false;
+        }
+        current.components != base.components
+            || current.tokens != base.tokens
+            || current.named_styles != base.named_styles
+    }
+
+    /// Why a patch that changes the component library must not commit without
+    /// an actual whole-drawing claim, or None when it may. `whole_claim` is
+    /// the caller's word for that claim (an `Area::Whole` the window itself
+    /// holds), never a scope the patch or the run merely asserts.
+    pub fn library_claim_refusal(&self, base: &Document, whole_claim: bool) -> Option<String> {
+        (self.library_differs_from(base) && !whole_claim).then(|| {
+            "Changing component masters, tokens or named styles needs a claim on the whole \
+             drawing; this request's claim is part of it, so nothing was changed"
+                .to_owned()
+        })
+    }
+}
+
+/// Whether an element rests on the component library: it is part of an
+/// instance, carries a named style, or is bound to a named connection point.
+fn element_uses_library(element: &Element) -> bool {
+    element.component.is_some()
+        || element.style_ref.is_some()
+        || element
+            .bindings
+            .as_ref()
+            .is_some_and(|b| b.start_port.is_some() || b.end_port.is_some())
 }
 
 pub struct Store {
@@ -1224,6 +1302,14 @@ impl Store {
     /// `base` had them: an unrelated edit made meanwhile is kept, and the revision is not checked.
     /// Returns whether anything changed.
     pub fn patch_rebased(&mut self, patch: &Patch, base: &Document) -> Result<bool, String> {
+        // A patch that changes or rests on the component library was drawn
+        // against `base`'s masters, tokens and styles: if any of those moved
+        // since, landing it would silently overwrite the newer library.
+        if patch.library_conflict(&self.document, base) {
+            return Err(
+                "Component masters, tokens or named styles changed while AI was working".into(),
+            );
+        }
         let current: HashMap<&str, &Element> = self
             .document
             .elements
@@ -1381,6 +1467,20 @@ pub fn apply_patch(
     for (id, before) in &reading {
         crate::chart_source::check_links(&next, id, before)?;
     }
+    // The library sections a patch carries replace the drawing's whole; the
+    // ones it leaves as None (every legacy element-only patch) stay as they
+    // are. The validation below judges the result as one document, so a
+    // library change and the elements riding on it commit together or not
+    // at all.
+    if let Some(components) = &patch.components {
+        next.components = components.clone();
+    }
+    if let Some(tokens) = &patch.tokens {
+        next.tokens = tokens.clone();
+    }
+    if let Some(named_styles) = &patch.named_styles {
+        next.named_styles = named_styles.clone();
+    }
     next.validate()?;
     Ok(next)
 }
@@ -1466,6 +1566,9 @@ mod tests {
             summary: "Make nodes".into(),
             delete_ids: vec![],
             upsert_elements: vec![a, b],
+            components: None,
+            tokens: None,
+            named_styles: None,
         };
         assert!(store.patch(&patch, &[], true).unwrap());
         assert_eq!(store.document.elements.len(), 2);
@@ -1474,6 +1577,170 @@ mod tests {
         assert!(store.redo());
         assert_eq!(store.document.elements.len(), 2);
     }
+
+    fn token(name: &str, value: &str) -> crate::components::DesignToken {
+        crate::components::DesignToken {
+            name: name.into(),
+            kind: crate::components::TokenKind::Color,
+            value: value.into(),
+        }
+    }
+
+    fn named_style(id: &str, name: &str) -> crate::components::NamedStyle {
+        crate::components::NamedStyle {
+            id: id.into(),
+            name: name.into(),
+            stroke: None,
+            fill: Some("#fff3bf".into()),
+            text_color: None,
+            stroke_width: None,
+            corner_radius: None,
+            opacity: None,
+            font_size: None,
+            dash: None,
+            fill_style: None,
+            font: None,
+            align: None,
+        }
+    }
+
+    /// A patch carrying only library sections (no elements), as a
+    /// library-only components call produces.
+    fn library_patch(tokens: Option<Vec<crate::components::DesignToken>>) -> Patch {
+        Patch {
+            base_revision: 0,
+            operation_id: "library".into(),
+            summary: "Library".into(),
+            delete_ids: vec![],
+            upsert_elements: vec![],
+            components: None,
+            tokens,
+            named_styles: None,
+        }
+    }
+
+    #[test]
+    fn a_legacy_element_only_patch_json_carries_no_library_and_keeps_it() {
+        // A patch written before the library fields existed has none of them:
+        // it still reads, and applying it leaves the library untouched.
+        let mut doc = Document::default();
+        doc.tokens.push(token("Brand", "#111111"));
+        let legacy = r##"{"base_revision":0,"operation_id":"old","summary":"Add","delete_ids":[],"upsert_elements":[{"id":"a","kind":"rect","x":0.0,"y":0.0,"w":10.0,"h":10.0}]}"##;
+        let patch: Patch = serde_json::from_str(legacy).unwrap();
+        assert!(
+            patch.components.is_none() && patch.tokens.is_none() && patch.named_styles.is_none()
+        );
+        let next = apply_patch(&doc, &patch, &[], false).unwrap();
+        assert_eq!(next.elements.len(), 1);
+        assert_eq!(next.tokens, doc.tokens);
+    }
+
+    #[test]
+    fn a_library_only_patch_applies_and_undoes_in_one_step() {
+        let mut doc = Document::default();
+        doc.tokens.push(token("Brand", "#111111"));
+        let mut store = Store::new(doc).unwrap();
+        // Clearing the tokens is a change (Some of an empty list), not a no-op.
+        let patch = library_patch(Some(vec![]));
+        let saved = serde_json::to_value(&patch).unwrap();
+        assert_eq!(
+            saved["tokens"],
+            serde_json::json!([]),
+            "an emptied section serializes"
+        );
+        assert!(
+            saved.get("components").is_none(),
+            "untouched sections stay out"
+        );
+        assert!(store.patch(&patch, &[], false).unwrap());
+        assert!(store.document.tokens.is_empty());
+        assert!(store.undo());
+        assert_eq!(store.document.tokens.len(), 1);
+        assert!(store.redo());
+        assert!(store.document.tokens.is_empty());
+    }
+
+    #[test]
+    fn a_library_patch_is_refused_on_a_moved_library_but_rebases_over_unrelated_edits() {
+        let mut base = Document::default();
+        let mut a = Element::new("rect", 100.0, 100.0);
+        a.id = "a".into();
+        base.elements.push(a);
+        base.tokens.push(token("Brand", "#111111"));
+        let patch = library_patch(Some(vec![token("Brand", "#222222")]));
+
+        // The person changed a token meanwhile: the AI result was drawn
+        // against the old token, so it must not overwrite theirs.
+        let mut store = Store::new(base.clone()).unwrap();
+        let mut moved = store.document.clone();
+        moved.tokens[0].value = "#333333".into();
+        store.commit(moved).unwrap();
+        let before = store.document.clone();
+        let error = store.patch_rebased(&patch, &base).unwrap_err();
+        assert!(
+            error
+                .contains("Component masters, tokens or named styles changed while AI was working"),
+            "{error}"
+        );
+        assert_eq!(store.document, before, "nothing was overwritten");
+
+        // An unrelated element edit meanwhile does not block the library patch.
+        let mut store = Store::new(base.clone()).unwrap();
+        let mut moved = store.document.clone();
+        moved.elements[0].x += 50.0;
+        store.commit(moved).unwrap();
+        assert!(store.patch_rebased(&patch, &base).unwrap());
+        assert_eq!(store.document.tokens[0].value, "#222222");
+        assert_eq!(store.document.elements[0].x, base.elements[0].x + 50.0);
+        assert!(store.undo());
+        assert_eq!(store.document.tokens[0].value, "#111111", "one undo step");
+        assert_eq!(store.document.elements[0].x, base.elements[0].x + 50.0);
+    }
+
+    #[test]
+    fn an_element_only_patch_resting_on_the_library_is_refused_on_a_moved_library() {
+        // Inserting a styled element changes no library section, but the
+        // element was resolved against base's style: a token change meanwhile
+        // (which the style may reference) makes it stale.
+        let mut base = Document::default();
+        let mut a = Element::new("rect", 100.0, 100.0);
+        a.id = "a".into();
+        base.elements.push(a);
+        base.tokens.push(token("Brand", "#111111"));
+        base.named_styles.push(named_style("sty_1", "Highlight"));
+        let mut styled = Element::new("rect", 300.0, 100.0);
+        styled.id = "new".into();
+        styled.style_ref = Some("sty_1".into());
+        let patch = Patch {
+            base_revision: 0,
+            operation_id: "styled".into(),
+            summary: "Styled".into(),
+            delete_ids: vec![],
+            upsert_elements: vec![styled],
+            components: None,
+            tokens: None,
+            named_styles: None,
+        };
+        assert!(patch.depends_on_library(&base));
+        assert!(!patch.library_differs_from(&base));
+
+        let mut store = Store::new(base.clone()).unwrap();
+        let mut moved = store.document.clone();
+        moved.tokens[0].value = "#333333".into();
+        store.commit(moved).unwrap();
+        let error = store.patch_rebased(&patch, &base).unwrap_err();
+        assert!(error.contains("changed while AI was working"), "{error}");
+        assert_eq!(store.document.elements.len(), 1);
+
+        // The same patch over an unrelated move lands.
+        let mut store = Store::new(base.clone()).unwrap();
+        let mut moved = store.document.clone();
+        moved.elements[0].x += 50.0;
+        store.commit(moved).unwrap();
+        assert!(store.patch_rebased(&patch, &base).unwrap());
+        assert_eq!(store.document.elements.len(), 2);
+    }
+
     #[test]
     fn version_one_documents_load_and_default_fields_stay_out_of_the_file() {
         let text = r##"{"version":1,"meta":{"title":"Old"},"elements":[{"id":"a","kind":"rect","x":0.0,"y":0.0,"w":10.0,"h":10.0,"style":{"stroke":"#111111","fill":"#222222","stroke_width":2.0,"corner_radius":12.0,"roughness":0.0}}]}"##;
@@ -1573,6 +1840,9 @@ mod tests {
             summary: "bad".into(),
             delete_ids: vec![doc.elements[1].id.clone()],
             upsert_elements: vec![],
+            components: None,
+            tokens: None,
+            named_styles: None,
         };
         assert!(apply_patch(&doc, &patch, &selected, false).is_err());
         assert_eq!(doc, original);
@@ -1605,6 +1875,9 @@ mod tests {
             summary: "Delete".into(),
             delete_ids: vec![shape.id],
             upsert_elements: vec![],
+            components: None,
+            tokens: None,
+            named_styles: None,
         };
         let next = apply_patch(&doc, &patch, &[], false).unwrap();
         let remaining = &next.elements[0];
@@ -1623,6 +1896,9 @@ mod tests {
             summary: "x".into(),
             delete_ids: vec![],
             upsert_elements: vec![Element::new("rect", 900.0, 900.0)],
+            components: None,
+            tokens: None,
+            named_styles: None,
         };
         assert!(apply_patch(&doc, &patch, &[a.id], false).is_err());
     }

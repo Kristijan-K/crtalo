@@ -331,6 +331,35 @@ impl AppState {
         })
     }
 
+    /// Why a patch that changes the component library may not commit under
+    /// `claim`: the window's own record of that claim (the claims registry
+    /// and the job's retained area) must be a whole-drawing claim. The scope
+    /// a commit carries is the caller's word for what it may touch; for a
+    /// drawing-global change the window checks its own claim instead, so a
+    /// scoped job can never widen itself into the library. A patch that
+    /// changes no library is never refused here.
+    pub(super) fn library_claim_refusal(
+        &self,
+        claim: u64,
+        patch: &Patch,
+        base: &crate::scene::Document,
+    ) -> Option<String> {
+        if !patch.library_differs_from(base) {
+            return None;
+        }
+        let registered_whole = self.claims.get(claim).is_some_and(|c| c.area.is_whole());
+        let job_whole = self
+            .jobs
+            .iter()
+            .find(|j| j.claim == claim)
+            .is_some_and(|j| j.area.is_whole());
+        if registered_whole && job_whole {
+            None
+        } else {
+            patch.library_claim_refusal(base, false)
+        }
+    }
+
     /// Applies a chat's whole drawing as one undo step, rebased onto the canvas as it is now.
     fn commit_live(
         &mut self,
@@ -355,6 +384,12 @@ impl AppState {
             return Err(gone());
         };
         let claim = self.jobs[index].claim;
+        // A library-changing drawing commits only under the whole-drawing
+        // claim this window granted the chat, whatever scope the commit
+        // carries; the claim is checked before anything is installed.
+        if let Some(message) = self.library_claim_refusal(claim, patch, &base) {
+            return Err(message);
+        }
         ai::install_assets(images, &self.assets)?;
         let changed = scope.commit_rebased(&mut self.store, &base, patch)?;
         if changed {

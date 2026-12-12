@@ -110,6 +110,24 @@ impl Scope {
         }
     }
 
+    /// Whether this scope covers the whole drawing: it may change any element
+    /// and is confined to no region. A scope built from a whole-drawing claim
+    /// (the editor's `editor_scope`, a live chat's whole claim, a headless
+    /// run's) has this shape; a selection, owned-only or region scope never
+    /// does, however it was assembled.
+    pub fn covers_whole_drawing(&self) -> bool {
+        matches!(self.edit, Edit::All) && self.region.is_none()
+    }
+
+    /// Whether this scope may change the component library. Masters, tokens
+    /// and named styles are drawing-global — no element list or region names
+    /// them — so only a whole-drawing scope may change them; a scoped run may
+    /// still insert, update or style instances inside its scope, which
+    /// changes elements only.
+    pub fn allows_library_edits(&self) -> bool {
+        self.covers_whole_drawing()
+    }
+
     pub fn check(&self, base: &Document, patch: &Patch) -> Result<(), String> {
         self.check_in(base, None, false, patch)
     }
@@ -139,6 +157,18 @@ impl Scope {
         locked_ok: bool,
         patch: &Patch,
     ) -> Result<(), String> {
+        // A library change is drawing-global: no element scope names a master,
+        // token or style, so only a whole-drawing scope may carry one. This
+        // runs on every check — each tool call, the legacy patch tool and the
+        // final commit alike — so no caller can smuggle one past by building
+        // the patch itself.
+        if patch.library_differs_from(base) && !self.allows_library_edits() {
+            return Err(format!(
+                "Changing component masters, tokens or named styles needs the whole \
+                 drawing; this request is confined: {}",
+                self.describe()
+            ));
+        }
         let existing: HashMap<&str, &Element> =
             base.elements.iter().map(|e| (e.id.as_str(), e)).collect();
         let edits: Vec<&str> = patch
@@ -266,7 +296,9 @@ impl Scope {
     /// Commits a run's patch drawn against `base`, the frozen document the run started from, onto
     /// the current store. Scope and locks are checked against `base`, the region against where
     /// elements are now, and the store then takes only the elements the patch touches as they were
-    /// in `base`: see Store::patch_rebased. Returns whether anything changed.
+    /// in `base`: see Store::patch_rebased. A patch that changes or rests on the component
+    /// library additionally needs this scope to cover the whole drawing, and lands only if the
+    /// library in the store is still `base`'s. Returns whether anything changed.
     pub fn commit_rebased(
         &self,
         store: &mut Store,
@@ -704,9 +736,19 @@ impl Draft {
     }
 
     /// Everything drawn so far as one patch, or None when nothing changed.
+    /// A change to the component library alone is a patch too: the sections
+    /// that differ from the base ride along (an emptied section as Some of an
+    /// empty list), and the sections that do not are left None, so applying
+    /// the patch to the base gives this document — elements and library alike.
     pub fn patch(&self, summary: &str) -> Option<Patch> {
         let (delete_ids, upsert_elements) = diff(&self.base, &self.document);
-        if delete_ids.is_empty() && upsert_elements.is_empty() {
+        let (components, tokens, named_styles) = library_sections(&self.base, &self.document);
+        if delete_ids.is_empty()
+            && upsert_elements.is_empty()
+            && components.is_none()
+            && tokens.is_none()
+            && named_styles.is_none()
+        {
             return None;
         }
         let summary: String = self
@@ -726,6 +768,9 @@ impl Draft {
             summary,
             delete_ids,
             upsert_elements,
+            components,
+            tokens,
+            named_styles,
         })
     }
 
@@ -1085,12 +1130,16 @@ impl Draft {
         if let Some(id) = patch_locked(&self.document, &delete_ids, &upsert_elements) {
             return refuse(format!("{id} is locked"));
         }
+        let (components, tokens, named_styles) = library_sections(&self.base, &next);
         let patch = Patch {
             base_revision: self.revision,
             operation_id: self.prefix.clone(),
             summary: String::new(),
             delete_ids,
             upsert_elements,
+            components,
+            tokens,
+            named_styles,
         };
         if let Err(e) = self.scope.check_current(&self.base, &self.document, &patch) {
             return refuse(e);
@@ -1156,6 +1205,25 @@ impl Draft {
         let down = (b[1] + b[3]).min(c[1] + c[3]) - b[1].max(c[1]);
         Some((across.max(0.0) / c[2]).max(down.max(0.0) / c[3]).min(1.0))
     }
+}
+
+/// The library sections of `next` that differ from `base`, each as `Some` of
+/// the whole section, or None where the two agree. This is the library half
+/// of a patch: an emptied section is Some of an empty list (a real change),
+/// an untouched one is None (applying the patch leaves it alone).
+fn library_sections(
+    base: &Document,
+    next: &Document,
+) -> (
+    Option<Vec<crate::components::ComponentMaster>>,
+    Option<Vec<crate::components::DesignToken>>,
+    Option<Vec<crate::components::NamedStyle>>,
+) {
+    (
+        (next.components != base.components).then(|| next.components.clone()),
+        (next.tokens != base.tokens).then(|| next.tokens.clone()),
+        (next.named_styles != base.named_styles).then(|| next.named_styles.clone()),
+    )
 }
 
 /// Deleted IDs, and new or changed elements in order. Applying it to the first document gives the second.
@@ -1953,6 +2021,9 @@ mod tests {
             summary: String::new(),
             delete_ids: Vec::new(),
             upsert_elements: vec![patch_element],
+            components: None,
+            tokens: None,
+            named_styles: None,
         };
         person(&mut store, |d| {
             let mut own = Element::new("ellipse", 10.0, 10.0);
@@ -1989,6 +2060,66 @@ mod tests {
         assert!(store.undo());
         assert_eq!(store.document, base);
         assert!(!store.undo(), "exactly one step for the run");
+    }
+
+    #[test]
+    fn a_library_only_change_is_a_patch_and_commits_with_its_elements() {
+        // A components call that changes only a token changed the drawing:
+        // patch() carries it (no elements), and applying the patch to the
+        // base gives the draft's document, library included.
+        let base = two_boxes();
+        let mut draft = editor(base.clone(), Mode::Draw, &[]);
+        draft.scope = Scope::everything();
+        run(
+            &mut draft,
+            "components",
+            json!({"op":"define_token","name":"Brand","value":"#112233"}),
+        );
+        let patch = draft
+            .patch("x")
+            .expect("a library-only change is not a no-op");
+        assert!(patch.upsert_elements.is_empty() && patch.delete_ids.is_empty());
+        let tokens = patch.tokens.clone().expect("the token section rides along");
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].name, "Brand");
+        assert!(patch.components.is_none() && patch.named_styles.is_none());
+        let applied = draft.scope.apply(&base, &patch).unwrap();
+        assert_eq!(applied.tokens, draft.document.tokens);
+        assert_eq!(applied.elements, draft.document.elements);
+    }
+
+    #[test]
+    fn a_confined_scope_refuses_a_library_patch_whatever_built_it() {
+        // The scope check is the gate every path shares (tool calls, the
+        // legacy patch tool, the final commit): hand-built library patches
+        // are refused by a selection scope and by a region scope alike, and
+        // accepted by a whole-drawing one.
+        let base = two_boxes();
+        let patch = Patch {
+            base_revision: 7,
+            operation_id: "run".into(),
+            summary: String::new(),
+            delete_ids: Vec::new(),
+            upsert_elements: Vec::new(),
+            components: None,
+            tokens: Some(vec![crate::components::DesignToken {
+                name: "Brand".into(),
+                kind: crate::components::TokenKind::Color,
+                value: "#112233".into(),
+            }]),
+            named_styles: None,
+        };
+        let selected = editor(base.clone(), Mode::Tidy, &["a"]);
+        let error = selected.scope.check(&base, &patch).unwrap_err();
+        assert!(error.contains("whole"), "{error}");
+        let confined = Scope::everything().within(Some([0.0, 0.0, 100.0, 100.0]));
+        assert!(confined.check(&base, &patch).unwrap_err().contains("whole"));
+        assert!(Scope::everything().check(&base, &patch).is_ok());
+        // An element-only patch from the same confined scope still checks:
+        // scope confinement did not become a library ban on instances.
+        let mut element_only = patch.clone();
+        element_only.tokens = None;
+        assert!(selected.scope.check(&base, &element_only).is_ok());
     }
 
     /// Workload timings mirroring bench/crtalo_bench/perf.py: N labelled rects plus
