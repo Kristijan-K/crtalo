@@ -63,10 +63,12 @@ bench/run.py examples --only <name> --update-references and eyeballed.
     python3 bench/run.py examples --binary $PWD/target/debug/crtalo --skip-video
 
 --binary matters: the harness otherwise uses the crtalo on PATH (the
-installed service), not the build under test. Bench must_finish only
-checks that a finish call succeeded, so the repaired examples also assert
-result.finished == true (and empty warnings where clean) per example;
-verify the same in examples-summary.json meta.warnings and that each
+installed service), not the build under test. Bench must_finish requires
+the last successful finish call's result to have finished == true (an
+RPC-clean finished:false fails; a corrected, retried finish passes), and
+the repaired examples also assert finished == true (and empty warnings
+where clean) per example; verify the same in examples-summary.json
+meta.warnings and that each
 stored drawing/export landed under its project folder's
 .crtalo/drawings/ (exports in export/).
 
