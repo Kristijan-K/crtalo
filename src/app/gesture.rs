@@ -21,6 +21,10 @@ const ZOOM: std::ops::RangeInclusive<f32> = 0.00001..=4.0;
 /// Room left around content fitted into the unobstructed rect (see
 /// `AppState::unobstructed_canvas_rect`), which is already clear of the panels.
 const FIT_MARGIN: f32 = 16.0;
+/// Automatic fit-on-open gets slightly more breathing room than an explicit Fit,
+/// and never magnifies a small drawing past 100% (1 world unit per logical point).
+const OPEN_FIT_MARGIN: f32 = 24.0;
+const OPEN_FIT_MAX_ZOOM: f32 = 1.0;
 /// Screen-point reach of a resize, rotate or connector-endpoint handle.
 const HANDLE_REACH: f32 = 10.0;
 /// Smart-snap reach lives in snapping.rs as a screen-point constant; every gesture
@@ -2163,12 +2167,6 @@ impl AppState {
         self.settle_viewport();
     }
 
-    /// The view that shows the drawing, or only the selection, as large as the unobstructed
-    /// rect allows. None when there is nothing to show.
-    fn fitted_view(&self, selection: bool) -> Option<Viewport> {
-        Some(self.view_fitting(self.content_world(selection)?))
-    }
-
     /// The world bounds fit and fit-selection show: everything, or only the selection.
     fn content_world(&self, selection: bool) -> Option<[f32; 4]> {
         let selected = &self.selected;
@@ -2179,11 +2177,17 @@ impl AppState {
 
     /// The viewport showing a world rect centred in the unobstructed rect, as large as fits.
     fn view_fitting(&self, world: [f32; 4]) -> Viewport {
+        self.view_fitting_within(world, FIT_MARGIN, *ZOOM.end())
+    }
+
+    /// As `view_fitting`, with the caller's margin and zoom cap. The pan is recomputed
+    /// from the capped zoom, so the rect stays centred in the unobstructed rect.
+    fn view_fitting_within(&self, world: [f32; 4], margin: f32, most_zoom: f32) -> Viewport {
         let [left, top, right, bottom] = self.unobstructed_canvas_rect();
         let w = (right - left).max(1.0);
         let h = (bottom - top).max(1.0);
-        let margin = FIT_MARGIN.min(w / 4.0).min(h / 4.0);
-        let mut next = fitted(world, [w - margin * 2.0, h - margin * 2.0], *ZOOM.end());
+        let margin = margin.min(w / 4.0).min(h / 4.0);
+        let mut next = fitted(world, [w - margin * 2.0, h - margin * 2.0], most_zoom);
         next.zoom = next.zoom.max(*ZOOM.start());
         next.pan_x = (left + right) / 2.0 - (world[0] + world[2]) / 2.0 * next.zoom;
         next.pan_y = (top + bottom) / 2.0 - (world[1] + world[3]) / 2.0 * next.zoom;
@@ -2192,13 +2196,20 @@ impl AppState {
 
     /// Fits a drawing that was just opened, once the window has measured its size: the first layout
     /// calls this. An empty drawing takes the default view. It happens once per open.
+    ///
+    /// Automatic fit-on-open only: the fitted zoom is capped at 100% with a 24-point
+    /// margin, so a small drawing opens at its natural size, centred, instead of
+    /// magnified. Explicit Fit and fit-selection keep their larger margin-free cap.
     pub fn apply_pending_fit(&mut self) {
         let [w, h] = self.canvas_size;
         if !self.fit_pending || w <= 0.0 || h <= 0.0 {
             return;
         }
         self.fit_pending = false;
-        self.store.document.viewport = self.fitted_view(false).unwrap_or_default();
+        let opened = self
+            .content_world(false)
+            .map(|world| self.view_fitting_within(world, OPEN_FIT_MARGIN, OPEN_FIT_MAX_ZOOM));
+        self.store.document.viewport = opened.unwrap_or_default();
         self.settle_viewport();
     }
 
@@ -3694,6 +3705,72 @@ mod viewport_tests {
         for e in s.store.document.elements.clone() {
             assert_inside(&s, rect, [e.x, e.y, e.x + e.w, e.y + e.h]);
         }
+    }
+
+    #[test]
+    fn fitting_on_open_caps_a_small_drawing_at_100_percent_and_recentres_it() {
+        let mut s = state();
+        s.canvas_size = [1200.0, 800.0];
+        let mut doc = Document::default();
+        doc.elements.push(rect_at("small", 100.0, 100.0));
+        // rect_at makes a 160x100 box; small next to a 1200x800 window.
+        s.store = Store::new(doc).unwrap();
+        let rect = s.unobstructed_canvas_rect();
+        s.fit_pending = true;
+        s.apply_pending_fit();
+        assert_eq!(
+            s.store.document.viewport.zoom, 1.0,
+            "automatic fit-on-open never magnifies past 100%"
+        );
+        assert_inside(&s, rect, [100.0, 100.0, 260.0, 200.0]);
+        let [cx, cy] = s.world_to_screen(180.0, 150.0);
+        assert!(
+            (cx - (rect[0] + rect[2]) / 2.0).abs() < 1.0
+                && (cy - (rect[1] + rect[3]) / 2.0).abs() < 1.0,
+            "the capped view recentres on the unobstructed rect: centre ({cx}, {cy}) in {rect:?}"
+        );
+        assert!(!s.fit_pending, "the automatic fit happens once per open");
+    }
+
+    #[test]
+    fn fitting_on_open_still_fits_a_large_drawing_below_the_cap() {
+        let mut s = checkout_state();
+        let rect = s.unobstructed_canvas_rect();
+        s.fit_pending = true;
+        s.apply_pending_fit();
+        assert!(
+            s.store.document.viewport.zoom < 1.0,
+            "a large drawing fits at the lower required zoom: {}",
+            s.store.document.viewport.zoom
+        );
+        for e in s.store.document.elements.clone() {
+            assert_inside(&s, rect, [e.x, e.y, e.x + e.w, e.y + e.h]);
+        }
+    }
+
+    #[test]
+    fn explicit_fit_and_fit_selection_are_not_capped_at_100_percent() {
+        let mut s = state();
+        s.canvas_size = [1200.0, 800.0];
+        let mut doc = Document::default();
+        doc.elements.push(rect_at("small", 100.0, 100.0));
+        s.store = Store::new(doc).unwrap();
+        s.fit(false);
+        assert!(
+            s.store.document.viewport.zoom > 1.0,
+            "explicit Fit still magnifies a small drawing: {}",
+            s.store.document.viewport.zoom
+        );
+        s.selected = vec!["small".into()];
+        s.fit(true);
+        assert!(
+            s.store.document.viewport.zoom > 1.0,
+            "fit-selection still magnifies a small selection: {}",
+            s.store.document.viewport.zoom
+        );
+        // And 100% remains one world unit per logical point, reset on demand.
+        s.zoom_to(1.0);
+        assert_eq!(s.store.document.viewport.zoom, 1.0);
     }
 
     #[test]

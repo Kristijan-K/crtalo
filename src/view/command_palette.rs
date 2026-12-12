@@ -893,7 +893,11 @@ mod tests {
         assert!(!has(&rt, "quick-start-present"));
         assert!(!has(&rt, "quick-start-paste"));
         assert!(has(&rt, "quick-start-ai"));
-        assert!(has(&rt, "quick-start-templates"));
+        assert!(has(&rt, "quick-start-commands"));
+        assert!(
+            !has(&rt, "quick-start-templates"),
+            "Templates… is no longer on the quick-start card"
+        );
         assert!(has(&rt, "quick-start-dismiss"));
         click(&mut rt, "quick-start-draw");
         assert_eq!(rt.state.tool, crate::app::Tool::Pen);
@@ -912,10 +916,11 @@ mod tests {
         assert!(!has(&rt, "quick-start-draw"), "dismissed card is gone");
         assert!(has(&rt, "empty-hint"), "the classic one-line hint remains");
 
-        // Templates opens the library; the storyboard starter still inserts
-        // seven selected elements (now via the template itself, not a card button).
+        // Templates still opens the library from the palette; the storyboard starter
+        // still inserts seven selected elements (via the template itself, not a card button).
         let mut rt = rt_sized(state(), 1400.0, 900.0);
-        click(&mut rt, "quick-start-templates");
+        rt.update(|s, _| s.open_templates_mode());
+        rt.frame(0.02);
         assert!(rt.state.palette_open());
         assert_eq!(rt.state.command_palette.mode, PaletteMode::Templates);
         assert!(has(&rt, "palette-templates"));
@@ -1047,20 +1052,28 @@ mod tests {
             "Select on blank brings it back"
         );
 
-        // Recently used templates are offered, and inserting one works.
+        // Recent templates are no longer offered on the card, and the stored
+        // history is preserved untouched; inserting a template still works
+        // through the palette's Templates mode.
         let mut s = state();
         s.command_palette.recent_templates = vec![
             RecentTemplate::builtin("flowchart", "Flowchart"),
             RecentTemplate::user("mine", "Mine"),
         ];
         let mut rt = rt_sized(s, 920.0, 700.0);
-        assert!(has(&rt, "quick-start-recent-template-0"));
-        assert!(has(&rt, "quick-start-recent-template-1"));
-        click(&mut rt, "quick-start-recent-template-0");
+        assert!(!has(&rt, "quick-start-recent-template-0"));
+        assert!(!has(&rt, "quick-start-recent-template-1"));
+        assert_eq!(
+            rt.state.command_palette.recent_templates.len(),
+            2,
+            "stored recent-template history is untouched"
+        );
+        rt.update(|s, _| s.insert_builtin_template("flowchart"));
+        rt.frame(0.02);
         assert_eq!(
             rt.state.store.document.elements.len(),
             10,
-            "the recent flowchart starter landed"
+            "the flowchart starter landed"
         );
         assert!(!rt.state.selected.is_empty());
         assert_eq!(

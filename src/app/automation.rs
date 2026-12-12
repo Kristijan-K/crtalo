@@ -27,11 +27,12 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 
 /// Whether the editor shows Automation entry points (the top-right Scripts
-/// pill button, the palette's Automation actions, the Settings shortcut button
-/// and the help row). Scripts are an agent-first surface no human asked for, so
-/// the entries stay hidden while the panel, engine, recipes and MCP paths stay
-/// intact: scripts still run headless and through Ask AI, and Ctrl+Alt+A still
-/// toggles the panel for anyone who knows it. Set true to re-expose the UI.
+/// pill button, the palette's Automation actions, the Settings scripting block
+/// and button, the help row, and the Ctrl+Alt+A shortcut). Scripts are an
+/// agent-first surface no human asked for, so while this is false every editor
+/// entry point is hidden — there is no secret shortcut to the panel — while the
+/// panel, engine, recipes and MCP paths stay intact: scripts still run headless
+/// and through Ask AI. Set true to re-expose the UI.
 pub(crate) const SHOW_AUTOMATION_UI: bool = false;
 
 /// The panel's two pages.
