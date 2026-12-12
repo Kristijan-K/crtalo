@@ -546,7 +546,7 @@ fn scenes() -> Tool {
         title: "Replay scenes",
         read_only: false,
         destructive: false,
-        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop, controls, intro, intro_speed, intro_pencil, intro_duration}. Intro duration is divided by intro_speed (then clamped to 0.35–12s); controls are saved, and H cycles the presenter bar at runtime. Example: {"slides":{"intro":true,"intro_duration":3,"intro_speed":2,"intro_pencil":true}} or {"suggest":"preview"}"##,
+        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for, notes), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop, controls, intro, intro_speed, intro_pencil, intro_duration, show_notes}. notes: private speaker notes ("" clears), never exported. Intro duration is divided by intro_speed (then clamped to 0.35–12s); controls are saved, and H cycles the presenter bar at runtime. Example: {"slides":{"intro":true,"intro_duration":3,"intro_speed":2,"intro_pencil":true}} or {"suggest":"preview"}"##,
         schema: object(
             &[],
             json!({
@@ -559,6 +559,7 @@ fn scenes() -> Tool {
                     "speed": {"type":"number","minimum":0.25,"maximum":10,"description":"Speed; 1 natural"},
                     "transition": choice(&["glide", "cut"]),
                     "show_for": {"type":"number","minimum":0.5,"maximum":120,"description":"Seconds on screen as a slide"},
+                    "notes": {"type":"string","maxLength":4000,"description":"Private speaker notes; empty clears"},
                     "order": {"type":"integer","minimum":1,"description":"1 is the first scene"},
                 }))},
                 "order": {"type":"array","items":{"type":"string"}},
@@ -574,6 +575,7 @@ fn scenes() -> Tool {
                     "intro_speed": {"type":"number","minimum":0.25,"maximum":4,"description":"Intro drawing pace multiplier"},
                     "intro_pencil": {"type":"boolean","description":"Show the pencil cursor during slide introductions"},
                     "intro_duration": {"type":"number","minimum":0.5,"maximum":12,"description":"Target maximum intro duration in seconds"},
+                    "show_notes": {"type":"boolean","description":"Start presentations showing speaker notes"},
                 })),
             }),
         ),
