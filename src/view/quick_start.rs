@@ -35,14 +35,14 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .h(42.0)
                 .help("Pen (P) — sketch anywhere on the canvas")
                 .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Pen), tx)),
-            button(p, "Open file…", false)
+            button(p, "Open file", false)
                 .key("quick-start-open")
                 .h(42.0)
                 .help("Open drawing (Ctrl+O) — pick a drawing file to keep working on")
                 .on_press_tx(|s: &mut AppState, tx| s.open_file(tx)),
         ))
         .child(pair(
-            button(p, "Insert image…", false)
+            button(p, "Insert image", false)
                 .key("quick-start-image")
                 .h(42.0)
                 .help("Image (I) — insert a picture to draw over and annotate")
