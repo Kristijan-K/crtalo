@@ -26513,8 +26513,10 @@ var TOOLS = [
   "edit_content",
   "timeline_edit",
   "chart_edit",
+  "components",
   "get_state",
   "look",
+  "inspect",
   "erase"
 ];
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
@@ -26603,6 +26605,18 @@ function parseRun(raw) {
   const maxSession = positive(raw.max_session_bytes, DEFAULT_MAX_SESSION_BYTES);
   if (maxSession === undefined)
     return bad("max_session_bytes must be a positive number");
+  let tools;
+  if (raw.tools !== undefined) {
+    if (!Array.isArray(raw.tools) || !raw.tools.every((t) => typeof t === "string" && t !== ""))
+      return bad("tools must be a list of tool names");
+    tools = raw.tools;
+  }
+  let scriptApi;
+  if (raw.script_api !== undefined) {
+    if (typeof raw.script_api !== "number" || !Number.isInteger(raw.script_api) || raw.script_api <= 0)
+      return bad("script_api must be a positive integer");
+    scriptApi = raw.script_api;
+  }
   return {
     ok: true,
     message: {
@@ -26617,7 +26631,9 @@ function parseRun(raw) {
       memory,
       timeout_ms: timeout,
       max_output_bytes: maxOutput,
-      max_session_bytes: maxSession
+      max_session_bytes: maxSession,
+      ...tools !== undefined ? { tools } : {},
+      ...scriptApi !== undefined ? { script_api: scriptApi } : {}
     }
   };
 }
@@ -26819,9 +26835,10 @@ function createEngine(io, log = () => {}) {
       deferred.push(line);
     }
   }
+  let sentTools = null;
   function globals() {
     return {
-      canvas: canvasGlobals(call),
+      canvas: canvasGlobals(call, sentTools ?? TOOLS),
       layout: layoutGlobals(call),
       memory: memoryGlobal(() => {
         if (active === null)
@@ -26831,7 +26848,7 @@ function createEngine(io, log = () => {}) {
     };
   }
   function runtimeFor(timeoutMs, maxOutputBytes) {
-    const limits = timeoutMs + ":" + maxOutputBytes;
+    const limits = timeoutMs + ":" + maxOutputBytes + ":" + (sentTools ?? TOOLS).join(",");
     let runtime = runtimes.get(limits);
     if (runtime === undefined) {
       if (runtimes.size >= MAX_RUNTIMES)
@@ -26867,6 +26884,8 @@ function createEngine(io, log = () => {}) {
     io.send({ type: "done", run: request.run, ok: false, error, logs });
   }
   async function execute(request) {
+    if (request.tools !== undefined)
+      sentTools = request.tools;
     const run = { run: request.run, memory: new Map(Object.entries(request.memory)), calls: 0 };
     active = run;
     const logs = [];
@@ -27007,9 +27026,9 @@ function toolCall(call, tool, input) {
   }
   return call(tool, args);
 }
-function canvasGlobals(call) {
+function canvasGlobals(call, tools) {
   const canvas = {};
-  for (const tool of TOOLS) {
+  for (const tool of tools) {
     canvas[tool] = fn((args) => toolCall(call, tool, args[0]));
   }
   canvas.state = fn((args) => toolCall(call, "get_state", args[0]));

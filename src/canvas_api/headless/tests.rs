@@ -1469,6 +1469,34 @@ fn headless_routes_chart_edit_by_element_id() {
 }
 
 #[test]
+fn headless_routes_fill_by_element_id() {
+    // The headless `id` is the drawing (the fixture inserts it), so the new colour
+    // area is named by `element_id`, exactly as chart_edit and timeline_edit are.
+    let f = JobFixture::new();
+    let filled = f
+        .call(
+            "fill",
+            json!({"revision":0,"element_id":"wash","region":"M0 0 L100 0 L100 100 Z","color":"#ff0000"}),
+        )
+        .unwrap();
+    assert_eq!(filled["revision"], 1);
+    assert!(filled["elements"]["wash"].is_array(), "{filled}");
+    let (doc, _) = crate::persistence::load(&f.path).unwrap();
+    let wash = doc.elements.iter().find(|e| e.id == "wash").unwrap();
+    assert_eq!(wash.style.fill, "#ff0000");
+    // Nested fill items keep their own ids below the top level, untouched by routing.
+    let filled = f
+        .call(
+            "fill",
+            json!({"revision":1,"fills":[{"id":"nested","region":"M200 0 L300 0 L300 100 Z","color":"#00ff00"}]}),
+        )
+        .unwrap();
+    assert!(filled["elements"]["nested"].is_array(), "{filled}");
+    let (doc, _) = crate::persistence::load(&f.path).unwrap();
+    assert!(doc.elements.iter().any(|e| e.id == "nested"));
+}
+
+#[test]
 fn headless_routes_picture_to_the_picture_it_names() {
     let f = JobFixture::new();
     let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
@@ -3171,4 +3199,143 @@ fn a_crashing_runtime_fails_the_script_and_the_next_one_recovers() {
     script::force_engine(None);
     script_ts::force_runtime(None);
     script_ts::force_bundle(None);
+}
+
+#[test]
+fn a_live_get_state_reports_both_scripting_gates_and_the_gateway_advertisement() {
+    // The window-side gate is process-wide in tests; hold the scoped lock so
+    // no parallel scoped test flips it underneath this bridge. The gateway
+    // gate is this thread's script force, and these calls run on this
+    // thread, so the overlay reads exactly what dispatch would refuse on.
+    let _guard = crate::canvas_api::scoped_script::test_lock();
+    crate::canvas_api::scoped_script::force_scoped_on(Some(true));
+    let (service, windows, root) = live_service();
+    let mut bridge = live::LiveBridge::in_directory(windows, Arc::new(Mutex::new(None)));
+    bridge.enable("Fake window").unwrap();
+    let asked = std::thread::spawn({
+        let service = service.clone();
+        move || tool(&service, "canvas_open", &json!({"live": true})).unwrap()
+    });
+    match bridge.wait_event(Duration::from_secs(5)) {
+        Some(live::LiveEvent::Open { reply, .. }) => {
+            reply
+                .send(Ok(live::LiveScene {
+                    document: Document::default(),
+                    revision: 0,
+                    selection: vec![],
+                    pointer: [0.0, 0.0],
+                    window: [1200.0, 800.0],
+                    dark: false,
+                    assets: None,
+                    claim: None,
+                    other_claims: vec![],
+                }))
+                .unwrap();
+        }
+        other => panic!("{other:?}"),
+    }
+    let opened = asked.join().unwrap();
+    assert!(opened.get("isError").is_none(), "{opened}");
+    let id = reply_json(&opened)["id"].as_str().unwrap().to_owned();
+
+    let state_caps = |service: &Service, id: &str| -> Value {
+        let reply = tool(service, "get_state", &json!({"id": id})).expect("get_state routes");
+        assert!(reply.get("isError").is_none(), "{reply}");
+        reply_json(&reply)["capabilities"].clone()
+    };
+    let gateway_names = || -> Vec<String> {
+        crate::canvas_api::tools(Profile::Headless)
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // Both gates on (full gateway profile): usable, and the MCP surface is
+    // the gateway's actual advertisement, not the window's live list.
+    script::force_enabled(Some(true));
+    crate::canvas_api::registry::force_compact(Some(false));
+    let expected_fp = crate::canvas_api::registry::fingerprint(Profile::Headless);
+    let expected_names = gateway_names();
+    let caps = state_caps(&service, &id);
+    assert_eq!(caps["profile"], "live", "the draft is the window's: {caps}");
+    assert_eq!(caps["connection_profile"], "headless");
+    assert_eq!(caps["script"]["gateway_enabled"], true, "{caps}");
+    assert_eq!(caps["script"]["window_enabled"], true, "{caps}");
+    assert_eq!(caps["script"]["enabled"], true, "{caps}");
+    assert_eq!(caps["script"]["usable"], true, "{caps}");
+    assert!(caps["script"]["blocked_by"].is_null(), "{caps}");
+    assert_eq!(caps["script"]["executor"], "window");
+    assert_eq!(
+        caps["script"]["engine"], "rust",
+        "test runs use the Rust engine: {caps}"
+    );
+    assert_eq!(caps["mcp"]["fingerprint"], json!(expected_fp), "{caps}");
+    assert_eq!(caps["mcp"]["tools"], json!(expected_names), "{caps}");
+
+    // Gateway on, window off: refused at the window, and reported as such.
+    crate::canvas_api::scoped_script::force_scoped_on(Some(false));
+    let caps = state_caps(&service, &id);
+    assert_eq!(caps["script"]["gateway_enabled"], true, "{caps}");
+    assert_eq!(caps["script"]["window_enabled"], false, "{caps}");
+    assert_eq!(caps["script"]["enabled"], false, "{caps}");
+    assert_eq!(caps["script"]["blocked_by"], "window", "{caps}");
+    assert_eq!(caps["script"]["engine"], "none", "{caps}");
+
+    // Gateway off, window on: the gateway refuses before delegating (the
+    // script tool unroutes), so usable must be false even though the
+    // window executor itself is configured and reports its engine.
+    crate::canvas_api::scoped_script::force_scoped_on(Some(true));
+    script::force_enabled(Some(false));
+    let caps = state_caps(&service, &id);
+    assert_eq!(caps["script"]["gateway_enabled"], false, "{caps}");
+    assert_eq!(caps["script"]["window_enabled"], true, "{caps}");
+    assert_eq!(caps["script"]["enabled"], false, "{caps}");
+    assert_eq!(caps["script"]["blocked_by"], "gateway", "{caps}");
+    assert_eq!(
+        caps["script"]["engine"], "rust",
+        "executor facts survive: {caps}"
+    );
+    assert!(
+        tool(
+            &service,
+            "script",
+            &json!({"id": id, "revision": 0, "code": "return 1"})
+        )
+        .is_none(),
+        "with the gateway gate off the script tool does not route at all"
+    );
+
+    // Both off: the gateway is the reported blocker.
+    crate::canvas_api::scoped_script::force_scoped_on(Some(false));
+    let caps = state_caps(&service, &id);
+    assert_eq!(caps["script"]["enabled"], false, "{caps}");
+    assert_eq!(caps["script"]["blocked_by"], "gateway", "{caps}");
+    assert_eq!(caps["script"]["engine"], "none", "{caps}");
+
+    // Compact gateway: the live get_state reports the compact advertisement
+    // the client actually received, with the full fingerprint unchanged.
+    crate::canvas_api::scoped_script::force_scoped_on(Some(true));
+    script::force_enabled(Some(true));
+    crate::canvas_api::registry::force_compact(Some(true));
+    let compact_fp = crate::canvas_api::registry::fingerprint(Profile::Headless);
+    let compact_names = gateway_names();
+    let caps = state_caps(&service, &id);
+    assert_eq!(caps["mcp"]["profile"], "compact", "{caps}");
+    assert_eq!(caps["mcp"]["fingerprint"], json!(compact_fp), "{caps}");
+    assert_eq!(caps["mcp"]["tools"], json!(compact_names), "{caps}");
+    assert_eq!(caps["script"]["enabled"], true, "{caps}");
+    crate::canvas_api::registry::force_compact(Some(false));
+    assert_eq!(
+        caps["mcp"]["full_fingerprint"],
+        json!(crate::canvas_api::registry::full_fingerprint(
+            Profile::Headless
+        )),
+        "{caps}"
+    );
+
+    crate::canvas_api::registry::force_compact(None);
+    script::force_enabled(None);
+    crate::canvas_api::scoped_script::force_scoped_on(None);
+    bridge.disable();
+    let _ = fs::remove_dir_all(root);
 }

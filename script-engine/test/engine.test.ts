@@ -66,6 +66,41 @@ describe("runs", () => {
     expect(done.value).toEqual({ tool: "ids", args: {} })
   })
 
+  test("the bundled fallback binds canvas.inspect, stripped of id and revision", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "return [typeof canvas.inspect, canvas.inspect({ id: 'x', revision: 9, codes: ['text_clipped'] })]",
+    })
+    expect(done.ok).toBe(true)
+    expect(done.value[0]).toBe("function")
+    expect(done.value[1]).toEqual({ tool: "inspect", args: { codes: ["text_clipped"] } })
+    expect(callsOf(h).map((c) => c.tool)).toEqual(["inspect"])
+  })
+
+  test("a tools list sent with a run can bind canvas.inspect too", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "return typeof canvas.inspect",
+      tools: ["inspect"],
+      script_api: 2,
+    })
+    expect(done.ok).toBe(true)
+    expect(done.value).toBe("function")
+  })
+
+  test("the tools list Crtalo sends with a run replaces the bundled fallback", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "return [typeof canvas.shapes, typeof canvas.draw, typeof canvas.erase]",
+      tools: ["shapes", "erase"],
+      script_api: 2,
+    })
+    expect(done.ok).toBe(true)
+    expect(done.value).toEqual(["function", "undefined", "function"])
+    const bad = await run(h, { code: "return 1", tools: ["shapes", 3] as unknown as string[] })
+    expect(bad.ok).toBe(false)
+  })
+
   test("canvas.query carries its filters, and no argument is an empty filter", async () => {
     const h = harness()
     const done = await run(h, {
@@ -142,6 +177,22 @@ describe("sessions", () => {
     const two = await run(h, { code: "return [box(), n]", session: one.session })
     expect(two.ok).toBe(true)
     expect(two.value).toEqual(["box", 1])
+  })
+
+  test("a saved session keeps its declarations when the registry adds inspect", async () => {
+    const h = harness()
+    const before = await run(h, {
+      code: "let n = 7; function twice(x) { return x * 2 }",
+      tools: ["shapes"],
+    })
+    expect(before.ok).toBe(true)
+    const after = await run(h, {
+      code: "return [n, twice(n), typeof canvas.inspect, canvas.inspect({limit: 1}).tool]",
+      session: before.session,
+      tools: ["shapes", "inspect"],
+    })
+    expect(after.ok).toBe(true)
+    expect(after.value).toEqual([7, 14, "function", "inspect"])
   })
 
   test("a failed run leaves the session as the last good run saved it", async () => {
