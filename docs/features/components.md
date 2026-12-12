@@ -1,13 +1,23 @@
 # Components: reusable masters, linked instances, styles and tokens
 
-Status: core model, persistence and editor commands implemented in
-src/components.rs and src/app/components.rs; the user-facing picker panel
-(choose a master to insert, edit parameters, manage tokens, styles and the
-shared library) is in src/view/components_panel.rs, with its usage contract
-and exact command/key names in docs/features/project.md. MCP access drives
-the same callable Rust API below. Instances are ordinary
-canvas elements cloned from master templates, so rendering, hit-testing,
+Status: core model, persistence, editor commands and the Components &
+library panel are implemented in src/components.rs, src/app/components.rs
+and src/view/components_panel.rs (choose a master to insert, edit
+parameters, manage tokens, styles and the shared library), with the
+panel's usage contract and exact command/key names in
+docs/features/project.md. The headless `components` MCP tool and
+`canvas.components` in scripts drive the same callable Rust API below
+(see docs/features/projectapi.md). Instances are ordinary canvas
+elements cloned from master templates, so rendering, hit-testing,
 export, replay, scenes and undo need no component awareness.
+
+A master lives in one drawing: it is stored in that drawing's
+`components` list and is never synchronised automatically to another
+drawing. Exchanging masters between drawings is a manual library
+export/import (see Libraries below), after which each drawing has its
+own independent copy. A stamp is different again: placing a stamp
+always puts down an independent snapshot (see Updating semantics), never
+a linked instance.
 
 ## Concepts
 
@@ -48,18 +58,35 @@ export, replay, scenes and undo need no component awareness.
 
 ## Updating semantics
 
-- Editing an instance element by hand does nothing special immediately. The
-  next update of that instance snapshots each element difference from a fresh
-  derivation as its override (fields an explicit parameter drives are exempt
-  unless an override already exists, so parameter and token changes flow),
-  then re-derives. Master structural changes (parts added or removed, ports
-  moved) always apply; a removed part that was manually edited is removed.
+- Editing an instance element by hand changes only that instance; it
+  never changes the master or any sibling instance. The next update of
+  that instance (and a token or named-style propagation that re-derives
+  it) first snapshots each pending element difference from a fresh
+  derivation as its override, then re-derives, so pending local edits
+  are not lost by an update or a shared token/style change (fields an
+  explicit parameter drives are exempt unless an override already
+  exists, so parameter and token changes still flow). Master structural
+  changes (parts added or removed, ports moved) always apply; a part
+  removed from the master has no template left to override against, so
+  it is removed on update.
 - Moving a whole instance (all its elements together, as group movement does)
   is kept by re-deriving the origin from the root element position.
-- Adopting an instance into its master (adopt_to_master) writes the instance
-  concrete look back as templates, bumps the master revision, updates label
-  parameter defaults that tracked the old template label, then updates every
-  instance of that master.
+- The one way instance edits reach the master is an explicit adopt:
+  adopting an instance into its master (adopt_to_master) writes the
+  instance concrete look back as templates, bumps the master revision,
+  updates label parameter defaults that tracked the old template label,
+  then updates every instance of that master. Setting a parameter, and
+  editing an element, are per-instance only.
+- Reset is the deliberate exception to preserving local edits: it
+  returns an instance to master defaults and clears its overrides and
+  explicit parameters.
+- Placing a normal stamp is a snapshot copy, not an instance: the
+  placed elements keep their visible look, their group and connections
+  between themselves, but carry no master or named-style link — including
+  a stamp saved from a component instance (older component-origin
+  stamps included). Later master, token or style edits therefore do not
+  change a placed stamp; edit the stamp's own elements, or insert a
+  component instance instead when a link is wanted.
 - Detaching keeps the concrete elements and drops links; connectors bound by
   port keep their fraction anchor without a port name. Deleting a master
   detaches its instances the same way (content is never deleted).
@@ -122,9 +149,16 @@ Libraries:
 - import_library(doc, json, ImportConflict::Rename, Replace or Skip)
   -> ImportReport{masters_added, masters_skipped, tokens_added,
   tokens_skipped, styles_added, styles_skipped}. Atomic on error.
-  Rename gives fresh ids and suffixed names and rewrites token and style
-  references inside the imported items to the landed names. Replace swaps the
-  definition with the same id or name.
+  Rename (Keep both) gives fresh ids and suffixed names and rewrites
+  token and style references inside the imported items to the landed
+  names. Skip (Keep existing) leaves the existing definition in place.
+  Replace is only for a compatible same-id master: it swaps that
+  definition and updates its instances safely. A same-name,
+  different-id master under Replace is refused (nothing changes);
+  choose Rename or Skip for that clash instead. Importing is a manual
+  snapshot exchange: the imported masters live only in this drawing
+  from then on, with no automatic synchronisation to the drawing they
+  came from.
 - export_library_file(doc, master_ids, file, asset_source: Option<&Path>)
   writes the JSON and copies pictures the masters use into a sibling
   file.assets folder. import_library_file(doc, file, asset_target,
@@ -146,28 +180,31 @@ through AppState::run with these Command variants (AppState::can gates them):
 
 | Menu label | Command | Effect |
 |---|---|---|
-| Make reusable component | CreateComponent | Selection (plus descendants and group mates) becomes a master and is replaced in place by a linked instance. Named automatically (Component N) until the naming pass lands. |
-| Insert component | InsertComponent | Places an instance of the newest master at the pointer. |
+| Make reusable component | CreateComponent | Selection (plus descendants and group mates) becomes a master and is replaced in place by a linked instance. The panel path can name it first (blank gets an automatic Component N name). |
+| Insert component | InsertComponent | Places an instance of the newest master at the pointer. The panel's per-master Insert buttons place a chosen master instead (see project.md). |
 | Update component from master | UpdateComponents | Re-derives the selected instances from their masters, keeping manual edits as overrides. |
 | Update all components | UpdateAllComponents | Same for every instance in the drawing. |
-| Update master from instance | AdoptComponent | Writes the selected instance back into its master; all instances of that master follow. |
-| Reset component | ResetComponent | Selected instances go back to master defaults, overrides cleared. |
+| Update master from instance | AdoptComponent | The explicit adopt: writes the selected instance back into its master; all instances of that master follow. No other instance edit changes a master. |
+| Reset component | ResetComponent | Selected instances go back to master defaults, overrides and explicit parameters cleared. |
 | Detach component | DetachComponent | Selected instances become ordinary elements. |
+| Components & library | ComponentLibrary | Toggles the picker/parameters/tokens/styles/library panel. |
 
-Keyboard shortcuts (Ctrl+Alt+Shift+letter as the editor receives them):
+Keyboard shortcuts (Ctrl+Alt+Shift+letter as the editor receives them;
+Cmd replaces Ctrl on macOS):
 
+- Ctrl+Alt+Shift+L: Components & library panel (ComponentLibrary)
 - Ctrl+Alt+Shift+M: Make reusable component (CreateComponent)
 - Ctrl+Alt+Shift+U: Update component from master (UpdateComponents)
 - Ctrl+Alt+Shift+A: Update all components (UpdateAllComponents)
 - Ctrl+Alt+Shift+D: Detach component (DetachComponent)
 
-InsertComponent currently inserts the newest master. Choosing a different
-master, naming on creation, parameter editing (the callable core is
-AppState::set_selected_component_param(name, value)), library import and
-export dialogs, token and style manager UI, and layers-list grouping are the
-follow-up UI pass; they should call insert_component(master_id),
-create_component_from_selection, set_selected_component_param and the core API
-above rather than adding a second model.
+Insert component, Update master from instance and Reset component have
+no direct shortcut; they are menu and panel actions. Panel operations
+(choosing a master to insert, naming on creation, parameter editing via
+AppState::set_selected_component_param(name, value), token and style
+managers, library import/export dialogs) all call the same core API
+above — insert_component(master_id), create_component_from_selection
+and set_selected_component_param — rather than a second model.
 
 ## Persistence and compatibility
 
@@ -186,32 +223,48 @@ above rather than adding a second model.
 - No scripts in user files are executed by any of this; library files are
   data-only JSON with size and asset-name checks.
 
-## MCP example (for the follow-up access pass)
+## MCP and script access
 
-The editor commands above are the exposed actions. The future MCP tool should
-wrap the same pure API, for example:
+The headless `components` tool wraps the same pure API (one op per
+call; see docs/features/projectapi.md for the full contract and
+skills/crtalo/tools.md for every argument). Mutating ops accept
+`preview: true` on a headless drawing, so the exact result can be
+inspected and then applied with `apply_preview`; `canvas.components`
+in scripts (both the TypeScript and Rust engines) calls the same ops
+with the same scope rules. For example:
 
     components {op: "create", name: "Button", ids: ["bg", "txt"]}
     components {op: "insert", master: "Button", at: [400, 300],
                 params: {"label": "Delete"}}
     components {op: "update", ids: ["bg3"]}
-    components {op: "set_param", id: "bg3", name: "label", value: "Save"}
+    components {op: "set_param", element_id: "bg3", name: "label", value: "Save"}
     components {op: "detach", ids: ["bg3"]}
-    components {op: "bind_port", id: "arr", end: "end", target: "bg3", port: "right"}
+    components {op: "bind_port", element_id: "arr", end: "end", target: "bg3", port: "right"}
 
-Until that pass lands, MCP and script callers can use the Rust API contract
-above through the editor commands.
+One limit to plan around: MCP library JSON (`export_library` /
+`import_library`) carries master definitions and picture asset names,
+not the picture bytes themselves. Moving a picture-bearing master to
+another drawing needs the editor's file library export/import, which
+carries the pictures in the sibling `.assets` folder (see Libraries).
 
 ## Limitations
 
 - Instances are concrete cloned elements: the layers list shows each part, and
   grouped movement relies on the existing group behaviour.
 - Editing a master means editing an instance and adopting it (or calling the
-  API); there is no separate master-editing canvas mode yet.
+  API); there is no separate master-editing canvas mode.
 - A manually edited part whose template is removed from the master is removed
   on update (see Updating semantics).
+- Masters live in one drawing only. There is no automatic cross-drawing
+  synchronisation: export a library snapshot and import it elsewhere, and
+  the two copies diverge independently from then on.
+- Stamps are snapshots, not instances: a placed stamp keeps no master or
+  style link, so shared-definition edits never reach it.
 - Tokens carry colours and text; numeric style fields in named styles are
   literal numbers, and width or height parameters are literal numbers.
-- Image-bearing masters need their pictures: library files carry them in the
-  sibling assets folder (see Libraries). Copy-pasting an instance into a
-  drawing without its master leaves it concrete and dangling until imported.
+- Image-bearing masters need their pictures: editor library files carry
+  them in the sibling `.assets` folder (see Libraries), while MCP library
+  JSON carries only the asset names, not the bytes. Copy-pasting an
+  instance into a drawing without its master leaves it concrete and
+  dangling until the master is imported (placing a stamp, by contrast,
+  drops the link and keeps the snapshot).

@@ -11,7 +11,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 - An element id and a group name cannot be the same word. A change that would make one is refused with a message that says so; a clash the drawing already had is left as it is.
 - `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `components`, `layout_align`, `tidy`, `auto_layout`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A refused ordinary tool call reports problems with a `path` and a `problem` and changes nothing. A `script` error can keep preceding operations; check `kept` versus `rolled_back` and use the returned revision before continuing. See `scripting.md`.
-- Any editing tool and `script` accept `preview: true` to dry-run: nothing is saved (no drawing, sidecar, review, preview image or asset-cache change), and the answer adds `added`, `modified`, `deleted`, `warnings`, before/after pictures and a `preview_token` (also `commit_id`). Apply that exact result with `apply_preview`; see its section. `preview: true` is refused on tools that save nothing (`look`, `get_state`, `finish`) and on drawings open in a window.
+- Any editing tool and `script` accept `preview: true` to dry-run: nothing is saved (no drawing, sidecar, review, preview image or asset-cache change), and the answer adds `added`, `modified`, `deleted`, `warnings`, before/after pictures and a `preview_token` (also `commit_id`). Apply that exact result with `apply_preview`; see its section. This includes mutating `components` ops directly (not only via `script`): preview a master/token/style change headlessly, read the before/after, then apply the token. `preview: true` is refused on tools that save nothing (`look`, `get_state`, `finish`) and on drawings open in a window, so a live/editor agent previews nothing — it makes the change in its draft and finishes as one undo step.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
 - `folder` is given to `canvas_open` (for a new drawing, or with `file`), `create_drawing` and `list`. Other calls use the `id`; the drawing keeps its folder, so it is not repeated.
@@ -449,7 +449,7 @@ Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas.
 | `lang` | The language of `code`, for colours. |
 | `highlight` | Line numbers of `code` to highlight. |
 | `title` | The title of a code card. |
-| `stamp` | A saved stamp, by name (see `stamps`). Use it only when the person asks for that stamp. |
+| `stamp` | A saved stamp, by name (see `stamps`). Use it only when the person asks for that stamp. Placing a stamp is an independent snapshot, not a component instance: the copies keep their look, group and internal connections but no master/style link, even for an older stamp saved from a component instance. Use `components` `insert` when a linked instance is wanted. |
 | `mermaid` | Mermaid source. A flowchart, sequence, state, class or ER diagram becomes editable shapes, tables and bound arrows; `pie` and `xychart-beta` / `xychart` become native chart elements. Other kinds (such as a Gantt chart) are refused. |
 | `svg` | SVG markup. Rectangles, ellipses, lines and paths become editable elements, and text stays text. Scripts and external references are refused; images and gradients are skipped with a warning. |
 | `sql` | CREATE TABLE statements: one ERD table per statement, with its keys, and a bound arrow for each reference. |
@@ -486,7 +486,7 @@ Answer: as for `draw`, plus `picture`: `id`, `action`, `changed`, the current `c
 
 ### `stamps`
 
-Lists the saved stamps on this computer, by name and size. Stamps belong to the computer, not to one drawing, so the call takes no arguments: send `{}`. Place one with `place` and `stamp`.
+Lists the saved stamps on this computer, by name and size. Stamps belong to the computer, not to one drawing, so the call takes no arguments: send `{}`. Place one with `place` and `stamp`. A placed stamp is a snapshot copy: it retains the visible look, the group and connections between its own elements, but not any master or named-style link — including a stamp saved (possibly by an older build) from a component instance. Later master/token/style edits do not affect it. For a linked, updatable copy use `components` `insert` instead.
 
 | Argument | Meaning |
 |---|---|
@@ -568,7 +568,7 @@ Answer: `page`, `export_scale`, `elements_checked`, `blank`, `summary` (`total`,
 
 ### `components`
 
-Reusable masters (saved definitions, not on the canvas), linked instances (concrete clones that follow their master), parameters, connection points (ports), design tokens and named styles, plus the shared project library as data-only JSON. One `op` per call; a call that fails changes nothing and spends no revision. `list`, `get` and `export_library` are read-only and spend no revision either.
+Reusable masters (saved definitions, not on the canvas), linked instances (concrete clones that follow their master), parameters, connection points (ports), design tokens and named styles, plus the shared project library as data-only JSON. Masters, tokens and styles live in this one drawing only — there is no automatic cross-drawing sync; `export_library`/`import_library` is a manual snapshot exchange, after which the copies evolve independently. One `op` per call; a call that fails changes nothing and spends no revision. `list`, `get` and `export_library` are read-only and spend no revision either. Mutating ops take `preview: true` on a headless drawing (see Rules) to dry-run and then commit with `apply_preview`. In scripts this is `canvas.components` in both the TypeScript and Rust engines, with the same arguments and scope rules.
 
 | Argument | Meaning |
 |---|---|
@@ -591,16 +591,17 @@ Reusable masters (saved definitions, not on the canvas), linked instances (concr
 | `style` | Named style id or name (`apply_style`, `update_style`, `remove_style`). |
 | `masters` | `export_library`: master ids or names to include; empty or absent exports every master, plus the tokens and styles they reference. |
 | `library` | `import_library`: the library JSON object exactly as `export_library` returned it. `text` accepts the same JSON as a string. At most 16 MiB. Nothing is read from or written to a file path. |
-| `conflict` | `import_library`: `rename` (default; fresh ids and suffixed names), `replace` (same id or name wins), or `skip`. |
+| `conflict` | `import_library`: `rename` (default, Keep both; fresh ids and suffixed names), `replace` (same-id masters only: a compatible same-id master is swapped and its instances update safely; a same-name, different-id master is refused unchanged — retry with `rename` or `skip`), or `skip` (Keep existing). Token/style clashes follow the same three words. |
 
 Semantics worth knowing:
 
 - `create` keeps the source elements; with `replace: true` they are replaced in place by one instance and connectors and parents are rebound. A master gets side and centre ports on its root automatically.
 - `insert` answers `ids`, `group` and `root_id`. Updating an instance re-derives it from the master; ids may be refreshed, so re-read them with `list`/`get` afterwards.
-- Manual edits to an instance element are kept on the next `update` as per-element overrides (see `get`, which lists them); fields a parameter or a token drives still flow from the master unless an override covers them. `reset` clears overrides and explicit parameters. `adopt` writes the instance back into its master and updates every instance of it. `detach` keeps the concrete elements and drops the links; `delete_master` detaches its instances the same way and never deletes content.
-- `set_token` re-resolves every style and instance that uses the token (overrides still win) and answers `re_resolved`; `propagate` does the same re-resolution without a token change. `update_style` likewise re-resolves the elements carrying the style.
-- Scope and locks are enforced as for every tool: named elements outside the request scope, and any locked element a propagation would touch, refuse the whole call unchanged. In a live/editor request, ops that only change masters, tokens or named styles are refused (the editor patch carries elements only); the headless service persists them with the drawing.
-- The library is data only: `export_library` answers `{library}` and `import_library` takes that value back. No filesystem path is accepted or needed.
+- Editing an instance element by hand changes only that instance. On the next `update` — and on a token/style propagation that re-derives it — pending manual edits are first captured as per-element overrides (see `get`, which lists them), so they are not lost; fields a parameter or a token drives still flow from the master unless an override covers them. Only `adopt` writes an instance back into its master (and then updates every instance of it); `set_param` values are per-instance. `reset` is the deliberate exception: it clears overrides and explicit parameters. `detach` keeps the concrete elements and drops the links; `delete_master` detaches its instances the same way and never deletes content.
+- `set_token` re-resolves every style and instance that uses the token (overrides still win, and pending local edits are preserved as above) and answers `re_resolved`; `propagate` does the same re-resolution without a token change. `update_style` likewise re-resolves the elements carrying the style.
+- Scope and locks are enforced as for every tool, and the scope is never silently widened to make a call fit: named elements outside the request scope, and any locked element a propagation would touch, refuse the whole call unchanged. Split by reach — instance-local ops (`insert`, `set_param`, `reset`, `detach`, `update` of named instances, `bind_port` inside the claim) may run in a live/editor request when every affected element is in its scope; shared-definition ops (`create`, `rename_master`, `delete_master`, `adopt`, port definitions, `define_token`/`set_token`/`rename_token`/`delete_token`, style definitions and updates, `import_library`, bare `update` of every instance) need a whole-drawing claim in a live/editor request and are refused in a narrowed one — ask for a whole scope, do not broaden the selection/region yourself. On a headless drawing there is no window claim, so the full tool applies subject to the same scope/lock accept check. Typical flow: `list`/`get` to find the instance root, master, parameters and overrides; `preview: true` (headless) to inspect a mutating op, then `apply_preview`; re-read with `get` afterwards because ids may be refreshed.
+- The library is data only: `export_library` answers `{library}` and `import_library` takes that value back. No filesystem path is accepted or needed, and the JSON does not carry image bytes — a master that uses pictures keeps their asset names, so the pictures themselves must travel by the editor's library file (JSON plus sibling `.assets` folder) or be placed separately. Importing creates independent local masters; nothing syncs back to the source drawing.
+- A stamp is not an instance: `place` with `stamp` drops master/style links and places a snapshot (see `stamps`), even for an older component-origin stamp. Use `insert` when the placed copy must stay linked.
 
 Answer: as for `draw`, plus the op's fields (`master_id`, `ids`, `root_id`, `group`, `updated`, `elements`, `detached`, `re_resolved`, `report`, `library`, …). `list` answers `masters` (with templates, ports and parameters), `tokens`, `named_styles` and `instances`. `get` by element answers the instance, its master, `effective_params` and its elements with `overrides`; `get` with `master` answers that master's definition.
 ### `finish`
@@ -713,7 +714,7 @@ Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the 
 
 ### `script`
 
-Experimental. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas`. It is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. Its edits are saved together with one new revision. After an uncaught error what ran before it is kept by default (`on_error: "keep"`); `on_error: "rollback"` makes the call all or nothing. `canvas.erase({ids})` or `canvas.erase({in: [x, y, w, h]})` deletes by id, group or rectangle. See `scripting.md` for the API and examples.
+Experimental. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas`. It is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. Its edits are saved together with one new revision. After an uncaught error what ran before it is kept by default (`on_error: "keep"`); `on_error: "rollback"` makes the call all or nothing. `canvas.erase({ids})` or `canvas.erase({in: [x, y, w, h]})` deletes by id, group or rectangle. `canvas.components({...})` is available in both the `ts` and `rust` engines with the same ops and scope rules as the direct tool (see `components`); Boolean is `canvas.revise` in both. See `scripting.md` for the API and examples.
 
 | Argument | Meaning |
 |---|---|

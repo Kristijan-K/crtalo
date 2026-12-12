@@ -3,17 +3,20 @@
 The user-facing panel for reusable components, design tokens and named styles,
 built on the component data model in src/components.rs (see
 docs/features/components.md for that contract). This note is the usage
-contract for the panel itself, including the exact command and key names the
-command-palette follow-up should wire to.
+contract for the panel itself, including the exact command and key names
+it is wired to. Masters and tokens live in the open drawing only; stamps
+are a separate, snapshot-based reuse mechanism (see below).
 
 ## Opening the panel
 
 - Insert menu (toolbar "/" or the Insert button): "Components & library".
-- Keyboard: Alt+Shift+L toggles it (Command::ComponentLibrary).
+- Keyboard: Ctrl+Alt+Shift+L toggles it (Command::ComponentLibrary;
+  Cmd replaces Ctrl on macOS). This is the component panel — do not
+  confuse it with Alt+Shift+L, which is Auto-layout.
 - Context menu (right-click): "Components & library".
   (There is deliberately no toolbar button: the wide toolbar is full at
   1200 pt, and the Insert menu is where insert actions live.)
-- Command name for the palette: ComponentLibrary ("Components & library").
+- Command name: ComponentLibrary ("Components & library").
   It is a toggle: running it while the panel is open closes the panel.
   Escape also closes it, like every popover.
 - The panel is a popover at the left of the canvas, capped to the window and
@@ -56,7 +59,8 @@ Shown whenever the selection belongs to an instance:
   tokens.
 - Update from master re-derives this instance keeping manual edits as
   overrides. Reset to master clears parameters and overrides. Adopt to master
-  ("edit/adopt master") writes this instance back into its master and updates
+  ("edit/adopt master") is the only explicit way an instance edit reaches
+  the master: it writes this instance back into its master and updates
   every instance of it. Detach unlinks the instance; the shapes stay.
 - If the master is missing from the drawing only Detach is offered.
 
@@ -100,51 +104,72 @@ Shown whenever the selection belongs to an instance:
   masters use are copied beside it into a sibling "<file>.assets" folder.
   Export <master>… writes just that master with the tokens and styles it
   references. Exports refuse to run on a drawing with nothing to share, and
-  failures are shown with the reason.
+  failures are shown with the reason. An export is a manual snapshot: it
+  creates no link to the other drawing, and later edits on either side
+  diverge until someone exports and imports again.
 - Import library… asks for a file and opens a preview instead of importing:
   the file's components with previews, token/style counts, name clashes with
   this drawing, and any media that is in neither the file's .assets folder,
   this drawing's assets, nor the drawing itself. The chosen policy decides
-  clashes: Keep both (default; fresh ids and suffixed names), Replace
-  (imported definitions replace existing ones), or Keep existing (the
-  imported copy is skipped). Import then applies atomically as one undo step:
-  on any failure (including missing media) the drawing is unchanged and the
-  preview stays open. Cancel discards the preview.
+  clashes: Keep both (default; fresh ids and suffixed names), Replace, or
+  Keep existing (the imported copy is skipped). For masters, Replace only
+  swaps a compatible same-id definition, and its instances update safely
+  (their overrides and pending edits are kept); a same-name,
+  different-id master under Replace is refused — choose Keep both or
+  Keep existing for that clash. Import then applies atomically as one undo
+  step: on any failure (including missing media) the drawing is unchanged
+  and the preview stays open. Cancel discards the preview. Imported
+  masters live in this drawing only from then on; there is no automatic
+  cross-drawing synchronisation.
 - Files are read as plain regular files of at most the core limit
   (16 MiB); symlinks and folders are refused. Asset names must be the
   content-addressed names the core validates, so a library file cannot name
   arbitrary paths.
 
-## Commands and keys (for the palette follow-up)
+## Commands and keys
 
-Exact names. Command variants are in src/app/command.rs; the palette builder
-should list these labels and run the matching Command (all already go through
-AppState::can / run, so availability and keyboard behaviour stay in one place):
+Exact names. Command variants are in src/app/command.rs and all go through
+AppState::can / run, so availability and keyboard behaviour stay in one place.
+Ctrl is Cmd on macOS:
 
 | Label | Command | Key |
 |---|---|---|
-| Components & library | ComponentLibrary (toggle panel) | Alt+Shift+L |
-| Make reusable component | CreateComponent | Alt+Shift+M |
+| Components & library | ComponentLibrary (toggle panel) | Ctrl+Alt+Shift+L |
+| Make reusable component | CreateComponent | Ctrl+Alt+Shift+M |
 | Insert component | InsertComponent (newest master, at the pointer) | (none) |
-| Update component from master | UpdateComponents | Alt+Shift+U |
-| Update all components | UpdateAllComponents | Alt+Shift+A |
+| Update component from master | UpdateComponents | Ctrl+Alt+Shift+U |
+| Update all components | UpdateAllComponents | Ctrl+Alt+Shift+A |
 | Update master from instance | AdoptComponent | (none) |
 | Reset component | ResetComponent | (none) |
-| Detach component | DetachComponent | Alt+Shift+D |
+| Detach component | DetachComponent | Ctrl+Alt+Shift+D |
 
-Notes for the palette: InsertComponent inserts the most recently created
-master at the pointer position; planting a specific master needs a picker,
-which the panel's per-master Insert buttons provide (insert at the visible
-centre, cascading repeats). The Commands above are the palette-safe surface;
-panel-only operations (rename, ports, tokens, styles, import/export) are
-AppState methods documented in src/app/components.rs and are intentionally
-not Commands.
+Notes: InsertComponent inserts the most recently created master at the
+pointer position; planting a specific master uses the picker, which the
+panel's per-master Insert buttons provide (insert at the visible centre,
+cascading repeats). Update master from instance is the adopt: it is the
+only edit that writes an instance back into its master. The Commands above
+are the menu/palette surface; panel-only operations (rename, ports, tokens,
+styles, import/export) are AppState methods documented in
+src/app/components.rs and are intentionally not Commands.
 
 ## Scope and safety
 
-- The panel works on the open drawing only. Project template directories are
-  a separate follow-up (a shared library file is the project's portable kit
-  until then); the panel never scans folders.
+- The panel works on the open drawing only: masters, tokens and styles live
+  in that drawing, and there is no automatic cross-drawing sync. A shared
+  library file (with its sibling .assets folder for pictures) is the manual
+  snapshot exchange; the panel never scans folders.
+- Editing an instance changes only that instance. Its pending manual edits
+  are kept as overrides on the next update and on token/style propagation,
+  so a shared change does not silently discard local work; only Adopt
+  (Update master from instance) writes an instance back to its master, and
+  only Reset deliberately clears overrides/parameters. A scoped AI or live
+  chat follows the same rule at the window level: it may change instances
+  inside its scope, but shared master/token/style definitions need a
+  whole-drawing claim — the scope is never silently widened to fit.
+- A stamp is not a component instance: placing a stamp puts down an
+  independent snapshot (visible look, group and internal connections kept;
+  master and style links dropped, including for older component-origin
+  stamps), so later component edits never reach a placed stamp.
 - No file is read or written except through the desktop open/save dialogs the
   person drives, the library's own sibling .assets folder, and this drawing's
   assets folder. Importing never executes anything in the file: it is data,

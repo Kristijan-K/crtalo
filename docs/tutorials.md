@@ -35,7 +35,7 @@ Read these in order for a quick start:
 | Export | 3 |
 | Files & recovery | 4 |
 | Chats & service | 6 |
-| Stamps & reuse | 1 |
+| Stamps & reuse | 2 |
 
 ## First steps
 
@@ -823,7 +823,21 @@ Save a selection as a named stamp and place it again.
 
 1. Select the elements to reuse.
 2. Press Ctrl+Alt+K, type a name, and save the stamp.
-3. Open Stamps and click one to place it at the pointer.
+3. Open Stamps and click one to place an independent snapshot at the pointer.
 4. Rename or delete a stamp from the same panel.
 
 **Keywords:** stamp, stamps, reuse, library, save selection, place, named, Ctrl+Alt+K
+
+### Reusable components
+
+**ID** `components-reusable` · **Shortcut** `Ctrl+Alt+Shift+L` · **Icon** `stamps`
+
+Make a linked master once and place instances that follow it.
+
+1. Select the parts and press Ctrl+Alt+Shift+M to make a master, or open Components & library with Ctrl+Alt+Shift+L.
+2. Insert linked instances from the panel; each instance keeps its own parameters.
+3. Edit an instance for that instance only; the edit becomes an override on update.
+4. Use Update master from instance, or Adopt to master in the panel, only when every instance should follow that edit.
+5. Refresh instances with Update component or Update all components; stamps stay independent snapshots.
+
+**Keywords:** component, components, master, instance, reusable, library, token, style, parameter, override, adopt, Ctrl+Alt+Shift+L, Ctrl+Alt+Shift+M
