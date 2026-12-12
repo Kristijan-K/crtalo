@@ -244,7 +244,9 @@ pub(super) fn chrome(
         );
     }
 
-    if s.store.document.elements.is_empty()
+    if s.quick_start_visible() {
+        root = root.child(super::quick_start::card(s, w, h, p));
+    } else if s.store.document.elements.is_empty()
         && s.modal == crate::app::Modal::None
         && s.guide.tour.is_none()
     {

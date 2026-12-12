@@ -1,15 +1,18 @@
 //! The editor's state. Behaviour lives in the sibling modules.
+pub mod action_registry;
 pub mod annotate;
 mod assist;
 mod changes;
 pub mod chart;
 mod clipboard;
 mod command;
+pub mod command_palette;
 mod document;
 mod jobs;
 pub(crate) use document::app_data;
 #[cfg(test)]
 mod compat_tests;
+pub mod drawing_search;
 mod edit;
 pub mod export;
 pub mod files;
@@ -33,6 +36,7 @@ mod selection;
 mod setup;
 pub mod style;
 pub mod table;
+pub mod templates;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod text;
@@ -123,6 +127,8 @@ pub enum Modal {
     Tutorials,
     /// The optional AI and chat setup guide. It changes settings only when asked to.
     Setup,
+    /// The command palette (Ctrl+Shift+P): searchable actions, Find & replace, templates.
+    CommandPalette,
 }
 
 /// A drawing is moved once per open or new document, so boxing its document would only add an
@@ -283,6 +289,14 @@ pub struct AppState {
     pub recovery: recovery::RecoveryState,
     /// The first-run welcome and the guided tour. Window state only, and never in the drawing.
     pub guide: guide::Guide,
+    /// The command palette's mode, query, Find hits and status. Window state only.
+    pub command_palette: command_palette::CommandPaletteState,
+    /// Saved user templates, as last listed. See templates.rs.
+    pub user_templates: Vec<templates::UserTemplate>,
+    /// Where user templates are kept; None uses templates::user_dir.
+    pub template_dir: Option<PathBuf>,
+    /// Whether the blank-canvas quick starts were dismissed. Persisted beside the data.
+    pub quick_start_dismissed: bool,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -598,6 +612,10 @@ impl AppState {
             changes: Default::default(),
             recovery: Default::default(),
             guide,
+            command_palette: command_palette::CommandPaletteState::default(),
+            user_templates: Vec::new(),
+            template_dir: None,
+            quick_start_dismissed: command_palette::load_quick_start_dismissed(),
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status,

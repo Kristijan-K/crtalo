@@ -64,6 +64,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         | Modal::Table
         | Modal::Tutorials
         | Modal::Setup
+        | Modal::CommandPalette
         | Modal::Welcome => body,
         Modal::StampName => body
             .child(small(p, "STAMP"))
