@@ -8,6 +8,7 @@
 //! - script_tx: script runs as transactions (journalled sidecars, crash recovery).
 //! - export_orch: still and video exports of a drawing at one revision.
 //! - dispatch: the tool_as routing table and the shared one-drawing call path.
+//! - preview: dry-run previews of one edit and their token-bound apply.
 //! - tests / project_tests: service-level integration tests.
 //!
 //! Concurrency contract: the catalogue lock (Service::catalogue_lock) serializes only
@@ -27,9 +28,14 @@ mod export_orch;
 mod lifecycle;
 #[path = "headless/persistence.rs"]
 mod persistence;
+#[path = "headless/preview.rs"]
+mod preview;
 #[path = "headless/script_tx.rs"]
 mod script_tx;
 
+#[cfg(test)]
+#[path = "headless/preview_tests.rs"]
+mod preview_tests;
 #[cfg(test)]
 #[path = "headless/project_tests.rs"]
 mod project_tests;

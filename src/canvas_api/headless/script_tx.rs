@@ -6,9 +6,9 @@
 use super::super::Service;
 use super::dispatch::split_id;
 use super::persistence::{
-    commit, dir, document_path, drawing_host, failure, load, write_preview, write_review,
+    checksum, commit, dir, document_path, drawing_host, failure, load, write_preview, write_review,
 };
-use crate::canvas_api::script;
+use crate::canvas_api::{Draft, Host, Picture, script};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,6 +27,30 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             "script works on headless drawings; this one is open in a window, so use the normal tools",
         ));
     }
+    // Applying a preview through the script tool (for compact clients that have no
+    // apply_preview tool): the token binds the revision, and nothing runs again.
+    if let Some(token) = rest
+        .get("apply_preview")
+        .or_else(|| rest.get("preview_token"))
+        .and_then(Value::as_str)
+    {
+        let has_program = matches!(rest.get("code"), Some(Value::String(text)) if !text.trim().is_empty())
+            || matches!(rest.get("library"), Some(Value::String(text)) if !text.is_empty());
+        if has_program {
+            return Err(failure(
+                "apply_preview cannot be combined with code or library; apply the token alone, or run a program alone",
+            ));
+        }
+        let mut apply_args = json!({"id": id, "preview_token": token});
+        if let Some(discard) = rest.get("discard") {
+            apply_args["discard"] = discard.clone();
+        }
+        return super::preview::apply_preview_call(s, &apply_args);
+    }
+    let preview = match super::preview::flag(&rest) {
+        Ok(on) => on,
+        Err(e) => return Err(failure(e)),
+    };
     if rest.get("revision").is_none_or(Value::is_null) {
         return Err(failure(
             "revision is required for edits; use the revision returned by canvas_open or the last edit",
@@ -40,6 +64,14 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         Some(Value::String(mode)) if mode == "rollback" => false,
         Some(_) => return Err(failure("on_error must be keep or rollback")),
     };
+    // A preview never saves, so a kept partial run would have no defined result to
+    // apply: preview requires rollback (the default in preview).
+    if preview && rest.get("on_error").and_then(Value::as_str) == Some("keep") {
+        return Err(failure(
+            "preview requires on_error: \"rollback\"; a preview never saves, so a kept partial run has nothing to apply",
+        ));
+    }
+    let keep = keep && !preview;
     let reset = match rest.get("reset") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(on)) => *on,
@@ -94,20 +126,48 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         )));
     }
     let revision = draft.revision;
+    let before_doc = draft.document.clone();
     let mut host = drawing_host(&dir, &draft.assets);
     host.files = true;
     let saved = script_context(&dir).map_err(failure)?;
+    // A preview stages the images it places privately and runs the TS engine under a
+    // preview-scoped session key, so neither the drawing's asset cache nor its live
+    // engine session is touched; the saved session bytes still seed the run.
+    let begun = preview.then(|| super::preview::begin(&dir));
+    if let Some(begun) = &begun {
+        host.assets = begun.staging.clone();
+    }
+    let before_render = preview.then(|| super::preview::try_render(&draft, &mut host));
     let context = script::Context {
         library: library.clone().unwrap_or_else(|| saved.library.clone()),
         memory: saved.memory.clone(),
         session: saved.session.clone(),
         reset,
         library_given: library.is_some(),
-        key: id.clone(),
+        key: begun.as_ref().map_or_else(
+            || id.clone(),
+            |begun| format!("{id}:preview:{}", begun.hash),
+        ),
         keep,
     };
     // A failed run has put the draft back, unless it kept what it did (on_error "keep"); then that is saved.
     let outcome = script::run_in(&mut draft, code, &context, &mut host);
+    if preview {
+        return preview_outcome(
+            &dir,
+            &id,
+            &before,
+            &saved,
+            &library,
+            &mut draft,
+            &mut host,
+            &outcome,
+            revision,
+            &before_doc,
+            begun.as_ref(),
+            before_render,
+        );
+    }
     if outcome.ok || outcome.kept {
         // Write the intent before changing either the drawing or its sidecars.
         // Recovery uses the checked drawing revision to choose the old or new
@@ -129,11 +189,22 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
                 "The script session exceeds the 64 MiB limit; nothing was saved",
             ));
         }
+        let before_checkpoint = ScriptCheckpoint::from_context(&saved);
+        let after_checkpoint = ScriptCheckpoint::from_context(&next);
+        // A run that changed only the sidecars (library, memory or session) still moves
+        // the revision, so an edit based on the old revision is stale rather than
+        // silently applying over the new script state.
+        if draft.revision == revision
+            && super::preview::checkpoint_hash(&before_checkpoint)
+                != super::preview::checkpoint_hash(&after_checkpoint)
+        {
+            draft.revision += 1;
+        }
         let journal = ScriptJournal {
             before_revision: revision,
             after_revision: draft.revision,
-            before: ScriptCheckpoint::from_context(&saved),
-            after: ScriptCheckpoint::from_context(&next),
+            before: before_checkpoint,
+            after: after_checkpoint,
         };
         let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
         crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes).map_err(failure)?;
@@ -171,6 +242,157 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
     Ok(answer.to_mcp())
 }
 
+/// The preview half of a script run: the outcome is reported and stored under a token,
+/// and nothing is committed — no drawing file, journal, sidecar, review or preview
+/// image changes. A failed (rolled back) run stores nothing.
+#[allow(clippy::too_many_arguments)]
+fn preview_outcome(
+    dir: &Path,
+    id: &str,
+    before: &[u8],
+    saved: &script::Context,
+    library: &Option<String>,
+    draft: &mut Draft,
+    host: &mut dyn Host,
+    outcome: &script::ScriptOutcome,
+    revision: u64,
+    before_doc: &crate::scene::Document,
+    begun: Option<&super::preview::Begun>,
+    before_render: Option<Result<Picture, String>>,
+) -> Result<Value, Value> {
+    let Some(begun) = begun else {
+        return Err(failure("preview was not begun"));
+    };
+    if !outcome.ok {
+        super::preview::cleanup_staging(dir, &begun.hash);
+        let mut answer = script::tool_result(outcome, revision);
+        answer.value["engine"] = json!(outcome.engine);
+        if let Some(note) = &outcome.note {
+            answer.value["note"] = json!(note);
+        }
+        super::preview::decorate(
+            &mut answer.value,
+            None,
+            None,
+            revision,
+            revision,
+            &[],
+            &[],
+            &[],
+            &outcome.warnings,
+            false,
+            false,
+            Some("the script failed and rolled back; there is nothing to apply".to_string()),
+        );
+        return Ok(answer.to_mcp());
+    }
+    let next = script::Context {
+        library: library.clone().unwrap_or_else(|| saved.library.clone()),
+        memory: outcome.memory.clone(),
+        session: outcome.session.clone(),
+        ..script::Context::default()
+    };
+    if next
+        .session
+        .as_ref()
+        .is_some_and(|s| s.len() as u64 > SESSION_LIMIT)
+    {
+        super::preview::cleanup_staging(dir, &begun.hash);
+        return Err(failure(
+            "The script session exceeds the 64 MiB limit; nothing was saved",
+        ));
+    }
+    let before_checkpoint = ScriptCheckpoint::from_context(saved);
+    let after_checkpoint = ScriptCheckpoint::from_context(&next);
+    let sidecar_changed = super::preview::checkpoint_hash(&before_checkpoint)
+        != super::preview::checkpoint_hash(&after_checkpoint);
+    let document_changed = draft.document != *before_doc;
+    let mut after_revision = draft.revision;
+    if after_revision == revision && sidecar_changed {
+        after_revision += 1;
+    }
+    let (added, modified, deleted) = super::preview::diff_ids(before_doc, &draft.document);
+    let after_render = super::preview::try_render(draft, host);
+    let mut token: Option<String> = None;
+    let mut expires_at: Option<u64> = None;
+    if document_changed || sidecar_changed {
+        let pending = super::preview::Pending {
+            source: "script",
+            tool: "script".to_string(),
+            engine: Some(outcome.engine.to_string()),
+            before_revision: revision,
+            after_revision,
+            before_artifact_sha256: checksum(before),
+            warnings: outcome.warnings.clone(),
+            last_picture: outcome.pictures.last().cloned(),
+            before: before_checkpoint,
+            after: after_checkpoint,
+            staging: Some(begun.hash.clone()),
+        };
+        let record = super::preview::build(draft, before_doc, id, &begun.hash, pending);
+        expires_at = Some(record.expires_at);
+        super::preview::store(dir, &begun.token, &record).map_err(|e| {
+            super::preview::cleanup_staging(dir, &begun.hash);
+            failure(format!(
+                "The preview could not be stored; nothing was saved: {e}"
+            ))
+        })?;
+        token = Some(begun.token.clone());
+    } else {
+        super::preview::cleanup_staging(dir, &begun.hash);
+    }
+    let mut answer = script::tool_result(outcome, revision);
+    let mut pictures = Vec::new();
+    let mut image_errors = Vec::new();
+    let mut before_image = false;
+    match &before_render {
+        Some(Ok(picture)) => {
+            pictures.push(picture.clone());
+            before_image = true;
+        }
+        Some(Err(e)) => image_errors.push(format!("before picture: {e}")),
+        None => {}
+    }
+    match &after_render {
+        Ok(picture) => pictures.push(picture.clone()),
+        Err(e) => image_errors.push(format!("after picture: {e}")),
+    }
+    let after_image = after_render.is_ok();
+    if !pictures.is_empty() {
+        answer.pictures = pictures;
+    }
+    answer.value["engine"] = json!(outcome.engine);
+    if let Some(note) = &outcome.note {
+        answer.value["note"] = json!(note);
+    }
+    if outcome.session.is_some() {
+        answer.value["session"] = json!(true);
+    }
+    let kept_library = library.clone().unwrap_or_else(|| saved.library.clone());
+    if !kept_library.is_empty() {
+        answer.value["library_lines"] = json!(kept_library.lines().count());
+    }
+    if !outcome.memory.is_empty() {
+        let keys: Vec<&String> = outcome.memory.keys().take(100).collect();
+        answer.value["memory_keys"] = json!(keys);
+    }
+    super::preview::decorate(
+        &mut answer.value,
+        token.as_deref(),
+        expires_at,
+        revision,
+        after_revision,
+        &added,
+        &modified,
+        &deleted,
+        &outcome.warnings,
+        before_image,
+        after_image,
+        (!image_errors.is_empty()).then(|| image_errors.join("; ")),
+    );
+    Ok(answer.to_mcp())
+}
+
 /// Where a drawing keeps its script library and memory, beside its record.
 pub(super) const SCRIPT_LIBRARY: &str = "script-library.js";
 pub(super) const SCRIPT_MEMORY: &str = "script-memory.json";
@@ -180,7 +402,7 @@ pub(super) const SCRIPT_JOURNAL: &str = "script-transaction.json";
 /// The most a session may be when it is read back.
 const SESSION_LIMIT: u64 = 64 << 20;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct ScriptCheckpoint {
     pub(super) library: String,
     pub(super) memory: serde_json::Map<String, Value>,
@@ -188,7 +410,7 @@ pub(super) struct ScriptCheckpoint {
 }
 
 impl ScriptCheckpoint {
-    fn from_context(context: &script::Context) -> Self {
+    pub(super) fn from_context(context: &script::Context) -> Self {
         Self {
             library: context.library.clone(),
             memory: context.memory.clone(),
