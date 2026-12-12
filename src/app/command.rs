@@ -394,7 +394,10 @@ impl AppState {
     /// toolbar and menu entries; `run` is still safe to call when this is false, and does
     /// nothing.
     pub fn can(&self, command: &Command) -> bool {
-        let busy = self.modal != Modal::None || self.gesture_active();
+        // The command palette is a modal that dispatches commands itself: 'can' answers for
+        // the canvas behind it, and the palette closes before anything runs.
+        let busy = (self.modal != Modal::None && self.modal != Modal::CommandPalette)
+            || self.gesture_active();
         let unlocked = || self.selected_any(|e| !e.locked);
         match command {
             Command::SelectTool(_) | Command::Deselect => !busy,

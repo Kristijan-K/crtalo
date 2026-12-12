@@ -4,6 +4,7 @@ mod calibrate;
 mod canvas;
 mod chart_panel;
 mod chrome;
+mod command_palette;
 mod export;
 mod files;
 mod guide;
@@ -21,6 +22,7 @@ mod panel_tests;
 mod paste_chooser;
 mod present;
 mod presentation_settings;
+mod quick_start;
 mod recovery;
 mod region_bar;
 mod replay_bar;
@@ -580,6 +582,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = table_editor::editor(root, s, w, h, &p, &theme);
     } else if s.modal == Modal::Setup {
         root = root.child(setup_wizard(s, &p, w, h));
+    } else if s.modal == Modal::CommandPalette {
+        root = root.child(command_palette::palette(s, w, h, &p));
     } else if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }

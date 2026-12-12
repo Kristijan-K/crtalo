@@ -1,0 +1,114 @@
+# Command palette, Find & replace, quick starts and templates
+
+One modal, three modes, opened from the keyboard, the blank canvas and the app's own
+actions. The palette is the searchable front door to everything the editor can do; Find &
+replace works on the drawing's text; quick starts offer way-in buttons on a blank canvas;
+templates are editable starter drawings, built in or saved by the person.
+
+## Opening it
+
+| Keys | Opens |
+| --- | --- |
+| Ctrl+Shift+P | Command palette, Commands mode (also toggles it shut) |
+| Ctrl+F | Command palette, Find & replace mode |
+| Tab / Shift+Tab inside the palette | Next / previous mode: Commands, Find & replace, Templates (inside Find, Tab switches between the Find and Replace fields instead) |
+
+While the palette is open: Up/Down and PageUp/PageDown move, Home/End jump to the ends,
+Enter runs or inserts, Esc closes. In Find mode Enter jumps to the next hit, Shift+Enter to
+the previous, Alt+Enter replaces the current hit, and Ctrl+Enter replaces all of them.
+Typing goes to the focused field. Result lists are windowed around the selection, so the
+highlighted row is always on screen; the counts line above the hits says where you are in
+the full list.
+
+## Commands mode
+
+Every action the editor has today is one row: file and window actions, all edit and
+arrange commands, tools, inserts, view toggles, recent drawings, and template inserts.
+Search matches whole words across the title, category, keywords and id; several words must
+all match, and title matches rank above keyword matches. Shortcuts the person already knows
+are shown as keycaps. An action that cannot run right now stays listed, greyed, with the
+reason beside it ("Nothing to undo", "Select at least two elements", "Locked"); pressing
+Enter on it shows the reason in the status line instead of closing.
+
+## Find & replace mode
+
+Search covers labels, code card text and titles, table cells, Markdown notes, timeline,
+chart and kept source text, and picture alt text and kept source, in drawing order. Scopes
+cycle All drawing, Selection, Visible, and the marked Region (Z tool; skipped with an
+explanation when no region is marked). Case-sensitive and whole-word toggles narrow matches.
+Enter (or clicking a hit) jumps to it: the element is selected and centred. The hits list
+shows a window around the current hit. Replace changes
+the current hit; Replace all changes every editable hit in a single commit, so one undo
+restores the drawing exactly. Locked elements and elements an AI job currently owns are
+found and listed but never changed; the status line counts how many were skipped and why.
+Replace writes plain text into those surfaces, so replacing inside a chart or timeline
+source edits that source: it stays undoable, and the chart or timeline editors validate it
+when opened.
+
+## Quick starts
+
+A blank canvas (no elements, no tour, no dialog) shows a Start something card instead of the
+old one-line hint: Draw (pen), Diagram (Insert menu), Annotate (callout), Presentation
+(storyboard starter), Paste, Ask AI, Templates, Commands, up to three recent drawings that
+still exist, and Dismiss. Dismiss is remembered in quick-start.json in the app data folder;
+the classic one-line hint remains underneath it, and the palette action "Show quick starts"
+brings the card back. The guided tour always wins over the card.
+
+## Templates
+
+Built-in starters (Flowchart, Swimlanes, ERD table, Kanban board, Roadmap, Meeting notes,
+UI wireframe, Storyboard) are ordinary elements. Inserting any template — built-in or the
+person's own — pastes fresh copies with new ids, groups, parents and bindings at the pointer,
+selected, as one undo step; the template itself never changes. "Save selection as template"
+in Templates mode (or the palette action of the same name) saves the selection, or the whole
+drawing when nothing is selected, under a typed name. Pictures come along, as with stamps.
+
+User templates live as drawing files in the templates folder of the app data folder
+(CRTALO_TEMPLATE_DIR overrides the folder), in the same format as stamps but in their own
+folder, so the two libraries stay separate. Because they are plain .rune-canvas.json files
+they can be edited, copied between machines, or deleted by hand.
+
+## Rust API for later waves
+
+The palette is three small modules plus two views; other features register without touching
+the palette itself.
+
+- src/app/action_registry.rs — the registry. Add an Action (stable dotted id, title,
+  category, keywords, known shortcut) to builtin_actions(), or to extension_actions(), which
+  is the reserved hook other waves append to. Kinds: Command (goes through AppState::run and
+  AppState::can, no new dispatch code), Tool, InsertStatic, InsertShape, ConfigureInsert,
+  Template, Recent, or Ui(UiAction). A Ui action needs one variant, one arm in execute, and
+  one rule in availability, which returns Ok or the user-facing disabled reason. Dynamic
+  lists (recents, templates) are joined in all_actions(); register_action() adds or replaces
+  by id for runtime-built lists.
+- src/app/drawing_search.rs — pure search/replace over a Document: find_hits with
+  SearchOptions (query, case, whole word, scope), replace_hits, replace_one. Locked and
+  claimed elements are flagged on the hit; the caller commits once. usable from tests, the
+  palette, or a future MCP tool unchanged.
+- src/app/templates.rs — BUILTIN table of TemplateDef (id, name, blurb, category, builder
+  returning Vec of Element), plus list_user, save_user and insert helpers over stamps storage.
+  A new starter is a builder function and one table row.
+- src/app/command_palette.rs — palette state and behaviour (open modes, keys, jump and
+  replace, quick-start visibility and dismissal). AppState::open_command_palette,
+  open_find_mode, open_templates_mode and open_save_template_mode are the entry points other
+  features call; quick_start_visible says whether the blank-canvas card shows.
+
+Command::can treats the palette modal as the canvas behind it (see app/command.rs), which is
+what lets the registry answer availability while the palette is open; the palette closes
+before executing, so handlers still see a plain canvas.
+
+## MCP and scripting
+
+The palette is an editor window feature; the headless service does not open it. The same
+registries are plain Rust data, so a later wave can expose them as tools directly:
+list_actions from action_registry::all_actions on a snapshot state, search_text via
+drawing_search::find_hits, and insert_template via templates::builtin_elements. Until then,
+scripts drive the canvas as before, and templates can be inserted through the ordinary paste
+path, since a template is just elements.
+
+## Limitations
+
+Find does not search element ids, styles, or a document's title, and freehand strokes have
+no text. Replace is literal text: regular expressions are not supported, and a replacement
+inside structured sources (chart, timeline) is the person's responsibility, guarded by one
+undo. The palette does not open while a gesture, presentation or another dialog is active.
