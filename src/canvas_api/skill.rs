@@ -103,6 +103,10 @@ pub const FILES: &[File] = &[
         text: include_str!("../../skills/crtalo/examples/cloud-architecture.json"),
     },
     File {
+        path: "examples/auto-layout-diagram.json",
+        text: include_str!("../../skills/crtalo/examples/auto-layout-diagram.json"),
+    },
+    File {
         path: "examples/fox-sleeping.json",
         text: include_str!("../../skills/crtalo/examples/fox-sleeping.json"),
     },
@@ -546,8 +550,8 @@ mod tests {
                     }
                     "draw" | "fill" | "letter" | "shapes" | "diagram" | "look" | "revise"
                     | "edit_content" | "place" | "pins" | "scenes" | "picture" | "callouts"
-                    | "timeline_edit" | "chart_edit" | "layout_align" | "tidy" | "get_state"
-                    | "finish" => {
+                    | "timeline_edit" | "chart_edit" | "layout_align" | "tidy" | "auto_layout"
+                    | "get_state" | "finish" => {
                         let current = draft.as_mut().unwrap_or_else(|| {
                             panic!("{name} call {i}: {tool} before canvas_open")
                         });
