@@ -210,7 +210,7 @@ fn revise() -> Tool {
                     "head":choice(Arrowhead::NAMES),
                     "tail":choice(Arrowhead::NAMES)
                 }), &[]), &["ids"]),
-                "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"}}), &["id"]),
+                "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"},"at":point(),"box":point()}), &["id"]),
                 "delete": ids(),
                 "duplicate": step(json!({"ids":ids(),"by":point(),"children":{"type":"boolean"},"group":{"type":"string"}}), &["ids"]),
                 "group": step(json!({"ids":ids(),"name":{"type":"string"}}), &["ids"]),
@@ -1304,23 +1304,31 @@ mod tests {
         // inspect tool (quality findings with paging) and its finish accept on the
         // editor side, and about 1,900 bytes net for the look multi-crop, contact-sheet,
         // comparison, highlight and problem fields (descriptions trimmed to the bone).
-        // Edit previews add apply_preview and script preview fields. The script tool
-        // exists only with scripting enabled, so it has a separate cap below.
+        // Edit previews add apply_preview and script preview fields (about 1,500 bytes).
+        // The script tool exists only with scripting enabled, so its description
+        // (the jshelpers layout helpers and batch-first example, plus clear/engine_info
+        // and preview fields) is outside these caps. Measured at the script stack
+        // consolidation: editor-off 41,196, headless-off 50,702, headless-on 55,709 (the script
+        // entry is the 5,007-byte delta); repair measured editor 43,119 / headless
+        // 51,396 including revise replace at/box fields. Merged release measured
+        // 2026-12-12: editor-off 44,918, headless-off 54,400, headless-on 59,445.
+        // Caps below keep ~1,000-2,000 bytes headroom over the merged shape; re-measure
+        // deliberately after registry/components integration.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 45_000, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 46_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 53_500,
+            size(Profile::Headless) <= 56_000,
             "{}",
             size(Profile::Headless)
         );
         // With the script tool listed, its entry (jshelpers layout guidance, clear,
-        // engine_info and preview fields) adds 5,007 measured bytes over the bare list
-        // (55,709 on, 50,702 off); the cap below is that measured shape plus headroom.
+        // engine_info and preview fields) adds roughly 5,000 measured bytes over the bare list;
+        // the cap below is that merged shape plus headroom.
         crate::canvas_api::script::force_enabled(Some(true));
         let with_script = size(Profile::Headless);
         crate::canvas_api::script::force_enabled(None);
         assert!(
-            with_script <= 56_000,
+            with_script <= 61_500,
             "headless tools with script: {with_script}"
         );
         for tool in tools(Profile::Headless) {

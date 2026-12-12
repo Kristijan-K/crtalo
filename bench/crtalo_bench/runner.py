@@ -215,8 +215,21 @@ def _check_expectations(name, expect, record):
     if looks < (expect.get("min_looks") or 0):
         failures.append(f"looks {looks} < min_looks {expect.get('min_looks')}")
     if expect.get("must_finish"):
-        if not any(r["tool"] == "finish" and r["ok"] for r in record["calls"]):
+        finishes = [r for r in record["calls"]
+                    if r["tool"] == "finish" and r["ok"] and not r.get("skipped")]
+        if not finishes:
             failures.append("must_finish: no successful finish call")
+        else:
+            # A finish call whose RPC succeeded can still leave the drawing
+            # unfinished (finished: false, e.g. blocking inspector findings
+            # the example meant to fix). must_finish therefore requires the
+            # LAST successful finish to have actually finished; an earlier
+            # unfinished attempt corrected by a retried finish passes.
+            result = finishes[-1].get("result")
+            finished = result.get("finished") if isinstance(result, dict) else None
+            if finished is not True:
+                failures.append("must_finish: last finish call did not finish "
+                                f"the drawing (finished={finished!r})")
     for fmt in expect.get("must_export") or []:
         ok = any(e.get("format") == fmt and e.get("exists") for e in record["exports"])
         if fmt == "png":

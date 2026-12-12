@@ -115,6 +115,10 @@ pub const FILES: &[File] = &[
         text: include_str!("../../skills/crtalo/examples/import-diagrams.json"),
     },
     File {
+        path: "examples/inspector-repair.json",
+        text: include_str!("../../skills/crtalo/examples/inspector-repair.json"),
+    },
+    File {
         path: "examples/login-sequence.json",
         text: include_str!("../../skills/crtalo/examples/login-sequence.json"),
     },

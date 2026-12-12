@@ -192,12 +192,13 @@
       }
     },
     {
-      "note": "Finish",
+      "note": "Finish. The brief named greys and the restyle intentionally replaces every grey, so the resulting missing_colour warning is accepted on purpose rather than left as an unfinished finish.",
       "tool": "finish",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
-        "summary": "Existing architecture restyled by layer through one script program"
+        "summary": "Existing architecture restyled by layer through one script program",
+        "accept": ["missing_colour"]
       }
     },
     {
