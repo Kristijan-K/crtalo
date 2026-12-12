@@ -389,7 +389,7 @@ pub const ENTRIES: &[Entry] = &[
         draft: Some(stamp::list),
         headless: HeadlessRoute::Session(SessionKind::Stamps),
         revision: Revision::Own,
-        script: ScriptBinding::NotScriptable,
+        script: ScriptBinding::Tool,
         compact: true,
         legacy: false,
     },
@@ -796,10 +796,44 @@ struct BuildOpts {
     include_script: bool,
 }
 
+/// The editor agent's direct tools: perception plus agent controls. Every edit
+/// goes through the scoped `script` tool instead (the script-first agent), so
+/// no other editing tool is listed directly for the editor profile — they
+/// stay reachable as canvas.<tool> calls inside programs.
+const EDITOR_DIRECT: &[&str] = &[
+    "get_state",
+    "look",
+    "inspect",
+    "finish",
+    "generate_image",
+    "read_skill",
+    "set_mode",
+];
+
+/// Whether the `script` tool is listed for this profile in this process:
+/// headless keeps its own opt-in; editor and live follow the agent gate (on
+/// by default, an explicit off value turns it off).
+pub fn script_listed(profile: Profile) -> bool {
+    match profile {
+        Profile::Headless => super::script::enabled(),
+        Profile::Editor | Profile::Live => super::scoped_script::agent_enabled(),
+    }
+}
+
 fn build(profile: Profile, opts: BuildOpts) -> Vec<Value> {
     let mut out = Vec::new();
     for entry in ENTRIES {
         if !advertised(entry, profile) {
+            continue;
+        }
+        // The editor agent is script-first: it lists only perception and agent
+        // controls directly, and every edit goes through the scoped `script`
+        // tool as canvas.<tool> calls. The `script` entry itself still passes
+        // through its gate below.
+        if profile == Profile::Editor
+            && !EDITOR_DIRECT.contains(&entry.name)
+            && !matches!(entry.headless, HeadlessRoute::Script)
+        {
             continue;
         }
         let gated = match entry.headless {
@@ -875,7 +909,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
         profile,
         BuildOpts {
             compact: compact_effective(profile),
-            include_script: super::script::enabled(),
+            include_script: script_listed(profile),
         },
     )
 }
@@ -891,7 +925,7 @@ pub fn full_tools(profile: Profile, include_script: bool) -> Vec<Value> {
         profile,
         BuildOpts {
             compact: false,
-            include_script: include_script || super::script::enabled(),
+            include_script: include_script || script_listed(profile),
         },
     )
 }
@@ -959,7 +993,7 @@ fn list_facts(profile: Profile) -> ListFacts {
             Profile::Live => 2,
         },
         compact: compact_effective(profile),
-        script: super::script::enabled(),
+        script: script_listed(profile),
     };
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(held) = cache.lock()
@@ -1445,6 +1479,7 @@ mod tests {
             "get_state",
             "look",
             "inspect",
+            "stamps",
         ] {
             assert!(names.contains(&expected), "canvas.{expected} missing");
         }
@@ -1453,7 +1488,6 @@ mod tests {
             "canvas_open",
             "export",
             "script",
-            "stamps",
             "generate_image",
             "read_skill",
             "set_mode",

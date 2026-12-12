@@ -1,9 +1,9 @@
 //! Looping demo drawings for the tutorial library.
 //!
 //! Every tutorial's detail page shows a small, animated Crtalo drawing that demonstrates the
-//! feature: it is played back with the same replay engine as the real canvas. A person can also
-//! record their own version by saving the current drawing as the tutorial's demo; that saved file
-//! wins over the built-in demonstration until it is reset.
+//! feature: it is played back with the same replay engine as the real canvas. The demos are
+//! authored here, with the app, so what a tutorial claims to show is what its preview shows;
+//! there is no way for a reader to replace a demo with their own drawing.
 //!
 //! The built-in demonstrations are ordinary documents, so they animate exactly like real work:
 //! labels are written, shapes are outlined, highlighter bands sweep across text, and timelines and
@@ -14,78 +14,10 @@ use crate::scene::{
     Arrowhead, Brush, CodeData, Document, Element, Hand, LaneOrientation, MarkdownData, Style,
     TableData,
 };
-use std::path::{Path, PathBuf};
 
-/// The folder the app keeps recorded tutorial demos in.
-pub fn demos_dir() -> PathBuf {
-    crate::app::tutorial_state::tutorial_demos_dir()
-}
-
-/// A demo shipped with the repository, relative to its root.
-fn repo_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("demo/tutorials")
-}
-
-/// The file a recorded demo for a tutorial is kept in.
-pub fn demo_path(tutorial_id: &str) -> PathBuf {
-    demos_dir().join(format!("{tutorial_id}.rune-canvas.json"))
-}
-
-/// Whether a recorded demo exists for this tutorial.
-pub fn has_custom_demo(tutorial_id: &str) -> bool {
-    demo_path(tutorial_id).is_file()
-}
-
-/// Load a demo document from a folder, if it is there and valid.
-fn load_from(folder: &Path, tutorial_id: &str) -> Option<Document> {
-    let path = folder.join(format!("{tutorial_id}.rune-canvas.json"));
-    let bytes = std::fs::read(path).ok()?;
-    let document = crate::persistence::read_document(&bytes).ok()?;
-    document.validate().ok()?;
-    (!document.elements.is_empty()).then_some(document)
-}
-
-/// The saved demo wins when there is one; then a demo shipped in the repository; otherwise the
-/// built-in demonstration for the tutorial.
+/// The demo for a tutorial: the built-in demonstration authored for it.
 pub fn demo_document(tutorial_id: &str) -> Document {
-    demo_document_in(&demos_dir(), tutorial_id)
-}
-
-/// The demo for a tutorial, looking first in the given folder for a recorded one.
-pub fn demo_document_in(folder: &Path, tutorial_id: &str) -> Document {
-    load_from(folder, tutorial_id)
-        .or_else(|| load_from(&repo_dir(), tutorial_id))
-        .unwrap_or_else(|| built_in(tutorial_id))
-}
-
-/// Save a document as the recorded demo for a tutorial in the app's demo folder.
-pub fn save_demo(tutorial_id: &str, document: &Document) -> Result<PathBuf, String> {
-    save_demo_in(&demos_dir(), tutorial_id, document)
-}
-
-/// Save a document as the recorded demo for a tutorial in the given folder.
-pub fn save_demo_in(
-    folder: &Path,
-    tutorial_id: &str,
-    document: &Document,
-) -> Result<PathBuf, String> {
-    document.validate()?;
-    std::fs::create_dir_all(folder)
-        .map_err(|e| format!("Cannot create {}: {e}", folder.display()))?;
-    let path = folder.join(format!("{tutorial_id}.rune-canvas.json"));
-    let bytes = serde_json::to_vec_pretty(document).map_err(|e| e.to_string())?;
-    std::fs::write(&path, bytes).map_err(|e| format!("Cannot save {}: {e}", path.display()))?;
-    Ok(path)
-}
-
-/// Delete a recorded demo, going back to the built-in one.
-pub fn delete_custom_demo(tutorial_id: &str) -> Result<(), String> {
-    let path = demo_path(tutorial_id);
-    match std::fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!("Cannot delete {}: {e}", path.display())),
-    }
+    built_in(tutorial_id)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -547,6 +479,7 @@ fn built_in(tutorial_id: &str) -> Document {
         "headless-conflict" => headless_conflict(tutorial_id),
         "import-copy" => import_copy(tutorial_id),
         "stamps" => stamps(tutorial_id),
+        "components-reusable" => components_reusable(tutorial_id),
         // A catalogued tutorial that predates its own builder still gets a real demonstration.
         other => fallback(other),
     }
@@ -1781,7 +1714,7 @@ fn annotate_cli(id: &str) -> Document {
         330.0,
         150.0,
         "shell",
-        "crtalo annotate screenshot.png \\\n  --pin 420,180 \"Error here\"\n",
+        "crtalo annotate screenshot.png\n",
         "bash",
     );
     picture(&mut d, &id_of(id, "shot"), 420.0, 104.0, 170.0, 140.0);
@@ -1798,7 +1731,7 @@ fn annotate_cli(id: &str) -> Document {
         60.0,
         280.0,
         500.0,
-        "One command writes the annotated PNG.",
+        "One command opens the screenshot ready to mark up.",
         13.0,
     );
     d
@@ -1893,7 +1826,7 @@ fn ai_panel(id: &str) -> Document {
 }
 
 fn ai_setup(id: &str) -> Document {
-    let mut d = base("AI setup");
+    let mut d = base("Connect OpenCode");
     ui_modal(
         &mut d,
         &id_of(id, "dialog"),
@@ -1901,25 +1834,34 @@ fn ai_setup(id: &str) -> Document {
         100.0,
         340.0,
         220.0,
-        "Connect a model",
+        "Settings · AI & models",
     );
     ui_input(
         &mut d,
-        &id_of(id, "key"),
+        &id_of(id, "server"),
         180.0,
-        200.0,
+        168.0,
         280.0,
         42.0,
-        "API key",
+        "Server URL",
     );
-    ui_button(
+    ui_input(
         &mut d,
-        &id_of(id, "check"),
+        &id_of(id, "model"),
         180.0,
-        258.0,
-        120.0,
-        40.0,
-        "Test",
+        222.0,
+        280.0,
+        42.0,
+        "provider/model",
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        184.0,
+        278.0,
+        280.0,
+        "OpenCode signs in; Crtalo asks for no key.",
+        13.0,
     );
     sparkle(&mut d, &id_of(id, "spark"), 508.0, 120.0, 16.0);
     d
@@ -1942,7 +1884,7 @@ fn ai_privacy(id: &str) -> Document {
         300.0,
         130.0,
         300.0,
-        "The drawing never leaves this machine.",
+        "An AI run sends your prompt and the frozen canvas.",
         14.0,
     );
     text(
@@ -1951,7 +1893,7 @@ fn ai_privacy(id: &str) -> Document {
         300.0,
         162.0,
         300.0,
-        "Only the prompt you approve is sent.",
+        "A vision model also receives a PNG of the canvas.",
         14.0,
     );
     boxed(
@@ -2212,7 +2154,7 @@ fn frames_scenes(id: &str) -> Document {
         50.0,
         320.0,
         540.0,
-        "Each frame is a camera stop during the replay.",
+        "Frames box a section; scenes are camera stops in a replay.",
         13.0,
     );
     d
@@ -2255,7 +2197,7 @@ fn export_drawing(id: &str) -> Document {
         70.0,
         310.0,
         500.0,
-        "Choose the size and the pace.",
+        "Pick PNG, SVG or PDF, a crop, and a size.",
         13.0,
     );
     d
@@ -2307,7 +2249,7 @@ fn headless_export(id: &str) -> Document {
         500.0,
         190.0,
         "shell",
-        "crtalo render drawing.rune-canvas.json \\\n  --png out.png --width 1600\n",
+        "crtalo --headless-document drawing.rune-canvas.json \\\n  --export out.png\n",
         "bash",
     );
     text(
@@ -2380,7 +2322,7 @@ fn history_versions(id: &str) -> Document {
         90.0,
         330.0,
         520.0,
-        "Ctrl+Z steps back; history keeps each state.",
+        "Ctrl+Alt+S saves a named version to restore later.",
         13.0,
     );
     d
@@ -2695,6 +2637,67 @@ fn stamps(id: &str) -> Document {
         286.0,
         480.0,
         "Select something, save it as a stamp, place it again.",
+        13.0,
+    );
+    d
+}
+
+fn components_reusable(id: &str) -> Document {
+    let mut d = base("Reusable components");
+    boxed(
+        &mut d,
+        &id_of(id, "master"),
+        70.0,
+        124.0,
+        170.0,
+        100.0,
+        "#e7f5ff",
+        "#1971c2",
+        "Master",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "instance-1"),
+        330.0,
+        104.0,
+        170.0,
+        100.0,
+        "#fff3bf",
+        "#f08c00",
+        "Instance",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "instance-2"),
+        330.0,
+        228.0,
+        170.0,
+        100.0,
+        "#fff3bf",
+        "#f08c00",
+        "Instance",
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "link-1"),
+        [240.0, 150.0],
+        [330.0, 150.0],
+        Arrowhead::Arrow,
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "link-2"),
+        [240.0, 204.0],
+        [330.0, 268.0],
+        Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        70.0,
+        344.0,
+        500.0,
+        "Edit the master once; linked instances follow it.",
         13.0,
     );
     d

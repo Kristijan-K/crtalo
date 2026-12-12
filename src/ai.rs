@@ -535,7 +535,8 @@ impl Client {
                     control,
                     serial: Arc::default(),
                     script: Arc::new(Mutex::new(
-                        canvas_api::scoped_script::ScopedScriptSession::new(format!("editor-{id}")),
+                        canvas_api::scoped_script::ScopedScriptSession::new(format!("editor-{id}"))
+                            .for_agent(),
                     )),
                     directory: self.location.clone(),
                     assets: self.location.join(format!("{id}.assets")),

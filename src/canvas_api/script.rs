@@ -74,6 +74,12 @@ pub fn force_enabled(on: Option<bool>) {
     FORCED.with(|f| f.set(on));
 }
 
+/// Tests: this thread's forced choice, if any (see `force_enabled`).
+#[cfg(test)]
+pub(crate) fn forced() -> Option<bool> {
+    FORCED.with(std::cell::Cell::get)
+}
+
 #[cfg(test)]
 thread_local! {
     /// The engine a test asks for ("ts" or "rust") on this thread; unset, the Rust engine.

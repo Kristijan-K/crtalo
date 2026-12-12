@@ -1252,7 +1252,8 @@ pub fn builtin_actions() -> Vec<Action> {
     ];
     // Scripts are an agent surface for now: the Automation palette actions stay
     // listed only while SHOW_AUTOMATION_UI exposes them (see automation.rs).
-    // The commands, shortcut and panel code stay intact either way.
+    // The internal commands and panel code stay intact either way; the editor
+    // shortcut is hidden with the rest of the UI while the flag is false.
     let mut list = list;
     if !crate::app::automation::SHOW_AUTOMATION_UI {
         list.retain(|a| a.id != "automation.panel" && a.id != "automation.recipes");
@@ -1807,7 +1808,8 @@ fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::Settings => s.open_settings(),
         UiAction::SettingsAppearance => {
             s.open_settings();
-            tx.scroll_key_to("settings-section-appearance", 0.0);
+            // Settings shows one category at a time; this action selects Appearance.
+            s.settings_section = 0;
         }
         UiAction::PresentationSettings => s.open_presentation_settings(),
         UiAction::ExportCurrentScene => {
@@ -2103,7 +2105,8 @@ mod tests {
     #[test]
     fn automation_entries_match_the_ui_visibility_flag() {
         // Scripts stay an agent surface while SHOW_AUTOMATION_UI is false; the
-        // commands and shortcut stay live either way.
+        // internal commands stay intact either way, but no editor entry (palette,
+        // shortcut, chrome, Settings, help) exposes them.
         let actions = builtin_actions();
         let ids: Vec<&str> = actions.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(

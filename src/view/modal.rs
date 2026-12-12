@@ -27,13 +27,23 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .size(w, h)
         .fill(Color::BLACK.alpha(0.30))
         .on_press(|_: &mut AppState| {});
-    let width = 560.0_f32.min(w - 32.0);
-    let left = (w - width) / 2.0;
-    let height = 300.0_f32;
-    let top = (h - height) / 2.0;
     // The shortcuts and settings cards size to their content, and never taller than the window.
     let help = s.modal == Modal::Help;
     let settings = s.modal == Modal::Settings;
+    // Settings keeps desktop type sizes at any window size: the responsive chrome scale
+    // that shrinks panel labels on a small window must not shrink this dialog's 13/12pt
+    // body and label text. Reflow, wrapping and scrolling absorb small windows instead.
+    let unscaled = p.with_scale(1.0);
+    let p = if settings { &unscaled } else { p };
+    // Settings keeps its familiar width (up to about 600pt when space permits).
+    let width = if settings {
+        600.0_f32.min(w - 32.0)
+    } else {
+        560.0_f32.min(w - 32.0)
+    };
+    let left = (w - width) / 2.0;
+    let height = 300.0_f32;
+    let top = (h - height) / 2.0;
     let mut body = if help || settings {
         panel(p)
             .key(if help {
@@ -42,7 +52,13 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 "settings-dialog"
             })
             .w(width)
-            .max_h((h - 32.0).max(0.0))
+            // Settings is capped at about 90% of the window height, always leaving an
+            // edge margin; Help may use nearly all of it.
+            .max_h(if settings {
+                (h * 0.9).min((h - 24.0).max(0.0)).max(0.0)
+            } else {
+                (h - 32.0).max(0.0)
+            })
             // A short or merely non-tall window gets a tighter card, so more sections
             // show before scrolling (at 900px tall the Updates rows stay in view).
             .padding(if settings && h < 1000.0 { 14.0 } else { 22.0 })
@@ -113,54 +129,13 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         // The Updates dialog is returned by its own view above.
         Modal::Picker | Modal::InsertOptions | Modal::Updates => body,
         Modal::Settings => {
-            // Seven sections, in the order they are asked for below. The title and a
-            // compact jump row stay fixed above the scrolling fields, so any section is
-            // one press away at any window size; the fields scroll inside the card and
-            // the footer buttons stay put below them, reachable on a short window too.
-            let content = col()
-                .gap(if h < 1000.0 { 4.0 } else { 9.0 })
-                .w_full()
-                .child(section_heading(
-                    p,
-                    "Appearance",
-                    "settings-section-appearance",
-                ))
-                .child(theme_section(s, p, h))
-                .child(divider(p))
-                .child(section_heading(
-                    p,
-                    "Drawing & input",
-                    "settings-section-drawing",
-                ))
-                .child(drawing_section(s, p))
-                .child(divider(p))
-                .child(section_heading(p, "AI & models", "settings-section-ai"))
-                .child(ai_summary(s, p))
-                .child(divider(p))
-                .child(section_heading(
-                    p,
-                    "Agent connections",
-                    "settings-section-agents",
-                ))
-                .child(live_row(s, p))
-                .child(agent_connections(s, p))
-                .child(divider(p))
-                .child(section_heading(
-                    p,
-                    "Files & recovery",
-                    "settings-section-files",
-                ))
-                .child(files_section(s, p))
-                .child(divider(p))
-                .child(section_heading(p, "Updates", "settings-section-updates"))
-                .child(updates_section(s, p))
-                .child(divider(p))
-                .child(section_heading(
-                    p,
-                    "Advanced & scripting",
-                    "settings-section-advanced",
-                ))
-                .child(advanced_section(s, p));
+            // Seven existing categories, one at a time. The title and a compact,
+            // keyboard-accessible category selector stay fixed above the scrolling
+            // fields, so any category is one press away at any window size; the fields
+            // scroll inside the card and the footer buttons stay put below them,
+            // reachable on a short window too. No setting is removed: each category
+            // keeps its fields and its save-on-press behaviour.
+            let content = settings_category(s, p, s.settings_section.min(6));
             // The fields scroll; the buttons stay in view below them.
             let buttons = row()
                 .w_full()
@@ -182,7 +157,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         .on_press(|s: &mut AppState| s.apply_settings()),
                 );
             body.child(title(p, "Settings"))
-                .child(settings_jump_nav(p))
+                .child(settings_category_nav(s, p))
                 .child(scroll_body("settings-scroll", content))
                 .child(buttons)
         }
@@ -594,14 +569,7 @@ fn insert_options_dialog(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .child(centred(w, h, card))
 }
 
-/// A subtle rule between Settings sections.
-fn divider(p: &Palette) -> El {
-    el().h(1.0).w_full().fill(p.border)
-}
-
-/// A Settings section heading: smaller than the dialog title, so seven sections fit a
-/// short window's scroll without shouting over each other. Keyed, so the jump row can
-/// scroll its section to the top of the settings scroll viewport.
+/// A Settings section heading: smaller than the dialog title, keyed as before.
 fn section_heading(p: &Palette, label: &str, key: &'static str) -> El {
     text(label.to_owned())
         .key(key)
@@ -609,78 +577,122 @@ fn section_heading(p: &Palette, label: &str, key: &'static str) -> El {
         .color(p.ink)
 }
 
-/// The compact jump row above the scrolling Settings fields: one chip per section,
-/// in section order, each scrolling that section to the top of the viewport. The
-/// chips wrap rather than shrink, so every section name stays whole at any card
-/// width, and the row itself never scrolls away.
-fn settings_jump_nav(p: &Palette) -> El {
-    const SECTIONS: [(&str, &str, &str); 7] = [
-        (
-            "settings-jump-appearance",
-            "settings-section-appearance",
-            "Appearance",
-        ),
-        (
-            "settings-jump-drawing",
-            "settings-section-drawing",
-            "Drawing & input",
-        ),
-        ("settings-jump-ai", "settings-section-ai", "AI & models"),
-        (
-            "settings-jump-agents",
-            "settings-section-agents",
-            "Agent connections",
-        ),
-        (
-            "settings-jump-files",
-            "settings-section-files",
-            "Files & recovery",
-        ),
-        (
-            "settings-jump-updates",
-            "settings-section-updates",
-            "Updates",
-        ),
-        (
-            "settings-jump-advanced",
-            "settings-section-advanced",
-            "Advanced & scripting",
-        ),
-    ];
+/// The Settings categories in selector order: chip key, section-heading key, label.
+/// The keys are the ones the old jump strip used, so the selector stays findable.
+const SETTINGS_SECTIONS: [(&str, &str, &str); 7] = [
+    (
+        "settings-jump-appearance",
+        "settings-section-appearance",
+        "Appearance",
+    ),
+    (
+        "settings-jump-drawing",
+        "settings-section-drawing",
+        "Drawing & input",
+    ),
+    ("settings-jump-ai", "settings-section-ai", "AI & models"),
+    (
+        "settings-jump-agents",
+        "settings-section-agents",
+        "Agent connections",
+    ),
+    (
+        "settings-jump-files",
+        "settings-section-files",
+        "Files & recovery",
+    ),
+    (
+        "settings-jump-updates",
+        "settings-section-updates",
+        "Updates",
+    ),
+    (
+        "settings-jump-advanced",
+        "settings-section-advanced",
+        "Advanced",
+    ),
+];
+
+/// The one Settings category on show: its heading and its existing fields, nothing
+/// else. Every category from the old long list is here, with the same controls,
+/// keys and save-on-press semantics.
+fn settings_category(s: &AppState, p: &Palette, section: usize) -> El {
+    let (_, heading_key, label) = SETTINGS_SECTIONS[section];
+    let mut content = col()
+        .gap(9.0)
+        .w_full()
+        .child(section_heading(p, label, heading_key));
+    content = match section {
+        0 => content.child(theme_section(s, p)),
+        1 => content.child(drawing_section(s, p)),
+        2 => content.child(ai_summary(s, p)),
+        3 => content.child(live_row(s, p)).child(agent_connections(s, p)),
+        4 => content.child(files_section(s, p)),
+        5 => content.child(updates_section(s, p)),
+        _ => content.child(advanced_section(s, p)),
+    };
+    content
+}
+
+/// The compact category selector above the scrolling Settings fields: one chip per
+/// category, in section order, each showing that category alone. The chips are
+/// keyboard-focusable buttons, wrap rather than shrink (so every name stays whole
+/// at any card width), and the row itself never scrolls away.
+fn settings_category_nav(s: &AppState, p: &Palette) -> El {
     let mut nav = row()
         .key("settings-jump-nav")
         .w_full()
         .gap(6.0)
         .flex_wrap()
         .items_center()
-        .child(small(p, "Jump to:"));
-    for (key, target, label) in SECTIONS {
-        nav = nav.child(jump_chip(p, key, target, label));
+        .child(small(p, "Section:"));
+    for (index, (key, _, label)) in SETTINGS_SECTIONS.iter().enumerate() {
+        nav = nav.child(category_chip(
+            p,
+            key,
+            label,
+            index,
+            s.settings_section.min(6) == index,
+        ));
     }
     nav
 }
 
-/// One jump chip: a small secondary button (label-sized type, so two rows hold all
-/// seven sections on the usual card) that places its section heading at the top of
-/// the settings scroll viewport.
-fn jump_chip(p: &Palette, key: &'static str, target: &'static str, label: &'static str) -> El {
+/// One category chip: a small secondary button in label-sized type; the category on
+/// show is tinted and checked, and pressing a chip shows that category.
+fn category_chip(
+    p: &Palette,
+    key: &'static str,
+    label: &'static str,
+    index: usize,
+    active: bool,
+) -> El {
     col()
         .key(key)
         .center()
         .px(p.sp(7.0).max(5.0))
         .py(p.sp(3.0).max(2.0))
         .radius(p.sp(6.0).max(4.0))
-        .fill(p.wash.alpha(0.80))
-        .border(1.0, p.border)
+        .fill(if active {
+            p.accent.alpha(0.18)
+        } else {
+            p.wash.alpha(0.80)
+        })
+        .border(1.0, if active { p.accent } else { p.border })
         .hover_fill(p.wash)
         .hover_border(p.accent.alpha(0.55))
         .cursor(Cursor::Pointer)
         .role("button")
-        .label(format!("Go to {label} settings section"))
-        .help(format!("Scroll to {label}"))
+        .label(format!("Show {label} settings"))
+        .checked(active)
+        .help(format!("Show {label} settings"))
         .focusable(true)
-        .child(text(label).font(p.font_label()).color(p.ink))
-        .on_press_tx(move |_s: &mut AppState, tx| tx.scroll_key_to(target, 0.0))
+        .child(
+            text(label)
+                .font(p.font_label())
+                .color(if active { p.accent } else { p.ink }),
+        )
+        .on_press(move |s: &mut AppState| s.settings_section = index)
 }
 
 /// The switch for agent chats drawing in this window (Agent connections).
@@ -880,15 +892,15 @@ fn files_section(s: &AppState, p: &Palette) -> El {
         ),
     );
     if let Some(offer) = &s.recovery.offer {
-        section = section
-            .child(small(
-                p,
-                format!(
-                    "A recovery copy of an untitled drawing from {} is waiting.",
-                    offer.when
-                ),
-            ))
-            .child(
+        section = section.child(small(
+            p,
+            format!(
+                "A recovery copy of an untitled drawing from {} is waiting.",
+                offer.when
+            ),
+        ));
+        if super::recovery::can_recover(s) {
+            section = section.child(
                 row()
                     .w_full()
                     .gap(8.0)
@@ -910,6 +922,11 @@ fn files_section(s: &AppState, p: &Palette) -> El {
                             .on_press(|s: &mut AppState| s.discard_offer()),
                     ),
             );
+        } else {
+            // Recovery must not overwrite work in progress: explain that instead of
+            // offering a Recover button that cannot run here.
+            section = section.child(small(p, super::recovery::MUST_RETURN_TO_BLANK));
+        }
     } else if s.recovery.path.is_some() {
         section = section.child(small(
             p,
@@ -947,52 +964,54 @@ fn updates_section(s: &AppState, p: &Palette) -> El {
     section
 }
 
-/// Advanced & scripting: the local agent port and build, the experimental scripting
-/// status and how to opt the separate headless service in, the keyboard-shortcut
-/// reference (which also links the tutorial library and the guided tour), and a refit
-/// of the drawing into the part of the canvas no panel covers. Theme choices and the
-/// switches above save at once, so leaving Settings here loses nothing unsaved.
+/// Advanced: the local agent port and build, the keyboard-shortcut reference (which
+/// also links the tutorial library and the guided tour), and a refit of the drawing
+/// into the part of the canvas no panel covers. Theme choices and the switches above
+/// save at once, so leaving Settings here loses nothing unsaved.
+///
+/// While `SHOW_AUTOMATION_UI` is false the scripting status, guidance and copyable
+/// opt-in instructions are not shown here at all (see automation.rs); the block's
+/// code stays for when the flag is set true again.
 fn advanced_section(s: &AppState, p: &Palette) -> El {
-    col()
-        .gap(8.0)
+    let mut section = col().gap(8.0).w_full().child(
+        small(
+            p,
+            format!(
+                "Crtalo {} · local agent connections on port {}.",
+                crate::version::long(),
+                s.settings.mcp_port
+            ),
+        )
+        .key("settings-build")
         .w_full()
-        .child(
-            small(
-                p,
-                format!(
-                    "Crtalo {} · local agent connections on port {}.",
-                    crate::version::long(),
-                    s.settings.mcp_port
-                ),
-            )
-            .key("settings-build")
+        .wrap(),
+    );
+    if crate::app::automation::SHOW_AUTOMATION_UI {
+        section = section.child(scripting_block(p));
+    }
+    section.child(
+        row()
             .w_full()
-            .wrap(),
-        )
-        .child(scripting_block(p))
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(
-                    button(p, "Keyboard shortcuts…", false)
-                        .key("settings-shortcuts")
-                        .grow(1.0)
-                        .h(34.0)
-                        .on_press(|s: &mut AppState| s.modal = Modal::Help),
-                )
-                .child(
-                    button(p, "Fit to visible area", false)
-                        .key("settings-fit-view")
-                        .help("Close Settings and fit the drawing clear of every open panel")
-                        .grow(1.0)
-                        .h(34.0)
-                        .on_press(|s: &mut AppState| {
-                            s.close_settings();
-                            s.fit(false);
-                        }),
-                ),
-        )
+            .gap(8.0)
+            .child(
+                button(p, "Keyboard shortcuts…", false)
+                    .key("settings-shortcuts")
+                    .grow(1.0)
+                    .h(34.0)
+                    .on_press(|s: &mut AppState| s.modal = Modal::Help),
+            )
+            .child(
+                button(p, "Fit to visible area", false)
+                    .key("settings-fit-view")
+                    .help("Close Settings and fit the drawing clear of every open panel")
+                    .grow(1.0)
+                    .h(34.0)
+                    .on_press(|s: &mut AppState| {
+                        s.close_settings();
+                        s.fit(false);
+                    }),
+            ),
+    )
 }
 
 /// Scripting & Automation, reported read-only: whether CRTALO_SCRIPT is on in this
@@ -1037,9 +1056,8 @@ fn scripting_block(p: &Palette) -> El {
                 .wrap(),
         )
         .child({
-            // The Automation shortcut button stays hidden while
-            // SHOW_AUTOMATION_UI is false (see automation.rs); the copyable
-            // opt-in instructions below stay put.
+            // Shown only while SHOW_AUTOMATION_UI is true (the caller gates the
+            // whole block); while false, none of this reaches Settings.
             let mut row = row().w_full().gap(8.0);
             if crate::app::automation::SHOW_AUTOMATION_UI {
                 row = row.child(
@@ -1259,60 +1277,116 @@ fn ai_summary(s: &AppState, p: &Palette) -> El {
     )
 }
 
-/// The colour theme list: Auto, System, then every catalogued theme. Each row shows the theme's
-/// name and a few of its colours; the chosen one carries a visible "Current" marker as well
-/// as its tint. The list scrolls inside its own height, which shrinks on a short window so
-/// the outer Settings scroll is not fighting a tall nested one.
-fn theme_section(s: &AppState, p: &Palette, h: f32) -> El {
-    // The tiers shrink at short heights so the sections below (Updates included)
-    // stay reachable without scrolling the card first; the list itself scrolls.
-    let list_height = if h < 620.0 {
-        60.0
-    } else if h < 950.0 {
-        68.0
-    } else if h < 1200.0 {
-        124.0
-    } else {
-        184.0
-    };
+/// The colour theme choice: the selected theme on one row, opening a bounded,
+/// searchable, scrollable chooser. Each row shows the theme's name and a few of its
+/// colours; the chosen one carries a visible "Current" marker as well as its tint.
+/// Choosing a theme saves at once, as before, and closes the chooser.
+fn theme_section(s: &AppState, p: &Palette) -> El {
+    let resolved = s.resolved_theme(s.system_dark.get());
+    let choice = s.themes.choice().clone();
+    let choice_label = s
+        .themes
+        .rows(s.system_dark.get())
+        .into_iter()
+        .find(|row| row.choice == choice)
+        .map_or_else(|| resolved.name.clone(), |row| row.label);
+    let mut section = col().gap(6.0).w_full().child(
+        row()
+            .w_full()
+            .gap(10.0)
+            .items_center()
+            .child(
+                col()
+                    .gap(2.0)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .child(
+                        small(
+                            p,
+                            format!(
+                                "Current: {} ({})",
+                                resolved.name,
+                                if resolved.chrome.dark {
+                                    "dark"
+                                } else {
+                                    "light"
+                                }
+                            ),
+                        )
+                        .key("settings-theme-current")
+                        .truncate(),
+                    )
+                    .child(small(p, "Auto follows Omarchy, else system light or dark")),
+            )
+            .child(
+                button(
+                    p,
+                    format!(
+                        "Theme: {choice_label} {}",
+                        if s.settings_theme_open { "▴" } else { "▾" }
+                    ),
+                    s.settings_theme_open,
+                )
+                .key("settings-theme-picker")
+                .label(format!("Theme: {choice_label}"))
+                .help("Choose the colour theme")
+                .h(34.0)
+                .on_press(|s: &mut AppState| {
+                    s.settings_theme_open = !s.settings_theme_open;
+                }),
+            ),
+    );
+    if s.settings_theme_open {
+        section = section.child(theme_chooser(s, p));
+    }
+    section
+}
+
+/// The expanded theme chooser: a search field over a bounded scrollable list of
+/// every catalogued theme (Auto, System, then the named themes), filtered by name.
+fn theme_chooser(s: &AppState, p: &Palette) -> El {
+    let query = s.settings_theme_search.text.trim().to_lowercase();
     let mut list = col()
         .key("theme-list")
         .role("list")
         .label("Colour themes")
         .w_full()
-        .h(list_height)
+        .max_h(220.0)
         .gap(3.0)
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         });
     for theme in s.themes.rows(s.system_dark.get()) {
+        if !query.is_empty() && !theme.label.to_lowercase().contains(&query) {
+            continue;
+        }
         let active = *s.themes.choice() == theme.choice;
         list = list.child(theme_row(p, &theme, active));
     }
-    let resolved = s.resolved_theme(s.system_dark.get());
     col()
+        .key("settings-theme-chooser")
         .gap(6.0)
         .w_full()
         .child(
-            small(
-                p,
-                format!(
-                    "Current: {} ({})",
-                    resolved.name,
-                    if resolved.chrome.dark {
-                        "dark"
-                    } else {
-                        "light"
-                    }
-                ),
-            )
-            .key("settings-theme-current"),
+            text_input(&s.settings_theme_search, type_::BODY)
+                .key("settings-theme-search")
+                .label("Search themes")
+                .single_line()
+                .placeholder("Search themes…", p.muted)
+                .on_edit(settings_theme_search_edit)
+                .caret(p.accent, p.wash)
+                .color(p.ink)
+                .w_full()
+                .h(34.0)
+                .padding(7.0)
+                .radius(6.0)
+                .fill(p.wash),
         )
-        .child(small(
-            p,
-            "Auto follows Omarchy when installed, else system light or dark",
-        ))
         .child(list)
+}
+
+fn settings_theme_search_edit(s: &mut AppState) -> &mut rune::TextEdit {
+    &mut s.settings_theme_search
 }
 
 fn theme_row(p: &Palette, theme: &ThemeRow, active: bool) -> El {
@@ -1346,7 +1420,10 @@ fn theme_row(p: &Palette, theme: &ThemeRow, active: bool) -> El {
         .label(theme.label.clone())
         .checked(active)
         .focusable(true)
-        .on_press_tx(move |s: &mut AppState, tx| s.choose_theme(choice.clone(), tx))
+        .on_press_tx(move |s: &mut AppState, tx| {
+            s.choose_theme(choice.clone(), tx);
+            s.settings_theme_open = false;
+        })
         .child(swatches)
         .child(
             text(theme.label.clone())
@@ -1414,11 +1491,11 @@ mod settings_tests {
     }
 
     #[test]
-    fn every_settings_section_and_existing_flow_is_present_at_a_small_size() {
+    fn every_settings_category_and_existing_flow_is_present_at_a_small_size() {
         let mut s = state();
         s.modal = Modal::Settings;
         s.setup.agents = vec![crate::agents::Agent::Claude, crate::agents::Agent::Codex];
-        let rt = rt_sized(s, 920.0, 640.0);
+        let mut rt = rt_sized(s, 920.0, 640.0);
         let dialog = rect_of(&rt, "settings-dialog");
         assert!(
             dialog[0] >= 0.0
@@ -1427,50 +1504,124 @@ mod settings_tests {
                 && dialog[1] + dialog[3] <= 640.0,
             "dialog {dialog:?} escapes the 920x640 window"
         );
-        // Appearance (theme choice in the test state is System).
+        assert!(
+            dialog[2] >= 580.0 && dialog[2] <= 600.0,
+            "Settings keeps a 560-600pt width when space permits: {dialog:?}"
+        );
+        assert!(
+            dialog[3] <= 640.0 * 0.9 + 1.0,
+            "Settings is capped at about 90% of the window height: {dialog:?}"
+        );
+        // Appearance is the category on show: the selected theme on one row, its
+        // chooser closed until asked for, and no other category's fields.
         for key in [
             "settings-scroll",
+            "settings-theme-picker",
+            "settings-theme-current",
+            "settings-section-appearance",
+        ] {
+            assert!(has(&rt, key), "{key} is missing from Settings");
+        }
+        assert!(
+            !has(&rt, "theme-list") && !has(&rt, "settings-smart-snap"),
+            "only the Appearance category is shown, with its chooser closed"
+        );
+        for key in ["settings-tour", "settings-cancel", "settings-save"] {
+            assert!(
+                inside(dialog, rect_of(&rt, key)),
+                "{key} escapes the dialog at 920x640"
+            );
+        }
+        // Open the bounded, searchable theme chooser (theme choice is System here).
+        click(&mut rt, "settings-theme-picker");
+        for key in [
+            "settings-theme-search",
             "theme-list",
             "theme-auto",
             "theme-system",
-            "settings-theme-current",
             "theme-current",
         ] {
-            assert!(has(&rt, key), "{key} is missing from Settings");
+            assert!(has(&rt, key), "{key} is missing from the theme chooser");
         }
         assert!(
             inside(rect_of(&rt, "theme-system"), rect_of(&rt, "theme-current")),
             "the Current marker is not on the active (System) theme row"
         );
-        // Drawing & input, AI & models, Agent connections.
-        for key in [
-            "settings-smart-snap",
-            "settings-hold-to-shape",
-            "settings-calibrate",
-            "settings-setup",
-            "live-switch",
-            "connect-claude",
-            "connect-codex",
-        ] {
-            assert!(has(&rt, key), "{key} is missing from Settings");
-        }
-        // Files & recovery, Updates, Advanced & scripting, and the footer flows.
-        for key in [
-            "settings-current-file",
-            "settings-history",
-            "settings-check-updates",
-            "settings-auto-update",
-            "settings-shortcuts",
-            "settings-fit-view",
-            "settings-scripting-status",
-            "settings-scripting-guidance",
-            "settings-scripting-instructions",
-            "settings-copy-scripting-instructions",
-            "settings-tour",
-            "settings-cancel",
-            "settings-save",
-        ] {
-            assert!(has(&rt, key), "{key} is missing from Settings");
+        let list = rect_of(&rt, "theme-list");
+        assert!(
+            list[3] <= 230.0,
+            "the theme chooser is bounded, not a full-height nested scroll: {list:?}"
+        );
+        // A search that matches nothing empties the list; clearing it brings themes back.
+        rt.update(|s, _| {
+            s.settings_theme_search = rune::TextEdit::new("zzzz-no-such-theme");
+        });
+        rt.frame(0.02);
+        assert!(
+            !has(&rt, "theme-auto"),
+            "searching filters the theme chooser"
+        );
+        rt.update(|s, _| s.settings_theme_search = rune::TextEdit::new(""));
+        rt.frame(0.02);
+        assert!(
+            has(&rt, "theme-auto"),
+            "clearing the search restores the themes"
+        );
+
+        // Each remaining category shows its existing fields — and only its own.
+        let categories: [(&str, &str, &[&str], &str); 6] = [
+            (
+                "settings-jump-drawing",
+                "settings-section-drawing",
+                &[
+                    "settings-smart-snap",
+                    "settings-hold-to-shape",
+                    "settings-calibrate",
+                ],
+                "settings-theme-picker",
+            ),
+            (
+                "settings-jump-ai",
+                "settings-section-ai",
+                &["settings-setup"],
+                "settings-smart-snap",
+            ),
+            (
+                "settings-jump-agents",
+                "settings-section-agents",
+                &["live-switch", "connect-claude", "connect-codex"],
+                "settings-setup",
+            ),
+            (
+                "settings-jump-files",
+                "settings-section-files",
+                &["settings-current-file", "settings-history"],
+                "live-switch",
+            ),
+            (
+                "settings-jump-updates",
+                "settings-section-updates",
+                &["settings-check-updates", "settings-auto-update"],
+                "settings-history",
+            ),
+            (
+                "settings-jump-advanced",
+                "settings-section-advanced",
+                &["settings-shortcuts", "settings-fit-view"],
+                "settings-check-updates",
+            ),
+        ];
+        for (jump, heading, keys, absent) in categories {
+            click(&mut rt, jump);
+            assert!(has(&rt, heading), "{heading} is shown after {jump}");
+            assert!(
+                !has(&rt, "settings-section-appearance"),
+                "only one category shows at a time ({jump})"
+            );
+            for key in keys {
+                assert!(has(&rt, key), "{key} is missing after {jump}");
+            }
+            assert!(!has(&rt, absent), "{absent} is not shown in this category");
         }
     }
 
@@ -1481,6 +1632,7 @@ mod settings_tests {
         s.store.document.elements.push(rect_at("a", 0.0, 0.0));
         s.store.document.elements.push(rect_at("b", 700.0, 0.0));
         let mut rt = rt_sized(s, 1200.0, 1600.0);
+        click(&mut rt, "settings-jump-advanced");
         click(&mut rt, "settings-fit-view");
         assert_eq!(rt.state.modal, Modal::None);
         let rect = rt.state.unobstructed_canvas_rect();
@@ -1501,18 +1653,10 @@ mod settings_tests {
         let mut s = state();
         s.modal = Modal::Settings;
         let mut rt = rt_sized(s, 1200.0, 1600.0);
+        click(&mut rt, "settings-jump-files");
         click(&mut rt, "settings-history");
         assert_eq!(rt.state.modal, Modal::None);
         assert!(rt.state.versions.open, "history did not open");
-    }
-
-    fn text_of(rt: &Runtime<AppState>, key: &str) -> String {
-        rt.elements()
-            .into_iter()
-            .find(|e| e.key.as_deref() == Some(key))
-            .unwrap_or_else(|| panic!("{key} is not on screen"))
-            .text
-            .unwrap_or_default()
     }
 
     fn any_text_contains(rt: &Runtime<AppState>, needle: &str) -> bool {
@@ -1528,6 +1672,7 @@ mod settings_tests {
         s.modal = Modal::Settings;
         assert!(s.settings.smart_snap, "smart snap defaults on");
         let mut rt = rt_sized(s, 1200.0, 1600.0);
+        click(&mut rt, "settings-jump-drawing");
         // The guidance names the per-drag bypasses, the grid replacement and the key.
         for needle in [
             "Alt during a move: free move",
@@ -1563,6 +1708,8 @@ mod settings_tests {
             "hold to shape defaults off, so a held stroke stays freehand"
         );
         let mut rt = rt_sized(s, 1200.0, 1600.0);
+        // Single-category dialog: the Drawing & input fields need their jump first.
+        click(&mut rt, "settings-jump-drawing");
         for needle in [
             "Off by default",
             "420 ms",
@@ -1589,7 +1736,7 @@ mod settings_tests {
     }
 
     #[test]
-    fn jump_nav_scrolls_a_section_into_view_and_the_footer_stays_reachable() {
+    fn category_selector_shows_one_category_at_a_time_and_the_footer_stays_reachable() {
         let mut s = state();
         s.modal = Modal::Settings;
         let mut rt = rt_sized(s, 920.0, 640.0);
@@ -1604,6 +1751,10 @@ mod settings_tests {
             "settings-jump-updates",
             "settings-jump-advanced",
             "settings-section-appearance",
+        ] {
+            assert!(has(&rt, key), "{key} is missing from Settings");
+        }
+        for heading in [
             "settings-section-drawing",
             "settings-section-ai",
             "settings-section-agents",
@@ -1611,7 +1762,10 @@ mod settings_tests {
             "settings-section-updates",
             "settings-section-advanced",
         ] {
-            assert!(has(&rt, key), "{key} is missing from Settings");
+            assert!(
+                !has(&rt, heading),
+                "{heading} is not shown while Appearance is the selected category"
+            );
         }
         // The footer is outside the scroll, so it stays inside the card at 640px tall.
         for key in ["settings-tour", "settings-cancel", "settings-save"] {
@@ -1621,129 +1775,176 @@ mod settings_tests {
             );
         }
         let scroll = rect_of(&rt, "settings-scroll");
-        let advanced = rect_of(&rt, "settings-section-advanced");
-        assert!(
-            advanced[1] >= scroll[1] + scroll[3],
-            "advanced heading {advanced:?} starts inside the scroll viewport {scroll:?} at 920x640, so a jump proves nothing"
-        );
         click(&mut rt, "settings-jump-advanced");
-        rt.frame(0.02);
-        let scroll = rect_of(&rt, "settings-scroll");
+        assert!(has(&rt, "settings-section-advanced"));
+        assert!(!has(&rt, "settings-section-appearance"));
         let advanced = rect_of(&rt, "settings-section-advanced");
         assert!(
-            advanced[1] >= scroll[1] - 1.0 && advanced[1] < scroll[1] + scroll[3],
-            "jump did not bring Advanced & scripting into view: heading {advanced:?}, viewport {scroll:?}"
+            inside(rect_of(&rt, "settings-scroll"), advanced),
+            "the selected category's heading is in the scroll viewport: {advanced:?} in {scroll:?}"
+        );
+        assert!(
+            any_text_contains(&rt, "Advanced") && !any_text_contains(&rt, "Advanced & scripting"),
+            "the category is named Advanced, without the scripting suffix"
         );
         click(&mut rt, "settings-jump-drawing");
-        rt.frame(0.02);
-        let scroll = rect_of(&rt, "settings-scroll");
-        let drawing = rect_of(&rt, "settings-section-drawing");
-        assert!(
-            drawing[1] >= scroll[1] - 1.0 && drawing[1] < scroll[1] + scroll[3],
-            "jump did not bring Drawing & input into view: heading {drawing:?}, viewport {scroll:?}"
-        );
+        assert!(has(&rt, "settings-section-drawing"));
+        assert!(!has(&rt, "settings-section-advanced"));
         click(&mut rt, "settings-jump-appearance");
-        rt.frame(0.02);
-        let scroll = rect_of(&rt, "settings-scroll");
-        let appearance = rect_of(&rt, "settings-section-appearance");
+        assert!(has(&rt, "settings-section-appearance"));
+    }
+
+    #[test]
+    fn settings_type_does_not_shrink_with_the_window() {
+        // The category chips are label-sized controls: at 920x640 the responsive
+        // chrome scale would shrink their type to about 9.5pt. Settings keeps its
+        // desktop sizes, so the chip is as tall as on a large window.
+        let mut s = state();
+        s.modal = Modal::Settings;
+        let small = rt_sized(s, 920.0, 640.0);
+        let mut s = state();
+        s.modal = Modal::Settings;
+        let large = rt_sized(s, 1400.0, 900.0);
+        let small_h = rect_of(&small, "settings-jump-appearance")[3];
+        let large_h = rect_of(&large, "settings-jump-appearance")[3];
         assert!(
-            appearance[1] >= scroll[1] - 1.0 && appearance[1] < scroll[1] + scroll[3],
-            "jump did not bring Appearance back into view: heading {appearance:?}, viewport {scroll:?}"
+            small_h >= large_h - 1.0,
+            "Settings labels shrink at 920x640 ({small_h}) vs 1400x900 ({large_h})"
         );
     }
 
     #[test]
-    fn scripting_status_reports_this_process_and_copying_enables_nothing() {
+    fn settings_stays_operable_at_a_very_small_window() {
         let mut s = state();
         s.modal = Modal::Settings;
-        let mut rt = rt_sized(s, 1200.0, 1600.0);
-        let on = crate::canvas_api::script::enabled();
-        let status = text_of(&rt, "settings-scripting-status");
-        let expected = if on {
-            "CRTALO_SCRIPT is on in this process"
-        } else {
-            "CRTALO_SCRIPT is off in this process"
-        };
+        let mut rt = rt_sized(s, 420.0, 350.0);
+        let dialog = rect_of(&rt, "settings-dialog");
         assert!(
-            status.contains(expected),
-            "status {status:?} does not report this process"
+            dialog[0] >= 0.0
+                && dialog[1] >= 0.0
+                && dialog[0] + dialog[2] <= 420.0
+                && dialog[1] + dialog[3] <= 350.0,
+            "dialog {dialog:?} escapes a 420x350 window"
         );
-        // The guidance names the editor's own Automation panel (not the old
-        // headless-only story) and the per-process opt-in.
-        for needle in [
-            "Automation panel (Ctrl+Alt+A",
-            "CRTALO_SCRIPT=1",
-            "Bun 1.4+",
-            "not a sandbox",
-            "no headless service",
+        for key in [
+            "settings-jump-nav",
+            "settings-section-appearance",
+            "settings-theme-picker",
+            "settings-tour",
+            "settings-cancel",
+            "settings-save",
         ] {
             assert!(
-                any_text_contains(&rt, needle),
-                "scripting guidance is missing {needle:?}"
+                inside(dialog, rect_of(&rt, key)),
+                "{key} is not operable inside the dialog at 420x350"
             );
         }
-        let instructions = text_of(&rt, "settings-scripting-instructions");
+        click(&mut rt, "settings-jump-updates");
+        rt.frame(0.02);
+        assert!(has(&rt, "settings-section-updates"));
+        let dialog = rect_of(&rt, "settings-dialog");
+        let save = rect_of(&rt, "settings-save");
         assert!(
-            instructions.contains("CRTALO_SCRIPT=1"),
-            "launcher instructions {instructions:?} never set CRTALO_SCRIPT=1"
+            inside(dialog, save),
+            "settings-save {save:?} escapes dialog {dialog:?} at 420x350"
         );
-        let copied_instructions = super::scripting_launcher_instructions();
-        assert!(
-            copied_instructions.contains("reload"),
-            "the copyable instructions do not say to reload the chat tools"
-        );
-        assert!(
-            copied_instructions.contains("CRTALO_SCRIPT=1 crtalo"),
-            "the copyable instructions do not opt the editor itself in: {copied_instructions:?}"
-        );
-        if cfg!(target_os = "linux") {
+    }
+
+    #[test]
+    fn scripting_ui_is_hidden_from_every_editor_entry_point() {
+        let hidden = !crate::app::automation::SHOW_AUTOMATION_UI;
+        // Settings: no scripting status, guidance, opt-in instructions or panel button,
+        // in any category (Advanced is where the block lived).
+        let mut s = state();
+        s.modal = Modal::Settings;
+        let mut rt = rt_sized(s, 1400.0, 900.0);
+        click(&mut rt, "settings-jump-advanced");
+        for key in [
+            "settings-scripting-status",
+            "settings-scripting-guidance",
+            "settings-scripting-instructions",
+            "settings-copy-scripting-instructions",
+            "settings-open-automation",
+        ] {
+            assert_eq!(
+                has(&rt, key),
+                !hidden,
+                "{key} follows SHOW_AUTOMATION_UI in Settings"
+            );
+        }
+        if hidden {
             assert!(
-                copied_instructions.contains("already exists"),
-                "Linux instructions would clobber an existing drop-in: {copied_instructions:?}"
+                !any_text_contains(&rt, "Scripting & Automation"),
+                "no scripting block is shown in Settings"
             );
-        }
-        if cfg!(target_os = "macos") {
             assert!(
-                copied_instructions.contains("bootout")
-                    && copied_instructions.contains("bootstrap"),
-                "macOS instructions must reload the plist with bootout/bootstrap: {copied_instructions:?}"
+                !any_text_contains(&rt, "CRTALO_SCRIPT=1"),
+                "no copyable opt-in instructions are shown in Settings"
             );
         }
-        let clipboard = rune::clipboard::memory();
-        rt.use_clipboard(&clipboard);
-        click(&mut rt, "settings-copy-scripting-instructions");
-        let copied = clipboard.text().expect("copy wrote to the clipboard");
+        // The gated agent/headless paths are untouched: the copyable instructions
+        // still exist as internal text for agent/developer documentation.
+        let instructions = super::scripting_launcher_instructions();
         assert!(
-            copied.contains("CRTALO_SCRIPT=1"),
-            "copied {copied:?} lacks the opt-in"
+            instructions.contains("CRTALO_SCRIPT=1 crtalo"),
+            "the internal opt-in instructions remain: {instructions:?}"
         );
+        // The Help reference has no Automation row while the UI is hidden, and the
+        // top-right Scripts pill is gone (asserted in panel_tests for every size).
+        let mut s = state();
+        s.modal = Modal::Help;
+        let rt = rt_sized(s, 1400.0, 900.0);
         assert_eq!(
-            crate::canvas_api::script::enabled(),
-            on,
-            "copying the instructions changed this process"
+            any_text_contains(&rt, "Automation panel"),
+            !hidden,
+            "the help row follows SHOW_AUTOMATION_UI"
         );
-        // The section links to the panel itself when that entry point is shown;
-        // while SHOW_AUTOMATION_UI is false the button must be gone entirely.
-        if crate::app::automation::SHOW_AUTOMATION_UI {
-            click(&mut rt, "settings-open-automation");
-            assert_eq!(rt.state.modal, Modal::None);
-            assert!(
-                rt.state.automation.open,
-                "the Automation panel opened from Settings"
+    }
+
+    #[test]
+    fn ctrl_alt_a_opens_no_hidden_panel_and_does_not_select_all() {
+        use rune::{Key, KeyEvent, Mods};
+        let mut s = state();
+        s.store.document.elements.push(rect_at("a", 0.0, 0.0));
+        s.store.document.elements.push(rect_at("b", 300.0, 0.0));
+        let mut rt = rt_sized(s, 1200.0, 800.0);
+        // Drive the app's own key handler directly with Ctrl+Alt+A.
+        rt.update(|s, tx| {
+            crate::app::on_key(
+                s,
+                &KeyEvent {
+                    key: Key::Command('a'),
+                    mods: Mods {
+                        ctrl: true,
+                        cmd: true,
+                        alt: true,
+                        ..Default::default()
+                    },
+                },
+                tx,
             );
-            assert!(has(&rt, "automation-panel"));
+        });
+        rt.frame(0.02);
+        if crate::app::automation::SHOW_AUTOMATION_UI {
+            assert!(rt.state.automation.open, "Ctrl+Alt+A toggles the panel");
         } else {
             assert!(
-                !has(&rt, "settings-open-automation"),
-                "Settings must not link the hidden Automation panel"
+                !rt.state.automation.open,
+                "there is no secret shortcut to the hidden Automation panel"
+            );
+            assert!(
+                rt.state.selected.is_empty(),
+                "Ctrl+Alt+A does not fall through to select-all"
             );
         }
     }
+
     #[test]
     fn the_shortcuts_button_opens_the_help_reference() {
         let mut s = state();
         s.modal = Modal::Settings;
         let mut rt = rt_sized(s, 1200.0, 1600.0);
+        click(&mut rt, "settings-jump-advanced");
         click(&mut rt, "settings-shortcuts");
         assert_eq!(rt.state.modal, Modal::Help);
         assert!(has(&rt, "help-dialog"));
