@@ -1367,6 +1367,61 @@ mod tests {
         unpoint();
     }
 
+    /// The committed bundle, run for real, offers canvas.components like the
+    /// Rust engine: create a master from the program's own shapes, define a
+    /// token, insert and read an instance back, and change its parameter.
+    /// Regression: the TS registry once omitted components, so every such
+    /// program threw a TypeError on the default (TS) engine alone.
+    #[test]
+    fn the_real_engine_answers_canvas_components_against_the_draft() {
+        let Some(f) = fake() else {
+            eprintln!("skipped: no bun or node to run the engine");
+            return;
+        };
+        force_runtime(Some(Some(f.runtime.clone())));
+        force_bundle(Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("script-engine/dist/engine.mjs"),
+        ));
+        script::force_engine(Some("ts"));
+        let mut d = empty();
+        let out = script::run_in(
+            &mut d,
+            "canvas.shapes({ shapes: [
+                 { id: 'bg', kind: 'rect', at: [100, 100], box: [160, 48] },
+                 { id: 'cap', kind: 'text', at: [110, 108], box: [140, 32], label: 'Save' },
+               ] });
+             const made = canvas.components({ op: 'create', name: 'Button', ids: ['bg', 'cap'],
+               parameters: [{ name: 'label', default: 'Save' }] });
+             const tok = canvas.components({ op: 'define_token', name: 'brand', kind: 'color', value: '#1971c2' });
+             const ins = canvas.components({ op: 'insert', master: 'Button', at: [400, 300], params: { label: 'Go' } });
+             const got = canvas.components({ op: 'get', element_id: ins.root_id });
+             const listed = canvas.components({ op: 'list' });
+             [typeof canvas.components, made.master_id === listed.masters[0].id, tok.token.name,
+              ins.ids.length, got.instance.params.label, listed.instances[0].params.label,
+              listed.tokens.length]",
+            &Context {
+                key: "real-engine-components".into(),
+                ..Context::default()
+            },
+            &mut Recorder::default(),
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.engine, "ts");
+        assert_eq!(
+            out.value,
+            json!(["function", true, "brand", 2, "Go", "Go", 1]),
+            "{}",
+            out.value
+        );
+        assert_eq!(out.calls, 6);
+        assert_eq!(d.document.components.len(), 1);
+        assert_eq!(d.document.components[0].name, "Button");
+        assert_eq!(d.document.tokens.len(), 1);
+        assert_eq!(d.document.tokens[0].name, "brand");
+        assert!(d.document.elements.iter().any(|e| e.component.is_some()));
+        unpoint();
+    }
+
     #[test]
     fn a_ts_run_makes_the_shape_saves_a_session_and_names_its_engine() {
         let Some(f) = fake() else {

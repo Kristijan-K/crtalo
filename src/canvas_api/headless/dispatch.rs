@@ -119,9 +119,12 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     if name != "auto_layout" {
         let is_preview = preview::flag(&rest).map_err(failure)?;
         if is_preview {
+            // Read-only components ops (list, get, export_library) are refused by
+            // name in drawing_preview; every other components op is a mutating
+            // edit like the tools below and previews (and applies) normally.
             if !preview::EDITING_TOOLS.contains(&name) {
                 return Err(failure(format!(
-                    "preview:true is only supported for editing tools (draw, fill, letter, shapes, revise, place, pins, scenes, callouts, layout_align, tidy, diagram, picture, edit_content, timeline_edit, chart_edit and script); {name} changes nothing to save, so call it normally"
+                    "preview:true is only supported for editing tools (draw, fill, letter, shapes, revise, place, pins, scenes, callouts, layout_align, tidy, diagram, picture, edit_content, timeline_edit, chart_edit, components and script); {name} changes nothing to save, so call it normally"
                 )));
             }
             return preview::drawing_preview(s, name, args);

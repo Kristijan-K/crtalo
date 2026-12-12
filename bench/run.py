@@ -97,7 +97,8 @@ def cmd_examples(args):
             print(f"SKIP {r['id']}: {r.get('reason')}")
             continue
         mark = "PASS" if r["ok"] else "FAIL"
-        print(f"{mark} {r['id']}: {r['meta'].get('elements')} elements, "
+        engine = f" on {r['engine']}" if r.get("engine") else ""
+        print(f"{mark} {r['id']}{engine}: {r['meta'].get('elements')} elements, "
               f"{r['meta'].get('looks')} looks, {r['meta'].get('seconds')}s")
         for f in r["failures"]:
             print(f"    {f}")

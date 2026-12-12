@@ -284,6 +284,18 @@ describe("session budget", () => {
 })
 
 describe("canvas tool arguments", () => {
+  test("canvas.components is offered and travels as the components tool, id and revision stripped", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "const made = canvas.components({ id: 'drawing', revision: 3, op: 'create', name: 'Button', ids: ['bg'] }); return [typeof canvas.components, made.tool]",
+    })
+    expect(done.ok).toBe(true)
+    expect(done.value).toEqual(["function", "components"])
+    const calls = callsOf(h)
+    expect(calls.map((c) => c.tool)).toEqual(["components"])
+    expect(calls[0].args).toEqual({ op: "create", name: "Button", ids: ["bg"] })
+  })
+
   test("undefined is an empty object, and a value that is not an object goes through as it is", async () => {
     const h = harness()
     await run(h, { code: "canvas.tidy(); canvas.tidy([1])" })

@@ -134,6 +134,88 @@ class ExampleReferencesTest(unittest.TestCase):
         self.assertTrue(any("expected_failures" in p for p in problems), problems)
 
 
+class DualEngineExamplesTest(unittest.TestCase):
+    """An example may declare ``engines``: the runner replays it once per
+    engine under the same assertions and reference (component-library does,
+    so its script calls are proven on the default TS engine and on Rust)."""
+
+    def _record(self):
+        return {"meta": {"elements": 3, "looks": 1, "seconds": 0.1},
+                "calls": [{"index": 0, "tool": "script", "ok": True,
+                           "skipped": False, "seconds": 0.1, "error": None}],
+                "exports": [], "document_path": None, "service_version": "test"}
+
+    def _run_with_mocks(self, ts_available, update_references=True):
+        import unittest.mock as mock
+
+        expectations = json.loads((HERE / "expectations.json").read_text())
+        seen = {"engines": [], "expects": [], "updates": []}
+
+        def fake_run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=None):
+            seen["engines"].append(engine)
+            seen["expects"].append(dict(expect))
+            return self._record(), []
+
+        def fake_reference(record, ref_spec, references_dir, update=False, skip=False):
+            seen["updates"].append(update)
+            info = {"png": (ref_spec or {}).get("png")}
+            if update:
+                info["updated"] = "reference.png"
+            return info, []
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(runner, "_run_one", fake_run_one), \
+                mock.patch.object(runner, "_apply_reference", fake_reference), \
+                mock.patch.object(runner, "_ts_runtime_available", lambda: ts_available):
+            summary = runner.run_examples(
+                "fake-binary", ROOT / "skills" / "crtalo" / "examples", expectations,
+                only=["component-library"], out_root=pathlib.Path(tmp),
+                update_references=update_references)
+        return summary, seen
+
+    def test_component_library_declares_both_engines(self):
+        expectations = json.loads((HERE / "expectations.json").read_text())
+        expect = expectations["component-library"]
+        self.assertEqual(expect.get("engines"), ["rust", "ts"])
+        self.assertNotIn("engine", expect)
+        problems = runner._validate_expectation_bits(
+            "component-library", {"calls": []}, expect,
+            references_dir=HERE / "references")
+        self.assertEqual(problems, [])
+
+    def test_bad_engines_declaration_is_reported(self):
+        for bad in ([], ["ts", "ts"], ["wasm"], "ts", ["ts", "rust", "any"]):
+            expect = {"reference": {"png": "x.png"}, "engines": bad}
+            problems = runner._validate_expectation_bits(
+                "demo", {"calls": []}, expect)
+            self.assertTrue(any("engines" in p for p in problems), (bad, problems))
+        both = {"reference": {"png": "x.png"}, "engine": "rust", "engines": ["ts"]}
+        problems = runner._validate_expectation_bits("demo", {"calls": []}, both)
+        self.assertTrue(any("either engine or engines" in p for p in problems), problems)
+
+    def test_run_examples_runs_once_per_engine_and_updates_reference_once(self):
+        summary, seen = self._run_with_mocks(ts_available=True)
+        self.assertEqual(seen["engines"], ["rust", "ts"])
+        # Each engine run is checked as that engine (no leftover `engines`).
+        for expect, engine in zip(seen["expects"], ["rust", "ts"]):
+            self.assertEqual(expect.get("engine"), engine)
+            self.assertNotIn("engines", expect)
+        self.assertEqual(seen["updates"], [True, False])
+        self.assertTrue(summary["ok"], summary)
+        self.assertEqual([r["engine"] for r in summary["results"]], ["rust", "ts"])
+        self.assertEqual({r["id"] for r in summary["results"]}, {"component-library"})
+        self.assertEqual(summary["references_updated"], ["component-library"])
+
+    def test_a_missing_ts_runtime_skips_only_the_ts_run(self):
+        summary, seen = self._run_with_mocks(ts_available=False)
+        self.assertEqual(seen["engines"], ["rust"])
+        by_engine = {r.get("engine"): r for r in summary["results"]}
+        self.assertFalse(by_engine["rust"]["skipped"])
+        self.assertTrue(by_engine["ts"]["skipped"])
+        self.assertIn("ts", by_engine["ts"]["reason"])
+        self.assertTrue(summary["ok"], summary)
+
+
 class ScreenshotFixtureTest(unittest.TestCase):
     """The screenshot example annotates a real staged app window, not the
     generated solid block: the fixture is a committed PNG under
