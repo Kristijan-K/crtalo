@@ -8937,6 +8937,36 @@ fn submitting_ai_prompt_or_follow_up_closes_ai_panel() {
 }
 
 #[test]
+fn the_ask_model_overrides_only_the_submitted_job() {
+    let mut s = state();
+    s.client = Some(ai::Client::dummy_for_test());
+    s.settings.model = "openai/gpt-6-luna".into();
+    s.show_prompt();
+    assert_eq!(s.ai_panel.ask_model, "openai/gpt-6-luna");
+    // The picker changes this ask only: saved settings never move.
+    s.pick_ask_model("anthropic/claude-9");
+    assert_eq!(s.ai_panel.ask_model, "anthropic/claude-9");
+    assert_eq!(s.settings.model, "openai/gpt-6-luna");
+    s.prompt = TextEdit::new("draw a lighthouse");
+    s.submit_prompt(&mut Tx::default());
+    assert_eq!(s.jobs.len(), 1);
+    assert_eq!(s.jobs[0].model, "anthropic/claude-9");
+    assert_eq!(s.settings.model, "openai/gpt-6-luna");
+
+    // Choosing the server default for one ask sends empty without clearing settings.
+    let mut s = state();
+    s.client = Some(ai::Client::dummy_for_test());
+    s.settings.model = "openai/gpt-6-luna".into();
+    s.show_prompt();
+    s.pick_ask_default();
+    assert!(s.ai_panel.ask_model.is_empty());
+    s.prompt = TextEdit::new("draw a buoy");
+    s.submit_prompt(&mut Tx::default());
+    assert_eq!(s.jobs[0].model, "");
+    assert_eq!(s.settings.model, "openai/gpt-6-luna");
+}
+
+#[test]
 fn ai_changes_start_hidden_and_toggle_on_demand_with_alt_d() {
     let mut s = state();
     start_job_for(&mut s, "ses_changes");

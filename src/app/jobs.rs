@@ -59,6 +59,8 @@ pub struct Job {
     pub mode: ai::Mode,
     /// What the person asked, as typed.
     pub prompt: String,
+    /// The model for this job. Empty means the saved default at submit time.
+    pub model: String,
     /// The prompt shortened for a row or a canvas label.
     pub label: String,
     pub area: Area,
@@ -95,6 +97,7 @@ impl Job {
             holder,
             mode,
             prompt,
+            model: String::new(),
             label,
             area,
             base: None,
@@ -324,13 +327,20 @@ impl AppState {
             dark: self.dark.get(),
             text,
             mode,
+            model: String::new(),
             assets: Some(self.assets.folder().to_path_buf()),
         }
     }
 
     /// Takes a claim for a new job and starts it, or queues it behind the claims it overlaps.
     /// Returns the claim's ID.
-    fn queue_job(&mut self, mode: ai::Mode, text: String, area: Area) -> Option<u64> {
+    fn queue_job(
+        &mut self,
+        mode: ai::Mode,
+        text: String,
+        area: Area,
+        model: String,
+    ) -> Option<u64> {
         let claim = self
             .claims
             .request(
@@ -348,6 +358,7 @@ impl AppState {
             .get(claim)
             .is_some_and(|c| c.state == ClaimState::Running);
         let mut job = Job::new(claim, JobHolder::Run, mode, text, area);
+        job.model = model;
         job.state = JobState::Queued;
         self.jobs.push(job);
         if running {
@@ -365,13 +376,18 @@ impl AppState {
             return;
         };
         let job = &self.jobs[index];
-        let (mode, text, area, session) = (
+        let (mode, text, area, session, model) = (
             job.mode,
             job.prompt.clone(),
             job.area.clone(),
             job.session.clone(),
+            job.model.clone(),
         );
-        let request = self.request_for_area(&area, mode, text);
+        let mut request = self.request_for_area(&area, mode, text);
+        // Fresh asks carry their per-ask model; follow-ups keep the session's own model.
+        if session.is_none() {
+            request.model = model;
+        }
         let base = request.document.clone();
         let started = match (&self.client, &session) {
             (None, _) => {
@@ -477,7 +493,8 @@ impl AppState {
             return;
         }
         let area = self.area_for_ai();
-        if self.queue_job(mode, text, area).is_some() {
+        let model = self.ai_panel.ask_model.trim().to_owned();
+        if self.queue_job(mode, text, area, model).is_some() {
             // The request owns what it was about: the selection does not outlive it.
             self.selected.clear();
             self.prompt = TextEdit::new("");

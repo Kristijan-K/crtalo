@@ -970,6 +970,7 @@ fn prompt_document(s: &Service, prompt: &str) -> Result<Document, String> {
             dark: false,
             text: prompt.to_owned(),
             mode: ai::Mode::guess(prompt),
+            model: String::new(),
             assets: None,
             region: None,
         },
