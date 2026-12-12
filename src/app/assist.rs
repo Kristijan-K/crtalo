@@ -377,24 +377,72 @@ impl AppState {
         self.model_search = TextEdit::new("");
     }
 
-    pub fn choose_model(&mut self) {
-        if let Some(model) = self.models.get(self.model_index) {
-            self.settings_model = TextEdit::new(model.id.clone());
-        }
+    /// Pick a model in the setup guide, keeping a variant the new model also offers.
+    pub fn pick_model(&mut self, id: &str) {
+        let base = id.split('#').next().unwrap_or(id);
+        let previous = self
+            .settings_model
+            .text
+            .split_once('#')
+            .map(|(_, variant)| variant.to_owned());
+        let variants = self
+            .models
+            .iter()
+            .find(|m| m.id == base)
+            .map(|m| m.variants.clone())
+            .unwrap_or_default();
+        let keep = previous.filter(|v| variants.iter().any(|x| x == v));
+        self.settings_model = TextEdit::new(match keep {
+            Some(variant) => format!("{base}#{variant}"),
+            None => base.to_owned(),
+        });
+        self.model_picker_open = false;
+        self.model_search = TextEdit::new("");
     }
 
-    pub fn next_variant(&mut self) {
-        let base = self.settings_model.text.split('#').next().unwrap_or("");
-        if let Some(model) = self.models.iter().find(|m| m.id == base) {
-            let current = self.settings_model.text.split_once('#').map(|x| x.1);
-            let next = match current.and_then(|v| model.variants.iter().position(|x| x == v)) {
-                Some(i) if i + 1 < model.variants.len() => Some(model.variants[i + 1].as_str()),
-                Some(_) => None,
-                None => model.variants.first().map(String::as_str),
-            };
-            self.settings_model = TextEdit::new(
-                next.map_or_else(|| model.id.clone(), |v| format!("{}#{v}", model.id)),
-            );
+    /// Pick whatever custom model string was typed into the model picker search box.
+    pub fn pick_custom_model(&mut self) {
+        let custom = self.model_search.text.trim().to_owned();
+        if custom.is_empty() {
+            return;
+        }
+        self.settings_model = TextEdit::new(custom);
+        self.model_picker_open = false;
+        self.model_search = TextEdit::new("");
+    }
+
+    /// Use the server or agent's default model instead of a specific one.
+    pub fn pick_server_default(&mut self) {
+        self.settings_model = TextEdit::new("");
+        self.model_picker_open = false;
+        self.model_search = TextEdit::new("");
+    }
+
+    /// Pick a reasoning variant of the current model; None restores its default.
+    pub fn pick_variant(&mut self, variant: Option<&str>) {
+        let base = self
+            .settings_model
+            .text
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .to_owned();
+        if base.is_empty() {
+            return;
+        }
+        self.settings_model = TextEdit::new(match variant {
+            Some(v) if !v.is_empty() => format!("{base}#{v}"),
+            _ => base,
+        });
+    }
+
+    /// Expand or collapse the setup guide's model picker, clearing its filter as it opens.
+    pub fn toggle_model_picker(&mut self) {
+        self.model_picker_open = !self.model_picker_open;
+        self.model_search = TextEdit::new("");
+        if self.model_picker_open {
+            self.model_search.focused = true;
+            self.settings_server.focused = false;
         }
     }
 
@@ -426,17 +474,14 @@ impl AppState {
                 {
                     match result {
                         Ok((default, models)) => {
-                            self.model_index = models
-                                .iter()
-                                .position(|m| {
-                                    self.settings_model.text.split('#').next()
-                                        == Some(m.id.as_str())
-                                })
-                                .unwrap_or(0);
+                            let default_label = if default.id.is_empty() {
+                                default.name.as_str()
+                            } else {
+                                default.id.as_str()
+                            };
                             self.model_message = if default.tools {
                                 format!(
-                                    "Default: {} ({})",
-                                    default.id,
+                                    "Default: {default_label} ({})",
                                     if default.vision {
                                         "vision"
                                     } else {
@@ -445,8 +490,7 @@ impl AppState {
                                 )
                             } else {
                                 format!(
-                                    "Default {} has no tools; select a model below.",
-                                    default.id
+                                    "Default {default_label} has no tools; select a model below.",
                                 )
                             };
                             self.default_model = Some(default);

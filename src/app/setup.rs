@@ -290,6 +290,8 @@ impl AppState {
         self.settings_agent = self.settings.agent;
         self.settings_model = TextEdit::new(self.stored_model(self.settings_agent));
         self.settings_server = TextEdit::new(self.settings.server.clone());
+        self.model_picker_open = false;
+        self.model_search = TextEdit::new("");
         self.setup_agents_found = agents_on_path();
         self.modal = Modal::Setup;
         // A headless render and the tests never probe the network or ask for models.
@@ -307,12 +309,16 @@ impl AppState {
         self.setup.verify_confirmation = false;
         self.settings_model.focused = false;
         self.settings_server.focused = false;
+        self.model_picker_open = false;
+        self.model_search = TextEdit::new("");
         // An agent chosen but not saved is dropped with the rest of the unsaved guide.
         self.settings_agent = self.settings.agent;
         self.modal = Modal::None;
     }
 
     pub fn setup_next_page(&mut self) {
+        self.model_picker_open = false;
+        self.model_search.focused = false;
         self.setup.step = (self.setup.step + 1).min(LAST_STEP);
     }
 
@@ -335,6 +341,8 @@ impl AppState {
 
     /// Save the model and server but keep the guide open, reporting the result on its page.
     pub fn setup_save_settings(&mut self) {
+        self.model_picker_open = false;
+        self.model_search = TextEdit::new("");
         let previous = self.error.take();
         self.apply_settings();
         match self.error.take() {
@@ -353,7 +361,7 @@ impl AppState {
     }
 
     pub fn setup_default_model(&mut self) {
-        self.settings_model = TextEdit::new("");
+        self.pick_server_default();
     }
 
     /// Moves the choice to the next agent. The model field then shows that agent's saved model,
@@ -366,6 +374,8 @@ impl AppState {
             .unwrap_or(0);
         self.settings_agent = all[(at + 1) % all.len()];
         self.settings_model = TextEdit::new(self.stored_model(self.settings_agent));
+        self.model_picker_open = false;
+        self.model_search = TextEdit::new("");
         self.models.clear();
         self.default_model = None;
         // A headless render and the tests never probe the network or ask for models.
@@ -386,22 +396,20 @@ impl AppState {
         }
     }
 
-    pub fn setup_select_model(&mut self) {
-        self.choose_model();
+    pub fn setup_toggle_model_picker(&mut self) {
+        self.toggle_model_picker();
     }
 
-    pub fn setup_previous_model(&mut self) {
-        self.model_index = self.model_index.saturating_sub(1);
+    pub fn setup_pick_model(&mut self, id: &str) {
+        self.pick_model(id);
     }
 
-    pub fn setup_next_model(&mut self) {
-        if self.model_index + 1 < self.models.len() {
-            self.model_index += 1;
-        }
+    pub fn setup_pick_custom_model(&mut self) {
+        self.pick_custom_model();
     }
 
-    pub fn setup_next_variant(&mut self) {
-        self.next_variant();
+    pub fn setup_pick_variant(&mut self, variant: Option<&str>) {
+        self.pick_variant(variant);
     }
 
     /// Read-only check. It never sends the bearer token to the loopback listener.

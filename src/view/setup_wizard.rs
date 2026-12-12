@@ -33,6 +33,9 @@ struct Step {
     title: &'static str,
 }
 
+/// The maximum number of filtered models shown in the expanded dropdown at once.
+const MAX_DROPDOWN_MODELS: usize = 60;
+
 /// Everything the wizard shows, and the app methods its controls call.
 ///
 /// The caller owns the page number, the strings and all state: the fields live in AppState, and
@@ -55,10 +58,14 @@ pub(super) struct SetupWizard<'a> {
     /// The model discovery message, such as "Loading models…" or "Models unavailable: …".
     /// Empty hides it.
     pub(super) model_status: &'a str,
-    /// The chosen model, such as "3 of 12 · Model name · provider/model#variant". Empty means
-    /// no model is chosen, and the picker row then stays hidden. The view never picks a model:
-    /// it shows the caption the caller's discovery produced.
-    pub(super) model_caption: &'a str,
+    /// The models discovered for the chosen agent.
+    pub(super) models: &'a [crate::ai::Model],
+    /// The server or agent's default model, when discovery returned one.
+    pub(super) default_model: Option<&'a crate::ai::Model>,
+    /// Whether the searchable model dropdown is expanded.
+    pub(super) model_picker_open: bool,
+    /// The filter or custom model name typed into the expanded dropdown.
+    pub(super) model_search: &'a rune::TextEdit,
     /// Whether the server offers an enabled tool-capable model: Some(false) shows how to sign
     /// in and pick one, None shows nothing while discovery is still running.
     pub(super) model_ready: Option<bool>,
@@ -90,24 +97,24 @@ pub(super) struct SetupWizard<'a> {
 
 /// The app methods the wizard's controls call, all as plain function pointers.
 pub(super) struct Actions {
-    /// The model field to edit, as El::on_edit needs it.
-    pub(super) edit_model: for<'a> fn(&'a mut AppState) -> &'a mut rune::TextEdit,
+    /// The model filter / custom input field to edit.
+    pub(super) edit_model_search: for<'a> fn(&'a mut AppState) -> &'a mut rune::TextEdit,
     /// The server URL field to edit.
     pub(super) edit_server: for<'a> fn(&'a mut AppState) -> &'a mut rune::TextEdit,
     /// Choose the next agent the AI panel can run.
     pub(super) cycle_agent: fn(&mut AppState),
+    /// Expand or collapse the model dropdown.
+    pub(super) toggle_model_picker: fn(&mut AppState),
+    /// Choose a model from the dropdown by id.
+    pub(super) pick_model: fn(&mut AppState, &str),
+    /// Choose whatever custom model name is typed in the dropdown filter.
+    pub(super) pick_custom_model: fn(&mut AppState),
+    /// Choose a reasoning variant of the current model, or None for its default.
+    pub(super) pick_variant: fn(&mut AppState, Option<&str>),
     /// Ask the server which models it offers.
     pub(super) refresh_models: fn(&mut AppState),
     /// Use the server's default model again.
     pub(super) default_model: fn(&mut AppState),
-    /// Choose the model the picker currently shows.
-    pub(super) select_model: fn(&mut AppState),
-    /// Move the picker to the previous model.
-    pub(super) previous_model: fn(&mut AppState),
-    /// Move the picker to the next model.
-    pub(super) next_model: fn(&mut AppState),
-    /// Try the next variant of the chosen model.
-    pub(super) next_variant: fn(&mut AppState),
     /// Save the model and server in Crtalo's settings.
     pub(super) save_settings: fn(&mut AppState),
     /// Run the MCP preflight again and update the status the caller passes in.
@@ -308,24 +315,20 @@ fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
         body = body.child(model_guidance(p));
     }
     // The model comes first, as it does in Settings: it is what this page is for.
-    body = body.child(field(
-        p,
-        "model",
-        "Model",
-        if opencode {
-            "Optional · provider/model#variant"
-        } else {
-            "Optional · the agent's model name, or empty for its default"
-        },
-        wizard.model,
-        if opencode {
-            "Server default"
-        } else {
-            "Agent default"
-        },
-        compact,
-        wizard.actions.edit_model,
-    ));
+    body = body.child(
+        col()
+            .key("setup-model-field")
+            .gap(4.0)
+            .w_full()
+            .child(text("Model").font(type_::SECTION).color(p.muted))
+            .child(model_picker(wizard, p)),
+    );
+    if wizard.model_picker_open {
+        body = body.child(model_dropdown(wizard, p));
+    }
+    if let Some(variant) = variant_section(wizard, p) {
+        body = body.child(variant);
+    }
     if opencode {
         body = body.child(field(
             p,
@@ -342,45 +345,7 @@ fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
     if let Some(status) = status_line(p, "setup-model-status", "Models", &model_status) {
         body = body.child(status);
     }
-    // Without a discovered model the stepper has nothing to step through, so it stays out.
-    let picked = !wizard.model_caption.trim().is_empty();
-    if picked {
-        body = body
-            .child(
-                small(p, wizard.model_caption)
-                    .key("setup-model-caption")
-                    .wrap()
-                    .w_full(),
-            )
-            .child(
-                row()
-                    .key("setup-model-pick")
-                    .gap(6.0)
-                    .items_center()
-                    .w_full()
-                    .child(
-                        button(p, "‹", false)
-                            .key("setup-model-previous")
-                            .label("Previous model")
-                            .help("Previous model")
-                            .on_press(wizard.actions.previous_model),
-                    )
-                    .child(
-                        button(p, "›", false)
-                            .key("setup-model-next")
-                            .label("Next model")
-                            .help("Next model")
-                            .on_press(wizard.actions.next_model),
-                    )
-                    .child(
-                        button(p, "Select", false)
-                            .key("setup-model-select")
-                            .help("Use the model shown above")
-                            .on_press(wizard.actions.select_model),
-                    ),
-            );
-    }
-    let mut actions = row()
+    let actions = row()
         .key("setup-model-actions")
         .gap(6.0)
         .items_center()
@@ -398,14 +363,6 @@ fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
                 .help("Use the server's own default model")
                 .on_press(wizard.actions.default_model),
         );
-    if picked {
-        actions = actions.child(
-            button(p, "Variant", false)
-                .key("setup-variant")
-                .help("Try the chosen model's next variant")
-                .on_press(wizard.actions.next_variant),
-        );
-    }
     body.child(
         actions.child(el().grow(1.0)).child(
             button(p, "Save", true)
@@ -423,6 +380,349 @@ fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
         .wrap()
         .w_full(),
     )
+}
+
+/// The default model's display name and subtitle for the active agent.
+fn default_model_labels(wizard: &SetupWizard<'_>) -> (&'static str, String) {
+    let opencode = wizard.agent == crate::agents::Agent::OpenCode;
+    let title = if opencode {
+        "Server default"
+    } else {
+        "Agent default"
+    };
+    let subtitle = wizard.default_model.map_or_else(
+        || {
+            if opencode {
+                "Let the OpenCode service choose".to_owned()
+            } else {
+                format!("Let {} choose its default model", wizard.agent.name())
+            }
+        },
+        |default| {
+            let vis = if default.vision {
+                "vision"
+            } else {
+                "text only"
+            };
+            if default.id.is_empty() {
+                format!("{} · {vis}", default.name)
+            } else {
+                format!("{} · {vis}", default.id)
+            }
+        },
+    );
+    (title, subtitle)
+}
+
+/// The clickable model trigger: shows the chosen model's name and id, and opens the dropdown.
+fn model_picker(wizard: &SetupWizard<'_>, p: &Palette) -> El {
+    let selected = wizard.model.text.trim();
+    let base = selected.split('#').next().unwrap_or("");
+    let current = wizard.models.iter().find(|m| m.id == base);
+    let (name, subtitle) = if base.is_empty() {
+        let (title, sub) = default_model_labels(wizard);
+        (title.to_owned(), sub)
+    } else {
+        (
+            current.map_or_else(|| base.to_owned(), |m| m.name.clone()),
+            selected.to_owned(),
+        )
+    };
+    row()
+        .key("setup-model-picker")
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .px(12.0)
+        .py(8.0)
+        .radius(8.0)
+        .fill(p.wash)
+        .border(1.0, p.border)
+        .hover_border(p.accent)
+        .cursor(rune::Cursor::Pointer)
+        .role("button")
+        .label(format!("Model: {name}"))
+        .checked(wizard.model_picker_open)
+        .focusable(true)
+        .help("Choose the AI model Crtalo uses")
+        .on_press(wizard.actions.toggle_model_picker)
+        .child(
+            col()
+                .gap(1.0)
+                .grow(1.0)
+                .child(text(name).font(type_::BODY).color(p.ink).truncate())
+                .child(small(p, subtitle).truncate()),
+        )
+        .child(
+            text(if wizard.model_picker_open {
+                "▴"
+            } else {
+                "▾"
+            })
+            .font(type_::BODY)
+            .color(p.muted),
+        )
+}
+
+/// The expanded model picker: a filter/custom input over a scrollable list of models.
+fn model_dropdown(wizard: &SetupWizard<'_>, p: &Palette) -> El {
+    let opencode = wizard.agent == crate::agents::Agent::OpenCode;
+    let raw = wizard.model_search.text.trim();
+    let query = raw.to_lowercase();
+    let matches: Vec<&crate::ai::Model> = wizard
+        .models
+        .iter()
+        .filter(|m| {
+            query.is_empty()
+                || m.name.to_lowercase().contains(&query)
+                || m.id.to_lowercase().contains(&query)
+        })
+        .collect();
+    let total = matches.len();
+    let (default_title, default_subtitle) = default_model_labels(wizard);
+    let active_default = wizard.model.text.trim().is_empty();
+    let mut list = col()
+        .key("setup-model-list")
+        .w_full()
+        .gap(2.0)
+        .max_h(200.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
+    if query.is_empty()
+        || default_title.to_lowercase().contains(&query)
+        || "default".contains(&query)
+    {
+        list = list.child(
+            model_option(
+                p,
+                "setup-model-option-default",
+                default_title,
+                &default_subtitle,
+                false,
+                active_default,
+            )
+            .on_press(wizard.actions.default_model),
+        );
+    }
+    if !raw.is_empty() && !matches.iter().any(|m| m.id.eq_ignore_ascii_case(raw)) {
+        let custom_subtitle = if opencode {
+            "Custom provider/model#variant"
+        } else {
+            "Custom model name"
+        };
+        list = list.child(
+            model_option(
+                p,
+                "setup-model-option-custom",
+                &format!("Use \"{raw}\""),
+                custom_subtitle,
+                false,
+                wizard.model.text.trim() == raw,
+            )
+            .on_press(wizard.actions.pick_custom_model),
+        );
+    }
+    if wizard.models.is_empty() && raw.is_empty() {
+        let note = if !opencode {
+            "Type any model name above, or use the agent default.".to_owned()
+        } else if wizard.model_status.trim().is_empty() {
+            "No models loaded yet".to_owned()
+        } else {
+            model_status_text(wizard.model_status)
+        };
+        list = list.child(small(p, note).w_full().wrap());
+    } else if !matches.is_empty() {
+        let selected = wizard
+            .model
+            .text
+            .trim()
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .to_owned();
+        let pick_model = wizard.actions.pick_model;
+        for model in matches.iter().take(MAX_DROPDOWN_MODELS) {
+            let active = model.id == selected;
+            let id = model.id.clone();
+            list = list.child(
+                model_option(
+                    p,
+                    &format!("setup-model-{}", model.id),
+                    &model.name,
+                    &model.id,
+                    model.vision,
+                    active,
+                )
+                .on_press(move |s: &mut AppState| pick_model(s, &id)),
+            );
+        }
+        if total > MAX_DROPDOWN_MODELS {
+            list = list.child(small(
+                p,
+                format!(
+                    "{} more models · keep typing to narrow the list",
+                    total - MAX_DROPDOWN_MODELS
+                ),
+            ));
+        }
+    }
+    let mut search = text_input(wizard.model_search, type_::BODY)
+        .key("setup-model-search")
+        .label("Filter models")
+        .single_line()
+        .placeholder(
+            if wizard.models.is_empty() {
+                "Type a model name…"
+            } else {
+                "Filter models by name or provider…"
+            },
+            p.muted,
+        )
+        .on_edit(wizard.actions.edit_model_search)
+        .caret(p.accent, p.wash)
+        .color(p.ink)
+        .w_full()
+        .h(34.0)
+        .padding(7.0)
+        .radius(6.0)
+        .fill(p.wash);
+    if !raw.is_empty() {
+        if let Some(first) = matches.first().filter(|_| !raw.contains('#')) {
+            let id = first.id.clone();
+            let pick_model = wizard.actions.pick_model;
+            search = search.on_submit(move |s: &mut AppState, _| pick_model(s, &id));
+        } else {
+            let pick_custom = wizard.actions.pick_custom_model;
+            search = search.on_submit(move |s: &mut AppState, _| pick_custom(s));
+        }
+    }
+    panel(p)
+        .key("setup-model-dropdown")
+        .w_full()
+        .padding(8.0)
+        .gap(6.0)
+        .shadow(2.0, 8.0, p.shadow)
+        .child(search)
+        .child(list)
+}
+
+/// One row of the model dropdown: friendly name, id, vision badge, and a selected mark.
+fn model_option(
+    p: &Palette,
+    key: &str,
+    name: &str,
+    subtitle: &str,
+    vision: bool,
+    active: bool,
+) -> El {
+    let mut heading = row().gap(6.0).items_center().child(
+        text(name.to_owned())
+            .font(type_::BODY)
+            .color(if active { p.accent } else { p.ink }),
+    );
+    if vision {
+        heading = heading.child(
+            col()
+                .px(5.0)
+                .py(1.0)
+                .radius(4.0)
+                .fill(p.panel)
+                .border(1.0, p.border)
+                .child(text("vision").font(type_::LABEL).color(p.muted)),
+        );
+    }
+    row()
+        .key(key)
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .px(9.0)
+        .py(6.0)
+        .radius(7.0)
+        .fill(if active { p.wash } else { Color::TRANSPARENT })
+        .hover_fill(p.wash)
+        .cursor(rune::Cursor::Pointer)
+        .role("button")
+        .label(name.to_owned())
+        .checked(active)
+        .focusable(true)
+        .help(subtitle.to_owned())
+        .child(
+            col()
+                .gap(1.0)
+                .grow(1.0)
+                .child(heading)
+                .child(small(p, subtitle.to_owned()).truncate()),
+        )
+        .child(if active {
+            text("✓").font(type_::BODY).color(p.accent)
+        } else {
+            el()
+        })
+}
+
+/// The reasoning variants of the chosen model, as a row of chips. None when the model has none.
+fn variant_section(wizard: &SetupWizard<'_>, p: &Palette) -> Option<El> {
+    let selected = wizard.model.text.trim();
+    let (base, variant) = selected
+        .split_once('#')
+        .map_or((selected, None), |(base, variant)| (base, Some(variant)));
+    let model = wizard.models.iter().find(|m| m.id == base)?;
+    if model.variants.is_empty() {
+        return None;
+    }
+    let pick_variant = wizard.actions.pick_variant;
+    let mut pills = row()
+        .key("setup-variant-picker")
+        .w_full()
+        .gap(6.0)
+        .flex_wrap()
+        .child(
+            variant_pill(p, "setup-variant-default", "Default", variant.is_none())
+                .on_press(move |s: &mut AppState| pick_variant(s, None)),
+        );
+    for choice in &model.variants {
+        let id = choice.clone();
+        pills = pills.child(
+            variant_pill(
+                p,
+                &format!("setup-variant-{choice}"),
+                choice,
+                variant == Some(choice.as_str()),
+            )
+            .on_press(move |s: &mut AppState| pick_variant(s, Some(&id))),
+        );
+    }
+    Some(
+        col()
+            .gap(6.0)
+            .w_full()
+            .child(small(p, "REASONING VARIANT"))
+            .child(pills),
+    )
+}
+
+/// One variant chip: the chosen one is raised on the panel's colour with an accent edge.
+fn variant_pill(p: &Palette, key: &str, label: &str, active: bool) -> El {
+    col()
+        .key(key)
+        .px(11.0)
+        .py(5.0)
+        .radius(999.0)
+        .fill(if active { p.panel } else { p.wash })
+        .border(1.0, if active { p.accent } else { p.border })
+        .hover_border(p.accent)
+        .cursor(rune::Cursor::Pointer)
+        .role("button")
+        .label(label.to_owned())
+        .checked(active)
+        .focusable(true)
+        .child(text(label.to_owned()).font(type_::LABEL).color(if active {
+            p.accent
+        } else {
+            p.muted
+        }))
 }
 
 /// The agent choice: a button that moves to the next agent, and which agents are on this computer.
@@ -764,14 +1064,12 @@ mod tests {
         a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
     }
 
-    // The test keeps the page in a field the wizard reads for nothing else, since the caller
-    // owns the page in the app.
     fn next_page(s: &mut AppState) {
-        s.model_index = (s.model_index + 1).min(LAST_STEP);
+        s.setup.step = (s.setup.step + 1).min(LAST_STEP);
     }
 
     fn previous_page(s: &mut AppState) {
-        s.model_index = s.model_index.saturating_sub(1);
+        s.setup.step = s.setup.step.saturating_sub(1);
     }
 
     fn closed(s: &mut AppState) {
@@ -818,25 +1116,28 @@ mod tests {
         s.status = "verify approved".into();
     }
 
-    fn model_field(s: &mut AppState) -> &mut rune::TextEdit {
-        &mut s.settings_model
+    fn model_search_field(s: &mut AppState) -> &mut rune::TextEdit {
+        &mut s.model_search
     }
 
     fn server_field(s: &mut AppState) -> &mut rune::TextEdit {
         &mut s.settings_server
     }
 
+    fn nothing_id(_s: &mut AppState, _id: &str) {}
+    fn nothing_variant(_s: &mut AppState, _variant: Option<&str>) {}
+
     fn actions() -> Actions {
         Actions {
-            edit_model: model_field,
+            edit_model_search: model_search_field,
             edit_server: server_field,
             cycle_agent: nothing,
+            toggle_model_picker: nothing,
+            pick_model: nothing_id,
+            pick_custom_model: nothing,
+            pick_variant: nothing_variant,
             refresh_models: nothing,
             default_model: nothing,
-            select_model: nothing,
-            previous_model: nothing,
-            next_model: nothing,
-            next_variant: nothing,
             save_settings: nothing,
             check_mcp: nothing,
             review_start,
@@ -856,14 +1157,17 @@ mod tests {
 
     fn wizard_for(s: &AppState) -> SetupWizard<'_> {
         SetupWizard {
-            step: s.model_index.min(LAST_STEP),
+            step: s.setup.step.min(LAST_STEP),
             model: &s.settings_model,
             server: &s.settings_server,
             agent: crate::agents::Agent::OpenCode,
             agents_found: &[],
             opencode_status: "OpenCode found on this computer",
             model_status: "Default: the server default",
-            model_caption: "2 of 6 · Model name",
+            models: &s.models,
+            default_model: s.default_model.as_ref(),
+            model_picker_open: s.model_picker_open,
+            model_search: &s.model_search,
             model_ready: Some(true),
             mcp_status: "Local service ready on 127.0.0.1:7332",
             mcp_preview: "{\"crtalo\":{\"url\":\"http://127.0.0.1:7332/mcp\"}}",
@@ -898,7 +1202,6 @@ mod tests {
         let wizard = SetupWizard {
             opencode_status: "",
             model_status: "",
-            model_caption: "",
             mcp_status: "",
             mcp_preview: "",
             ..wizard_for(s)
@@ -942,13 +1245,9 @@ mod tests {
             "setup-wizard-card",
             "setup-step-ai",
             "setup-server",
-            "setup-model",
+            "setup-model-picker",
             "setup-refresh",
             "setup-default",
-            "setup-variant",
-            "setup-model-previous",
-            "setup-model-next",
-            "setup-model-select",
             "setup-save-model",
             "setup-next",
             "setup-skip",
@@ -956,6 +1255,10 @@ mod tests {
         ] {
             assert!(has(&rt, key), "{key} is on the first page");
         }
+        assert!(
+            !has(&rt, "setup-model-dropdown"),
+            "the dropdown starts closed"
+        );
         assert!(!has(&rt, "setup-back"), "the first page has no Back");
         assert!(!has(&rt, "setup-done"), "the first page has no Done");
         assert!(!has(&rt, "setup-copy"), "MCP controls are on page two");
@@ -980,7 +1283,7 @@ mod tests {
     fn next_and_back_walk_the_two_pages() {
         let mut rt = rt_sized(state(), 1200.0, 800.0);
         click(&mut rt, "setup-next");
-        assert_eq!(rt.state.model_index, 1);
+        assert_eq!(rt.state.setup.step, 1);
         for key in [
             "setup-back",
             "setup-mcp-status",
@@ -1024,7 +1327,7 @@ mod tests {
         assert!(!has(&rt, "setup-preview"), "the toggle hides it again");
 
         click(&mut rt, "setup-back");
-        assert_eq!(rt.state.model_index, 0);
+        assert_eq!(rt.state.setup.step, 0);
         assert!(has(&rt, "setup-save-model"));
         assert_eq!(LAST_STEP, 1, "the guide has two pages");
     }
@@ -1047,7 +1350,7 @@ mod tests {
     #[test]
     fn starting_the_service_needs_a_separate_review_and_confirmation() {
         let mut s = state();
-        s.model_index = 1;
+        s.setup.step = 1;
         let mut rt = rt_sized(s, 1200.0, 1100.0);
 
         click(&mut rt, "setup-start-review-button");
@@ -1065,7 +1368,7 @@ mod tests {
     #[test]
     fn the_token_check_needs_its_own_review_and_confirmation() {
         let mut s = state();
-        s.model_index = 1;
+        s.setup.step = 1;
         let mut rt = rt_sized(s, 1200.0, 1100.0);
 
         click(&mut rt, "setup-verify-review-button");
@@ -1116,14 +1419,13 @@ mod tests {
         let rt = rt_with(state(), 1200.0, 800.0, bare_view);
         for key in [
             "setup-opencode-status",
-            "setup-model-caption",
             "setup-model-status",
-            "setup-model-pick",
-            "setup-variant",
+            "setup-model-dropdown",
+            "setup-variant-picker",
         ] {
             assert!(!has(&rt, key), "{key} is hidden when empty");
         }
-        assert!(has(&rt, "setup-model"));
+        assert!(has(&rt, "setup-model-picker"));
         assert!(has(&rt, "setup-refresh"), "the action bar stays");
         assert!(has(&rt, "setup-save-model"));
     }
@@ -1234,7 +1536,7 @@ mod tests {
             !has(&rt, "setup-step-ai"),
             "the header carries the step in a short window"
         );
-        let model = rect_of(&rt, "setup-model");
+        let model = rect_of(&rt, "setup-model-picker");
         assert!(
             model[1] + model[3] <= scroll[1] + scroll[3] + 0.5,
             "the model field is in the scrolling page: {model:?} in {scroll:?}"
