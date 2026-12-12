@@ -969,4 +969,65 @@ mod tests {
         }
         off();
     }
+
+    #[test]
+    fn auto_layout_preview_inside_a_scoped_script_plans_without_touching_the_draft() {
+        // Native auto_layout preview semantics hold inside scripts too: preview:true
+        // returns positions and changes nothing, preview:false applies the layout.
+        let _guard = test_lock();
+        let mut session = on();
+        let mut doc = Document::default();
+        doc.elements.push(boxed("a", 600.0, 600.0, false));
+        doc.elements.push(boxed("b", 0.0, 700.0, false));
+        let mut draft = scoped_draft(doc, 7, &[], &[], None);
+        let before = draft.document.clone();
+        let planned = session.run_code(
+            &mut draft,
+            "const p = canvas.auto_layout({kind:'flow', direction:'tb', ids:['a','b'], preview:true}); return p",
+            &mut Recorder::default(),
+        );
+        assert!(!planned.error, "{}", planned.value);
+        assert_eq!(
+            planned.value["value"]["preview"],
+            json!(true),
+            "{}",
+            planned.value
+        );
+        assert!(
+            planned.value["value"]["positions"]["a"].is_array(),
+            "{}",
+            planned.value
+        );
+        let planned_a = planned.value["value"]["positions"]["a"].clone();
+        let planned_b = planned.value["value"]["positions"]["b"].clone();
+        assert_eq!(draft.document, before, "preview changed the draft");
+        assert_eq!(draft.revision, 7, "preview spent a revision");
+        let applied = session.run_code(
+            &mut draft,
+            "const p = canvas.auto_layout({kind:'flow', direction:'tb', ids:['a','b'], preview:false}); return p.preview",
+            &mut Recorder::default(),
+        );
+        assert!(!applied.error, "{}", applied.value);
+        assert_eq!(applied.value["value"], json!(false), "{}", applied.value);
+        let a = draft.element("a").unwrap();
+        let b = draft.element("b").unwrap();
+        assert_eq!(
+            (a.x as f64, a.y as f64),
+            (
+                planned_a[0].as_f64().unwrap(),
+                planned_a[1].as_f64().unwrap()
+            ),
+            "preview:false did not apply the planned layout"
+        );
+        assert_eq!(
+            (b.x as f64, b.y as f64),
+            (
+                planned_b[0].as_f64().unwrap(),
+                planned_b[1].as_f64().unwrap()
+            ),
+            "preview:false did not apply the planned layout"
+        );
+        assert_ne!((a.x, a.y), (600.0, 600.0), "preview:false did not move a");
+        off();
+    }
 }

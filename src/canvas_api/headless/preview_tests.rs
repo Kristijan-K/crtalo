@@ -217,6 +217,81 @@ fn a_memory_only_script_moves_the_revision() {
 }
 
 #[test]
+fn an_auto_layout_preview_is_native_plan_only_at_the_service() {
+    // auto_layout's preview:true is native plan-only semantics in every mode: the
+    // headless service must neither intercept it as a token preview nor strip it.
+    // It returns positions, spends no revision, mints no token and saves nothing;
+    // preview:false (or no flag) is the ordinary applying layout call.
+    let f = Fixture::new();
+    let drawn = f
+        .call(
+            "shapes",
+            json!({"revision": 0, "shapes": [
+                {"id": "a", "kind": "rect", "at": [600, 600], "box": [120, 50]},
+                {"id": "b", "kind": "rect", "at": [0, 700], "box": [120, 50]},
+            ]}),
+        )
+        .unwrap();
+    assert_eq!(drawn["revision"], 1, "{drawn}");
+    let before_bytes = fs::read(&f.path).unwrap();
+    let preview = f
+        .call(
+            "auto_layout",
+            json!({"revision": 1, "kind": "flow", "direction": "tb", "ids": ["a", "b"], "preview": true}),
+        )
+        .unwrap();
+    assert_eq!(preview["preview"], true, "{preview}");
+    assert_eq!(preview["revision"], 1, "{preview}");
+    assert!(preview["positions"]["a"].is_array(), "{preview}");
+    assert!(preview["positions"]["b"].is_array(), "{preview}");
+    let planned_a = preview["positions"]["a"].clone();
+    let planned_b = preview["positions"]["b"].clone();
+    assert!(
+        preview.get("preview_token").is_none(),
+        "auto_layout preview was intercepted as a token preview: {preview}"
+    );
+    assert_eq!(fs::read(&f.path).unwrap(), before_bytes, "preview saved");
+    assert_eq!(f.revision(), 1);
+    // preview:false applies normally (it is not a dry run).
+    let applied = f
+        .call(
+            "auto_layout",
+            json!({"revision": 1, "kind": "flow", "direction": "tb", "ids": ["a", "b"], "preview": false}),
+        )
+        .unwrap();
+    assert_eq!(applied["preview"], false, "{applied}");
+    assert_eq!(applied["revision"], 2, "{applied}");
+    assert_eq!(f.revision(), 2);
+    let saved: Value = serde_json::from_slice(&fs::read(&f.path).unwrap()).unwrap();
+    let at = |id: &str| {
+        let e = saved["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == id)
+            .unwrap();
+        (e["x"].as_f64().unwrap(), e["y"].as_f64().unwrap())
+    };
+    assert_eq!(
+        at("a"),
+        (
+            planned_a[0].as_f64().unwrap(),
+            planned_a[1].as_f64().unwrap()
+        ),
+        "applied layout is not the planned one: {saved}"
+    );
+    assert_eq!(
+        at("b"),
+        (
+            planned_b[0].as_f64().unwrap(),
+            planned_b[1].as_f64().unwrap()
+        ),
+        "applied layout is not the planned one: {saved}"
+    );
+    assert_ne!(at("a"), (600.0, 600.0), "preview:false did not move a");
+}
+
+#[test]
 fn a_clear_preview_applies_the_cleared_sidecars_and_nothing_stale_replays() {
     let f = Fixture::new();
     script::force_enabled(Some(true));

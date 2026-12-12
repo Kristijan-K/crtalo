@@ -518,7 +518,13 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
     // 'preview' is a headless-dispatch argument, stripped there before this call. One
     // reaching a live or editor draft is refused by name instead of being silently
     // applied (those previews are a separate editor feature); 'preview: false' goes away.
-    if let Some(map) = arguments.as_object_mut()
+    // auto_layout is the exception: its own preview:true is native plan-only semantics
+    // (positions/routes, no mutation, no revision) in every mode — direct, editor,
+    // live and inside scripts — and the general preview machinery must neither
+    // intercept nor strip it (headless dispatch exempts it too). preview:false is an
+    // ordinary applying layout call, handled by the tool itself.
+    if name != "auto_layout"
+        && let Some(map) = arguments.as_object_mut()
         && let Some(preview) = map.remove("preview")
     {
         if !preview.is_boolean() {

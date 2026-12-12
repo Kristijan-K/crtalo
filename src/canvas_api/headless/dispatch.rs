@@ -27,8 +27,9 @@ pub(crate) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Op
         "apply_preview" => result(preview::apply_preview_call(s, args)),
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins" | "scenes"
         | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "auto_layout"
-        | "diagram" | "picture"
-        | "edit_content" | "timeline_edit" | "chart_edit" => result(drawing_call(s, name, args)),
+        | "diagram" | "picture" | "edit_content" | "timeline_edit" | "chart_edit" => {
+            result(drawing_call(s, name, args))
+        }
         _ => return None,
     })
 }
@@ -56,17 +57,23 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     // A preview never reaches a live window or the tool parsers: it is refused for
     // non-editing tools here, refused for live drawings in preview::drawing_preview,
     // and otherwise dry-run by that module. 'preview: false' is a normal call.
-    let is_preview = preview::flag(&rest).map_err(failure)?;
-    if is_preview {
-        if !preview::EDITING_TOOLS.contains(&name) {
-            return Err(failure(format!(
-                "preview:true is only supported for editing tools (draw, fill, letter, shapes, revise, place, pins, scenes, callouts, layout_align, tidy, diagram, picture, edit_content, timeline_edit, chart_edit and script); {name} changes nothing to save, so call it normally"
-            )));
+    // auto_layout is exempt from all of that: its preview:true is native plan-only
+    // semantics (positions/routes, no mutation, no revision) that predate token
+    // previews, in every mode. It is neither intercepted here nor stripped, so the
+    // tool itself plans (or, with preview:false, applies) wherever it runs.
+    if name != "auto_layout" {
+        let is_preview = preview::flag(&rest).map_err(failure)?;
+        if is_preview {
+            if !preview::EDITING_TOOLS.contains(&name) {
+                return Err(failure(format!(
+                    "preview:true is only supported for editing tools (draw, fill, letter, shapes, revise, place, pins, scenes, callouts, layout_align, tidy, diagram, picture, edit_content, timeline_edit, chart_edit and script); {name} changes nothing to save, so call it normally"
+                )));
+            }
+            return preview::drawing_preview(s, name, args);
         }
-        return preview::drawing_preview(s, name, args);
-    }
-    if let Some(map) = rest.as_object_mut() {
-        map.remove("preview");
+        if let Some(map) = rest.as_object_mut() {
+            map.remove("preview");
+        }
     }
     let window = s
         .live
