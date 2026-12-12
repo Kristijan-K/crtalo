@@ -418,7 +418,10 @@ pub fn replace_one(doc: &Document, hit: &SearchHit, replacement: &str) -> Option
     Some(next)
 }
 
-/// The world centre a hit should be jumped to: the painted bounds' centre.
+/// The world centre a hit should be jumped to: the painted bounds' centre. The palette's
+/// Find jump now fits the whole bounds into the unobstructed rect instead; this stays for
+/// callers that centre at the current zoom.
+#[allow(dead_code)]
 pub fn hit_centre(doc: &Document, hit: &SearchHit) -> Option<[f32; 2]> {
     let e = doc.elements.iter().find(|e| e.id == hit.element_id)?;
     let [x, y, w, h] = crate::canvas_api::geometry::element_bounds(doc, e);
@@ -442,9 +445,10 @@ mod tests {
     }
 
     fn doc_with(elements: Vec<Element>) -> Document {
-        let mut doc = Document::default();
-        doc.elements = elements;
-        doc
+        Document {
+            elements,
+            ..Default::default()
+        }
     }
 
     fn hits_for(doc: &Document, query: &str) -> Vec<SearchHit> {

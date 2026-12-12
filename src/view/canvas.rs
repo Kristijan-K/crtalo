@@ -881,6 +881,8 @@ mod preview_tests {
     #[test]
     fn a_pen_stroke_previews_the_colour_and_width_it_commits() {
         let mut s = state();
+        // A centre-canvas drag dismisses the blank-canvas quick-start card first.
+        s.quick_start_dismissed = true;
         s.tool = Tool::Pen;
         s.defaults.stroke = "#123456".into();
         s.defaults.width = 7.0;
@@ -907,6 +909,8 @@ mod preview_tests {
     #[test]
     fn a_highlighter_stroke_previews_its_own_colour_width_and_opacity() {
         let mut s = state();
+        // A centre-canvas drag dismisses the blank-canvas quick-start card first.
+        s.quick_start_dismissed = true;
         s.tool = Tool::Highlighter;
         // The pen's colour and width must not reach the highlighter.
         s.defaults.stroke = "#e03131".into();
@@ -934,6 +938,8 @@ mod preview_tests {
     #[test]
     fn a_highlighter_stroke_in_a_chosen_colour_previews_that_colour() {
         let mut s = state();
+        // A centre-canvas drag dismisses the blank-canvas quick-start card first.
+        s.quick_start_dismissed = true;
         s.tool = Tool::Highlighter;
         s.set_stroke("#2b8a3e");
         s.defaults.highlight.width = 24.0;
@@ -951,6 +957,8 @@ mod preview_tests {
     #[test]
     fn a_connector_drag_previews_the_connector_width_and_the_commit_keeps_it() {
         let mut s = state();
+        // A centre-canvas drag dismisses the blank-canvas quick-start card first.
+        s.quick_start_dismissed = true;
         s.tool = Tool::Arrow;
         s.defaults.set_width_for(Tool::Arrow, 6.0);
         s.defaults.width = 16.0; // the pen is much thicker
@@ -973,6 +981,8 @@ mod preview_tests {
     #[test]
     fn a_click_click_connector_previews_the_connector_it_commits() {
         let mut s = state();
+        // A centre-canvas drag dismisses the blank-canvas quick-start card first.
+        s.quick_start_dismissed = true;
         s.tool = Tool::Line;
         s.defaults.set_width_for(Tool::Line, 4.0);
         s.defaults.width = 16.0;
@@ -997,6 +1007,8 @@ mod preview_tests {
     #[test]
     fn a_shape_drag_already_draws_the_element_it_commits() {
         let mut s = state();
+        // A centre-canvas drag dismisses the blank-canvas quick-start card first.
+        s.quick_start_dismissed = true;
         s.tool = Tool::Rect;
         s.defaults.width = 16.0;
         let mut rt = rt_for(s);

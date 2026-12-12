@@ -148,20 +148,19 @@ impl Scope {
             .collect();
         // The unlocked ids of the current document, built once and only when a locked
         // element is among the edits: the check used to rescan the document per edit.
-        let current_unlocked: HashSet<&str> = if current.is_some()
-            && edits
-                .iter()
-                .any(|id| existing.get(id).is_some_and(|e| e.locked))
-        {
-            current
-                .unwrap()
-                .elements
-                .iter()
-                .filter(|e| !e.locked)
-                .map(|e| e.id.as_str())
-                .collect()
-        } else {
-            HashSet::new()
+        let current_unlocked: HashSet<&str> = match current {
+            Some(cur)
+                if edits
+                    .iter()
+                    .any(|id| existing.get(id).is_some_and(|e| e.locked)) =>
+            {
+                cur.elements
+                    .iter()
+                    .filter(|e| !e.locked)
+                    .map(|e| e.id.as_str())
+                    .collect()
+            }
+            _ => HashSet::new(),
         };
         let deletes: HashSet<&str> = patch.delete_ids.iter().map(String::as_str).collect();
         for id in edits {
@@ -1948,8 +1947,10 @@ mod tests {
         let mut grouped = Element::new("rect", 20.0, 0.0);
         grouped.id = "other".into();
         grouped.group = Some("s2".into());
-        let mut document = Document::default();
-        document.elements = vec![taken_box, grouped];
+        let document = Document {
+            elements: vec![taken_box, grouped],
+            ..Default::default()
+        };
         let mut d = Draft::new(document, 0, Profile::Headless, Mode::Diagram);
         let ids = d.reserve_ids(2, &["s3".into()]);
         assert_eq!(ids, ["s4", "s5"]);

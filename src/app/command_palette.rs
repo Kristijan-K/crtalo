@@ -390,8 +390,18 @@ impl AppState {
             return;
         };
         self.selected = vec![hit.element_id.clone()];
-        if let Some(centre) = super::drawing_search::hit_centre(&self.store.document, &hit) {
-            self.center_on_world(centre);
+        // Fit the hit's element into the unobstructed canvas rect, so it lands clear of
+        // the side panels (AI, layers, inspector, layout) once the palette closes,
+        // instead of merely centring it at the current zoom.
+        if let Some(e) = self
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == hit.element_id)
+        {
+            let [x, y, w, h] = crate::canvas_api::geometry::element_bounds(&self.store.document, e);
+            self.focus_world_rect([x, y, x + w, y + h]);
         }
         self.command_palette.landed = true;
         let total = self.command_palette.hits.len();
@@ -612,8 +622,7 @@ impl AppState {
         };
         match &ev.key {
             Key::Up => {
-                self.command_palette.selected =
-                    self.command_palette.selected.saturating_sub(1);
+                self.command_palette.selected = self.command_palette.selected.saturating_sub(1);
                 true
             }
             Key::Down => {
@@ -774,6 +783,36 @@ mod tests {
             s.selected,
             vec!["b".to_string()],
             "stepping lands on the locked hit too"
+        );
+    }
+
+    #[test]
+    fn find_jump_fits_the_hit_into_the_unobstructed_rect() {
+        let mut s = state_with_text();
+        s.open_find_mode();
+        s.command_palette.query = TextEdit::new("fox");
+        s.refresh_find_hits();
+        let before = s.store.document.viewport.clone();
+        s.step_hit(true);
+        assert_eq!(s.selected, vec!["a".to_string()]);
+        assert_ne!(
+            s.store.document.viewport, before,
+            "the jump runs even with the palette modal open"
+        );
+        let [left, top, right, bottom] = s.unobstructed_canvas_rect();
+        let e = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a")
+            .unwrap();
+        let [x, y, w, h] = crate::canvas_api::geometry::element_bounds(&s.store.document, e);
+        let [sx0, sy0] = s.world_to_screen(x, y);
+        let [sx1, sy1] = s.world_to_screen(x + w, y + h);
+        assert!(
+            sx0 >= left && sy0 >= top && sx1 <= right && sy1 <= bottom,
+            "hit bounds screen ({sx0},{sy0})-({sx1},{sy1}) outside unobstructed ({left},{top})-({right},{bottom})"
         );
     }
 

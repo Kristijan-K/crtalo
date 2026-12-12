@@ -2065,11 +2065,14 @@ impl AppState {
     /// when the point already falls inside the unobstructed rect nothing moves,
     /// otherwise the view centres on it (in the unobstructed rect) at the current zoom.
     /// This is the navigation entry point for search results, inspector jumps and the
-    /// like; it does nothing while a gesture or a modal dialog is active. Exposed for
-    /// those callers (and covered by tests here); nothing calls it in the editor yet.
+    /// like; it does nothing while a gesture or a modal dialog is active. The command
+    /// palette is the exception: its Find mode jumps to hits while the palette itself
+    /// is the open modal, aiming the view at where the hit will sit once it closes.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn focus_world(&mut self, world: [f32; 2]) {
-        if self.gesture.is_some() || self.modal != Modal::None {
+        if self.gesture.is_some()
+            || (self.modal != Modal::None && self.modal != Modal::CommandPalette)
+        {
             return;
         }
         if !world.iter().all(|n| n.is_finite()) {
@@ -2087,9 +2090,12 @@ impl AppState {
     /// Fit a world rect ('[left, top, right, bottom]') into the unobstructed rect, as
     /// large as fits — the rect form of 'focus_world', for a search hit's element, a
     /// scene, or a selection. A degenerate rect centres on its point at maximum zoom.
-    /// Does nothing while a gesture or a modal dialog is active.
+    /// Does nothing while a gesture or a modal dialog is active, except the command
+    /// palette (see 'focus_world'), whose Find jump is its caller.
     pub fn focus_world_rect(&mut self, world: [f32; 4]) {
-        if self.gesture.is_some() || self.modal != Modal::None {
+        if self.gesture.is_some()
+            || (self.modal != Modal::None && self.modal != Modal::CommandPalette)
+        {
             return;
         }
         if !world.iter().all(|n| n.is_finite()) {
@@ -2899,6 +2905,10 @@ mod family_default_tests {
     #[test]
     fn two_arrows_can_be_drawn_in_a_row_without_picking_the_tool_again() {
         let mut rt = rt_for(state());
+        // Drawing at the centre of a blank canvas first dismisses the quick-start card,
+        // whose buttons sit there.
+        rt.state.quick_start_dismissed = true;
+        rt.frame(0.02);
         rt.state.tool = Tool::Arrow;
         drag(&mut rt, [450.0, 450.0], [650.0, 450.0]);
         drag(&mut rt, [450.0, 550.0], [650.0, 550.0]);
@@ -2918,6 +2928,8 @@ mod family_default_tests {
     #[test]
     fn a_panel_edit_after_an_arrow_changes_it_and_the_next_one() {
         let mut rt = rt_for(state());
+        rt.state.quick_start_dismissed = true;
+        rt.frame(0.02);
         rt.state.tool = Tool::Arrow;
         drag(&mut rt, [450.0, 450.0], [650.0, 450.0]);
         drag_width_slider(&mut rt, 0.25);
@@ -2965,6 +2977,8 @@ mod family_default_tests {
     #[test]
     fn a_press_on_the_selected_arrows_end_starts_a_new_arrow() {
         let mut rt = rt_for(state());
+        rt.state.quick_start_dismissed = true;
+        rt.frame(0.02);
         rt.state.tool = Tool::Arrow;
         drag(&mut rt, [450.0, 450.0], [650.0, 450.0]);
         let first = last_element(&rt);

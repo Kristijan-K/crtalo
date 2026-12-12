@@ -253,7 +253,11 @@ pub(super) fn title(p: &Palette, s: impl Into<String>) -> El {
 /// ('AppState::unobstructed_canvas_rect') keeps fitted content clear of all of them:
 /// the floating toolbar and navigation, the AI panel, layers (with scenes), the style
 /// inspector and minimap, and the context bars and menus. Full-window shades are not
-/// listed: they cover everything, so they would only poison the fit.
+/// listed: they cover everything, so they would only poison the fit. The blank-canvas
+/// surfaces under the key "empty-hint" (the classic one-line hint and the quick-start
+/// card) are not listed either: they exist only while the drawing is empty, so treating
+/// the centred card as a panel would block the canvas centre for the pointer, drops and
+/// inserts that dismiss it by adding the first element.
 const CHROME_KEYS: &[&str] = &[
     "chrome-brand",
     "chrome-toolbar",
@@ -277,7 +281,6 @@ const CHROME_KEYS: &[&str] = &[
     "chart-bar",
     "recovery-banner",
     "lease-banner",
-    "empty-hint",
     "restart-to-update-panel",
     "update-offer-panel",
     "context-menu",
