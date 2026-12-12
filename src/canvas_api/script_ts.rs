@@ -802,7 +802,7 @@ fn answer_call(
     message: &Value,
 ) -> Result<Value, String> {
     let tool = message["tool"].as_str().unwrap_or_default();
-    let mut args = message.get("args").cloned().unwrap_or_else(|| json!({}));
+    let args = message.get("args").cloned().unwrap_or_else(|| json!({}));
     let work = match tool {
         "element" => match args["id"].as_str() {
             Some(id) => Work::Element { id: id.to_owned() },
@@ -819,16 +819,13 @@ fn answer_call(
                 args: args.get("args").cloned().unwrap_or_else(|| json!([])),
             }
         }
-        name if super::registry::script_callable(name) => {
-            if let Some(map) = args.as_object_mut() {
-                map.remove("id");
-                map.remove("revision");
-            }
-            Work::Tool {
-                name: name.to_owned(),
-                args,
-            }
-        }
+        // Arguments go through untouched: `Progress::work` normalizes them (top-level
+        // `id`/`revision` off, conflicting `element_id` refused) on the calling thread,
+        // the same path the Rust engine's calls take.
+        name if super::registry::script_callable(name) => Work::Tool {
+            name: name.to_owned(),
+            args,
+        },
         other => return Err(format!("{other}: not a drawing tool a program may call")),
     };
     progress.work(draft, host, work)
@@ -1084,6 +1081,118 @@ mod tests {
             .iter()
             .map(|e| e.id.clone())
             .collect()
+    }
+
+    /// The TS host answers a call through the same Progress as the Rust engine, so the
+    /// script argument normalization (drawing `id`/`revision` off, `element_id` standing)
+    /// happens once, there: a conflicting pair refuses before the handler runs, and a
+    /// clean `element_id` reaches an editor-profile chart edit.
+    #[test]
+    fn ts_calls_normalize_element_id_through_the_shared_progress_path() {
+        use crate::scene::{ChartData, Document, Element};
+        let mut chart = Element::new("chart", 0.0, 0.0);
+        chart.id = "c1".into();
+        (chart.w, chart.h) = (640.0, 420.0);
+        chart.chart = Some(ChartData {
+            text: "chart bar\ntitle Sales\ndata\nQuarter,Sales\nQ1,120\n".into(),
+            reveal: None,
+        });
+        let mut doc = Document::default();
+        doc.elements.push(chart);
+        let mut draft = Draft::new(doc, 0, Profile::Editor, Mode::Diagram);
+        draft.scope = crate::canvas_api::Scope::everything();
+        let mut progress = Progress::default();
+        let mut host = Recorder::default();
+
+        // A drawing id beside the element name is a conflict, not a silent pick, and
+        // the revision the run supplies is not the caller's to spend either.
+        let refused = answer_call(
+            &mut progress,
+            &mut draft,
+            &mut host,
+            &json!({"tool":"chart_edit","args":{
+                "id":"drawing1","revision":99,"element_id":"c1",
+                "ops":[{"op":"set_type","type":"line"}]}}),
+        )
+        .unwrap_err();
+        assert!(refused.contains("disagree"), "{refused}");
+        assert!(
+            draft
+                .element("c1")
+                .unwrap()
+                .chart
+                .as_ref()
+                .unwrap()
+                .text
+                .starts_with("chart bar"),
+            "the refused call changed nothing"
+        );
+
+        // element_id alone (the script spelling) edits the chart in the editor profile.
+        let answered = answer_call(
+            &mut progress,
+            &mut draft,
+            &mut host,
+            &json!({"tool":"chart_edit","args":{
+                "element_id":"c1","ops":[{"op":"set_type","type":"line"}]}}),
+        )
+        .unwrap();
+        assert_eq!(answered["chart"]["type"], "line", "{answered}");
+        assert!(
+            draft
+                .element("c1")
+                .unwrap()
+                .chart
+                .as_ref()
+                .unwrap()
+                .text
+                .starts_with("chart line")
+        );
+    }
+
+    /// The committed engine end to end: the JS side forwards both names, the Rust host
+    /// refuses the conflict, and a clean `element_id` lands - the same answers the Rust
+    /// engine gives for the same program (script.rs tests).
+    #[test]
+    fn the_real_engine_normalizes_element_id_like_the_rust_engine() {
+        let Some(f) = fake() else {
+            eprintln!("skipped: no bun or node to run the engine");
+            return;
+        };
+        force_runtime(Some(Some(f.runtime.clone())));
+        force_bundle(Some(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("script-engine/dist/engine.mjs"),
+        ));
+        script::force_engine(Some("ts"));
+        use crate::scene::{ChartData, Document, Element};
+        let mut chart = Element::new("chart", 0.0, 0.0);
+        chart.id = "c1".into();
+        (chart.w, chart.h) = (640.0, 420.0);
+        chart.chart = Some(ChartData {
+            text: "chart bar\ntitle Sales\ndata\nQuarter,Sales\nQ1,120\n".into(),
+            reveal: None,
+        });
+        let mut doc = Document::default();
+        doc.elements.push(chart);
+        let mut draft = Draft::new(doc, 0, Profile::Editor, Mode::Diagram);
+        draft.scope = crate::canvas_api::Scope::everything();
+        let out = script::run_in(
+            &mut draft,
+            "let message = '';
+             try { canvas.chart_edit({id:'drawing1', element_id:'c1', ops:[{op:'set_type', type:'line'}]}); }
+             catch (e) { message = String(e.message ?? e); }
+             const edited = canvas.chart_edit({element_id:'c1', ops:[{op:'set_type', type:'line'}]});
+             [message.includes('disagree'), edited.chart.type]",
+            &Context {
+                key: "real-engine-element-id".into(),
+                ..Context::default()
+            },
+            &mut Recorder::default(),
+        );
+        assert!(out.ok, "{:?}", out.error);
+        assert_eq!(out.engine, "ts");
+        assert_eq!(out.value, json!([true, "line"]), "{}", out.value);
+        unpoint();
     }
 
     /// Makes this thread use the fake engine and the ts engine.
