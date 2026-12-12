@@ -822,10 +822,10 @@ pub fn builtin_recipes() -> Vec<RecipeDefinition> {
             "metrics-dashboard",
             "Metrics dashboard",
             "Dashboards",
-            "KPI cards over a chart of the same values.",
+            "KPI cards over a chart of the same values, all in one unit.",
             vec![
-                text("title", "Title", "Business metrics"),
-                text("chart_title", "Chart title", "Monthly trend"),
+                text("title", "Title", "Regional sales"),
+                text("chart_title", "Chart title", "Sales by region (EUR k)"),
                 param(
                     "chart_type",
                     "Chart type",
@@ -844,13 +844,13 @@ pub fn builtin_recipes() -> Vec<RecipeDefinition> {
                     "Metrics",
                     ParamKind::ObjectList,
                     json!([
-                        {"label": "Revenue", "value": 120, "unit": "k", "delta": "+12%", "colour": "#1971c2"},
-                        {"label": "Active users", "value": 84, "unit": "k", "delta": "+8%", "colour": "#2f9e44"},
-                        {"label": "Churn", "value": 2.1, "unit": "%", "delta": "-0.3 pts", "colour": "#f08c00"},
-                        {"label": "Errors", "value": 17, "unit": "", "delta": "-4", "colour": "#e03131"}
+                        {"label": "North America", "value": 186, "unit": "k", "delta": "+12%", "colour": "#1971c2"},
+                        {"label": "Europe", "value": 154, "unit": "k", "delta": "+8%", "colour": "#2f9e44"},
+                        {"label": "Asia-Pacific", "value": 132, "unit": "k", "delta": "+15%", "colour": "#f08c00"},
+                        {"label": "Latin America", "value": 98, "unit": "k", "delta": "-3%", "colour": "#6741d9"}
                     ]),
                     true,
-                    "Each metric becomes one KPI card and one chart point.",
+                    "Each metric becomes one KPI card and one chart point. Every metric must use the same unit, because they share one chart axis: convert all values to a common unit (the defaults are EUR k by region) before adding them.",
                     &[],
                     None,
                     None,
@@ -1597,6 +1597,7 @@ pub fn validate_params(def: &RecipeDefinition, params: &Value) -> Result<Value, 
 
 fn specific_errors(def: &RecipeDefinition, params: &Map<String, Value>) -> Vec<String> {
     match def.id.as_str() {
+        "metrics-dashboard" => metrics_dashboard_errors(params),
         "csv-to-dashboard" => csv_dashboard_errors(params),
         "timeline-from-events" => timeline_errors(params),
         "selected-table-to-linked-chart" => {
@@ -1611,6 +1612,36 @@ fn specific_errors(def: &RecipeDefinition, params: &Map<String, Value>) -> Vec<S
         }
         _ => Vec::new(),
     }
+}
+
+/// Every metric card shares the one chart axis, so mixed units (EUR k next
+/// to % next to a bare count) would plot incomparable numbers as if they
+/// were one quantity. Refuse them by index and unit, telling the caller to
+/// convert to a common unit -- the same rule the template repeats, so a
+/// copied user recipe refuses too when it runs.
+fn metrics_dashboard_errors(params: &Map<String, Value>) -> Vec<String> {
+    let metrics = as_objects(params, "metrics");
+    let mut errors = Vec::new();
+    let Some(first) = metrics.first() else {
+        return errors;
+    };
+    let shared = obj_str(first, "unit").trim();
+    for (i, metric) in metrics.iter().enumerate().skip(1) {
+        let unit = obj_str(metric, "unit").trim();
+        if unit.eq_ignore_ascii_case(shared) {
+            continue;
+        }
+        let label = obj_str(metric, "label");
+        let convert_to = if shared.is_empty() {
+            "a bare count (set every unit to empty and convert the values to counts)".to_string()
+        } else {
+            format!("{shared:?} (for example express every value in EUR k)")
+        };
+        errors.push(format!(
+            "metrics[{i}].unit: {unit:?} differs from metrics[0].unit {shared:?}; all metrics share one chart axis, so give every metric the same unit and convert {label:?} to {convert_to}, or remove {label:?} from this chart"
+        ));
+    }
+    errors
 }
 
 fn csv_dashboard_errors(params: &Map<String, Value>) -> Vec<String> {

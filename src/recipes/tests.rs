@@ -289,7 +289,8 @@ fn every_recipe_runs_on_both_engines_and_makes_its_elements() {
                 "slide-comparison" => assert!(text.contains("Verdict: start with A"), "{text}"),
                 "metrics-dashboard" => {
                     assert!(has("chart"), "{counts:?}");
-                    assert!(text.contains("Revenue"), "{text}");
+                    assert!(text.contains("North America"), "{text}");
+                    assert!(text.contains("Sales by region (EUR k)"), "{text}");
                 }
                 "process-walkthrough" => {
                     assert_eq!(counts["ellipse"], 4, "{counts:?}");
@@ -457,6 +458,15 @@ fn bad_parameters_are_refused_with_the_problem_named() {
             "metrics-dashboard",
             json!({"metrics": [{"label": "R", "value": "120"}]}),
             "expected a number",
+        ),
+        (
+            "metrics-dashboard",
+            json!({"metrics": [
+                {"label": "North", "value": 186, "unit": "k"},
+                {"label": "Europe", "value": 154, "unit": "k"},
+                {"label": "Churn", "value": 2.1, "unit": "%"}
+            ]}),
+            "metrics[2].unit",
         ),
         (
             "csv-to-dashboard",
@@ -1180,5 +1190,158 @@ fn long_custom_labels_still_clear_their_neighbours() {
         problems.is_empty(),
         "linked chart:\n{}",
         problems.join("\n")
+    );
+}
+
+fn insert_at(
+    def: &RecipeDefinition,
+    params: &Value,
+    engine: &str,
+    at: [f64; 2],
+) -> (RecipeRun, Draft) {
+    script::force_engine(Some(engine));
+    script::force_enabled(Some(true));
+    let mut draft = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+    let mut host = Recorder::default();
+    let run = insert_recipe(
+        &mut draft,
+        def,
+        params,
+        Placement::at(at[0], at[1]),
+        &mut host,
+    )
+    .unwrap_or_else(|e| panic!("resolve {}: {e}", def.id));
+    script::force_engine(None);
+    script::force_enabled(None);
+    (run, draft)
+}
+
+#[test]
+fn csv_dashboard_at_40_40_fits_the_default_page_with_a_right_margin() {
+    // Default page is 1200 wide: at the usual [40, 40] placement nothing in
+    // the CSV dashboard may pass x=1160 (a 40-unit right margin), and the
+    // table's right edge in particular must be on the page.
+    let def = by_id("csv-to-dashboard");
+    let (run, draft) = insert_at(&def, &defaults(&def), "rust", [40.0, 40.0]);
+    assert!(run.ok, "{}", run.error.clone().unwrap_or_default());
+    let mut rightmost = 0.0f32;
+    for e in &draft.document.elements {
+        assert!(
+            e.x >= 40.0 - 1.0,
+            "{} starts at {} left of the margin",
+            e.id,
+            e.x
+        );
+        let right = e.x + e.w;
+        assert!(
+            right <= 1160.0 + 1.0,
+            "{} extends to {right}, past the 40-unit right margin on a 1200 page",
+            e.id
+        );
+        rightmost = rightmost.max(right);
+    }
+    assert!(
+        rightmost > 1100.0,
+        "layout shrank unexpectedly: {rightmost}"
+    );
+    let table = draft
+        .document
+        .elements
+        .iter()
+        .find(|e| e.kind == "table")
+        .expect("csv table");
+    assert!(
+        table.x + table.w <= 1160.0 + 1.0,
+        "table right edge {} is off the default page",
+        table.x + table.w
+    );
+    let problems = layout_problems(&draft.document.elements, true);
+    assert!(
+        problems.is_empty(),
+        "csv at [40,40]:\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn metrics_defaults_are_one_comparable_unit_and_mixed_units_are_refused() {
+    let def = by_id("metrics-dashboard");
+    let params = defaults(&def);
+    // The defaults are a regional sales comparison in a single unit, not a
+    // mix of thousands, percents and counts on one axis.
+    assert_eq!(params["title"], json!("Regional sales"));
+    assert_eq!(params["chart_title"], json!("Sales by region (EUR k)"));
+    let metrics = params["metrics"].as_array().expect("metrics");
+    let units: Vec<String> = metrics
+        .iter()
+        .map(|m| m["unit"].as_str().unwrap_or("").trim().to_lowercase())
+        .collect();
+    assert!(
+        units.iter().all(|u| !u.is_empty() && u == &units[0]),
+        "default metrics mix units: {units:?}"
+    );
+    let labels: Vec<&str> = metrics
+        .iter()
+        .map(|m| m["label"].as_str().unwrap_or(""))
+        .collect();
+    assert_eq!(
+        labels,
+        ["North America", "Europe", "Asia-Pacific", "Latin America"]
+    );
+
+    // Rendered at [40, 40] the chart names the regions, the EUR k title and
+    // the shared unit on its axis.
+    let (run, draft) = insert_at(&def, &params, "rust", [40.0, 40.0]);
+    assert!(run.ok, "{}", run.error.clone().unwrap_or_default());
+    let text = all_text(&draft);
+    assert!(text.contains("Regional sales"), "{text}");
+    assert!(text.contains("Sales by region (EUR k)"), "{text}");
+    assert!(
+        text.contains("North America") && text.contains("Latin America"),
+        "{text}"
+    );
+    assert!(!text.contains("Monthly trend"), "{text}");
+    assert!(!text.contains("Churn"), "{text}");
+    let chart = draft
+        .document
+        .elements
+        .iter()
+        .find(|e| e.kind == "chart")
+        .and_then(|e| e.chart.as_ref())
+        .map(|c| c.text.clone())
+        .unwrap_or_default();
+    assert!(chart.contains("y k"), "chart axis unit missing:\n{chart}");
+
+    // Custom mixed units: Rust validation refuses by index and unit...
+    let mixed = with_overrides(
+        &def,
+        json!({"metrics": [
+            {"label": "North", "value": 186, "unit": "k"},
+            {"label": "Europe", "value": 154, "unit": "k"},
+            {"label": "Churn", "value": 2.1, "unit": "%"}
+        ]}),
+    );
+    let err = validate_params(&def, &mixed).expect_err("mixed units must refuse");
+    let joined = err.to_string();
+    assert!(joined.contains("metrics[2].unit"), "{joined}");
+    assert!(joined.contains("same unit"), "{joined}");
+    assert!(joined.contains("convert"), "{joined}");
+
+    // ...and the template itself refuses too, so a user copy of the recipe
+    // (whose id no longer matches the built-in) cannot plot mixed units.
+    let user = as_user_recipe(&def, "Mixed KPIs copy");
+    let code = resolve(&user, &mixed, Placement::default()).expect("user copy resolves");
+    let (outcome, draft) = run_code(&code, "rust", empty_draft());
+    assert!(!outcome.ok, "template accepted mixed units");
+    let message = outcome
+        .error
+        .clone()
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(message.contains("metrics[2].unit"), "{message}");
+    assert!(message.contains("same unit"), "{message}");
+    assert!(
+        draft.document.elements.is_empty(),
+        "refused insert left elements behind"
     );
 }
