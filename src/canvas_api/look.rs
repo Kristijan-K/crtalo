@@ -2661,9 +2661,7 @@ mod tests {
         let mut e = Element::new("rect", 10.0, 10.0);
         e.id = "gone".into();
         (e.w, e.h) = (20.0, 20.0);
-        d2.base.elements.push(e.clone());
-        d2.document.elements.push(e);
-        d2.document.elements.retain(|x| x.id != "gone");
+        std::sync::Arc::make_mut(&mut d2.base).elements.push(e);
         let deleted = call(
             &mut d2,
             "look",

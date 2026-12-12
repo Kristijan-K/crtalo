@@ -2432,7 +2432,7 @@ mod tests {
             end_id: Some("ghost".into()),
             ..Default::default()
         });
-        let mut document = d.document.clone();
+        let mut document = d.stage();
         document.elements.push(arrow);
         let mut d = Draft::new(document, 0, Profile::Headless, Mode::Diagram);
         let report = inspect(&mut d);

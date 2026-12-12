@@ -136,10 +136,75 @@ pub fn register_action(list: &mut Vec<Action>, action: Action) {
     }
 }
 
-/// The reserved hook for other waves: actions registered here are appended after the built-in
-/// table in 'all_actions'. It starts empty; adding an entry is a one-line change in this file.
+/// Feature actions appended after the built-in table in `all_actions`.
 pub fn extension_actions() -> Vec<Action> {
-    Vec::new()
+    use ActionKind::Command as C;
+    vec![
+        Action::plain(
+            "components.library",
+            "Components & library",
+            "Components",
+            "masters tokens styles shared library",
+            Some("Ctrl+Alt+Shift+L"),
+            C(Command::ComponentLibrary),
+        ),
+        Action::plain(
+            "components.create",
+            "Create component from selection",
+            "Components",
+            "master reusable selection",
+            Some("Ctrl+Alt+Shift+M"),
+            C(Command::CreateComponent),
+        ),
+        Action::plain(
+            "components.insert",
+            "Insert component",
+            "Components",
+            "place newest linked instance master",
+            None,
+            C(Command::InsertComponent),
+        ),
+        Action::plain(
+            "components.update",
+            "Update selected components",
+            "Components",
+            "refresh linked instance master",
+            Some("Ctrl+Alt+Shift+U"),
+            C(Command::UpdateComponents),
+        ),
+        Action::plain(
+            "components.update-all",
+            "Update all components",
+            "Components",
+            "refresh linked instances masters",
+            Some("Ctrl+Alt+Shift+A"),
+            C(Command::UpdateAllComponents),
+        ),
+        Action::plain(
+            "components.adopt",
+            "Update master from selection",
+            "Components",
+            "adopt instance update all",
+            None,
+            C(Command::AdoptComponent),
+        ),
+        Action::plain(
+            "components.reset",
+            "Reset selected components",
+            "Components",
+            "clear instance overrides defaults",
+            None,
+            C(Command::ResetComponent),
+        ),
+        Action::plain(
+            "components.detach",
+            "Detach selected components",
+            "Components",
+            "unlink instance keep shapes",
+            Some("Ctrl+Alt+Shift+D"),
+            C(Command::DetachComponent),
+        ),
+    ]
 }
 
 /// The static table: every command, tool, insert and window action that exists today.
@@ -1496,6 +1561,21 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
         }
         Command::ChartThis => (!s.can_chart_this()).then(|| "Select an ordinary table".to_owned()),
         Command::SaveStamp => selected.is_empty().then(|| "Nothing selected".to_owned()),
+        Command::ComponentLibrary => None,
+        Command::CreateComponent => (!s.can_create_component())
+            .then(|| "Select unlocked shapes to make a component".to_owned()),
+        Command::InsertComponent => doc
+            .components
+            .is_empty()
+            .then(|| "Create a component master first".to_owned()),
+        Command::UpdateComponents
+        | Command::ResetComponent
+        | Command::DetachComponent
+        | Command::AdoptComponent => {
+            (!s.has_selected_instance()).then(|| "Select a linked component instance".to_owned())
+        }
+        Command::UpdateAllComponents => (!s.has_updatable_instance())
+            .then(|| "No linked component instances to update".to_owned()),
         Command::RenumberPins => (!super::annotate::renumber_applies(doc, &s.selected))
             .then(|| "Select a pin or picture".to_owned()),
         Command::StopTracing => {
