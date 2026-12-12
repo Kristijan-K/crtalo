@@ -535,7 +535,10 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
     {
         return ToolResult::error(message);
     }
-    let before = draft.clone();
+    // A checkpoint, not a clone of the draft: accepting a change moves the old document
+    // aside for rollback, and read-only calls (get_state, look, stamps) never clone two
+    // whole documents just to run.
+    let checkpoint = draft.checkpoint();
     let result = match name {
         "draw" => draw::draw(draft, &arguments, host),
         "fill" => draw::fill(draft, &arguments, host),
@@ -568,12 +571,14 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
     match result {
         Ok(result) => {
             if result.error {
-                *draft = before;
+                draft.rollback(checkpoint);
+            } else {
+                draft.commit_checkpoint(checkpoint);
             }
             result
         }
         Err(problems) => {
-            *draft = before;
+            draft.rollback(checkpoint);
             problems.into()
         }
     }

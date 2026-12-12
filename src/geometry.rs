@@ -326,6 +326,12 @@ pub fn connector_vertices(document: &Document, e: &Element) -> Vec<Point> {
     vertices(&Index::new(document), e)
 }
 
+/// The drawn polyline of a connector with an existing index, for passes over many
+/// connectors: one [`Index`] instead of one per connector.
+pub fn arrow_points_with(index: &Index, e: &Element) -> Vec<Point> {
+    connector(index, e)
+}
+
 /// Whether a connector has a milestone end that does not resolve: a timeline that does not have
 /// that milestone shown now. Such an arrow is not drawn at all; it never falls back to an edge.
 fn lost_mark(index: &Index, e: &Element) -> bool {
