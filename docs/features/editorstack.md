@@ -1,10 +1,8 @@
-# Editor stack: palette, inspector, auto-layout UI, find and look
+# Finding commands and reviewing drawings
 
-Consolidation of feat/r9-quality, feat/r9-inspectui, feat/r9-layoutui,
-feat/r9-palette and feat/r9-look on the r9 base (perf rollback hooks,
-thumbnails, boolean controls, snapping, Settings sections and the
-unobstructed fit are all kept). This file records only the integration
-surface: how the pieces reach each other from the editor.
+Open the command palette with **Ctrl+Shift+P**. For example, search for
+“overlaps” to inspect the drawing, jump to a finding, then search for
+“layout” to preview a different arrangement.
 
 ## Command palette (Ctrl+Shift+P)
 
@@ -32,9 +30,8 @@ key hints and disabled reasons stay in one place:
   swimlanes, align/distribute, export, inspect-overlaps and theme
   settings were already registered.
 
-Component and automation palette actions are a follow-up builder's
-registration (extension_actions hook); they are intentionally absent
-here rather than stubbed.
+For reusable elements, see [Components and libraries](project.md).
+For parameterized layouts, see [Recipes](recipes.md).
 
 ## Find (Ctrl+F)
 
@@ -84,17 +81,5 @@ treating the centred card as a panel blocked the canvas centre for
 pointer tracking, drops and keyboard inserts. Panels (inspector,
 layout, palette) scroll or window their lists at small heights.
 
-## Schema caps
-
-Measured on consolidation (script off, as the schema test measures):
-editor profile 44,769 bytes (cap 45,000), headless 53,046 bytes
-(cap 53,500). The cap test comment in src/canvas_api/schema.rs
-records the growth per feature.
-
-## Limitations
-
-- Inspector example expectations are owned by a separate builder;
-  examples/skill example JSON was not changed here. If example tests
-  fail locally for those, they are reported as-is.
-- No registry, components or automation wiring beyond the palette
-  extension hook: the registry builder stacks on this branch.
+For an executable example of detecting and repairing clipped text, see
+[inspector-repair.json](../../skills/crtalo/examples/inspector-repair.json).

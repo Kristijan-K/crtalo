@@ -2,15 +2,14 @@
 
 A recipe is a named, reusable template that inserts a finished piece of drawing
 (architecture diagram, slide, dashboard, chart, timeline) in one script run.
-This wave ships the library as a freestanding Rust module, src/recipes.rs
-(with src/recipes/cli.rs and tests in src/recipes/tests.rs), plus eleven
-built-in templates and preview thumbnails bundled under recipes/. The editor
-picker is deliberately not wired yet; the exact hooks for it are listed below.
+Crtalo includes eleven templates with thumbnails. Use the Automation panel
+to choose one or the `crtalo recipes` commands to check and resolve a recipe
+without running it.
 
 ## Safety contract
 
 - Loading, listing, validating and resolving a recipe never executes it. Only
-  an explicit insert runs generated code.
+  an explicit run or preview executes the generated code.
 - Parameters are validated in Rust, then injected into the generated program
   as one JSON object named P (placement under _at and _prefix). Values are
   never interpolated as raw text: a title containing quotes, a newline or a
@@ -199,50 +198,22 @@ may use the shared helpers listed under "Layout contract" above (__pre,
 __csv, __num, __tw, __wrap, __lines, __hgap, __vgap, __text). thumbnail_svg
 is optional and must parse as an SVG document.
 
-## Exact editor hooks for the next builder
+## Using a recipe in the editor
 
-1. Command palette entry "Insert recipe..." (no shortcut assigned yet;
-   suggest no chord until the picker earns one, or reuse the stamps flow).
-   Build it beside the stamps picker so keyboard behaviour matches: arrows
-   move, Enter opens parameters, Esc closes. On small screens the picker and
-   parameter form must scroll (the parameter list can be long).
-2. Picker data: recipes::catalog(None) for rows (summary() gives id, title,
-   category, description, source, has_thumbnail, param names) and
-   recipes::thumbnail_svg(def) for the preview image. Warnings from catalog
-   (skipped user files) should surface as a dismissible note, never silently.
-3. Parameter form: one control per ParamDef kind. text and textarea are
-   single- and multi-line fields; number and integer are numeric fields
-   clamped by min and max; boolean is a checkbox; select is a menu of
-   options; color is a colour well defaulting to #rrggbb; string_list edits
-   one line per item with add and remove buttons; object_list edits one
-   repeatable group per item field; csv is a multi-line field with a
-   "check" action wired to validate_params. Start from def.defaults();
-   on Insert, call validate_params and show its problems inline per field
-   (paths look like metrics[1].value, so map them back to the group).
-4. Selection-aware default: for selected-table-to-linked-chart, when the
-   current selection holds exactly one ordinary table, prefill table_id
-   from table_chart_params(document, id, "bar", ""); when it holds a table
-   that fails those checks, say why in the form instead of hiding the recipe.
-5. Insert action: push one history snapshot, then call
-   recipes::insert_recipe with the draft, definition, validated parameters,
-   Placement::at(view corner or selection corner) and the editor Host.
-   insert_recipe resolves for both engines, runs once (ts or rust per the
-   editor script setting), rolls back whole on failure, and returns
-   RecipeRun; one undo step removes the inserted recipe. On ok == false,
-   leave the picker open with RecipeRun.error shown.
-6. Preview: recipes::resolve returns the exact code; show it on demand in a
-   read-only pane (the editor script preview). Do not run it for preview.
-7. Save-my-recipe action: recipes::as_user_recipe(def, title) then
-   recipes::save_user_recipe(&recipes::user_recipes_dir(), &copy); rename
-   and delete via the same folder with load_user_recipe and
-   delete_user_recipe. Titles stay editable: saving a renamed copy is the
-   rename path (same template, new slug, old file removed by the caller).
+Choose a recipe in [Automation](automation.md), change its parameters and
+preview the result on your drawing. Apply the preview to keep the change as
+one undo step. To chart an existing table, select one ordinary table with
+numeric data before choosing the linked-chart recipe.
+
+Validation errors name the field to correct. For example, `metrics[1].unit`
+means the unit on the second card: convert the values to a common unit
+before comparing them on a shared axis.
 
 ## Limitations
 
 - Thumbnails are faithful SVG miniatures of each default layout, bundled as
-  data; they are not re-rendered from the current parameters. A rendered
-  preview would need the script runner plus a look in the picker itself.
+  data; they are not re-rendered from the current parameters. Use the
+  preview to check the actual result.
 - Recipes without a thumbnail (a user recipe that omits thumbnail_svg) show
   a title tile in the picker.
 - Card bodies are single labels kept verbatim; the templates measure them
