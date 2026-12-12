@@ -28,7 +28,7 @@ pub(crate) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Op
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins" | "scenes"
         | "callouts" | "finish" | "get_state" | "inspect" | "layout_align" | "tidy"
         | "auto_layout" | "diagram" | "picture" | "edit_content" | "timeline_edit"
-        | "chart_edit" => result(drawing_call(s, name, args)),
+        | "chart_edit" | "components" => result(drawing_call(s, name, args)),
         _ => return None,
     })
 }
@@ -122,6 +122,7 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
             | "edit_content"
             | "timeline_edit"
             | "chart_edit"
+            | "components"
     ) && rest.get("revision").is_none_or(Value::is_null)
     {
         return Err(failure(

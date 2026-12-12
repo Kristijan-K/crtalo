@@ -143,6 +143,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             ("backward", &["lower", "send_backward"]),
             ("flip", &["mirror"]),
             ("match", &["match_size", "size_to"]),
+            ("boolean", &["combine"]),
         ],
         &mut problems,
     );
@@ -580,6 +581,71 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
     }
 
+    // Native boolean shape operations over closed outlines (see crate::boolean_ops).
+    // Operands keep the order given: the first is the subject (style source and,
+    // for subtract, what the rest cut away from). The core refuses locked, hidden
+    // or non-shape operands whole; scope is checked here per operand and again by
+    // accept over the patch the results make.
+    let mut boolean_reports: Vec<Value> = Vec::new();
+    for (i, item) in call.list("boolean", 20, &mut problems).iter().enumerate() {
+        let path = at("boolean", i);
+        let object = Object::read(
+            item,
+            &path,
+            &[IDS, ("op", &["operation", "kind"])],
+            &mut problems,
+        );
+        if !object.require(
+            "op",
+            "a boolean op: union, intersect, subtract or xor",
+            &mut problems,
+        ) {
+            continue;
+        }
+        let Some(op_name) = object.text("op", 20, &mut problems) else {
+            continue;
+        };
+        let Some(op) = crate::boolean_ops::BooleanOp::parse(&op_name.trim().to_lowercase()) else {
+            problems.add(
+                path,
+                format!("{op_name:?} is not a boolean op; use union, intersect, subtract or xor"),
+            );
+            continue;
+        };
+        let ids = target(draft, &object, &mut problems);
+        if ids.len() < 2 {
+            problems.add(path, "a boolean operation needs at least two shapes");
+            continue;
+        }
+        let mut refused = false;
+        for id in &ids {
+            if !draft.may_edit(id) {
+                problems.add(
+                    &path,
+                    format!("{id} is outside what this request may change"),
+                );
+                refused = true;
+            }
+        }
+        if refused {
+            continue;
+        }
+        let mut fresh_id = || draft.new_id();
+        match crate::boolean_ops::apply(&next, &ids, op, &mut fresh_id) {
+            Ok(outcome) => {
+                touched.extend(outcome.result_ids.iter().cloned());
+                boolean_reports.push(json!({
+                    "op": op.name(),
+                    "results": outcome.result_ids,
+                    "removed": outcome.removed_ids,
+                    "area": outcome.net_area,
+                }));
+                next = outcome.document;
+            }
+            Err(error) => problems.add(path, error),
+        }
+    }
+
     let acted = [
         "move",
         "scale",
@@ -600,13 +666,14 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         "backward",
         "front",
         "back",
+        "boolean",
     ]
     .iter()
     .any(|name| call.has(name));
     if problems.is_empty() && !acted && touched.is_empty() && gone.is_empty() {
         problems.add(
             "arguments",
-            "nothing to do: give move, scale, rotate, style, replace, delete, duplicate, group, ungroup, lock, unlock, hide, show, flip, match, forward, backward, front or back",
+            "nothing to do: give move, scale, rotate, style, replace, delete, duplicate, group, ungroup, lock, unlock, hide, show, flip, match, forward, backward, front, back or boolean",
         );
     }
     problems.check()?;
@@ -619,6 +686,9 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     let mut result: ToolResult = draw::receipt(draft, &touched, warnings);
     if !gone.is_empty() {
         result.value["deleted"] = json!(gone.len());
+    }
+    if !boolean_reports.is_empty() {
+        result.value["boolean"] = json!(boolean_reports);
     }
     if !duplicated.is_empty() {
         let map: serde_json::Map<String, Value> = duplicated
@@ -1450,5 +1520,85 @@ mod tests {
             .contains("revision")
         );
         assert!(!d.element("frame").unwrap().locked);
+    }
+
+    #[test]
+    fn boolean_union_subtract_and_refusals_are_atomic() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        let mut a = Element::new("rect", 0.0, 0.0);
+        a.id = "a".into();
+        (a.w, a.h) = (100.0, 100.0);
+        let mut b = Element::new("rect", 50.0, 50.0);
+        b.id = "b".into();
+        (b.w, b.h) = (100.0, 100.0);
+        d.document_mut().elements = vec![a, b];
+        d.base = d.document.clone();
+
+        let r = run(
+            &mut d,
+            "revise",
+            json!({"boolean":[{"op":"union","ids":["a","b"]}]}),
+        );
+        let results = r["boolean"][0]["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1, "{r:?}");
+        let area = r["boolean"][0]["area"].as_f64().unwrap();
+        assert!(
+            (17_000.0..=17_500.0).contains(&area),
+            "union area {area} (two 100x100 squares overlapping by 50x50, corners rounded)"
+        );
+        assert!(d.element("a").is_none() && d.element("b").is_none());
+        let made = d.element(results[0].as_str().unwrap()).unwrap();
+        assert_eq!(made.kind, "freehand");
+        assert!(made.closed);
+
+        let mut c = Element::new("rect", 25.0, 25.0);
+        c.id = "c".into();
+        (c.w, c.h) = (50.0, 50.0);
+        d.document_mut().elements.push(c);
+        d.base = d.document.clone();
+        let rid = results[0].as_str().unwrap().to_owned();
+        let r = run(
+            &mut d,
+            "revise",
+            json!({"boolean":[{"op":"subtract","ids":[rid.clone(), "c"]}]}),
+        );
+        assert_eq!(r["boolean"][0]["op"], "subtract", "{r:?}");
+        assert!(d.element("c").is_none());
+
+        let mut d2 = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        let mut a = Element::new("rect", 0.0, 0.0);
+        a.id = "a".into();
+        (a.w, a.h) = (80.0, 80.0);
+        a.locked = true;
+        let mut b = Element::new("rect", 40.0, 40.0);
+        b.id = "b".into();
+        (b.w, b.h) = (80.0, 80.0);
+        d2.document_mut().elements = vec![a, b];
+        d2.base = d2.document.clone();
+        let before = d2.document.clone();
+        let msg = fails(
+            &mut d2,
+            "revise",
+            json!({"boolean":[{"op":"union","ids":["a","b"]}]}),
+        );
+        assert!(msg.contains("locked"), "{msg}");
+        assert_eq!(d2.document, before);
+        assert!(
+            fails(
+                &mut d2,
+                "revise",
+                json!({"boolean":[{"op":"xor","ids":["b"]}]})
+            )
+            .contains("two")
+        );
+        assert!(
+            fails(
+                &mut d2,
+                "revise",
+                json!({"boolean":[{"op":"smush","ids":["a","b"]}]})
+            )
+            .contains("boolean op")
+        );
+        assert_eq!(d2.document, before);
     }
 }

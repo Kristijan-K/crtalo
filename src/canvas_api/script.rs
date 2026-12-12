@@ -34,6 +34,7 @@ pub const TOOLS: &[&str] = &[
     "edit_content",
     "timeline_edit",
     "chart_edit",
+    "components",
     "get_state",
     "look",
     // Not a tool of its own: deletes by id, group or rectangle through revise (Progress::erase).

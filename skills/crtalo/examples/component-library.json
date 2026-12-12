@@ -1,0 +1,229 @@
+{
+  "title": "Reusable button component with linked instances, token colour, override and library",
+  "about": "Builds a Button master from two shapes, styles it through a design token and a named style, places two linked instances with different label parameters (siblings stay independent), gives the Send instance a manual fill that survives as an override, binds an arrow to the instance's right connection point, round-trips the master through the shared library (export, then import under rename), and finally changes the token colour so every non-overridden instance follows. The id-dependent steps run in one script call because instance ids are generated; everything else is ordinary tools. Needs CRTALO_SCRIPT=1 on the Rust engine.",
+  "calls": [
+    {
+      "note": "Open a diagram canvas with room for the source button, two instances and the sink box",
+      "tool": "canvas_open",
+      "arguments": {
+        "folder": "$folder",
+        "title": "Button library",
+        "brief": "reusable button component: a master, two linked instances with different labels, a token colour, an override on one instance, an arrow bound to its right port, and a library round trip",
+        "mode": "diagram",
+        "size": [
+          1240,
+          800
+        ],
+        "theme": "light"
+      }
+    },
+    {
+      "note": "Title, the source button (box + caption) that will become the master, and the sink box the arrow starts from, plus a dangling arrow from the sink that the script later binds to an instance port",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "title",
+            "kind": "text",
+            "at": [
+              80,
+              44
+            ],
+            "box": [
+              760,
+              44
+            ],
+            "label": "Button library: one master, linked instances",
+            "font_size": 30
+          },
+          {
+            "id": "bg",
+            "kind": "rect",
+            "at": [
+              100,
+              130
+            ],
+            "box": [
+              190,
+              58
+            ],
+            "fill": "#1971c2"
+          },
+          {
+            "id": "cap",
+            "kind": "text",
+            "at": [
+              112,
+              144
+            ],
+            "box": [
+              166,
+              32
+            ],
+            "label": "Save",
+            "font_size": 20
+          },
+          {
+            "id": "sink",
+            "kind": "rect",
+            "at": [
+              950,
+              300
+            ],
+            "box": [
+              170,
+              84
+            ],
+            "label": "Next step",
+            "fill": "#e7f5ff"
+          }
+        ],
+        "arrows": [
+          {
+            "id": "arr",
+            "from": "sink",
+            "to": [
+              0,
+              0
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "note": "The brand token both the style and (through it) the instances will follow",
+      "tool": "components",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "op": "define_token",
+        "name": "brand",
+        "kind": "color",
+        "value": "#1971c2"
+      }
+    },
+    {
+      "note": "Define the Brand button style (its fill is a brand-token reference) and apply it to the source box, in script because the in-process example replay substitutes dollar-prefixed argument strings",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "canvas.components({op: 'define_style', name: 'Brand button', fill: '$brand', stroke: '#0b4a73', stroke_width: 2});\ncanvas.components({op: 'apply_style', ids: ['bg'], style: 'Brand button'});\nreturn {styled: 'bg'};"
+      }
+    },
+    {
+      "note": "Make the Button master from box + caption, with a label parameter driving the caption template. The master gets right/left/top/bottom/centre ports on its root for free; the sources stay on the canvas as the specimen",
+      "tool": "components",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "op": "create",
+        "name": "Button",
+        "ids": [
+          "bg",
+          "cap"
+        ],
+        "parameters": [
+          {
+            "name": "label",
+            "default": "Save",
+            "template_id": "cap"
+          }
+        ]
+      }
+    },
+    {
+      "note": "First linked instance, centred at [300,420], keeping the default label",
+      "tool": "components",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "op": "insert",
+        "master": "Button",
+        "at": [
+          300,
+          420
+        ],
+        "params": {
+          "label": "Save"
+        }
+      }
+    },
+    {
+      "note": "Second linked instance with its own label parameter; it shares no elements with the first",
+      "tool": "components",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "op": "insert",
+        "master": "Button",
+        "at": [
+          640,
+          420
+        ],
+        "params": {
+          "label": "Send"
+        }
+      }
+    },
+    {
+      "note": "Script, because instance ids are generated: find the Send instance, paint its box red by hand and update it (the paint is kept as an override), bind the arrow end to its right port, then export the Button master as library JSON and import it back under rename (a second master, Button-2, lands in this drawing)",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": "function sendButton(list) { return list.instances.filter(function (i) { return i.params && i.params.label === 'Send'; })[0]; }\nconst before = sendButton(canvas.components({op: 'list'}));\nif (!before) throw new Error('Send instance not found');\nconst got = canvas.components({op: 'get', element_id: before.root_id});\nconst rectB = got.elements.filter(function (e) { return e.kind === 'rect'; })[0];\ncanvas.revise({style: [{ids: [rectB.id], fill: '#e03131'}]});\ncanvas.components({op: 'update', ids: [before.root_id]});\nconst after = sendButton(canvas.components({op: 'list'}));\ncanvas.components({op: 'bind_port', element_id: 'arr', end: 'end', target: after.root_id, port: 'right'});\nconst exported = canvas.components({op: 'export_library', masters: ['Button']});\nconst imported = canvas.components({op: 'import_library', library: exported.library, conflict: 'rename'});\nreturn {overridden: rectB.id, bound_to: after.root_id, masters_added: imported.report.masters_added};"
+      }
+    },
+    {
+      "note": "Change the token colour: the source, the Save instance and the imported master's style follow to green; the Send box stays red because its override wins",
+      "tool": "components",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "op": "set_token",
+        "name": "brand",
+        "value": "#2f9e44"
+      }
+    },
+    {
+      "note": "Read the library back: two masters, the token, the style and both instances with their parameters",
+      "tool": "components",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "op": "list"
+      }
+    },
+    {
+      "note": "Look at the finished arrangement before exporting",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "drawing"
+      }
+    },
+    {
+      "note": "Finish",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Button master with two linked instances, token-driven colour, one override, a port-bound arrow and a library round trip"
+      }
+    },
+    {
+      "note": "Export the page as PNG",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page",
+        "width": 1100,
+        "theme": "light"
+      }
+    }
+  ]
+}

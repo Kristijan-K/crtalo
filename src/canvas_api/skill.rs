@@ -170,6 +170,10 @@ pub const FILES: &[File] = &[
         path: "examples/script-rollback-recovery.json",
         text: include_str!("../../skills/crtalo/examples/script-rollback-recovery.json"),
     },
+    File {
+        path: "examples/component-library.json",
+        text: include_str!("../../skills/crtalo/examples/component-library.json"),
+    },
 ];
 
 /// The file at this path inside the skill folder.
@@ -555,7 +559,7 @@ mod tests {
                     "draw" | "fill" | "letter" | "shapes" | "diagram" | "look" | "revise"
                     | "edit_content" | "place" | "pins" | "scenes" | "picture" | "callouts"
                     | "timeline_edit" | "chart_edit" | "layout_align" | "tidy" | "auto_layout"
-                    | "get_state" | "finish" => {
+                    | "components" | "get_state" | "finish" => {
                         let current = draft.as_mut().unwrap_or_else(|| {
                             panic!("{name} call {i}: {tool} before canvas_open")
                         });

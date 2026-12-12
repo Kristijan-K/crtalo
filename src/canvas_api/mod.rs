@@ -6,6 +6,7 @@ pub mod auto_layout;
 mod callouts;
 mod chart_edit;
 pub mod colour;
+mod components;
 mod content;
 pub mod control;
 pub mod copy_import;
@@ -95,6 +96,7 @@ pub const EDITOR_TOOLS: &[&str] = &[
     "auto_layout",
     "timeline_edit",
     "chart_edit",
+    "components",
     "script",
     "finish",
     "read_skill",
@@ -206,6 +208,7 @@ impl Mode {
                 "picture",
                 "timeline_edit",
                 "chart_edit",
+                "components",
                 "script",
                 "finish",
             ],
@@ -244,6 +247,7 @@ impl Mode {
                 "auto_layout",
                 "timeline_edit",
                 "chart_edit",
+                "components",
                 "draw",
                 "fill",
                 "script",
@@ -262,6 +266,7 @@ impl Mode {
                 "shapes",
                 "timeline_edit",
                 "chart_edit",
+                "components",
                 "draw",
                 "fill",
                 "letter",
@@ -572,7 +577,16 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
     }
     // A drawing that a newer build wrote is viewable, never editable: the same refusal the editor
     // gives, so an edit cannot drop what this build does not know.
-    if !matches!(name, "get_state" | "look" | "inspect" | "canvas_get_state")
+    let components_read = name == "components"
+        && matches!(
+            arguments.get("op").and_then(Value::as_str),
+            Some("list" | "get" | "export_library")
+        );
+    if !matches!(
+        name,
+        "get_state" | "look" | "inspect" | "canvas_get_state"
+    )
+        && !components_read
         && let Some(message) = crate::scene::read_only_refusal(&draft.document)
     {
         return ToolResult::error(message);
@@ -601,6 +615,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "callouts" => callouts::callouts(draft, &arguments, host),
         "stamps" => stamp::list(draft, &arguments, host),
         "timeline_edit" => timeline_edit::timeline_edit(draft, &arguments, host),
+        "components" => components::components(draft, &arguments, host),
         "chart_edit" => chart_edit::chart_edit(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),
         "inspect" => inspect::inspect_tool(draft, &arguments),
