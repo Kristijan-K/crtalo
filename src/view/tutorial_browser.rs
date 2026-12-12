@@ -10,9 +10,9 @@
 //! window with a margin.
 //!
 //! Each tutorial's detail page also shows a live, looping demonstration built from a real
-//! Crtalo document and played back with the app's own replay engine. A person can save the
-//! current canvas as that tutorial's demonstration; the recorded drawing then replaces the
-//! built-in one until it is reset. Everything works offline.
+//! Crtalo document and played back with the app's own replay engine. The demonstration is the
+//! one authored for the tutorial in `tutorial_demo`; it is never replaced by the reader's own
+//! canvas. Everything works offline.
 
 use super::{Palette, button, panel, scroll_body, small, title};
 use crate::app::AppState;
@@ -40,10 +40,6 @@ pub(super) type TutorialCategory = fn(&mut AppState, Option<&'static str>);
 pub(super) type TutorialDemoToggle = fn(&mut AppState);
 /// Start the demonstration again.
 pub(super) type TutorialDemoRestart = fn(&mut AppState);
-/// Save the canvas as this tutorial's demonstration.
-pub(super) type TutorialDemoRecord = fn(&mut AppState);
-/// Delete a recorded demonstration and go back to the built-in one.
-pub(super) type TutorialDemoReset = fn(&mut AppState);
 
 /// The looping demonstration shown beside a tutorial's steps, and the buttons that control it.
 #[derive(Clone, Copy)]
@@ -54,10 +50,6 @@ pub(super) struct Demo<'a> {
     pub assets: &'a Assets,
     pub toggle: TutorialDemoToggle,
     pub restart: TutorialDemoRestart,
-    pub record: TutorialDemoRecord,
-    pub reset: TutorialDemoReset,
-    /// Whether the canvas has anything to record.
-    pub can_record: bool,
 }
 
 /// The callbacks the browser needs. A plain function pointer can be passed for each; they are
@@ -806,13 +798,12 @@ fn steps(
 
 /// The looping demonstration: a live mini canvas, its progress and playback controls.
 fn demo_card(t: &Tutorial, p: &Palette, demo: Demo<'_>, width: f32) -> El {
-    let (id, frame, progress, playing, custom, elapsed, duration, dark) = match demo.player {
+    let (id, frame, progress, playing, elapsed, duration, dark) = match demo.player {
         Some(player) => (
             player.tutorial_id,
             player.frame.clone(),
             player.progress(),
             player.playing,
-            player.custom,
             player.elapsed(),
             player.duration,
             player.dark,
@@ -822,7 +813,6 @@ fn demo_card(t: &Tutorial, p: &Palette, demo: Demo<'_>, width: f32) -> El {
             crate::tutorial_demo::demo_document(t.id),
             1.0,
             false,
-            false,
             0.0,
             0.0,
             p.dark,
@@ -830,11 +820,7 @@ fn demo_card(t: &Tutorial, p: &Palette, demo: Demo<'_>, width: f32) -> El {
     };
     let inner = (width - 16.0).max(60.0);
     let preview_height = (inner * 0.55).clamp(96.0, 190.0);
-    let label = if custom {
-        "CUSTOM DEMO"
-    } else {
-        "DEMO PREVIEW"
-    };
+    let label = "DEMO PREVIEW";
     let time = if duration > 0.0 {
         format!("{} / {} · loop", clock(elapsed), clock(duration))
     } else {
@@ -843,10 +829,8 @@ fn demo_card(t: &Tutorial, p: &Palette, demo: Demo<'_>, width: f32) -> El {
 
     let toggle = demo.toggle;
     let restart = demo.restart;
-    let record = demo.record;
-    let reset = demo.reset;
 
-    let mut controls = row()
+    let controls = row()
         .key("tutorial-demo-controls")
         .w_full()
         .items_center()
@@ -862,36 +846,6 @@ fn demo_card(t: &Tutorial, p: &Palette, demo: Demo<'_>, width: f32) -> El {
                 .key("tutorial-demo-restart")
                 .on_press(move |s: &mut AppState| restart(s)),
         );
-
-    if demo.can_record {
-        controls = controls.child(
-            button(p, "Record from canvas", false)
-                .key("tutorial-demo-record")
-                .label("Record from canvas: save your current drawing as this tutorial's demo")
-                .on_press(move |s: &mut AppState| record(s)),
-        );
-    } else {
-        controls = controls.child(
-            col()
-                .key("tutorial-demo-record")
-                .center()
-                .px(10.0)
-                .py(7.0)
-                .radius(7.0)
-                .fill(p.wash)
-                .role("note")
-                .label("Record from canvas: draw something first, then save it as this tutorial's demo")
-                .child(text("Record from canvas").font(type_::BODY).color(p.muted)),
-        );
-    }
-    if custom {
-        controls = controls.child(
-            button(p, "Reset", false)
-                .key("tutorial-demo-reset")
-                .label("Reset: delete the recorded demo and use the built-in one")
-                .on_press(move |s: &mut AppState| reset(s)),
-        );
-    }
 
     let fill_width = (inner * progress).max(if progress > 0.0 { 2.0 } else { 0.0 });
 
@@ -1167,9 +1121,6 @@ mod tests {
             assets: &s.assets,
             toggle: demo_noop,
             restart: demo_noop,
-            record: demo_noop,
-            reset: demo_noop,
-            can_record: !s.store.document.elements.is_empty(),
         }
     }
 
@@ -1765,15 +1716,16 @@ mod tests {
     #[test]
     fn every_tutorial_has_a_valid_non_empty_demo_that_animates() {
         use crate::replay::{ReplayPace, ReplayPlan};
-        let dir = std::env::temp_dir().join(format!(
-            "crtalo-demo-check-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
         for tutorial in crate::tutorials::TUTORIALS {
-            let document = crate::tutorial_demo::demo_document_in(&dir, tutorial.id);
+            let document = crate::tutorial_demo::demo_document(tutorial.id);
             assert!(
                 !document.elements.is_empty(),
                 "{} has no demo elements",
+                tutorial.id
+            );
+            assert_ne!(
+                document.meta.title, "Crtalo",
+                "{} has only the generic fallback demo, not one showing its feature",
                 tutorial.id
             );
             document
@@ -1786,7 +1738,6 @@ mod tests {
                 .unwrap_or_else(|| panic!("{} demo draws no ink", tutorial.id));
             assert!(duration > 0.0, "{} demo has no duration", tutorial.id);
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1906,36 +1857,34 @@ mod tests {
                 element(&rt, "tutorial-demo").label.as_deref().is_none(),
                 "the demo card is a container, not a button"
             );
+            assert!(
+                !has(&rt, "tutorial-demo-record") && !has(&rt, "tutorial-demo-reset"),
+                "the demo preview offers no way to replace the built-in demo at {w}x{h}"
+            );
+            assert!(
+                !rt.elements()
+                    .iter()
+                    .any(|e| e.text.as_deref() == Some("Record from canvas")),
+                "no record-from-canvas label is drawn at {w}x{h}"
+            );
         }
     }
 
     #[test]
-    fn a_recorded_demo_saves_and_loads_back_from_a_folder() {
-        use crate::scene::{Document, Element};
-        let dir = std::env::temp_dir().join(format!(
-            "crtalo-demo-save-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let built_in = crate::tutorial_demo::demo_document_in(&dir, "highlighter");
-        let path = crate::tutorial_demo::save_demo_in(&dir, "highlighter", &built_in)
-            .expect("a demo saves");
-        assert!(path.is_file());
-
-        let loaded = crate::tutorial_demo::demo_document_in(&dir, "highlighter");
-        assert_eq!(loaded.elements.len(), built_in.elements.len());
-        assert_eq!(loaded.meta.title, built_in.meta.title);
-
-        let mut recorded = Document::default();
-        recorded.meta.title = "My recorded demo".into();
-        recorded.elements.push(Element::new("rect", 100.0, 100.0));
-        crate::tutorial_demo::save_demo_in(&dir, "highlighter", &recorded)
-            .expect("the recording replaces the demo");
-        let reloaded = crate::tutorial_demo::demo_document_in(&dir, "highlighter");
-        assert_eq!(
-            reloaded.meta.title, "My recorded demo",
-            "the saved demo wins over the built-in one"
+    fn the_components_demo_shows_a_master_and_its_instances() {
+        let document = crate::tutorial_demo::demo_document("components-reusable");
+        let labels: Vec<&str> = document
+            .elements
+            .iter()
+            .filter_map(|e| e.label.as_deref())
+            .collect();
+        assert!(
+            labels.contains(&"Master"),
+            "the demo names its master: {labels:?}"
         );
-
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            labels.iter().filter(|label| **label == "Instance").count() >= 2,
+            "linked instances follow the master: {labels:?}"
+        );
     }
 }

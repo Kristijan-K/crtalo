@@ -3,16 +3,10 @@ use super::{AppState, Modal};
 use crate::replay::{ReplayPace, ReplayPlan};
 use crate::scene::Document;
 use rune::TextEdit;
-use std::path::PathBuf;
 use std::time::Instant;
 
 /// How long the finished demonstration stays readable before it starts again.
 const LOOP_HOLD: f32 = 0.8;
-
-/// The folder the app keeps recorded tutorial demos in.
-pub(crate) fn tutorial_demos_dir() -> PathBuf {
-    super::document::app_data().join("tutorial-demos")
-}
 
 /// A looping mini-replay of one tutorial's demonstration.
 ///
@@ -31,12 +25,10 @@ pub struct TutorialDemoPlayer {
     pub playing: bool,
     last: Option<Instant>,
     pub dark: bool,
-    /// Whether this demonstration came from a drawing the person recorded.
-    pub custom: bool,
 }
 
 impl TutorialDemoPlayer {
-    fn new(tutorial_id: &'static str, document: Document, custom: bool, dark: bool) -> Self {
+    fn new(tutorial_id: &'static str, document: Document, dark: bool) -> Self {
         // Start from natural pace, then compress a long demonstration into a comfortable loop.
         let natural =
             ReplayPlan::only_themed_pace(&document, ReplayPace::Speed(1.0), None, None, dark);
@@ -57,7 +49,6 @@ impl TutorialDemoPlayer {
             playing: duration > 0.0,
             last: (duration > 0.0).then(Instant::now),
             dark,
-            custom,
         };
         player.show(0.0);
         player
@@ -209,20 +200,14 @@ impl AppState {
         self.load_tutorial_demo();
     }
 
-    /// Build the player for the selected tutorial, preferring a recorded demo when there is one.
+    /// Build the player for the selected tutorial's built-in demonstration.
     fn load_tutorial_demo(&mut self) {
         let Some(id) = self.tutorials.selected else {
             self.tutorials.demo = None;
             return;
         };
-        let custom = crate::tutorial_demo::has_custom_demo(id);
         let document = crate::tutorial_demo::demo_document(id);
-        self.tutorials.demo = Some(TutorialDemoPlayer::new(
-            id,
-            document,
-            custom,
-            self.dark.get(),
-        ));
+        self.tutorials.demo = Some(TutorialDemoPlayer::new(id, document, self.dark.get()));
     }
 
     /// Pause or resume the demonstration.
@@ -236,40 +221,6 @@ impl AppState {
     pub fn restart_tutorial_demo(&mut self) {
         if let Some(demo) = self.tutorials.demo.as_mut() {
             demo.restart(Instant::now());
-        }
-    }
-
-    /// Save the drawing on the canvas as this tutorial's looping demonstration.
-    pub fn record_canvas_as_tutorial_demo(&mut self) {
-        let Some(id) = self.tutorials.selected else {
-            return;
-        };
-        if self.store.document.elements.is_empty() {
-            self.error = Some("Draw something on the canvas first, then record it.".into());
-            return;
-        }
-        match crate::tutorial_demo::save_demo(id, &self.store.document) {
-            Ok(path) => {
-                self.error = None;
-                self.status = format!("Saved {} as this tutorial's demo", path.display());
-                self.load_tutorial_demo();
-            }
-            Err(e) => self.error = Some(e),
-        }
-    }
-
-    /// Delete a recorded demonstration and go back to the built-in one.
-    pub fn reset_tutorial_demo(&mut self) {
-        let Some(id) = self.tutorials.selected else {
-            return;
-        };
-        match crate::tutorial_demo::delete_custom_demo(id) {
-            Ok(()) => {
-                self.error = None;
-                self.status = "Reset to the built-in demo".into();
-                self.load_tutorial_demo();
-            }
-            Err(e) => self.error = Some(e),
         }
     }
 
