@@ -1,0 +1,1910 @@
+//! The action registry: every action the command palette can offer, in one place.
+//!
+//! The palette itself knows how to search, navigate and draw a list; it does not know what a
+//! "Copy style" or a "Fit selection" is. That knowledge lives here, as data plus one dispatch
+//! function, so a feature added later registers in three small steps:
+//!
+//! 1. Add rows to the static table in 'builtin_actions' below (or entries to
+//!    'extension_actions', the reserved hook for other waves), with a stable id, a title, a
+//!    category, search keywords and the shortcut people already know, if any.
+//! 2. Give the action a kind: an existing 'Command', a 'Tool', an insert, a template, a recent
+//!    drawing, or a 'UiAction' when it needs the window transaction.
+//! 3. If a new 'UiAction' was needed, add its execution arm in 'execute' and its availability
+//!    rule in 'availability'. Command actions need no new arm at all: 'can' and 'run' in
+//!    command.rs already decide and carry them out.
+//!
+//! Availability is the registry's second job: an action the current state cannot carry out is
+//! still listed, with the reason it is unavailable, instead of vanishing. Reasons are short
+//! user-facing sentences. Dynamic entries (recent drawings, user templates) are built by
+//! 'all_actions' from the window's own lists, so they need no registration at all.
+use super::command::{Align2, Command, Tool};
+use super::insert::InsertKind;
+use super::{AppState, Modal};
+use crate::boolean_ops::BooleanOp;
+use crate::export::spec::ExportScope;
+use crate::scene::LaneOrientation;
+use rune::Tx;
+
+/// One thing the palette can offer. Ids are stable strings ("edit.undo") so later waves can
+/// target an action without depending on list order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Action {
+    pub id: String,
+    pub title: String,
+    pub category: String,
+    /// Extra search words: synonyms, the menu name, what the button says.
+    pub keywords: String,
+    /// The shortcut people already know, in the app's own spelling ("Ctrl+Shift+Z").
+    pub shortcut: Option<String>,
+    pub kind: ActionKind,
+}
+
+impl Action {
+    pub fn new(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        category: impl Into<String>,
+        keywords: impl Into<String>,
+        shortcut: Option<&str>,
+        kind: ActionKind,
+    ) -> Action {
+        Action {
+            id: id.into(),
+            title: title.into(),
+            category: category.into(),
+            keywords: keywords.into(),
+            shortcut: shortcut.map(str::to_owned),
+            kind,
+        }
+    }
+
+    fn plain(
+        id: &'static str,
+        title: &'static str,
+        category: &'static str,
+        keywords: &'static str,
+        shortcut: Option<&'static str>,
+        kind: ActionKind,
+    ) -> Action {
+        Action::new(id, title, category, keywords, shortcut, kind)
+    }
+}
+
+/// How an action is carried out.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ActionKind {
+    /// Through the one command path every keystroke and toolbar press already uses.
+    Command(Command),
+    /// Pick a tool, the way its toolbar button and letter key do.
+    Tool(Tool),
+    /// Insert a fixed element kind at the pointer (database, code card, shapes).
+    InsertStatic(&'static str),
+    /// Pick a shape tool and insert its default size, as the letter keys do (R, O, G...).
+    InsertShape(Tool),
+    /// Open the structured insert dialog for lanes, ERD, table or timeline.
+    ConfigureInsert(InsertKind),
+    /// A built-in template id, or "user:" plus a saved template's slug.
+    Template(String),
+    /// A recent drawing by path.
+    Recent(std::path::PathBuf),
+    /// Window-level work that needs the transaction or a direct call.
+    Ui(UiAction),
+}
+
+/// Window-level actions with no Command of their own. Add a variant here, one arm in
+/// 'execute' and one rule in 'availability' to register a new one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiAction {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Export,
+    Replay,
+    Present,
+    PresentFromSelection,
+    AskAi,
+    Settings,
+    Help,
+    TutorialLibrary,
+    GuidedTour,
+    History,
+    CommandPalette,
+    Templates,
+    Find,
+    SaveAsTemplate,
+    ComponentPicker,
+    Stamps,
+    ToggleLayers,
+    ToggleScenes,
+    ClearRegion,
+    ShowQuickStart,
+    StopAiJobs,
+    CancelGesture,
+    PresentationSettings,
+    SettingsAppearance,
+    ExportCurrentScene,
+}
+
+/// Adds or replaces an action by id. The registration hook other features call when they build
+/// their own dynamic lists; a later registration with the same id wins.
+pub fn register_action(list: &mut Vec<Action>, action: Action) {
+    if let Some(existing) = list.iter_mut().find(|a| a.id == action.id) {
+        *existing = action;
+    } else {
+        list.push(action);
+    }
+}
+
+/// The reserved hook for other waves: actions registered here are appended after the built-in
+/// table in 'all_actions'. It starts empty; adding an entry is a one-line change in this file.
+pub fn extension_actions() -> Vec<Action> {
+    Vec::new()
+}
+
+/// The static table: every command, tool, insert and window action that exists today.
+pub fn builtin_actions() -> Vec<Action> {
+    use ActionKind::{
+        Command as C, ConfigureInsert as CI, InsertShape as IS, InsertStatic as IK, Tool as T,
+        Ui as U,
+    };
+    let horiz = InsertKind::Lanes(LaneOrientation::Horizontal);
+    let vert = InsertKind::Lanes(LaneOrientation::Vertical);
+    vec![
+        // File and window
+        Action::plain(
+            "file.new",
+            "New drawing",
+            "File",
+            "blank fresh document create",
+            Some("Ctrl+N"),
+            U(UiAction::New),
+        ),
+        Action::plain(
+            "file.open",
+            "Open drawing",
+            "File",
+            "load file dialog recent",
+            Some("Ctrl+O"),
+            U(UiAction::Open),
+        ),
+        Action::plain(
+            "file.save",
+            "Save drawing",
+            "File",
+            "keep write store",
+            Some("Ctrl+S"),
+            U(UiAction::Save),
+        ),
+        Action::plain(
+            "file.save-as",
+            "Save as",
+            "File",
+            "save copy another name file",
+            Some("Ctrl+Shift+S"),
+            U(UiAction::SaveAs),
+        ),
+        Action::plain(
+            "file.export",
+            "Export drawing",
+            "File",
+            "png svg pdf video image",
+            Some("Ctrl+Shift+E"),
+            U(UiAction::Export),
+        ),
+        Action::plain(
+            "file.replay",
+            "Replay drawing",
+            "File",
+            "watch drawn animation play",
+            Some("Ctrl+R"),
+            U(UiAction::Replay),
+        ),
+        Action::plain(
+            "view.present",
+            "Present",
+            "View",
+            "slideshow fullscreen show F5",
+            Some("F5"),
+            U(UiAction::Present),
+        ),
+        Action::plain(
+            "view.present-selection",
+            "Present from selection",
+            "View",
+            "slideshow start here F5",
+            Some("Shift+F5"),
+            U(UiAction::PresentFromSelection),
+        ),
+        Action::plain(
+            "view.presentation-settings",
+            "Presentation settings",
+            "View",
+            "slideshow notes timing transitions presenter bar intro preview scenes timing",
+            None,
+            U(UiAction::PresentationSettings),
+        ),
+        Action::plain(
+            "view.inspect",
+            "Quality inspector",
+            "Inspect",
+            "drawing quality findings text clipped overlaps contrast inspect check",
+            Some("Alt+I"),
+            C(Command::ToggleInspect),
+        ),
+        Action::plain(
+            "view.inspect-next",
+            "Next quality finding",
+            "Inspect",
+            "inspector jump next problem finding",
+            Some("Alt+J"),
+            C(Command::InspectNext),
+        ),
+        Action::plain(
+            "view.inspect-prev",
+            "Previous quality finding",
+            "Inspect",
+            "inspector jump previous problem finding",
+            Some("Alt+K"),
+            C(Command::InspectPrev),
+        ),
+        Action::plain(
+            "layout.auto",
+            "Auto-layout panel",
+            "Layout",
+            "arrange flow graph tree grid diagram layout engines preview",
+            Some("Alt+Shift+L"),
+            C(Command::ToggleAutoLayout),
+        ),
+        Action::plain(
+            "layout.reroute",
+            "Reroute connectors around boxes",
+            "Layout",
+            "routing connectors obstacles orthogonal reroute only",
+            Some("Alt+Shift+R"),
+            C(Command::RerouteConnectors),
+        ),
+        Action::plain(
+            "app.settings-appearance",
+            "Appearance and theme settings",
+            "App",
+            "jump theme colours appearance settings section",
+            Some("Ctrl+,"),
+            U(UiAction::SettingsAppearance),
+        ),
+        Action::plain(
+            "file.export-scene",
+            "Export current scene",
+            "File",
+            "export scene slide picture png only this scene",
+            Some("Ctrl+Shift+E"),
+            U(UiAction::ExportCurrentScene),
+        ),
+        Action::plain(
+            "ai.ask",
+            "Ask AI",
+            "AI",
+            "prompt chat draw diagram annotate tidy opencode",
+            Some("Ctrl+K"),
+            U(UiAction::AskAi),
+        ),
+        Action::plain(
+            "ai.stop",
+            "Stop AI job",
+            "AI",
+            "cancel newest working job shift escape",
+            Some("Shift+Esc"),
+            U(UiAction::StopAiJobs),
+        ),
+        Action::plain(
+            "app.settings",
+            "Settings",
+            "App",
+            "theme model agent preferences configure",
+            Some("Ctrl+,"),
+            U(UiAction::Settings),
+        ),
+        Action::plain(
+            "app.help",
+            "Keyboard shortcuts",
+            "App",
+            "keys help reference",
+            Some("?"),
+            U(UiAction::Help),
+        ),
+        Action::plain(
+            "app.tutorials",
+            "Tutorial library",
+            "Help",
+            "learn examples browse offline",
+            Some("F1"),
+            U(UiAction::TutorialLibrary),
+        ),
+        Action::plain(
+            "app.tour",
+            "Guided tour",
+            "Help",
+            "first run walkthrough replay tour",
+            None,
+            U(UiAction::GuidedTour),
+        ),
+        Action::plain(
+            "app.palette",
+            "Command palette",
+            "App",
+            "commands search actions ctrl shift p",
+            Some("Ctrl+Shift+P"),
+            U(UiAction::CommandPalette),
+        ),
+        Action::plain(
+            "app.quick-start",
+            "Show quick starts",
+            "App",
+            "blank canvas start draw diagram poster",
+            None,
+            U(UiAction::ShowQuickStart),
+        ),
+        Action::plain(
+            "app.cancel",
+            "Cancel current drawing gesture",
+            "App",
+            "escape abort connector stroke draw",
+            Some("Esc"),
+            U(UiAction::CancelGesture),
+        ),
+        // Edit commands, through the one path keys and chrome already use
+        Action::plain(
+            "edit.undo",
+            "Undo",
+            "Edit",
+            "revert step back",
+            Some("Ctrl+Z"),
+            C(Command::Undo),
+        ),
+        Action::plain(
+            "edit.redo",
+            "Redo",
+            "Edit",
+            "forward again step",
+            Some("Ctrl+Shift+Z"),
+            C(Command::Redo),
+        ),
+        Action::plain(
+            "edit.delete",
+            "Delete",
+            "Edit",
+            "remove selected erase",
+            Some("Del"),
+            C(Command::Delete),
+        ),
+        Action::plain(
+            "edit.select-all",
+            "Select all",
+            "Edit",
+            "everything drawing",
+            Some("Ctrl+A"),
+            C(Command::SelectAll),
+        ),
+        Action::plain(
+            "edit.deselect",
+            "Deselect",
+            "Edit",
+            "clear selection none escape",
+            Some("Esc"),
+            C(Command::Deselect),
+        ),
+        Action::plain(
+            "edit.cycle-next",
+            "Select next element",
+            "Edit",
+            "tab cycle forward order",
+            Some("Tab"),
+            C(Command::CycleSelection { backward: false }),
+        ),
+        Action::plain(
+            "edit.cycle-prev",
+            "Select previous element",
+            "Edit",
+            "shift tab cycle backward order",
+            Some("Shift+Tab"),
+            C(Command::CycleSelection { backward: true }),
+        ),
+        Action::plain(
+            "edit.copy",
+            "Copy",
+            "Edit",
+            "clipboard duplicate selection",
+            Some("Ctrl+C"),
+            C(Command::Copy),
+        ),
+        Action::plain(
+            "edit.cut",
+            "Cut",
+            "Edit",
+            "clipboard remove selection",
+            Some("Ctrl+X"),
+            C(Command::Cut),
+        ),
+        Action::plain(
+            "edit.paste",
+            "Paste",
+            "Edit",
+            "clipboard insert",
+            Some("Ctrl+V"),
+            C(Command::Paste),
+        ),
+        Action::plain(
+            "edit.paste-in-place",
+            "Paste in place",
+            "Edit",
+            "clipboard same position original",
+            Some("Ctrl+Shift+V"),
+            C(Command::PasteInPlace),
+        ),
+        Action::plain(
+            "edit.duplicate",
+            "Duplicate",
+            "Edit",
+            "copy selection again offset",
+            Some("Ctrl+D"),
+            C(Command::Duplicate),
+        ),
+        Action::plain(
+            "edit.copy-style",
+            "Copy style",
+            "Edit",
+            "format pick stroke fill",
+            Some("Ctrl+Alt+C"),
+            C(Command::CopyStyle),
+        ),
+        Action::plain(
+            "edit.paste-style",
+            "Paste style",
+            "Edit",
+            "apply format stroke fill",
+            Some("Ctrl+Alt+V"),
+            C(Command::PasteStyle),
+        ),
+        Action::plain(
+            "edit.edit-source",
+            "Edit source",
+            "Edit",
+            "text timeline erd markdown code chart table source",
+            Some("Ctrl+E"),
+            C(Command::EditSource),
+        ),
+        Action::plain(
+            "edit.edit-pin-note",
+            "Edit pin note",
+            "Edit",
+            "numbered marker comment annotate note",
+            Some("Enter"),
+            C(Command::EditPinNote),
+        ),
+        Action::plain(
+            "edit.chart-this",
+            "Chart this table",
+            "Edit",
+            "linked chart data graph convert table to chart",
+            Some("Alt+Shift+C"),
+            C(Command::ChartThis),
+        ),
+        Action::plain(
+            "edit.save-stamp",
+            "Save as stamp",
+            "Edit",
+            "reuse selection library keep",
+            Some("Ctrl+Alt+K"),
+            C(Command::SaveStamp),
+        ),
+        Action::plain(
+            "edit.renumber-pins",
+            "Renumber pins",
+            "Edit",
+            "annotate numbers series order",
+            Some("Alt+N"),
+            C(Command::RenumberPins),
+        ),
+        Action::plain(
+            "edit.stop-tracing",
+            "Stop tracing picture",
+            "Edit",
+            "untrace restore opacity lock",
+            Some("Alt+X"),
+            C(Command::StopTracing),
+        ),
+        // Arrange
+        Action::plain(
+            "arrange.group",
+            "Group",
+            "Arrange",
+            "combine selected together",
+            Some("Ctrl+G"),
+            C(Command::Group),
+        ),
+        Action::plain(
+            "arrange.ungroup",
+            "Ungroup",
+            "Arrange",
+            "split release combined",
+            Some("Ctrl+Shift+G"),
+            C(Command::Ungroup),
+        ),
+        Action::plain(
+            "arrange.lock",
+            "Lock",
+            "Arrange",
+            "protect prevent edits padlock",
+            Some("Ctrl+Shift+L"),
+            C(Command::Lock),
+        ),
+        Action::plain(
+            "arrange.unlock",
+            "Unlock",
+            "Arrange",
+            "allow edits padlock open",
+            Some("Ctrl+Shift+L"),
+            C(Command::Unlock),
+        ),
+        Action::plain(
+            "arrange.hide",
+            "Hide",
+            "Arrange",
+            "invisible selected eye",
+            Some("Ctrl+Shift+H"),
+            C(Command::Hide),
+        ),
+        Action::plain(
+            "arrange.show",
+            "Show",
+            "Arrange",
+            "visible hidden selected eye",
+            Some("Ctrl+Shift+H"),
+            C(Command::Show),
+        ),
+        Action::plain(
+            "arrange.front",
+            "Bring to front",
+            "Arrange",
+            "layer topmost stack order",
+            Some("Ctrl+Shift+]"),
+            C(Command::BringToFront),
+        ),
+        Action::plain(
+            "arrange.forward",
+            "Bring forward",
+            "Arrange",
+            "layer up stack order",
+            Some("Ctrl+]"),
+            C(Command::BringForward),
+        ),
+        Action::plain(
+            "arrange.backward",
+            "Send backward",
+            "Arrange",
+            "layer down stack order",
+            Some("Ctrl+["),
+            C(Command::SendBackward),
+        ),
+        Action::plain(
+            "arrange.back",
+            "Send to back",
+            "Arrange",
+            "layer bottom stack order",
+            Some("Ctrl+Shift+["),
+            C(Command::SendToBack),
+        ),
+        Action::plain(
+            "arrange.align-left",
+            "Align left",
+            "Arrange",
+            "edges line up left",
+            Some("Alt+Left"),
+            C(Command::Align(Align2::Left)),
+        ),
+        Action::plain(
+            "arrange.align-right",
+            "Align right",
+            "Arrange",
+            "edges line up right",
+            Some("Alt+Right"),
+            C(Command::Align(Align2::Right)),
+        ),
+        Action::plain(
+            "arrange.align-top",
+            "Align top",
+            "Arrange",
+            "edges line up top",
+            Some("Alt+Up"),
+            C(Command::Align(Align2::Top)),
+        ),
+        Action::plain(
+            "arrange.align-bottom",
+            "Align bottom",
+            "Arrange",
+            "edges line up bottom",
+            Some("Alt+Down"),
+            C(Command::Align(Align2::Bottom)),
+        ),
+        Action::plain(
+            "arrange.align-centre-h",
+            "Align centre horizontally",
+            "Arrange",
+            "edges middle horizontal centre",
+            Some("Alt+Shift+H"),
+            C(Command::Align(Align2::CenterH)),
+        ),
+        Action::plain(
+            "arrange.align-centre-v",
+            "Align centre vertically",
+            "Arrange",
+            "edges middle vertical centre",
+            Some("Alt+Shift+V"),
+            C(Command::Align(Align2::CenterV)),
+        ),
+        Action::plain(
+            "arrange.distribute-h",
+            "Distribute horizontally",
+            "Arrange",
+            "space evenly apart horizontal",
+            Some("Alt+Shift+X"),
+            C(Command::DistributeHorizontal),
+        ),
+        Action::plain(
+            "arrange.distribute-v",
+            "Distribute vertically",
+            "Arrange",
+            "space evenly apart vertical",
+            Some("Alt+Shift+Y"),
+            C(Command::DistributeVertical),
+        ),
+        Action::plain(
+            "arrange.match-width",
+            "Match width",
+            "Arrange",
+            "same size width equal",
+            Some("Ctrl+Alt+W"),
+            C(Command::MatchWidth),
+        ),
+        Action::plain(
+            "arrange.match-height",
+            "Match height",
+            "Arrange",
+            "same size height equal",
+            Some("Ctrl+Alt+H"),
+            C(Command::MatchHeight),
+        ),
+        Action::plain(
+            "arrange.match-size",
+            "Match width and height",
+            "Arrange",
+            "same size both equal",
+            Some("Ctrl+Alt+M"),
+            C(Command::MatchSize),
+        ),
+        Action::plain(
+            "arrange.flip-h",
+            "Flip horizontally",
+            "Arrange",
+            "mirror left right reverse",
+            Some("Shift+H"),
+            C(Command::FlipHorizontal),
+        ),
+        Action::plain(
+            "arrange.flip-v",
+            "Flip vertically",
+            "Arrange",
+            "mirror up down reverse",
+            Some("Shift+V"),
+            C(Command::FlipVertical),
+        ),
+        Action::plain(
+            "arrange.nudge-left",
+            "Nudge left",
+            "Arrange",
+            "move small step nudges",
+            Some("Left"),
+            C(Command::Nudge { dx: -1.0, dy: 0.0 }),
+        ),
+        Action::plain(
+            "arrange.nudge-right",
+            "Nudge right",
+            "Arrange",
+            "move small step nudges",
+            Some("Right"),
+            C(Command::Nudge { dx: 1.0, dy: 0.0 }),
+        ),
+        Action::plain(
+            "arrange.nudge-up",
+            "Nudge up",
+            "Arrange",
+            "move small step nudges",
+            Some("Up"),
+            C(Command::Nudge { dx: 0.0, dy: -1.0 }),
+        ),
+        Action::plain(
+            "arrange.nudge-down",
+            "Nudge down",
+            "Arrange",
+            "move small step nudges",
+            Some("Down"),
+            C(Command::Nudge { dx: 0.0, dy: 1.0 }),
+        ),
+        Action::plain(
+            "arrange.insert-lane-before",
+            "Insert lane before",
+            "Arrange",
+            "swimlane above left stack",
+            Some("Alt+Enter"),
+            C(Command::InsertLane { after: false }),
+        ),
+        Action::plain(
+            "arrange.insert-lane-after",
+            "Insert lane after",
+            "Arrange",
+            "swimlane below right stack",
+            Some("Alt+Shift+Enter"),
+            C(Command::InsertLane { after: true }),
+        ),
+        Action::plain(
+            "arrange.move-lane-earlier",
+            "Move lane earlier",
+            "Arrange",
+            "swimlane up left order stack",
+            None,
+            C(Command::MoveLane { later: false }),
+        ),
+        Action::plain(
+            "arrange.move-lane-later",
+            "Move lane later",
+            "Arrange",
+            "swimlane down right order stack",
+            None,
+            C(Command::MoveLane { later: true }),
+        ),
+        Action::plain(
+            "arrange.boolean-union",
+            "Union shapes",
+            "Arrange",
+            "boolean combine merge shapes union",
+            Some("Alt+Shift+U"),
+            C(Command::Boolean(BooleanOp::Union)),
+        ),
+        Action::plain(
+            "arrange.boolean-intersect",
+            "Intersect shapes",
+            "Arrange",
+            "boolean overlap common shapes intersect",
+            Some("Alt+Shift+I"),
+            C(Command::Boolean(BooleanOp::Intersect)),
+        ),
+        Action::plain(
+            "arrange.boolean-subtract",
+            "Subtract shapes",
+            "Arrange",
+            "boolean cut away shapes subtract difference",
+            Some("Alt+Shift+S"),
+            C(Command::Boolean(BooleanOp::Subtract)),
+        ),
+        Action::plain(
+            "arrange.boolean-xor",
+            "XOR shapes",
+            "Arrange",
+            "boolean exclusive shapes xor",
+            Some("Alt+Shift+O"),
+            C(Command::Boolean(BooleanOp::Xor)),
+        ),
+        // View
+        Action::plain(
+            "view.fit",
+            "Fit drawing in window",
+            "View",
+            "zoom whole content frame show all",
+            Some("Shift+1"),
+            C(Command::Fit { selection: false }),
+        ),
+        Action::plain(
+            "view.fit-selection",
+            "Fit selection in window",
+            "View",
+            "zoom frame selected only",
+            Some("Shift+2"),
+            C(Command::Fit { selection: true }),
+        ),
+        Action::plain(
+            "view.zoom-in",
+            "Zoom in",
+            "View",
+            "magnify bigger",
+            Some("Ctrl+="),
+            C(Command::ZoomBy(1.2)),
+        ),
+        Action::plain(
+            "view.zoom-out",
+            "Zoom out",
+            "View",
+            "smaller shrink",
+            Some("Ctrl+-"),
+            C(Command::ZoomBy(1.0 / 1.2)),
+        ),
+        Action::plain(
+            "view.zoom-100",
+            "Zoom to 100 percent",
+            "View",
+            "actual size reset",
+            Some("Ctrl+0"),
+            C(Command::ZoomTo(1.0)),
+        ),
+        Action::plain(
+            "view.minimap",
+            "Toggle minimap",
+            "View",
+            "overview map thumbnail small",
+            Some("Alt+M"),
+            C(Command::ToggleMinimap),
+        ),
+        Action::plain(
+            "view.smart-snap",
+            "Toggle smart snap",
+            "View",
+            "snapping guides spacing neighbours magnet alignment guides",
+            Some("Alt+Shift+N"),
+            C(Command::ToggleSmartSnap),
+        ),
+        Action::plain(
+            "view.layers",
+            "Toggle Layers panel",
+            "View",
+            "objects list order panel",
+            Some("Shift+L"),
+            U(UiAction::ToggleLayers),
+        ),
+        Action::plain(
+            "view.scenes",
+            "Toggle Scenes layer",
+            "View",
+            "slides areas presentation layer",
+            Some("Shift+S"),
+            U(UiAction::ToggleScenes),
+        ),
+        Action::plain(
+            "view.history",
+            "History panel",
+            "View",
+            "versions saved named timeline",
+            Some("Ctrl+H"),
+            U(UiAction::History),
+        ),
+        Action::plain(
+            "view.clear-region",
+            "Clear marked region",
+            "View",
+            "region tidy AI scope unmark",
+            Some("Esc"),
+            U(UiAction::ClearRegion),
+        ),
+        // Canvas search and templates (the palette's own modes)
+        Action::plain(
+            "canvas.find",
+            "Find in drawing",
+            "Find",
+            "search text replace labels notes words",
+            Some("Ctrl+F"),
+            U(UiAction::Find),
+        ),
+        Action::plain(
+            "canvas.templates",
+            "Insert template",
+            "Templates",
+            "starter blank flowchart kanban meeting start library",
+            None,
+            U(UiAction::Templates),
+        ),
+        Action::plain(
+            "canvas.save-template",
+            "Save selection as template",
+            "Templates",
+            "library reuse starter keep mine save",
+            None,
+            U(UiAction::SaveAsTemplate),
+        ),
+        // Tools: pick
+        Action::plain(
+            "tool.select",
+            "Select tool",
+            "Tools",
+            "pointer arrow move objects",
+            Some("V"),
+            T(Tool::Select),
+        ),
+        Action::plain(
+            "tool.hand",
+            "Hand tool",
+            "Tools",
+            "pan move canvas drag view",
+            Some("H"),
+            T(Tool::Hand),
+        ),
+        Action::plain(
+            "tool.pen",
+            "Pen tool",
+            "Tools",
+            "draw sketch freehand ink",
+            Some("P"),
+            T(Tool::Pen),
+        ),
+        Action::plain(
+            "tool.highlighter",
+            "Highlighter tool",
+            "Tools",
+            "marker translucent thick highlight",
+            Some("M"),
+            T(Tool::Highlighter),
+        ),
+        Action::plain(
+            "tool.eraser",
+            "Eraser tool",
+            "Tools",
+            "rub out remove strokes",
+            Some("E"),
+            T(Tool::Eraser),
+        ),
+        Action::plain(
+            "tool.line",
+            "Line tool",
+            "Tools",
+            "straight connector draw",
+            Some("L"),
+            T(Tool::Line),
+        ),
+        Action::plain(
+            "tool.arrow",
+            "Arrow tool",
+            "Tools",
+            "connector bound points direction",
+            Some("A"),
+            T(Tool::Arrow),
+        ),
+        Action::plain(
+            "tool.pin",
+            "Pin tool",
+            "Tools",
+            "numbered marker annotate point",
+            Some("N"),
+            T(Tool::Pin),
+        ),
+        Action::plain(
+            "tool.callout",
+            "Callout tool",
+            "Tools",
+            "note arrow annotate label drag",
+            Some("K"),
+            T(Tool::Callout),
+        ),
+        Action::plain(
+            "tool.laser",
+            "Laser pointer tool",
+            "Tools",
+            "present trail point show",
+            Some("Q"),
+            T(Tool::Laser),
+        ),
+        Action::plain(
+            "tool.eyedropper",
+            "Eyedropper tool",
+            "Tools",
+            "pick colour sample",
+            Some("Y"),
+            T(Tool::Eyedropper),
+        ),
+        Action::plain(
+            "tool.region",
+            "Region tool",
+            "Tools",
+            "mark area tidy AI rectangle scope",
+            Some("Z"),
+            T(Tool::Region),
+        ),
+        Action::plain(
+            "tool.scene",
+            "Scene tool",
+            "Tools",
+            "frame slides presentation camera area",
+            Some("X"),
+            T(Tool::Scene),
+        ),
+        Action::plain(
+            "tool.ui",
+            "UI component picker",
+            "Tools",
+            "button input card navbar modal wireframe",
+            Some("U"),
+            U(UiAction::ComponentPicker),
+        ),
+        Action::plain(
+            "tool.stamps",
+            "Stamps library",
+            "Tools",
+            "saved reuse place popover",
+            Some("B"),
+            U(UiAction::Stamps),
+        ),
+        // Tools: insert the default size at the pointer, as the letter keys do
+        Action::plain(
+            "insert.rectangle",
+            "Insert rectangle",
+            "Insert",
+            "box shape draw",
+            Some("R"),
+            IS(Tool::Rect),
+        ),
+        Action::plain(
+            "insert.ellipse",
+            "Insert ellipse",
+            "Insert",
+            "oval circle shape draw",
+            Some("O"),
+            IS(Tool::Ellipse),
+        ),
+        Action::plain(
+            "insert.diamond",
+            "Insert diamond",
+            "Insert",
+            "decision shape draw",
+            Some("G"),
+            IS(Tool::Diamond),
+        ),
+        Action::plain(
+            "insert.sticky",
+            "Insert sticky note",
+            "Insert",
+            "note yellow reminder",
+            Some("S"),
+            IS(Tool::Sticky),
+        ),
+        Action::plain(
+            "insert.frame",
+            "Insert frame",
+            "Insert",
+            "group border area section",
+            Some("F"),
+            IS(Tool::Frame),
+        ),
+        Action::plain(
+            "insert.code",
+            "Insert code card",
+            "Insert",
+            "source snippet text monospace",
+            Some("Backtick"),
+            IK("code"),
+        ),
+        Action::plain(
+            "insert.text",
+            "Insert text",
+            "Insert",
+            "label words type write",
+            Some("T"),
+            IS(Tool::Text),
+        ),
+        Action::plain(
+            "insert.database",
+            "Insert database cylinder",
+            "Insert",
+            "storage barrel diagram",
+            Some("Shift+D"),
+            IK("database"),
+        ),
+        Action::plain(
+            "insert.image",
+            "Insert image",
+            "Insert",
+            "picture file photo import",
+            Some("I"),
+            C(Command::ImportImage),
+        ),
+        Action::plain(
+            "insert.lanes-h",
+            "Horizontal swimlanes",
+            "Insert",
+            "lanes rows diagram teams stages",
+            Some("Alt+H"),
+            CI(horiz),
+        ),
+        Action::plain(
+            "insert.lanes-v",
+            "Vertical swimlanes",
+            "Insert",
+            "lanes columns diagram teams stages",
+            Some("Alt+V"),
+            CI(vert),
+        ),
+        Action::plain(
+            "insert.erd",
+            "ERD table",
+            "Insert",
+            "entity fields database schema diagram",
+            Some("Shift+E"),
+            CI(InsertKind::Erd),
+        ),
+        Action::plain(
+            "insert.table",
+            "Table",
+            "Insert",
+            "grid rows columns ordinary",
+            Some("Shift+T"),
+            CI(InsertKind::Table),
+        ),
+        Action::plain(
+            "insert.timeline",
+            "Timeline",
+            "Insert",
+            "schedule tracks lanes events plan",
+            Some("Alt+T"),
+            CI(InsertKind::Timeline),
+        ),
+        Action::plain(
+            "insert.chart",
+            "Chart",
+            "Insert",
+            "bar line data graph values",
+            Some("Alt+C"),
+            IK("chart-insert"),
+        ),
+        Action::plain(
+            "insert.markdown",
+            "Markdown note",
+            "Insert",
+            "note card rich text write",
+            Some("Shift+M"),
+            IK("markdown-insert"),
+        ),
+    ]
+}
+
+/// Every action the palette offers now: the static table, later waves' extensions, built-in
+/// and user templates, and recent drawings that still exist (missing ones are listed too, with
+/// a disabled reason, so a stale recent is visible rather than silently gone).
+pub fn all_actions(s: &AppState) -> Vec<Action> {
+    let mut list = builtin_actions();
+    for extra in extension_actions() {
+        register_action(&mut list, extra);
+    }
+    for def in super::templates::BUILTIN {
+        list.push(Action::new(
+            format!("template.{}", def.id),
+            format!("Insert template: {}", def.name),
+            "Templates",
+            format!("{} {}", def.blurb, def.category),
+            None,
+            ActionKind::Template(def.id.to_owned()),
+        ));
+    }
+    for user in &s.user_templates {
+        list.push(Action::new(
+            format!("template.user:{}", user.slug),
+            format!("Insert my template: {}", user.name),
+            "Templates",
+            format!("saved reusable starter {} elements", user.elements),
+            None,
+            ActionKind::Template(format!("user:{}", user.slug)),
+        ));
+    }
+    for item in &s.recents.files {
+        let name = super::files::recent_name(item);
+        list.push(Action::new(
+            format!("recent:{}", item.path.display()),
+            format!("Open recent: {}", name),
+            "Recent",
+            item.path.display().to_string(),
+            None,
+            ActionKind::Recent(item.path.clone()),
+        ));
+    }
+    list
+}
+
+/// Availability of an action right now: Ok when it can run, otherwise the short reason shown
+/// in the palette and status line.
+pub fn availability(s: &AppState, action: &Action) -> Result<(), String> {
+    if s.presenting() {
+        return Err("While presenting".into());
+    }
+    if s.gesture.is_some() {
+        match &action.kind {
+            ActionKind::Command(Command::SelectTool(_)) => {}
+            _ => return Err("While drawing".into()),
+        }
+    }
+    let busy_modal = s.modal != Modal::None && s.modal != Modal::CommandPalette;
+    match &action.kind {
+        ActionKind::Command(command) => {
+            if busy_modal {
+                return Err("Close the current dialog first".into());
+            }
+            if s.can(command) && command_reason(s, command).is_none() {
+                return Ok(());
+            }
+            Err(command_reason(s, command).unwrap_or_else(|| "Not available right now".into()))
+        }
+        ActionKind::Tool(_)
+        | ActionKind::InsertStatic(_)
+        | ActionKind::InsertShape(_)
+        | ActionKind::ConfigureInsert(_) => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if let Some(message) = crate::scene::read_only_refusal(&s.store.document) {
+                Err(message)
+            } else {
+                Ok(())
+            }
+        }
+        ActionKind::Template(_) => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if let Some(message) = crate::scene::read_only_refusal(&s.store.document) {
+                Err(message)
+            } else {
+                Ok(())
+            }
+        }
+        ActionKind::Recent(path) => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if path.is_file() {
+                Ok(())
+            } else {
+                Err("That drawing no longer exists".into())
+            }
+        }
+        ActionKind::Ui(ui) => ui_availability(s, *ui),
+    }
+}
+
+fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
+    let busy_modal = s.modal != Modal::None && s.modal != Modal::CommandPalette;
+    match ui {
+        UiAction::New
+        | UiAction::Open
+        | UiAction::Settings
+        | UiAction::SettingsAppearance
+        | UiAction::Help
+        | UiAction::TutorialLibrary
+        | UiAction::GuidedTour
+        | UiAction::CommandPalette
+        | UiAction::Templates
+        | UiAction::ShowQuickStart => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::Save | UiAction::SaveAs | UiAction::Export | UiAction::History => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if let Some(message) = crate::scene::read_only_refusal(&s.store.document) {
+                Err(message)
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::Replay
+        | UiAction::AskAi
+        | UiAction::ComponentPicker
+        | UiAction::Stamps
+        | UiAction::ToggleLayers
+        | UiAction::ToggleScenes
+        | UiAction::ClearRegion => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::Present | UiAction::PresentFromSelection => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if s.store.document.elements.is_empty() {
+                Err("Nothing to present yet".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::Find => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if s.store.document.elements.is_empty() {
+                Err("The drawing is empty".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::SaveAsTemplate => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if s.store.document.elements.is_empty() {
+                Err("Nothing to save as a template yet".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::PresentationSettings => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::ExportCurrentScene => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if let Some(message) = crate::scene::read_only_refusal(&s.store.document) {
+                Err(message)
+            } else if current_scene_id(s).is_none() {
+                Err("No scenes to export".into())
+            } else if s.working_jobs() > 0 {
+                Err("Wait for the AI job to finish".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::StopAiJobs => {
+            if s.working_jobs() > 0 {
+                Ok(())
+            } else {
+                Err("No AI job is working".into())
+            }
+        }
+        UiAction::CancelGesture => {
+            if s.gesture.is_some() {
+                Ok(())
+            } else {
+                Err("Nothing is being drawn".into())
+            }
+        }
+    }
+}
+
+/// Why a Command cannot run now, for the palette's greyed rows. Only consulted when 'can'
+/// says no (or for a couple of commands whose no-op 'can' would otherwise look enabled).
+fn command_reason(s: &AppState, command: &Command) -> Option<String> {
+    let doc = &s.store.document;
+    let selected: Vec<&crate::scene::Element> = s
+        .selected
+        .iter()
+        .filter_map(|id| doc.elements.iter().find(|e| &e.id == id))
+        .collect();
+    let unlocked = selected.iter().filter(|e| !e.locked).count();
+    let locked = selected.iter().filter(|e| e.locked).count();
+    let no_selection = || Some("Nothing selected".to_owned());
+    match command {
+        Command::Undo => (!s.store.can_undo()).then(|| "Nothing to undo".to_owned()),
+        Command::Redo => (!s.store.can_redo()).then(|| "Nothing to redo".to_owned()),
+        Command::Delete | Command::Copy | Command::Cut | Command::Duplicate => {
+            if selected.is_empty() {
+                no_selection()
+            } else if matches!(command, Command::Delete | Command::Cut | Command::Duplicate)
+                && unlocked == 0
+            {
+                Some("Selected elements are locked".into())
+            } else {
+                None
+            }
+        }
+        Command::Deselect => selected.is_empty().then(|| "Nothing selected".to_owned()),
+        Command::SelectAll | Command::CycleSelection { .. } => doc
+            .elements
+            .is_empty()
+            .then(|| "The drawing is empty".to_owned()),
+        Command::Lock => {
+            if selected.is_empty() {
+                no_selection()
+            } else if unlocked == 0 {
+                Some("Selected elements are already locked".into())
+            } else {
+                None
+            }
+        }
+        Command::Unlock => {
+            if selected.is_empty() {
+                no_selection()
+            } else if locked == 0 {
+                Some("No selected element is locked".into())
+            } else {
+                None
+            }
+        }
+        Command::Hide => {
+            if selected.iter().any(|e| !e.hidden && e.kind != "scene") {
+                None
+            } else if selected.is_empty() {
+                no_selection()
+            } else {
+                Some("Selected elements are already hidden".into())
+            }
+        }
+        Command::Show => {
+            if selected.iter().any(|e| e.hidden && e.kind != "scene") {
+                None
+            } else if selected.is_empty() {
+                no_selection()
+            } else {
+                Some("No selected element is hidden".into())
+            }
+        }
+        Command::Align(_) => (unlocked < 2).then(|| {
+            if selected.len() < 2 {
+                "Select at least two elements".into()
+            } else {
+                "Selected elements are locked".into()
+            }
+        }),
+        Command::DistributeHorizontal | Command::DistributeVertical => (unlocked < 3).then(|| {
+            if selected.len() < 3 {
+                "Select at least three elements".into()
+            } else {
+                "Selected elements are locked".into()
+            }
+        }),
+        Command::Group => (selected.len() < 2).then(|| {
+            if selected.is_empty() {
+                "Nothing selected".into()
+            } else {
+                "Select at least two elements".into()
+            }
+        }),
+        Command::Ungroup => (!selected.iter().any(|e| e.group.is_some())).then(|| {
+            if selected.is_empty() {
+                "Nothing selected".into()
+            } else {
+                "No selected element is grouped".into()
+            }
+        }),
+        Command::MatchWidth
+        | Command::MatchHeight
+        | Command::MatchSize
+        | Command::FlipHorizontal
+        | Command::FlipVertical => {
+            if selected.is_empty() {
+                no_selection()
+            } else if unlocked == 0 {
+                Some("Selected elements are locked".into())
+            } else if matches!(
+                command,
+                Command::MatchWidth | Command::MatchHeight | Command::MatchSize
+            ) && selected.len() < 2
+            {
+                Some("Select at least two elements".into())
+            } else {
+                None
+            }
+        }
+        Command::Nudge { .. } => {
+            if selected.is_empty() {
+                no_selection()
+            } else if unlocked == 0 {
+                Some("Selected elements are locked".into())
+            } else {
+                None
+            }
+        }
+        Command::EditSource => (!s.can_edit_source())
+            .then(|| "Select a timeline, ERD table, Markdown, code, chart or table".into()),
+        Command::EditPinNote => {
+            let has_pin = selected.iter().any(|e| e.pin && !e.locked);
+            (!has_pin).then(|| "Select a pin".to_owned())
+        }
+        Command::ChartThis => (!s.can_chart_this()).then(|| "Select an ordinary table".to_owned()),
+        Command::SaveStamp => selected.is_empty().then(|| "Nothing selected".to_owned()),
+        Command::RenumberPins => (!super::annotate::renumber_applies(doc, &s.selected))
+            .then(|| "Select a pin or picture".to_owned()),
+        Command::StopTracing => {
+            (!s.selected_picture_traced()).then(|| "Select a traced picture".to_owned())
+        }
+        Command::InsertLane { .. } | Command::MoveLane { .. } => {
+            (!s.can(command)).then(|| "Select a lane".to_owned())
+        }
+        Command::BringToFront
+        | Command::BringForward
+        | Command::SendToBack
+        | Command::SendBackward => {
+            if selected.is_empty() {
+                no_selection()
+            } else {
+                (!s.can(command)).then_some("Cannot move the order further".into())
+            }
+        }
+        Command::CopyStyle | Command::PasteStyle => {
+            if selected.is_empty() {
+                no_selection()
+            } else if unlocked == 0 {
+                Some("Selected elements are locked".into())
+            } else {
+                None
+            }
+        }
+        Command::Fit { selection } => {
+            if *selection && selected.is_empty() {
+                Some("Nothing selected".into())
+            } else if doc.elements.is_empty() {
+                Some("The drawing is empty".into())
+            } else {
+                None
+            }
+        }
+        Command::SelectTool(_)
+        | Command::Insert
+        | Command::OpenText
+        | Command::ImportImage
+        | Command::Paste
+        | Command::PasteInPlace
+        | Command::ZoomTo(_)
+        | Command::ZoomBy(_)
+        | Command::ToggleMinimap
+        | Command::ToggleSmartSnap
+        | Command::ToggleInspect => None,
+        Command::Boolean(_) => (!s.can_boolean()).then(|| {
+            if selected.len() < 2 {
+                "Select at least two closed shapes".into()
+            } else {
+                "Select at least two unlocked closed shapes".into()
+            }
+        }),
+        Command::InspectNext | Command::InspectPrev => {
+            if !s.inspect.open {
+                Some("Open the quality inspector first (Alt+I)".into())
+            } else if s.inspect_filtered().is_empty() {
+                Some("No findings in the current inspector filter".into())
+            } else {
+                None
+            }
+        }
+        Command::ToggleAutoLayout => {
+            (s.versions.preview.is_some()).then(|| "Close the version preview first".into())
+        }
+        Command::RerouteConnectors => (!s.can_reroute_connectors()).then(|| {
+            if s.versions.preview.is_some() {
+                "Close the version preview first".into()
+            } else {
+                "No bound connectors to reroute".into()
+            }
+        }),
+    }
+}
+
+/// Carries out an action. The palette closes itself before calling this, so handlers see the
+/// canvas, not the dialog. Safe to call when unavailable: the underlying calls no-op.
+pub fn execute(s: &mut AppState, action: &Action, tx: &mut Tx) {
+    match &action.kind {
+        ActionKind::Command(command) => {
+            let command = command.clone();
+            s.run(command, tx);
+        }
+        ActionKind::Tool(tool) => {
+            let tool = *tool;
+            s.run(Command::SelectTool(tool), tx);
+        }
+        ActionKind::InsertStatic(kind) => match *kind {
+            "chart-insert" => s.insert_chart(),
+            "markdown-insert" => s.insert_markdown(),
+            other => s.insert(other),
+        },
+        ActionKind::InsertShape(tool) => {
+            let tool = *tool;
+            if tool == Tool::Text {
+                s.run(Command::SelectTool(Tool::Text), tx);
+                s.run(Command::OpenText, tx);
+            } else {
+                s.run(Command::SelectTool(tool), tx);
+                s.run(Command::Insert, tx);
+            }
+        }
+        ActionKind::ConfigureInsert(kind) => {
+            let kind = *kind;
+            s.configure_insert(kind);
+        }
+        ActionKind::Template(target) => {
+            if let Some(slug) = target.strip_prefix("user:") {
+                let slug = slug.to_owned();
+                s.insert_user_template(&slug);
+            } else {
+                let id = target.clone();
+                s.insert_builtin_template(&id);
+            }
+            s.status = "Template inserted".into();
+        }
+        ActionKind::Recent(path) => {
+            let path = path.clone();
+            s.open_recent(path);
+        }
+        ActionKind::Ui(ui) => execute_ui(s, *ui, tx),
+    }
+}
+
+/// The scene "Export current scene" scopes to: the selected scene when there is one, else
+/// the scene the Presentation settings preview holds, else the first scene in replay order.
+fn current_scene_id(s: &AppState) -> Option<String> {
+    let scenes = crate::scenes::scenes(&s.store.document);
+    if scenes.is_empty() {
+        return None;
+    }
+    if let Some(id) = s
+        .selected
+        .iter()
+        .find(|id| scenes.iter().any(|sc| &sc.id == *id))
+    {
+        return Some(id.clone());
+    }
+    if let Some(id) = &s.presentation_preview
+        && scenes.iter().any(|sc| &sc.id == id)
+    {
+        return Some(id.clone());
+    }
+    scenes.into_iter().next().map(|sc| sc.id)
+}
+
+fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
+    match ui {
+        UiAction::New => s.new_document(),
+        UiAction::Open => s.open_file(tx),
+        UiAction::Save => s.save_drawing(),
+        UiAction::SaveAs => s.save_as(tx),
+        UiAction::Export => s.open_export(crate::app::ExportFormat::Png),
+        UiAction::Replay => s.open_replay(),
+        UiAction::Present => s.start_presenting(tx),
+        UiAction::PresentFromSelection => s.start_presenting_from_selection(tx),
+        UiAction::AskAi => s.show_prompt(),
+        UiAction::Settings => s.open_settings(),
+        UiAction::SettingsAppearance => {
+            s.open_settings();
+            tx.scroll_key_to("settings-section-appearance", 0.0);
+        }
+        UiAction::PresentationSettings => s.open_presentation_settings(),
+        UiAction::ExportCurrentScene => {
+            let scene = current_scene_id(s);
+            s.open_export(crate::canvas_api::ExportFormat::Png);
+            if let Some(id) = scene {
+                s.set_export_scope(ExportScope::Scene(id));
+            }
+        }
+        UiAction::Help => {
+            if s.modal == Modal::None {
+                s.modal = Modal::Help;
+            }
+        }
+        UiAction::TutorialLibrary => s.open_tutorial_library(),
+        UiAction::GuidedTour => s.start_tour(),
+        UiAction::History => s.open_history(),
+        UiAction::CommandPalette => s.open_command_palette(),
+        UiAction::Templates => s.open_templates_mode(),
+        UiAction::Find => s.open_find_mode(),
+        UiAction::SaveAsTemplate => s.open_save_template_mode(),
+        UiAction::ComponentPicker => {
+            if s.modal == Modal::None {
+                s.modal = Modal::Picker;
+            }
+        }
+        UiAction::Stamps => s.open_stamps(),
+        UiAction::ToggleLayers => s.layers_panel = !s.layers_panel,
+        UiAction::ToggleScenes => s.toggle_scenes_layer(),
+        UiAction::ClearRegion => s.clear_region(),
+        UiAction::ShowQuickStart => s.show_quick_start(),
+        UiAction::StopAiJobs => s.stop_newest_job(),
+        UiAction::CancelGesture => {
+            if s.gesture.is_some() {
+                s.cancel_gesture();
+            }
+        }
+    }
+}
+
+/// Scores an action for a query, or None when some query word matches nothing. Empty query
+/// scores 0 for everything, keeping registry order. Title substring beats keyword substring,
+/// which beats a scattered subsequence; every word must match somewhere.
+pub fn score(query: &str, action: &Action) -> Option<i32> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Some(0);
+    }
+    let title = action.title.to_lowercase();
+    let category = action.category.to_lowercase();
+    let keywords = action.keywords.to_lowercase();
+    let id_words = action.id.replace(['.', ':', '/'], " ");
+    let mut total = 0;
+    for word in query.split_whitespace() {
+        let best = [
+            word_score(&title, word, 100),
+            word_score(&keywords, word, 40),
+            word_score(&category, word, 20),
+            word_score(&id_words, word, 10),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+        if best == 0 {
+            return None;
+        }
+        total += best;
+    }
+    Some(total)
+}
+
+/// One query word against one field: substring wins, word-boundary substring wins more, a
+/// subsequence (the letters in order) still counts for short, typed-ahead queries.
+fn word_score(field: &str, word: &str, base: i32) -> i32 {
+    if let Some(at) = field.find(word) {
+        let boundary = at == 0
+            || field[..at]
+                .chars()
+                .last()
+                .is_some_and(|c| !c.is_alphanumeric());
+        return if boundary { base + 20 } else { base };
+    }
+    if is_subsequence(word, field) {
+        base / 4
+    } else {
+        0
+    }
+}
+
+fn is_subsequence(needle: &str, haystack: &str) -> bool {
+    let mut chars = haystack.chars();
+    needle.chars().all(|want| chars.by_ref().any(|c| c == want))
+}
+
+/// The actions matching a query, best first, keeping registry order for ties.
+pub fn search(actions: &[Action], query: &str) -> Vec<(Action, i32)> {
+    let mut scored: Vec<(usize, Action, i32)> = actions
+        .iter()
+        .enumerate()
+        .filter_map(|(index, action)| {
+            score(query, action).map(|points| (index, action.clone(), points))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
+    scored
+        .into_iter()
+        .map(|(_, action, points)| (action, points))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn titles(actions: &[Action], query: &str) -> Vec<String> {
+        search(actions, query)
+            .into_iter()
+            .map(|(a, _)| a.title)
+            .collect()
+    }
+
+    #[test]
+    fn the_table_covers_every_command_family_with_unique_ids() {
+        let actions = builtin_actions();
+        let ids: Vec<&str> = actions.iter().map(|a| a.id.as_str()).collect();
+        let mut sorted = ids.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(ids.len(), sorted.len(), "action ids are unique");
+        for expected in [
+            "edit.undo",
+            "edit.redo",
+            "edit.delete",
+            "edit.copy",
+            "edit.paste",
+            "edit.duplicate",
+            "arrange.align-left",
+            "arrange.lock",
+            "view.fit",
+            "view.zoom-in",
+            "tool.pen",
+            "insert.rectangle",
+            "insert.erd",
+            "insert.database",
+            "file.save",
+            "file.export",
+            "view.present",
+            "ai.ask",
+            "canvas.find",
+            "canvas.templates",
+        ] {
+            assert!(ids.contains(&expected), "missing {expected}");
+        }
+        assert!(
+            actions.len() >= 80,
+            "the palette covers the whole app, got {}",
+            actions.len()
+        );
+    }
+
+    #[test]
+    fn search_ranks_substrings_first_and_needs_every_word() {
+        let actions = builtin_actions();
+        let undo_first = titles(&actions, "undo");
+        assert_eq!(undo_first.first().map(String::as_str), Some("Undo"));
+        let fit = titles(&actions, "fit selection");
+        assert_eq!(
+            fit.first().map(String::as_str),
+            Some("Fit selection in window")
+        );
+        assert!(
+            titles(&actions, "undo zzznope").is_empty(),
+            "every word must match"
+        );
+        assert_eq!(
+            search(&actions, "").len(),
+            actions.len(),
+            "empty query keeps the registry"
+        );
+        assert!(
+            titles(&actions, "slct al")
+                .iter()
+                .any(|t| t == "Select all"),
+            "subsequence still finds"
+        );
+    }
+
+    #[test]
+    fn registering_replaces_by_id() {
+        let mut list = builtin_actions();
+        let before = list.len();
+        register_action(
+            &mut list,
+            Action::new(
+                "edit.undo",
+                "Undo (later)",
+                "Edit",
+                "",
+                None,
+                ActionKind::Command(Command::Undo),
+            ),
+        );
+        assert_eq!(list.len(), before, "same id replaces, not duplicates");
+        assert_eq!(
+            list.iter().find(|a| a.id == "edit.undo").unwrap().title,
+            "Undo (later)"
+        );
+    }
+
+    #[test]
+    fn availability_explains_itself() {
+        let mut s = crate::app::tests::state();
+        let actions = builtin_actions();
+        let find = |id: &str| actions.iter().find(|a| a.id == id).unwrap().clone();
+        let reason = |id: &str| availability(&s, &find(id)).unwrap_err();
+        assert!(
+            reason("edit.undo").contains("Nothing to undo"),
+            "{}",
+            reason("edit.undo")
+        );
+        assert!(reason("edit.delete").contains("Nothing selected"));
+        assert!(reason("arrange.align-left").contains("at least two"));
+        assert!(reason("view.present").contains("Nothing to present"));
+        assert!(reason("canvas.find").contains("empty"));
+        s.store
+            .document
+            .elements
+            .push(crate::scene::Element::new("rect", 0.0, 0.0));
+        let mut next = s.store.document.clone();
+        next.elements[0].label = Some("Box".into());
+        assert!(s.commit(next));
+        assert!(availability(&s, &find("edit.undo")).is_ok());
+        assert!(availability(&s, &find("edit.select-all")).is_ok());
+        assert!(availability(&s, &find("view.present")).is_ok());
+    }
+
+    #[test]
+    fn extension_hook_and_dynamic_actions_join_the_list() {
+        let mut s = crate::app::tests::state();
+        s.user_templates = vec![super::super::templates::UserTemplate {
+            slug: "mine".into(),
+            name: "Mine".into(),
+            elements: 2,
+        }];
+        let all = all_actions(&s);
+        assert!(all.iter().any(|a| a.id == "template.flowchart"));
+        assert!(all.iter().any(|a| a.id == "template.user:mine"));
+        assert!(all.iter().any(|a| a.category == "Templates"));
+    }
+}

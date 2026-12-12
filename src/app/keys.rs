@@ -96,6 +96,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.modal == Modal::Files {
         return s.files_key(ev, tx);
     }
+    // The command palette keeps its own keys while it is open: navigation, modes, and
+    // typing into its fields (which fall through when palette_key returns false).
+    if s.modal == Modal::CommandPalette {
+        return s.palette_key(ev, tx);
+    }
     // Escape leaves the tour before a canvas shortcut sees it; the tour never traps the
     // keyboard, so the real controls stay usable while it is open.
     if s.modal == Modal::None
@@ -129,6 +134,16 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.clear_image_tool() {
             return true;
         }
+        // Escape closes the inspector before the AI panel and the region, once
+        // dialogs and presentations (handled below) are out of the way.
+        if s.modal == Modal::None
+            && s.popover.is_none()
+            && s.versions.preview.is_none()
+            && !s.presenting()
+            && s.close_inspect_panel()
+        {
+            return true;
+        }
         match s.modal {
             Modal::Text => s.finish_text(true),
             Modal::Replay => s.close_replay(),
@@ -146,6 +161,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Welcome => s.welcome_skip(),
             Modal::None if s.popover.take().is_some() => {}
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
+            // Escape first drops a layout preview, then closes its panel.
+            Modal::None if s.layoutui.open && s.layoutui.preview_doc.is_some() => {
+                s.discard_layout_preview()
+            }
+            Modal::None if s.layoutui.open => s.close_auto_layout(),
             Modal::None if s.presenting() => s.stop_presenting(tx),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.region.is_some() => s.clear_region(),
@@ -246,6 +266,14 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('k') => {
             s.show_prompt();
+            true
+        }
+        Key::Command('p') if ev.mods.shift && !ev.mods.alt => {
+            s.toggle_command_palette();
+            true
+        }
+        Key::Command('f') if !ev.mods.alt && !ev.mods.shift => {
+            s.open_find_mode();
             true
         }
         // Ctrl+Alt+Shift+S is left unbound, so it neither saves nor opens Save As.
@@ -559,6 +587,14 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.run(Command::Align(Align2::CenterV), tx);
                 true
             }
+            "l" => {
+                s.run(Command::ToggleAutoLayout, tx);
+                true
+            }
+            "r" => {
+                s.run(Command::RerouteConnectors, tx);
+                true
+            }
             "x" => {
                 s.run(Command::DistributeHorizontal, tx);
                 true
@@ -613,6 +649,19 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             }
             "m" => {
                 s.run(Command::ToggleMinimap, tx);
+                true
+            }
+            "i" => {
+                s.popover = None;
+                s.run(Command::ToggleInspect, tx);
+                true
+            }
+            "j" if s.inspect.open => {
+                s.run(Command::InspectNext, tx);
+                true
+            }
+            "k" if s.inspect.open => {
+                s.run(Command::InspectPrev, tx);
                 true
             }
             "d" => {
@@ -793,9 +842,14 @@ impl AppState {
             || self.stroke_hex.borrow().focused
             || self.fill_hex.borrow().focused
             || self.stamp_name.focused
+            || self.layoutui.h_gap_text.focused
+            || self.layoutui.v_gap_text.focused
             || self.settings_model.focused
             || self.settings_server.focused
             || self.tutorials.query.focused
+            || self.command_palette.query.focused
+            || self.command_palette.replace.focused
+            || self.command_palette.template_name.focused
     }
 
     /// The window gained or lost the keyboard. A Space released in another window never arrives

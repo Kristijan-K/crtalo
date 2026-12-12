@@ -294,9 +294,22 @@ Returns a picture of the drawing (or part of it), so you can see what is there.
 | `grid` | `true` draws a labelled coordinate grid. |
 | `ids` | Draw only these elements. |
 | `beside` | A picture to show beside it: an image id, base64, or an absolute path. |
+| `crops` | Up to 8 specs in one call, one picture each: a crop value, or `{crop, label, scale, size, max_px, ids}` overriding the defaults for that view. `crop` also accepts a list of specs. |
+| `size` | Exact output `[width, height]` in pixels (export resolution); not with `scale`. Aliases `px` and `"1920x1080"`. |
+| `max_px` | Long-side pixel cap for scale-based looks (default 1000, up to 4096), so a small crop can be judged at full size. |
+| `max_bytes` | Per-picture byte limit (default 1,200,000); all pictures in one call share 3,000,000. |
+| `before` | Compare against a prior state: `"base"` (or `true`) for the document this run started from, an image (id, base64 or path), or `{document}` for an explicit prior document. Not with `beside`. |
+| `compare` | `side_by_side` (default), `overlay`, or `diff`; giving it without `before` implies `before: "base"`. |
+| `contact_sheet` | `true`: one labelled grid picture of the scenes (replay order, frames when there are no scene elements; at most 12). Not with `crop`, `crops`, `problems`, `before` or `beside`. |
+| `columns` | Contact-sheet columns, 1 to 6. |
+| `scenes` | Scene ids for a contact sheet's subset, in the given order. |
+| `highlight` | Element ids or groups to outline in every view, or `"changed"`. |
+| `highlight_changed` | `true`: outline everything that differs from the base (or explicit `before`) document. |
+| `highlight_color` / `highlight_width` | Outline colour `#rrggbb` (default `#e03131`) and width in pixels, 1 to 16 (default 3). |
+| `problems` | One crop per problem area (at most 8): element ids/groups, keywords, scenes, `[x, y, w, h]` zones, or `{id, label, code, severity}` objects (inspector findings pass through). `true` crops each id in `ids`. Aliases: `issues`, `outline`, `comparison`, `scene_ids`, `max_pixels`, `px`. |
 | `theme` | `light` or `dark`. |
 
-Answer: a `note` (how pixels map to world coordinates), `revision`, `shows` (`pixels`, `scale`, `world` as `[x, y, w, h]`), and the picture. If no picture was made, the answer says so, and suggests a smaller crop.
+Answer: a `note` (how pixels map to world coordinates), `revision`, `shows` (`pixels`, `scale`, `world` as `[x, y, w, h]`), and the picture. Multi-view calls add `views` (per view: label, shows, requested vs actual pixels/mime/bytes, `resized`, `scale_reduced`, per-view `error`/`warnings`, plus `highlighted`, `problem` or contact-sheet cell details when asked), `bytes_total` and `byte_budget`; a failed view warns instead of failing the call. If no picture was made, the answer says so, and suggests a smaller crop.
 
 ### `revise`
 
@@ -530,6 +543,24 @@ Runs a deterministic native layout engine over existing elements — no model, a
 Locked and rotated elements never move and act as obstacles; lane and frame parents keep their children inside them (a lane or frame is resized only when it is itself in scope), element groups keep their internal spacing, and bindings are preserved. An empty `region` changes nothing. Use `tidy` to regularise what is already nearly placed and `layout_align` to choose a row, column or gap yourself.
 
 Answer: as for `draw`, plus `changed`, `preview`, `kind`, `direction`, `moved`, `rerouted` and `layout_warnings`. A preview answers `preview` true with `positions`, `routes` and `bounds` and changes nothing. Repeating a layout on its own output answers `changed` 0.
+
+### `inspect`
+
+Checks the whole drawing deterministically and changes nothing: clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, connector crossings, tight or uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail that vanishes at export size. Call it before `finish`; `finish` refuses around its blocking findings (see there).
+
+| Argument | Meaning |
+|---|---|
+| `id` | The drawing. |
+| `limit` | Findings per page, 1 to 200 (default 50). |
+| `offset` | Findings to skip, to page through the rest. |
+| `codes` | Keep only these finding codes, e.g. `["text_clipped"]`. |
+| `min_severity` | `info`, `warning` or `blocking`: drop everything milder. |
+| `ids` | Element ids or groups: keep only findings involving them. |
+| `region` | `[x, y, w, h]` in world units: keep only findings in it. |
+| `export_width`, `export_height` | The export pixel size the detail checks assume (default: a 1600px long-side still). |
+| `theme` | `light` or `dark`: judge contrast in that look. Absent follows the drawing. |
+
+Answer: `page`, `export_scale`, `elements_checked`, `blank`, `summary` (`total`, `blocking`, `warning`, `info`, `by_code`, `truncated`, `advisory_truncated`), `findings`, `returned`, `offset`, `limit` and `next_offset` (null when nothing follows). Each finding has `code`, `severity`, `ids`, `at`, `rect`, `say`, `fix` and `details`. A `fix` is a ready tool call (`{"tool": "revise", ...}` with ordinary arguments minus `id` and `revision`, or a `scenes` or `layout_align` call) or `{"action": "..."}` in words. Findings sort by severity, code, then place.
 
 ### `finish`
 

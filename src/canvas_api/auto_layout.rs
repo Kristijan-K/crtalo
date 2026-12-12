@@ -2843,6 +2843,76 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
     }
 }
 
+/// The result of rerouting connectors only: the new document plus what changed.
+/// Boxes never move; only bound connectors in scope are redrawn around them.
+#[derive(Clone, Debug)]
+pub struct ReroutedDocument {
+    pub document: Document,
+    /// Connector ids whose stored points changed, in document order.
+    pub rerouted: Vec<String>,
+    /// Final world route for every rerouted connector.
+    pub routes: BTreeMap<String, Vec<Point>>,
+    /// How many bound connectors were in scope and eligible for rerouting.
+    pub candidates: usize,
+    pub warnings: Vec<String>,
+}
+
+/// Reroute bound connectors around obstacles without moving any box: the
+/// standalone form of the routing pass layout_document runs after placing
+/// nodes. A connector is a candidate when it is unlocked and unrotated and
+/// either is itself in the given ids or is bound to an element in them.
+/// Endpoints attach at the same side-midpoint anchors a full layout uses, so
+/// rerouting twice is stable, and locked or unbound connectors are left
+/// exactly as they are. This is the engine behind the editor's reroute command.
+pub fn reroute_document(document: &Document, ids: &[String]) -> ReroutedDocument {
+    let scope: BTreeSet<String> = ids.iter().cloned().collect();
+    let mut candidates = 0usize;
+    for e in &document.elements {
+        if !matches!(e.kind.as_str(), "line" | "arrow") || e.hidden || e.locked || e.rotation != 0.0
+        {
+            continue;
+        }
+        let bound_here = e.bindings.as_ref().is_some_and(|b| {
+            [&b.start_id, &b.end_id]
+                .into_iter()
+                .flatten()
+                .any(|t| scope.contains(t))
+        });
+        if scope.contains(&e.id) || bound_here {
+            candidates += 1;
+        }
+    }
+    let mut next = document.clone();
+    let mut warnings = Vec::new();
+    let (rerouted, mut routes) = route_connectors(&mut next, &scope, &scope, &mut warnings);
+    // A reroute that rewrites the points it found changes nothing: only ids
+    // whose stored form actually differs count as rerouted, so a second pass
+    // over its own output reports an empty reroute.
+    let index: BTreeMap<&str, usize> = document
+        .elements
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id.as_str(), i))
+        .collect();
+    let rerouted: Vec<String> = rerouted
+        .into_iter()
+        .filter(|id| {
+            index
+                .get(id.as_str())
+                .is_some_and(|&i| next.elements[i] != document.elements[i])
+        })
+        .collect();
+    let kept: BTreeSet<&str> = rerouted.iter().map(String::as_str).collect();
+    routes.retain(|id, _| kept.contains(id.as_str()));
+    ReroutedDocument {
+        document: next,
+        rerouted,
+        routes,
+        candidates,
+        warnings,
+    }
+}
+
 /// Resolves automatic kind for a document selection and any direction override
 /// (a collinear no-edge selection flows along its line).
 fn resolve_document_kind(
@@ -3755,6 +3825,51 @@ mod tests {
         assert_eq!(call.style.route, Route::Elbow);
         assert_eq!(call.bindings.as_ref().unwrap().end_id.as_deref(), Some("b"));
         assert!(call.points.len() >= 3, "stored intermediate points");
+    }
+
+    #[test]
+    fn reroute_only_moves_no_box_and_detours_bound_connectors() {
+        let mut locked_conn = bound("held", "a", "b");
+        locked_conn.locked = true;
+        let mut loose = Element::new("arrow", 0.0, 0.0);
+        loose.id = "loose".into();
+        loose.points = vec![[0.0, 0.0], [300.0, 0.0]];
+        loose.x = 0.0;
+        loose.y = 0.0;
+        loose.w = 300.0;
+        let d = doc(vec![
+            boxed("a", 0.0, 0.0, 100.0, 60.0),
+            boxed("b", 400.0, 0.0, 100.0, 60.0),
+            boxed("block", 170.0, -20.0, 60.0, 100.0),
+            bound("call", "a", "b"),
+            locked_conn,
+            loose.clone(),
+        ]);
+        let out = reroute_document(&d, &["a".into(), "b".into()]);
+        assert_eq!(out.candidates, 1, "only the unlocked bound connector");
+        assert_eq!(out.rerouted, vec!["call".to_string()]);
+        let get = |id: &str| out.document.elements.iter().find(|e| e.id == id).unwrap();
+        for id in ["a", "b", "block"] {
+            let want = d.elements.iter().find(|e| e.id == id).unwrap();
+            assert_eq!(get(id), want, "{id} keeps its exact box");
+        }
+        assert_eq!(get("loose"), &loose, "unbound connectors are untouched");
+        let route = out.routes.get("call").expect("route recorded");
+        for w in route.windows(2) {
+            assert!(w[0][0] == w[1][0] || w[0][1] == w[1][1], "orthogonal");
+            assert!(
+                !segment_crosses(w[0], w[1], [170.0, -20.0, 60.0, 100.0]),
+                "route crosses the block: {route:?}"
+            );
+        }
+        assert_eq!(
+            get("call").bindings.as_ref().unwrap().end_id.as_deref(),
+            Some("b")
+        );
+        // The second pass over its own output reroutes nothing.
+        let again = reroute_document(&out.document, &["a".into(), "b".into()]);
+        assert!(again.rerouted.is_empty(), "stable: {:?}", again.rerouted);
+        assert_eq!(again.document, out.document);
     }
 
     #[test]

@@ -66,6 +66,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         | Modal::Table
         | Modal::Tutorials
         | Modal::Setup
+        | Modal::CommandPalette
         | Modal::Welcome => body,
         Modal::StampName => body
             .child(small(p, "STAMP"))
@@ -269,6 +270,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             ("Ctrl+Z", "Undo"),
                             ("Ctrl+Shift+Z", "Redo"),
                             ("Ctrl+K", "AI panel"),
+                            ("Alt+Shift+L", "Auto-layout panel"),
+                            ("Alt+Shift+R", "Reroute connectors"),
                             ("Shift+Esc", "Stop AI job"),
                             ("Ctrl+E", "Edit source"),
                             ("Shift+H / V", "Flip H / V"),
@@ -288,6 +291,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             ("Ctrl+0", "Zoom 100%"),
                             ("Shift+L", "Layers panel"),
                             ("Alt+M", "Minimap"),
+                            ("Alt+I", "Quality inspector"),
+                            ("Alt+J / K", "Next / previous finding"),
                             ("Shift+S", "Show scenes"),
                             ("Ctrl+N / O", "New / Open"),
                             ("Ctrl+S", "Save"),

@@ -4,13 +4,16 @@ mod calibrate;
 mod canvas;
 mod chart_panel;
 mod chrome;
+mod command_palette;
 mod export;
 mod files;
 mod guide;
 mod history;
 mod image_tools;
 mod inline_text;
+mod inspect_panel;
 mod layers;
+mod layoutui;
 mod lease;
 mod minimap;
 mod modal;
@@ -19,6 +22,7 @@ mod panel_tests;
 mod paste_chooser;
 mod present;
 mod presentation_settings;
+mod quick_start;
 mod recovery;
 mod region_bar;
 mod replay_bar;
@@ -249,7 +253,11 @@ pub(super) fn title(p: &Palette, s: impl Into<String>) -> El {
 /// ('AppState::unobstructed_canvas_rect') keeps fitted content clear of all of them:
 /// the floating toolbar and navigation, the AI panel, layers (with scenes), the style
 /// inspector and minimap, and the context bars and menus. Full-window shades are not
-/// listed: they cover everything, so they would only poison the fit.
+/// listed: they cover everything, so they would only poison the fit. The blank-canvas
+/// surfaces under the key "empty-hint" (the classic one-line hint and the quick-start
+/// card) are not listed either: they exist only while the drawing is empty, so treating
+/// the centred card as a panel would block the canvas centre for the pointer, drops and
+/// inserts that dismiss it by adding the first element.
 const CHROME_KEYS: &[&str] = &[
     "chrome-brand",
     "chrome-toolbar",
@@ -261,7 +269,9 @@ const CHROME_KEYS: &[&str] = &[
     "style-panel",
     "layers-panel",
     "history-panel",
+    "inspect-panel",
     "ai-panel",
+    "layout-panel",
     "region-bar",
     "selection-bar",
     "image-tools",
@@ -271,7 +281,6 @@ const CHROME_KEYS: &[&str] = &[
     "chart-bar",
     "recovery-banner",
     "lease-banner",
-    "empty-hint",
     "restart-to-update-panel",
     "update-offer-panel",
     "context-menu",
@@ -457,8 +466,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = chrome::chrome(root, s, w, h, minimap_shown, &p);
     root = style_panel::panel_view(root, s, h, &p);
     root = layers::panel_view(root, s, h, minimap_shown, &p, context.canvas);
+    root = inspect_panel::panel_view(root, s, w, h, minimap_shown, &p);
     root = history::panel_view(root, s, w, h, minimap_shown, &p);
     root = ai_panel::panel_view(root, s, w, h, minimap_shown, &p);
+    root = layoutui::panel_view(root, s, w, h, minimap_shown, &p);
     root = region_bar::bar(root, s, w, h, minimap_shown, &p);
     root = recovery::banner(root, s, w, &p);
     root = lease::banner(root, s, w, &p);
@@ -574,6 +585,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = table_editor::editor(root, s, w, h, &p, &theme);
     } else if s.modal == Modal::Setup {
         root = root.child(setup_wizard(s, &p, w, h));
+    } else if s.modal == Modal::CommandPalette {
+        root = root.child(command_palette::palette(s, w, h, &p));
     } else if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }

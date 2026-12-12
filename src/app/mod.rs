@@ -1,4 +1,5 @@
 //! The editor's state. Behaviour lives in the sibling modules.
+pub mod action_registry;
 pub mod annotate;
 mod assist;
 pub mod boolean;
@@ -6,11 +7,13 @@ mod changes;
 pub mod chart;
 mod clipboard;
 mod command;
+pub mod command_palette;
 mod document;
 mod jobs;
 pub(crate) use document::app_data;
 #[cfg(test)]
 mod compat_tests;
+pub mod drawing_search;
 mod edit;
 pub mod export;
 pub mod files;
@@ -20,7 +23,9 @@ pub mod hand;
 pub mod headless;
 pub mod history;
 mod insert;
+pub mod inspect;
 mod keys;
+pub mod layoutui;
 mod lease;
 pub mod palette;
 pub mod paste;
@@ -36,6 +41,7 @@ mod snapping;
 mod setup;
 pub mod style;
 pub mod table;
+pub mod templates;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod text;
@@ -61,6 +67,8 @@ pub use document::{ExportFormat, close, close_request};
 pub use export::{ExportPaceMode, ExportSizeMode, ExportState};
 pub use insert::{InsertKind, InsertOptions};
 pub use keys::on_key;
+#[allow(unused_imports)]
+pub use layoutui::{LayoutScope, LayoutSummary, LayoutUi};
 #[allow(unused_imports)]
 pub use selection::{HANDLES, Handle, HandleSet, Order, handles_for};
 
@@ -131,6 +139,8 @@ pub enum Modal {
     Tutorials,
     /// The optional AI and chat setup guide. It changes settings only when asked to.
     Setup,
+    /// The command palette (Ctrl+Shift+P): searchable actions, Find & replace, templates.
+    CommandPalette,
 }
 
 /// A drawing is moved once per open or new document, so boxing its document would only add an
@@ -180,6 +190,8 @@ pub struct AppState {
     pub chart_edit: chart::ChartEditor,
     /// The in-place ordinary table cell editor. Window state only: never saved or undone.
     pub table_edit: table::TableEditor,
+    /// The auto-layout panel, its captured scope and its canvas preview. Window state only: never saved or undone. See layoutui.rs.
+    pub layoutui: layoutui::LayoutUi,
     draft_text: Option<Element>,
     /// The one small dropdown open at a time (file menu, brush flyout, ...).
     pub popover: Option<Popover>,
@@ -201,6 +213,8 @@ pub struct AppState {
     pub renaming: Option<(String, TextEdit)>,
     /// Whether the layers/object list panel is open.
     pub layers_panel: bool,
+    /// The quality inspector panel and its last report. Window state only, never saved. See inspect.rs.
+    pub inspect: inspect::InspectState,
     /// Minimap visibility preference: `None` auto-shows when content extends past the viewport or
     /// the document has at least 20 elements; `Some(v)` records an explicit user toggle.
     pub minimap_visible: Option<bool>,
@@ -298,6 +312,14 @@ pub struct AppState {
     pub recovery: recovery::RecoveryState,
     /// The first-run welcome and the guided tour. Window state only, and never in the drawing.
     pub guide: guide::Guide,
+    /// The command palette's mode, query, Find hits and status. Window state only.
+    pub command_palette: command_palette::CommandPaletteState,
+    /// Saved user templates, as last listed. See templates.rs.
+    pub user_templates: Vec<templates::UserTemplate>,
+    /// Where user templates are kept; None uses templates::user_dir.
+    pub template_dir: Option<PathBuf>,
+    /// Whether the blank-canvas quick starts were dismissed. Persisted beside the data.
+    pub quick_start_dismissed: bool,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -552,6 +574,7 @@ impl AppState {
             timeline_edit: timeline::TimelineEditor::default(),
             chart_edit: chart::ChartEditor::default(),
             table_edit: table::TableEditor::default(),
+            layoutui: layoutui::LayoutUi::default(),
             draft_text: None,
             popover: None,
             context_menu: None,
@@ -562,6 +585,7 @@ impl AppState {
             style_drag: None,
             renaming: None,
             layers_panel: false,
+            inspect: Default::default(),
             minimap_visible: None,
             minimap_dragging: false,
             minimap_shown_last_view: Cell::new(false),
@@ -616,6 +640,10 @@ impl AppState {
             changes: Default::default(),
             recovery: Default::default(),
             guide,
+            command_palette: command_palette::CommandPaletteState::default(),
+            user_templates: Vec::new(),
+            template_dir: None,
+            quick_start_dismissed: command_palette::load_quick_start_dismissed(),
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status,
@@ -710,7 +738,10 @@ impl AppState {
     /// showing the drawing itself. Replays, presentations, previews and canvas-only pictures keep
     /// the full renderer, which draws exactly to the window.
     pub fn tiled_view(&self) -> bool {
-        self.editor_view() && self.replay.is_none() && self.preview.is_none()
+        self.editor_view()
+            && self.replay.is_none()
+            && self.preview.is_none()
+            && self.layoutui.preview_doc.is_none()
     }
 
     /// Whether a Move or Pan gesture (including a Space pan or minimap drag) is currently in flight.
@@ -919,6 +950,9 @@ impl AppState {
         if let Some((_, document)) = &self.versions.preview {
             return document;
         }
+        if let Some(document) = &self.layoutui.preview_doc {
+            return document;
+        }
         self.preview.as_ref().unwrap_or(&self.store.document)
     }
 
@@ -968,6 +1002,9 @@ impl AppState {
             self.error = Some(message);
             return false;
         }
+        // Any other commit is a new document than the layout preview was planned
+        // from, so the preview goes. Applying a layout discards it first itself.
+        self.discard_layout_preview();
         // Any edit ends the chooser; choosing again re-opens it after its own commit.
         self.paste_choice = None;
         // A crop waiting for Enter refers to the picture as it was.

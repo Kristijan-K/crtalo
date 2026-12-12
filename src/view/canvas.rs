@@ -195,7 +195,8 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     if tiled {
         overlays = overlays.live_offset(s.camera.pan_delta());
     }
-    if s.preview.is_none() {
+    // (A layout preview hides the selection too, exactly like an AI preview.)
+    if s.preview.is_none() && !s.layout_preview_active() {
         // During a Move drag, whenever the moving elements exist in `before` and no selected
         // element is a connector, draw the selection from `before` under the same live delta as
         // the moving elements — even when bound connectors reshape alongside them.

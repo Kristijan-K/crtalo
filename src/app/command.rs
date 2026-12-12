@@ -374,8 +374,19 @@ pub enum Command {
     ZoomBy(f32),
     /// Show or hide the bottom-right minimap.
     ToggleMinimap,
+    /// Show or hide the quality inspector panel, scanning when it opens stale.
+    ToggleInspect,
+    /// Preview and focus the next quality finding in the inspector's filter.
+    InspectNext,
+    /// Preview and focus the previous quality finding in the inspector's filter.
+    InspectPrev,
     /// Turn smart neighbour snapping on or off. The choice is persisted.
     ToggleSmartSnap,
+    /// Toggle the auto-layout panel (opening previews the layout on the canvas).
+    /// Alt+Shift+L. See layoutui.rs.
+    ToggleAutoLayout,
+    /// Reroute bound connectors around boxes without moving any box. Alt+Shift+R.
+    RerouteConnectors,
 }
 
 impl AppState {
@@ -383,7 +394,10 @@ impl AppState {
     /// toolbar and menu entries; `run` is still safe to call when this is false, and does
     /// nothing.
     pub fn can(&self, command: &Command) -> bool {
-        let busy = self.modal != Modal::None || self.gesture_active();
+        // The command palette is a modal that dispatches commands itself: 'can' answers for
+        // the canvas behind it, and the palette closes before anything runs.
+        let busy = (self.modal != Modal::None && self.modal != Modal::CommandPalette)
+            || self.gesture_active();
         let unlocked = || self.selected_any(|e| !e.locked);
         match command {
             Command::SelectTool(_) | Command::Deselect => !busy,
@@ -441,6 +455,14 @@ impl AppState {
             | Command::ZoomBy(_)
             | Command::ToggleMinimap
             | Command::ToggleSmartSnap => !busy,
+            Command::ToggleInspect => !busy,
+            Command::InspectNext | Command::InspectPrev => {
+                !busy && self.inspect.open && !self.inspect_filtered().is_empty()
+            }
+            Command::ToggleAutoLayout => {
+                !busy && !self.presenting() && self.versions.preview.is_none()
+            }
+            Command::RerouteConnectors => self.can_reroute_connectors(),
         }
     }
 
@@ -509,6 +531,11 @@ impl AppState {
             Command::ZoomBy(f) => self.zoom_by(f),
             Command::ToggleMinimap => self.toggle_minimap(),
             Command::ToggleSmartSnap => self.toggle_smart_snap(),
+            Command::ToggleInspect => self.toggle_inspect_panel(),
+            Command::InspectNext => self.inspect_next(),
+            Command::InspectPrev => self.inspect_prev(),
+            Command::ToggleAutoLayout => self.toggle_auto_layout(),
+            Command::RerouteConnectors => self.reroute_connectors_only(),
         }
     }
 
