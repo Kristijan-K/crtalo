@@ -38,6 +38,7 @@ const SET_FIELDS: &[Field] = &[
     ("transition", &[]),
     ("order", &["number"]),
     ("show_for", &[]),
+    ("notes", &["note", "speaker_notes"]),
 ];
 const SLIDES_FIELDS: &[Field] = &[
     ("show_for", &[]),
@@ -48,6 +49,7 @@ const SLIDES_FIELDS: &[Field] = &[
     ("intro_speed", &[]),
     ("intro_pencil", &[]),
     ("intro_duration", &[]),
+    ("show_notes", &[]),
 ];
 
 /// What `suggest` asked for.
@@ -71,6 +73,8 @@ struct Wanted {
     transition: Option<Transition>,
     order: Option<u32>,
     show_for: Option<f32>,
+    /// Speaker notes as given: Some("") clears them, None leaves them alone.
+    notes: Option<String>,
 }
 
 /// Runs the `scenes` tool: creates, updates, orders and deletes scenes, and suggests new ones.
@@ -116,6 +120,7 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         intro_speed: slides.number("intro_speed", 0.25..=4.0, &mut problems),
         intro_pencil: slides.flag("intro_pencil", &mut problems),
         intro_duration: slides.number("intro_duration", 0.5..=12.0, &mut problems),
+        show_notes: slides.flag("show_notes", &mut problems),
     };
     let has_slides = slide_settings.show_for.is_some()
         || slide_settings.auto_advance.is_some()
@@ -125,7 +130,8 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         || slide_settings.intro.is_some()
         || slide_settings.intro_speed.is_some()
         || slide_settings.intro_pencil.is_some()
-        || slide_settings.intro_duration.is_some();
+        || slide_settings.intro_duration.is_some()
+        || slide_settings.show_notes.is_some();
     let mut wanted = Vec::new();
     for (i, item) in items.iter().enumerate() {
         wanted.extend(read_scene(item, i, &mut problems));
@@ -221,6 +227,24 @@ fn read_scene(item: &Value, i: usize, problems: &mut Problems) -> Option<Wanted>
         replay_scenes::MIN_SHOW_FOR..=replay_scenes::MAX_SHOW_FOR,
         problems,
     );
+    let notes = match object.text("notes", crate::scene::MAX_SCENE_NOTES, problems) {
+        Some(text) => {
+            if text.chars().count() > crate::scene::MAX_SCENE_NOTES {
+                problems.add(
+                    object.path("notes"),
+                    format!(
+                        "must be at most {} characters",
+                        crate::scene::MAX_SCENE_NOTES
+                    ),
+                );
+                ok = false;
+                None
+            } else {
+                Some(text.trim().to_owned())
+            }
+        }
+        None => None,
+    };
     (ok && problems.len() == before).then_some(Wanted {
         show_for,
         path,
@@ -232,6 +256,7 @@ fn read_scene(item: &Value, i: usize, problems: &mut Problems) -> Option<Wanted>
         speed,
         transition,
         order: order.map(|n| n.round() as u32),
+        notes,
     })
 }
 
@@ -245,6 +270,7 @@ struct SlideWanted {
     intro_speed: Option<f32>,
     intro_pencil: Option<bool>,
     intro_duration: Option<f32>,
+    show_notes: Option<bool>,
 }
 
 /// The presenter bar a `controls` value names: "full", "pages" or "none".
@@ -292,6 +318,9 @@ fn apply_slides(next: &mut Document, wanted: &SlideWanted) {
     }
     if let Some(duration) = wanted.intro_duration {
         slides.intro_duration = duration;
+    }
+    if let Some(show_notes) = wanted.show_notes {
+        slides.show_notes = show_notes;
     }
 }
 
@@ -344,6 +373,9 @@ fn apply_set(draft: &mut Draft, next: &mut Document, item: &Wanted, problems: &m
         if let Some(show_for) = item.show_for {
             settings.show_for = Some(show_for);
         }
+        if let Some(notes) = &item.notes {
+            settings.notes = (!notes.trim().is_empty()).then(|| notes.trim().to_owned());
+        }
         return;
     }
     let (Some([x, y]), Some([w, h])) = (item.at, item.size) else {
@@ -367,6 +399,7 @@ fn apply_set(draft: &mut Draft, next: &mut Document, item: &Wanted, problems: &m
         speed: item.speed,
         transition: item.transition.unwrap_or_default(),
         show_for: item.show_for,
+        notes: item.notes.clone().filter(|n| !n.trim().is_empty()),
     });
     next.elements.push(e);
 }
@@ -447,6 +480,7 @@ fn append_suggested(draft: &mut Draft, next: &mut Document, rects: &[Rect]) {
             speed: None,
             transition: Transition::Glide,
             show_for: None,
+            notes: None,
         });
         next.elements.push(e);
     }
@@ -531,6 +565,8 @@ pub fn listing(document: &Document) -> Vec<Value> {
                 "speed": s.speed.map(geometry::round),
                 "transition": transition_name(s.transition),
                 "show_for": geometry::round(s.effective_show_for(None, default)),
+                "notes": s.notes,
+                "author": s.author,
                 "members": placed.members[i],
             })
         })
@@ -549,6 +585,7 @@ fn slides_json(document: &Document) -> Value {
         "intro_speed": slides.intro_speed,
         "intro_pencil": slides.intro_pencil,
         "intro_duration": slides.intro_duration,
+        "show_notes": slides.show_notes,
     })
 }
 
@@ -717,6 +754,54 @@ mod tests {
         let listed = listing(&d.document);
         assert_eq!(listed[0]["hold"], 30.0);
         assert_eq!(listed[0]["speed"], 0.5);
+    }
+
+    #[test]
+    fn speaker_notes_are_set_listed_and_cleared() {
+        let mut d = tour();
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "a", "notes": "  Opening line  "}]}),
+        );
+        assert_eq!(value["scenes"][0]["notes"], "Opening line");
+        assert_eq!(value["scenes"][0]["author"], "ai");
+        assert_eq!(
+            d.element("a")
+                .unwrap()
+                .scene
+                .as_ref()
+                .unwrap()
+                .notes
+                .as_deref(),
+            Some("Opening line")
+        );
+        // Empty clears; leaving notes out keeps them.
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "a", "label": "Ink"}]}),
+        );
+        assert_eq!(
+            d.element("a")
+                .unwrap()
+                .scene
+                .as_ref()
+                .unwrap()
+                .notes
+                .as_deref(),
+            Some("Opening line")
+        );
+        let value = run(&mut d, "scenes", json!({"set": [{"id": "a", "notes": ""}]}));
+        assert_eq!(value["scenes"][0]["notes"], serde_json::Value::Null);
+        // slides.show_notes round-trips through the listing.
+        let value = run(&mut d, "scenes", json!({"slides": {"show_notes": true}}));
+        assert_eq!(value["slides"]["show_notes"], true);
+        fails(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "a", "notes": "x".repeat(4001)}]}),
+        );
     }
 
     #[test]

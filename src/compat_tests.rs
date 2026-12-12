@@ -69,6 +69,7 @@ fn kitchen_sink() -> Document {
             speed: Some(0.5),
             transition: Transition::Cut,
             show_for: Some(6.5),
+            notes: None,
         }),
         brush: Some(Brush::Marker),
         hand: Some(Hand::Mine),

@@ -170,6 +170,7 @@ mod tests {
             speed: None,
             show_for: None,
             transition: Transition::Glide,
+            notes: None,
         });
         e
     }

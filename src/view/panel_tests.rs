@@ -1657,6 +1657,7 @@ fn scene_at(id: &str, order: u32, x: f32, y: f32, w: f32, h: f32) -> crate::scen
         speed: None,
         transition: crate::scene::Transition::Glide,
         show_for: None,
+        notes: None,
     });
     e
 }
@@ -1831,7 +1832,7 @@ fn the_file_menu_and_save_as_have_no_single_file_setting() {
 }
 
 #[test]
-fn the_file_menu_cycles_the_saved_presenter_bar_and_its_label_follows() {
+fn presentation_settings_cycle_the_saved_presenter_bar() {
     use crate::scene::PresentControls;
     let mut rt = rt_sized(state(), 1440.0, 900.0);
     let shows = |rt: &Runtime<AppState>, text: &str| {
@@ -1839,68 +1840,103 @@ fn the_file_menu_cycles_the_saved_presenter_bar_and_its_label_follows() {
             .iter()
             .any(|e| e.text.as_deref() == Some(text))
     };
-    for (before, label, after) in [
-        (
-            PresentControls::Full,
-            "Presenter bar: Full",
-            PresentControls::Pages,
-        ),
-        (
-            PresentControls::Pages,
-            "Presenter bar: Pages",
-            PresentControls::None,
-        ),
-        (
-            PresentControls::None,
-            "Presenter bar: Hidden",
-            PresentControls::Full,
-        ),
-    ] {
-        click(&mut rt, "file-menu-trigger");
-        assert!(shows(&rt, label), "menu should show {label}");
-        click(&mut rt, "menu-present-controls");
-        assert_eq!(
-            rt.state
-                .store
-                .document
-                .meta
-                .slides
-                .as_ref()
-                .map(|s| s.controls)
-                .unwrap_or_default(),
-            after,
-            "pressing from {before:?} cycles to {after:?}"
-        );
-    }
     click(&mut rt, "file-menu-trigger");
+    assert!(
+        has(&rt, "menu-presentation-settings"),
+        "File keeps one entry to presentation settings"
+    );
+    assert!(
+        !has(&rt, "menu-present-controls"),
+        "slide controls left the File menu"
+    );
+    assert!(
+        !has(&rt, "menu-slide-intro"),
+        "intro controls left the File menu"
+    );
+    click(&mut rt, "menu-presentation-settings");
+    assert!(has(&rt, "presentation-settings-dialog"));
     assert!(shows(&rt, "Presenter bar: Full"));
+    click(&mut rt, "presentation-controls-pages");
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .unwrap()
+            .controls,
+        PresentControls::Pages
+    );
+    assert!(shows(&rt, "Presenter bar: Pages"));
+    click(&mut rt, "presentation-controls-none");
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .unwrap()
+            .controls,
+        PresentControls::None
+    );
+    click(&mut rt, "presentation-controls-full");
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .unwrap()
+            .controls,
+        PresentControls::Full
+    );
 }
 
 #[test]
-fn file_menu_exposes_and_saves_intro_toggle_duration_speed_and_pencil() {
+fn presentation_settings_expose_and_save_intro_toggle_duration_speed_and_pencil() {
     let mut rt = rt_sized(state(), 1440.0, 900.0);
     let shows = |rt: &Runtime<AppState>, text: &str| {
         rt.elements()
             .iter()
             .any(|e| e.text.as_deref() == Some(text))
     };
-    click(&mut rt, "file-menu-trigger");
-    assert!(shows(&rt, "Slide intro"));
+    rt.state.open_presentation_settings();
+    rt.frame(0.02);
     assert!(shows(&rt, "Intro length: 3.0s"));
     assert!(shows(&rt, "Intro speed: 1.0×"));
-    assert!(shows(&rt, "Intro pencil: visible"));
-    click(&mut rt, "menu-slide-intro");
+    click(&mut rt, "presentation-intro");
     assert!(rt.state.store.document.meta.slides.as_ref().unwrap().intro);
-    click(&mut rt, "file-menu-trigger");
-    click(&mut rt, "menu-slide-intro-duration");
-    click(&mut rt, "file-menu-trigger");
-    click(&mut rt, "menu-slide-intro-speed");
-    click(&mut rt, "file-menu-trigger");
-    click(&mut rt, "menu-slide-intro-pencil");
+    click(&mut rt, "presentation-intro-duration");
+    click(&mut rt, "presentation-intro-speed");
+    click(&mut rt, "presentation-intro-pencil");
     let settings = rt.state.store.document.meta.slides.as_ref().unwrap();
     assert_eq!(settings.intro_duration, 6.0);
     assert_eq!(settings.intro_speed, 2.0);
     assert!(!settings.intro_pencil);
+}
+
+#[test]
+fn presentation_settings_show_a_scene_notes_field_and_save_it() {
+    let mut s = state();
+    s.layers_panel = true;
+    s.scenes_layer = true;
+    let mut e = scene_at("s", 1, 0.0, 0.0, 300.0, 200.0);
+    e.scene.as_mut().unwrap().notes = Some("Opening".into());
+    s.store.document.elements.push(e);
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    click(&mut rt, "scene-notes-1");
+    assert!(has(&rt, "presentation-settings-dialog"));
+    assert!(has(&rt, "presentation-notes-input"));
+    assert!(has(&rt, "presentation-live-preview"));
+    assert!(has(&rt, "scene-thumb-s") || has(&rt, "presentation-slide-1"));
+    rt.state.scene_notes_edit.as_mut().unwrap().1 = rune::TextEdit::new("New point");
+    click(&mut rt, "presentation-notes-save");
+    assert_eq!(rt.state.scene_notes("s").as_deref(), Some("New point"));
+    click(&mut rt, "presentation-notes-clear");
+    assert_eq!(rt.state.scene_notes("s"), None);
 }
 
 #[test]

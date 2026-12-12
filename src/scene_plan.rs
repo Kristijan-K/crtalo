@@ -599,6 +599,7 @@ mod tests {
             speed: None,
             transition: Transition::Glide,
             show_for: None,
+            notes: None,
         });
         e
     }

@@ -18,6 +18,7 @@ mod modal;
 mod panel_tests;
 mod paste_chooser;
 mod present;
+mod presentation_settings;
 mod recovery;
 mod region_bar;
 mod replay_bar;
@@ -481,48 +482,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             root = root.child(toolbar::file_menu(
                 &p,
                 s.scenes_layer,
-                s.store
-                    .document
-                    .meta
-                    .slides
-                    .as_ref()
-                    .is_some_and(|slides| slides.auto_advance),
-                s.store
-                    .document
-                    .meta
-                    .slides
-                    .as_ref()
-                    .map(|slides| slides.controls)
-                    .unwrap_or_default(),
-                s.store
-                    .document
-                    .meta
-                    .slides
-                    .as_ref()
-                    .map_or(1.0, |slides| slides.intro_speed),
-                s.store
-                    .document
-                    .meta
-                    .slides
-                    .as_ref()
-                    .is_some_and(|slides| slides.intro),
-                s.store
-                    .document
-                    .meta
-                    .slides
-                    .as_ref()
-                    .map_or(3.0, |slides| slides.intro_duration),
-                s.store
-                    .document
-                    .meta
-                    .slides
-                    .as_ref()
-                    .is_none_or(|slides| slides.intro_pencil),
                 &s.menu_previews,
                 s.menu_thumbs.as_ref(),
                 w,
                 h,
             ))
+        }
+        Some(Popover::PresentationSettings) => {
+            root = root.child(presentation_settings::popover(s, &p, w, h));
         }
         Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p, w, h)),
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p, w)),
