@@ -6,7 +6,7 @@ use crate::app::{AppState, Modal};
 use crate::shortcut_text::shortcut_label;
 use crate::themes::Row as ThemeRow;
 use rune::tok::type_;
-use rune::{Color, El, col, el, row, text, text_input};
+use rune::{Color, Cursor, El, col, el, row, text, text_input};
 
 pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     if s.modal == Modal::Welcome {
@@ -46,7 +46,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             // A short or merely non-tall window gets a tighter card, so more sections
             // show before scrolling (at 900px tall the Updates rows stay in view).
             .padding(if settings && h < 1000.0 { 14.0 } else { 22.0 })
-            .gap(if settings && h < 1000.0 { 8.0 } else { 11.0 })
+            .gap(if settings && h < 1000.0 { 6.0 } else { 11.0 })
     } else {
         panel(p)
             .absolute(left, top)
@@ -112,40 +112,53 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         // The Updates dialog is returned by its own view above.
         Modal::Picker | Modal::InsertOptions | Modal::Updates => body,
         Modal::Settings => {
-            // Seven sections, in the order they are asked for below. Everything scrolls
-            // inside the card (the footer buttons stay put), so a short window still
-            // reaches every control; the hint says so when the card cannot show it all.
-            let mut content = col()
-                .gap(if h < 1000.0 { 7.0 } else { 9.0 })
+            // Seven sections, in the order they are asked for below. The title and a
+            // compact jump row stay fixed above the scrolling fields, so any section is
+            // one press away at any window size; the fields scroll inside the card and
+            // the footer buttons stay put below them, reachable on a short window too.
+            let content = col()
+                .gap(if h < 1000.0 { 4.0 } else { 9.0 })
                 .w_full()
-                .child(title(p, "Settings"));
-            if h < 900.0 {
-                content = content.child(small(
+                .child(section_heading(
                     p,
-                    "Scroll down for drawing, files, updates and advanced options.",
-                ));
-            }
-            content = content
-                .child(section_heading(p, "Appearance"))
+                    "Appearance",
+                    "settings-section-appearance",
+                ))
                 .child(theme_section(s, p, h))
                 .child(divider(p))
-                .child(section_heading(p, "Drawing & input"))
+                .child(section_heading(
+                    p,
+                    "Drawing & input",
+                    "settings-section-drawing",
+                ))
                 .child(drawing_section(s, p))
                 .child(divider(p))
-                .child(section_heading(p, "AI & models"))
+                .child(section_heading(p, "AI & models", "settings-section-ai"))
                 .child(ai_summary(s, p))
                 .child(divider(p))
-                .child(section_heading(p, "Agent connections"))
+                .child(section_heading(
+                    p,
+                    "Agent connections",
+                    "settings-section-agents",
+                ))
                 .child(live_row(s, p))
                 .child(agent_connections(s, p))
                 .child(divider(p))
-                .child(section_heading(p, "Files & recovery"))
+                .child(section_heading(
+                    p,
+                    "Files & recovery",
+                    "settings-section-files",
+                ))
                 .child(files_section(s, p))
                 .child(divider(p))
-                .child(section_heading(p, "Updates"))
+                .child(section_heading(p, "Updates", "settings-section-updates"))
                 .child(updates_section(s, p))
                 .child(divider(p))
-                .child(section_heading(p, "Advanced & scripting"))
+                .child(section_heading(
+                    p,
+                    "Advanced & scripting",
+                    "settings-section-advanced",
+                ))
                 .child(advanced_section(s, p));
             // The fields scroll; the buttons stay in view below them.
             let buttons = row()
@@ -167,7 +180,9 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         .key("settings-save")
                         .on_press(|s: &mut AppState| s.apply_settings()),
                 );
-            body.child(scroll_body("settings-scroll", content))
+            body.child(title(p, "Settings"))
+                .child(settings_jump_nav(p))
+                .child(scroll_body("settings-scroll", content))
                 .child(buttons)
         }
         Modal::Help => {
@@ -570,9 +585,87 @@ fn divider(p: &Palette) -> El {
 }
 
 /// A Settings section heading: smaller than the dialog title, so seven sections fit a
-/// short window's scroll without shouting over each other.
-fn section_heading(p: &Palette, label: &str) -> El {
-    text(label.to_owned()).font(p.font_label()).color(p.ink)
+/// short window's scroll without shouting over each other. Keyed, so the jump row can
+/// scroll its section to the top of the settings scroll viewport.
+fn section_heading(p: &Palette, label: &str, key: &'static str) -> El {
+    text(label.to_owned())
+        .key(key)
+        .font(p.font_label())
+        .color(p.ink)
+}
+
+/// The compact jump row above the scrolling Settings fields: one chip per section,
+/// in section order, each scrolling that section to the top of the viewport. The
+/// chips wrap rather than shrink, so every section name stays whole at any card
+/// width, and the row itself never scrolls away.
+fn settings_jump_nav(p: &Palette) -> El {
+    const SECTIONS: [(&str, &str, &str); 7] = [
+        (
+            "settings-jump-appearance",
+            "settings-section-appearance",
+            "Appearance",
+        ),
+        (
+            "settings-jump-drawing",
+            "settings-section-drawing",
+            "Drawing & input",
+        ),
+        ("settings-jump-ai", "settings-section-ai", "AI & models"),
+        (
+            "settings-jump-agents",
+            "settings-section-agents",
+            "Agent connections",
+        ),
+        (
+            "settings-jump-files",
+            "settings-section-files",
+            "Files & recovery",
+        ),
+        (
+            "settings-jump-updates",
+            "settings-section-updates",
+            "Updates",
+        ),
+        (
+            "settings-jump-advanced",
+            "settings-section-advanced",
+            "Advanced & scripting",
+        ),
+    ];
+    let mut nav = row()
+        .key("settings-jump-nav")
+        .w_full()
+        .gap(6.0)
+        .flex_wrap()
+        .items_center()
+        .child(small(p, "Jump to:"));
+    for (key, target, label) in SECTIONS {
+        nav = nav.child(jump_chip(p, key, target, label));
+    }
+    nav
+}
+
+/// One jump chip: a small secondary button (label-sized type, so two rows hold all
+/// seven sections on the usual card) that places its section heading at the top of
+/// the settings scroll viewport.
+fn jump_chip(p: &Palette, key: &'static str, target: &'static str, label: &'static str) -> El {
+    col()
+        .key(key)
+        .center()
+        .px(p.sp(7.0).max(5.0))
+        .py(p.sp(3.0).max(2.0))
+        .radius(p.sp(6.0).max(4.0))
+        .fill(p.wash.alpha(0.80))
+        .border(1.0, p.border)
+        .hover_fill(p.wash)
+        .hover_border(p.accent.alpha(0.55))
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(format!("Go to {label} settings section"))
+        .help(format!("Scroll to {label}"))
+        .focusable(true)
+        .child(text(label).font(p.font_label()).color(p.ink))
+        .on_press_tx(move |_s: &mut AppState, tx| tx.scroll_key_to(target, 0.0))
 }
 
 /// The switch for agent chats drawing in this window (Agent connections).
@@ -607,10 +700,44 @@ fn live_row(s: &AppState, p: &Palette) -> El {
         )
 }
 
-/// Drawing & input: whether a calibrated hand is loaded, the starting widths a new
-/// stroke, shape and connector begin with, and the calibration flow itself. The brush,
-/// colours, fill and hand of a new element are changed in the style panel and toolbar,
-/// so this section states where those live instead of duplicating them here.
+/// The smart-snap switch: the same persisted setting Alt+Shift+N toggles, saving at
+/// once (see `AppState::set_smart_snap`). The guidance names the modifier that
+/// bypasses or replaces it for one drag; Ctrl/Cmd grid snapping on a move is separate
+/// and keeps working while this is off.
+fn smart_snap_row(s: &AppState, p: &Palette) -> El {
+    let on = s.settings.smart_snap;
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(
+            col()
+                .gap(2.0)
+                .grow(1.0)
+                .child(text("Smart snap").font(type_::BODY).color(p.ink))
+                .child(
+                    small(
+                        p,
+                        "Alignment and equal spacing for moves, resizes and shape draws. Alt during a move: free move · Ctrl/Cmd during a move: grid snap · Shift/Alt/Ctrl/Cmd: off for a resize or shape draw. Alt+Shift+N toggles. Saves at once.",
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
+        )
+        .child(
+            button(p, if on { "On" } else { "Off" }, on)
+                .key("settings-smart-snap")
+                .label("Smart snap for pointer drags")
+                .help("Toggle smart snap (Alt+Shift+N); saves immediately")
+                .on_press(|s: &mut AppState| s.toggle_smart_snap()),
+        )
+}
+
+/// Drawing & input: the smart-snap switch, whether a calibrated hand is loaded, the
+/// starting widths a new stroke, shape and connector begin with, and the calibration
+/// flow itself. The brush, colours, fill and hand of a new element are changed in the
+/// style panel and toolbar, so this section states where those live instead of
+/// duplicating them here.
 fn drawing_section(s: &AppState, p: &Palette) -> El {
     let hand = if s.mine_hand.is_some() {
         "A calibrated handwriting profile is loaded and shapes hand-drawn strokes."
@@ -627,8 +754,9 @@ fn drawing_section(s: &AppState, p: &Palette) -> El {
         d.stroke
     );
     col()
-        .gap(8.0)
+        .gap(6.0)
         .w_full()
+        .child(smart_snap_row(s, p))
         .child(small(p, hand).w_full().wrap())
         .child(small(p, starts).w_full().wrap())
         .child(
@@ -770,7 +898,8 @@ fn updates_section(s: &AppState, p: &Palette) -> El {
     section
 }
 
-/// Advanced & scripting: the local agent port and build, the keyboard-shortcut
+/// Advanced & scripting: the local agent port and build, the experimental scripting
+/// status and how to opt the separate headless service in, the keyboard-shortcut
 /// reference (which also links the tutorial library and the guided tour), and a refit
 /// of the drawing into the part of the canvas no panel covers. Theme choices and the
 /// switches above save at once, so leaving Settings here loses nothing unsaved.
@@ -791,6 +920,7 @@ fn advanced_section(s: &AppState, p: &Palette) -> El {
             .w_full()
             .wrap(),
         )
+        .child(scripting_block(p))
         .child(
             row()
                 .w_full()
@@ -814,6 +944,125 @@ fn advanced_section(s: &AppState, p: &Palette) -> El {
                         }),
                 ),
         )
+}
+
+/// Experimental scripting, reported read-only: the live on/off of CRTALO_SCRIPT in
+/// this editor process and the engine setting it launched with. Neither enables
+/// anything here — the script tool is offered by the separate headless service
+/// only when that service starts with CRTALO_SCRIPT=1 (see docs/agents.md), so the
+/// status says so plainly and the opt-in is a copyable instruction for the service,
+/// never a switch in this window. Runtime and session guidance follows the service's
+/// own rules (docs/next/script-ts-engine.md).
+fn scripting_block(p: &Palette) -> El {
+    let on = crate::canvas_api::script::enabled();
+    let engine = crate::canvas_api::script::engine_setting();
+    let status = if engine.is_empty() {
+        format!(
+            "This editor window: CRTALO_SCRIPT is {} in this process. CRTALO_SCRIPT_ENGINE is unset in this process (the service default applies). This alone enables nothing here: the script tool is offered by the separate headless service (crtalo --serve) only when that service starts with CRTALO_SCRIPT=1.",
+            if on { "on" } else { "off" }
+        )
+    } else {
+        format!(
+            "This editor window: CRTALO_SCRIPT is {} in this process. CRTALO_SCRIPT_ENGINE={engine} in this process. This alone enables nothing here: the script tool is offered by the separate headless service (crtalo --serve) only when that service starts with CRTALO_SCRIPT=1.",
+            if on { "on" } else { "off" }
+        )
+    };
+    col()
+        .gap(6.0)
+        .w_full()
+        .child(
+            text("Experimental scripting")
+                .font(p.font_label())
+                .color(p.ink),
+        )
+        .child(small(p, status).key("settings-scripting-status").w_full().wrap())
+        .child(
+            small(
+                p,
+                "In the service, the engine is TypeScript by default (Bun 1.4+, Node 24+, or the program named by CRTALO_SCRIPT_RUNTIME) and falls back to Rust without one; CRTALO_SCRIPT_ENGINE=rust forces the fallback. Only the TypeScript engine keeps top-level helpers and variables between calls for a drawing; both keep a per-drawing library (run before every program) and JSON memory; on the TypeScript engine, reset:true starts a fresh session. A run saves once, all or nothing unless on_error keeps the checkpoint before an error. It is not a sandbox: opt in only for agents you trust. It works on headless drawings only; a drawing open in a window uses the normal tools.",
+            )
+            .key("settings-scripting-guidance")
+            .w_full()
+            .wrap(),
+        )
+        .child(
+            small(p, scripting_launcher_note())
+                .key("settings-scripting-instructions")
+                .w_full()
+                .wrap(),
+        )
+        .child(
+            row().w_full().gap(8.0).child(
+                button(p, "Copy service instructions", false)
+                    .key("settings-copy-scripting-instructions")
+                    .help("Copy how to opt the headless service in (enables nothing by itself)")
+                    .grow(1.0)
+                    .h(34.0)
+                    .on_press_tx(|s: &mut AppState, tx| {
+                        tx.copy(scripting_launcher_instructions());
+                        s.status = "Scripting service instructions copied.".into();
+                    }),
+            ),
+        )
+}
+
+/// How to opt the headless service into scripting on this platform, in one wrapped
+/// line for the section. The copyable form is scripting_launcher_instructions.
+fn scripting_launcher_note() -> &'static str {
+    if cfg!(target_os = "linux") {
+        "Linux: put [Service] and Environment=CRTALO_SCRIPT=1 in ~/.config/systemd/user/crtalo-headless.service.d/script.conf, then run systemctl --user daemon-reload and systemctl --user restart crtalo-headless.service. Then reload the chat's tool list. To turn it off, remove the file and restart the service."
+    } else if cfg!(target_os = "macos") {
+        "macOS: add CRTALO_SCRIPT=1 to EnvironmentVariables in ~/Library/LaunchAgents/app.crtalo.headless.plist, then run launchctl kickstart -k gui/$(id -u)/app.crtalo.headless. Then reload the chat's tool list. To turn it off, remove the entry and kickstart again."
+    } else {
+        "Set CRTALO_SCRIPT=1 in the headless service's own environment (its service definition, or the shell that launches crtalo --serve), restart the service, then reload the chat's tool list. Setting it in a terminal only affects processes started from that terminal; to turn it off, remove it and restart the service."
+    }
+}
+
+/// The copyable opt-in instructions for the headless service on this platform.
+/// Copying them runs and enables nothing; the person pastes them into their own
+/// terminal or service definition.
+fn scripting_launcher_instructions() -> String {
+    let tail = "Engine: TypeScript by default (Bun 1.4+, Node 24+, or CRTALO_SCRIPT_RUNTIME) with the Rust fallback; CRTALO_SCRIPT_ENGINE=rust forces the fallback. Not a sandbox: enable only for agents you trust.";
+    let head =
+        "Crtalo experimental scripting (off by default; opt in on the headless service only):";
+    let reload = "Then reload the agent chat's tool list so the script tool appears.";
+    if cfg!(target_os = "linux") {
+        [
+            head,
+            "mkdir -p ~/.config/systemd/user/crtalo-headless.service.d",
+            "printf '[Service]\\nEnvironment=CRTALO_SCRIPT=1\\n' > ~/.config/systemd/user/crtalo-headless.service.d/script.conf",
+            "systemctl --user daemon-reload",
+            "systemctl --user restart crtalo-headless.service",
+            "",
+            reload,
+            "To turn it off: rm ~/.config/systemd/user/crtalo-headless.service.d/script.conf, then systemctl --user daemon-reload and restart the service.",
+            tail,
+        ]
+        .join("\n")
+    } else if cfg!(target_os = "macos") {
+        [
+            head,
+            "In ~/Library/LaunchAgents/app.crtalo.headless.plist, add to EnvironmentVariables:",
+            "<key>CRTALO_SCRIPT</key>",
+            "<string>1</string>",
+            "launchctl kickstart -k gui/$(id -u)/app.crtalo.headless",
+            "",
+            reload,
+            "To turn it off: remove those two entries and kickstart the service again.",
+            tail,
+        ]
+        .join("\n")
+    } else {
+        [
+            head,
+            "Set CRTALO_SCRIPT=1 in the headless service's own environment (its service definition, or the shell that launches crtalo --serve), restart the service.",
+            "Setting it in a terminal only affects processes started from that terminal.",
+            reload,
+            "To turn it off: remove CRTALO_SCRIPT=1 and restart the service.",
+            tail,
+        ]
+        .join("\n")
+    }
 }
 
 /// The agents on PATH that Settings can connect, one row each, with the exact command and a Connect
@@ -941,14 +1190,16 @@ fn ai_summary(s: &AppState, p: &Palette) -> El {
 /// as its tint. The list scrolls inside its own height, which shrinks on a short window so
 /// the outer Settings scroll is not fighting a tall nested one.
 fn theme_section(s: &AppState, p: &Palette, h: f32) -> El {
+    // The tiers shrink at short heights so the sections below (Updates included)
+    // stay reachable without scrolling the card first; the list itself scrolls.
     let list_height = if h < 620.0 {
-        100.0
+        60.0
     } else if h < 950.0 {
-        104.0
+        68.0
     } else if h < 1200.0 {
-        140.0
+        124.0
     } else {
-        200.0
+        184.0
     };
     let mut list = col()
         .key("theme-list")
@@ -1119,6 +1370,7 @@ mod settings_tests {
         );
         // Drawing & input, AI & models, Agent connections.
         for key in [
+            "settings-smart-snap",
             "settings-calibrate",
             "settings-setup",
             "live-switch",
@@ -1135,6 +1387,10 @@ mod settings_tests {
             "settings-auto-update",
             "settings-shortcuts",
             "settings-fit-view",
+            "settings-scripting-status",
+            "settings-scripting-guidance",
+            "settings-scripting-instructions",
+            "settings-copy-scripting-instructions",
             "settings-tour",
             "settings-cancel",
             "settings-save",
@@ -1175,6 +1431,171 @@ mod settings_tests {
         assert!(rt.state.versions.open, "history did not open");
     }
 
+    fn text_of(rt: &Runtime<AppState>, key: &str) -> String {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not on screen"))
+            .text
+            .unwrap_or_default()
+    }
+
+    fn any_text_contains(rt: &Runtime<AppState>, needle: &str) -> bool {
+        rt.elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .any(|t| t.contains(needle))
+    }
+
+    #[test]
+    fn the_smart_snap_switch_toggles_the_setting_with_its_modifier_guidance() {
+        let mut s = state();
+        s.modal = Modal::Settings;
+        assert!(s.settings.smart_snap, "smart snap defaults on");
+        let mut rt = rt_sized(s, 1200.0, 1600.0);
+        // The guidance names the per-drag bypasses, the grid replacement and the key.
+        for needle in [
+            "Alt during a move: free move",
+            "Ctrl/Cmd during a move: grid snap",
+            "Alt+Shift+N",
+            "Saves at once",
+        ] {
+            assert!(
+                any_text_contains(&rt, needle),
+                "smart snap guidance is missing {needle:?}"
+            );
+        }
+        click(&mut rt, "settings-smart-snap");
+        assert!(
+            !rt.state.settings.smart_snap,
+            "the switch did not turn it off"
+        );
+        assert_eq!(rt.state.status, "Smart snap off");
+        click(&mut rt, "settings-smart-snap");
+        assert!(
+            rt.state.settings.smart_snap,
+            "the switch did not turn it back on"
+        );
+        assert_eq!(rt.state.status, "Smart snap on");
+    }
+
+    #[test]
+    fn jump_nav_scrolls_a_section_into_view_and_the_footer_stays_reachable() {
+        let mut s = state();
+        s.modal = Modal::Settings;
+        let mut rt = rt_sized(s, 920.0, 640.0);
+        let dialog = rect_of(&rt, "settings-dialog");
+        for key in [
+            "settings-jump-nav",
+            "settings-jump-appearance",
+            "settings-jump-drawing",
+            "settings-jump-ai",
+            "settings-jump-agents",
+            "settings-jump-files",
+            "settings-jump-updates",
+            "settings-jump-advanced",
+            "settings-section-appearance",
+            "settings-section-drawing",
+            "settings-section-ai",
+            "settings-section-agents",
+            "settings-section-files",
+            "settings-section-updates",
+            "settings-section-advanced",
+        ] {
+            assert!(has(&rt, key), "{key} is missing from Settings");
+        }
+        // The footer is outside the scroll, so it stays inside the card at 640px tall.
+        for key in ["settings-tour", "settings-cancel", "settings-save"] {
+            assert!(
+                inside(dialog, rect_of(&rt, key)),
+                "{key} escapes the dialog at 920x640"
+            );
+        }
+        let scroll = rect_of(&rt, "settings-scroll");
+        let advanced = rect_of(&rt, "settings-section-advanced");
+        assert!(
+            advanced[1] >= scroll[1] + scroll[3],
+            "advanced heading {advanced:?} starts inside the scroll viewport {scroll:?} at 920x640, so a jump proves nothing"
+        );
+        click(&mut rt, "settings-jump-advanced");
+        rt.frame(0.02);
+        let scroll = rect_of(&rt, "settings-scroll");
+        let advanced = rect_of(&rt, "settings-section-advanced");
+        assert!(
+            advanced[1] >= scroll[1] - 1.0 && advanced[1] < scroll[1] + scroll[3],
+            "jump did not bring Advanced & scripting into view: heading {advanced:?}, viewport {scroll:?}"
+        );
+        click(&mut rt, "settings-jump-drawing");
+        rt.frame(0.02);
+        let scroll = rect_of(&rt, "settings-scroll");
+        let drawing = rect_of(&rt, "settings-section-drawing");
+        assert!(
+            drawing[1] >= scroll[1] - 1.0 && drawing[1] < scroll[1] + scroll[3],
+            "jump did not bring Drawing & input into view: heading {drawing:?}, viewport {scroll:?}"
+        );
+        click(&mut rt, "settings-jump-appearance");
+        rt.frame(0.02);
+        let scroll = rect_of(&rt, "settings-scroll");
+        let appearance = rect_of(&rt, "settings-section-appearance");
+        assert!(
+            appearance[1] >= scroll[1] - 1.0 && appearance[1] < scroll[1] + scroll[3],
+            "jump did not bring Appearance back into view: heading {appearance:?}, viewport {scroll:?}"
+        );
+    }
+
+    #[test]
+    fn scripting_status_reports_this_process_and_copying_enables_nothing() {
+        let mut s = state();
+        s.modal = Modal::Settings;
+        let mut rt = rt_sized(s, 1200.0, 1600.0);
+        let on = crate::canvas_api::script::enabled();
+        let status = text_of(&rt, "settings-scripting-status");
+        let expected = if on {
+            "CRTALO_SCRIPT is on in this process"
+        } else {
+            "CRTALO_SCRIPT is off in this process"
+        };
+        assert!(
+            status.contains(expected),
+            "status {status:?} does not report this process"
+        );
+        assert!(
+            status.contains("enables nothing here"),
+            "status {status:?} does not say it enables nothing"
+        );
+        assert!(
+            status.contains("separate headless service"),
+            "status {status:?} does not distinguish the service"
+        );
+        for needle in ["Bun 1.4+", "reset:true", "not a sandbox"] {
+            assert!(
+                any_text_contains(&rt, needle),
+                "scripting guidance is missing {needle:?}"
+            );
+        }
+        let instructions = text_of(&rt, "settings-scripting-instructions");
+        assert!(
+            instructions.contains("CRTALO_SCRIPT=1"),
+            "launcher instructions {instructions:?} never set CRTALO_SCRIPT=1"
+        );
+        assert!(
+            super::scripting_launcher_instructions().contains("reload"),
+            "the copyable instructions do not say to reload the chat tools"
+        );
+        let clipboard = rune::clipboard::memory();
+        rt.use_clipboard(&clipboard);
+        click(&mut rt, "settings-copy-scripting-instructions");
+        let copied = clipboard.text().expect("copy wrote to the clipboard");
+        assert!(
+            copied.contains("CRTALO_SCRIPT=1"),
+            "copied {copied:?} lacks the opt-in"
+        );
+        assert_eq!(
+            crate::canvas_api::script::enabled(),
+            on,
+            "copying the instructions changed this process"
+        );
+    }
     #[test]
     fn the_shortcuts_button_opens_the_help_reference() {
         let mut s = state();

@@ -195,7 +195,7 @@ fn choose_engine() -> Engine {
 
 /// CRTALO_SCRIPT_ENGINE, trimmed and lower case; empty when unset.
 #[cfg(not(test))]
-fn engine_setting() -> String {
+pub(crate) fn engine_setting() -> String {
     std::env::var("CRTALO_SCRIPT_ENGINE")
         .unwrap_or_default()
         .trim()
@@ -204,7 +204,7 @@ fn engine_setting() -> String {
 
 /// Tests use the Rust engine unless a test asks otherwise, so the machine's runtimes do not change them.
 #[cfg(test)]
-fn engine_setting() -> String {
+pub(crate) fn engine_setting() -> String {
     FORCED_ENGINE
         .with(|f| f.borrow().clone())
         .unwrap_or_else(|| "rust".into())
