@@ -145,6 +145,47 @@ fn finding_row(s: &AppState, finding: &Finding, index: usize, p: &Palette) -> El
                 .key(format!("inspect-claimed-{index}")),
         );
     }
+    // A verified preview shows the actual geometry it would change, element
+    // by element; a refused fix shows its reason as advice instead of a
+    // confirm action. (A later Ask-AI action sits beside this place.)
+    if armed
+        && let Some(preview) = s
+            .inspect_preview()
+            .filter(|pv| pv.code == finding.code && pv.ids == finding.ids)
+    {
+        body = body.child(
+            small(
+                p,
+                format!("Verified preview \u{00b7} {}", preview.target.label()),
+            )
+            .key(format!("inspect-preview-target-{index}")),
+        );
+        for change in &preview.changes {
+            body = body.child(
+                small(
+                    p,
+                    format!(
+                        "{}: {:.0},{:.0} {:.0}\u{d7}{:.0} \u{2192} {:.0},{:.0} {:.0}\u{d7}{:.0}",
+                        change.id,
+                        change.before[0],
+                        change.before[1],
+                        change.before[2],
+                        change.before[3],
+                        change.after[0],
+                        change.after[1],
+                        change.after[2],
+                        change.after[3],
+                    ),
+                )
+                .key(format!("inspect-preview-{index}-{}", change.id)),
+            );
+        }
+    } else if let Some(reason) = s.inspect_refusal(index) {
+        body = body.child(
+            small(p, format!("No safe automatic fix: {reason}"))
+                .key(format!("inspect-refused-{index}")),
+        );
+    }
     let mut actions = row().gap(p.sp(6.0).max(4.0)).items_center();
     actions = actions.child(
         button(p, "Go to", previewed)
@@ -176,6 +217,17 @@ fn finding_row(s: &AppState, finding: &Finding, index: usize, p: &Palette) -> El
             .on_press(move |s: &mut AppState| {
                 s.inspect_apply(index);
             }),
+        );
+    }
+    if armed {
+        actions = actions.child(
+            button(p, "Cancel", false)
+                .key(format!("inspect-cancel-{index}"))
+                .label("Discard this fix preview; nothing changes")
+                .help("Discard the preview; the drawing is unchanged")
+                .on_press(|s: &mut AppState| {
+                    s.cancel_inspect_preview();
+                }),
         );
     }
     body = body.child(actions);
@@ -262,6 +314,9 @@ pub(super) fn panel_view(
             p,
             format!("{blocking} blocking \u{00b7} {warnings} warnings \u{00b7} {notes} notes"),
         ));
+    }
+    if let Some(report) = &s.inspect.report {
+        body = body.child(small(p, report.target.label()).key("inspect-target"));
     }
     body = body.child(
         row()
@@ -367,9 +422,12 @@ pub(super) fn panel_view(
         }
     } else if filtered.is_empty() {
         let total = s.inspect.report.as_ref().map_or(0, |r| r.total);
+        let truncated = s.inspect.report.as_ref().is_some_and(|r| r.truncated);
         list = list.child(small(
             p,
-            if total == 0 {
+            if total == 0 && truncated {
+                "No problems found in the checked part; the inspection was truncated, so unchecked elements may still have problems."
+            } else if total == 0 {
                 "No problems found."
             } else {
                 "No problems match these filters."
@@ -395,10 +453,13 @@ pub(super) fn panel_view(
     if let Some(report) = &s.inspect.report
         && report.truncated
     {
-        list = list.child(small(
-            p,
-            "Report capped (2,000 findings over 5,000 elements); some problems may not be listed.",
-        ));
+        list = list.child(
+            small(
+                p,
+                "Report capped (2,000 findings over 5,000 elements); some problems may not be listed.",
+            )
+            .key("inspect-truncated"),
+        );
     }
     body = body.child(list);
     // The scroll is the panel's direct child, as in the layers and AI panels,
@@ -585,6 +646,42 @@ mod tests {
                 .all(|f| f.severity == Severity::Blocking),
             "blocking-only filter keeps only blocking findings"
         );
+    }
+
+    #[test]
+    fn preview_shows_actual_geometry_and_cancel_discards_it() {
+        let mut rt = rt_sized(clipped_state(), 1200.0, 800.0);
+        click(&mut rt, "inspect-toggle");
+        assert!(has(&rt, "inspect-target"), "the target is legible");
+        let index = clipped_row(&rt);
+        click(&mut rt, &format!("inspect-apply-{index}"));
+        assert!(
+            has(&rt, &format!("inspect-preview-{index}-tiny")),
+            "actual before/after geometry is shown"
+        );
+        assert!(has(&rt, &format!("inspect-cancel-{index}")));
+        assert!(rt.state.inspect_preview().is_some());
+        click(&mut rt, &format!("inspect-cancel-{index}"));
+        assert!(rt.state.inspect_preview().is_none(), "cancel discards");
+        assert!(!has(&rt, &format!("inspect-cancel-{index}")));
+        assert_eq!(
+            rt.state.store.document.elements[0].h, 30.0,
+            "nothing changed"
+        );
+    }
+
+    #[test]
+    fn a_truncated_report_is_not_shown_as_clean() {
+        let mut rt = rt_sized(clipped_state(), 1200.0, 800.0);
+        click(&mut rt, "inspect-toggle");
+        {
+            let report = rt.state.inspect.report.as_mut().expect("report");
+            report.findings.clear();
+            report.total = 0;
+            report.truncated = true;
+        }
+        click(&mut rt, "inspect-severity");
+        assert!(has(&rt, "inspect-truncated"), "truncation is disclosed");
     }
 
     #[test]
