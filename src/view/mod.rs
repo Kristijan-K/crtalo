@@ -324,7 +324,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     };
     let w = layout[2].max(least[0]);
     let h = layout[3].max(least[1]);
-    let p = p.with_scale(ui_scale(w, h));
+    // The person's interface size multiplies the responsive chrome scale; canvas
+    // content keeps world units and is unaffected.
+    let p = p.with_scale(ui_scale(w, h) * s.interface_scale());
     s.dark.set(p.dark);
     let viewport = s.drawn_viewport([w, h]);
     let mut context = s.render_context(&viewport, [w, h], p.dark);

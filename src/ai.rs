@@ -65,6 +65,12 @@ pub struct Settings {
     pub mcp_port: u16,
     /// The colour theme: `auto`, `system` or a theme's slug. See `themes::ThemeChoice`.
     pub theme: String,
+    /// The interface size multiplier for the window chrome: 1.0 is standard,
+    /// larger values magnify panels, toolbar, dialogs and labels for dense
+    /// displays at 100% OS scaling. A missing key means 1.0. Canvas content
+    /// keeps world units and is unaffected. See `AppState::interface_scale`.
+    #[serde(default = "default_interface_scale")]
+    pub interface_scale: f32,
     /// Whether the window checks for a newer build once a day when it opens. See updates.rs.
     pub update_check_on_launch: bool,
     /// When the last automatic update check ran, in Unix seconds. 0 means never.
@@ -90,6 +96,9 @@ pub struct Settings {
 fn default_true() -> bool {
     true
 }
+fn default_interface_scale() -> f32 {
+    1.0
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -105,6 +114,7 @@ impl Default for Settings {
             skipped_update: String::new(),
             smart_snap: true,
             hold_to_shape: false,
+            interface_scale: 1.0,
         }
     }
 }
@@ -2323,6 +2333,19 @@ mod settings_tests {
         let back: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(back.agent, crate::agents::Agent::Claude);
         assert_eq!(back.agent_model, "sonnet");
+    }
+
+    #[test]
+    fn interface_size_defaults_to_standard_and_round_trips() {
+        let settings: Settings = serde_json::from_str("{}").expect("empty settings load");
+        assert_eq!(settings.interface_scale, 1.0);
+        let old: Settings = serde_json::from_str(r#"{"theme":"nord","interface_scale":1.5}"#)
+            .expect("old settings load");
+        assert_eq!(old.theme, "nord");
+        assert_eq!(old.interface_scale, 1.5);
+        let text = serde_json::to_string(&old).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.interface_scale, 1.5);
     }
 
     #[test]
