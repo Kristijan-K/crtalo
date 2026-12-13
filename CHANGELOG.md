@@ -10,9 +10,15 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+## [0.11.0] - 2026-12-13
+
 ### Changed
 
 - **New drawings default to the monitor size.** `canvas_open` without `size`, the editor's page-crop export and the inspector's page target all use the primary monitor's size when a display is reachable, falling back to 1200×800 otherwise. `CRTALO_CANVAS_SIZE` (`WIDTHxHEIGHT`) pins the default explicitly.
+
+### Fixed
+
+- **No stray console windows for background children on Windows.** Ask AI's CLIs, renderers and other background children spawn with `CREATE_NO_WINDOW`, so running them no longer flashes a console window.
 
 ### Upgrade notes
 
