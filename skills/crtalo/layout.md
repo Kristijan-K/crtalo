@@ -4,8 +4,8 @@ Use this reference for where boxes, lanes, frames and text sit relative to each 
 
 ## The grid
 
-- Page coordinates are world units, x right, y down. The default page is 1200×800; open a larger `size` in `canvas_open` for decks and many-table ERDs instead of shrinking everything.
-- Keep work inside a margin box: roughly 40–80 units from the page edge on a 1200×800 page, scaled up on larger pages. Nothing important sits half on the edge.
+- Page coordinates are world units, x right, y down. A new page fills the monitor (1200×800 where no display is reachable); open a larger `size` in `canvas_open` for decks and many-table ERDs instead of shrinking everything.
+- Keep work inside a margin box: roughly 40–80 units from the page edge, scaled up on larger pages. Nothing important sits half on the edge.
 - Pick gaps once, then reuse them: 60–120 units between diagram boxes, about 130 where an arrow label sits in the gap, 120–160 between ERD tables that share a relationship. A gap that changes by a few units per pair reads as carelessness.
 - Align connected things: shapes joined by an arrow share a row (left-to-right flow) or a column (top-to-bottom flow) so the arrow can run straight. An elbow from a shape beside another box can run back through that box — move the box, or look and fix the route.
 

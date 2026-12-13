@@ -1218,9 +1218,9 @@ fn insert_at(
 
 #[test]
 fn csv_dashboard_at_40_40_fits_the_default_page_with_a_right_margin() {
-    // Default page is 1200 wide: at the usual [40, 40] placement nothing in
-    // the CSV dashboard may pass x=1160 (a 40-unit right margin), and the
-    // table's right edge in particular must be on the page.
+    // The dashboard is laid out for a 1200-wide page: at the usual [40, 40]
+    // placement nothing in the CSV dashboard may pass x=1160 (a 40-unit right
+    // margin), and the table's right edge in particular must be on the page.
     let def = by_id("csv-to-dashboard");
     let (run, draft) = insert_at(&def, &defaults(&def), "rust", [40.0, 40.0]);
     assert!(run.ok, "{}", run.error.clone().unwrap_or_default());

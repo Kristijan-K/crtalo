@@ -26,7 +26,7 @@ use crate::canvas_api::inspect::{
     Finding, InspectOptions, InspectTarget, Report, Severity, inspect_document_for_target,
 };
 use crate::claims::Area;
-use crate::export::spec::{Crop, PAGE as EXPORT_PAGE};
+use crate::export::spec::Crop;
 use crate::scene::{Document, Element};
 use rune::Tx;
 use std::collections::{HashMap, HashSet};
@@ -313,14 +313,14 @@ impl AppState {
     }
 
     /// What an editor inspection is measured against. An explicit Page
-    /// export crop checks that real crop (`export::spec::PAGE`, named with
+    /// export crop checks that real crop (`export::spec::default_page`, named with
     /// its dimensions in the report); a drawing with scenes is judged per
     /// scene, as a slide export shows it; anything else is the drawing
     /// itself, with no assumed finite page. A selection or region scope
     /// filters findings but never becomes the page boundary.
     pub fn editor_inspect_target(&self) -> InspectTarget {
         if self.export.crop == Crop::Page {
-            InspectTarget::Page(EXPORT_PAGE)
+            InspectTarget::Page(crate::export::spec::default_page())
         } else if crate::scenes::scenes(&self.store.document).is_empty() {
             InspectTarget::Drawing
         } else {
@@ -2338,9 +2338,10 @@ mod tests {
         s.dark.set(false);
         assert!(!s.inspect_stale());
         s.export.crop = crate::export::spec::Crop::Page;
+        let [w, h] = crate::export::spec::default_canvas_size();
         assert_eq!(
             s.editor_inspect_target().label(),
-            "Checking page crop 1200\u{d7}800"
+            format!("Checking page crop {w}\u{d7}{h}")
         );
         assert!(s.inspect_stale(), "explicit page crop stales the report");
         s.export.crop = crate::export::spec::Crop::Drawing;

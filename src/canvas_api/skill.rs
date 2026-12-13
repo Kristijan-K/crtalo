@@ -398,16 +398,16 @@ mod tests {
 
     /// Opens a drawing the way canvas_open does, for the drawing tools that run in-process.
     fn open(arguments: &Value) -> Draft {
-        let size =
-            arguments
-                .get("size")
-                .and_then(Value::as_array)
-                .map_or([1200.0, 800.0], |pair| {
-                    [
-                        pair[0].as_f64().unwrap_or(1200.0) as f32,
-                        pair[1].as_f64().unwrap_or(800.0) as f32,
-                    ]
-                });
+        let fallback = crate::export::spec::default_canvas_size();
+        let size = arguments
+            .get("size")
+            .and_then(Value::as_array)
+            .map_or(fallback, |pair| {
+                [
+                    pair[0].as_f64().unwrap_or(fallback[0] as f64) as f32,
+                    pair[1].as_f64().unwrap_or(fallback[1] as f64) as f32,
+                ]
+            });
         let mode = arguments
             .get("mode")
             .and_then(Value::as_str)

@@ -515,7 +515,7 @@ pub(super) fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8
             Stored {
                 document,
                 revision,
-                canvas: [0.0, 0.0, 1200.0, 800.0],
+                canvas: crate::export::spec::default_page(),
                 mode: "draw".into(),
                 dark: false,
                 brief: String::new(),
@@ -807,7 +807,7 @@ pub(super) fn accept_external(
         .unwrap_or(Stored {
             document: document.clone(),
             revision,
-            canvas: [0.0, 0.0, 1200.0, 800.0],
+            canvas: crate::export::spec::default_page(),
             mode: "draw".into(),
             dark: false,
             brief: String::new(),

@@ -204,7 +204,7 @@ pub(super) fn open(s: &Service, args: &Value, client: &str) -> Result<Value, Val
     let brief = a.text("brief", 20_000, &mut p).unwrap_or_default();
     let size = a
         .pair("size", 50.0..=20_000.0, &mut p)
-        .unwrap_or([1200.0, 800.0]);
+        .unwrap_or_else(crate::export::spec::default_canvas_size);
     let paper = a.text("paper", 100, &mut p);
     let paper = paper.and_then(|v| match colour::parse(&v) {
         Some(v) if v != "auto" && v != "transparent" => Some(v),
@@ -537,7 +537,7 @@ fn write_copy(
     let mut document = plan.document;
     document.embed_assets = true;
     let mut draft = Draft::new(document, 0, Profile::Headless, Mode::Draw);
-    draft.canvas = [0.0, 0.0, 1200.0, 800.0];
+    draft.canvas = crate::export::spec::default_page();
     draft.paper = draft.document.meta.paper.clone();
     draft.assets.push(folder);
     save(&draft, dir, None)?;

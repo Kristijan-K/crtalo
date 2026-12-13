@@ -22,8 +22,70 @@ pub const MAX_SECONDS: f64 = 300.0;
 pub const MAX_SCENE_SECONDS: f64 = 300.0;
 /// The replay length used when the caller does not choose one.
 pub const DEFAULT_SECONDS: f64 = 8.0;
-/// The page the window exports with crop `page`; the headless service keeps its own canvas.
+/// The fallback page when no display size is reachable; prefer [default_page].
 pub const PAGE: [f32; 4] = [0.0, 0.0, 1200.0, 800.0];
+
+/// Bounds for a default canvas size, in world units: the same range `canvas_open` accepts.
+const MIN_DEFAULT_SIDE: f32 = 50.0;
+const MAX_DEFAULT_SIDE: f32 = 20_000.0;
+
+/// Parses a `CRTALO_CANVAS_SIZE` value (`WIDTHxHEIGHT`, also accepting `,` or space).
+fn parse_canvas_size(value: &str) -> Option<[f32; 2]> {
+    let mut parts = value
+        .split([',', 'x', 'X', ' '])
+        .filter(|part| !part.trim().is_empty());
+    let (w, h) = (parts.next()?, parts.next()?);
+    if parts.next().is_some() {
+        return None;
+    }
+    let size = [w.trim().parse().ok()?, h.trim().parse().ok()?];
+    (size[0] >= MIN_DEFAULT_SIDE
+        && size[0] <= MAX_DEFAULT_SIDE
+        && size[1] >= MIN_DEFAULT_SIDE
+        && size[1] <= MAX_DEFAULT_SIDE)
+        .then_some(size)
+}
+
+/// The primary monitor's size in pixels through X11, when an X display is reachable.
+/// XWayland counts: it reports the monitor the window system sees.
+fn monitor_size() -> Option<[f32; 2]> {
+    use x11rb::connection::Connection as _;
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let screen = conn.setup().roots.get(screen)?;
+    let size = [
+        screen.width_in_pixels as f32,
+        screen.height_in_pixels as f32,
+    ];
+    (size[0] >= MIN_DEFAULT_SIDE
+        && size[0] <= MAX_DEFAULT_SIDE
+        && size[1] >= MIN_DEFAULT_SIDE
+        && size[1] <= MAX_DEFAULT_SIDE)
+        .then_some(size)
+}
+
+/// The default canvas size for drawings that do not choose one: `CRTALO_CANVAS_SIZE`
+/// when it names a size, else the primary monitor's size when a display is reachable,
+/// else 1200x800. A new drawing fills its monitor, and exports of an empty drawing
+/// match the screen they are viewed on.
+pub fn default_canvas_size() -> [f32; 2] {
+    if let Ok(value) = std::env::var("CRTALO_CANVAS_SIZE")
+        && !value.trim().is_empty()
+    {
+        match parse_canvas_size(&value) {
+            Some(size) => return size,
+            None => eprintln!(
+                "Crtalo: ignoring CRTALO_CANVAS_SIZE {value:?}: expected WIDTHxHEIGHT within 50..=20000"
+            ),
+        }
+    }
+    monitor_size().unwrap_or([PAGE[2], PAGE[3]])
+}
+
+/// The default page rect: the default canvas size with its origin at zero.
+pub fn default_page() -> [f32; 4] {
+    let [w, h] = default_canvas_size();
+    [0.0, 0.0, w, h]
+}
 
 /// How the camera of a replay moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -572,6 +634,30 @@ mod tests {
         request.style = Style::Slides;
         request.seconds_explicit = false;
         request
+    }
+
+    #[test]
+    fn default_canvas_size_parses_width_by_height() {
+        assert_eq!(parse_canvas_size("1920x1200"), Some([1920.0, 1200.0]));
+        assert_eq!(parse_canvas_size("1920,1200"), Some([1920.0, 1200.0]));
+        assert_eq!(parse_canvas_size("1920 1200"), Some([1920.0, 1200.0]));
+        assert_eq!(parse_canvas_size(" 1920X1200 "), Some([1920.0, 1200.0]));
+        assert_eq!(parse_canvas_size("1200x800"), Some([1200.0, 800.0]));
+        assert_eq!(parse_canvas_size(""), None);
+        assert_eq!(parse_canvas_size("wide"), None);
+        assert_eq!(parse_canvas_size("1920x1200x2"), None);
+        assert_eq!(parse_canvas_size("10x800"), None);
+        assert_eq!(parse_canvas_size("1920x99999"), None);
+    }
+
+    #[test]
+    fn default_canvas_size_is_sane_wherever_it_comes_from() {
+        // Whatever provides it (override, monitor, fallback), the default is a
+        // usable canvas on every machine this test runs on.
+        let [w, h] = default_canvas_size();
+        assert!(w >= 50.0 && w <= 20_000.0, "{w}");
+        assert!(h >= 50.0 && h <= 20_000.0, "{h}");
+        assert_eq!(default_page(), [0.0, 0.0, w, h]);
     }
 
     #[test]

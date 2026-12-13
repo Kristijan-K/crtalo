@@ -525,7 +525,7 @@ impl Draft {
             } else {
                 Scope::default()
             },
-            canvas: [0.0, 0.0, 1200.0, 800.0],
+            canvas: crate::export::spec::default_page(),
             dark: false,
             paper: None,
             brief: String::new(),

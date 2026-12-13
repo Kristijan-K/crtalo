@@ -907,7 +907,7 @@ impl Shot<'_> {
             self.scope,
             self.crop,
             self.selection,
-            spec::PAGE,
+            spec::default_page(),
         );
         let target = if self.format.is_video() {
             plan::scope_video_target(
