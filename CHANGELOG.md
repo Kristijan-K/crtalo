@@ -10,6 +10,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Added
+
+- **Interface size setting.** Settings > Appearance offers 100%, 125%, 150% and 200% for the window chrome (panels, toolbar, dialogs, labels), for dense displays at 100% OS scaling. Canvas content keeps world units. Saves at once and persists across launches.
+
 ## [0.11.0] - 2026-12-13
 
 ### Changed

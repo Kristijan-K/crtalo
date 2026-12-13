@@ -41,6 +41,46 @@ impl AppState {
         changed
     }
 
+    /// The interface size multiplier for the window chrome, clamped to its valid
+    /// range. A corrupt or hand-edited settings file falls back to standard size
+    /// instead of shrinking the chrome away or blowing it up.
+    pub fn interface_scale(&self) -> f32 {
+        let scale = self.settings.interface_scale;
+        if scale.is_finite() {
+            scale.clamp(0.75, 2.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// The interface sizes Settings offers, as multipliers.
+    pub const INTERFACE_SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
+
+    /// Makes `scale` the interface size at once and saves it with the other settings.
+    /// Snapshots and canvas-only renders keep the setting in memory, like the other
+    /// switches, so tests and renders never touch the settings file.
+    pub fn choose_interface_scale(&mut self, scale: f32) {
+        if (self.settings.interface_scale - scale).abs() < f32::EPSILON {
+            return;
+        }
+        let scale = scale.clamp(0.75, 2.0);
+        if self.snapshot_only || self.canvas_only {
+            self.settings.interface_scale = scale;
+        } else {
+            let mut next = self.settings.clone();
+            next.interface_scale = scale;
+            match next.save() {
+                Ok(()) => self.settings = next,
+                Err(e) => {
+                    self.error = Some(format!("Settings: {e}"));
+                    return;
+                }
+            }
+        }
+        let percent = (self.interface_scale() * 100.0).round();
+        self.status = format!("Interface size: {percent:.0}%");
+    }
+
     /// Makes `choice` the theme at once and saves it with the other settings.
     pub fn choose_theme(&mut self, choice: ThemeChoice, tx: &mut Tx) {
         if *self.themes.choice() == choice {
@@ -58,5 +98,20 @@ impl AppState {
             }
             Err(e) => self.error = Some(format!("Settings: {e}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod interface_scale_tests {
+    #[test]
+    fn interface_scale_clamps_to_its_valid_range() {
+        let mut s = crate::app::tests::state();
+        assert_eq!(s.interface_scale(), 1.0);
+        for (setting, shown) in [(1.25, 1.25), (0.0, 0.75), (5.0, 2.0)] {
+            s.settings.interface_scale = setting;
+            assert_eq!(s.interface_scale(), shown, "setting {setting}");
+        }
+        s.settings.interface_scale = f32::NAN;
+        assert_eq!(s.interface_scale(), 1.0);
     }
 }

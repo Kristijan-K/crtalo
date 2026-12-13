@@ -33,7 +33,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     // Settings keeps desktop type sizes at any window size: the responsive chrome scale
     // that shrinks panel labels on a small window must not shrink this dialog's 13/12pt
     // body and label text. Reflow, wrapping and scrolling absorb small windows instead.
-    let unscaled = p.with_scale(1.0);
+    // The person's interface size still applies, so the dialog itself previews the choice.
+    let unscaled = p.with_scale(s.interface_scale());
     let p = if settings { &unscaled } else { p };
     // Settings keeps its familiar width (up to about 600pt when space permits).
     let width = if settings {
@@ -1345,7 +1346,49 @@ fn theme_section(s: &AppState, p: &Palette) -> El {
     if s.settings_theme_open {
         section = section.child(theme_chooser(s, p));
     }
+    section = section.child(interface_size_row(s, p));
     section
+}
+
+/// The interface size row: the chrome (panels, toolbar, dialogs, labels) renders at
+/// the chosen percentage of its standard size, for dense displays at 100% OS scaling.
+/// Canvas content keeps world units. Saves at once, like the other settings here.
+fn interface_size_row(s: &AppState, p: &Palette) -> El {
+    let current = s.interface_scale();
+    let mut options = row().gap(6.0).items_center();
+    for scale in AppState::INTERFACE_SCALES {
+        let percent = (scale * 100.0).round() as u32;
+        let active = (current - scale).abs() < f32::EPSILON;
+        options = options.child(
+            button(p, format!("{percent}%"), active)
+                .key(format!("settings-interface-{percent}"))
+                .label(format!("Interface size {percent}%"))
+                .help(
+                    "Magnify the panels, toolbar, dialogs and labels; canvas content is unaffected",
+                )
+                .on_press(move |s: &mut AppState| s.choose_interface_scale(scale)),
+        );
+    }
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(
+            col()
+                .gap(2.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .child(text("Interface size").font(type_::BODY).color(p.ink))
+                .child(
+                    small(
+                        p,
+                        "Panels, toolbar, dialogs and labels, as a percentage of standard size. Canvas content keeps world units. Saves at once.",
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
+        )
+        .child(options)
 }
 
 /// The expanded theme chooser: a search field over a bounded scrollable list of
@@ -1550,6 +1593,14 @@ mod settings_tests {
             !has(&rt, "theme-list") && !has(&rt, "settings-smart-snap"),
             "only the Appearance category is shown, with its chooser closed"
         );
+        for key in [
+            "settings-interface-100",
+            "settings-interface-125",
+            "settings-interface-150",
+            "settings-interface-200",
+        ] {
+            assert!(has(&rt, key), "{key} is missing from Appearance");
+        }
         for key in ["settings-tour", "settings-cancel", "settings-save"] {
             assert!(
                 inside(dialog, rect_of(&rt, key)),
@@ -1647,6 +1698,19 @@ mod settings_tests {
             }
             assert!(!has(&rt, absent), "{absent} is not shown in this category");
         }
+    }
+
+    #[test]
+    fn interface_size_choice_applies_at_once_without_touching_the_settings_file() {
+        let mut s = state();
+        // Snapshots keep settings in memory, so this click must not reach the disk.
+        s.snapshot_only = true;
+        s.modal = Modal::Settings;
+        let mut rt = rt_sized(s, 1200.0, 1600.0);
+        click(&mut rt, "settings-interface-150");
+        assert_eq!(rt.state.settings.interface_scale, 1.5);
+        assert_eq!(rt.state.interface_scale(), 1.5);
+        assert_eq!(rt.state.status, "Interface size: 150%");
     }
 
     #[test]
