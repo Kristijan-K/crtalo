@@ -20,7 +20,7 @@ Environment variables:
 | `CRTALO_BACKEND=auto` (default) | Use XWayland when a tablet is connected at launch and XWayland is available; otherwise native Wayland |
 | `CRTALO_BACKEND=x11` | Force XWayland (or X11) |
 | `CRTALO_BACKEND=wayland` | Keep native Wayland |
-| `CRTALO_PRESSURE=0` | Turn the stylus backend off. By default pressure, tilt and the eraser end are picked up automatically when a verified pen is present on XWayland (or X11) |
+| `CRTALO_PRESSURE=0` | Turn the stylus backend off. By default the eraser end is picked up automatically when a verified pen is present on XWayland (or X11); pressure/tilt events are captured in the backend queue with stroke integration pending |
 | `CRTALO_SCRIPT=1` | Enable the experimental headless `script` MCP tool (`1`, `true`, or `on`). Off by default |
 | `CRTALO_SCRIPT_ENGINE=ts\|rust` | Select the script engine explicitly (default: TS sidecar if Bun 1.4+ or Node 24+ is found, else Rust) |
 | `CRTALO_SCRIPT_RUNTIME=PATH` | Override the JS runtime executable used for the TS script engine |

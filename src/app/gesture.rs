@@ -1691,10 +1691,16 @@ impl AppState {
             });
             next.elements.extend(kept);
         }
-        let removed_refs: std::collections::HashSet<&str> =
+        // Both wholly removed ids and split originals no longer exist afterwards
+        // (split ones were replaced by fragments), so connectors bound to either
+        // must detach rather than dangle.
+        let mut gone: std::collections::HashSet<&str> =
             removed.iter().map(String::as_str).collect();
+        for id in &split {
+            gone.insert(id.as_str());
+        }
         for e in &mut next.elements {
-            if let Err(error) = crate::scene::detach_deleted(&before, e, &removed_refs) {
+            if let Err(error) = crate::scene::detach_deleted(&before, e, &gone) {
                 self.error = Some(error);
                 return;
             }

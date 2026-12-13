@@ -1015,12 +1015,14 @@ fn advanced_section(s: &AppState, p: &Palette) -> El {
 }
 
 /// Scripting & Automation, reported read-only: whether CRTALO_SCRIPT is on in this
-/// editor process and its engine setting. Free scripts in the Automation panel (and
-/// Ask AI's script tool) run in this window only when this process opted in with
-/// CRTALO_SCRIPT=1; recipes run by their Preview button here without any service.
+/// editor process and its engine setting. Free scripts in the Automation panel run
+/// in this window only when this process opted in with CRTALO_SCRIPT=1; Ask AI's
+/// script tool is on by default for agent runs (explicit off values turn it off).
+/// Recipes run by their Preview button here without any service.
 /// The copyable instructions cover both processes and enable nothing by themselves.
 fn scripting_block(p: &Palette) -> El {
     let on = crate::canvas_api::script::enabled();
+    let agent_on = crate::canvas_api::scoped_script::agent_enabled();
     let engine = crate::canvas_api::script::engine_setting();
     let engine_line = if engine.is_empty() {
         "engine: unset (TypeScript when a runtime is found, else the Rust fallback)".to_owned()
@@ -1028,8 +1030,9 @@ fn scripting_block(p: &Palette) -> El {
         format!("engine: CRTALO_SCRIPT_ENGINE={engine}")
     };
     let status = format!(
-        "This editor window: CRTALO_SCRIPT is {} in this process ({engine_line}).",
-        if on { "on" } else { "off" }
+        "This editor window: free scripts {} (CRTALO_SCRIPT {engine_line}); Ask AI's script tool {}.",
+        if on { "on" } else { "off" },
+        if agent_on { "on" } else { "off" }
     );
     col()
         .gap(6.0)
@@ -1043,7 +1046,7 @@ fn scripting_block(p: &Palette) -> El {
         .child(
             small(
                 p,
-                "The Automation panel (Ctrl+Alt+A, or Scripts at top right) runs PsychoScript in this window against a scoped preview: Run draws the proposal on the canvas, Apply lands it as one undo step, Discard throws it away. Free scripts need CRTALO_SCRIPT=1 for this editor process (relaunch Crtalo with it); built-in and saved recipes run by Preview here with no headless service. Engine: TypeScript by default (Bun 1.4+, Node 24+, or CRTALO_SCRIPT_RUNTIME) with a Rust fallback; CRTALO_SCRIPT_ENGINE=rust forces the fallback. It is not a sandbox: only run scripts you trust.",
+                "The Automation panel (Ctrl+Alt+A, or Scripts at top right) runs PsychoScript in this window against a scoped preview: Run draws the proposal on the canvas, Apply lands it as one undo step, Discard throws it away. Free scripts need CRTALO_SCRIPT=1 for this editor process (relaunch Crtalo with it); Ask AI's script tool is already on unless CRTALO_SCRIPT is an explicit off value (0/false/off/no). Built-in and saved recipes run by Preview here with no headless service. Engine: TypeScript by default (Bun 1.4+, Node 24+, or CRTALO_SCRIPT_RUNTIME) with a Rust fallback; CRTALO_SCRIPT_ENGINE=rust forces the fallback. It is not a sandbox: only run scripts you trust.",
             )
             .key("settings-scripting-guidance")
             .w_full()
@@ -1104,8 +1107,8 @@ fn scripting_launcher_note() -> &'static str {
 fn scripting_launcher_instructions() -> String {
     let tail = "Recipes in the Automation panel need neither: Preview runs them in this window. Engine: TypeScript by default (Bun 1.4+, Node 24+, or CRTALO_SCRIPT_RUNTIME) with the Rust fallback; CRTALO_SCRIPT_ENGINE=rust forces the fallback. Not a sandbox: enable only for code you trust.";
     let head =
-        "Crtalo scripting (off by default; opt in per process — nothing runs by copying this):";
-    let editor = "Editor window (free scripts in the Automation panel, and Ask AI's script tool): quit Crtalo, then relaunch it with: CRTALO_SCRIPT=1 crtalo";
+        "Crtalo scripting (free scripts off by default; Ask AI's script tool on by default — opt in or out per process, nothing runs by copying this):";
+    let editor = "Editor window (free scripts in the Automation panel need CRTALO_SCRIPT=1; Ask AI's script tool is already on unless CRTALO_SCRIPT is an explicit off value): quit Crtalo, then relaunch it with: CRTALO_SCRIPT=1 crtalo (free scripts) — or with CRTALO_SCRIPT=0 to turn Ask AI's script tool off and use the direct editing tools";
     let reload = "Then reload the agent chat's tool list so the script tool appears.";
     let service_head = "Headless service (script tool for agent chats):";
     if cfg!(target_os = "linux") {
@@ -1333,6 +1336,9 @@ fn theme_section(s: &AppState, p: &Palette) -> El {
                 .h(34.0)
                 .on_press(|s: &mut AppState| {
                     s.settings_theme_open = !s.settings_theme_open;
+                    if s.settings_theme_open {
+                        s.settings_theme_search = rune::TextEdit::new("");
+                    }
                 }),
             ),
     );
@@ -1374,6 +1380,7 @@ fn theme_chooser(s: &AppState, p: &Palette) -> El {
                 .single_line()
                 .placeholder("Search themes…", p.muted)
                 .on_edit(settings_theme_search_edit)
+                .on_input_key(close_theme_chooser_on_escape)
                 .caret(p.accent, p.wash)
                 .color(p.ink)
                 .w_full()
@@ -1387,6 +1394,22 @@ fn theme_chooser(s: &AppState, p: &Palette) -> El {
 
 fn settings_theme_search_edit(s: &mut AppState) -> &mut rune::TextEdit {
     &mut s.settings_theme_search
+}
+
+fn close_theme_chooser_on_escape(
+    s: &mut AppState,
+    ev: &rune::KeyEvent,
+    _tx: &mut rune::Tx,
+) -> bool {
+    if !matches!(ev.key, rune::Key::Escape) {
+        return false;
+    }
+    if s.settings_theme_open {
+        s.settings_theme_open = false;
+        s.settings_theme_search = rune::TextEdit::new("");
+        return true;
+    }
+    false
 }
 
 fn theme_row(p: &Palette, theme: &ThemeRow, active: bool) -> El {
@@ -1423,6 +1446,7 @@ fn theme_row(p: &Palette, theme: &ThemeRow, active: bool) -> El {
         .on_press_tx(move |s: &mut AppState, tx| {
             s.choose_theme(choice.clone(), tx);
             s.settings_theme_open = false;
+            s.settings_theme_search = rune::TextEdit::new("");
         })
         .child(swatches)
         .child(

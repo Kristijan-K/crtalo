@@ -946,6 +946,39 @@ fn propagate_styles_inner(document: &mut Document) -> Result<usize, String> {
         write_resolved(&mut e.style, r, &skip);
         if e.style != before {
             changed += 1;
+            // Keep the derivation snapshot in step with the re-resolution, or a
+            // merely re-styled part reads as a pending manual edit and a later
+            // Replace import is falsely refused. Only the fields this pass
+            // wrote are refreshed; skipped (overridden) fields keep their
+            // derivation so the recorded override still reads as one.
+            if let Some(link) = e.component.as_mut()
+                && let Some(base) = link.last_derived.as_deref_mut()
+            {
+                if !skip.stroke {
+                    base.style.stroke = e.style.stroke.clone();
+                }
+                if !skip.fill {
+                    base.style.fill = e.style.fill.clone();
+                }
+                if !skip.text_color {
+                    base.style.text_color = e.style.text_color.clone();
+                }
+                if !skip.stroke_width {
+                    base.style.stroke_width = e.style.stroke_width;
+                }
+                if !skip.opacity {
+                    base.style.opacity = e.style.opacity;
+                }
+                if !skip.font_size {
+                    base.style.font_size = e.style.font_size;
+                }
+                // Unconditional fields write_resolved always writes.
+                base.style.corner_radius = e.style.corner_radius;
+                base.style.dash = e.style.dash;
+                base.style.fill_style = e.style.fill_style;
+                base.style.font = e.style.font;
+                base.style.align = e.style.align;
+            }
         }
     }
     for m in &mut document.components {
@@ -2995,12 +3028,25 @@ fn replace_safety_blocker(
                             .unwrap_or(&t.id)
                     ));
                 }
+                let parent_group = group_key(e);
                 let external_child = document.elements.iter().any(|other| {
-                    other.parent.as_deref() == Some(e.id.as_str())
-                        && !other.component.as_ref().is_some_and(|l| {
-                            l.master_id == old.id
-                                && new_template_ids.contains(l.template_id.as_str())
-                        })
+                    if other.parent.as_deref() != Some(e.id.as_str()) {
+                        return false;
+                    }
+                    // A child that is itself a part of the same instance and whose
+                    // template is removed together with this parent disappears with
+                    // it: not an orphan, so not a blocker.
+                    if let Some(link) = &other.component
+                        && link.master_id == old.id
+                        && group_key(other) == parent_group
+                        && !new_template_ids.contains(link.template_id.as_str())
+                    {
+                        return false;
+                    }
+                    !other.component.as_ref().is_some_and(|l| {
+                        l.master_id == old.id
+                            && new_template_ids.contains(l.template_id.as_str())
+                    })
                 });
                 if external_child {
                     return Some(format!(

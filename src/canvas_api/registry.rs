@@ -822,6 +822,12 @@ pub fn script_listed(profile: Profile) -> bool {
 
 fn build(profile: Profile, opts: BuildOpts) -> Vec<Value> {
     let mut out = Vec::new();
+    // Script-first is only a narrowing while the script tool is listed: with
+    // CRTALO_SCRIPT set to an explicit off value the editor would otherwise
+    // advertise zero editing tools (direct edits stripped, script gated off),
+    // stranding Ask AI. Fall back to the full advertised surface then, like
+    // the compact headless fallback does.
+    let script_first = profile == Profile::Editor && opts.include_script;
     for entry in ENTRIES {
         if !advertised(entry, profile) {
             continue;
@@ -830,7 +836,7 @@ fn build(profile: Profile, opts: BuildOpts) -> Vec<Value> {
         // controls directly, and every edit goes through the scoped `script`
         // tool as canvas.<tool> calls. The `script` entry itself still passes
         // through its gate below.
-        if profile == Profile::Editor
+        if script_first
             && !EDITOR_DIRECT.contains(&entry.name)
             && !matches!(entry.headless, HeadlessRoute::Script)
         {
@@ -1099,8 +1105,10 @@ pub fn capabilities(profile: Profile, mode: Mode) -> Value {
     };
     // The gates, for the process this answer is generated in. A headless run
     // executes in the service process; an editor or live run executes
-    // through the scoped runner in this (window/editor) process, whose gate
-    // is scoped_script::enabled (the same CRTALO_SCRIPT switch in production).
+    // through the scoped runner in this (window/editor) process, whose agent
+    // gate is scoped_script::agent_enabled (on by default, explicit off to
+    // disable) — the same gate script_listed uses, so capabilities and the
+    // advertised tool list agree.
     let (gateway_enabled, window_enabled, executor, executor_on): (
         Option<bool>,
         Option<bool>,
@@ -1112,11 +1120,11 @@ pub fn capabilities(profile: Profile, mode: Mode) -> Value {
             (Some(on), None, "service", on)
         }
         Profile::Editor => {
-            let on = super::scoped_script::enabled();
+            let on = super::scoped_script::agent_enabled();
             (Some(on), None, "editor", on)
         }
         Profile::Live => {
-            let on = super::scoped_script::enabled();
+            let on = super::scoped_script::agent_enabled();
             (None, Some(on), "window", on)
         }
     };

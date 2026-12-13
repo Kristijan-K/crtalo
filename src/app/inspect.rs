@@ -690,6 +690,37 @@ impl AppState {
         (target, options)
     }
 
+    /// Judging settings frozen at scan time, without scope filters, for inspector-repair
+    /// revalidation and completion reporting. Scope (`only_ids`/`region`) is deliberately
+    /// dropped: a selection/region change or a finding preview while a repair is queued
+    /// must not filter its own finding out and read as "no longer there". Truncation is
+    /// checked by callers, like the manual fix preview does.
+    fn revalidate_options(&self, target: InspectTarget) -> InspectOptions {
+        let panel = &self.inspect;
+        let (export_width, export_height) = (
+            panel.scanned_export_size.0.map(f32::from_bits),
+            panel.scanned_export_size.1.map(f32::from_bits),
+        );
+        // Fall back to the live judging settings only when no scan has frozen any yet.
+        let (dark, paper) = if panel.report.is_some() {
+            (panel.scanned_dark, panel.scanned_paper.clone())
+        } else {
+            (
+                self.dark.get(),
+                self.store.document.meta.paper.clone(),
+            )
+        };
+        // Keep the report's target; callers pass tag.target explicitly.
+        let _ = target;
+        crate::canvas_api::inspect::InspectOptions {
+            dark,
+            paper,
+            export_width,
+            export_height,
+            ..crate::canvas_api::inspect::InspectOptions::default()
+        }
+    }
+
     /// Build and verify a fix for `finding` on a clone of the live drawing.
     /// Ok(preview) only when the clone inspection proves the finding clears,
     /// what is drawn actually changes, and no new blocking finding appears;
@@ -1098,6 +1129,9 @@ impl AppState {
         let affected_set: HashSet<&str> = affected.iter().map(String::as_str).collect();
         let mut dependent_set: HashSet<String> = HashSet::new();
         for e in &doc.elements {
+            if affected_set.contains(e.id.as_str()) {
+                continue;
+            }
             let bound = matches!(e.kind.as_str(), "arrow" | "line")
                 && e.bindings.as_ref().is_some_and(|b| {
                     [&b.start_id, &b.end_id]
@@ -1278,14 +1312,27 @@ impl AppState {
             ids: plan.affected.clone(),
             rect: plan.rect,
         };
-        let mode = crate::ai::Mode::guess(&prompt);
+        // Repairs are Tidy work by construction: guessing a mode from the prompt would let
+        // untrusted canvas text/labels (e.g. "callout", "diagram") narrow the repair toolset.
+        let mode = crate::ai::Mode::Tidy;
         let model = self.ai_panel.ask_model.trim().to_owned();
+        let claim = match self.queue_job(mode, prompt, area, model, Some(tag)) {
+            None => {
+                self.inspect.message =
+                    "Ask AI to fix could not start: its area is already being worked on.".into();
+                return false;
+            }
+            Some(claim) => claim,
+        };
+        // queue_job reports Some even when start_job already ended the job as failed
+        // (revalidation, offline client): report_inspect_fix already set the failure
+        // message via end_job, so keep it instead of masking it with "queued".
         if self
-            .queue_job(mode, prompt, area, model, Some(tag))
-            .is_none()
+            .jobs
+            .iter()
+            .find(|j| j.claim == claim)
+            .is_some_and(|j| matches!(j.state, JobState::Failed { .. }))
         {
-            self.inspect.message =
-                "Ask AI to fix could not start: its area is already being worked on.".into();
             return false;
         }
         self.inspect.message = format!(
@@ -1314,8 +1361,14 @@ impl AppState {
         if self.versions.preview.is_some() {
             return Err("Close the version preview to edit".into());
         }
-        let (_, options) = self.scanned_options();
+        let options = self.revalidate_options(tag.target);
         let fresh = inspect_document_for_target(&self.store.document, tag.target, &options);
+        if fresh.truncated {
+            return Err(
+                "The inspection was truncated, so Ask AI to fix cannot be verified complete; narrow the scope or refresh before running it."
+                    .into(),
+            );
+        }
         if !fresh
             .findings
             .iter()
@@ -1352,8 +1405,17 @@ impl AppState {
     pub(super) fn report_inspect_fix(&mut self, tag: &InspectFix, state: &JobState) {
         match state {
             JobState::Done { changed: true, .. } => {
-                let (_, options) = self.scanned_options();
+                let options = self.revalidate_options(tag.target);
                 let fresh = inspect_document_for_target(&self.store.document, tag.target, &options);
+                if fresh.truncated {
+                    self.run_inspect();
+                    self.inspect.message = format!(
+                        "Ask AI to fix changed the drawing, but the check was truncated so {} on {} cannot be verified complete; narrow the scope or refresh.",
+                        tag.code,
+                        tag.ids.join(", ")
+                    );
+                    return;
+                }
                 let still_present = fresh
                     .findings
                     .iter()

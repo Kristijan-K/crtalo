@@ -845,15 +845,29 @@ impl AppState {
         // finished thumbnail repaints the card without any other wake-up. Snapshot and
         // canvas-only runs never prepare them: the thumbnail worker draws through a
         // headless subprocess of this program, which must not recurse into preparing
-        // previews of its own.
+        // previews of its own. While the card is hidden its worker is cancelled so a
+        // dismissed card never keeps drawing thumbnails in the background.
         if self.quick_start_visible() && !self.snapshot_only && !self.canvas_only {
-            self.ensure_quick_start_previews();
+            // Stat the recents at most once a second: quick_start_signature hits the
+            // filesystem (is_file per recent), which is wasteful every poll tick.
+            let due = self
+                .quick_start_last_stat
+                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1));
+            if due {
+                self.quick_start_last_stat = Some(std::time::Instant::now());
+                self.ensure_quick_start_previews();
+            }
             let progress = Self::preview_progress(
                 &self.quick_start_previews,
                 self.quick_start_thumbs.as_ref(),
             );
             changed |= progress != self.quick_start_thumbs_seen;
             self.quick_start_thumbs_seen = progress;
+        } else if let Some(cancel) = self.quick_start_thumb_cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Release);
+            self.quick_start_previews.clear();
+            self.quick_start_preview_sig = None;
+            self.quick_start_thumbs_seen = 0;
         }
         changed
     }

@@ -577,6 +577,14 @@ fn claim_scope(mode: Mode, selection: &[String], claim: Option<&ClaimInfo>) -> S
     if whole_claim && mode != Mode::Annotate {
         scope.edit = Edit::All;
     }
+    // No claim at all is never a whole claim: Tidy with an empty selection would
+    // otherwise come back as Edit::All (see Mode::scope) and read as whole-canvas
+    // permission until the window-side refusal at commit. Keep it selection-bounded —
+    // empty means it changes nothing — as the doc comment promises.
+    if claim.is_none() && mode == Mode::Tidy && selection.is_empty() {
+        scope.edit = Edit::Only(Default::default());
+        scope.add = false;
+    }
     scope.within(rect)
 }
 

@@ -105,7 +105,8 @@ impl AppState {
     }
 
     /// Pick a model for this ask only, keeping a variant the new model also offers.
-    /// Never touches the saved settings.
+    /// Never touches the saved settings. Keeps the picker open when the new model
+    /// offers reasoning variants, so they can be picked next; otherwise closes it.
     pub fn pick_ask_model(&mut self, id: &str) {
         let base = id.split('#').next().unwrap_or(id);
         let previous = self
@@ -124,8 +125,10 @@ impl AppState {
             Some(variant) => format!("{base}#{variant}"),
             None => base.to_owned(),
         };
-        self.ai_panel.ask_picker_open = false;
-        self.ai_panel.ask_search = TextEdit::new("");
+        if variants.is_empty() {
+            self.ai_panel.ask_picker_open = false;
+            self.ai_panel.ask_search = TextEdit::new("");
+        }
     }
 
     /// Use the server/agent default for this ask only.

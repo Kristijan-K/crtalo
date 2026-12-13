@@ -427,10 +427,15 @@ impl Client {
         let id = format!("ses_{}", Uuid::new_v4().simple());
         let mut session_settings = self.settings.clone();
         // The Ask panel's per-ask model rides on the request; it never changes saved settings.
-        if session_settings.agent == Agent::OpenCode {
-            session_settings.model = request.model.trim().to_owned();
-        } else {
-            session_settings.agent_model = request.model.trim().to_owned();
+        // An empty request model means "the saved default": keep the stored Settings model
+        // (service prompt_document and smoke pass String::new() for exactly this).
+        let asked = request.model.trim();
+        if !asked.is_empty() {
+            if session_settings.agent == Agent::OpenCode {
+                session_settings.model = asked.to_owned();
+            } else {
+                session_settings.agent_model = asked.to_owned();
+            }
         }
         let session = Session {
             settings: session_settings,

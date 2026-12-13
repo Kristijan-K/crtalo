@@ -313,6 +313,9 @@ pub struct AppState {
     /// and cancels the previous background worker.
     pub(super) quick_start_preview_sig: Option<files::QuickStartPreviewSig>,
     pub(super) quick_start_thumb_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Last time the quick-start recents were statted for thumbnail freshness; the
+    /// existence check runs at most once a second, not every poll tick.
+    pub(super) quick_start_last_stat: Option<std::time::Instant>,
     /// The Settings category on show (0 = Appearance). Window state only.
     pub settings_section: usize,
     /// Whether Settings' theme chooser is expanded.
@@ -663,6 +666,7 @@ impl AppState {
             quick_start_thumbs_seen: 0,
             quick_start_preview_sig: None,
             quick_start_thumb_cancel: None,
+            quick_start_last_stat: None,
             settings_section: 0,
             settings_theme_open: false,
             settings_theme_search: TextEdit::new(""),

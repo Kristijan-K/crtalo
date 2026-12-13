@@ -98,6 +98,7 @@ pub(crate) fn state() -> AppState {
         quick_start_thumbs_seen: 0,
         quick_start_preview_sig: None,
         quick_start_thumb_cancel: None,
+        quick_start_last_stat: None,
         settings_section: 0,
         settings_theme_open: false,
         settings_theme_search: TextEdit::new(""),

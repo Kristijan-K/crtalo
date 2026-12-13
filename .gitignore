@@ -4,3 +4,5 @@
 *.rune-canvas.json.tmp
 # Demo drawings are inputs to tests and recordings: keep them.
 !/demo/**/*.rune-canvas.json
+# Local Crtalo drawings/state (per-canvas working files).
+/.crtalo/

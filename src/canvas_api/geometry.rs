@@ -223,11 +223,14 @@ pub fn flatten(path: &BezPath) -> Vec<Point> {
     out
 }
 
-/// The pen-down lines of an element in world coordinates.
+/// The pen-down lines of an element in world coordinates. Bound connectors resolve
+/// through their targets: both `arrow` and `line` use the resolved path when bound,
+/// so moving stored coordinates alone leaves this unchanged (the no-op guard).
 pub fn lines(document: &Document, e: &Element) -> Vec<Vec<Point>> {
     let world = |p: &Point| [e.x + p[0], e.y + p[1]];
     match e.kind.as_str() {
         "arrow" => vec![arrow_points(document, e)],
+        "line" if e.bindings.is_some() => vec![arrow_points(document, e)],
         "freehand" | "line" => {
             if let Some(path) = e.d.as_deref().and_then(|d| BezPath::from_svg(d).ok()) {
                 return subpaths(&path)

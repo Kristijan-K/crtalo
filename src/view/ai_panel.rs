@@ -568,6 +568,7 @@ fn ask_model_dropdown(s: &AppState, p: &Palette) -> El {
             p.muted,
         )
         .on_edit(ai_ask_search_edit)
+        .on_input_key(close_ask_picker_on_escape)
         .caret(p.accent, p.wash)
         .color(p.ink)
         .w_full()
@@ -701,6 +702,24 @@ fn close_on_escape(s: &mut AppState, ev: &rune::KeyEvent, _tx: &mut rune::Tx) ->
     }
     s.close_ai_panel();
     true
+}
+
+/// Escape in the model filter closes the picker, not the whole panel; the field
+/// would otherwise only drop its focus while the dropdown stays open.
+fn close_ask_picker_on_escape(
+    s: &mut AppState,
+    ev: &rune::KeyEvent,
+    _tx: &mut rune::Tx,
+) -> bool {
+    if !matches!(ev.key, Key::Escape) {
+        return false;
+    }
+    if s.ai_panel.ask_picker_open {
+        s.ai_panel.ask_picker_open = false;
+        s.ai_panel.ask_search = rune::TextEdit::new("");
+        return true;
+    }
+    false
 }
 
 #[cfg(test)]

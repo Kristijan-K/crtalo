@@ -191,11 +191,16 @@ pub fn paths(index: &Index, e: &Element) -> Vec<Vec<Point>> {
     {
         // `svg_path` drops a lone move, but the ink engine draws it as a dot at that point, so
         // geometry (bounds, hit-testing, culling) must see the same dot. A mixed path keeps the
-        // strokes above and drops its lone moves, exactly as the ink engine does.
+        // strokes above and drops its lone moves, exactly as the ink engine does. The fallback
+        // keeps svg_path's 1e6 coordinate cap (ink allows up to 1e7): larger coordinates stay
+        // rejected rather than re-entering through this path.
         strokes = flat
             .into_iter()
             .map(|s| s.points)
-            .filter(|p| !p.is_empty() && p.iter().flatten().all(|n| n.is_finite()))
+            .filter(|p| {
+                !p.is_empty()
+                    && p.iter().flatten().all(|n| n.is_finite() && n.abs() <= 1_000_000.0)
+            })
             .collect();
     }
     for p in strokes.iter_mut().flatten() {

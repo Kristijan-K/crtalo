@@ -41,11 +41,18 @@
 //!   for the same stylus — that duplicate is the false stroke this design exists to avoid. While a
 //!   stylus stroke from this stream is active, ignore `Drag` points; non-stylus drags (mouse,
 //!   touch) never appear here and keep today's routing untouched.
-//! * `contact` is true when the tip is down in that event (primary button held or pressure above
-//!   zero); `Press`/`Release` kinds are authoritative for stroke boundaries regardless.
-//! * `pressure_for`/`tilt_for` below are the transitional shim for the not-yet-rewired gesture code:
-//!   they return nothing rather than resuming timestamp guessing. Once the gesture layer consumes
-//!   [`take_events`], delete them and their call sites.
+//! * `contact` is true when the tip is down in that event; for `Press`/`Release` of button 1 the
+//!   transition itself is authoritative (XI2 masks carry pre-event state), otherwise primary
+//!   button held or pressure above zero.
+//! * Current status: the backend queues coherent events and the eraser end works through
+//!   `eraser_down()`; `take_events` is not yet consumed by gestures, so strokes keep their
+//!   tool width for now. `pressure_for`/`tilt_for` below are the transitional shim for the
+//!   not-yet-rewired gesture code: they return nothing rather than resuming timestamp
+//!   guessing. Once the gesture layer consumes [`take_events`], delete them and their
+//!   call sites.
+//!
+//! The queue is bounded (`QUEUE_CAPACITY`, oldest dropped and counted): an undrained backend
+//! never grows without bound; `dropped_events()` reports how many stale hover events were shed.
 //!
 //! Native Wayland's tablet protocol remains a future goal (Rune's Wayland seat has no tablet
 //! support); until then the XWayland path in `linux_backend` is the bridge, and this backend rides
@@ -149,6 +156,10 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static STOP: AtomicBool = AtomicBool::new(false);
 /// The X window the live reader is scoped to, or 0.
 static WINDOW_ID: AtomicU32 = AtomicU32::new(0);
+/// Reader generation: incremented on every detach/attach so a stale reader that wakes
+/// late can never clobber the next generation's ACTIVE/WINDOW_ID/ERASER_DOWN, and its
+/// late events are dropped instead of emitted.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Appends `event`, dropping the oldest queued events past the bound (counted, never silent).
 fn push_event(queue: &mut VecDeque<StylusEvent>, mut dropped: u64, event: StylusEvent) -> u64 {
@@ -271,17 +282,37 @@ fn tilt_value(tilt: [f32; 2]) -> Option<[f32; 2]> {
         .then(|| tilt.map(|c| c.clamp(-1.0, 1.0)))
 }
 
-/// Whether an XI2 button mask has the primary (button 1) down. XI2 masks are zero-based: bit 0 of
-/// the first word is button 1.
+/// Whether an XI2 button mask has the primary (button 1) down. XI2 BUTTONMASK is
+/// `(1 << button number)`, so button 1 is bit 1 (`0b10`), not bit 0.
 #[cfg(any(target_os = "linux", test))]
 fn primary_down(button_mask: &[u32]) -> bool {
-    button_mask.first().is_some_and(|w| w & 1 != 0)
+    button_mask.first().is_some_and(|w| w & (1 << 1) != 0)
 }
 
 /// Whether the tip is touching: primary button held, or pressure above zero in this same event.
 #[cfg(any(target_os = "linux", test))]
 fn contact(pressure: Option<f32>, button_mask: &[u32]) -> bool {
     primary_down(button_mask) || pressure.is_some_and(|p| p > 0.0)
+}
+
+/// Contact for a button transition. XI2 button masks carry the state *before* the
+/// event, so the mask alone misreads both edges once the bit index is fixed: a
+/// `Press{button:1}` with 0 pressure would read as no contact, and a
+/// `Release{button:1}` would still read as contact until the next hover. The
+/// transition itself is authoritative for button 1; other buttons leave tip
+/// contact to the mask/pressure of the same event.
+#[cfg(any(target_os = "linux", test))]
+fn contact_for_button(
+    pressed: bool,
+    button: u32,
+    pressure: Option<f32>,
+    button_mask: &[u32],
+) -> bool {
+    if button == 1 {
+        pressed
+    } else {
+        contact(pressure, button_mask)
+    }
 }
 
 // ---------- device verification (pure) ------------------------------------------
@@ -505,7 +536,7 @@ fn button_event(
         y,
         pressure,
         tilt,
-        contact: contact(pressure, button_mask),
+        contact: contact_for_button(pressed, button, pressure, button_mask),
         mods,
     }
 }
@@ -554,9 +585,13 @@ pub fn attach(window: &rune::WindowHandle) {
     let _ = window;
 }
 
-/// Detaches the backend (on_window_released): the reader stops at its next event, the eraser state
-/// clears, and queued events are dropped rather than delivered stale after the window is gone.
+/// Detaches the backend (on_window_released): the reader stops at its next poll,
+/// the eraser state clears, and queued events are dropped rather than delivered
+/// stale after the window is gone.
 pub fn detach() {
+    // Bump the generation so a still-blocked old reader can never clobber the next
+    // attach's ACTIVE/WINDOW_ID/ERASER_DOWN when it finally wakes.
+    GENERATION.fetch_add(1, Ordering::Relaxed);
     STOP.store(true, Ordering::Relaxed);
     ACTIVE.store(false, Ordering::Relaxed);
     WINDOW_ID.store(0, Ordering::Relaxed);
@@ -588,24 +623,54 @@ fn attach_linux(window: &rune::WindowHandle) {
     if WINDOW_ID.load(Ordering::Relaxed) == window_id && ACTIVE.load(Ordering::Relaxed) {
         return;
     }
+    // A previous reader may still be blocked in its poll loop: retire it by generation
+    // before starting the next one, so only the newest thread may publish state/events.
+    GENERATION.fetch_add(1, Ordering::Relaxed);
+    let generation = GENERATION.load(Ordering::Relaxed);
     STOP.store(false, Ordering::Relaxed);
     WINDOW_ID.store(window_id, Ordering::Relaxed);
-    std::thread::spawn(move || read_window(window_id));
+    std::thread::spawn(move || read_window(window_id, generation));
 }
 
 /// The reader thread: own X connection, verified devices, events selected on the one window.
 /// Exits inert (no selection, `ACTIVE` false) unless at least one device verifies.
 #[cfg(target_os = "linux")]
-fn read_window(window_id: u32) {
+fn read_window(window_id: u32, generation: u64) {
     use x11rb::connection::Connection as _;
     use x11rb::protocol::Event;
     use x11rb::protocol::xinput::{self, ConnectionExt as _};
 
+    let is_current = || {
+        GENERATION.load(Ordering::Relaxed) == generation
+            && !STOP.load(Ordering::Relaxed)
+            && WINDOW_ID.load(Ordering::Relaxed) == window_id
+    };
+    let clear_if_current = || {
+        if GENERATION.load(Ordering::Relaxed) == generation {
+            ACTIVE.store(false, Ordering::Relaxed);
+            ERASER_DOWN.store(false, Ordering::Relaxed);
+            if WINDOW_ID.load(Ordering::Relaxed) == window_id {
+                WINDOW_ID.store(0, Ordering::Relaxed);
+            }
+        }
+    };
+
     let Ok((conn, _screen)) = x11rb::connect(None) else {
         eprintln!("Crtalo: stylus backend needs an X server; continuing without it");
-        WINDOW_ID.store(0, Ordering::Relaxed);
+        clear_if_current();
         return;
     };
+    // XI2 servers only deliver XI2 events after the client negotiates a 2.x version.
+    let version_ok = conn
+        .xinput_xi_query_version(2, 0)
+        .ok()
+        .and_then(|c| c.reply().ok())
+        .is_some_and(|r| r.major_version >= 2);
+    if !version_ok {
+        eprintln!("Crtalo: X server refused XInput2 2.0; pen pressure stays off");
+        clear_if_current();
+        return;
+    }
     let labels = Labels {
         x: atom(&conn, b"Abs X"),
         y: atom(&conn, b"Abs Y"),
@@ -618,7 +683,7 @@ fn read_window(window_id: u32) {
         .map(|c| c.reply())
     else {
         eprintln!("Crtalo: stylus backend could not query XInput2 devices; continuing without it");
-        WINDOW_ID.store(0, Ordering::Relaxed);
+        clear_if_current();
         return;
     };
     let devices: Vec<Device> = reply
@@ -662,7 +727,7 @@ fn read_window(window_id: u32) {
     if verified.is_empty() {
         // Not verified, not enabled: mouse and touch keep exactly today's routing.
         eprintln!("Crtalo: no verified stylus device on this X server; pen pressure stays off");
-        WINDOW_ID.store(0, Ordering::Relaxed);
+        clear_if_current();
         return;
     }
     // Window-scoped, device-scoped selection on Crtalo's own window. No raw masks, no root.
@@ -688,10 +753,14 @@ fn read_window(window_id: u32) {
         eprintln!(
             "Crtalo: could not select stylus events on the Crtalo window; continuing without them"
         );
-        WINDOW_ID.store(0, Ordering::Relaxed);
+        clear_if_current();
         return;
     }
     let _ = conn.flush();
+    if !is_current() {
+        // Retired while selecting (detach/attach raced us): leave the new generation alone.
+        return;
+    }
     eprintln!(
         "Crtalo: stylus backend active for {} verified device(s)",
         verified.len()
@@ -700,6 +769,10 @@ fn read_window(window_id: u32) {
 
     let mut seq: u64 = 0;
     let emit = |event: StylusEvent| {
+        // A retired generation drops its late events rather than waking the new window.
+        if GENERATION.load(Ordering::Relaxed) != generation {
+            return;
+        }
         if event.tool == ToolKind::Eraser {
             ERASER_DOWN.store(event.contact, Ordering::Relaxed);
         }
@@ -708,9 +781,21 @@ fn read_window(window_id: u32) {
             DROPPED.store(push_event(&mut queue, dropped, event), Ordering::Relaxed);
         }
     };
-    while !STOP.load(Ordering::Relaxed)
-        && let Ok(event) = conn.wait_for_event()
-    {
+    // Poll so detach/attach retires promptly: wait_for_event would block this thread's
+    // separate X connection forever, leaking a reader per detach and letting an exiting
+    // old thread clobber the next generation's ACTIVE/WINDOW_ID.
+    loop {
+        if !is_current() {
+            break;
+        }
+        let event = match conn.poll_for_event() {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                continue;
+            }
+            Err(_) => break,
+        };
         let next = |seq: &mut u64| {
             *seq += 1;
             *seq
@@ -805,9 +890,8 @@ fn read_window(window_id: u32) {
         }
     }
     // The window or connection is gone: no release will come, so nothing is down any more.
-    ACTIVE.store(false, Ordering::Relaxed);
-    ERASER_DOWN.store(false, Ordering::Relaxed);
-    WINDOW_ID.store(0, Ordering::Relaxed);
+    // Only the current generation clears shared state; a retired reader leaves the next one alone.
+    clear_if_current();
 }
 
 /// The server's id for an atom name, or 0 when it cannot be had.
@@ -1033,14 +1117,15 @@ mod tests {
 
     #[test]
     fn contact_follows_the_primary_button_or_pressure_in_the_same_event() {
-        // Button 1 held (XI2 button mask bit 0), pressure reporting zero: still contact.
-        let event = motion_event(&tip(), 1, 10, 0.0, 0.0, &[0b100], &[0.0], &[1], 0);
+        // Button 1 held (XI2 BUTTONMASK bit 1 = 0b10), pressure reporting zero: still contact.
+        let event = motion_event(&tip(), 1, 10, 0.0, 0.0, &[0b100], &[0.0], &[0b10], 0);
         assert!(event.contact);
-        // A different button (bit 1) alone is not tip contact.
-        let event = motion_event(&tip(), 2, 11, 0.0, 0.0, &[0b100], &[0.0], &[0b10], 0);
+        // A different button (button 2 = bit 2) alone is not tip contact.
+        let event = motion_event(&tip(), 2, 11, 0.0, 0.0, &[0b100], &[0.0], &[0b100], 0);
         assert!(!event.contact);
-        assert!(primary_down(&[1]));
-        assert!(!primary_down(&[0b10]));
+        assert!(primary_down(&[0b10]));
+        assert!(!primary_down(&[0b100]));
+        assert!(!primary_down(&[1]), "bit 0 is no button (BUTTONMASK is 1 << n)");
         assert!(!primary_down(&[]));
     }
 
@@ -1055,7 +1140,7 @@ mod tests {
             0.0,
             &[0b01100],
             &[2047.0, 90.0],
-            &[1],
+            &[0b10],
             0,
         );
         assert_eq!(event.pressure, Some(1.0));
@@ -1066,11 +1151,16 @@ mod tests {
     fn button_transitions_carry_their_button_and_the_same_events_axes() {
         let mask = [0b11100];
         let values = [2047.0, 0.0, 0.0];
-        let down = button_event(&tip(), 3, true, 1, 99, 10.0, 20.0, &mask, &values, &[1], 1);
+        // Pre-event mask: nothing held before a tip press, even with pressure present.
+        let down = button_event(&tip(), 3, true, 1, 99, 10.0, 20.0, &mask, &values, &[0], 1);
         assert_eq!(down.kind, StylusKind::Press { button: 1 });
         assert_eq!(down.pressure, Some(1.0));
         assert!(down.contact);
         assert_eq!((down.x, down.y), (10.0, 20.0));
+        // A tip press with zero pressure is still contact: the transition is authoritative.
+        let down_dry = button_event(&tip(), 6, true, 1, 99, 10.0, 20.0, &[0b100], &[0.0], &[0], 1);
+        assert!(down_dry.contact);
+        // Pre-event mask still shows button 1 held before its release: the release ends contact.
         let up = button_event(
             &tip(),
             4,
@@ -1081,24 +1171,29 @@ mod tests {
             20.0,
             &mask,
             &values,
-            &[0],
+            &[0b10],
             1,
         );
         assert_eq!(up.kind, StylusKind::Release { button: 1 });
+        assert!(!up.contact, "release ends contact despite the pre-event mask");
         // A barrel button transition is reported as itself, not as tip contact.
-        let barrel = button_event(&tip(), 5, true, 2, 130, 10.0, 20.0, &[0], &[], &[0b10], 0);
+        let barrel = button_event(&tip(), 5, true, 2, 130, 10.0, 20.0, &[0], &[], &[0b100], 0);
         assert_eq!(barrel.kind, StylusKind::Press { button: 2 });
         assert!(!barrel.contact);
+        // A barrel release while the tip is held leaves tip contact alone.
+        let barrel_up_while_down =
+            button_event(&tip(), 7, false, 2, 131, 10.0, 20.0, &[0], &[], &[0b110], 0);
+        assert!(barrel_up_while_down.contact);
     }
 
     #[test]
     fn leaving_ends_contact_and_entering_preserves_a_held_button() {
         let device = tip();
-        let left = boundary_event(&device, 1, false, 10, 5.0, 6.0, &[1], 0);
+        let left = boundary_event(&device, 1, false, 10, 5.0, 6.0, &[0b10], 0);
         assert_eq!(left.kind, StylusKind::Leave);
         assert!(!left.contact);
         assert_eq!(left.pressure, None);
-        let entered = boundary_event(&device, 2, true, 11, 5.0, 6.0, &[1], 0);
+        let entered = boundary_event(&device, 2, true, 11, 5.0, 6.0, &[0b10], 0);
         assert_eq!(entered.kind, StylusKind::Enter);
         assert!(entered.contact);
     }

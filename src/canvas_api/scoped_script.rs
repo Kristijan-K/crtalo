@@ -6,7 +6,7 @@
 //! Safety shape, all enforced here rather than by the program:
 //! - two gates: agent sessions (the in-app Ask AI run and live window chats, marked
 //!   with `for_agent`) run by default and are turned off only by an explicit off value
-//!   in CRTALO_SCRIPT (anything but `1`/`true`/`on`); plain sessions (the Automation panel's
+//!   in CRTALO_SCRIPT (`0`/`false`/`off`/`no`); plain sessions (the Automation panel's
 //!   free-form scripts) keep the CRTALO_SCRIPT=1 opt-in (script::enabled()). A call
 //!   while its gate is off changes nothing;
 //! - the draft is the caller's existing draft, so its scope (selection/owned/region, or the
@@ -74,10 +74,11 @@ pub fn enabled() -> bool {
 /// Agents get `script` by default — it is their batched editing surface, confined to
 /// the draft, its scope and locks — and the owner turns it off only by setting
 /// CRTALO_SCRIPT to an explicit off value (`0`, `false`, `off` or `no`). Unset means
-/// on; `1`/`true`/`on` mean on, as everywhere. The Automation panel's free-form
-/// scripts are not agent sessions and keep the plain opt-in above (`enabled()`), so
-/// defaulting agents on does not reopen that hidden panel surface. Test overrides
-/// (force_scoped_on, then this thread's script::force_enabled) win over the environment.
+/// on, as does any other value (including `1`/`true`/`on`/`yes`/empty). The Automation
+/// panel's free-form scripts are not agent sessions and keep the plain opt-in above
+/// (`enabled()`), so defaulting agents on does not reopen that hidden panel surface.
+/// Test overrides (force_scoped_on, then this thread's script::force_enabled) win
+/// over the environment.
 pub fn agent_enabled() -> bool {
     #[cfg(test)]
     {
@@ -92,9 +93,9 @@ pub fn agent_enabled() -> bool {
     }
     match std::env::var("CRTALO_SCRIPT") {
         Err(_) => true,
-        Ok(value) => matches!(
+        Ok(value) => !matches!(
             value.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "on"
+            "0" | "false" | "off" | "no"
         ),
     }
 }

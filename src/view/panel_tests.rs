@@ -2322,7 +2322,6 @@ fn the_ai_panel_model_chip_opens_a_per_ask_picker() {
     assert!(has(&rt, "ai-panel-model"));
     click(&mut rt, "ai-panel-model");
     assert!(rt.state.ai_panel.ask_picker_open);
-    assert!(rt.state.ai_panel.ask_picker_open);
     assert!(has(&rt, "ai-panel-model-dropdown"));
     assert_eq!(rt.state.modal, Modal::None);
     // The saved default is untouched by opening the picker.
