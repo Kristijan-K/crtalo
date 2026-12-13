@@ -418,6 +418,7 @@ pub(super) fn render_png(
         command
             .args(["--snap", &png.to_string_lossy(), "--frames", "1", "--scale"])
             .arg(scale.to_string());
+        crate::process::hide_console(&mut command);
         let output = command
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")

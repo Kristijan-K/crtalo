@@ -2647,7 +2647,8 @@ pub fn start_service(
             )));
         }
     }
-    let mut child = std::process::Command::new(&paths.executable)
+    let mut serve = std::process::Command::new(&paths.executable);
+    serve
         .arg("--serve")
         .arg("--port")
         .arg(options.port.to_string())
@@ -2657,7 +2658,9 @@ pub fn start_service(
         .arg(&paths.data_dir)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    crate::process::hide_console(&mut serve);
+    let mut child = serve
         .spawn()
         .map_err(|error| StartError::Spawn(error.to_string()))?;
     let deadline = std::time::Instant::now() + options.startup_grace;

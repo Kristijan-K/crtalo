@@ -95,6 +95,7 @@ fn picture(args: &[String], headless: &Headless, out: &Path) -> Result<(), Strin
         .arg(out)
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY");
+    crate::process::hide_console(&mut command);
     let result = command
         .output()
         .map_err(|e| format!("Cannot start the renderer: {e}"))?;

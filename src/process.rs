@@ -34,6 +34,24 @@ pub(crate) fn this_program() -> std::io::Result<std::path::PathBuf> {
     std::env::current_exe()
 }
 
+/// Hides the console window for a background child on Windows.
+///
+/// `crtalo.exe` is a GUI-subsystem program, so any console-subsystem child
+/// (opencode, agent CLIs, bun/node, ffmpeg, the renderer) would otherwise flash
+/// its own visible console window on every spawn. No-op on other platforms.
+pub(crate) fn hide_console(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
 #[cfg(test)]
 mod program_tests {
     use super::this_program;

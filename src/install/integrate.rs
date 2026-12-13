@@ -168,10 +168,12 @@ fn windows_shortcut(dirs: &Dirs, live: bool, report: &mut IntegrationReport) {
         ));
         return;
     }
-    let status = Command::new("powershell")
+    let mut shortcut_cmd = Command::new("powershell");
+    shortcut_cmd
         .args(["-NoProfile", "-NonInteractive", "-Command"])
-        .arg(shortcut_script(&shortcut, &dirs.launcher))
-        .status();
+        .arg(shortcut_script(&shortcut, &dirs.launcher));
+    crate::process::hide_console(&mut shortcut_cmd);
+    let status = shortcut_cmd.status();
     match status {
         Ok(status) if status.success() => report.written.push(shortcut),
         Ok(status) => report.warnings.push(format!(
@@ -418,11 +420,12 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
 
 /// Runs a helper program with its output discarded. Returns whether it ran and succeeded.
 fn run_quietly(program: &str, args: &[&str]) -> bool {
-    Command::new(program)
+    let mut quiet = Command::new(program);
+    quiet
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+        .stderr(Stdio::null());
+    crate::process::hide_console(&mut quiet);
+    quiet.status().is_ok_and(|status| status.success())
 }

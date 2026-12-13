@@ -51,6 +51,7 @@ impl Exec for SystemExec {
         if let Some(dir) = cwd {
             command.current_dir(dir);
         }
+        crate::process::hide_console(&mut command);
         let mut child = command
             .spawn()
             .map_err(|e| format!("Could not run {program}: {e}"))?;

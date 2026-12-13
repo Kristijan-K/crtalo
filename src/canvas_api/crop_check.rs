@@ -127,7 +127,8 @@ fn screenshot(
     let output = scratch.join(format!("{name}.png"));
     let view = frame.world.map(|n| n.to_string()).join(",");
     let size = format!("{}x{}", frame.px[0], frame.px[1]);
-    let run = std::process::Command::new(bin)
+    let mut renderer = std::process::Command::new(bin);
+    renderer
         .args(["--headless-document"])
         .arg(scene)
         .args([
@@ -151,9 +152,9 @@ fn screenshot(
         .env("XDG_DATA_HOME", scratch.join("data"))
         .env("XDG_CACHE_HOME", scratch.join("cache"))
         .env_remove("DISPLAY")
-        .env_remove("WAYLAND_DISPLAY")
-        .output()
-        .expect("start headless renderer");
+        .env_remove("WAYLAND_DISPLAY");
+    crate::process::hide_console(&mut renderer);
+    let run = renderer.output().expect("start headless renderer");
     assert!(
         run.status.success(),
         "{}: {}",

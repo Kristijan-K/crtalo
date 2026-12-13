@@ -330,12 +330,13 @@ fn discover() -> Option<PathBuf> {
 
 /// The first line of `<program> --version`, when it runs and succeeds.
 fn version_of(program: &Path) -> Option<String> {
-    let output = Command::new(program)
+    let mut probe = Command::new(program);
+    probe
         .arg("--version")
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
+        .stderr(Stdio::null());
+    crate::process::hide_console(&mut probe);
+    let output = probe.output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -401,12 +402,15 @@ fn start(runtime: &Path, bundle: &Path) -> Result<EngineProcess, String> {
     // Node enforces this V8 heap cap; Bun accepts the flag but ignores it, so the RSS
     // watchdog in `talk` is Bun's hard bound. Both get the flag: it is the documented
     // constraint, not a silent no-op anywhere it works.
-    let mut child = Command::new(runtime)
+    let mut command = Command::new(runtime);
+    command
         .arg(format!("--max-old-space-size={}", heap_mb()))
         .arg(bundle)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
+        .stderr(Stdio::inherit());
+    crate::process::hide_console(&mut command);
+    let mut child = command
         .spawn()
         .map_err(|e| format!("could not start {}: {e}", runtime.display()))?;
     let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {

@@ -163,13 +163,14 @@ fn run_probe(exe: &std::path::Path, query: &str, limit: Duration) -> Result<Dura
     use wait_timeout::ChildExt;
 
     let started = Instant::now();
-    let mut child = Command::new(exe)
+    let mut probe = Command::new(exe);
+    probe
         .args(["import::probe::subprocess_probe", "--exact", "--ignored"])
         .env("CRTALO_IMPORT_PROBE", query)
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn probe subprocess");
+        .stderr(Stdio::piped());
+    crate::process::hide_console(&mut probe);
+    let mut child = probe.spawn().expect("spawn probe subprocess");
     let status = match child.wait_timeout(limit) {
         Ok(Some(status)) => status,
         Ok(None) => {

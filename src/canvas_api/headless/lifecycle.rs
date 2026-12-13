@@ -796,12 +796,14 @@ pub(super) fn open_editor(s: &Service, args: &Value) -> Result<Value, Value> {
     // A matching old drawing gains its baseline before an editor is launched. A conflict is
     // deliberately still openable, so its owner can inspect it and save a separate copy.
     let _ = load(s, &id);
-    let child = Command::new(crate::process::this_program().map_err(|e| failure(e.to_string()))?)
-        .arg("--file")
+    let mut open = Command::new(crate::process::this_program().map_err(|e| failure(e.to_string()))?);
+    open.arg("--file")
         .arg(&path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    crate::process::hide_console(&mut open);
+    let child = open
         .spawn()
         .map_err(|e| failure(format!("Cannot open editor: {e}")))?;
     Ok(ToolResult::ok(json!({"opened":true,"pid":child.id(),"path":path})).to_mcp())

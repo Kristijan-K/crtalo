@@ -1152,6 +1152,7 @@ fn api_at_with_timeout(
                 .map_err(|e| format!("Cannot run opencode: {e}"))?,
         ))
         .stderr(Stdio::piped());
+    crate::process::hide_console(&mut command);
     let mut child = command
         .spawn()
         .map_err(|e| format!("Cannot run opencode: {e}"))?;
@@ -1199,6 +1200,7 @@ pub(crate) fn output_with_timeout(
     command: &mut Command,
     timeout: std::time::Duration,
 ) -> Result<Output, String> {
+    crate::process::hide_console(command);
     let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

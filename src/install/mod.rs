@@ -370,12 +370,10 @@ fn ensure_bin_link(_link: &Path, _launcher: &Path) -> Option<String> {
 
 /// Runs git in `checkout` and returns its trimmed output, or `None` when git fails.
 fn git_output(checkout: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(checkout)
-        .args(args)
-        .output()
-        .ok()?;
+    let mut git = Command::new("git");
+    git.arg("-C").arg(checkout).args(args);
+    crate::process::hide_console(&mut git);
+    let output = git.output().ok()?;
     output
         .status
         .success()

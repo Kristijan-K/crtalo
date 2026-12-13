@@ -505,6 +505,7 @@ fn execute(
     for (key, value) in &inv.env {
         command.env(key, value);
     }
+    crate::process::hide_console(&mut command);
     let mut child = command
         .spawn()
         .map_err(|e| format!("Cannot run {}: {e}", inv.program.display()))?;

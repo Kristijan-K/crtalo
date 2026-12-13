@@ -72,7 +72,8 @@ fn draw(dir: &Path, source: &str, dark: bool) -> Result<Vec<u8>, String> {
     std::fs::write(&input, source).map_err(|e| format!("Cannot write the diagram: {e}"))?;
     let program =
         crate::process::this_program().map_err(|e| format!("Cannot find this program: {e}"))?;
-    let result = Command::new(program)
+    let mut render = Command::new(program);
+    render
         .arg(FLAG)
         .arg(&input)
         .args(["--snap"])
@@ -80,7 +81,9 @@ fn draw(dir: &Path, source: &str, dark: bool) -> Result<Vec<u8>, String> {
         .args(["--size", SIZE, "--scale", "2", "--frames", "1"])
         .args(["--theme", if dark { "dark" } else { "light" }])
         .env_remove("WAYLAND_DISPLAY")
-        .env_remove("DISPLAY")
+        .env_remove("DISPLAY");
+    crate::process::hide_console(&mut render);
+    let result = render
         .output()
         .map_err(|e| format!("Cannot start the renderer: {e}"))?;
     if !result.status.success() || !output.is_file() {
