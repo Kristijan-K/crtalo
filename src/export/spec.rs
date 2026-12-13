@@ -47,7 +47,9 @@ fn parse_canvas_size(value: &str) -> Option<[f32; 2]> {
 }
 
 /// The primary monitor's size in pixels through X11, when an X display is reachable.
-/// XWayland counts: it reports the monitor the window system sees.
+/// XWayland counts: it reports the monitor the window system sees. Linux only:
+/// `x11rb` is a Linux-only dependency, so other platforms fall back below.
+#[cfg(target_os = "linux")]
 fn monitor_size() -> Option<[f32; 2]> {
     use x11rb::connection::Connection as _;
     let (conn, screen) = x11rb::connect(None).ok()?;
@@ -61,6 +63,12 @@ fn monitor_size() -> Option<[f32; 2]> {
         && size[1] >= MIN_DEFAULT_SIDE
         && size[1] <= MAX_DEFAULT_SIDE)
         .then_some(size)
+}
+
+/// Other platforms have no display query here: the override or the fallback decides.
+#[cfg(not(target_os = "linux"))]
+fn monitor_size() -> Option<[f32; 2]> {
+    None
 }
 
 /// The default canvas size for drawings that do not choose one: `CRTALO_CANVAS_SIZE`
