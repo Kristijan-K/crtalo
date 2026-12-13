@@ -505,7 +505,9 @@ impl AppState {
             !snapshot_only && !canvas_only,
         );
         let mine_hand = headless.hand.or_else(hand::saved);
-        let canvas = headless.size.unwrap_or([1200.0, 800.0]);
+        let canvas = headless
+            .size
+            .unwrap_or_else(crate::export::spec::default_canvas_size);
         let replay = replay_settings.map(|(document, pace, hold, tip)| {
             let prepared = crate::replay::ReplayPlan::only_themed_pace(
                 &document,

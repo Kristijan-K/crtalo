@@ -50,7 +50,7 @@ If your client reads MCP resources instead of this folder, the same files are at
 
 ## Rules that prevent most failures
 
-- Coordinates are world units: x grows right, y grows down. The page is 1200 by 800 unless `size` says otherwise.
+- Coordinates are world units: x grows right, y grows down. A new page fills the monitor (1200 by 800 where no display is reachable) unless `size` says otherwise.
 - A stale `revision` is refused. Call `look`, take the revision from the newest answer, and send the call again.
 - A refused ordinary tool call changes nothing; fix its reported problems and retry. A `script` may have saved earlier operations before an error: check `kept` or `rolled_back` and the returned revision before continuing, as explained in `scripting.md`.
 - Warnings are the tool telling you what to fix. Each code has a fix in `tools.md` and in the reference for the task.

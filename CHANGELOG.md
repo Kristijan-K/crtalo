@@ -10,6 +10,14 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Changed
+
+- **New drawings default to the monitor size.** `canvas_open` without `size`, the editor's page-crop export and the inspector's page target all use the primary monitor's size when a display is reachable, falling back to 1200×800 otherwise. `CRTALO_CANVAS_SIZE` (`WIDTHxHEIGHT`) pins the default explicitly.
+
+### Upgrade notes
+
+- None: existing drawings keep their saved canvas; only new defaults change.
+
 ## [0.10.0] - 2026-12-13
 
 This is the agent-efficiency and trust release: a more reliable in-app agent, one registry behind every MCP tool list with a compact profile, a trustworthy inspector with scoped Ask-AI-to-fix, plus pen/stylus correctness, self-contained stamps and safer component libraries. Nothing in a drawing, recipe, template or script file runs on its own; every execution still starts from an explicit action by you or by an agent you invoked.

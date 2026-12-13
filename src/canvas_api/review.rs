@@ -352,6 +352,8 @@ mod tests {
 
     fn draft(brief: &str) -> Draft {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        // These tests measure against a fixed page, not the ambient default.
+        d.canvas = [0.0, 0.0, 1200.0, 800.0];
         d.brief = brief.into();
         d
     }

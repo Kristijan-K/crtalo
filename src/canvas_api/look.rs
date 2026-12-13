@@ -2194,6 +2194,8 @@ mod tests {
     #[test]
     fn looking_reports_what_it_shows_and_counts_as_looking() {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        // Framing math is measured against a fixed page, not the ambient default.
+        d.canvas = [0.0, 0.0, 1200.0, 800.0];
         run(
             &mut d,
             "draw",
@@ -2270,6 +2272,8 @@ mod tests {
     #[test]
     fn a_reference_is_shown_beside_the_drawing() {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        // Framing math is measured against a fixed page, not the ambient default.
+        d.canvas = [0.0, 0.0, 1200.0, 800.0];
         run(
             &mut d,
             "draw",
