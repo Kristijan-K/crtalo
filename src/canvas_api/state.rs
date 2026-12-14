@@ -320,7 +320,9 @@ pub(super) fn finish(draft: &mut Draft, arguments: &Value) -> Outcome {
     // Warning codes the agent keeps on purpose, such as off_canvas for a sky that bleeds off the page.
     let accept = call.strings("accept", 50, &mut problems);
     problems.check()?;
-    let warnings = review::final_check(draft);
+    // The saved checklist (canvas.spec.set) is a blocking warning while it fails, named spec_failed.
+    let mut warnings = review::final_check(draft);
+    warnings.extend(super::script_spec::finish_warnings(draft));
     if draft.profile == Profile::Headless {
         let (accepted, warnings): (Vec<Value>, Vec<Value>) = warnings.into_iter().partition(|w| {
             w.get("code")

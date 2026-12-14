@@ -214,6 +214,8 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
     let mut host = drawing_host(&dir, &draft.assets);
     host.files = true;
     let saved = script_context(&dir).map_err(failure)?;
+    // The run starts from the drawing's saved checklist; what it leaves is saved with the run.
+    draft.spec = saved.spec.clone();
     // A preview stages the images it places privately and runs the TS engine under a
     // preview-scoped session key, so neither the drawing's asset cache nor its live
     // engine session is touched; the saved session bytes still seed the run.
@@ -231,6 +233,7 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
         clear_memory,
         clear_library,
         clear_declarations,
+        spec: saved.spec.clone(),
         key: begun.as_ref().map_or_else(
             || id.clone(),
             |begun| format!("{id}:preview:{}", begun.hash),
@@ -287,6 +290,7 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
             // A Rust run cannot update a TS session: discard it rather than
             // later restoring declarations from before the Rust run.
             session: outcome.session.clone(),
+            spec: draft.spec.clone(),
             ..script::Context::default()
         };
         if next
@@ -419,6 +423,7 @@ fn preview_outcome(
         },
         memory: outcome.memory.clone(),
         session: outcome.session.clone(),
+        spec: draft.spec.clone(),
         ..script::Context::default()
     };
     if next
@@ -541,6 +546,8 @@ pub(super) const SCRIPT_LIBRARY: &str = "script-library.js";
 pub(super) const SCRIPT_MEMORY: &str = "script-memory.json";
 /// The TypeScript engine's session, raw bytes; written on success or a kept checkpoint.
 pub(super) const SCRIPT_SESSION: &str = "script-session.bin";
+/// The checklist `canvas.spec.set` saved, as JSON; absent when there is none.
+pub(super) const SCRIPT_SPEC: &str = "script-spec.json";
 pub(super) const SCRIPT_JOURNAL: &str = "script-transaction.json";
 /// The most a session may be when it is read back.
 const SESSION_LIMIT: u64 = 64 << 20;
@@ -550,6 +557,9 @@ pub(super) struct ScriptCheckpoint {
     pub(super) library: String,
     pub(super) memory: serde_json::Map<String, Value>,
     pub(super) session: Option<String>,
+    /// The saved checklist. Absent (and so not in older records or hashes) when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) spec: Option<Value>,
 }
 
 impl ScriptCheckpoint {
@@ -558,6 +568,7 @@ impl ScriptCheckpoint {
             library: context.library.clone(),
             memory: context.memory.clone(),
             session: context.session.as_ref().map(|bytes| STANDARD.encode(bytes)),
+            spec: context.spec.clone(),
         }
     }
 }
@@ -608,6 +619,11 @@ pub(super) fn recover_script_journal(dir: &Path, revision: u64) -> Result<(), St
         return Err("Script session in transaction exceeds the limit".into());
     }
     let memory = serde_json::to_vec(&chosen.memory).map_err(|e| e.to_string())?;
+    let spec = chosen
+        .spec
+        .as_ref()
+        .map(|spec| serde_json::to_vec(spec).map_err(|e| e.to_string()))
+        .transpose()?;
     fn write_or_remove(path: &Path, value: Option<&[u8]>) -> Result<(), String> {
         match value {
             Some(bytes) => crate::persistence::atomic_write(path, bytes),
@@ -624,10 +640,21 @@ pub(super) fn recover_script_journal(dir: &Path, revision: u64) -> Result<(), St
     )?;
     write_or_remove(&dir.join(SCRIPT_MEMORY), Some(&memory))?;
     write_or_remove(&dir.join(SCRIPT_SESSION), session.as_deref())?;
+    write_or_remove(&dir.join(SCRIPT_SPEC), spec.as_deref())?;
     fs::remove_file(&path)
         .map_err(|e| format!("Cannot clear script transaction {}: {e}", path.display()))?;
     crate::persistence::sync_recovery_directory(dir)?;
     Ok(())
+}
+
+/// The checklist a drawing saved with `canvas.spec.set`, or None when it has none.
+pub(super) fn read_spec(dir: &Path) -> Result<Option<Value>, String> {
+    match crate::persistence::read_regular_bounded(&dir.join(SCRIPT_SPEC), 1 << 20)? {
+        None => Ok(None),
+        Some(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| format!("Invalid script checklist: {e}")),
+    }
 }
 
 /// The library and memory a drawing kept from earlier scripts; empty when none.
@@ -648,6 +675,7 @@ pub(super) fn script_context(dir: &Path) -> Result<script::Context, String> {
             &dir.join(SCRIPT_SESSION),
             SESSION_LIMIT,
         )?,
+        spec: read_spec(dir)?,
         ..script::Context::default()
     })
 }

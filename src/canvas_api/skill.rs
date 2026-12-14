@@ -619,6 +619,7 @@ mod tests {
                             clear_declarations: has_clear("declarations"),
                             service: false,
                             read_only: false,
+                            spec: None,
                             key: name.to_owned(),
                             keep,
                         };

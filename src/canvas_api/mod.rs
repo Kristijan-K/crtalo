@@ -39,8 +39,12 @@ pub mod scenes;
 mod schema;
 pub mod scoped_script;
 pub mod script;
+mod script_checks;
+mod script_graph;
 pub(crate) mod script_layout;
 pub(crate) mod script_service;
+mod script_pixels;
+mod script_spec;
 pub(crate) mod script_ts;
 pub mod segments;
 mod shapes;
@@ -404,6 +408,14 @@ pub trait Host {
     fn service(&mut self, name: &str, _args: &Value) -> Result<Value, String> {
         Err(format!("crtalo.{name} is not available in this run"))
     }
+    /// What the host has buffered for the run so far (its change and look announcements).
+    /// A savepoint takes a mark, and `rewind` drops what came after it.
+    fn mark(&self) -> (usize, usize) {
+        (0, 0)
+    }
+    /// Drops what the host buffered after `mark`: an announcement for a change a restore undid
+    /// must not reach the canvas.
+    fn rewind(&mut self, _mark: (usize, usize)) {}
 }
 
 /// Runs one tool against a draft. The draft changes only when the result is not an error.
