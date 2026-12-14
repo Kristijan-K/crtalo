@@ -104,10 +104,12 @@ Rules:
 - Generate a parity table from the registry: every operation, its JavaScript function, a runnable JavaScript example,
   and where it works (headless, editor, live). A test fails when an operation lacks a binding, a doc section or a
   passing example.
-- Known gap: `stamp_add` is not scriptable. Its registry comment says the TS bundle would need a rebuild, but the
-  engine receives its tool list with every run (`script-engine/src/engine.ts`, `sentTools`), so the comment may be
-  stale. Check.
-- Known drift: `tools.md:759` says `stamps` is not callable from a script; the registry binds it.
+- Resolved, was a known gap: `stamp_add` is scriptable as the service function `crtalo.stamp_add` in a service-level
+  run. It is not a `canvas.stamp_add` binding on purpose: it saves a stamp file outside the drawing, and a drawing
+  run's rollback must never claim to undo that (registry.rs, the `stamp_add` entry). The engine's tool list is sent
+  with every run, so the "needs a rebuild" comment was stale, but the choice is by effect, not by rebuild.
+- Resolved, was a known drift: `tools.md` lists `stamps` as callable (`canvas.stamps({})` in a drawing run,
+  `crtalo.stamps()` in a service-level run).
 - Ship a signature sheet for `canvas.*`, `layout.*` and `crtalo.*`, generated from the registry.
 - Update `guide.md`, server instructions, MCP prompts, README, `docs/agents.md`, `release/skill.md`,
   `crtalo selftest` (it calls `create_drawing` and `wait` directly), the example validator in `src/canvas_api/skill.rs`
