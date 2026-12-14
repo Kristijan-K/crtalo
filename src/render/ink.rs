@@ -80,13 +80,56 @@ struct SeamPiece {
     color: Color,
 }
 
+/// One ready-made triangle soup for a translucent stroke: every three points form one triangle
+/// for `rune::Shape::triangles`, which cuts shared edges hard and antialiases only the outer
+/// boundary. Neighbouring triangles share whole edges exactly, so no horizontal join is ever
+/// antialiased and no hairline shows through the translucency.
+#[derive(Clone)]
+struct TrisPiece {
+    points: Vec<Point>,
+    bounds: [f32; 4],
+    color: Color,
+}
+
+impl TrisPiece {
+    fn from_tris(points: Vec<Point>, color: Color) -> Option<Self> {
+        if points.len() < 3 || !points.len().is_multiple_of(3) {
+            return None;
+        }
+        let mut bounds = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for p in &points {
+            if !p[0].is_finite() || !p[1].is_finite() {
+                return None;
+            }
+            bounds[0] = bounds[0].min(p[0]);
+            bounds[1] = bounds[1].min(p[1]);
+            bounds[2] = bounds[2].max(p[0]);
+            bounds[3] = bounds[3].max(p[1]);
+        }
+        if !(bounds[2] > bounds[0] && bounds[3] > bounds[1]) {
+            return None;
+        }
+        Some(Self {
+            points,
+            bounds,
+            color,
+        })
+    }
+}
+
 /// One cached drawing piece of an ink element, ready to emit (optionally AABB-culled to a tile).
 #[derive(Clone)]
 enum InkPart {
-    /// Direct canvas with no `.layer_opacity` isolation; compound `Area`s carry hard interior
-    /// edges and paint translucent colours without offscreen targets.
+    /// Direct canvas with no `.layer_opacity` isolation; opaque `Area`s carry hard interior
+    /// edges, and translucent strokes ride as seamless triangle soups (see [`TrisPiece`]).
     Direct {
         areas: Vec<AreaPiece>,
+        tris: Vec<TrisPiece>,
         seams: Vec<SeamPiece>,
     },
     /// Fallback element (e.g. a plain box or region).
@@ -110,11 +153,17 @@ fn materialize(local: &Local, parts: &[InkPart]) -> Vec<El> {
     let mut out = Vec::with_capacity(parts.len());
     for part in parts {
         match part {
-            InkPart::Direct { areas, seams } => {
+            InkPart::Direct { areas, tris, seams } => {
                 let mut shape = Shape::new();
                 for piece in areas {
                     if clip.is_none_or(|c| hits_clip(piece.bounds, c)) {
                         shape = shape.fill_area(&piece.area, piece.color);
+                    }
+                }
+                for soup in tris {
+                    if clip.is_none_or(|c| hits_clip(soup.bounds, c)) {
+                        shape =
+                            shape.triangles(soup.points.clone(), std::slice::from_ref(&soup.color));
                     }
                 }
                 for seam in seams {
@@ -329,22 +378,26 @@ fn push_painted_opaque(
     }
 }
 
-/// Decompose painted-ink polygons into disjoint simple band [`AreaPiece`]s so translucent strokes
-/// and grain paint directly without `.layer_opacity` isolation or cubic compound triangulation.
-fn push_painted_translucent(polygons: &[Vec<Point>], color: Color, areas: &mut Vec<AreaPiece>) {
+/// A translucent stroke's painted polygons as one seamless triangle soup, so it paints
+/// directly without `.layer_opacity` isolation.
+///
+/// One soup, not a piece per polygon or per band: neighbouring triangles share whole edges
+/// exactly, and `Shape::triangles` cuts shared edges hard while antialiasing only the true
+/// boundary. Splitting into horizontal bands (as opaque ink does, with seam lines over the
+/// joins) left every band edge antialiased on its own; at 42% opacity those joins showed as
+/// light and dark horizontal hairlines across the stroke, and a seam line cannot cover them
+/// without doubling the alpha.
+fn push_painted_translucent(polygons: &[Vec<Point>], color: Color, tris: &mut Vec<TrisPiece>) {
     if color.a <= 0.0 {
         return;
     }
-    for polygon in polygons {
-        if polygon.len() < 3 {
-            continue;
-        }
-        let found = super::fill::fill(std::slice::from_ref(&polygon.to_vec()));
-        for p in found.polygons {
-            if let Some(piece) = AreaPiece::from_polygon(p, color) {
-                areas.push(piece);
-            }
-        }
+    let rings: Vec<Vec<Point>> = polygons.iter().filter(|p| p.len() >= 3).cloned().collect();
+    if rings.is_empty() {
+        return;
+    }
+    let soup = super::fill::seamless_triangles(&rings);
+    if let Some(piece) = TrisPiece::from_tris(soup, color) {
+        tris.push(piece);
     }
 }
 
@@ -375,7 +428,7 @@ fn push_textured_pieces(
     polygon: &[Point],
     look: &BrushLook,
     color: Color,
-    areas: &mut Vec<AreaPiece>,
+    tris: &mut Vec<TrisPiece>,
 ) {
     if look.grain <= 0.03 || polygon.len() < 3 {
         return;
@@ -395,7 +448,7 @@ fn push_textured_pieces(
         })
         .collect();
     let grain_color = color.alpha(color.a * look.grain * 0.4);
-    push_painted_translucent(&[jittered], grain_color, areas);
+    push_painted_translucent(&[jittered], grain_color, tris);
 }
 
 /// The painted outlines of a closed region's marker passes, with the region itself, both placed
@@ -527,6 +580,7 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<In
         }
         return vec![InkPart::Direct {
             areas,
+            tris: Vec::new(),
             seams: Vec::new(),
         }];
     }
@@ -560,6 +614,7 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<In
         }
         return vec![InkPart::Direct {
             areas,
+            tris: Vec::new(),
             seams: Vec::new(),
         }];
     }
@@ -599,6 +654,7 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<In
         }
         return vec![InkPart::Direct {
             areas,
+            tris: Vec::new(),
             seams: Vec::new(),
         }];
     }
@@ -641,6 +697,7 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<In
     } else {
         vec![InkPart::Direct {
             areas,
+            tris: Vec::new(),
             seams: Vec::new(),
         }]
     }
@@ -736,6 +793,7 @@ fn freehand_parts(
             let on_screen = stroke_polygons_lod(local, e, brush, &hand, size, min_tol, chunk);
             if !on_screen.is_empty() {
                 let mut areas = Vec::new();
+                let mut tris = Vec::new();
                 let mut seams = Vec::new();
                 if stroke_color.a >= 0.999 {
                     let opaque = stroke_color.alpha(1.0);
@@ -743,15 +801,15 @@ fn freehand_parts(
                         push_painted_opaque(polygon, opaque, &mut areas, &mut seams);
                     }
                 } else {
-                    push_painted_translucent(&on_screen, stroke_color, &mut areas);
+                    push_painted_translucent(&on_screen, stroke_color, &mut tris);
                 }
                 if !coarse {
                     for polygon in &on_screen {
-                        push_textured_pieces(e, polygon, &look, color, &mut areas);
+                        push_textured_pieces(e, polygon, &look, color, &mut tris);
                     }
                 }
-                if !areas.is_empty() || !seams.is_empty() {
-                    out.push(InkPart::Direct { areas, seams });
+                if !areas.is_empty() || !tris.is_empty() || !seams.is_empty() {
+                    out.push(InkPart::Direct { areas, tris, seams });
                 }
             }
         }
@@ -855,6 +913,7 @@ fn hand_shape_parts(
             AreaPiece::from_polygon(outline, fill_color)
                 .map(|piece| InkPart::Direct {
                     areas: vec![piece],
+                    tris: Vec::new(),
                     seams: Vec::new(),
                 })
                 .into_iter()
@@ -896,6 +955,7 @@ fn hand_shape_parts(
         })
         .collect();
     let mut areas = Vec::new();
+    let mut tris = Vec::new();
     let mut seams = Vec::new();
     if stroke_color.a >= 0.999 {
         let opaque = stroke_color.alpha(1.0);
@@ -903,10 +963,10 @@ fn hand_shape_parts(
             push_painted_opaque(poly, opaque, &mut areas, &mut seams);
         }
     } else {
-        push_painted_translucent(&side_polys, stroke_color, &mut areas);
+        push_painted_translucent(&side_polys, stroke_color, &mut tris);
     }
-    if !areas.is_empty() || !seams.is_empty() {
-        out.push(InkPart::Direct { areas, seams });
+    if !areas.is_empty() || !tris.is_empty() || !seams.is_empty() {
+        out.push(InkPart::Direct { areas, tris, seams });
     }
     out
 }
@@ -1056,7 +1116,7 @@ pub(crate) fn inspect_freehand_lod(
     let mut clipped_areas = 0usize;
     let mut total_triangles = 0usize;
     for part in cached.iter() {
-        if let InkPart::Direct { areas, .. } = part {
+        if let InkPart::Direct { areas, tris, .. } = part {
             for piece in areas {
                 total_areas += 1;
                 total_triangles += piece.area.triangles().1.len();
@@ -1064,9 +1124,117 @@ pub(crate) fn inspect_freehand_lod(
                     clipped_areas += 1;
                 }
             }
+            for soup in tris {
+                total_areas += 1;
+                total_triangles += soup.points.len() / 3;
+                if tile_clip.is_none_or(|c| hits_clip(soup.bounds, c)) {
+                    clipped_areas += 1;
+                }
+            }
         }
     }
     (total_areas, clipped_areas, total_triangles)
+}
+
+#[cfg(test)]
+mod translucent_tests {
+    use super::*;
+
+    fn pencil_element() -> Element {
+        let mut e = Element::new("freehand", 0.0, 0.0);
+        e.id = "pencil-seam-test".into();
+        e.points = vec![
+            [0.0, 0.0],
+            [60.0, 4.0],
+            [120.0, 0.0],
+            [180.0, 6.0],
+            [240.0, 2.0],
+        ];
+        e.brush = Some(Brush::Pencil);
+        e.hand = Some(Hand::Sketch);
+        e.style.stroke = "#eeebff".into();
+        e.style.stroke_width = 20.0;
+        e
+    }
+
+    #[test]
+    fn translucent_strokes_ride_as_triangle_soup_not_band_areas() {
+        let e = pencil_element();
+        let mut tris = Vec::new();
+        let colour = Color {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 0.42,
+        };
+        let hand = hand_profile(Hand::Sketch, None);
+        let on_screen = stroke_polygons_lod(
+            &Local {
+                origin: [0.0, 0.0],
+                zoom: 1.0,
+                size: [0.0, 0.0],
+                scroll: None,
+                link_error: None,
+                unit: false,
+                lod: 0,
+                tile_world: None,
+                tile_clip: None,
+            },
+            &e,
+            Brush::Pencil,
+            &hand,
+            20.0,
+            0.0,
+            None,
+        );
+        assert!(!on_screen.is_empty());
+        push_painted_translucent(&on_screen, colour, &mut tris);
+        assert_eq!(
+            tris.len(),
+            1,
+            "one stroke is one soup, not one area per band"
+        );
+        assert!(tris[0].points.len().is_multiple_of(3) && tris[0].points.len() >= 6);
+    }
+
+    #[test]
+    fn translucent_freehand_parts_hold_no_band_areas_or_seams() {
+        let e = pencil_element();
+        let theme = Theme::on_paper(None, true);
+        let empty_doc = crate::scene::Document::default();
+        let empty_index = geometry::Index::new(&empty_doc);
+        let strokes = geometry::paths(&empty_index, &e);
+        let local = super::super::ink_local(&e, &strokes, 1.0);
+        let parts = freehand_parts(&local, &e, &theme, None);
+        assert!(!parts.is_empty());
+        for part in &parts {
+            if let InkPart::Direct { areas, tris, seams } = part {
+                assert!(areas.is_empty(), "translucent stroke leaves no band areas");
+                assert!(seams.is_empty(), "no seam repairs without bands");
+                assert!(!tris.is_empty(), "the stroke paints as triangle soup");
+            }
+        }
+    }
+
+    #[test]
+    fn opaque_ink_still_uses_areas_and_seams() {
+        let mut e = pencil_element();
+        e.brush = Some(Brush::Ink);
+        let theme = Theme::on_paper(None, true);
+        let empty_doc = crate::scene::Document::default();
+        let empty_index = geometry::Index::new(&empty_doc);
+        let strokes = geometry::paths(&empty_index, &e);
+        let local = super::super::ink_local(&e, &strokes, 1.0);
+        let parts = freehand_parts(&local, &e, &theme, None);
+        let mut saw_area = false;
+        for part in &parts {
+            if let InkPart::Direct { areas, tris, .. } = part {
+                saw_area |= !areas.is_empty();
+                assert!(tris.is_empty(), "opaque ink needs no triangle soup");
+            }
+        }
+        assert!(saw_area, "opaque ink still triangulates into areas");
+    }
 }
 
 #[cfg(test)]

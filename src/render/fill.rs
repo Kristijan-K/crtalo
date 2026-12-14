@@ -368,6 +368,105 @@ fn bands(edges: Vec<Edge>, ys: Vec<f32>, clipped: bool) -> Result<Filled, Exceed
     Ok(out)
 }
 
+/// Where two span ends on one level count as the same point, in drawing units. Well under the
+/// 1/64 Rune quantises shared edges to, so a level's ends never snap across a real gap.
+const LEVEL_SNAP: f32 = 0.004;
+
+/// The inside of `regions` under the nonzero rule as ready-made triangles (every three points one
+/// triangle) for `rune::Shape::triangles`, which cuts an edge shared by two triangles hard and
+/// antialiases only the rest.
+///
+/// The region is swept into the same horizontal bands as [`fill`], but each band's spans become
+/// strips whose top and bottom edges are split at every span end on that level, above and below.
+/// So wherever two bands meet, they share whole edges exactly, and no horizontal join is
+/// antialiased: a translucent colour paints the whole region at one strength, with no light or
+/// dark hairline where the bands meet. Only the region's real boundary is soft.
+pub fn seamless_triangles(regions: &[Vec<Point>]) -> Vec<Point> {
+    let edges = edges(regions);
+    let ys = levels(&edges, false).unwrap_or_default();
+    // Every span of every band, as (band, left top, right top, left bottom, right bottom) x's.
+    let mut strips: Vec<(usize, [f32; 4])> = Vec::new();
+    let mut starts: Vec<usize> = (0..edges.len()).collect();
+    starts.sort_by(|a, b| edges[*a].top[1].total_cmp(&edges[*b].top[1]));
+    let mut next = 0;
+    let mut active: Vec<usize> = Vec::new();
+    'sweep: for (band, w) in ys.windows(2).enumerate() {
+        let (y0, y1) = (w[0], w[1]);
+        let mid = (y0 + y1) / 2.0;
+        while next < starts.len() && edges[starts[next]].top[1] <= mid {
+            active.push(starts[next]);
+            next += 1;
+        }
+        active.retain(|&i| edges[i].bottom[1] > mid);
+        for (l, r) in spans(&edges, &active, mid) {
+            if strips.len() >= MAX_PIECES {
+                break 'sweep;
+            }
+            let x = [
+                edges[l].x(y0),
+                edges[r].x(y0),
+                edges[l].x(y1),
+                edges[r].x(y1),
+            ];
+            strips.push((band, x));
+        }
+    }
+    // Each level's span ends from the band above and the band below, sorted and snapped together.
+    let mut ends: Vec<Vec<f32>> = vec![Vec::new(); ys.len()];
+    for &(band, [lt, rt, lb, rb]) in &strips {
+        ends[band].extend([lt, rt]);
+        ends[band + 1].extend([lb, rb]);
+    }
+    for level in &mut ends {
+        level.sort_by(f32::total_cmp);
+        let mut snapped: Vec<f32> = Vec::with_capacity(level.len());
+        for &x in level.iter() {
+            if snapped.last().is_none_or(|&s| x - s > LEVEL_SNAP) {
+                snapped.push(x);
+            }
+        }
+        *level = snapped;
+    }
+    // A span's edge on a level: its two ends and every other end between them, left to right.
+    let row = |level: &[f32], y: f32, from: f32, to: f32| -> Vec<Point> {
+        let snap = |x: f32| {
+            let i = level.partition_point(|&s| s < x - LEVEL_SNAP);
+            level
+                .get(i)
+                .copied()
+                .filter(|s| (s - x).abs() <= LEVEL_SNAP)
+                .unwrap_or(x)
+        };
+        let (a, b) = (snap(from), snap(to));
+        let mut out = vec![[a, y]];
+        out.extend(level.iter().filter(|&&x| x > a && x < b).map(|&x| [x, y]));
+        if b > a {
+            out.push([b, y]);
+        }
+        out
+    };
+    let mut out = Vec::new();
+    for (band, [lt, rt, lb, rb]) in strips {
+        let top = row(&ends[band], ys[band], lt, rt);
+        let bottom = row(&ends[band + 1], ys[band + 1], lb, rb);
+        // Zip the two rows into triangles, always advancing the side whose next point is further
+        // left, so the strip covers the trapezoid once with no sliver triangles crossing.
+        let (mut i, mut j) = (0, 0);
+        while i + 1 < top.len() || j + 1 < bottom.len() {
+            let take_top =
+                j + 1 >= bottom.len() || (i + 1 < top.len() && top[i + 1][0] <= bottom[j + 1][0]);
+            if take_top {
+                out.extend([top[i], top[i + 1], bottom[j]]);
+                i += 1;
+            } else {
+                out.extend([top[i], bottom[j + 1], bottom[j]]);
+                j += 1;
+            }
+        }
+    }
+    out
+}
+
 fn seam(out: &mut Filled, above: &Chain, a: Point, b: Point) {
     if let (Some(l), Some(r)) = (above.left.last(), above.right.last()) {
         let (x0, x1) = (l[0].max(a[0]), r[0].min(b[0]));
@@ -571,6 +670,97 @@ mod tests {
         );
         let square = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]];
         assert!(clipped(&[square], &mark, 0.8).is_ok_and(|p| !p.is_empty()));
+    }
+
+    #[test]
+    fn seamless_triangles_cover_a_rectangle_with_two_triangles() {
+        let rect = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 40.0], [0.0, 40.0]];
+        let soup = seamless_triangles(std::slice::from_ref(&rect));
+        assert_eq!(soup.len(), 6, "one rectangle is two triangles, {soup:?}");
+        // Sampled points inside the rectangle are inside exactly one triangle.
+        for y in [2.5, 20.0, 37.5] {
+            for x in [3.5, 50.0, 97.5] {
+                let count = soup
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .filter(|t| inside([x, y], *t))
+                    .count();
+                assert_eq!(count, 1, "at [{x}, {y}]");
+            }
+        }
+        assert!(!inside([50.0, 50.0], &soup[0..3]) || !inside([50.0, 50.0], &rect));
+    }
+
+    /// Every edge the triangulation shares between two triangles must quantise to the same
+    /// 1/64 bucket Rune uses to decide shared (hard) vs outer (antialiased) edges. An interior
+    /// horizontal join left over from banding would appear exactly once and paint soft.
+    fn quantised_edge_counts(
+        tris: &[[f32; 2]],
+    ) -> std::collections::HashMap<([i64; 2], [i64; 2]), usize> {
+        let quant = |p: &[f32; 2]| [(p[0] * 64.0).round() as i64, (p[1] * 64.0).round() as i64];
+        let mut counts = std::collections::HashMap::new();
+        for t in tris.as_chunks::<3>().0 {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (qa, qb) = (quant(&a), quant(&b));
+                let key = if qa <= qb { (qa, qb) } else { (qb, qa) };
+                *counts.entry(key).or_insert(0) += 1;
+            }
+        }
+        counts
+    }
+
+    #[test]
+    fn seamless_triangles_share_whole_edges_across_bands() {
+        // A top bar over a stem: the sweep has bands above and below y=30, joined at [40,60].
+        let shape = vec![
+            [0.0, 0.0],
+            [100.0, 0.0],
+            [100.0, 30.0],
+            [60.0, 30.0],
+            [60.0, 60.0],
+            [40.0, 60.0],
+            [40.0, 30.0],
+            [0.0, 30.0],
+        ];
+        let soup = seamless_triangles(std::slice::from_ref(&shape));
+        assert!(!soup.is_empty() && soup.len().is_multiple_of(3));
+        // The join segment itself is interior: both of its directed edges appear twice.
+        let counts = quantised_edge_counts(&soup);
+        let join = (
+            [
+                (40.0f32 * 64.0).round() as i64,
+                (30.0f32 * 64.0).round() as i64,
+            ],
+            [
+                (60.0f32 * 64.0).round() as i64,
+                (30.0f32 * 64.0).round() as i64,
+            ],
+        );
+        assert_eq!(counts.get(&join), Some(&2), "join {join:?} in {counts:?}");
+        // Full coverage: every interior sample is inside exactly one triangle.
+        for (x, y, want) in [
+            (10.0, 10.0, 1),
+            (50.0, 10.0, 1),
+            (50.0, 50.0, 1),
+            (10.0, 50.0, 0),
+            (90.0, 50.0, 0),
+        ] {
+            let got = soup
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .filter(|t| inside([x, y], *t))
+                .count();
+            assert_eq!(got, want, "at [{x}, {y}]");
+        }
+    }
+
+    #[test]
+    fn seamless_triangles_reject_degenerate_input() {
+        assert!(seamless_triangles(&[]).is_empty());
+        assert!(seamless_triangles(&[vec![[0.0, 0.0], [1.0, 1.0]]]).is_empty());
+        assert!(seamless_triangles(&[vec![[0.0, 0.0], [f32::NAN, 0.0], [1.0, 1.0]]]).is_empty());
     }
 
     #[test]
