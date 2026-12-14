@@ -1226,9 +1226,7 @@ const EDITOR_PREFACE_NOSCRIPT: &str = "You are the Crtalo editor agent. The draw
 pub fn editor_system() -> String {
     let skill = super::skill::file("SKILL.md").map_or("", |file| file.text);
     if super::scoped_script::agent_enabled() {
-        format!(
-            "{EDITOR_PREFACE}\n\n{skill}\n\n{SAFETY}\n\n{SCRIPT_SCOPED_NOTE}"
-        )
+        format!("{EDITOR_PREFACE}\n\n{skill}\n\n{SAFETY}\n\n{SCRIPT_SCOPED_NOTE}")
     } else {
         // No script tool is advertised either (see registry::build): tell the agent to
         // use the direct drawing tools instead of waiting for a script tool that never comes.
@@ -1319,6 +1317,7 @@ mod tests {
 
     #[test]
     fn components_offers_element_id_everywhere_and_preview_only_headless() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         // Scripts strip a top-level id (the run supplies the drawing's), so a
         // script's instance-targeting components call names its element
         // element_id in every profile; the legacy editor/live id stays, and
@@ -1379,6 +1378,7 @@ mod tests {
 
     #[test]
     fn each_server_lists_its_tools_compactly() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         for name in [
             "canvas_open",
             "draw",
@@ -1551,6 +1551,7 @@ mod tests {
 
     #[test]
     fn place_names_the_imports_it_takes_and_where_at_is() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         // Live stands in for the script-first editor here: same place builder, and
         // the editor reaches it as canvas.place inside script.
         for profile in [Profile::Headless, Profile::Live] {
@@ -1571,6 +1572,7 @@ mod tests {
 
     #[test]
     fn chart_edit_source_takes_text_or_the_chart_object_in_every_profile() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         // Live stands in for the script-first editor (canvas.chart_edit in script).
         for profile in [Profile::Headless, Profile::Live] {
             let chart = tools(profile)
@@ -1803,6 +1805,7 @@ mod tests {
 
     #[test]
     fn pins_schema_allows_mark_without_at_and_editors_are_available_in_both_profiles() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         // Headless and live list pins directly; the script-first editor reaches it
         // as canvas.pins inside script (same builder, exercised via live here).
         for profile in [Profile::Headless, Profile::Live] {
@@ -1836,6 +1839,7 @@ mod tests {
 
     #[test]
     fn scenes_is_offered_where_the_other_layout_tools_are() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         for profile in [Profile::Headless, Profile::Live] {
             assert!(names(profile).contains(&"scenes".to_owned()), "{profile:?}");
         }
@@ -1855,6 +1859,7 @@ mod tests {
     /// Examples in descriptions are what models copy, so they have to work.
     #[test]
     fn every_example_call_is_accepted() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         for profile in [Profile::Editor, Profile::Headless] {
             for tool in tools(profile) {
                 let name = tool["name"].as_str().unwrap();
@@ -2041,6 +2046,7 @@ mod required_schema_tests {
 
     #[test]
     fn no_tool_in_any_profile_requires_a_field_twice() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
             for tool in tools(profile) {
                 let name = tool["name"].to_string();

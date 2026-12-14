@@ -816,18 +816,24 @@ fn start_service_runs_a_child_with_the_safe_token_and_stops_it() {
     let args_file = scratch.root.join("args.txt");
     let mut paths = scratch.paths();
     paths.executable = fake_service(&scratch, &args_file);
-    let port = free_port();
-    let options = ServiceStartOptions {
-        port,
-        startup_grace: Duration::from_millis(500),
-        ..Default::default()
-    };
+    // free_port() releases its probe socket before start_service binds, so a parallel test
+    // can grab the port in between (PortInUse). The port check runs before anything is
+    // spawned, so pick a fresh port and retry in that case.
     // A parallel test process can briefly hold the fresh script open for writing, which
     // makes exec fail with ETXTBSY on Linux. Nothing has started in that case, so retry.
     let mut attempt = 0;
-    let mut service = loop {
+    let (mut service, port) = loop {
+        let port = free_port();
+        let options = ServiceStartOptions {
+            port,
+            startup_grace: Duration::from_millis(500),
+            ..Default::default()
+        };
         match start_service(&paths, &options, StartConsent::after_explicit_approval()) {
-            Ok(service) => break service,
+            Ok(service) => break (service, port),
+            Err(StartError::PortInUse(_)) if attempt < 20 => {
+                attempt += 1;
+            }
             Err(StartError::Spawn(error)) if error.contains("Text file busy") && attempt < 20 => {
                 attempt += 1;
                 std::thread::sleep(Duration::from_millis(25));

@@ -1961,6 +1961,7 @@ mod tests {
 
     #[test]
     fn config_has_exactly_one_editor_agent_with_the_skill_and_the_same_permissions() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let value = config(Path::new("location"), 7444);
         let agents = value["agents"].as_object().unwrap();
         assert_eq!(
