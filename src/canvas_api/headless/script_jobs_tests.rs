@@ -264,12 +264,24 @@ fn a_background_run_answers_at_once_refuses_writes_while_it_runs_and_its_result_
             said(&refused).contains(&format!("background script job {} is running", f.id)),
             "{engine}: {refused}"
         );
-        let refused = f
-            .script(json!({"revision": base, "code": "return 1"}))
+        // Reads answer while the job runs: a read-only program, from the last saved revision, nothing saved.
+        let read = f
+            .script(json!({"revision": base, "code": "const ids = canvas.ids(); return [ids.length, canvas.query({}).length, canvas.inspect({}).findings.length]"}))
+            .unwrap();
+        assert_eq!(read["ok"], true, "{engine}: {read}");
+        assert_eq!(read["read_only"], true, "{engine}: {read}");
+        assert_eq!(read["busy_job"], f.id.as_str(), "{engine}: {read}");
+        assert_eq!(
+            read["value"][0], 0,
+            "{engine}: the reads saw the saved drawing: {read}"
+        );
+        // A background run cannot start while one runs, and a preview is a change, so it is refused too.
+        let preview = f
+            .script(json!({"revision": base, "preview": true, "code": "canvas.shapes({shapes: [{id: 'pv', kind: 'rect', at: [0, 0], box: [80, 50]}]}); return 1"}))
             .unwrap_err();
         assert!(
-            said(&refused).contains("background script job"),
-            "{engine}: {refused}"
+            said(&preview).contains(&format!("background script job {} is running", f.id)),
+            "{engine}: {preview}"
         );
         assert_eq!(
             f.revision(),

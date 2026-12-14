@@ -58,8 +58,6 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
     let (id, rest) = split_id(args)?;
     // A saved script recipe runs as its program, with its parameters declared (service_recipes.rs).
     let mut rest = super::service_recipes::expand(rest)?;
-    // A background run holds its drawing: another program on it is refused at once, naming the job.
-    super::script_jobs::refuse_while_running(s, &id, "script")?;
     let background = super::script_jobs::requested(&rest)?;
     let window = s
         .live
@@ -248,17 +246,25 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
     let dir = dir(s, &id).map_err(failure)?;
     let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
     let (mut draft, mut job, dir, before) = load(s, &id).map_err(|e| e.to_mcp())?;
-    if matches!(job.status.as_str(), "queued" | "running") {
+    // A background script run holds the drawing while it runs: a program on it reads the last saved revision
+    // (read-only, as a stale revision reads), and any change, preview or new background run is refused by naming
+    // the job. Any other queued or running job still refuses every program.
+    let busy_job = super::script_jobs::is_script_run(&job).then(|| id.clone());
+    if matches!(job.status.as_str(), "queued" | "running") && busy_job.is_none() {
         return Err(failure("The drawing is busy; wait for its job to finish"));
     }
     let expected = rest["revision"].clone();
     // A stale revision does not stop reading: the program runs read-only, so its reads (canvas.state,
     // look, inspect, query) answer from the current drawing, and any change it makes is refused. Nothing
     // it runs is saved. A preview is a change, so it is refused.
-    let read_only = expected
-        .as_u64()
-        .or_else(|| expected.as_str().and_then(|v| v.parse::<u64>().ok()))
-        != Some(draft.revision);
+    let read_only = busy_job.is_some()
+        || expected
+            .as_u64()
+            .or_else(|| expected.as_str().and_then(|v| v.parse::<u64>().ok()))
+            != Some(draft.revision);
+    if preview && let Some(job) = &busy_job {
+        return Err(failure(super::script_jobs::busy_message(job)));
+    }
     if read_only && preview {
         return Err(failure(format!(
             "The drawing is at revision {}, not {expected}: it changed since you last saw it, and a preview is a change. Read it again with script (no change), then repeat the call with the new revision.",
@@ -268,6 +274,9 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
     let revision = draft.revision;
     // A background run leaves the drawing unlocked while it runs, and saves through the same path below.
     if let Some(seconds) = background {
+        if let Some(job) = &busy_job {
+            return Err(failure(super::script_jobs::busy_message(job)));
+        }
         // A stale revision reads only; a background run changes the drawing, so it needs the current one.
         if read_only {
             return Err(failure(format!(
@@ -309,6 +318,7 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
         |begun| format!("{id}:preview:{}", begun.hash),
     );
     context.read_only = read_only;
+    context.busy_job = busy_job.clone();
     // crtalo.ask may pause a saved run that can be resumed: not a preview, a stale revision, or a drawing that
     // already holds the most paused runs (pause.rs).
     context.pausable = !preview && !read_only && super::pause::has_room(&dir);
@@ -342,10 +352,21 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
         // answer names the current revision, so the program can be repeated with it to change anything.
         let mut answer = script::tool_result(&outcome, draft.revision);
         answer.value["read_only"] = json!(true);
-        answer.value["say"] = json!(format!(
-            "The drawing is at revision {}, not {expected}, so this program only read it: nothing was saved. Repeat it with revision {} to change anything.",
-            draft.revision, draft.revision
-        ));
+        match &busy_job {
+            Some(job) => {
+                answer.value["busy_job"] = json!(job);
+                answer.value["say"] = json!(format!(
+                    "Background script job {job} is running on this drawing, so this program only read the last saved revision ({}): nothing was saved. Poll it with wait, cancel it with script {{\"cancel\": \"{job}\"}}, or make the change after it finishes.",
+                    draft.revision
+                ));
+            }
+            None => {
+                answer.value["say"] = json!(format!(
+                    "The drawing is at revision {}, not {expected}, so this program only read it: nothing was saved. Repeat it with revision {} to change anything.",
+                    draft.revision, draft.revision
+                ));
+            }
+        }
         return Ok(answer.to_mcp());
     }
     if preview {
@@ -532,6 +553,7 @@ pub(super) fn run_context(
         spec: saved.spec.clone(),
         service: false,
         read_only: false,
+        busy_job: None,
         pausable: false,
         resume: None,
     }

@@ -144,6 +144,7 @@ fn check_on_draft(engine: &str, op: &Operation) -> Result<(), String> {
             clear_declarations: false,
             service: false,
             read_only: false,
+            busy_job: None,
             spec: None,
             pausable: false,
             resume: None,

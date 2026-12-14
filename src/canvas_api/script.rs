@@ -143,6 +143,9 @@ pub struct Context {
     /// so the program reads the current drawing and every tool that changes it is refused. Its
     /// caller saves nothing. False for every other run.
     pub read_only: bool,
+    /// The background script job that holds the drawing, when one is running: the run then reads the last saved
+    /// revision (`read_only`), and a change is refused by naming this job (docs/next/script-workspaces.md section 8).
+    pub busy_job: Option<String>,
     /// The checklist saved with a headless drawing (`canvas.spec.set`), as the sidecar holds it.
     /// The run's own checklist is `Draft::spec`; this is what the transaction compares and saves.
     pub spec: Option<Value>,
@@ -443,6 +446,7 @@ fn run_budget(
     let memory = Arc::new(Mutex::new(initial_memory));
     let (requests, inbox) = mpsc::channel::<Request>();
     let mut progress = Progress::for_run(context.service, context.read_only);
+    progress.busy = context.busy_job.clone();
     let kept = memory.clone();
     let service = context.service;
     // A run that may pause, and a resumed run's state and answer (script_rust_pause.rs).
@@ -975,6 +979,8 @@ pub(super) struct Progress {
     pub(super) service: bool,
     /// Whether this run may read but not change the drawing (see Context::read_only).
     pub(super) read_only: bool,
+    /// The background job holding the drawing, when that is why this run reads only (see Context::busy_job).
+    pub(super) busy: Option<String>,
     /// Savepoints, restores and handoffs of this run (docs/next/script-workspaces.md section 4).
     pub(super) checks: super::script_checks::RunChecks,
 }
@@ -1242,10 +1248,16 @@ impl Progress {
         let call = self.start()?;
         // A read-only run refuses every tool that changes the drawing, and says which revision would allow it.
         if self.read_only && changes_drawing(name) {
-            let text = format!(
-                "{name}: this program only reads the drawing, because it named a revision other than the current {}. Nothing was changed. Repeat the program with revision {} to change anything.",
-                draft.revision, draft.revision
-            );
+            let text = match &self.busy {
+                Some(job) => format!(
+                    "{name}: background script job {job} is running on this drawing, so this program only reads the last saved revision ({}). Nothing was changed. Wait for the job to finish (wait), or cancel it (script {{\"cancel\": \"{job}\"}}), then change the drawing.",
+                    draft.revision
+                ),
+                None => format!(
+                    "{name}: this program only reads the drawing, because it named a revision other than the current {}. Nothing was changed. Repeat the program with revision {} to change anything.",
+                    draft.revision, draft.revision
+                ),
+            };
             self.record_failure(call, name, &text, None);
             return Err(text);
         }

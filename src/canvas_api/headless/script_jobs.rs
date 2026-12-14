@@ -89,7 +89,7 @@ pub(super) struct Launch {
 }
 
 /// Whether a drawing's job record is a background script run in progress.
-fn is_script_run(job: &Job) -> bool {
+pub(super) fn is_script_run(job: &Job) -> bool {
     job.status == "running" && job.stage == "script"
 }
 
