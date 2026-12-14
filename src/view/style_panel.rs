@@ -2,7 +2,7 @@
 //! selected. One commit per change; width/opacity/corner-radius/angle sliders coalesce their
 //! drag into a single commit.
 use super::toolbar::icon;
-use super::{Palette, panel, small};
+use super::{Palette, button, panel, small};
 use crate::app::style::Mixed;
 use crate::app::{AppState, Popover, Tool};
 use crate::scene::{Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, Route};
@@ -398,10 +398,10 @@ fn hex_field(key: &'static str, edit: &rune::TextEdit, p: &Palette, invalid: boo
         .child(
             text_input(edit, p.font_label())
                 .key(format!("{key}-input"))
-                .label(if key == "stroke-hex" {
-                    "Stroke hex colour"
-                } else {
-                    "Fill hex colour"
+                .label(match key {
+                    "stroke-hex" => "Stroke hex colour",
+                    "svg-hex" => "Picture colour hex",
+                    _ => "Fill hex colour",
                 })
                 .single_line()
                 .placeholder("#rrggbb", p.muted)
@@ -500,6 +500,104 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
     }
 }
 
+/// A colour for a swatch: a hex colour, or the clear colour for `transparent`.
+fn swatch_colour(hex: &str) -> Color {
+    if hex == "transparent" {
+        Color::TRANSPARENT
+    } else {
+        p_color(hex)
+    }
+}
+
+/// The Colours of a selected SVG picture. One swatch per colour in its file, showing what it is
+/// drawn in. The chosen one takes the palette and the hex field, as fill and stroke do. Below, the
+/// picture converts to shapes, and its colours reset when any are changed. `None` for any other
+/// selection.
+fn svg_colours(s: &AppState, p: &Palette) -> Option<El> {
+    let picture = s.selected_picture()?;
+    let data = picture.image.as_ref()?;
+    if !data.asset.ends_with(".svg") {
+        return None;
+    }
+    let source = s.svg_source_colours();
+    let mut body = col().key("svg-colours").gap(6.0).w_full();
+    if source.is_empty() {
+        body = body.child(small(p, "No colours to change in this picture"));
+    } else {
+        let mut swatches = row().key("svg-colour-swatches").gap(4.0).flex_wrap();
+        for from in &source {
+            let to = data
+                .colors
+                .iter()
+                .find(|c| c.from.eq_ignore_ascii_case(from))
+                .map_or(from.as_str(), |c| c.to.as_str());
+            let active = s.svg_colour.as_deref() == Some(from.as_str());
+            let press = from.clone();
+            swatches = swatches.child(
+                swatch(
+                    format!("svg-colour-{}", from.trim_start_matches('#')),
+                    swatch_colour(to),
+                    active,
+                    p,
+                )
+                .label(format!("{from}, drawn as {to}"))
+                .on_press(move |s: &mut AppState| s.select_svg_colour(&press)),
+            );
+        }
+        body = body.child(swatches);
+    }
+    // The chosen colour takes the palette and the hex field, as a fill or stroke does.
+    if let Some(active) = s
+        .svg_colour
+        .clone()
+        .filter(|c| source.iter().any(|f| f == c))
+    {
+        let mut palette = row().key("svg-colour-palette").gap(4.0).flex_wrap();
+        for &color in s.active_palette() {
+            let from = active.clone();
+            palette = palette.child(
+                swatch(
+                    format!("svg-colour-to-{}", color.trim_start_matches('#')),
+                    p_color(color),
+                    data.colors
+                        .iter()
+                        .any(|c| c.from.eq_ignore_ascii_case(&active) && c.to == color),
+                    p,
+                )
+                .label(color.to_string())
+                .on_press(move |s: &mut AppState| s.set_svg_colour(&from, color)),
+            );
+        }
+        body = body.child(palette);
+        let invalid = hex_invalid(&s.svg_hex.borrow());
+        body = body.child(
+            row().key("svg-hex-row").gap(6.0).items_center().child(
+                hex_field("svg-hex", &s.svg_hex.borrow(), p, invalid)
+                    .on_submit(|s: &mut AppState, _| s.apply_svg_hex())
+                    .on_edit(|s: &mut AppState| s.svg_hex.get_mut()),
+            ),
+        );
+    }
+    let mut actions = row().key("svg-actions").gap(4.0).flex_wrap();
+    actions = actions.child(
+        button(p, "Convert to shapes", false)
+            .key("svg-convert-shapes")
+            .help("Replace this picture with its shapes, in the same box, grouped")
+            .on_press(|s: &mut AppState| {
+                s.convert_selected_svg();
+            }),
+    );
+    if !data.colors.is_empty() {
+        actions = actions.child(
+            button(p, "Reset colours", false)
+                .key("svg-colours-reset")
+                .on_press(|s: &mut AppState| s.reset_svg_colours()),
+        );
+    }
+    body = body.child(actions);
+    Some(body)
+}
+
 /// The visible way into the source editor for a timeline, ERD table or Markdown card: the
 /// same editor a double-click opens.
 fn edit_source_button(p: &Palette) -> El {
@@ -579,6 +677,10 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
 
     if s.can_edit_source() {
         body = body.child(section(p, "SOURCE", edit_source_button(p)));
+    }
+
+    if let Some(colours) = svg_colours(s, p) {
+        body = body.child(section(p, "COLOURS", colours));
     }
 
     let stroke_label = if want.text_only {

@@ -10,6 +10,11 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Added
+
+- **SVG pictures can be recoloured and turned into shapes.** An SVG picture's inspector has a Colours section with one swatch for each colour in the file. Pick a swatch, then a palette colour or a hex value, and the picture is drawn in it on the canvas and in PNG, SVG, PDF, MP4 and GIF exports; the file is not changed, and Reset colours restores its own colours. Convert to shapes replaces the picture with its shapes in the same box, grouped, as one undo step. The swaps are stored on the picture as `colors`, shown by `get_state` in full detail; recolouring over MCP comes later.
+- **SVG pictures stay sharp when zoomed.** An SVG is rasterized at a size chosen from its on-screen size (256 to 4096 pixels, in powers of two), not at one fixed 1024-pixel size, so a zoomed-in picture no longer looks soft.
+
 ### Changed
 
 - **Updates are checked again while the window stays open.** The launch check still runs once per launch, and an open window now also checks every six hours. The re-check is quiet: a newer version only shows the top-bar pill and never opens the Updates dialog over a drawing. Nothing is checked while an update runs, a check is already running, a dialog is open, or the launch check is switched off.

@@ -211,6 +211,12 @@ pub struct AppState {
     /// text the user is still typing.
     pub stroke_hex: RefCell<TextEdit>,
     pub fill_hex: RefCell<TextEdit>,
+    /// The colour of the selected SVG picture being changed: the one its swatch was pressed for.
+    pub svg_colour: Option<String>,
+    /// The hex field for that colour.
+    pub svg_hex: RefCell<TextEdit>,
+    /// The colours of the SVG last asked about, so the panel does not re-read the file each frame.
+    pub svg_source: RefCell<Option<(String, Vec<String>)>>,
     /// The document before a style slider's drag began, so every frame of the drag can mutate
     /// the working document directly and the whole drag still commits as one undo step.
     style_drag: Option<Document>,
@@ -650,6 +656,9 @@ impl AppState {
             hand_path: None,
             calibration: hand::Calibration::default(),
             image_tool: annotate::ImageTool::default(),
+            svg_colour: None,
+            svg_hex: RefCell::new(TextEdit::new("")),
+            svg_source: RefCell::default(),
             tutorials: tutorial_state::TutorialState::default(),
             setup: setup::SetupGuide::default(),
             settings_model: TextEdit::new(settings.model.clone()),

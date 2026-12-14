@@ -95,6 +95,7 @@ fn kitchen_sink() -> Document {
                 opacity: 0.3,
                 locked: true,
             }),
+            colors: Vec::new(),
         }),
         code: Some(CodeData {
             text: "fn main() {}".into(),
