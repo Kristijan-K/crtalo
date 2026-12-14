@@ -10,6 +10,19 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Changed
+
+- **Updates are checked again while the window stays open.** The launch check still runs once per launch, and an open window now also checks every six hours. The check is quiet: a newer version opens the Updates dialog when the window is free and shows the top-bar pill when it is busy. Nothing is checked while an update runs, a check is already running, a dialog is open, or the launch check is switched off.
+- **Windows builds record their version in rollback folders.** A launcher without an `install.json` manifest is now asked for its version with `--version` on Windows and macOS too, so a kept build is named `versions\0.12.0-e094d0c` instead of `versions\unknown-20261213`. The probe runs with no console window.
+
+### Fixed
+
+- **In-app updates on Windows no longer fail with "Could not flush ...crtalo.new.exe: Access is denied".** The flush after copying a program opened the file read-only, which Windows refuses; it now opens the file for writing and retries briefly, as the file swaps already do. Installs, updates and rollbacks on Windows are affected.
+
+### Upgrade notes
+
+- None: nothing is migrated. Existing rollback folders named `unknown-…` stay as they are, and new builds are named by version.
+
 ## [0.12.0] - 2026-12-13
 
 ### Added

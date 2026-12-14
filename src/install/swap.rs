@@ -2,7 +2,7 @@
 //! write into an existing binary: a rewritten signed binary on macOS gets the process killed by the
 //! kernel, and a running Windows executable cannot be overwritten at all.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -206,7 +206,56 @@ pub fn copy_executable(source: &Path, dest: &Path) -> Result<(), String> {
         fs::set_permissions(dest, fs::Permissions::from_mode(0o755))
             .map_err(|e| format!("Could not make {} executable: {e}", dest.display()))?;
     }
-    File::open(dest)
-        .and_then(|file| file.sync_all())
-        .map_err(|e| format!("Could not flush {}: {e}", dest.display()))
+    flush_file(dest).map_err(|e| format!("Could not flush {}: {e}", dest.display()))
+}
+
+/// Flushes the file at `path` to disk. Windows flushes through a handle with write access, so the file is
+/// opened for writing: a read-only handle fails there with "Access is denied". Antivirus can hold a file
+/// that was just written, so on Windows the open and flush are retried like the swaps are.
+fn flush_file(path: &Path) -> std::io::Result<()> {
+    let flush = || {
+        OpenOptions::new()
+            .write(true)
+            .open(path)
+            .and_then(|file| file.sync_all())
+    };
+    #[cfg(windows)]
+    let result = retry(flush);
+    #[cfg(not(windows))]
+    let result = flush();
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new empty folder for one test, under the system temp folder.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("crtalo-swap-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn copy_executable_copies_the_program_and_flushes_the_copy() {
+        let dir = scratch("copy");
+        let source = dir.join("source.bin");
+        let dest = dir.join("nested").join("copy.bin");
+        fs::write(&source, b"program").unwrap();
+        copy_executable(&source, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"program");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flush_file_flushes_an_existing_file_and_reports_a_missing_one() {
+        let dir = scratch("flush");
+        let file = dir.join("written.bin");
+        fs::write(&file, b"bytes").unwrap();
+        assert!(flush_file(&file).is_ok());
+        assert!(flush_file(&dir.join("missing.bin")).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
