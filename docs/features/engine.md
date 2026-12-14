@@ -149,7 +149,7 @@ together or not at all.
   `headless/script_tx.rs`): scripts on two drawings rendezvous in parallel
   through a fake engine; clears persist only with their checkpoint; a crashing runtime fails
   cleanly and the next script recovers; a live drawing's script delegates to its window
-  while preview:true/apply_preview stay headless-only.
+  while preview:true and crtalo.preview.apply stay headless-only.
 - TS tests in `script-engine/test/` (`bun test`): protocol, sessions (including the session
   budget), memory, layout, loop. Rebuild the committed bundle with `bun run build` after
   changing `script-engine/src/`.

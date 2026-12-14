@@ -12,7 +12,7 @@ Use `script` when one step would take many calls:
 - restyling or moving every element that matches a rule, with `revise` over a list;
 - reading the drawing and then acting on what you found.
 
-Do not use it for one or two edits. A normal tool call is simpler.
+Every drawing change is a program, so group the edits of one stage into one program. A single edit is a one-line program; there is no other way to change a drawing.
 
 Freehand drawing: a program may draw one stage, but you must still `look` between stages before you go on. Never draw a whole picture in one program with no look.
 
@@ -21,7 +21,7 @@ Freehand drawing: a program may draw one stage, but you must still `look` betwee
 1. Open the drawing in a service-level run: `return crtalo.open({title, mode, size, folder})`. Keep the `id` and the `revision`.
 2. `script` with `id`, `revision` and `code`. The program's edits are saved together at the end. If it fails halfway, the preceding work is kept by default only when a consistent checkpoint is available; check `kept` versus `rolled_back` (see "When something fails").
 3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one. Revisions advance **per mutating inner call**, not per program: one `canvas.shapes(...)` with 200 shapes is +1, sixty one-shape calls are +60, and read-only calls (`look`, `get_state`, `inspect`, `query`, `element`, `ids`, every `layout.*` helper) are +0. A run that changes no element but changes its saved sidecars (library, `memory` or TS session) still advances by one. The same rule applies outside scripts: reopening a drawing with `crtalo.open` and a new `size`, `paper` or `mode` needs the current revision and commits as one new revision; a stale revision is refused and nothing is written.
-4. Look: at the end of the program, call `canvas.look({ crop: "all" })`, or use the normal `look` tool.
+4. Look: at the end of the program, call `canvas.look({ crop: "all" })`.
 5. Fix with another `script`. When it is right, end the drawing's program with `canvas.finish({summary})`, then export in its own service-level run: `return crtalo.export({id, format: "png"})`. `export` is an outside effect, so a drawing program refuses it.
 
 ## The answer
@@ -166,16 +166,27 @@ For layout that respects lanes, locks, groups and bound connectors in the actual
 
 **Per call.** Every `script` call runs under one time limit. The default is 20 seconds. `timeout_ms` on the call sets another, as a whole number of milliseconds from 1 to 120000; anything else (0, a longer value, a fraction, a string) is refused by name and nothing runs. The answer's `engine_info.timeout_ms` (also `engine_info.budgets.timeout_ms`) reports the limit that run had. The limit is the same on both engines.
 
-```json
-{"id": "<drawing>", "revision": 4, "timeout_ms": 60000, "code": "for (const n of ['a', 'b', 'c']) canvas.shapes({shapes: [{id: n, kind: 'rect', at: [0, 0], box: [80, 50]}]}); return canvas.ids()"}
+On the `script` call, `timeout_ms` sits beside `id`, `revision` and `code`. For example `timeout_ms: 60000` allows a minute for this program:
+
+```js
+for (const n of ['a', 'b', 'c']) canvas.shapes({shapes: [{id: n, kind: 'rect', at: [0, 0], box: [80, 50]}]});
+return canvas.ids();
 ```
 
 Editor and live runs (Ask AI, and chats in an open window) keep the 20-second default and may only shorten it with `timeout_ms`. They hold their window's turn while they run, and the live socket and the pen wait only so long, so a longer run would be discarded whenever the pen is used meanwhile.
 
 **Background runs (headless drawings only).** A run that will take longer than a call should, starts as a background job:
 
-```json
-{"id": "<drawing>", "revision": 4, "background": true, "max_seconds": 180, "on_error": "keep", "code": "const parts = ['head', 'body', 'legs']; const made = []; for (const name of parts) { canvas.shapes({shapes: [{id: name, kind: 'rect', at: [made.length * 200, 0], box: [160, 90], label: name}]}); made.push(name); } return {made, shapes: canvas.ids().length};"}
+The `script` call takes `background: true` and `max_seconds: 180` beside `id`, `revision`, `on_error: "keep"` and `code`. The program in `code`:
+
+```js
+const parts = ['head', 'body', 'legs'];
+const made = [];
+for (const name of parts) {
+  canvas.shapes({shapes: [{id: name, kind: 'rect', at: [made.length * 200, 0], box: [160, 90], label: name}]});
+  made.push(name);
+}
+return {made, shapes: canvas.ids().length};
 ```
 
 The call answers at once with `{"status": "running", "job": "<drawing>", ...}`. The job id is the drawing's id. Poll it from a service-level run, with no `id`, using `crtalo.wait` (or `crtalo.job({job_id})` for its status alone). A run in a workspace is the other kind of job: its id is the workspace's, it is polled with `crtalo.workspace.status`, and it is described under *Workspaces*:
@@ -518,9 +529,7 @@ A **recipe** is a validated program the person keeps, with a small parameter sch
 
 **Run** on a drawing with a `script` call that names the recipe instead of giving `code`:
 
-```json
-{"id": "<drawing>", "revision": 4, "recipe": "Row of boxes", "params": {"count": 3}}
-```
+Name the recipe on the `script` call instead of giving `code`: `recipe: 'Row of boxes'` and `params: {count: 3}`, with `id` and `revision`.
 
 The program reads its parameters from the global `params`. Parameters left out take their defaults. A value that is unknown, or of the wrong type or out of range, is refused by name before anything runs (`count: must be at most 5`). The run's answer is the program's normal answer; `on_error`, `timeout_ms`, `background` and `reset` apply as they do to `code`. A recipe with `code`, or `params` without a recipe, is refused.
 
@@ -528,9 +537,7 @@ From a service-level run, `crtalo.recipes.run({id, revision, name, params})` sta
 
 On a workspace, a foreground run is the same call with `workspace`, and no `revision` is needed:
 
-```json
-{"id": "<drawing>", "workspace": "<workspace>", "recipe": "Row of boxes", "params": {"count": 3}}
-```
+On a workspace, the same call names `workspace: '<workspace>'` in place of `revision`: `id`, `workspace`, `recipe: 'Row of boxes'` and `params: {count: 3}`.
 
 ```js
 // Service-level run: save a recipe, and test it on a drawing before it is kept.

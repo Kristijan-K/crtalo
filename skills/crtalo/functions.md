@@ -2,7 +2,7 @@
 
 <!-- Generated from the registry by src/canvas_api/functions_doc.rs. Do not edit by hand: run CRTALO_REGEN_DOCS=1 cargo test --locked functions_md. -->
 
-Every drawing action is a JavaScript function inside a `script` call. `canvas.<name>(args)` takes the arguments of the tool it names (without `id` and `revision`); `crtalo.<name>(args)` opens, exports, lists and reads things outside a drawing; `layout.<name>(...)` does geometry and draws nothing. The examples below run as written on both script engines. Two placeholders stand for values a test or a reader supplies: `<drawing>` is a drawing id, and `<preview_token>` is the token of a preview made on that drawing (see scripting.md). Everything else in an example is complete.
+Every drawing action is a JavaScript function inside a `script` call. `canvas.<name>(args)` takes the arguments of the tool it names (without `id` and `revision`); `crtalo.<name>(args)` opens, exports, lists and reads things outside a drawing; `layout.<name>(...)` does geometry and draws nothing. Each example runs as written on both script engines, except where its section says the test suite runs it another way. Three placeholders stand for values a reader supplies: `<drawing>` is a drawing id, `<preview_token>` is the token of a preview made on that drawing (see scripting.md), and `<import file>` is the path of a drawing file in the import folder.
 
 The sections are grouped as in the program: a drawing run (`canvas.*`) and a service-level run (`crtalo.*`) differ in what they may change, and the **Works in** line of each section says which. Read tools.md for each tool's arguments in full.
 
@@ -53,7 +53,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
 | `script` | service | `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run` | service-level runs only: a drawing run refuses it | outside |
-| `tool_reference` | not bound | not bound: Replaced by canvas.help(), which reads the same schemas from inside a program. Replaced by `canvas.help`. | - | - |
+| `tool_reference` | not bound | not bound: Its reference is canvas.help(), which reads the same schemas from inside a program. Replaced by `canvas.help`. | - | - |
 
 ## canvas: drawing tools
 

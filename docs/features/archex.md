@@ -23,8 +23,8 @@ the first `look` shows a tangle. Then:
    labels, styles and sizes preserved).
 3. `look`, `finish` (clean: `finished: true`, no warnings) and a width-capped PNG `export`.
 
-Key actions in order: `canvas_open` (diagram mode, `folder: "$folder"`) -> `shapes` -> `look` ->
-`auto_layout` preview -> `auto_layout` apply -> `look` -> `finish` -> `export`. No keyboard
+Key actions in order: `crtalo.open` (diagram mode, `folder: "$folder"`) -> `canvas.shapes` -> `canvas.look` ->
+`canvas.auto_layout` preview -> `canvas.auto_layout` apply -> `canvas.look` -> `canvas.finish` -> `crtalo.export`. No keyboard
 shortcuts or editor-only actions are involved; this is the headless MCP surface documented in
 `skills/crtalo/tools.md` under `auto_layout` and in `docs/features/layout.md`.
 

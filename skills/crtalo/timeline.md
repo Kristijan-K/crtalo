@@ -39,7 +39,7 @@ An error names its line, for example `line 7: track ana has not started`. Fix th
 
 ## Example
 
-```
+```text
 timeline
 lane home Home
 lane school School
@@ -59,7 +59,7 @@ track ivo #1971c2 Ivo
 
 A milestone marks a moment with a label. On a track it is a diamond on that track's line. With `*` it is a dashed line across the whole timeline, labelled at its right end, and its time appears on the axis.
 
-```
+```text
 2008 milestone ana @job First job
 2016 milestone ana @lead Team lead
 2020 milestone * @covid Pandemic
@@ -71,8 +71,8 @@ The id after `@` names the milestone. It must be unique in the timeline, and a r
 
 An arrow can start or end on a milestone. Give the end the timeline's id and the milestone's id as `mark`:
 
-```json
-{"arrows":[{"from":{"id":"life","mark":"job"},"to":"shot1"}]}
+```js
+canvas.shapes({ arrows: [{ id: 'job_link', from: { id: 'life', mark: 'job' }, to: 'shot1' }] });
 ```
 
 The arrow meets the milestone exactly. A milestone the replay has not reached yet, or one that has scrolled out of a threads timeline, is not drawn, so its arrow is not either. An unknown `mark` is an error that lists the timeline's milestones.
@@ -83,27 +83,30 @@ An arrow that ends on a milestone brings in its other end, the note or picture t
 
 ### Callouts from milestones
 
-A callout can start on a milestone. In the editor, drag a Callout from near a milestone (within about 24 units): it starts on that milestone instead of at a fraction of the box. Over MCP, give `on` the timeline and `mark` the milestone's id, instead of `at`, `line`, `row` or `point`:
+A callout can start on a milestone. In the editor, drag a Callout from near a milestone (within about 24 units): it starts on that milestone instead of at a fraction of the box. From a program, give `on` the timeline and `mark` the milestone's id, instead of `at`, `line`, `row` or `point`:
 
-```json
-{"callouts":[{"on":"life","mark":"job","to":"shot1"},{"on":"life","mark":"lead","note":"Promoted to team lead"}]}
+```js
+canvas.callouts({ callouts: [
+  { on: 'life', mark: 'job', to: 'shot1' },
+  { on: 'life', mark: 'lead', note: 'Promoted to team lead' },
+] });
 ```
 
 The arrow starts on the milestone in the final picture, and its note is placed beside that spot without covering anything, sliding along the nearest edge of the timeline when that edge is blocked. `to` binds the arrow to an existing element such as a screenshot. An unknown `mark` is an error that lists the timeline's milestones. `mark` needs `on` to be a timeline or a chart, and cannot be combined with `at`, `line`, `row` or `point`. A chart's data points are marks too; see `charts.md`.
 
 ## Placing it
 
-Use `place` with `timeline` set to the source. Use `at` for the top-left corner and optionally `box` to scale it:
+Use `canvas.place` with `timeline` set to the source. Use `at` for the top-left corner and optionally `box` to scale it:
 
-```json
-{"timeline": "timeline\nlane home Home\nlane work Work\ntrack ana Ana\n1990 start ana home Born\n2008 move ana work First job", "at": [80, 80]}
+```js
+canvas.place({ timeline: 'timeline\nlane home Home\nlane work Work\ntrack ana Ana\n1990 start ana home Born\n2008 move ana work First job', at: [80, 80], id: 'life' });
 ```
 
 A timeline is 760 by 520 units. A timeline with many distinct times is taller. Timelines ignore rotation.
 
 ## Editing it in place
 
-Use `timeline_edit` to change lanes, tracks and events without replacing the whole source or losing the element's id, box, style and milestone arrows. It takes the drawing `id`, `revision`, the timeline's `element_id`, and either `ops` or a whole new `source`. The ops are applied in order and checked after each one; a step that would leave the timeline invalid refuses the whole call and changes nothing.
+Use `canvas.timeline_edit` to change lanes, tracks and events without replacing the whole source or losing the element's id, box, style and milestone arrows. It takes the timeline's `element_id`, and either `ops` or a whole new `source`. The ops are applied in order and checked after each one; a step that would leave the timeline invalid refuses the whole call and changes nothing.
 
 | Op | What it does |
 |---|---|
@@ -113,8 +116,11 @@ Use `timeline_edit` to change lanes, tracks and events without replacing the who
 
 `line` is the event's 1-based line in the source as the call began, so a list can change one line and remove another without the numbers moving. A milestone an arrow is attached to cannot be removed or renamed: the call names the arrow, and you detach it first. Example:
 
-```json
-{"id": "drawing", "revision": 4, "element_id": "tl1", "ops": [{"op": "add_lane", "id": "club", "label": "Club"}, {"op": "add_event", "statement": "2001 start ivo club Joins"}]}
+```js
+canvas.timeline_edit({ element_id: 'tl1', ops: [
+  { op: 'add_lane', id: 'club', label: 'Club' },
+  { op: 'add_event', statement: '2001 start ivo club Joins' },
+] });
 ```
 
 The answer includes the new `source`, its `lanes` and `tracks`, the number of `events`, and the `milestones` still present. See `tools.md` for every argument and error.
@@ -127,7 +133,7 @@ Select one timeline and a small bar appears above it. **Edit timeline** opens la
 
 The same timeline with milestones, and an arrow that appears at the first job:
 
-```
+```text
 timeline
 lane home Home
 lane work Work
@@ -144,7 +150,7 @@ track ana #e03131 Ana
 
 `style threads` draws each track as a glowing thread rising through time on a night sky, with a bright head at its tip and its name riding above the head. It suits vertical 9:16 videos, so a timeline placed in this style without a `box` is 540 by 960 units. Without any `lane` lines, each track has its own column, in the order the tracks are declared, and a `start` needs no lane:
 
-```
+```text
 timeline
 style threads
 track grandma #8ea2ff Grandma
@@ -172,7 +178,7 @@ Tracks in one lane walk side by side and never overlap. Each lane has fixed slot
 
 `join` makes a track walk beside another. The track keeps `7` units to one side of it, the side it came from, and copies its partner's line, so it follows the partner through the partner's moves. Both sway together in the threads style. Two walking heads close together share one name, such as "Me & Ana". `leave` ends the walk, and the track curves to its own slot in its partner's lane, or to the lane given. A track can walk with one other track at a time. A track that is walking cannot be walked with, and a track that is walked with cannot walk with anyone else. A walk also ends when the partner ends or merges, and the walker carries on straight from where it is. A `move`, `split`, `merge` or `end` of a walking track ends its walk at once, and a move curves it straight to its new lane.
 
-```
+```text
 timeline
 style threads
 lane west Split

@@ -13,7 +13,7 @@ is now only the routing root. Each concern is one file under src/canvas_api/head
 | File | Owns |
 |---|---|
 | persistence.rs | The on-disk record (Stored), baseline snapshots, load with conflict detection, save/commit, owner-approved conflict recovery (accept_external), file leases (claim_for_writing), preview invalidation. |
-| lifecycle.rs | canvas_open (create, adopt, reopen), project-name claims, import_copy, and the read-side tools list, wait, stamps, open_in_editor. |
+| lifecycle.rs | crtalo.open, i.e. canvas_open (create, adopt, reopen), project-name claims, import_copy, and the read-side tools list, wait, stamps, open_in_editor. |
 | script_tx.rs | The script tool as a transaction: journal file tying script sidecars to a revision, and crash recovery of that journal. |
 | export_orch.rs | Still and video exports of one drawing at one revision. |
 | dispatch.rs | The tool_as routing table the service calls, and the shared one-drawing call path for edit tools. New tools are added by routing here to a function in a sibling module. |
@@ -78,8 +78,8 @@ change and follows the same rule:
 - A mode-only or paper-only change keeps the current page size; only an explicit
   size resizes.
 
-    {"name":"canvas_open","arguments":{"id":"<id>","size":[800,600],"revision":3}}
-    {"name":"canvas_open","arguments":{"id":"<id>","mode":"diagram","revision":4}}
+    return crtalo.open({id: '<id>', size: [800, 600], revision: 3})
+    return crtalo.open({id: '<id>', mode: 'diagram', revision: 4})
 
 The reply's revision is the new revision; use it for the next edit. Reopening with
 the values the drawing already has is not a change and does not bump the revision
@@ -100,7 +100,7 @@ load never silently reconciles a file that differs from its record; it reports a
 conflict with the recorded revision and the exact digest of the current file. After
 the owner approves that exact file:
 
-    {"name":"canvas_open","arguments":{"id":"<id>","accept_external":true,"revision":<recorded_revision>,"external_digest":"<digest from the conflict>"}}
+    return crtalo.open({id: '<id>', accept_external: true, revision: <recorded_revision>, external_digest: '<digest from the conflict>'})
 
 Recovery bumps the revision, preserves backups of the old record and document, and
 invalidates the preview as above.
@@ -126,7 +126,7 @@ of scope here; only its storage transaction moved.
   the loser fails loudly rather than corrupting a file.
 - A creation that fails after its location is published leaves that job folder (and
   its reserved name) behind. The file, if written, stays adoptable with
-  canvas_open + folder + file; the name is skipped by later claims.
+  crtalo.open + folder + file; the name is skipped by later claims.
 - Reads of one drawing serialize with its writers by design; there is no snapshot
   read that observes a drawing mid-script.
 - list entries for drawings being written by another process wait on the document

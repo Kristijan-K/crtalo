@@ -1,12 +1,12 @@
 # Diagrams
 
-Use this reference for flowcharts, sequence diagrams, boxes and arrows, and UI wireframes. Start with `canvas_open` and `mode` `diagram`, then add `shapes` (boxes) and `arrows` in one or more `shapes` calls. Swimlanes, databases and ERD tables are in `architecture.md`.
+Use this reference for flowcharts, sequence diagrams, boxes and arrows, and UI wireframes. Start with `crtalo.open({title, mode: 'diagram', folder})` in a service-level run, then add the boxes (`canvas.shapes` `shapes`) and the arrows (`canvas.shapes` `arrows`) in one or more drawing runs. Swimlanes, databases and ERD tables are in `architecture.md`.
 
 Copy from `examples/login-sequence.json` (sequence) and `examples/login-wireframe.json` (wireframe).
 
 ## Shapes
 
-A `shapes` call takes two lists, `shapes` and `arrows`. Each shape:
+A `canvas.shapes` call takes two lists, `shapes` and `arrows`. Each shape:
 
 - `id`: give one whenever an arrow or a later call will refer to it.
 - `kind`: `rect`, `ellipse`, `diamond` (decisions), `text` (a label with no frame), `sticky`, `frame` (a slide, in presentations), `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`.
@@ -16,50 +16,65 @@ A `shapes` call takes two lists, `shapes` and `arrows`. Each shape:
 
 Each arrow:
 
-- `from` and `to`: a shape id (the arrow stays attached when the shape moves), a point `[x, y]` for a free end, `{"id": "table", "field": "field_id"}` for ERD tables, or `{"id": "chart_or_tl", "mark": "mark_id"}` for chart data points and timeline milestones.
+- `from` and `to`: a shape id (the arrow stays attached when the shape moves), a point `[x, y]` for a free end, `{id: 'table', field: 'field_id'}` for ERD tables, or `{id: 'chart_or_tl', mark: 'mark_id'}` for chart data points and timeline milestones.
 - `label`, `color`, `dash` (`solid`, `dashed`, `dotted`), `route` (`straight`, `curved`, `elbow`).
 - `head` is the arrowhead at the `to` end; `tail` is the one at the `from` end. Values: `arrow`, `none`, `triangle`, `dot`, `bar`, `diamond`, `one`, `many`, and the cardinality marks `0..1`, `1`, `0..*`, `1..*`.
 - If you leave out an arrow's `id` the service names it (for example `s1`). Name the arrows you will refer to.
+
+```js
+canvas.shapes({
+  shapes: [
+    { id: 'client', kind: 'rect', at: [60, 200], box: [180, 80], label: 'Client', color: '#1971c2', fill: '#d0ebff' },
+    { id: 'check', kind: 'diamond', at: [330, 190], box: [160, 100], label: 'Valid?', color: '#9c36b5' },
+    { id: 'ok', kind: 'rect', at: [580, 200], box: [160, 80], label: 'Continue' },
+  ],
+  arrows: [
+    { id: 'send', from: 'client', to: 'check', label: 'submit' },
+    { id: 'yes', from: 'check', to: 'ok', label: 'yes' },
+    { id: 'no', from: 'check', to: 'client', label: 'no', route: 'elbow', dash: 'dashed' },
+  ],
+});
+```
 
 ## Layout
 
 - Read left to right, or top to bottom. Leave 60–120 units between boxes, and about 130 when an arrow label sits in the gap.
 - Make each box wide enough for its label. One idea per box, short labels; move detail into a second box.
 - Colour by meaning, with four hues at most. For example blue for clients, orange for the edge, purple for services, green for data. Use the same `color` and `fill` for every box of one kind.
-- Keep arrows from crossing boxes. When a route would run through a box, move the box, or change the route to `elbow` and check it with `look`.
+- Keep arrows from crossing boxes. When a route would run through a box, move the box, or change the route to `elbow` and check it with `canvas.look`.
 - A route that leaves a shape next to another shape can run back through that shape. Put the two shapes in the same column or row when they are connected, so the arrow runs straight.
 
 ## Spacing and alignment: layout_align
 
-`layout_align` takes `ids`, `mode` and `gap`:
+`canvas.layout_align` takes `ids`, `mode` and `gap`:
 
 - `row` places the ids in a row with equal gaps. `column` stacks them with equal gaps. `grid` snaps them to the grid.
 - `gap` is the space between the boxes, from 0 to 1000 (default 24).
 - Use it for siblings. Do not use it on a lane together with its children (see `architecture.md`).
 
-`tidy` is the deterministic alternative to choosing a layout: give exact `ids` or a `region` `[x, y, w, h]`, and it grids, levels, spaces rows and columns of three or more, and straightens loose connectors. It never moves lanes, frames or pictures on its own and skips locked and rotated elements. It is not the AI Tidy and does not redraw anything; use an AI Tidy mode for that.
+`canvas.tidy` is the deterministic alternative to choosing a layout: give exact `ids` or a `region` `[x, y, w, h]`, and it grids, levels, spaces rows and columns of three or more, and straightens loose connectors. It never moves lanes, frames or pictures on its own and skips locked and rotated elements. It is not the AI Tidy and does not redraw anything; use an AI Tidy mode for that.
 
-## Placing a whole diagram: `auto_layout`
+## Placing a whole diagram: auto_layout
 
-When the boxes already exist but their places fight the arrows, `auto_layout` places them with a deterministic engine instead of nudges: `flow` (layered ranks), `graph` (dependency ranks, cycles become reported back edges), `tree`, `mindmap`, `radial`, `swimlane`, `erd`, `sequence` (participants in one row), `grid` and `masonry`, or `auto` to infer one from lanes, ERD tables and edges. Scope it with `ids`, a `region`, `scope` `selection`/`drawing`, or the whole drawing; then `direction`, `gap`/`h_gap`/`v_gap` (0–1000, default 48), `columns` (grid and masonry), `root` (tree root, mind-map or radial centre, first sequence participant) and `at` shape the result. Send `"preview": true` first: it returns `positions`, connector `routes`, `moved`/`rerouted` and `layout_warnings`, and changes nothing, spending no revision. Apply the identical call with `preview` false to move the boxes and reroute bound connectors orthogonally around them in one revision; repeating it on its own output changes nothing. Locked and rotated elements never move (they are obstacles), lane and frame children stay inside their parent, groups keep their spacing, and bindings, labels and styles are preserved. Copy the pattern from `examples/auto-layout-diagram.json`. In the editor the same engines are the Layout panel (**Alt+Shift+L**), which previews on the canvas and applies as one undo step, and **Alt+Shift+R** reroutes bound connectors alone without moving any box.
+When the boxes already exist but their places fight the arrows, `canvas.auto_layout` places them with a deterministic engine instead of nudges: `flow` (layered ranks), `graph` (dependency ranks, cycles become reported back edges), `tree`, `mindmap`, `radial`, `swimlane`, `erd`, `sequence` (participants in one row), `grid` and `masonry`, or `auto` to infer one from lanes, ERD tables and edges. Scope it with `ids`, a `region`, `scope` `selection` or `drawing`, or the whole drawing; then `direction`, `gap`/`h_gap`/`v_gap` (0–1000, default 48), `columns` (grid and masonry), `root` (tree root, mind-map or radial centre, first sequence participant) and `at` shape the result. Send `preview: true` first: it returns `positions`, connector `routes`, `moved`/`rerouted` and `layout_warnings`, and changes nothing, spending no revision. Run the identical call without `preview` to move the boxes and reroute bound connectors orthogonally around them in one revision; repeating it on its own output changes nothing. Locked and rotated elements never move (they are obstacles), lane and frame children stay inside their parent, groups keep their spacing, and bindings, labels and styles are preserved. Copy the pattern from `examples/auto-layout-diagram.json`. In the editor the same engines are the Layout panel (**Alt+Shift+L**), which previews on the canvas and applies as one undo step, and **Alt+Shift+R** reroutes bound connectors alone without moving any box.
 
 ## Combining closed shapes (editor)
 
-Two or more closed shapes — rectangle, ellipse, diamond or closed freehand, including an earlier result — combine in the app into Union, Intersect, Subtract or XOR (selection-bar buttons, context menu, or Alt+Shift+U / I / S / O). The first selected shape is the subject: the rest cut away from it in Subtract, and its style and label carry to the result, one editable closed freehand piece per connected part, holes kept as holes. Over MCP the same ops are a `revise` step (`revise {boolean: [{op: "subtract", ids: ["c", "d"]}]}`), so treat such a piece as an ordinary closed freehand outline.
+Two or more closed shapes — rectangle, ellipse, diamond or closed freehand, including an earlier result — combine in the app into Union, Intersect, Subtract or XOR (selection-bar buttons, context menu, or Alt+Shift+U / I / S / O). The first selected shape is the subject: the rest cut away from it in Subtract, and its style and label carry to the result, one editable closed freehand piece per connected part, holes kept as holes. From a program the same ops are `canvas.revise({boolean: [{op: 'subtract', ids: ['c', 'd']}]})`, so treat such a piece as an ordinary closed freehand outline.
 
 ## Sequence diagrams
 
 The pattern in `examples/login-sequence.json`:
 
 1. Participants along the top, one `rect` each.
-2. A dashed lifeline from each participant: an arrow from `[x, 100]` to `[x, 730]` with `"head": "none"` and `"dash": "dashed"`.
-3. Each message is an arrow from one lifeline point to another at its own height, for example `{"from": [140, 170], "to": [360, 170], "label": "enter email and password"}`. Keep messages about 60 units apart.
-4. A reply is the same arrow with `"dash": "dashed"`, pointing back.
+2. A dashed lifeline from each participant: an arrow from `[x, 100]` to `[x, 730]` with `head: 'none'` and `dash: 'dashed'`.
+3. Each message is an arrow from one lifeline point to another at its own height, for example `{from: [140, 170], to: [360, 170], label: 'enter email and password'}`. Keep messages about 60 units apart.
+4. A reply is the same arrow with `dash: 'dashed'`, pointing back.
 
 ## Flowcharts
 
 - `rect` for steps, `diamond` for a decision with two labelled arrows (for example `yes` and `no`), `ellipse` for the start and end.
-- Route a loop back with `elbow`, and check the result with `look`.
+- Route a loop back with `elbow`, and check the result with `canvas.look`.
 
 ## UI wireframes
 
@@ -69,16 +84,16 @@ The pattern in `examples/login-wireframe.json`:
 - A `ui_card` for the content. At the size used there, its own label was not shown, so put a `text` heading inside the card with a `box` of its own width.
 - `ui_input` for fields (the `label` shows inside the field) and `ui_button` for the action. Controls are about 48 units tall.
 - `text` for links such as "Forgot password?".
-- Stack the controls with `layout_align`, `mode` `column`, `gap` 24.
+- Stack the controls with `canvas.layout_align`, `mode: 'column'`, `gap: 24`.
 
 ## Stickies, frames and pasted content
 
-- `sticky` notes and `frame` slides exist. Use them only when the request asks for them. A frame made by `shapes` has no tag unless it is given a `label`.
-- `place` adds one source per call: `mermaid` (flowchart, sequence, state, class, ER, `pie` or `xychart-beta`), `svg`, `sql` (CREATE TABLE statements), `table` (CSV or Markdown), `chart`, `timeline`, `markdown`, `code`, `compose`, `openapi`, `excalidraw`, `image` or `stamp`. An import comes out as editable shapes, arrows and tables. `at` is its top-left corner and `box` its size; check the result with `look`.
+- `sticky` notes and `frame` slides exist. Use them only when the request asks for them. A frame made by `canvas.shapes` has no tag unless it is given a `label`.
+- `canvas.place` adds one source per call: `mermaid` (flowchart, sequence, state, class, ER, `pie` or `xychart-beta`), `svg`, `sql` (CREATE TABLE statements), `table` (CSV or Markdown), `chart`, `timeline`, `markdown`, `code`, `compose`, `openapi`, `excalidraw`, `image` or `stamp`. An import comes out as editable shapes, arrows and tables. `at` is its top-left corner and `box` its size; check the result with `canvas.look`.
 - To keep an import on the page, give `at` and `box`: `at` is where its top-left corner goes, and `box` is the width it is scaled to (for a wide flow, `box` 900 or so).
 
 ## Checks before you finish
 
-- `look` the whole diagram, with `grid` on when you need exact positions.
-- Fix `shapes_overlap` (move the shapes apart with `revise` or `layout_align`), `off_canvas` (move the element onto the page, or open a larger page with `size`), arrows that cross boxes, and labels that do not fit.
-- Call `get_state` with `detail` `full` to check the kinds and ids of what you made, then `finish`.
+- `canvas.look` the whole diagram, with `grid` on when you need exact positions.
+- Fix `shapes_overlap` (move the shapes apart with `canvas.revise` or `canvas.layout_align`), `off_canvas` (move the element onto the page, or open a larger page with `size`), arrows that cross boxes, and labels that do not fit.
+- Read the kinds and ids of what you made with `canvas.state({detail: 'full'})`, then `return canvas.finish({summary})`.

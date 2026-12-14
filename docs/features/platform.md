@@ -176,7 +176,7 @@ Linux:
   system the tarball's `install.sh` refuses and says why.
 - [ ] Wayland session works; X11/XWayland works if available. Note which.
 - [ ] `crtalo service install --create-token`, then `crtalo service status`
-  shows running; an agent chat can `canvas_open` without errors. Stop or
+  shows running; an agent chat can open a drawing with `crtalo.open` without errors. Stop or
   leave installed per release policy, and say which.
 
 macOS:

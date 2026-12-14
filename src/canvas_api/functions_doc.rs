@@ -14,8 +14,8 @@
 
 use super::Profile;
 use super::registry::{
-    self, Effect, Entry, MODE_ALL, MODE_ANNOTATE, MODE_DIAGRAM, MODE_DRAW, MODE_TIDY, ScriptBinding,
-    ServiceFn,
+    self, Effect, Entry, MODE_ALL, MODE_ANNOTATE, MODE_DIAGRAM, MODE_DRAW, MODE_TIDY,
+    ScriptBinding, ServiceFn,
 };
 use super::script_checks;
 use super::script_layout::NAMES as LAYOUT_NAMES;
@@ -76,95 +76,323 @@ pub(crate) struct Operation {
 const EXAMPLES: &[(&str, &str)] = &[
     // Drawing tools.
     ("canvas.get_state", "return canvas.state().canvas.total"),
-    ("canvas.draw", "canvas.draw({ strokes: [{ group: 'tail', points: [[120, 300], [240, 180], [360, 300]], size: 3 }] }); return canvas.ids()"),
-    ("canvas.fill", "canvas.draw({ strokes: [{ group: 'box', points: [[100, 200], [220, 200], [220, 300], [100, 300]], closed: true }] }); canvas.fill({ region: ['box'], color: '#ffe08a' }); return canvas.ids()"),
-    ("canvas.letter", "canvas.letter({ text: 'Hello', at: [60, 260], size: 40, element_id: 'hello' }); return canvas.ids()"),
-    ("canvas.shapes", "canvas.shapes({ shapes: [{ id: 'box', kind: 'rect', at: [60, 260], box: [160, 80], label: 'Box' }], arrows: [{ id: 'go', from: 'left', to: 'box' }] }); return canvas.ids()"),
-    ("canvas.diagram", "canvas.shapes({ shapes: [{ id: 'users', kind: 'erd_table', at: [40, 200], label: 'Users', fields: [{ id: 'pk', name: 'id', type: 'uuid', key: 'PK' }] }] }); canvas.diagram({ tables: [{ id: 'users', title: 'Users', fields: [{ id: 'pk', name: 'id', type: 'uuid', key: 'PK' }, { name: 'email', type: 'text' }] }] }); return canvas.ids()"),
-    ("canvas.look", "canvas.look({ crop: 'drawing' }); return canvas.ids()"),
-    ("canvas.revise", "canvas.revise({ move: [{ ids: ['left'], by: [20, 0] }] }); return canvas.ids()"),
-    ("canvas.edit_content", "canvas.place({ markdown: '# Title', at: [40, 200], box: [300, 160], element_id: 'note' }); canvas.edit_content({ edits: [{ id: 'note', markdown: '# New title' }] }); return canvas.ids()"),
-    ("canvas.place", "canvas.place({ markdown: '# Notes', at: [40, 200], box: [300, 160] }); return canvas.ids()"),
-    ("canvas.pins", "canvas.pins({ pins: [{ at: [200, 200], note: 'Check this' }] }); return canvas.ids()"),
-    ("canvas.scenes", "canvas.scenes({ set: [{ id: 'overview', at: [0, 0], box: [600, 400], label: 'Overview' }] }); return canvas.ids()"),
-    ("canvas.picture", "const p = canvas.place({ image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', at: [40, 200], box: [120, 120] }); canvas.picture({ picture: p.ids[0], action: 'spotlight', rect: [40, 200, 60, 60] }); return canvas.ids()"),
-    ("canvas.callouts", "canvas.callouts({ callouts: [{ on: 'left', at: [1, 0.5], note: 'Start here' }] }); return canvas.ids()"),
+    (
+        "canvas.draw",
+        "canvas.draw({ strokes: [{ group: 'tail', points: [[120, 300], [240, 180], [360, 300]], size: 3 }] }); return canvas.ids()",
+    ),
+    (
+        "canvas.fill",
+        "canvas.draw({ strokes: [{ group: 'box', points: [[100, 200], [220, 200], [220, 300], [100, 300]], closed: true }] }); canvas.fill({ region: ['box'], color: '#ffe08a' }); return canvas.ids()",
+    ),
+    (
+        "canvas.letter",
+        "canvas.letter({ text: 'Hello', at: [60, 260], size: 40, element_id: 'hello' }); return canvas.ids()",
+    ),
+    (
+        "canvas.shapes",
+        "canvas.shapes({ shapes: [{ id: 'box', kind: 'rect', at: [60, 260], box: [160, 80], label: 'Box' }], arrows: [{ id: 'go', from: 'left', to: 'box' }] }); return canvas.ids()",
+    ),
+    (
+        "canvas.diagram",
+        "canvas.shapes({ shapes: [{ id: 'users', kind: 'erd_table', at: [40, 200], label: 'Users', fields: [{ id: 'pk', name: 'id', type: 'uuid', key: 'PK' }] }] }); canvas.diagram({ tables: [{ id: 'users', title: 'Users', fields: [{ id: 'pk', name: 'id', type: 'uuid', key: 'PK' }, { name: 'email', type: 'text' }] }] }); return canvas.ids()",
+    ),
+    (
+        "canvas.look",
+        "canvas.look({ crop: 'drawing' }); return canvas.ids()",
+    ),
+    (
+        "canvas.revise",
+        "canvas.revise({ move: [{ ids: ['left'], by: [20, 0] }] }); return canvas.ids()",
+    ),
+    (
+        "canvas.edit_content",
+        "canvas.place({ markdown: '# Title', at: [40, 200], box: [300, 160], element_id: 'note' }); canvas.edit_content({ edits: [{ id: 'note', markdown: '# New title' }] }); return canvas.ids()",
+    ),
+    (
+        "canvas.place",
+        "canvas.place({ markdown: '# Notes', at: [40, 200], box: [300, 160] }); return canvas.ids()",
+    ),
+    (
+        "canvas.pins",
+        "canvas.pins({ pins: [{ at: [200, 200], note: 'Check this' }] }); return canvas.ids()",
+    ),
+    (
+        "canvas.scenes",
+        "canvas.scenes({ set: [{ id: 'overview', at: [0, 0], box: [600, 400], label: 'Overview' }] }); return canvas.ids()",
+    ),
+    (
+        "canvas.picture",
+        "const p = canvas.place({ image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', at: [40, 200], box: [120, 120] }); canvas.picture({ picture: p.ids[0], action: 'spotlight', rect: [40, 200, 60, 60] }); return canvas.ids()",
+    ),
+    (
+        "canvas.callouts",
+        "canvas.callouts({ callouts: [{ on: 'left', at: [1, 0.5], note: 'Start here' }] }); return canvas.ids()",
+    ),
     ("canvas.stamps", "return canvas.stamps({})"),
-    ("canvas.layout_align", "canvas.layout_align({ ids: ['left', 'right'], mode: 'top' }); return canvas.ids()"),
-    ("canvas.tidy", "canvas.tidy({ ids: ['left', 'right'] }); return canvas.ids()"),
-    ("canvas.inspect", "return canvas.inspect({ min_severity: 'blocking' }).summary"),
-    ("canvas.timeline_edit", "const p = canvas.place({ timeline: 'timeline\\nlane work Work\\ntrack ana #e03131 Ana\\n2008 start ana work First job', at: [40, 200] }); canvas.timeline_edit({ element_id: p.ids[0], ops: [{ op: 'add_event', statement: '2012 event ana Promotion' }] }); return canvas.ids()"),
-    ("canvas.chart_edit", "canvas.place({ chart: { type: 'bar', categories: ['A', 'B'], series: [{ name: 'Sales', values: [3, 5] }] }, at: [40, 200], box: [400, 300], element_id: 'chart' }); canvas.chart_edit({ element_id: 'chart', ops: [{ op: 'set_value', series: 'Sales', category: 'A', value: 4 }] }); return canvas.ids()"),
-    ("canvas.components", "return canvas.components({ op: 'list' })"),
-    ("canvas.finish", "canvas.shapes({ shapes: [{ id: 'title', kind: 'text', at: [40, 40], box: [300, 60], label: 'Title' }] }); return canvas.finish({ summary: 'Title added' })"),
-    ("canvas.generate_image", "return canvas.generate_image({ prompt: 'a cat' })"),
-    ("canvas.set_mode", "return canvas.set_mode({ mode: 'diagram' })"),
-    ("canvas.auto_layout", "canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [120, 60] }, { id: 'b', kind: 'rect', at: [300, 200], box: [120, 60] }], arrows: [{ id: 'ab', from: 'a', to: 'b' }] }); return canvas.auto_layout({ preview: true, kind: 'graph' })"),
+    (
+        "canvas.layout_align",
+        "canvas.layout_align({ ids: ['left', 'right'], mode: 'top' }); return canvas.ids()",
+    ),
+    (
+        "canvas.tidy",
+        "canvas.tidy({ ids: ['left', 'right'] }); return canvas.ids()",
+    ),
+    (
+        "canvas.inspect",
+        "return canvas.inspect({ min_severity: 'blocking' }).summary",
+    ),
+    (
+        "canvas.timeline_edit",
+        "const p = canvas.place({ timeline: 'timeline\\nlane work Work\\ntrack ana #e03131 Ana\\n2008 start ana work First job', at: [40, 200] }); canvas.timeline_edit({ element_id: p.ids[0], ops: [{ op: 'add_event', statement: '2012 event ana Promotion' }] }); return canvas.ids()",
+    ),
+    (
+        "canvas.chart_edit",
+        "canvas.place({ chart: { type: 'bar', categories: ['A', 'B'], series: [{ name: 'Sales', values: [3, 5] }] }, at: [40, 200], box: [400, 300], element_id: 'chart' }); canvas.chart_edit({ element_id: 'chart', ops: [{ op: 'set_value', series: 'Sales', category: 'A', value: 4 }] }); return canvas.ids()",
+    ),
+    (
+        "canvas.components",
+        "return canvas.components({ op: 'list' })",
+    ),
+    (
+        "canvas.finish",
+        "canvas.shapes({ shapes: [{ id: 'title', kind: 'text', at: [40, 40], box: [300, 60], label: 'Title' }] }); return canvas.finish({ summary: 'Title added' })",
+    ),
+    (
+        "canvas.generate_image",
+        "return canvas.generate_image({ prompt: 'a cat' })",
+    ),
+    (
+        "canvas.set_mode",
+        "return canvas.set_mode({ mode: 'diagram' })",
+    ),
+    (
+        "canvas.auto_layout",
+        "canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [120, 60] }, { id: 'b', kind: 'rect', at: [300, 200], box: [120, 60] }], arrows: [{ id: 'ab', from: 'a', to: 'b' }] }); return canvas.auto_layout({ preview: true, kind: 'graph' })",
+    ),
     // Shorthands.
-    ("canvas.erase", "canvas.erase({ ids: ['left'] }); return canvas.ids()"),
+    (
+        "canvas.erase",
+        "canvas.erase({ ids: ['left'] }); return canvas.ids()",
+    ),
     ("canvas.state", "return canvas.state().canvas.total"),
     ("canvas.element", "return canvas.element('left') !== null"),
     ("canvas.ids", "return canvas.ids()"),
-    ("canvas.query", "return canvas.query({ kind: 'rect', projection: 'ids' })"),
+    (
+        "canvas.query",
+        "return canvas.query({ kind: 'rect', projection: 'ids' })",
+    ),
     // Validation toolkit.
-    ("canvas.savepoint", "const sp = canvas.savepoint(); canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.restore(sp); return canvas.diff(sp)"),
-    ("canvas.restore", "const sp = canvas.savepoint(); canvas.erase({ ids: ['right'] }); canvas.restore(sp); return canvas.ids()"),
-    ("canvas.diff", "const sp = canvas.savepoint(); canvas.shapes({ shapes: [{ id: 'extra', kind: 'rect', at: [40, 200], box: [120, 60] }] }); return canvas.diff(sp)"),
-    ("canvas.applyFixes", "canvas.shapes({ shapes: [{ id: 'tiny', kind: 'rect', at: [40, 200], box: [160, 30], label: 'Quarterly results', font_size: 40 }] }); const r = canvas.inspect({ min_severity: 'blocking' }); return canvas.applyFixes(r.findings, { codes: ['text_clipped'] })"),
-    ("canvas.score", "return canvas.score({ weights: { blocking: 10, warning: 2 } }).score"),
-    ("canvas.expect", "return canvas.expect({ checks: [{ check: 'ids_exist', ids: ['left', 'right'] }] }).passed"),
-    ("canvas.spec.set", "canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['left'] }] }); return canvas.spec.check().passed"),
-    ("canvas.spec.get", "canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['left'] }] }); return canvas.spec.get()"),
-    ("canvas.spec.check", "canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['left'] }] }); return canvas.spec.check().passed"),
-    ("canvas.graph", "const g = canvas.graph(); return { orphans: g.orphans, cycles: g.cycles }"),
+    (
+        "canvas.savepoint",
+        "const sp = canvas.savepoint(); canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.restore(sp); return canvas.diff(sp)",
+    ),
+    (
+        "canvas.restore",
+        "const sp = canvas.savepoint(); canvas.erase({ ids: ['right'] }); canvas.restore(sp); return canvas.ids()",
+    ),
+    (
+        "canvas.diff",
+        "const sp = canvas.savepoint(); canvas.shapes({ shapes: [{ id: 'extra', kind: 'rect', at: [40, 200], box: [120, 60] }] }); return canvas.diff(sp)",
+    ),
+    (
+        "canvas.applyFixes",
+        "canvas.shapes({ shapes: [{ id: 'tiny', kind: 'rect', at: [40, 200], box: [160, 30], label: 'Quarterly results', font_size: 40 }] }); const r = canvas.inspect({ min_severity: 'blocking' }); return canvas.applyFixes(r.findings, { codes: ['text_clipped'] })",
+    ),
+    (
+        "canvas.score",
+        "return canvas.score({ weights: { blocking: 10, warning: 2 } }).score",
+    ),
+    (
+        "canvas.expect",
+        "return canvas.expect({ checks: [{ check: 'ids_exist', ids: ['left', 'right'] }] }).passed",
+    ),
+    (
+        "canvas.spec.set",
+        "canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['left'] }] }); return canvas.spec.check().passed",
+    ),
+    (
+        "canvas.spec.get",
+        "canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['left'] }] }); return canvas.spec.get()",
+    ),
+    (
+        "canvas.spec.check",
+        "canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['left'] }] }); return canvas.spec.check().passed",
+    ),
+    (
+        "canvas.graph",
+        "const g = canvas.graph(); return { orphans: g.orphans, cycles: g.cycles }",
+    ),
     ("canvas.texts", "return canvas.texts().map(t => t.text)"),
-    ("canvas.pixels", "return canvas.pixels({ crop: 'drawing' }).coverage"),
-    ("canvas.handoff", "return canvas.handoff({ question: 'Shrink the labels, or widen the page?', findings: [], tried: ['wrap at three lines'] })"),
-    ("canvas.validate", "return canvas.validate('shapes', { shapes: [{ id: 'probe', kind: 'rect', at: [0, 0], box: [80, 40] }] }).ok"),
+    (
+        "canvas.pixels",
+        "return canvas.pixels({ crop: 'drawing' }).coverage",
+    ),
+    (
+        "canvas.handoff",
+        "return canvas.handoff({ question: 'Shrink the labels, or widen the page?', findings: [], tried: ['wrap at three lines'] })",
+    ),
+    (
+        "canvas.validate",
+        "return canvas.validate('shapes', { shapes: [{ id: 'probe', kind: 'rect', at: [0, 0], box: [80, 40] }] }).ok",
+    ),
     ("canvas.help", "return canvas.help('shapes').name"),
     // Service functions. Each program stands alone; a drawing it needs it opens itself.
-    ("crtalo.open", "return crtalo.open({ title: 'Fox', brief: 'an orange fox with brown socks', size: [800, 600] })"),
+    (
+        "crtalo.open",
+        "return crtalo.open({ title: 'Fox', brief: 'an orange fox with brown socks', size: [800, 600] })",
+    ),
     ("crtalo.list", "return crtalo.list({ limit: 5 })"),
-    ("crtalo.import_copy", "return crtalo.import_copy({ path: '<import file>' })"),
-    ("crtalo.create_drawing", "return crtalo.create_drawing({ plan: { title: 'Box', elements: [{ id: 'box', kind: 'rect', x: 40, y: 40, w: 160, h: 90, label: 'Box' }] } })"),
-    ("crtalo.job", "const made = crtalo.create_drawing({ plan: { title: 'Job', elements: [{ id: 'a', kind: 'rect', x: 40, y: 40, w: 160, h: 90, label: 'A' }] } }); return crtalo.job({ job_id: made.id })"),
-    ("crtalo.wait", "const d = crtalo.open({ title: 'Wait' }); return crtalo.wait({ id: d.id, seconds: 1 })"),
-    ("crtalo.export", "const d = crtalo.open({ title: 'Export', size: [800, 600] }); return crtalo.export({ id: d.id, format: 'png', width: 400 })"),
-    ("crtalo.open_in_editor", "const d = crtalo.open({ title: 'Editor' }); return crtalo.open_in_editor({ id: d.id })"),
-    ("crtalo.preview.apply", "return crtalo.preview.apply({ id: '<drawing>', preview_token: '<preview_token>' })"),
-    ("crtalo.preview.discard", "return crtalo.preview.discard({ id: '<drawing>', preview_token: '<preview_token>' })"),
+    (
+        "crtalo.import_copy",
+        "return crtalo.import_copy({ path: '<import file>' })",
+    ),
+    (
+        "crtalo.create_drawing",
+        "return crtalo.create_drawing({ plan: { title: 'Box', elements: [{ id: 'box', kind: 'rect', x: 40, y: 40, w: 160, h: 90, label: 'Box' }] } })",
+    ),
+    (
+        "crtalo.job",
+        "const made = crtalo.create_drawing({ plan: { title: 'Job', elements: [{ id: 'a', kind: 'rect', x: 40, y: 40, w: 160, h: 90, label: 'A' }] } }); return crtalo.job({ job_id: made.id })",
+    ),
+    (
+        "crtalo.wait",
+        "const d = crtalo.open({ title: 'Wait' }); return crtalo.wait({ id: d.id, seconds: 1 })",
+    ),
+    (
+        "crtalo.export",
+        "const d = crtalo.open({ title: 'Export', size: [800, 600] }); return crtalo.export({ id: d.id, format: 'png', width: 400 })",
+    ),
+    (
+        "crtalo.open_in_editor",
+        "const d = crtalo.open({ title: 'Editor' }); return crtalo.open_in_editor({ id: d.id })",
+    ),
+    (
+        "crtalo.preview.apply",
+        "return crtalo.preview.apply({ id: '<drawing>', preview_token: '<preview_token>' })",
+    ),
+    (
+        "crtalo.preview.discard",
+        "return crtalo.preview.discard({ id: '<drawing>', preview_token: '<preview_token>' })",
+    ),
     ("crtalo.stamps", "return crtalo.stamps()"),
-    ("crtalo.stamp_add", "return crtalo.stamp_add({ id: '<drawing>', ids: ['left'], name: 'Box' })"),
+    (
+        "crtalo.stamp_add",
+        "return crtalo.stamp_add({ id: '<drawing>', ids: ['left'], name: 'Box' })",
+    ),
     ("crtalo.skill", "return crtalo.skill('hand-drawing.md')"),
-    ("crtalo.workspace.begin", "const d = crtalo.open({ title: 'Workspace', size: [800, 600] }); return crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] })"),
-    ("crtalo.workspace.commit", "const d = crtalo.open({ title: 'Commit', size: [800, 600] }); const ws = crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.commit(ws.workspace)"),
-    ("crtalo.workspace.discard", "const d = crtalo.open({ title: 'Discard', size: [800, 600] }); const ws = crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.discard(ws.workspace)"),
-    ("crtalo.workspace.list", "const d = crtalo.open({ title: 'List', size: [800, 600] }); crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.list({ id: d.id })"),
-    ("crtalo.workspace.status", "const d = crtalo.open({ title: 'Status', size: [800, 600] }); const ws = crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.status(ws.workspace)"),
-    ("crtalo.jobs.script", "const d = crtalo.open({ title: 'Job', size: [800, 600] }); const job = crtalo.jobs.script({ id: d.id, revision: d.revision, code: \"canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [40, 40], box: [120, 60] }] }); return canvas.ids()\" }); return crtalo.wait({ id: job.job, seconds: 10 })"),
-    ("crtalo.jobs.cancel", "const d = crtalo.open({ title: 'Cancel', size: [800, 600] }); const job = crtalo.jobs.script({ id: d.id, revision: d.revision, max_seconds: 60, code: \"for (let i = 0; i < 100000; i++) canvas.ids()\" }); return crtalo.jobs.cancel(job.job)"),
-    ("crtalo.jobs.list", "const d = crtalo.open({ title: 'Jobs', size: [800, 600] }); return crtalo.jobs.list({ id: d.id })"),
-    ("crtalo.recipes.save", "return crtalo.recipes.save({ name: 'Row of boxes', description: 'Boxes in a row', replace: true, params: { count: { type: 'integer', default: 2, min: 1, max: 5 } }, code: \"for (let i = 0; i < params.count; i++) canvas.shapes({ shapes: [{ id: 'box' + i, kind: 'rect', at: [i * 100, 0], box: [80, 50] }] }); return params.count\" })"),
-    ("crtalo.recipes.list", "crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replace: true }); return crtalo.recipes.list()"),
-    ("crtalo.recipes.get", "crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replace: true }); return crtalo.recipes.get('Row of boxes')"),
-    ("crtalo.recipes.delete", "crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replace: true }); return crtalo.recipes.delete('Row of boxes')"),
-    ("crtalo.recipes.run", "const d = crtalo.open({ title: 'Recipe', size: [800, 600] }); crtalo.recipes.save({ name: 'Row of boxes', replace: true, params: { count: { type: 'integer', default: 2, min: 1, max: 5 } }, code: \"for (let i = 0; i < params.count; i++) canvas.shapes({ shapes: [{ id: 'box' + i, kind: 'rect', at: [i * 100, 0], box: [80, 50] }] }); return params.count\" }); return crtalo.recipes.run({ id: d.id, revision: d.revision, name: 'Row of boxes', params: { count: 3 } })"),
+    (
+        "crtalo.workspace.begin",
+        "const d = crtalo.open({ title: 'Workspace', size: [800, 600] }); return crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] })",
+    ),
+    (
+        "crtalo.workspace.commit",
+        "const d = crtalo.open({ title: 'Commit', size: [800, 600] }); const ws = crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.commit(ws.workspace)",
+    ),
+    (
+        "crtalo.workspace.discard",
+        "const d = crtalo.open({ title: 'Discard', size: [800, 600] }); const ws = crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.discard(ws.workspace)",
+    ),
+    (
+        "crtalo.workspace.list",
+        "const d = crtalo.open({ title: 'List', size: [800, 600] }); crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.list({ id: d.id })",
+    ),
+    (
+        "crtalo.workspace.status",
+        "const d = crtalo.open({ title: 'Status', size: [800, 600] }); const ws = crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.status(ws.workspace)",
+    ),
+    (
+        "crtalo.jobs.script",
+        "const d = crtalo.open({ title: 'Job', size: [800, 600] }); const job = crtalo.jobs.script({ id: d.id, revision: d.revision, code: \"canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [40, 40], box: [120, 60] }] }); return canvas.ids()\" }); return crtalo.wait({ id: job.job, seconds: 10 })",
+    ),
+    (
+        "crtalo.jobs.cancel",
+        "const d = crtalo.open({ title: 'Cancel', size: [800, 600] }); const job = crtalo.jobs.script({ id: d.id, revision: d.revision, max_seconds: 60, code: \"for (let i = 0; i < 100000; i++) canvas.ids()\" }); return crtalo.jobs.cancel(job.job)",
+    ),
+    (
+        "crtalo.jobs.list",
+        "const d = crtalo.open({ title: 'Jobs', size: [800, 600] }); return crtalo.jobs.list({ id: d.id })",
+    ),
+    (
+        "crtalo.recipes.save",
+        "return crtalo.recipes.save({ name: 'Row of boxes', description: 'Boxes in a row', replace: true, params: { count: { type: 'integer', default: 2, min: 1, max: 5 } }, code: \"for (let i = 0; i < params.count; i++) canvas.shapes({ shapes: [{ id: 'box' + i, kind: 'rect', at: [i * 100, 0], box: [80, 50] }] }); return params.count\" })",
+    ),
+    (
+        "crtalo.recipes.list",
+        "crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replace: true }); return crtalo.recipes.list()",
+    ),
+    (
+        "crtalo.recipes.get",
+        "crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replace: true }); return crtalo.recipes.get('Row of boxes')",
+    ),
+    (
+        "crtalo.recipes.delete",
+        "crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replace: true }); return crtalo.recipes.delete('Row of boxes')",
+    ),
+    (
+        "crtalo.recipes.run",
+        "const d = crtalo.open({ title: 'Recipe', size: [800, 600] }); crtalo.recipes.save({ name: 'Row of boxes', replace: true, params: { count: { type: 'integer', default: 2, min: 1, max: 5 } }, code: \"for (let i = 0; i < params.count; i++) canvas.shapes({ shapes: [{ id: 'box' + i, kind: 'rect', at: [i * 100, 0], box: [80, 50] }] }); return params.count\" }); return crtalo.recipes.run({ id: d.id, revision: d.revision, name: 'Row of boxes', params: { count: 3 } })",
+    ),
     // Layout helpers.
-    ("layout.row", "return layout.row({ count: 3, at: [40, 40], size: [120, 60], gap: 20 })"),
-    ("layout.column", "return layout.column({ count: 3, at: [40, 40], size: [120, 60], gap: 20 })"),
-    ("layout.grid", "return layout.grid({ count: 6, cols: 3, at: [40, 40], size: [120, 60], gap: [20, 20] })"),
-    ("layout.center", "return layout.center({ box: [120, 60], in: [0, 0, 800, 600] })"),
-    ("layout.stack", "return layout.stack({ sizes: [[120, 60], [120, 80]], at: [40, 40], gap: 16 })"),
-    ("layout.wrap", "return layout.wrap({ sizes: [[120, 60], [120, 60], [120, 60]], at: [0, 0], gap: 16, width: 300 })"),
-    ("layout.distribute", "return layout.distribute({ sizes: [[100, 50], [100, 50], [100, 50]], in: [0, 0, 600, 50], gap: 10 })"),
-    ("layout.fit", "return layout.fit({ box: [200, 100], in: [0, 0, 400, 400], mode: 'contain' })"),
-    ("layout.flow", "return layout.flow({ nodes: ['a', 'b', 'c'], edges: [['a', 'b'], ['b', 'c']], at: [0, 0], gap: 40, direction: 'lr' })"),
-    ("layout.tree", "return layout.tree({ nodes: ['root', 'a', 'b'], edges: [['root', 'a'], ['root', 'b']], root: 'root' })"),
-    ("layout.graph", "return layout.graph({ nodes: ['a', 'b'], edges: [['a', 'b']] })"),
-    ("layout.radial", "return layout.radial({ nodes: ['hub', 'a', 'b', 'c'], edges: [['hub', 'a'], ['hub', 'b'], ['hub', 'c']], root: 'hub' })"),
-    ("layout.measureText", "return layout.measureText({ text: 'Node a label', size: 14, width: 60 })"),
-    ("layout.avoidCollisions", "return layout.avoidCollisions({ rects: [{ at: [0, 0], box: [100, 50] }, { at: [20, 20], box: [100, 50] }], obstacles: [{ at: [0, 0], box: [100, 50] }], gap: 8 })"),
-    ("layout.routeOrthogonal", "return layout.routeOrthogonal({ from: [0, 0], to: [300, 200], obstacles: [{ at: [100, 0], box: [80, 80] }], clearance: 10 })"),
+    (
+        "layout.row",
+        "return layout.row({ count: 3, at: [40, 40], size: [120, 60], gap: 20 })",
+    ),
+    (
+        "layout.column",
+        "return layout.column({ count: 3, at: [40, 40], size: [120, 60], gap: 20 })",
+    ),
+    (
+        "layout.grid",
+        "return layout.grid({ count: 6, cols: 3, at: [40, 40], size: [120, 60], gap: [20, 20] })",
+    ),
+    (
+        "layout.center",
+        "return layout.center({ box: [120, 60], in: [0, 0, 800, 600] })",
+    ),
+    (
+        "layout.stack",
+        "return layout.stack({ sizes: [[120, 60], [120, 80]], at: [40, 40], gap: 16 })",
+    ),
+    (
+        "layout.wrap",
+        "return layout.wrap({ sizes: [[120, 60], [120, 60], [120, 60]], at: [0, 0], gap: 16, width: 300 })",
+    ),
+    (
+        "layout.distribute",
+        "return layout.distribute({ sizes: [[100, 50], [100, 50], [100, 50]], in: [0, 0, 600, 50], gap: 10 })",
+    ),
+    (
+        "layout.fit",
+        "return layout.fit({ box: [200, 100], in: [0, 0, 400, 400], mode: 'contain' })",
+    ),
+    (
+        "layout.flow",
+        "return layout.flow({ nodes: ['a', 'b', 'c'], edges: [['a', 'b'], ['b', 'c']], at: [0, 0], gap: 40, direction: 'lr' })",
+    ),
+    (
+        "layout.tree",
+        "return layout.tree({ nodes: ['root', 'a', 'b'], edges: [['root', 'a'], ['root', 'b']], root: 'root' })",
+    ),
+    (
+        "layout.graph",
+        "return layout.graph({ nodes: ['a', 'b'], edges: [['a', 'b']] })",
+    ),
+    (
+        "layout.radial",
+        "return layout.radial({ nodes: ['hub', 'a', 'b', 'c'], edges: [['hub', 'a'], ['hub', 'b'], ['hub', 'c']], root: 'hub' })",
+    ),
+    (
+        "layout.measureText",
+        "return layout.measureText({ text: 'Node a label', size: 14, width: 60 })",
+    ),
+    (
+        "layout.avoidCollisions",
+        "return layout.avoidCollisions({ rects: [{ at: [0, 0], box: [100, 50] }, { at: [20, 20], box: [100, 50] }], obstacles: [{ at: [0, 0], box: [100, 50] }], gap: 8 })",
+    ),
+    (
+        "layout.routeOrthogonal",
+        "return layout.routeOrthogonal({ from: [0, 0], to: [300, 200], obstacles: [{ at: [100, 0], box: [80, 80] }], clearance: 10 })",
+    ),
 ];
 
 /// The functions the test environment cannot run, each with the reason. The parity test asserts the reason
@@ -222,14 +450,18 @@ pub(crate) const UNBOUND: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "tool_reference",
-        "Replaced by canvas.help(), which reads the same schemas from inside a program.",
+        "Its reference is canvas.help(), which reads the same schemas from inside a program.",
         Some("canvas.help"),
     ),
 ];
 
 /// The first sentence of a description, as one line.
 fn first_sentence(text: &str) -> String {
-    text.split(". ").next().unwrap_or(text).trim_end_matches('.').to_owned()
+    text.split(". ")
+        .next()
+        .unwrap_or(text)
+        .trim_end_matches('.')
+        .to_owned()
 }
 
 /// The example registered for a function, or an empty string when none is (the parity test rejects that).
@@ -578,11 +810,13 @@ pub(crate) fn markdown() -> String {
     let mut out = String::new();
     out.push_str("# Script functions\n\n");
     out.push_str("<!-- Generated from the registry by src/canvas_api/functions_doc.rs. Do not edit by hand: run CRTALO_REGEN_DOCS=1 cargo test --locked functions_md. -->\n\n");
-    out.push_str("Every drawing action is a JavaScript function inside a `script` call. `canvas.<name>(args)` takes the arguments of the tool it names (without `id` and `revision`); `crtalo.<name>(args)` opens, exports, lists and reads things outside a drawing; `layout.<name>(...)` does geometry and draws nothing. The examples below run as written on both script engines. Two placeholders stand for values a test or a reader supplies: `<drawing>` is a drawing id, and `<preview_token>` is the token of a preview made on that drawing (see scripting.md). Everything else in an example is complete.\n\n");
+    out.push_str("Every drawing action is a JavaScript function inside a `script` call. `canvas.<name>(args)` takes the arguments of the tool it names (without `id` and `revision`); `crtalo.<name>(args)` opens, exports, lists and reads things outside a drawing; `layout.<name>(...)` does geometry and draws nothing. Each example runs as written on both script engines, except where its section says the test suite runs it another way. Three placeholders stand for values a reader supplies: `<drawing>` is a drawing id, `<preview_token>` is the token of a preview made on that drawing (see scripting.md), and `<import file>` is the path of a drawing file in the import folder.\n\n");
     out.push_str("The sections are grouped as in the program: a drawing run (`canvas.*`) and a service-level run (`crtalo.*`) differ in what they may change, and the **Works in** line of each section says which. Read tools.md for each tool's arguments in full.\n\n");
     out.push_str("## Registry parity\n\n");
     out.push_str("Each row is one registry operation and the function or functions that call it. A row marked `not bound` names the reason, and the test fails for any operation missing from this table.\n\n");
-    out.push_str("| Registry operation | Kind | JavaScript | Works in | Effect |\n|---|---|---|---|---|\n");
+    out.push_str(
+        "| Registry operation | Kind | JavaScript | Works in | Effect |\n|---|---|---|---|---|\n",
+    );
     for row in parity_rows() {
         out.push_str(&row);
         out.push('\n');
@@ -607,7 +841,9 @@ pub(crate) fn markdown() -> String {
             out.push_str(&format!("_Not run by the test suite: {reason}_\n\n"));
         }
         if let Some(reason) = draft_reason(&op.js) {
-            out.push_str(&format!("_Run on a drawing draft by the test suite: {reason}_\n\n"));
+            out.push_str(&format!(
+                "_Run on a drawing draft by the test suite: {reason}_\n\n"
+            ));
         }
     }
     out
@@ -630,7 +866,10 @@ mod tests {
     fn examples_and_reasons_name_real_functions() {
         let names: Vec<String> = operations().into_iter().map(|op| op.js).collect();
         for (name, _) in EXAMPLES {
-            assert!(names.iter().any(|n| n == name), "example for unknown {name}");
+            assert!(
+                names.iter().any(|n| n == name),
+                "example for unknown {name}"
+            );
         }
         for (name, reason) in UNTESTABLE {
             assert!(names.iter().any(|n| n == name), "reason for unknown {name}");
@@ -653,7 +892,9 @@ mod tests {
         for entry in registry::ENTRIES {
             if bindings_of(entry).is_empty() {
                 assert!(
-                    UNBOUND.iter().any(|(name, reason, _)| *name == entry.name && !reason.is_empty()),
+                    UNBOUND
+                        .iter()
+                        .any(|(name, reason, _)| *name == entry.name && !reason.is_empty()),
                     "{} is neither bound nor exempt",
                     entry.name
                 );

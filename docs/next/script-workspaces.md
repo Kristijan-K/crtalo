@@ -1,7 +1,17 @@
 # Script-only agents, workspaces and self-correcting scripts: design
 
-**Status: design only, nothing built.** 2026-12-14. Builds on [script-tool.md](script-tool.md),
+**Status: built, except pause and resume (section 7), which is in progress.** 2026-12-14. Builds on [script-tool.md](script-tool.md),
 [script-ts-engine.md](script-ts-engine.md) and the earlier pause investigation in [script-pause.md](script-pause.md).
+
+What is built (section numbers refer to this design):
+
+- **Section 2, script-only surface.** `script` is the only tool listed and callable; other names are refused by name, including from cached lists. The `crtalo.*` service functions (open, list, export, wait, job, create_drawing, import_copy, preview, stamps, stamp_add, skill, workspace, jobs, recipes) and `canvas.finish`, `canvas.set_mode`, `canvas.generate_image` are script functions.
+- **Section 2.3, documentation and parity.** The skill's references show only `script` programs. `skills/crtalo/functions.md` is generated from the registry, with a parity test that runs every example through the script tool on both engines.
+- **Section 3, workspaces.** Begin, edit over many calls, commit as one rebased revision, discard, list and status, with region leases, TTL and a journal beside the drawing.
+- **Sections 4 and 5, self-correction and the validation toolkit.** Savepoints, restore, diff, applyFixes, score, expect, the checklist that gates finish and commit, graph, texts, pixels, validate, help and handoff.
+- **Section 8, time limits and background jobs.** A per-call `timeout_ms`, background script runs, and saved recipes with parameters.
+
+Not yet built: **section 7, pause and resume** (`await crtalo.ask`, `crtalo.runs.list`). It is in progress, and section 7 still describes the intended behaviour.
 
 Three goals:
 

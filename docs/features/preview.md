@@ -10,14 +10,14 @@ commits exactly the previewed result; the script is never re-run.
 Pass `preview: true` with the same arguments the edit normally takes, including
 the current `revision`:
 
-```json
-{"id": "<drawing>", "revision": 3, "preview": true,
- "shapes": [{"id": "box", "kind": "rect", "at": [5, 5], "box": [80, 50]}]}
+```js
+// The program of a script call with preview: true, at the drawing's latest revision.
+canvas.shapes({shapes: [{id: 'box', kind: 'rect', at: [5, 5], box: [80, 50]}]});
 ```
 
-```json
-{"id": "<drawing>", "revision": 3, "preview": true, "on_error": "rollback",
- "code": "canvas.shapes({shapes: [{id: 'b0', kind: 'rect', at: [0, 0], box: [80, 50]}]}); return 1"}
+```js
+// The same kind of call with on_error: "rollback" as well: the program is
+canvas.shapes({shapes: [{id: 'b0', kind: 'rect', at: [0, 0], box: [80, 50]}]}); return 1;
 ```
 
 The reply keeps the tool's own answer (for `script`: `ok`, `value`, `logs`,
@@ -47,12 +47,13 @@ saved session, so the drawing's live session is not mutated either.
 
 ## Apply or discard
 
-```json
-{"id": "<drawing>", "preview_token": "<token from the preview reply>"}
+```js
+// In a service-level run, with the token the preview reply gave:
+return crtalo.preview.apply({id: '<drawing>', preview_token: '<token from the preview reply>'})
 ```
 
-through the `apply_preview` tool, or — for script-only clients — through the
-`script` tool with `apply_preview` set to the token and no `code`. Discard a
+with `crtalo.preview.apply({id, preview_token})` in a service-level run, or with the
+`script` call that has `apply_preview` set to the token and no `code`. Discard a
 preview the same way with `discard: true`. `token` and `commit_id` are accepted
 as aliases of `preview_token`.
 
@@ -72,7 +73,7 @@ evicts the oldest.
 
 ## Rules and limits
 
-- `preview: true` is only for editing tools (`draw`, `fill`, `letter`, `shapes`,
+- `preview: true` is only for editing functions (`canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`,
   `revise`, `place`, `pins`, `scenes`, `callouts`, `layout_align`, `tidy`,
   `diagram`, `picture`, `edit_content`, `timeline_edit`, `chart_edit`) and for
   `script`. On `look`, `get_state`, `finish` and other tools that save nothing

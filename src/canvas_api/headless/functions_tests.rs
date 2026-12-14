@@ -4,11 +4,11 @@
 //! every engine this machine has (Rust always, TypeScript when a runtime is installed). A function that cannot
 //! run here is listed with its reason and asserted to have one; nothing is skipped silently.
 
-use crate::canvas_api::functions_doc::{self, Group, Operation};
-use crate::canvas_api::registry::{self, Surface};
 use super::super::{Service, private_dir};
 use super::dispatch::tool;
 use super::persistence::document_path;
+use crate::canvas_api::functions_doc::{self, Group, Operation};
+use crate::canvas_api::registry::{self, Surface};
 use crate::canvas_api::{script, script_ts};
 use serde_json::{Value, json};
 use std::{
@@ -154,11 +154,17 @@ fn check_on_draft(engine: &str, op: &Operation) -> Result<(), String> {
         &mut host,
     );
     if !seeded.ok {
-        return Err(format!("{engine}: the seed drawing failed: {:?}", seeded.error));
+        return Err(format!(
+            "{engine}: the seed drawing failed: {:?}",
+            seeded.error
+        ));
     }
-    let outcome = program(&mut draft, &op.example, &mut host);
+    let outcome = program(&mut draft, op.example, &mut host);
     if !outcome.ok {
-        return Err(format!("{engine}: {} on a draft failed: {:?}", op.js, outcome.error));
+        return Err(format!(
+            "{engine}: {} on a draft failed: {:?}",
+            op.js, outcome.error
+        ));
     }
     Ok(())
 }

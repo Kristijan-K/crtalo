@@ -1,20 +1,20 @@
 # Tools
 
-These are the tools of the `crtalo-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. The server lists one tool, `script` (the default): each tool below is then the function `canvas.<tool>(args)` inside a script, with the same arguments minus `id` and `revision`, and each session action is `crtalo.<name>(args)` in a service-level script (see scripting.md). Only an explicit operator choice (`CRTALO_MCP_PROFILE=full`, or `compact`) lists the direct tools, for tests and the bench.
+These are the arguments of the drawing and session functions of the `crtalo-headless` server. The server lists one tool, `script`, and every function below is called from inside a `script` program: each drawing tool is `canvas.<tool>(args)`, with the same arguments minus `id` and `revision` (the program's drawing is the one it names in `id` and `revision` on the call), and each session action is `crtalo.<name>(args)` in a service-level run. Each section says which. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. Only an explicit operator choice (`CRTALO_MCP_PROFILE=full`, or `compact`) lists the direct tools, for tests and the bench. See scripting.md for how a program is written, and functions.md for every function's signature and a runnable example.
 
 Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `components`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `auto_layout`, `inspect`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`, `apply_preview`, `script` (experimental), `tool_reference` (compact profile).
 
 
 ## Rules for every call
 
-- `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list`, `stamps`, `import_copy` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
+- `id` is the drawing's id, from `crtalo.open` (or the job id from `crtalo.create_drawing`). It is required on every function except `crtalo.open` (for a new drawing), `crtalo.create_drawing`, `crtalo.list`, `crtalo.stamps`, `crtalo.import_copy` and `crtalo.job`, which takes `job_id`. `crtalo.wait` and `crtalo.open_in_editor` take the drawing or job id as `id`.
 - An element id and a group name cannot be the same word. A change that would make one is refused with a message that says so; a clash the drawing already had is left as it is.
-- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `components`, `layout_align`, `tidy`, `auto_layout`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
+- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `components`, `layout_align`, `tidy`, `auto_layout`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `crtalo.open`, or the last edit, or a `look`.
 - A refused ordinary tool call reports problems with a `path` and a `problem` and changes nothing. A `script` error can keep preceding operations; check `kept` versus `rolled_back` and use the returned revision before continuing. See `scripting.md`.
-- Any editing tool and `script` accept `preview: true` to dry-run: nothing is saved (no drawing, sidecar, review, preview image or asset-cache change), and the answer adds `added`, `modified`, `deleted`, `warnings`, before/after pictures and a `preview_token` (also `commit_id`). Apply that exact result with `apply_preview`; see its section. This includes mutating `components` ops directly (not only via `script`): preview a master/token/style change headlessly, read the before/after, then apply the token. `preview: true` is refused on tools that save nothing (`look`, `get_state`, `inspect`, `finish`) and on drawings open in a window, so a live/editor agent previews nothing — it makes the change in its draft and finishes as one undo step.
+- Any editing tool and `script` accept `preview: true` to dry-run: nothing is saved (no drawing, sidecar, review, preview image or asset-cache change), and the answer adds `added`, `modified`, `deleted`, `warnings`, before/after pictures and a `preview_token` (also `commit_id`). Apply that exact result with `crtalo.preview.apply`; see its section. This includes mutating `components` ops directly (not only via `script`): preview a master/token/style change headlessly, read the before/after, then apply the token. `preview: true` is refused on tools that save nothing (`look`, `get_state`, `inspect`, `finish`) and on drawings open in a window, so a live/editor agent previews nothing — it makes the change in its draft and finishes as one undo step.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
-- `folder` is given to `canvas_open` (for a new drawing, or with `file`), `create_drawing` and `list`. Other calls use the `id`; the drawing keeps its folder, so it is not repeated.
+- `folder` is given to `crtalo.open` (for a new drawing, or with `file`), `crtalo.create_drawing` and `crtalo.list`. Other calls use the `id`; the drawing keeps its folder, so it is not repeated.
 
 ## Limits
 
@@ -31,7 +31,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `script` `max_seconds` | A background run's limit: 1 to 300 seconds, default 120; `background: true` only |
 | `export` `scene_hold` | Seconds each scene rests: after drawing (`style` draw, 0 to 30, replaces each scene's own hold) or on screen (`style` slides, 0.5 to 120) |
 | `list` `limit` | 1 to 200 (default 50) |
-| `canvas_open` `size` | 50 to 20,000 on each side (default: the monitor's size in pixels, or `[1200, 800]` where no display size is known) |
+| `crtalo.open` `size` | 50 to 20,000 on each side (default: the monitor's size in pixels, or `[1200, 800]` where no display size is known) |
 | `layout_align` `gap` | 0 to 1,000 (default 24) |
 | `tidy` `ids` | 1 to 500 elements or group names, or one `region` |
 | `auto_layout` `ids` | 1 to 500 elements or group names, one `region`, the `selection`, or the whole drawing |
@@ -62,16 +62,16 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `milestone @x is the end of arrow y` | A `timeline_edit` would remove or rename a milestone an arrow uses | Keep the milestone, or detach the arrow first |
 | `step N (op): …` | A `timeline_edit` step is wrong, so none were applied | Fix that step and send the corrected call |
 | `This is an ERD table; edit its rows in its own editor` | `edit_content` was sent a table with stable field ids | Use `diagram`, which keeps the field ids and relationships |
-| `The drawing is busy`, `The drawing is still being prepared` | A `create_drawing` job or an export is running | Call `wait` with the job id, then retry |
-| `Unknown drawing` | The `id` is wrong or the drawing was removed | Call `list` to find it |
+| `The drawing is busy`, `The drawing is still being prepared` | A `crtalo.create_drawing` job or an export is running | Call `crtalo.wait` with the job id, then retry |
+| `Unknown drawing` | The `id` is wrong or the drawing was removed | Call `crtalo.list` to find it |
 | `folder` refused (the message says why) | The folder is not absolute, is not an existing directory, has a hidden part, is one of Crtalo's own folders, is not yours, or `.crtalo`, `drawings` or `export` is a link | Pass your working directory as an absolute path, or leave `folder` out |
 | `file` refused (the message says why) | Not a plain name ending `.rune-canvas.json`, or no regular file of that name in `<folder>/.crtalo/drawings` | Check the name with `list` and `folder` |
 | `folder` given with `id` or `live` | Reopening and live calls do not take `folder`, and `file` cannot go with them either | Leave `folder` out, or use `folder` with `file` and no `id` |
-| `This drawing is open in a Crtalo window (…)` | A window has the drawing open, so a change here would fight it | Use `canvas_open` with `live: true` to draw in that window, or ask the person to close it there. Reads (`get_state`, `look`, `export`) still work. |
+| `This drawing is open in a Crtalo window (…)` | A window has the drawing open, so a change here would fight it | Open it with `crtalo.open` and `live: true` to draw in that window, or ask the person to close it there. Reads (`get_state`, `look`, `export`) still work. |
 | `That image path is not allowed` | A hidden folder, or a folder of Crtalo itself | Send the picture as base64 with `{"data": …}` |
 | `No window currently allows drawing from chats` | `live` is `true` but no window allows it | Omit `live`, or ask the person to allow chats in Settings |
 | `Several windows allow drawing; specify window` | More than one window allows it | Pass `window` with an id from `list` |
-| `Too many active jobs; retry later` | Four jobs are running | `wait` for one, then retry |
+| `Too many active jobs; retry later` | Four jobs are running | `crtalo.wait` for one, then retry |
 | `this tool takes no arguments` (`stamps`) | `stamps` lists the saved stamps and needs no `id` | Call `stamps` with `{}` |
 | `No stamp called x. The saved stamps are: …` | The name given to `place` `stamp` is not a saved stamp | Use a name from `stamps` |
 | `A Mermaid Gantt chart cannot become shapes` | A Mermaid kind other than flowchart, sequence, state, class, ER, pie or xychart | Draw it with shapes, or send it as `code` |
@@ -109,11 +109,13 @@ Every tool below is in the `crtalo-headless` server.
 
 ### `canvas_open`
 
+Service-level run: `crtalo.open(args)`. Its arguments are below; it answers the `id` and `revision`.
+
 Opens a new drawing, or continues one. The answer gives the `id` and `revision` to use from now on (`0` for a new drawing).
 
 | Argument | Meaning |
 |---|---|
-| `id` | Continue this drawing: a saved drawing's id, or the job id of a `create_drawing` plan. Do not combine with `live`. |
+| `id` | Continue this drawing: a saved drawing's id, or the job id of a `crtalo.create_drawing` plan. Do not combine with `live`. |
 | `title` | Name in `list` and in the document (default "Untitled drawing"). |
 | `brief` | The person's request. Colours and words are checked against it. |
 | `folder` | Your working directory: an absolute path to an existing folder. The drawing and its exports are saved in `<folder>/.crtalo/drawings`. Not with `id` or `live`; with `file` it is required. Without it the drawing stays in Crtalo's private folder and the answer has a warning. |
@@ -138,7 +140,7 @@ Answer: `id`, `revision`, `title`, `canvas` (`[x, y, w, h]`), `document_path`. F
 
 Every MCP drawing is a single file with its images embedded, so copying just its `.rune-canvas.json` keeps its images. A job made before this change switches to a single file on its next edit.
 
-**Opening a project file.** `canvas_open` with `folder` and `file` opens a drawing already in `<folder>/.crtalo/drawings`, for example one that came with a clone of a repository. Its images and exports are used as they are, and nothing is moved. A legacy version 2 file with a `<name>.assets` folder keeps that folder, and it is saved as a single file on its next edit.
+**Opening a project file.** `crtalo.open` with `folder` and `file` opens a drawing already in `<folder>/.crtalo/drawings`, for example one that came with a clone of a repository. Its images and exports are used as they are, and nothing is moved. A legacy version 2 file with a `<name>.assets` folder keeps that folder, and it is saved as a single file on its next edit.
 
 With `live`, `scope` names the part of the window's canvas you may draw in. Several chats can draw in one window at once, each in its own scope; a scope that overlaps work already running is refused and the refusal says what blocks it, unless `wait` is `true`. Your scope is also your limit: a change outside it is refused. The answer's `you_may` says what you may change, and `get_state` reports your `claim` and the `other_claims` held by others. Check `get_state` before you draw near an area someone else holds.
 
@@ -160,6 +162,8 @@ non-cooperating writer is only detected afterwards as a conflict, never merged.
 
 ### `get_state`
 
+Drawing run: `canvas.get_state(args)`, without `id` and `revision`.
+
 Reads the drawing without changing it.
 
 | Argument | Meaning |
@@ -177,6 +181,8 @@ Reads the drawing without changing it.
 Answer: `canvas` (`content` bounds, `elements`, `groups`, `kinds`, `scenes`, `total`), `mode`, `revision`, `selected`, `view`, `slides` (the drawing slide preferences with defaults filled in), and `capabilities` (build `version`, `profile`/`connection_profile` and `mode`, the effective MCP profile, the actually advertised tool list with its `fingerprint` plus the full list with `full_fingerprint`, scripting gates (`enabled`/`usable`, `gateway_enabled`, `window_enabled`, `blocked_by`, `executor`), `engine`/`runtime`, `session_lifetime` (`file-sidecar` headless, `job` editor/live, `none` Rust), `bound_tools`/`allowed_tools`/`extras` and its `api_version`, `persistence`, and `limits`). Compare `capabilities.mcp.fingerprint` with your cached `tools/list`: a mismatch means the advertised list changed and the chat needs a reload (switching compact/full or toggling scripting changes it; `full_fingerprint` stays stable across the compact selection). With `full` (or `ids`/`region`/`query`/paging), `full_elements` lists one page of the matched elements and `page` says `total`, `offset`, `limit`, `returned`, `next_offset`, `has_more`, `bytes` and `oversized`: a page carries at most `limit` elements and 120000 serialized bytes, and one element too big for the budget comes whole on its own page, named in `page.oversized`, so following `next_offset` reaches every match with none dropped. With a `query` and no `projection`, elements come back in the `brief` projection. An ERD table shows as kind `table` with `table.rows` and `table.row_ids`; a chart includes `chart_summary` (`type`, `title`, `categories`, `series`, `axes`, `data_from`, `datums`, `datum_count`, `datums_truncated`). In a script, `canvas.query(filters)` applies the same filters directly against the draft and returns every match at once (see scripting.md).
 
 ### `draw`
+
+Drawing run: `canvas.draw(args)`, without `id` and `revision`.
 
 Adds pen strokes in order. Each stroke is an SVG path or a list of points in world coordinates. Closed strokes can carry a fill.
 
@@ -198,6 +204,8 @@ Each stroke (in `strokes`) takes one of `d` or `points`, and optionally `closed`
 Answer: `revision`, `elements` (each id with its `[x, y, w, h]`), `counts` (per stage), `total`, `bounds`, `coverage`, `groups`, and `warnings`.
 
 ### `fill`
+
+Drawing run: `canvas.fill(args)`, without `id` and `revision`.
 
 Colours a region that is already drawn.
 
@@ -226,6 +234,8 @@ Answer: as for `draw`. Warnings include `open_region` when a region does not clo
 
 ### `letter`
 
+Drawing run: `canvas.letter(args)`, without `id` and `revision`.
+
 Writes editable text. Use it for words the request asks for, or a short note in annotate mode.
 
 | Argument | Meaning |
@@ -248,6 +258,8 @@ Answer: as for `draw`.
 
 ### `shapes`
 
+Drawing run: `canvas.shapes(args)`, without `id` and `revision`.
+
 Adds boxes, lanes, databases, ERD tables and UI pieces, and the arrows between them.
 
 | Argument | Meaning |
@@ -267,6 +279,8 @@ Answer: as for `draw`.
 
 ### `diagram`
 
+Drawing run: `canvas.diagram(args)`, without `id` and `revision`.
+
 Edits ERD fields and lane membership together, so relationships stay attached.
 
 | Argument | Meaning |
@@ -279,6 +293,8 @@ Edits ERD fields and lane membership together, so relationships stay attached.
 Answer: as for `draw`. Refused with a path when a removed field is in a relationship, or when an id does not exist.
 
 ### `edit_content`
+
+Drawing run: `canvas.edit_content(args)`, without `id` and `revision`.
 
 Changes the text of existing Markdown cards, code cards and ordinary tables in place. Ids, positions, styles, parents and bindings stay as they are. An ERD table is refused: its rows have stable field ids, so edit it with `diagram`.
 
@@ -296,6 +312,8 @@ For `table`, `{"cell":{"row":1,"column":0,"text":"5"}}` changes a cell, `{"inser
 Answer: `edited` (the ids changed) and `operation_id`. Nothing changes when any edit is refused.
 
 ### `look`
+
+Drawing run: `canvas.look(args)`, without `id` and `revision`.
 
 Returns a picture of the drawing (or part of it), so you can see what is there.
 
@@ -326,6 +344,8 @@ Answer: a `note` (how pixels map to world coordinates), `revision`, `shows` (`pi
 
 ### `revise`
 
+Drawing run: `canvas.revise(args)`, without `id` and `revision`.
+
 Changes what is already there, without drawing it again. Every change is in one call, and the whole call applies or none of it does.
 
 | Argument | Meaning |
@@ -354,6 +374,8 @@ Answer: as for `draw`, plus `duplicated` (each old id to its new id) when `dupli
 
 ### `pins`
 
+Drawing run: `canvas.pins(args)`, without `id` and `revision`.
+
 Drops numbered pins on anything: a picture, code card, table, shape, lane or the blank canvas. A pin belongs to what it is on and moves and deletes with it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing.
 
 | Argument | Meaning |
@@ -371,7 +393,9 @@ Answer: as for `draw`, plus `pins`: one `{"id", "number", "host", "series"}` per
 
 ### `callouts`
 
-Callouts on anything: an arrow from a spot on a picture, code line, table row, shape or the canvas to a note box placed beside it automatically, or to another element such as a screenshot. Callouts move with what they start on. Example: `{"callouts":[{"on":"shot1","at":[0.3,0.6],"note":"Error appears here"},{"on":"code1","line":2,"to":"shot1"}]}`
+Drawing run: `canvas.callouts(args)`, without `id` and `revision`.
+
+Callouts on anything: an arrow from a spot on a picture, code line, table row, shape or the canvas to a note box placed beside it automatically, or to another element such as a screenshot. Callouts move with what they start on. Example: `canvas.callouts({callouts: [{on: 'shot1', at: [0.3, 0.6], note: 'Error appears here'}, {on: 'code1', line: 2, to: 'shot1'}]})`
 
 | Argument | Meaning |
 |---|---|
@@ -390,6 +414,8 @@ Answer: as for `draw`, plus `callouts`: one `{"arrow", "note", "host", "anchor"}
 
 ### `scenes`
 
+Drawing run: `canvas.scenes(args)`, without `id` and `revision`.
+
 Numbered scenes: invisible camera areas that a replay visits in order (`export` with `camera: "scenes"`), and that a presentation follows. A scene is never painted, exported or counted as content. It only tells the camera where to go, in what order and for how long. Example: `{"set":[{"at":[40,40],"box":[480,300],"label":"Ink"}]}`
 
 | Argument | Meaning |
@@ -406,6 +432,8 @@ Answer: `revision`, and `scenes`, one `{"n", "id", "label", "notes", "at", "box"
 
 ### `timeline_edit`
 
+Drawing run: `canvas.timeline_edit(args)`, without `id` and `revision`.
+
 Edits a timeline's lanes, tracks and events in place. Its id, box, style and the arrows bound to its milestones stay as they are. The steps are applied in order and checked as they go: a step that would leave the timeline invalid refuses the whole call and changes nothing.
 
 | Argument | Meaning |
@@ -421,11 +449,13 @@ Edits a timeline's lanes, tracks and events in place. Its id, box, style and the
 | `statement` | An event line, starting with its time, such as `2008 move ana work First job`. |
 | `line` | For `set_event` and `remove_event`: the event's 1-based line in the source as the call began. |
 
-`set_lane` and `set_track` keep any part they are not given. A milestone that an arrow is attached to cannot be removed or renamed; detach the arrow first. Example: `{"id":"drawing","revision":4,"element_id":"tl1","ops":[{"op":"add_lane","id":"club","label":"Club"},{"op":"add_event","statement":"2001 start ivo club Joins"}]}`
+`set_lane` and `set_track` keep any part they are not given. A milestone that an arrow is attached to cannot be removed or renamed; detach the arrow first. Example: `canvas.timeline_edit({element_id: 'tl1', ops: [{op: 'add_lane', id: 'club', label: 'Club'}, {op: 'add_event', statement: '2001 start ivo club Joins'}]})`
 
 Answer: as for `draw`, plus `timeline` with the new `source`, its `lanes`, `tracks`, the number of `events` and `moves`, and the `milestones` still present.
 
 ### `chart_edit`
+
+Drawing run: `canvas.chart_edit(args)`, without `id` and `revision`.
 
 Edits a chart's type, categories, series, options and data in place. Its id, box, style and the arrows bound to its data points stay as they are. The steps are applied in order and checked as they go: a failing step refuses the whole call and names its number.
 
@@ -442,11 +472,13 @@ Edits a chart's type, categories, series, options and data in place. Its id, box
 | `set_option` | `key` and `value`: title, subtitle, x_title, y_title, y2_title, x_min, x_max, y_min, y_max, y2_min, y2_max, x_from, x_to, x_step, x_format, y_format, y2_format, x_log, y_log, y2_log, stack, horizontal, legend, labels, palette, grid, smooth, markers, donut, replay or look. |
 | `set_data` | `csv`: the whole data block. |
 
-A chart linked to a table (`data_from`) takes its data from that table, so data steps are refused there. A data point that an arrow, callout or pin is attached to cannot be removed. Example: `{"id":"drawing","revision":4,"element_id":"c1","ops":[{"op":"set_value","series":"2026","category":"Q2","value":150},{"op":"set_option","key":"legend","value":"bottom"}]}`
+A chart linked to a table (`data_from`) takes its data from that table, so data steps are refused there. A data point that an arrow, callout or pin is attached to cannot be removed. Example: `canvas.chart_edit({element_id: 'c1', ops: [{op: 'set_value', series: '2026', category: 'Q2', value: 150}, {op: 'set_option', key: 'legend', value: 'bottom'}]})`
 
 Answer: as for `draw`, plus `chart` with the parsed type, categories, series, datum ids and the new `source`.
 
 ### `place`
+
+Drawing run: `canvas.place(args)`, without `id` and `revision`.
 
 Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas. Each call takes one source.
 
@@ -484,6 +516,8 @@ A picture may also come from the drawing's own project folder, `<folder>/.crtalo
 
 ### `picture`
 
+Drawing run: `canvas.picture(args)`, without `id` and `revision`.
+
 Crop, redact, spotlight, trace or reset one picture, in draw mode. A redaction is stored on the picture, and SVG, PDF, PNG and MP4 exports draw its area black. The source image file is unchanged, and `reset` can bring the area back, so this is not secure deletion.
 
 | Argument | Meaning |
@@ -498,6 +532,8 @@ Answer: as for `draw`, plus `picture`: `id`, `action`, `changed`, the current `c
 
 ### `stamps`
 
+Drawing run: `canvas.stamps({})`. The service function `crtalo.stamps()` lists them in a service-level run too.
+
 Lists the saved stamps on this computer, by name and size. Stamps belong to the computer, not to one drawing, so the call takes no arguments: send `{}`. Place one with `place` and `stamp`. A placed stamp is a snapshot copy: it retains the visible look, the group and connections between its own elements, but not any master or named-style link — including a stamp saved (possibly by an older build) from a component instance. Later master/token/style edits do not affect it. For a linked, updatable copy use `components` `insert` instead.
 
 | Argument | Meaning |
@@ -507,6 +543,8 @@ Lists the saved stamps on this computer, by name and size. Stamps belong to the 
 Answer: `stamps`, sorted by name; each has `name`, `size` (`[w, h]`), `kind` (`image`, `shape` or `drawing`), `detail` (for example `Shape · Rect`, `Image · PNG` or `Drawing · 14 elements`) and `palette` (the colours it was saved with, as `{name, color}` entries, possibly empty). An empty list means there are no saved stamps.
 
 ### `stamp_add`
+
+Service-level run: `crtalo.stamp_add(args)`, with `id` in the arguments.
 
 Saves elements of this drawing as a reusable stamp, only when the person asks for one. It is the same save as the Save-as-stamp dialog (Ctrl+Alt+K): the kind is detected from the elements (one image, one shape, or a drawing of anything else), and the colours they paint are captured as a palette named "Colour 1", "Colour 2"… (heaviest first, near-identical colours merged, at most 12). An SVG picture contributes the colours it is drawn in, with its colour changes applied, and each is named too, so a recoloured SVG keeps its colours as the stamp's default. The drawing does not change and no revision is spent, so no `revision` is sent.
 
@@ -522,6 +560,8 @@ Answer: `name`, `slug`, `kind`, `detail`, `size` and `palette`, as `stamps` list
 
 ### `layout_align`
 
+Drawing run: `canvas.layout_align(args)`, without `id` and `revision`.
+
 Lines elements up: on the grid, in a row or column with equal gaps, on an edge or centre, or spaced evenly. A lane or frame moves with its members; naming a container and one of its members is refused.
 
 | Argument | Meaning |
@@ -534,6 +574,8 @@ Lines elements up: on the grid, in a row or column with equal gaps, on an edge o
 Answer: as for `draw`.
 
 ### `tidy`
+
+Drawing run: `canvas.tidy(args)`, without `id` and `revision`.
 
 Runs the app's deterministic Region Tidy, not the AI Tidy. It snaps sizes and corners to the grid, levels boxes that are nearly in a row or column, gives rows and columns of three or more equal gaps, and straightens nearly horizontal or vertical loose lines and arrows. It needs no model and the same input always gives the same drawing.
 
@@ -548,6 +590,8 @@ Give exactly one of `ids` or `region`. Locked, hidden and rotated elements are s
 Answer: as for `draw`, plus `changed` (how many elements the engine changed) and `tidy` (`engine` and `scope`). A no-op answers `changed` 0 and a `note`.
 
 ### `auto_layout`
+
+Drawing run: `canvas.auto_layout(args)`, without `id` and `revision`.
 
 Runs a deterministic native layout engine over existing elements — no model, and the same input always gives the same positions. Engines: hierarchical `flow`, left-to-right dependency `graph`, `tree`, `mindmap`, `radial`, `swimlane`, `erd`, `sequence`, `grid` and `masonry`, or `auto` (the default) to infer one from lanes, ERD tables and edges. Elements stay editable shapes; nothing is flattened.
 
@@ -575,6 +619,8 @@ Answer: as for `draw`, plus `changed`, `preview`, `kind`, `direction`, `moved`, 
 
 ### `inspect`
 
+Drawing run: `canvas.inspect(args)`, without `id` and `revision`.
+
 Checks the whole drawing deterministically and changes nothing: clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, connector crossings, tight or uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail that vanishes at export size. Call it before `finish`; `finish` refuses around its blocking findings (see there). In a program, `canvas.inspect` is the same read-only call for the drawing as the earlier calls left it, and spends no revision; its `fix` suggestions are never applied for you.
 
 | Argument | Meaning |
@@ -592,6 +638,8 @@ Checks the whole drawing deterministically and changes nothing: clipped or awkwa
 Answer: `page`, `export_scale`, `elements_checked`, `blank`, `summary` (`total`, `blocking`, `warning`, `info`, `by_code`, `truncated`, `advisory_truncated`), `findings`, `returned`, `offset`, `limit` and `next_offset` (null when nothing follows). Each finding has `code`, `severity`, `ids`, `at`, `rect`, `say`, `fix` and `details`. A `fix` is a ready tool call (`{"tool": "revise", ...}` with ordinary arguments minus `id` and `revision`, or a `scenes` or `layout_align` call) or `{"action": "..."}` in words. Findings sort by severity, code, then place.
 
 ### `components`
+
+Drawing run: `canvas.components(args)`, without `id` and `revision`.
 
 Reusable masters (saved definitions, not on the canvas), linked instances (concrete clones that follow their master), parameters, connection points (ports), design tokens and named styles, plus the shared project library as data-only JSON. Masters, tokens and styles live in this one drawing only — there is no automatic cross-drawing sync; `export_library`/`import_library` is a manual snapshot exchange, after which the copies evolve independently. One `op` per call; a call that fails changes nothing and spends no revision. `list`, `get` and `export_library` are read-only and spend no revision either. Mutating ops take `preview: true` on a headless drawing (see Rules) to dry-run and then commit with `apply_preview`. In scripts this is `canvas.components` in both the TypeScript and Rust engines, with the same arguments and scope rules.
 
@@ -632,6 +680,8 @@ Semantics worth knowing:
 Answer: as for `draw`, plus the op's fields (`master_id`, `ids`, `root_id`, `group`, `updated`, `elements`, `detached`, `re_resolved`, `report`, `library`, …). `list` answers `masters` (with templates, ports and parameters), `tokens`, `named_styles` and `instances`. `get` by element answers the instance, its master, `effective_params` and its elements with `overrides`; `get` with `master` answers that master's definition.
 ### `finish`
 
+Drawing run: `canvas.finish(args)`, without `id` and `revision`.
+
 Checks the drawing and reports what still needs attention. It does not stop you from calling more tools afterwards: a finished drawing can still be looked at, exported or changed.
 
 | Argument | Meaning |
@@ -645,7 +695,9 @@ Answer: `finished` (true only when no warnings remain), `revision`, `counts`, `w
 
 ### `export`
 
-Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `gif` run as a job, so call `wait` next.
+Service-level run: `crtalo.export(args)`, with `id` in the arguments. It is an outside effect, so a drawing run refuses it.
+
+Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `gif` run as a job, so poll it with `crtalo.wait` next.
 
 | Argument | Meaning |
 |---|---|
@@ -673,21 +725,27 @@ Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file
 
 ### `workspace`
 
-An uncommitted copy of part of a headless drawing that scripts build up over many calls and that one commit applies as one revision. Scripts reach it as `crtalo.workspace.<op>(args)` in a service-level run; this tool takes the same arguments with the operation named in `op`. `begin` answers the workspace's id (`workspace`), its `base_revision`, its `region` as `[x, y, width, height]` (null for the whole drawing) and `expires_at`. Its area is one of `region` (a rectangle `[x, y, width, height]`, or `"whole"` for the whole drawing), `scene` (a scene element's id) or `elements` (a list of ids, with the padded box around them). `lock` (default true) holds the area against other locked workspaces and direct edits; `ttl_minutes` (default 30, at most 1440) is how long the workspace lasts without a call. `commit` takes `workspace` and applies its changes as one revision, refusing and leaving the workspace open when the drawing changed what it changed or the checklist fails; `accept` (for example `["spec_failed"]`) keeps a failing checklist on purpose. `discard` drops the workspace. `status` reports one workspace (its area, `job` and `conflict`), and `list` the open workspaces of one drawing, given as `id`, or of all. A script in a workspace is `script` with `id` and `workspace`; the guide's "Workspaces" section has the workflow. Example: {"op":"begin","id":"<drawing>","region":[0,0,800,600]}
+Service-level run: `crtalo.workspace.begin`, `commit`, `discard`, `list` or `status`, each with its arguments; the `op` argument below is the operation's name.
+
+An uncommitted copy of part of a headless drawing that scripts build up over many calls and that one commit applies as one revision. Scripts reach it as `crtalo.workspace.<op>(args)` in a service-level run; this tool takes the same arguments with the operation named in `op`. `begin` answers the workspace's id (`workspace`), its `base_revision`, its `region` as `[x, y, width, height]` (null for the whole drawing) and `expires_at`. Its area is one of `region` (a rectangle `[x, y, width, height]`, or `"whole"` for the whole drawing), `scene` (a scene element's id) or `elements` (a list of ids, with the padded box around them). `lock` (default true) holds the area against other locked workspaces and direct edits; `ttl_minutes` (default 30, at most 1440) is how long the workspace lasts without a call. `commit` takes `workspace` and applies its changes as one revision, refusing and leaving the workspace open when the drawing changed what it changed or the checklist fails; `accept` (for example `["spec_failed"]`) keeps a failing checklist on purpose. `discard` drops the workspace. `status` reports one workspace (its area, `job` and `conflict`), and `list` the open workspaces of one drawing, given as `id`, or of all. A script in a workspace is `script` with `id` and `workspace`; the guide's "Workspaces" section has the workflow. Example: `crtalo.workspace.begin({id: '<drawing>', region: [0, 0, 800, 600]})`, in a service-level run.
 
 ### `wait`
 
-Waits for a job (an export, or a `create_drawing` plan) and returns it.
+Service-level run: `crtalo.wait(args)`.
+
+Waits for a job (an export, or a `crtalo.create_drawing` plan) and returns it.
 
 | Argument | Meaning |
 |---|---|
 | `id` | The drawing or job id. |
-| `seconds` | How long to wait, up to 60 (default 20). Returns earlier when the job is no longer running; a long render can still be `running` when it returns, so call `wait` again. |
+| `seconds` | How long to wait, up to 60 (default 20). Returns earlier when the job is no longer running; a long render can still be `running` when it returns, so call `crtalo.wait` again. |
 | `preview` | `true` (default) includes the preview picture when there is one. |
 
 Answer: the job: `id`, `status`, `stage`, `error`, `document_path`, `png_path`, `mp4_path`, `gif_path`.
 
 ### `list`
+
+Service-level run: `crtalo.list(args)`.
 
 Lists saved drawings, newest first, and the live windows that allow chats to draw.
 
@@ -701,7 +759,9 @@ Answer: `drawings` (each with `id`, `title`, `revision`, `status`) and `windows`
 
 ### `open_in_editor`
 
-Opens a drawing in the Crtalo app. It needs a desktop session. Use it only when the person asks to see or edit the drawing.
+Service-level run: `crtalo.open_in_editor({id})`.
+
+Opens a drawing in the Crtalo app (`crtalo.open_in_editor({id})`). It needs a desktop session. Use it only when the person asks to see or edit the drawing.
 
 | Argument | Meaning |
 |---|---|
@@ -711,30 +771,36 @@ Answer: `opened`, `pid`, `path`.
 
 ### `create_drawing`
 
-Builds a whole simple diagram or hand drawing from one plan, in one call. The drawing is made as a job; the answer is the job, with its `id`. The job id is also the drawing id, so `canvas_open` with that id continues the drawing once it is ready.
+Service-level run: `crtalo.create_drawing(args)`.
+
+Builds a whole simple diagram or hand drawing from one plan, in one call. The drawing is made as a job; the answer is the job, with its `id`. The job id is also the drawing id, so `crtalo.open({id})` continues the drawing once it is ready.
 
 | Argument | Meaning |
 |---|---|
 | `plan` | `{title, elements}`. `elements` is a list of 1 to 500 items, each with `id`, `kind`, `x`, `y`, `w`, `h`, and optionally `label`, `points`, `d`, `style` (`stroke`, `fill`, `stroke_width`, `corner_radius`) and `bindings` (`start_id`, `end_id`). |
-| `folder` | Your working directory, an absolute path, as for `canvas_open`. The drawing is saved in that project's `.crtalo/drawings` folder. Without it the result warns (see `canvas_open`). |
+| `folder` | Your working directory, an absolute path, as for `crtalo.open`. The drawing is saved in that project's `.crtalo/drawings` folder. Without it the result warns (see `crtalo.open`). |
 | `video` | `{duration_seconds, show_tip, chrome, camera, captions, rest}`: makes a reconstructed replay video when given. `duration_seconds` is 2 to 300. `camera` is `auto`, `fixed` or `scenes`; `captions` labels scenes; `rest` is `overview`, `first` or `skip`. `chrome` (off by default) draws the app window frame, with its toolbar and panels, around the replay; it is not a screen recording. |
 
 Element kinds: `rect`, `ellipse`, `diamond`, `arrow`, `line`, `text`, `freehand`, `sticky`, `frame`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`. `points` are local to `x` and `y`; an arrow or line needs at least two. Arrows, labelled boxes, frames, sticky notes and UI kinds make a clean diagram; plain shapes and freehand strokes are a hand drawing. There is no fill unless `style.fill` is set.
 
-Answer: the job (`id`, `status` `queued`, `stage`), and `warnings` when a freehand stroke has no style. Call `wait` with the id until the job succeeds, then `get_drawing`.
+Answer: the job (`id`, `status` `queued`, `stage`), and `warnings` when a freehand stroke has no style. Call `crtalo.wait` with the id until the job succeeds, then `crtalo.job`.
 
 ### `get_drawing`
 
-Reads a job. Use it after `create_drawing` or an export.
+Service-level run: `crtalo.job({job_id})`.
+
+Reads a job. Use it after `crtalo.create_drawing` or an export.
 
 | Argument | Meaning |
 |---|---|
 | `job_id` | The job id. |
 | `include_preview` | `true` adds the preview picture when it is at most 2 MB. |
 
-Answer: the job, as for `wait`, and the picture when asked for.
+Answer: the job, as for `crtalo.wait`, and the picture when asked for.
 
 ### `import_copy`
+
+Service-level run: `crtalo.import_copy(args)`.
 
 Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the operator started the service with (`--import-root`). Without that flag the tool refuses. The original is only read: it is never written, moved or replaced, and the copy has no link to it. Images stay embedded in the copy. For a legacy version 2 drawing, linked images are copied from `<stem>.assets`. The answer gives the new `id`, `revision` 0, `title`, `document_path`, `source` (`copy`) and how many `elements` and `images` it kept.
 
@@ -744,7 +810,9 @@ Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the 
 
 ### `script`
 
-Experimental. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas`. It is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. Time: `timeout_ms` sets one call's run time limit (a whole number from 1 to 120000 ms; the default is 20000, and anything else is refused by name). `background` set to `true` (not with `preview`, and not for a drawing open in a window) starts the run as a job and answers at once with `status: "running"` and `job` (the drawing's id); its limit is `max_seconds` (1 to 300; default 120). Poll it with `wait` (id = job): its final answer is the job's `result`. A run in a workspace (`workspace` in place of `revision`) is polled with `crtalo.workspace.status` instead, and cancelled with `cancel` (the workspace id), as its own job. While it runs, reads answer from the last saved revision and every write is refused, naming the job. `cancel` (a job id, and no other field) stops it, following its `on_error`. See `scripting.md`, "Time limits and background runs". Its edits are saved together with one new revision. After an uncaught error what ran before it is kept by default (`on_error: "keep"`); `on_error: "rollback"` makes the call all or nothing. `canvas.erase({ids})` or `canvas.erase({in: [x, y, w, h]})` deletes by id, group or rectangle. `canvas.components({...})` is available in both the `ts` and `rust` engines with the same ops and scope rules as the direct tool (see `components`); Boolean is `canvas.revise` in both. See `scripting.md` for the API and examples.
+The tool itself. Each `script` call runs one program, with `id` and `revision` or `workspace` for a drawing, or none for a service-level run.
+
+The only tool the server lists. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas` and the services as `crtalo.<name>` functions. Scripting is on unless `CRTALO_SCRIPT` is set to an off value; then every call fails with that reason. Time: `timeout_ms` sets one call's run time limit (a whole number from 1 to 120000 ms; the default is 20000, and anything else is refused by name). `background` set to `true` (not with `preview`, and not for a drawing open in a window) starts the run as a job and answers at once with `status: "running"` and `job` (the drawing's id); its limit is `max_seconds` (1 to 300; default 120). Poll it in a service-level run with `crtalo.wait({id: job})`: its final answer is the job's `result`. A run in a workspace (`workspace` in place of `revision`) is polled with `crtalo.workspace.status` instead, and cancelled with `cancel` (the workspace id), as its own job. While it runs, reads answer from the last saved revision and every write is refused, naming the job. `cancel` (a job id, and no other field) stops it, following its `on_error`. See `scripting.md`, "Time limits and background runs". Its edits are saved together with one new revision. After an uncaught error what ran before it is kept by default (`on_error: "keep"`); `on_error: "rollback"` makes the call all or nothing. `canvas.erase({ids})` or `canvas.erase({in: [x, y, w, h]})` deletes by id, group or rectangle. `canvas.components({...})` is available in both the `ts` and `rust` engines with the same ops and scope rules as the direct tool (see `components`); Boolean is `canvas.revise` in both. See `scripting.md` for the API and examples.
 
 | Argument | Meaning |
 |---|---|
@@ -769,7 +837,9 @@ A program cannot call `script` itself. The session and job actions (`canvas_open
 
 ### `apply_preview`
 
-Commits exactly the edit a preview returned, without running the tool or script again. Give the `preview_token` from the preview reply (the same value as `commit_id`); the stored draft — and, for a script preview, its library, memory and session — is saved as previewed, and the answer is the normal edit reply with the new `revision`. A token applies once, only to its own drawing, for 15 minutes, and only while the drawing's revision, editable file and script sidecars are unchanged since the preview; a stale, drifted or expired token is discarded, and an already-applied one is refused. At most four previews are kept per drawing. `discard: true` deletes a preview without applying it. Applying works whether or not the script tool is enabled.
+Service-level run: `crtalo.preview.apply(args)`, or `crtalo.preview.discard(args)` for `discard: true`.
+
+Commits exactly the edit a preview returned, without running the tool or script again. In a script it is `crtalo.preview.apply({id, preview_token})` in a service-level run, and `crtalo.preview.discard({id, preview_token})` for `discard: true`. Give the `preview_token` from the preview reply (the same value as `commit_id`); the stored draft — and, for a script preview, its library, memory and session — is saved as previewed, and the answer is the normal edit reply with the new `revision`. A token applies once, only to its own drawing, for 15 minutes, and only while the drawing's revision, editable file and script sidecars are unchanged since the preview; a stale, drifted or expired token is discarded, and an already-applied one is refused. At most four previews are kept per drawing. `discard: true` deletes a preview without applying it. Applying works whether or not the script tool is enabled.
 
 | Argument | Meaning |
 |---|---|
@@ -781,7 +851,9 @@ Commits exactly the edit a preview returned, without running the tool or script 
 
 ### `tool_reference`
 
-Compact profile only. Returns the complete reference for the headless tools — every full tool definition with its nested argument schemas, the script bindings and the registry tables — so a compact client can look a tool up before calling it through `script` (drawing tools) or directly (the compact session and job tools). The answer carries both the advertised-list `fingerprint` (matching `capabilities.mcp.fingerprint`) and the stable `full_fingerprint` (matching `capabilities.mcp.full_fingerprint`).
+Compact profile only; in a script, `canvas.help()`.
+
+Compact profile only (`CRTALO_MCP_PROFILE=compact`, for tests and the bench). It returns the full reference for the headless tools: every definition with its nested argument schemas, the script bindings and the registry tables, so a compact client can look a tool up before calling it. In a script the same information is `canvas.help()` (every function, with a line each) and `canvas.help('<name>')` (one tool's arguments and an example). `crtalo.skill('<file>')` reads a reference file of this skill. The answer carries both the advertised-list `fingerprint` (matching `capabilities.mcp.fingerprint`) and the stable `full_fingerprint` (matching `capabilities.mcp.full_fingerprint`).
 
 | Argument | Meaning |
 |---|---|

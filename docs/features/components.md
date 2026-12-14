@@ -229,7 +229,7 @@ The headless `components` tool wraps the same pure API (one op per
 call; see docs/features/projectapi.md for the full contract and
 skills/crtalo/tools.md for every argument). Mutating ops accept
 `preview: true` on a headless drawing, so the exact result can be
-inspected and then applied with `apply_preview`; `canvas.components`
+inspected and then applied with `crtalo.preview.apply`; `canvas.components`
 in scripts (both the TypeScript and Rust engines) calls the same ops
 with the same scope rules. For example:
 

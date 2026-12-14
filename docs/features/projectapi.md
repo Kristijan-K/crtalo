@@ -19,7 +19,7 @@ patch, including anything a propagation reaches. Headless calls take the
 drawing as id and the element as element_id; editor/live calls use id for the
 element. On a headless drawing, mutating ops also accept `preview: true`:
 nothing is saved, the answer carries the added/modified/deleted ids and
-before/after pictures with a `preview_token`, and `apply_preview` commits
+before/after pictures with a `preview_token`, and `crtalo.preview.apply` commits
 that exact result (see skills/crtalo/tools.md). Masters live in this one
 drawing; the library ops below are a manual snapshot exchange with no
 automatic cross-drawing synchronisation.
@@ -152,7 +152,7 @@ crate::boolean_ops::apply the step calls.
   tests, including reopen).
 - Direct preview: mutating components ops accept `preview: true` on a
   headless drawing (see the tool intro above) and apply with
-  `apply_preview`. A scoped script run in a window stays preview-refused
+  `crtalo.preview.apply`. A scoped script run in a window stays preview-refused
   for window drawings, as for every other tool there; its result still
   lands as the single undo step at finish.
 
