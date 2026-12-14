@@ -9501,3 +9501,43 @@ fn a_live_chat_cannot_claim_a_leased_area_and_is_told_which_workspace_holds_it()
     assert!(labels[0].starts_with("workspace 00aa11bb"), "{labels:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_chat_drawing_into_a_leased_area_is_refused_at_commit_and_nothing_is_added() {
+    let root = lease_test_root("chat-commit");
+    let (mut s, _) = window_with_lease(&root, [-10.0, -10.0, 300.0, 300.0]);
+    let dir = test_directory("chat-commit-live");
+    s.set_live(true, |waker| {
+        crate::canvas_api::live::LiveBridge::in_directory(dir.clone(), waker)
+    });
+    // A chat that opened before the lease was read: its claim is the whole drawing's, and it is running.
+    let before = s.store.document.clone();
+    let claim = start_job_in(&mut s, "chat-draft", crate::claims::Area::Whole);
+    s.jobs.last_mut().unwrap().holder = super::jobs::JobHolder::Chat;
+    s.jobs.last_mut().unwrap().base = Some(before.clone());
+    let patch = crate::scene::Patch {
+        base_revision: 0,
+        operation_id: "chat".into(),
+        summary: "chat".into(),
+        delete_ids: vec![],
+        upsert_elements: vec![rect_at("chat-made", 40.0, 40.0)],
+        components: None,
+        tokens: None,
+        named_styles: None,
+    };
+    let refused = s
+        .commit_live(
+            "chat-draft",
+            &patch,
+            &crate::canvas_api::Scope::everything(),
+            &[],
+        )
+        .unwrap_err();
+    assert!(refused.contains("Workspace 00aa11bb"), "{refused}");
+    assert_eq!(s.store.document, before, "nothing was added");
+    assert!(
+        s.jobs.iter().any(|j| j.claim == claim),
+        "the chat's job is still there"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

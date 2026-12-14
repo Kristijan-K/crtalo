@@ -364,7 +364,7 @@ impl AppState {
     }
 
     /// Applies a chat's whole drawing as one undo step, rebased onto the canvas as it is now.
-    fn commit_live(
+    pub(super) fn commit_live(
         &mut self,
         draft_id: &str,
         patch: &Patch,
@@ -391,6 +391,10 @@ impl AppState {
         // claim this window granted the chat, whatever scope the commit
         // carries; the claim is checked before anything is installed.
         if let Some(message) = self.library_claim_refusal(claim, patch, &base) {
+            return Err(message);
+        }
+        // A workspace lease granted after this chat began holds part of what it would draw.
+        if let Some(message) = self.lease_refusal(patch) {
             return Err(message);
         }
         ai::install_assets(images, &self.assets)?;
