@@ -4,333 +4,228 @@
   "calls": [
     {
       "note": "Open a diagram canvas sized for a dashboard",
-      "tool": "canvas_open",
+      "tool": "script",
       "arguments": {
-        "folder": "$folder",
-        "title": "Spring dashboard",
-        "brief": "operations dashboard: one sales table drives a bar chart and a line chart, with KPI cards",
-        "mode": "diagram",
-        "size": [
-          1500,
-          950
-        ],
-        "theme": "light"
-      }
-    },
-    {
-      "note": "Dashboard title and the live-link promise, set large enough to read at export size",
-      "tool": "shapes",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "shapes": [
-          {
-            "id": "dash_title",
-            "kind": "text",
-            "at": [
-              50,
-              28
-            ],
-            "box": [
-              1150,
-              54
-            ],
-            "label": "Spring operations dashboard",
-            "font_size": 40
-          },
-          {
-            "id": "dash_sub",
-            "kind": "text",
-            "at": [
-              50,
-              94
-            ],
-            "box": [
-              1350,
-              36
-            ],
-            "label": "One table drives both charts: edit a cell and the charts move.",
-            "font_size": 22
-          }
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: 'Spring dashboard',",
+          "  brief: 'operations dashboard: one sales table drives a bar chart and a line chart, with KPI cards',",
+          "  mode: 'diagram',",
+          "  size: [1500, 950],",
+          "  theme: 'light'",
+          "});"
         ]
       }
     },
     {
-      "note": "KPI cards across the top at readable size; the Q4 and growth card labels are corrected after the table edit below",
-      "tool": "shapes",
+      "note": "Dashboard title and the live-link promise, set large enough to read at export size KPI cards across the top at readable size; the Q4 and growth card labels are corrected after the table edit below The editable table that both charts read from (data_from), filling the left column beside the bar chart Bar chart linked live to the metrics table; value labels are off so the callout arrow below lands exactly on the bar top, not on a number Line chart linked to the same table, under the table in the left column so the page has no dead corner Look before editing the table cell",
+      "tool": "script",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
-        "shapes": [
-          {
-            "id": "kpi_q4",
-            "kind": "rect",
-            "at": [
-              50,
-              146
-            ],
-            "box": [
-              420,
-              92
-            ],
-            "label": "Q4 sales - 185k",
-            "color": "#1971c2",
-            "fill": "#e7f5ff",
-            "font_size": 24
-          },
-          {
-            "id": "kpi_target",
-            "kind": "rect",
-            "at": [
-              490,
-              146
-            ],
-            "box": [
-              420,
-              92
-            ],
-            "label": "Q4 target - 180k",
-            "color": "#e03131",
-            "fill": "#ffe3e3",
-            "font_size": 24
-          },
-          {
-            "id": "kpi_growth",
-            "kind": "rect",
-            "at": [
-              930,
-              146
-            ],
-            "box": [
-              520,
-              92
-            ],
-            "label": "Q1 to Q4 growth - live below",
-            "color": "#2f9e44",
-            "fill": "#ebfbee",
-            "font_size": 24
-          }
+        "code": [
+          "canvas.shapes({",
+          "  shapes: [",
+          "    {",
+          "      id: 'dash_title',",
+          "      kind: 'text',",
+          "      at: [50, 28],",
+          "      box: [1150, 54],",
+          "      label: 'Spring operations dashboard',",
+          "      font_size: 40",
+          "    },",
+          "    {",
+          "      id: 'dash_sub',",
+          "      kind: 'text',",
+          "      at: [50, 94],",
+          "      box: [1350, 36],",
+          "      label: 'One table drives both charts: edit a cell and the charts move.',",
+          "      font_size: 22",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.shapes({",
+          "  shapes: [",
+          "    {",
+          "      id: 'kpi_q4',",
+          "      kind: 'rect',",
+          "      at: [50, 146],",
+          "      box: [420, 92],",
+          "      label: 'Q4 sales - 185k',",
+          "      color: '#1971c2',",
+          "      fill: '#e7f5ff',",
+          "      font_size: 24",
+          "    },",
+          "    {",
+          "      id: 'kpi_target',",
+          "      kind: 'rect',",
+          "      at: [490, 146],",
+          "      box: [420, 92],",
+          "      label: 'Q4 target - 180k',",
+          "      color: '#e03131',",
+          "      fill: '#ffe3e3',",
+          "      font_size: 24",
+          "    },",
+          "    {",
+          "      id: 'kpi_growth',",
+          "      kind: 'rect',",
+          "      at: [930, 146],",
+          "      box: [520, 92],",
+          "      label: 'Q1 to Q4 growth - live below',",
+          "      color: '#2f9e44',",
+          "      fill: '#ebfbee',",
+          "      font_size: 24",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.place({",
+          "  element_id: 'metrics',",
+          "  at: [50, 312],",
+          "  box: [480, 300],",
+          "  table: 'Quarter,2026,Target\\nQ1,140,130\\nQ2,160,150\\nQ3,171,165\\nQ4,185,180'",
+          "});",
+          "canvas.place({",
+          "  element_id: 'sales_bar',",
+          "  at: [565, 312],",
+          "  box: [885, 603],",
+          "  chart: {",
+          "    type: 'bar',",
+          "    title: 'Sales vs target (from the table)',",
+          "    y: {",
+          "      title: 'USD thousands',",
+          "      min: 0",
+          "    },",
+          "    data_from: 'metrics',",
+          "    labels: 'none',",
+          "    legend: 'bottom',",
+          "    grid: true,",
+          "    look: 'clean',",
+          "    palette: ['#1971c2', '#e03131']",
+          "  }",
+          "});",
+          "canvas.place({",
+          "  element_id: 'sales_line',",
+          "  at: [50, 632],",
+          "  box: [480, 283],",
+          "  chart: {",
+          "    type: 'line',",
+          "    title: 'Sales trend (live from the table)',",
+          "    y: {",
+          "      title: 'USD thousands',",
+          "      min: 0",
+          "    },",
+          "    data_from: 'metrics',",
+          "    legend: 'bottom',",
+          "    grid: true,",
+          "    look: 'clean',",
+          "    palette: ['#1971c2', '#e03131']",
+          "  }",
+          "});",
+          "canvas.look({",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
         ]
       }
     },
     {
-      "note": "The editable table that both charts read from (data_from), filling the left column beside the bar chart",
-      "tool": "place",
+      "note": "Edit the Q4 2026 cell in the table (row 4, column 1): 185 becomes 210. Both linked charts update on their own. Read the bar chart back: its summary datums still include 2026/Q4, now drawn from the edited cell Correct the Q4 and growth KPI cards to match the edited table The callout note box, placed by hand in the clear band between the KPI cards (ending y238) and the charts (starting y312), so the bound arrow lands in empty space and covers nothing Callout bound to the Q4 data point and to the note box above: the arrow tip lands on the top edge of the edited bar and follows future table edits Look at the finished dashboard",
+      "tool": "script",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
-        "element_id": "metrics",
-        "at": [
-          50,
-          312
-        ],
-        "box": [
-          480,
-          300
-        ],
-        "table": "Quarter,2026,Target\nQ1,140,130\nQ2,160,150\nQ3,171,165\nQ4,185,180"
-      }
-    },
-    {
-      "note": "Bar chart linked live to the metrics table; value labels are off so the callout arrow below lands exactly on the bar top, not on a number",
-      "tool": "place",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "element_id": "sales_bar",
-        "at": [
-          565,
-          312
-        ],
-        "box": [
-          885,
-          603
-        ],
-        "chart": {
-          "type": "bar",
-          "title": "Sales vs target (from the table)",
-          "y": {
-            "title": "USD thousands",
-            "min": 0
-          },
-          "data_from": "metrics",
-          "labels": "none",
-          "legend": "bottom",
-          "grid": true,
-          "look": "clean",
-          "palette": [
-            "#1971c2",
-            "#e03131"
-          ]
-        }
-      }
-    },
-    {
-      "note": "Line chart linked to the same table, under the table in the left column so the page has no dead corner",
-      "tool": "place",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "element_id": "sales_line",
-        "at": [
-          50,
-          632
-        ],
-        "box": [
-          480,
-          283
-        ],
-        "chart": {
-          "type": "line",
-          "title": "Sales trend (live from the table)",
-          "y": {
-            "title": "USD thousands",
-            "min": 0
-          },
-          "data_from": "metrics",
-          "legend": "bottom",
-          "grid": true,
-          "look": "clean",
-          "palette": [
-            "#1971c2",
-            "#e03131"
-          ]
-        }
-      }
-    },
-    {
-      "note": "Look before editing the table cell",
-      "tool": "look",
-      "arguments": {
-        "id": "$drawing",
-        "crop": "page",
-        "theme": "light"
-      }
-    },
-    {
-      "note": "Edit the Q4 2026 cell in the table (row 4, column 1): 185 becomes 210. Both linked charts update on their own.",
-      "tool": "edit_content",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "edits": [
-          {
-            "id": "metrics",
-            "table": {
-              "ops": [
-                {
-                  "cell": {
-                    "row": 4,
-                    "column": 1,
-                    "text": "210"
-                  }
-                }
-              ]
-            }
-          }
+        "code": [
+          "canvas.edit_content({",
+          "  edits: [",
+          "    {",
+          "      id: 'metrics',",
+          "      table: {",
+          "        ops: [",
+          "          {",
+          "            cell: {",
+          "              row: 4,",
+          "              column: 1,",
+          "              text: '210'",
+          "            }",
+          "          }",
+          "        ]",
+          "      }",
+          "    }",
+          "  ]",
+          "});",
+          "const state = canvas.get_state({",
+          "  ids: ['sales_bar']",
+          "});",
+          "canvas.revise({",
+          "  style: [",
+          "    {",
+          "      ids: ['kpi_q4'],",
+          "      label: 'Q4 sales - 210k'",
+          "    },",
+          "    {",
+          "      ids: ['kpi_growth'],",
+          "      label: 'Q1 to Q4 growth - 140 to 210'",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.shapes({",
+          "  shapes: [",
+          "    {",
+          "      id: 'note_q4',",
+          "      kind: 'rect',",
+          "      at: [1010, 248],",
+          "      box: [360, 58],",
+          "      label: 'Table edit: Q4 185 to 210',",
+          "      color: '#1971c2',",
+          "      fill: '#e7f5ff',",
+          "      font_size: 21",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.callouts({",
+          "  callouts: [",
+          "    {",
+          "      on: 'sales_bar',",
+          "      mark: '2026/Q4',",
+          "      to: 'note_q4'",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.look({",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});",
+          "return { full_elements: state.full_elements };"
         ]
-      }
-    },
-    {
-      "note": "Read the bar chart back: its summary datums still include 2026/Q4, now drawn from the edited cell",
-      "tool": "get_state",
-      "arguments": {
-        "id": "$drawing",
-        "ids": [
-          "sales_bar"
-        ]
-      }
-    },
-    {
-      "note": "Correct the Q4 and growth KPI cards to match the edited table",
-      "tool": "revise",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "style": [
-          {
-            "ids": [
-              "kpi_q4"
-            ],
-            "label": "Q4 sales - 210k"
-          },
-          {
-            "ids": [
-              "kpi_growth"
-            ],
-            "label": "Q1 to Q4 growth - 140 to 210"
-          }
-        ]
-      }
-    },
-    {
-      "note": "The callout note box, placed by hand in the clear band between the KPI cards (ending y238) and the charts (starting y312), so the bound arrow lands in empty space and covers nothing",
-      "tool": "shapes",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "shapes": [
-          {
-            "id": "note_q4",
-            "kind": "rect",
-            "at": [
-              1010,
-              248
-            ],
-            "box": [
-              360,
-              58
-            ],
-            "label": "Table edit: Q4 185 to 210",
-            "color": "#1971c2",
-            "fill": "#e7f5ff",
-            "font_size": 21
-          }
-        ]
-      }
-    },
-    {
-      "note": "Callout bound to the Q4 data point and to the note box above: the arrow tip lands on the top edge of the edited bar and follows future table edits",
-      "tool": "callouts",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "callouts": [
-          {
-            "on": "sales_bar",
-            "mark": "2026/Q4",
-            "to": "note_q4"
-          }
-        ]
-      }
-    },
-    {
-      "note": "Look at the finished dashboard",
-      "tool": "look",
-      "arguments": {
-        "id": "$drawing",
-        "crop": "page",
-        "theme": "light"
       }
     },
     {
       "note": "Finish",
-      "tool": "finish",
+      "tool": "script",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
-        "summary": "Dashboard: one table driving bar and line charts, KPI cards corrected after the edit"
+        "code": [
+          "return canvas.finish({",
+          "  summary: 'Dashboard: one table driving bar and line charts, KPI cards corrected after the edit'",
+          "});"
+        ]
       }
     },
     {
       "note": "Export the dashboard page",
-      "tool": "export",
+      "tool": "script",
       "arguments": {
-        "id": "$drawing",
-        "format": "png",
-        "crop": "page",
-        "width": 1500,
-        "theme": "light"
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  width: 1500,",
+          "  theme: 'light'",
+          "});"
+        ]
       }
     }
   ]

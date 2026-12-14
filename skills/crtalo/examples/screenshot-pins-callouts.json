@@ -4,139 +4,120 @@
   "calls": [
     {
       "note": "Annotate mode. The brief asks for numbered notes, so words are allowed.",
-      "tool": "canvas_open",
+      "tool": "script",
       "arguments": {
-        "folder": "$folder",
-        "title": "App screenshot review",
-        "mode": "annotate",
-        "brief": "annotate the Crtalo app screenshot: pin the API service box and the Orders DB cylinder in the staged diagram, call out the floating toolbar, the Crtalo/File pill and the zoom pill",
-        "size": [
-          1400,
-          980
-        ],
-        "paper": "#fbf8f1",
-        "theme": "light"
-      }
-    },
-    {
-      "note": "Place the picture at a known position and width, named for the marks. $image is the absolute path of the screenshot the person gave (the bench runner supplies bench/fixtures/app-screenshot.png); the fixture is 1120x700, so at this width the picture is 1200x750.",
-      "tool": "place",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "image": "$image",
-        "at": [
-          100,
-          110
-        ],
-        "box": 1200,
-        "element_id": "shot"
-      }
-    },
-    {
-      "note": "Look at the picture with a grid to read exact world positions before pinning. For a different screenshot, measure its features from this grid instead of copying the numbers below.",
-      "tool": "look",
-      "arguments": {
-        "id": "$drawing",
-        "ids": [
-          "shot"
-        ],
-        "grid": true,
-        "theme": "light"
-      }
-    },
-    {
-      "note": "Native numbered pins on the picture itself: each pin belongs to the picture and moves with it. Centres measured from the fixture and set in empty corners of the staged boxes so no staged label is covered: the API service box top-right corner is at fraction 0.527,0.314 of the picture box and the Orders DB cylinder rim at 0.527,0.593; placed at [100,110] with width 1200 those are [732,346] and [732,555]. The pin notes sit in empty canvas to the right of each box.",
-      "tool": "pins",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "pins": [
-          {
-            "on": "shot",
-            "at": [
-              732,
-              346
-            ],
-            "note": "API service box in the staged diagram",
-            "color": "#c92a2a"
-          },
-          {
-            "on": "shot",
-            "at": [
-              732,
-              555
-            ],
-            "note": "Orders DB cylinder under it",
-            "color": "#c92a2a"
-          }
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: 'App screenshot review',",
+          "  mode: 'annotate',",
+          "  brief: 'annotate the Crtalo app screenshot: pin the API service box and the Orders DB cylinder in the staged diagram, call out the floating toolbar, the Crtalo/File pill and the zoom pill',",
+          "  size: [1400, 980],",
+          "  paper: '#fbf8f1',",
+          "  theme: 'light'",
+          "});"
         ]
       }
     },
     {
-      "note": "Native callouts on the picture, sent together so their notes keep clear of each other. at is a fraction of the picture box, measured from the fixture: the Crtalo/File pill (top left), the shapes icon in the floating toolbar (top centre) and the Fit button in the zoom pill (bottom left). For your own screenshot, re-measure these fractions from the grid look.",
-      "tool": "callouts",
+      "note": "Place the picture at a known position and width, named for the marks. $image is the absolute path of the screenshot the person gave (the bench runner supplies bench/fixtures/app-screenshot.png); the fixture is 1120x700, so at this width the picture is 1200x750. Look at the picture with a grid to read exact world positions before pinning. For a different screenshot, measure its features from this grid instead of copying the numbers below.",
+      "tool": "script",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
-        "callouts": [
-          {
-            "on": "shot",
-            "at": [
-              0.036,
-              0.046
-            ],
-            "note": "Crtalo pill: File menu and the drawing name",
-            "color": "#1971c2"
-          },
-          {
-            "on": "shot",
-            "at": [
-              0.397,
-              0.06
-            ],
-            "note": "Floating toolbar: draw, shapes, text and Insert",
-            "color": "#1971c2"
-          },
-          {
-            "on": "shot",
-            "at": [
-              0.168,
-              0.951
-            ],
-            "note": "Zoom pill: percentage, Fit, undo, Layers and Map",
-            "color": "#1971c2"
-          }
+        "code": [
+          "canvas.place({",
+          "  image: '$image',",
+          "  at: [100, 110],",
+          "  box: 1200,",
+          "  element_id: 'shot'",
+          "});",
+          "canvas.look({",
+          "  ids: ['shot'],",
+          "  grid: true,",
+          "  theme: 'light'",
+          "});"
         ]
       }
     },
     {
-      "note": "Check every pin and callout lands on the feature it names and no note covers the feature it explains.",
-      "tool": "look",
+      "note": "Native numbered pins on the picture itself: each pin belongs to the picture and moves with it. Centres measured from the fixture and set in empty corners of the staged boxes so no staged label is covered: the API service box top-right corner is at fraction 0.527,0.314 of the picture box and the Orders DB cylinder rim at 0.527,0.593; placed at [100,110] with width 1200 those are [732,346] and [732,555]. The pin notes sit in empty canvas to the right of each box. Native callouts on the picture, sent together so their notes keep clear of each other. at is a fraction of the picture box, measured from the fixture: the Crtalo/File pill (top left), the shapes icon in the floating toolbar (top centre) and the Fit button in the zoom pill (bottom left). For your own screenshot, re-measure these fractions from the grid look. Check every pin and callout lands on the feature it names and no note covers the feature it explains.",
+      "tool": "script",
       "arguments": {
         "id": "$drawing",
-        "crop": "page",
-        "theme": "light"
+        "revision": "$revision",
+        "code": [
+          "canvas.pins({",
+          "  pins: [",
+          "    {",
+          "      on: 'shot',",
+          "      at: [732, 346],",
+          "      note: 'API service box in the staged diagram',",
+          "      color: '#c92a2a'",
+          "    },",
+          "    {",
+          "      on: 'shot',",
+          "      at: [732, 555],",
+          "      note: 'Orders DB cylinder under it',",
+          "      color: '#c92a2a'",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.callouts({",
+          "  callouts: [",
+          "    {",
+          "      on: 'shot',",
+          "      at: [0.036, 0.046],",
+          "      note: 'Crtalo pill: File menu and the drawing name',",
+          "      color: '#1971c2'",
+          "    },",
+          "    {",
+          "      on: 'shot',",
+          "      at: [0.397, 0.06],",
+          "      note: 'Floating toolbar: draw, shapes, text and Insert',",
+          "      color: '#1971c2'",
+          "    },",
+          "    {",
+          "      on: 'shot',",
+          "      at: [0.168, 0.951],",
+          "      note: 'Zoom pill: percentage, Fit, undo, Layers and Map',",
+          "      color: '#1971c2'",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.look({",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
       }
     },
     {
       "note": "Finish, then export the page.",
-      "tool": "finish",
+      "tool": "script",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
-        "summary": "App screenshot annotated with native pins and picture callouts"
+        "code": [
+          "return canvas.finish({",
+          "  summary: 'App screenshot annotated with native pins and picture callouts'",
+          "});"
+        ]
       }
     },
     {
       "note": "Picture of the page.",
-      "tool": "export",
+      "tool": "script",
       "arguments": {
-        "id": "$drawing",
-        "format": "png",
-        "crop": "page",
-        "width": 1400,
-        "theme": "light"
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  width: 1400,",
+          "  theme: 'light'",
+          "});"
+        ]
       }
     }
   ]

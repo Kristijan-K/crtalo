@@ -25,6 +25,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Changed
 
+- **The shipped skill examples are script-only.** Every call of the 21 examples is a `script` call (drawing edits in `canvas.<tool>` programs, lifecycle in `crtalo.*` service-level runs), and seven new examples show workspaces (`workspace-commit`, `two-workspaces`), savepoint search, a bounded auto-repair loop, a checklist-gated finish, a handoff with its follow-up call, and a background loop job. Each runs on both script engines in the bench, and the cargo tests replay them through the service on both engines. The bench's reference pictures of the converted examples are unchanged.
+
 - **`script` is the only tool the Crtalo server lists, by default.** Every drawing action is a JavaScript function inside it, and every other Crtalo tool name is refused by name, including names a client holds from an older cached list. The in-app editor agent and the live chats list only `script` too. The direct tool surface is an explicit operator choice for tests and the bench: `CRTALO_MCP_PROFILE=full` lists every tool, and `compact` the compact list. `tool_reference` is gone; its job is in JavaScript.
 - **Scripting is on by default.** An explicit off value in `CRTALO_SCRIPT` (`0`, `false`, `off` or `no`) turns it off. Then `script` still lists, and every call fails with that reason: nothing falls back to direct tools.
 - **A stale revision reads instead of failing.** A program that names a revision other than the drawing's current one runs read-only: its reads answer from the current drawing, every change it makes is refused, and nothing it does is saved. The answer says `read_only: true` and names the current revision. A missing revision is still refused.
@@ -34,6 +36,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Fixed
 
+- **The script tool's listed schema includes `workspace`.** A program run on a workspace (`script {id, workspace, code}`) was accepted but not advertised, so a client validating against the listed schema would refuse the field.
 - **A script's time limit counts its host calls.** The scripting guide said slow calls such as `inspect` or `look` were not counted against the 20-second limit. Measured on both engines, they are: the guide now says so.
 - **Convert to shapes says why it failed.** An SVG picture that cannot be imported, or has no shapes to make, now shows the reason in the error line; before, nothing happened.
 - **Frames stack in the order you arrange them.** A frame was always painted under pictures (stamps and background images) and shapes, so Bring to front could not lift a frame over a background image. Frames now stack like other objects, and still paint before the elements inside them. Colour inside a frame paints with that frame, and colour outside stays under objects as before.

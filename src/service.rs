@@ -1231,6 +1231,10 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
 }
 
 #[cfg(test)]
+#[path = "canvas_api/example_replay_tests.rs"]
+mod example_replay_tests;
+
+#[cfg(test)]
 mod tests {
     use std::fs;
     #[cfg(unix)]

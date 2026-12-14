@@ -1,0 +1,84 @@
+{
+  "title": "Savepoint search: try layouts, score each, keep the best",
+  "about": "One script tries four sizes for a row of three labelled steps. Each attempt starts from the same savepoint, is drawn, and is scored with canvas.score (lower is better). The best attempt is redrawn from the savepoint, so the drawing keeps only the winner, and a look shows it. Nothing outside the run is changed by the attempts. Needs CRTALO_SCRIPT=1 (the default).",
+  "calls": [
+    {
+      "note": "Open a diagram canvas.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: \"Savepoint search\",",
+          "  brief: \"three labelled steps in a row, sized by trying four layouts and keeping the best\",",
+          "  mode: 'diagram',",
+          "  size: [1000, 600],",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Try each layout from the same savepoint, score it, and keep the best. restore puts the drawing back before each attempt, so the attempts never add up.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "const labels = ['Ingest raw events', 'Validate and enrich', 'Store in the warehouse'];",
+          "const candidates = [",
+          "  { name: 'narrow', w: 120, h: 120, size: 20 },",
+          "  { name: 'wide', w: 300, h: 90, size: 24 },",
+          "  { name: 'tall', w: 200, h: 160, size: 24 },",
+          "  { name: 'compact', w: 190, h: 96, size: 20 }",
+          "];",
+          "function draw(c) {",
+          "  const slots = layout.row({ count: labels.length, at: [80, 220], size: [c.w, c.h], gap: 60 });",
+          "  canvas.shapes({ shapes: labels.map((label, i) => ({ id: 'step' + i, kind: 'rect', at: slots[i].at, box: slots[i].box, label: label, font_size: c.size })) });",
+          "}",
+          "const start = canvas.savepoint();",
+          "const tried = [];",
+          "let best = null;",
+          "for (const c of candidates) {",
+          "  canvas.restore(start);",
+          "  draw(c);",
+          "  const score = canvas.score({}).score;",
+          "  tried.push({ name: c.name, score: score });",
+          "  if (best === null || score < best.score) best = { name: c.name, score: score, c: c };",
+          "}",
+          "canvas.restore(start);",
+          "draw(best.c);",
+          "canvas.look({ crop: 'page', theme: 'light' });",
+          "return { tried: tried, kept: best.name, score: best.score, ids: canvas.ids() };"
+        ]
+      }
+    },
+    {
+      "note": "Finish: the checks run, and the drawing is saved as finished when nothing blocks it.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "return canvas.finish({",
+          "  summary: \"Steps laid out at the size that scored best\"",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Export a still picture of the kept layout.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    }
+  ]
+}

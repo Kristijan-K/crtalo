@@ -174,6 +174,34 @@ pub const FILES: &[File] = &[
         path: "examples/component-library.json",
         text: include_str!("../../skills/crtalo/examples/component-library.json"),
     },
+    File {
+        path: "examples/workspace-commit.json",
+        text: include_str!("../../skills/crtalo/examples/workspace-commit.json"),
+    },
+    File {
+        path: "examples/savepoint-search.json",
+        text: include_str!("../../skills/crtalo/examples/savepoint-search.json"),
+    },
+    File {
+        path: "examples/auto-repair-loop.json",
+        text: include_str!("../../skills/crtalo/examples/auto-repair-loop.json"),
+    },
+    File {
+        path: "examples/checklist-finish.json",
+        text: include_str!("../../skills/crtalo/examples/checklist-finish.json"),
+    },
+    File {
+        path: "examples/handoff-decision.json",
+        text: include_str!("../../skills/crtalo/examples/handoff-decision.json"),
+    },
+    File {
+        path: "examples/background-loop-job.json",
+        text: include_str!("../../skills/crtalo/examples/background-loop-job.json"),
+    },
+    File {
+        path: "examples/two-workspaces.json",
+        text: include_str!("../../skills/crtalo/examples/two-workspaces.json"),
+    },
 ];
 
 /// The file at this path inside the skill folder.
@@ -207,21 +235,45 @@ pub fn resources() -> Vec<Value> {
 }
 
 #[cfg(test)]
+/// The shipped example files, parsed. Each is a script-only call sequence.
+pub(crate) fn examples() -> Vec<(&'static str, Value)> {
+    FILES
+        .iter()
+        .filter(|file| file.path.starts_with("examples/") && file.path.ends_with(".json"))
+        .map(|file| {
+            let spec = serde_json::from_str(file.text)
+                .unwrap_or_else(|e| panic!("{} is not JSON: {e}", file.path));
+            (file.path, spec)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+/// A call's `code` as one program: examples write it as a list of lines, which are joined with newlines.
+pub(crate) fn program_of(arguments: &Value) -> String {
+    match arguments.get("code") {
+        Some(Value::Array(lines)) => lines
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Some(Value::String(text)) => text.clone(),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas_api::testing::{Recorder, png};
-    use crate::canvas_api::{Draft, Mode, Profile, call as run, instructions, tools};
-    use crate::scene::Document;
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use crate::canvas_api::{Profile, instructions, tools};
     use std::path::{Path, PathBuf};
 
     fn folder() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/crtalo")
     }
 
-    /// One headless tool's definition on the explicit full surface, which the skill's examples are
-    /// checked against (the script-only default lists just `script`). Scripting is forced on for
-    /// this thread so the script definition is listed whatever the environment says.
+    /// One headless tool's definition, with scripting forced on for this thread so the script definition is
+    /// listed whatever the environment says. The examples are checked against the script tool's schema.
     fn headless_tool(name: &str) -> Option<Value> {
         let _surface =
             crate::canvas_api::registry::pin_surface(crate::canvas_api::registry::Surface::Full);
@@ -249,18 +301,6 @@ mod tests {
                 out.push(relative);
             }
         }
-    }
-
-    fn examples() -> Vec<(&'static str, Value)> {
-        FILES
-            .iter()
-            .filter(|file| file.path.starts_with("examples/") && file.path.ends_with(".json"))
-            .map(|file| {
-                let spec = serde_json::from_str(file.text)
-                    .unwrap_or_else(|e| panic!("{} is not JSON: {e}", file.path));
-                (file.path, spec)
-            })
-            .collect()
     }
 
     fn kind_matches(value: &Value, kind: &str) -> bool {
@@ -371,58 +411,29 @@ mod tests {
         }
     }
 
-    /// Placeholders resolved for an in-process run: the drawing's real revision and a picture.
-    fn for_draft(value: &Value, revision: u64, image: &str) -> Value {
-        match value {
-            Value::String(text) if text == "$revision" => json!(revision),
-            Value::String(text) if text == "$image" => json!(image),
-            Value::String(text) if text.starts_with('$') => json!("placeholder"),
-            Value::Array(list) => Value::Array(
-                list.iter()
-                    .map(|item| for_draft(item, revision, image))
-                    .collect(),
-            ),
-            Value::Object(map) => Value::Object(
-                map.iter()
-                    .map(|(key, item)| (key.clone(), for_draft(item, revision, image)))
-                    .collect(),
-            ),
-            other => other.clone(),
+    /// Placeholder tokens a program or argument may name: $drawing, $revision, $job, $folder, $image,
+    /// $workspace and $workspace_N. A token that uses one of those stems but is not one of them (a typo such as
+    /// $drawings) is a problem; any other $name is JavaScript or a token reference (the component API's $brand).
+    fn placeholder_problems(text: &str) -> Vec<String> {
+        let mut problems = Vec::new();
+        for (at, _) in text.match_indices('$') {
+            let name: String = text[at + 1..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            let stem_known = ["drawing", "revision", "job", "folder", "image", "workspace"]
+                .iter()
+                .any(|stem| name.starts_with(stem));
+            let known = ["drawing", "revision", "job", "folder", "image", "workspace"]
+                .contains(&name.as_str())
+                || name
+                    .strip_prefix("workspace_")
+                    .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+            if stem_known && !known {
+                problems.push(format!("unknown placeholder ${name}"));
+            }
         }
-    }
-
-    /// Opens a drawing the way canvas_open does, for the drawing tools that run in-process.
-    fn open(arguments: &Value) -> Draft {
-        let fallback = crate::export::spec::default_canvas_size();
-        let size = arguments
-            .get("size")
-            .and_then(Value::as_array)
-            .map_or(fallback, |pair| {
-                [
-                    pair[0].as_f64().unwrap_or(fallback[0] as f64) as f32,
-                    pair[1].as_f64().unwrap_or(fallback[1] as f64) as f32,
-                ]
-            });
-        let mode = arguments
-            .get("mode")
-            .and_then(Value::as_str)
-            .and_then(|name| Mode::ALL.into_iter().find(|mode| mode.name() == name))
-            .unwrap_or(Mode::Draw);
-        let mut document = Document::default();
-        document.meta.title = arguments
-            .get("title")
-            .and_then(Value::as_str)
-            .unwrap_or("Untitled drawing")
-            .to_owned();
-        let mut draft = Draft::new(document, 0, Profile::Headless, mode);
-        draft.canvas = [0.0, 0.0, size[0], size[1]];
-        draft.brief = arguments
-            .get("brief")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        draft.dark = arguments.get("theme").and_then(Value::as_str) == Some("dark");
-        draft
+        problems
     }
 
     #[test]
@@ -484,10 +495,14 @@ mod tests {
         crate::canvas_api::script::force_enabled(None);
     }
 
+    /// Every shipped example is a script-only call sequence: each call is a `script` call whose arguments
+    /// are valid for the script tool's schema, whose program names only real placeholders, and the first
+    /// drawing-creating program passes the project folder. The replay (example_replay_tests) runs them.
     #[test]
-    fn every_example_is_a_valid_call_sequence() {
+    fn every_example_is_a_script_only_call_sequence() {
         let examples = examples();
-        assert!(examples.len() >= 8, "{} examples", examples.len());
+        assert!(examples.len() >= 28, "{} examples", examples.len());
+        let schema = headless_tool("script").expect("the script tool");
         for (name, spec) in &examples {
             assert!(
                 spec["title"].is_string() && spec["about"].is_string(),
@@ -497,6 +512,7 @@ mod tests {
                 .as_array()
                 .unwrap_or_else(|| panic!("{name}: calls"));
             assert!(!calls.is_empty(), "{name}: no calls");
+            let mut creating = 0;
             for (i, call) in calls.iter().enumerate() {
                 let object = call
                     .as_object()
@@ -507,158 +523,51 @@ mod tests {
                         "{name} call {i}: unknown key {key}"
                     );
                 }
-                let tool = call["tool"]
-                    .as_str()
-                    .unwrap_or_else(|| panic!("{name} call {i}: tool"));
-                let definition = headless_tool(tool).unwrap_or_else(|| {
-                    panic!("{name} call {i}: {tool} is not a tool of the headless server")
-                });
+                assert_eq!(
+                    call["tool"], "script",
+                    "{name} call {i}: shipped examples are script-only"
+                );
+                let mut arguments = call["arguments"].clone();
+                let program = program_of(&arguments);
+                assert!(!program.trim().is_empty(), "{name} call {i}: empty code");
                 let mut problems = Vec::new();
+                if let Some(map) = arguments.as_object_mut() {
+                    map.insert("code".into(), json!(program));
+                }
                 check(
-                    &for_schema(&call["arguments"]),
-                    &definition["inputSchema"],
+                    &for_schema(&arguments),
+                    &schema["inputSchema"],
                     "arguments",
                     &mut problems,
                 );
-                assert!(
-                    problems.is_empty(),
-                    "{name} call {i} ({tool}): {problems:#?}"
-                );
-            }
-        }
-    }
-
-    /// The drawing tools run in-process on a draft, so each example's edits must succeed here too.
-    /// Service-only tools (export, wait, list, create_drawing, get_drawing, open_in_editor) and a
-    /// canvas_open that continues a job are checked against the schema only.
-    #[test]
-    fn every_example_runs_through_the_drawing_tools() {
-        let image = format!("data:image/png;base64,{}", STANDARD.encode(png(400, 240)));
-        for (name, spec) in examples() {
-            let mut draft: Option<Draft> = None;
-            let mut host = Recorder::default();
-            // Per-call script state for this example, kept the way the
-            // headless service keeps a drawing's library, memory and (TS)
-            // session between script calls.
-            let mut script_library = String::new();
-            let mut script_memory = serde_json::Map::new();
-            let mut script_session: Option<Vec<u8>> = None;
-            let mut script_failures = 0usize;
-            let mut script_recovered = false;
-            for (i, call) in spec["calls"].as_array().expect("calls").iter().enumerate() {
-                let tool = call["tool"].as_str().expect("tool");
-                let revision = draft.as_ref().map_or(0, |draft| draft.revision);
-                let mut arguments = for_draft(&call["arguments"], revision, &image);
-                match tool {
-                    "canvas_open" if arguments.get("id").is_none() => {
-                        draft = Some(open(&arguments));
+                assert!(problems.is_empty(), "{name} call {i}: {problems:#?}");
+                let mut bad = placeholder_problems(&program);
+                for value in arguments
+                    .as_object()
+                    .into_iter()
+                    .flat_map(|map| map.values())
+                {
+                    if let Some(text) = value.as_str() {
+                        bad.extend(placeholder_problems(text));
                     }
-                    "draw" | "fill" | "letter" | "shapes" | "diagram" | "look" | "revise"
-                    | "edit_content" | "place" | "pins" | "scenes" | "picture" | "callouts"
-                    | "timeline_edit" | "chart_edit" | "layout_align" | "tidy" | "auto_layout"
-                    | "components" | "get_state" | "finish" => {
-                        let current = draft.as_mut().unwrap_or_else(|| {
-                            panic!("{name} call {i}: {tool} before canvas_open")
-                        });
-                        if let Some(map) = arguments.as_object_mut() {
-                            map.remove("id");
-                        }
-                        let result = run(current, tool, &arguments, &mut host);
-                        assert!(!result.error, "{name} call {i} ({tool}): {}", result.value);
+                }
+                assert!(bad.is_empty(), "{name} call {i}: {bad:?}");
+                let creates =
+                    program.contains("crtalo.open(") || program.contains("crtalo.create_drawing(");
+                if creates && arguments.get("id").is_none() {
+                    creating += 1;
+                    if creating == 1 {
+                        assert!(
+                            program.contains("'$folder'") || program.contains("\"$folder\""),
+                            "{name} call {i}: the creating program must pass folder: '$folder'"
+                        );
                     }
-                    "script" => {
-                        let current = draft.as_mut().unwrap_or_else(|| {
-                            panic!("{name} call {i}: script before canvas_open")
-                        });
-                        if let Some(map) = arguments.as_object_mut() {
-                            map.remove("id");
-                            map.remove("revision");
-                        }
-                        let library_given = arguments
-                            .get("library")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                        let code = arguments
-                            .get("code")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        let keep =
-                            arguments.get("on_error").and_then(Value::as_str) != Some("rollback");
-                        let reset = arguments
-                            .get("reset")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        let has_clear = |name: &str| {
-                            arguments
-                                .get("clear")
-                                .and_then(Value::as_array)
-                                .is_some_and(|items| {
-                                    items.iter().any(|item| item.as_str() == Some(name))
-                                })
-                        };
-                        let library_now = if has_clear("library") && library_given.is_none() {
-                            String::new()
-                        } else {
-                            library_given
-                                .clone()
-                                .unwrap_or_else(|| script_library.clone())
-                        };
-                        let context = crate::canvas_api::script::Context {
-                            library: library_now.clone(),
-                            memory: script_memory.clone(),
-                            session: if reset || library_given.is_some() {
-                                None
-                            } else {
-                                script_session.clone()
-                            },
-                            reset,
-                            library_given: library_given.is_some() || has_clear("library"),
-                            clear_memory: has_clear("memory"),
-                            clear_library: has_clear("library"),
-                            clear_declarations: has_clear("declarations"),
-                            service: false,
-                            read_only: false,
-                            spec: None,
-                            key: name.to_owned(),
-                            keep,
-                        };
-                        let outcome =
-                            crate::canvas_api::script::run_in(current, &code, &context, &mut host);
-                        if outcome.ok {
-                            if script_failures > 0 {
-                                script_recovered = true;
-                            }
-                            script_library = library_now;
-                            script_memory = outcome.memory.clone();
-                            script_session = outcome.session.clone();
-                        } else if outcome.kept {
-                            // A kept checkpoint is a demonstrated recovery
-                            // step, not a test failure: the example must go
-                            // on to a successful script call (checked below)
-                            // and the bench service tests pin down which
-                            // call index fails and how.
-                            script_failures += 1;
-                            script_library = library_now;
-                            script_memory = outcome.memory.clone();
-                            script_session = outcome.session.clone();
-                        } else {
-                            // Rolled back whole: drawing, library and memory
-                            // are as they were before the call.
-                            script_failures += 1;
-                        }
-                    }
-                    _ => {}
                 }
             }
-            assert!(
-                script_failures == 0 || script_recovered,
-                "{name}: a script call failed (kept or rolled back) but no later script call succeeded to recover"
-            );
+            assert!(creating >= 1, "{name}: no creating program");
         }
     }
 
-    /// The checker itself must reject bad calls, or the example tests above would prove nothing.
     #[test]
     fn the_schema_check_rejects_unknown_fields_and_bad_values() {
         let draw = headless_tool("draw").expect("draw");
@@ -691,6 +600,25 @@ mod tests {
         assert!(
             problems.iter().any(|p| p.contains("strokes is required")),
             "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn the_placeholder_check_names_only_typos_of_the_real_placeholders() {
+        assert!(
+            placeholder_problems(
+                "crtalo.open({folder: '$folder'}) $workspace_12 $drawing $revision"
+            )
+            .is_empty()
+        );
+        assert!(placeholder_problems("token '$brand' and ${x}").is_empty());
+        assert_eq!(
+            placeholder_problems("id: '$drawings'"),
+            vec!["unknown placeholder $drawings".to_owned()]
+        );
+        assert_eq!(
+            placeholder_problems("$workspace_x"),
+            vec!["unknown placeholder $workspace_x".to_owned()]
         );
     }
 

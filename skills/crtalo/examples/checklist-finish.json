@@ -1,0 +1,106 @@
+{
+  "title": "Checklist-gated finish",
+  "about": "The brief becomes a checklist saved with the drawing. The first finish refuses, naming the failed check, because the title does not say it is quarterly results yet. The title is corrected, the checklist passes, and the second finish marks the drawing finished. Needs CRTALO_SCRIPT=1 (the default).",
+  "calls": [
+    {
+      "note": "Open a diagram canvas.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: \"Checklist-gated finish\",",
+          "  brief: \"a results board whose title must say what it is\",",
+          "  mode: 'diagram',",
+          "  size: [1000, 640],",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Draw the board and save its checklist. spec.check reports each check: the title check fails at this point.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.shapes({ shapes: [",
+          "  { id: 'title', kind: 'text', at: [60, 50], box: [880, 60], label: 'Q3 results', font_size: 40 },",
+          "  { id: 'legend', kind: 'rect', at: [60, 150], box: [260, 60], label: 'Revenue up 12%', font_size: 20, fill: '#e7f5ff', color: '#1971c2' },",
+          "  { id: 'chart', kind: 'rect', at: [60, 260], box: [880, 300], label: 'Chart goes here', fill: '#f8f9fa', color: '#868e96' }",
+          "] });",
+          "canvas.spec.set({ checks: [",
+          "  { check: 'ids_exist', ids: ['title', 'legend', 'chart'], name: 'all three parts exist' },",
+          "  { check: 'no_codes', codes: ['text_clipped', 'shapes_overlap'], name: 'no clipped or overlapping labels' },",
+          "  { check: 'label_contains', id: 'title', text: 'quarterly', name: 'the title says it is quarterly results' }",
+          "] });",
+          "return canvas.spec.check();"
+        ]
+      }
+    },
+    {
+      "note": "The first finish refuses: finished is false and a blocking spec_failed warning names the failed check. The drawing is not marked finished.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "return canvas.finish({ summary: 'Q3 results board' });"
+        ]
+      }
+    },
+    {
+      "note": "Correct the title, then check the checklist again. Every check passes now.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.erase({ ids: ['title'] });",
+          "canvas.shapes({ shapes: [{ id: 'title', kind: 'text', at: [60, 50], box: [880, 60], label: 'Quarterly results: Q3', font_size: 40 }] });",
+          "return canvas.spec.check();"
+        ]
+      }
+    },
+    {
+      "note": "Look at the corrected board before finishing.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.look({",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "The second finish passes: finished is true.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "return canvas.finish({ summary: 'Quarterly results board, checklist passing' });"
+        ]
+      }
+    },
+    {
+      "note": "Export a still picture of the finished board.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    }
+  ]
+}
