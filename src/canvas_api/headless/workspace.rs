@@ -1269,6 +1269,40 @@ fn status(s: &Service, workspace: &str) -> Result<Value, Value> {
     }))
 }
 
+/// The background runs of one drawing's workspaces, as `crtalo.jobs.list` shows them: one entry per workspace whose
+/// record holds a run, in progress or ended with its status until the workspace is committed or discarded. The job's
+/// id is the workspace's id (`crtalo.workspace.status` polls it, `script {cancel}` and `crtalo.jobs.cancel` stop it).
+/// Paired with when the record was last written, for the newest-first listing.
+pub(super) fn job_entries(
+    s: &Service,
+    drawing: &str,
+) -> Vec<(Option<std::time::SystemTime>, Value)> {
+    let Ok(folder) = dir(s, drawing) else {
+        return Vec::new();
+    };
+    list_leases(&folder)
+        .into_iter()
+        .filter_map(|lease| {
+            let record = read_record(&folder, &lease.workspace).ok()?;
+            let job = record.job?;
+            let modified = std::fs::metadata(record_path(&folder, &lease.workspace))
+                .and_then(|m| m.modified())
+                .ok();
+            let mut value = json!({
+                "job": lease.workspace,
+                "workspace": lease.workspace,
+                "id": drawing,
+                "status": job.status,
+                "ok": job.status == "succeeded",
+            });
+            if let Some(error) = &job.error {
+                value["error"] = json!(error);
+            }
+            Some((modified, value))
+        })
+        .collect()
+}
+
 /// `crtalo.workspace.list({id?})`: the open workspaces, of one drawing or of every drawing.
 fn list(s: &Service, args: &Value) -> Result<Value, Value> {
     let folders: Vec<PathBuf> = match args.get("id").and_then(Value::as_str) {

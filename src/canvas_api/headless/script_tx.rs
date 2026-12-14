@@ -31,8 +31,10 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
         return super::script_jobs::cancel(args);
     }
     // A run in a workspace (docs/next/script-workspaces.md section 3): its own draft, never the drawing's file.
+    // A saved recipe expands here as it does for a drawing run below, so recipe and workspace combine.
     if args.get("workspace").is_some_and(|value| !value.is_null()) {
-        return super::workspace::script_call(s, args, client);
+        let args = super::service_recipes::expand(args.clone())?;
+        return super::workspace::script_call(s, &args, client);
     }
     // No drawing id: a service-level run, with no drawing transaction. Its timeout_ms applies too.
     if args.get("id").is_none_or(Value::is_null) {

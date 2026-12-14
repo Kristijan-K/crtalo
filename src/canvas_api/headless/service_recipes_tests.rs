@@ -621,7 +621,7 @@ fn jobs_script_hands_the_job_every_argument_it_was_given_on_both_engines() {
                     "code": "return memory.get('kept') == null ? 'cleared' : 'kept'",
                     "clear": ["memory"],
                     // An argument script does not know: the job must get it as it was written, and not refuse it.
-                    "workspace": {"name": "w1", "regions": [[0, 0, 10, 10]]},
+                    "notes": {"name": "w1", "regions": [[0, 0, 10, 10]]},
                 })
             ),
         );
@@ -649,7 +649,7 @@ fn background_args_passes_every_argument_on_unchanged_and_sets_background_and_re
         "code": "return 1",
         "on_error": "rollback",
         "clear": ["memory"],
-        "workspace": {"name": "w1", "regions": [[0, 0, 10, 10]], "ttl_minutes": 30},
+        "notes": {"name": "w1", "regions": [[0, 0, 10, 10]], "ttl_minutes": 30},
     });
     let map = given.as_object().unwrap().clone();
     let out = service_jobs::background_args(map.clone(), "jobs.script").unwrap();

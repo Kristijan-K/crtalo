@@ -8,8 +8,8 @@
 //! job), so an argument this module does not read reaches `script` exactly as the caller wrote it.
 
 use super::super::{Job, Service, read_job};
-use super::script_jobs;
 use super::script_tx;
+use super::workspace;
 use crate::canvas_api::script_service;
 use serde_json::{Map, Value, json};
 use std::fs;
@@ -73,21 +73,19 @@ pub(super) fn start_background(
     Ok(json!({"job": answer["job"], "status": answer["status"]}))
 }
 
-/// `crtalo.jobs.cancel(job)` or `crtalo.jobs.cancel({job})`: stops a background run, as `script {cancel}` does.
-pub(super) fn cancel(args: &Value) -> Result<Value, String> {
+/// `crtalo.jobs.cancel(job)` or `crtalo.jobs.cancel({job})`: stops a background run, as `script {cancel}` does. The
+/// job id is the drawing's id, or a workspace's id for a run in a workspace; both go through the same router.
+pub(super) fn cancel(s: &Service, args: &Value, client: &str) -> Result<Value, String> {
+    const TAKES: &str = "crtalo.jobs.cancel takes the job id as jobs.script or jobs.list answered it: the drawing's id, or a workspace's id";
     let job = match args {
         Value::String(job) => job.as_str(),
-        Value::Object(map) => map.get("job").and_then(Value::as_str).ok_or_else(|| {
-            "crtalo.jobs.cancel takes the job id, which is the drawing's id, as jobs.script answered it".to_owned()
-        })?,
-        _ => {
-            return Err(
-                "crtalo.jobs.cancel takes the job id, which is the drawing's id, as jobs.script answered it"
-                    .to_owned(),
-            );
-        }
+        Value::Object(map) => map
+            .get("job")
+            .and_then(Value::as_str)
+            .ok_or_else(|| TAKES.to_owned())?,
+        _ => return Err(TAKES.to_owned()),
     };
-    let reply = match script_jobs::cancel(&json!({"cancel": job})) {
+    let reply = match script_tx::script_call(s, &json!({"cancel": job}), client) {
         Ok(reply) | Err(reply) => reply,
     };
     script_service::payload(reply)
@@ -95,7 +93,8 @@ pub(super) fn cancel(args: &Value) -> Result<Value, String> {
 
 /// `crtalo.jobs.list({id?})`: the script jobs, newest first, at most 20. A script job is one whose record is a
 /// background run in progress or holds a run's answer; a drawing's later save retires that answer, as `wait`
-/// shows it. With `id`, just that drawing's job (or none, when it ran no script).
+/// shows it. Workspace runs are listed too: their entries name the workspace and carry no `stage`, and they are
+/// polled with `crtalo.workspace.status`. With `id`, just that drawing's jobs (or none, when it ran no script).
 pub(super) fn list(s: &Service, args: &Value) -> Result<Value, String> {
     let map = object(args, "jobs.list")?;
     if let Some(key) = map.keys().find(|key| key.as_str() != "id") {
@@ -109,6 +108,7 @@ pub(super) fn list(s: &Service, args: &Value) -> Result<Value, String> {
             if let Ok(entries) = fs::read_dir(s.root.as_ref()) {
                 for entry in entries.flatten().take(SCAN_LIMIT) {
                     let name = entry.file_name().to_string_lossy().into_owned();
+                    found.extend(workspace::job_entries(s, &name));
                     let Ok(job) = read_job(s, &name) else {
                         continue;
                     };
@@ -119,11 +119,10 @@ pub(super) fn list(s: &Service, args: &Value) -> Result<Value, String> {
                         found.push((modified, entry_of(&job)));
                     }
                 }
-                found.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-                found.truncate(LIST_LIMIT);
             }
         }
         Some(Value::String(id)) => {
+            found.extend(workspace::job_entries(s, id));
             if let Ok(job) = read_job(s, id)
                 && is_script_job(&job)
             {
@@ -132,6 +131,8 @@ pub(super) fn list(s: &Service, args: &Value) -> Result<Value, String> {
         }
         Some(_) => return Err("crtalo.jobs.list: id is a drawing id, as text".to_owned()),
     }
+    found.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    found.truncate(LIST_LIMIT);
     Ok(json!({"jobs": found.into_iter().map(|(_, value)| value).collect::<Vec<_>>()}))
 }
 
