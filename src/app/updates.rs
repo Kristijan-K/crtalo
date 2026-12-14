@@ -1,11 +1,12 @@
 //! The in-app side of updates: Help and Settings lead to the Updates dialog, which checks for a newer
 //! build when the person asks, shows the progress of an update, and offers a restart once an
-//! installed update is waiting. When the window opens, it also checks once a day. A newer build found
-//! that way opens the dialog if the window is free, or shows a pill in the top bar if it is busy.
+//! installed update is waiting. When the window opens, it also checks once a day, and it checks again
+//! every six hours while the window stays open. A newer build found that way opens the dialog if the
+//! window is free, or shows a pill in the top bar if it is busy.
 //! The update itself runs as a child process of the launcher, so closing this window never interrupts
 //! it. See distribution-and-updates.md, section 7 and contract 16.3.
-//! The only timer reads the manifest's modification time. The launch check is the only check that
-//! runs without the person asking.
+//! The only timer reads the manifest's modification time, and the re-checks ride on that same look.
+//! Only the launch check and the re-check run without the person asking.
 use super::{AppState, Modal};
 use crate::ai::{self, SharedWake};
 use crate::install::manifest::{self, Manifest};
@@ -25,6 +26,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub const LOOK_EVERY: Duration = Duration::from_secs(30);
 /// How long the launch check waits after the last check before it runs again.
 pub const AUTO_CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long an open window waits between quiet checks. The check is started from the same look that
+/// reads the manifest, so it runs no more often than `LOOK_EVERY` allows.
+pub const RECHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// The phases the updater reports, in the order it runs them.
 pub const PHASES: [&str; 8] = [
     "fetch",
@@ -161,6 +165,24 @@ pub fn auto_check_due(enabled: bool, last_check_secs: u64, now_secs: u64) -> boo
     last_check_secs == 0
         || now_secs < last_check_secs
         || now_secs - last_check_secs >= AUTO_CHECK_EVERY.as_secs()
+}
+
+/// Whether an open window starts a quiet check again. It is never due when switched off. Otherwise it is due
+/// when `RECHECK_EVERY` has passed since the later of the last completed check and the last automatic check
+/// that started. The start counts too, so a check that fails offline is not tried again every 30 seconds.
+/// A time of 0 means nothing has run yet, which the launch check covers. A time in the future is due, as in
+/// `auto_check_due`.
+pub fn recheck_due(
+    enabled: bool,
+    last_check_secs: u64,
+    last_start_secs: u64,
+    now_secs: u64,
+) -> bool {
+    if !enabled {
+        return false;
+    }
+    let last = last_check_secs.max(last_start_secs);
+    last != 0 && (now_secs < last || now_secs - last >= RECHECK_EVERY.as_secs())
 }
 
 /// The build this program is, as "version commit". The launch check records it with the time of each
@@ -389,6 +411,9 @@ pub struct UpdateState {
     pub installing: Option<Available>,
     /// Whether the launch check has been considered in this window session.
     auto_started: bool,
+    /// When the last automatic check started, in seconds since the epoch, or 0 for none. The launch check
+    /// and the re-check both set it. See `recheck_due`.
+    last_auto_start: u64,
     events: Sender<Event>,
     inbox: Receiver<Event>,
     spawn: Spawner,
@@ -430,6 +455,7 @@ impl UpdateState {
             offer: None,
             installing: None,
             auto_started: false,
+            last_auto_start: 0,
             events,
             inbox,
             spawn,
@@ -712,6 +738,33 @@ impl AppState {
             return;
         }
         // The time is recorded only when the check completes, in `check_finished`.
+        self.updates.last_auto_start = secs;
+        self.updates.auto = true;
+        self.updates.start_check();
+    }
+
+    /// Starts a quiet check while the window stays open, once `RECHECK_EVERY` has passed (see `recheck_due`).
+    /// It starts only when no check or update is running and no dialog or slideshow is open, so the person
+    /// is never interrupted. Its result is handled like the launch check's by `check_finished`.
+    fn recheck(&mut self, now: SystemTime) {
+        if self.snapshot_only || !self.updates.watches() || self.updates.launcher().is_none() {
+            return;
+        }
+        let secs = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        if !recheck_due(
+            self.settings.update_check_on_launch,
+            self.settings.last_update_check,
+            self.updates.last_auto_start,
+            secs,
+        ) {
+            return;
+        }
+        let busy = matches!(self.updates.check, Check::Checking)
+            || matches!(self.updates.run, Run::Starting | Run::Running { .. });
+        if busy || self.modal != Modal::None || self.slideshow.is_some() {
+            return;
+        }
+        self.updates.last_auto_start = secs;
         self.updates.auto = true;
         self.updates.start_check();
     }
@@ -793,6 +846,7 @@ impl AppState {
     /// Applies what the update threads reported and looks at the manifest. Returns true to redraw.
     pub fn poll_updates(&mut self, now: Instant, tx: &mut Tx) -> bool {
         self.auto_check(SystemTime::now());
+        self.recheck(SystemTime::now());
         let was_checking = self.updates.check == Check::Checking;
         let drained = self.updates.drain();
         if was_checking && self.updates.check != Check::Checking {
@@ -1182,6 +1236,89 @@ mod tests {
         assert!(
             auto_check_due(true, now + 3600, now),
             "a last check in the future, from a clock that was set back"
+        );
+    }
+
+    #[test]
+    fn the_recheck_is_due_six_hours_after_the_last_check_and_not_before() {
+        let now = 2_000_000_000;
+        let hour = 3600;
+        assert!(!recheck_due(false, now - 7 * hour, 0, now), "switched off");
+        assert!(!recheck_due(true, now - 5 * hour, 0, now), "5 hours ago");
+        assert!(
+            recheck_due(true, now - 6 * hour, 0, now),
+            "exactly 6 hours ago"
+        );
+        assert!(recheck_due(true, now - 7 * hour, 0, now), "7 hours ago");
+        assert!(!recheck_due(true, 0, 0, now), "nothing has run yet");
+        assert!(
+            !recheck_due(true, now - 7 * hour, now - hour, now),
+            "an automatic check started an hour ago and failed, so it is not tried again yet"
+        );
+        assert!(
+            recheck_due(true, now + hour, 0, now),
+            "a last check in the future, from a clock that was set back"
+        );
+    }
+
+    #[test]
+    fn the_recheck_starts_quietly_when_due_and_the_window_is_free() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut state = app_with_launcher(UP_TO_DATE);
+        state.settings.last_update_check = 1_000_000 - 7 * 3600;
+        state.settings.last_update_check_build = this_build();
+        state.recheck(now);
+        assert_eq!(state.updates.check, Check::Checking);
+        assert!(
+            state.updates.auto,
+            "its result is handled like the launch check's"
+        );
+        assert_eq!(state.updates.last_auto_start, 1_000_000);
+
+        state.updates.check = Check::Idle;
+        state.recheck(now + Duration::from_secs(60));
+        assert_eq!(
+            state.updates.check,
+            Check::Idle,
+            "a check that just started is not started again"
+        );
+    }
+
+    #[test]
+    fn the_recheck_waits_for_a_running_update_a_running_check_a_dialog_or_the_setting() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut busy = app_with_launcher(UP_TO_DATE);
+        busy.settings.last_update_check = 1_000_000 - 7 * 3600;
+        busy.updates.run = Run::Running {
+            phase: "build".into(),
+            message: "working".into(),
+        };
+        busy.recheck(now);
+        assert_eq!(busy.updates.check, Check::Idle, "an update is in progress");
+
+        let mut checking = app_with_launcher(UP_TO_DATE);
+        checking.settings.last_update_check = 1_000_000 - 7 * 3600;
+        checking.updates.check = Check::Checking;
+        checking.recheck(now);
+        assert_eq!(
+            checking.updates.last_auto_start, 0,
+            "a check is already running"
+        );
+
+        let mut dialog = app_with_launcher(UP_TO_DATE);
+        dialog.settings.last_update_check = 1_000_000 - 7 * 3600;
+        dialog.modal = Modal::Help;
+        dialog.recheck(now);
+        assert_eq!(dialog.updates.check, Check::Idle, "a dialog is open");
+
+        let mut off = app_with_launcher(UP_TO_DATE);
+        off.settings.last_update_check = 1_000_000 - 7 * 3600;
+        off.settings.update_check_on_launch = false;
+        off.recheck(now);
+        assert_eq!(
+            off.updates.check,
+            Check::Idle,
+            "the launch check is switched off"
         );
     }
 
