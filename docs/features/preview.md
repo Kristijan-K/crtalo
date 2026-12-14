@@ -88,9 +88,10 @@ evicts the oldest.
   tool, which needs that flag.
 - A script run that changes only its sidecars (library, memory, session or checklist) keeps
   the drawing revision, previewed or not. Its sidecars are saved through the sidecar generation
-  (see storage.md), and a preview made against the old sidecars is refused as changed. On the
-  TypeScript engine every run re-saves the session, so a run in between makes a TypeScript
-  preview stale: preview again. The Rust engine keeps no session, so its preview applies.
+  (see storage.md), and a preview made against the old library, memory or checklist is refused
+  as changed. Every TypeScript run re-saves the session, so a run in between that changed only
+  the session does not make the preview stale: applying it keeps the drawing's newer session and
+  the answer carries `session_kept_newer`. The Rust engine keeps no session, so its preview applies.
 - A previewed `clear: ["memory", "library", "declarations"]` rides the token's
   sidecar checkpoint: the preview answer echoes `clear` with
   `clear_persisted: false` (nothing is saved yet), and applying the token

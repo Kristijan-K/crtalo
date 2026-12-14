@@ -435,11 +435,11 @@ pub(crate) const DRAFT_RUN: &[(&str, &str)] = &[
     ),
 ];
 
-/// Functions whose example pauses the run. The test suite answers the pause: on the TypeScript engine it resumes the
-/// run with a canned answer and asserts the resumed run ends ok; on the Rust engine it asserts the refusal by name.
+/// Functions whose example pauses the run. The test suite answers the pause on each engine: it expects the waiting
+/// answer, then resumes the run with a canned answer and asserts the resumed run ends ok with that answer.
 pub(crate) const PAUSES: &[(&str, &str)] = &[(
     "crtalo.ask",
-    "Only the TypeScript engine can pause a run. The example waits, and the test suite resumes it with {action: 'keep'}.",
+    "The example waits, and the test suite resumes it with {action: 'keep'}.",
 )];
 
 /// The registry operations that are not bound to a script function, each with its reason and, when a
@@ -542,7 +542,7 @@ fn works_for_tool(entry: &Entry) -> String {
 /// Where a service function works: an outside effect only in a service-level run.
 fn works_for_service(function: &ServiceFn) -> &'static str {
     if function.js == "ask" {
-        return "drawing, workspace and background runs on the TypeScript engine; a service-level run and the Rust engine refuse it";
+        return "drawing, workspace and background runs on either engine; an editor or window run, a service-level run, a preview and a stale-revision run refuse it";
     }
     match function.effect {
         Effect::Outside => "service-level runs only: a drawing run refuses it",
