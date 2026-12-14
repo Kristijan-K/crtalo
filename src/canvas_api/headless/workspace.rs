@@ -306,7 +306,14 @@ pub(crate) fn sweep_all(root: &Path) {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         if name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
-            sweep(&entry.path(), now());
+            let folder = entry.path();
+            sweep(&folder, now());
+            // A paused run saved by another build of the engine cannot resume: it goes now, and the log says so.
+            for run in super::pause::sweep_builds(&folder) {
+                eprintln!(
+                    "Crtalo service: removed paused run {run}: the script engine was updated since it paused, so its saved state cannot be resumed."
+                );
+            }
         }
     }
 }

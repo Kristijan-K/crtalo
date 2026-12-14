@@ -373,6 +373,20 @@ pub(super) fn discard_runs_in(drawing: &Path, workspace: &str) {
     }
 }
 
+/// At service start: drops the paused runs whose saved state another build of the engine wrote (the build pin no
+/// longer matches), since they cannot resume. Returns the runs it removed, for the service log.
+pub(super) fn sweep_builds(drawing: &Path) -> Vec<String> {
+    let mut removed = Vec::new();
+    for parked in all(drawing) {
+        let current = script_pause::pin_of(script_pause::engine_of(&parked.engine));
+        if parked.engine != current && !workspace::is_running(&parked.workspace) {
+            discard(drawing, &parked);
+            removed.push(parked.run);
+        }
+    }
+    removed
+}
+
 /// Drops the paused runs whose time has run out, when nothing is running in them. Called where workspaces are swept.
 pub(super) fn sweep(drawing: &Path, now: u64) {
     for parked in all(drawing) {
@@ -1032,6 +1046,7 @@ pub(super) fn list(s: &Service, args: &Value) -> Result<Value, String> {
             runs.push(json!({
                 "run": parked.run,
                 "id": parked.drawing,
+                "engine": script_pause::engine_of(&parked.engine),
                 "kind": parked.kind,
                 "workspace": if parked.kind == "workspace" { json!(parked.workspace) } else { Value::Null },
                 "question": parked.ask["question"],

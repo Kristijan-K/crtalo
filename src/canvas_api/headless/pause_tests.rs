@@ -1139,3 +1139,79 @@ fn a_failing_checklist_refuses_the_final_save_until_it_is_accepted_body(engine: 
     assert_eq!(accepted["value"], "done", "{accepted}");
     assert!(f.runs().is_empty());
 }
+
+/// `crtalo.runs.list` says which engine paused each run, its question, its times, how often it was resumed and its
+/// active time, and a run resumed once more shows one more resume.
+#[test]
+fn runs_list_shows_the_engine_question_times_resumes_and_active_time() {
+    each_engine(runs_list_shows_the_engine_question_times_resumes_and_active_time_body);
+}
+
+fn runs_list_shows_the_engine_question_times_resumes_and_active_time_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let waiting = f
+        .draw("const a = await crtalo.ask({question: 'first?'}); const b = await crtalo.ask({question: 'second?'}); return [a, b]")
+        .unwrap();
+    let run = waiting_run(&waiting);
+    let listed = &f.runs()[0];
+    assert_eq!(listed["run"], run, "{listed}");
+    assert_eq!(listed["engine"], engine, "{listed}");
+    assert_eq!(listed["question"], "first?", "{listed}");
+    assert_eq!(listed["resumes"], 0, "{listed}");
+    assert!(listed["created_at"].as_u64().unwrap() > 0, "{listed}");
+    assert!(
+        listed["expires_at"].as_u64().unwrap() > listed["created_at"].as_u64().unwrap(),
+        "{listed}"
+    );
+    assert!(listed.get("active_ms").is_some(), "{listed}");
+    assert!(
+        listed.get("last_refusal").is_none_or(Value::is_null),
+        "{listed}"
+    );
+    let second = f.resume(&run, json!(1)).unwrap();
+    let again = waiting_run(&second);
+    assert_eq!(again, run, "the run keeps its id across resumes");
+    let listed = &f.runs()[0];
+    assert_eq!(listed["question"], "second?", "{listed}");
+    assert_eq!(listed["resumes"], 1, "{listed}");
+    let done = f.resume(&run, json!(2)).unwrap();
+    assert_eq!(done["value"], json!([1, 2]), "{done}");
+    assert!(f.runs().is_empty());
+}
+
+/// The start-up sweep removes a run whose saved state another build of the engine wrote, and leaves the others.
+#[test]
+fn the_service_start_sweep_removes_a_run_from_another_build() {
+    each_engine(the_service_start_sweep_removes_a_run_from_another_build_body);
+}
+
+fn the_service_start_sweep_removes_a_run_from_another_build_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let stale = f
+        .draw("await crtalo.ask({question: 'stale'}); return 1")
+        .unwrap();
+    let stale = waiting_run(&stale);
+    pause_test::set_engine(&f.dir(), &stale, &format!("{engine}:an-older-build"));
+    let current = f
+        .draw("await crtalo.ask({question: 'current'}); return 2")
+        .unwrap();
+    let current = waiting_run(&current);
+    super::workspace::sweep_all(&f.root);
+    assert!(
+        !pause_test::exists(&f.dir(), &stale),
+        "the stale run is removed"
+    );
+    assert!(
+        pause_test::exists(&f.dir(), &current),
+        "the current run stays"
+    );
+    let runs = f.runs();
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(runs[0]["run"], current, "{runs:?}");
+    let resumed = f.resume(&current, json!(5)).unwrap();
+    assert_eq!(resumed["value"], json!(2), "{resumed}");
+}
