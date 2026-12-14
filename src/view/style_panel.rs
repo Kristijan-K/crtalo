@@ -509,6 +509,24 @@ fn swatch_colour(hex: &str) -> Color {
     }
 }
 
+/// The width of one named swatch's cell in the Colours and Stamp colours sections, in panel points.
+/// The name under the swatch is cut to this width, so names never run into the next swatch.
+const NAMED_CELL_W: f32 = 64.0;
+
+/// A swatch with its palette name under it, in a fixed-width cell. A long name is truncated with an
+/// ellipsis; the full name is the cell's tooltip and accessible label. `key` is the cell's key.
+fn named_swatch(key: String, cell: El, name: &str, p: &Palette) -> El {
+    let width = p.sp(NAMED_CELL_W);
+    col()
+        .key(key)
+        .w(width)
+        .gap(2.0)
+        .label(name.to_owned())
+        .help(name.to_owned())
+        .child(cell)
+        .child(small(p, name.to_owned()).w(width).truncate())
+}
+
 /// The Colours of a selected SVG picture. One swatch per colour in its file, showing what it is
 /// drawn in. The chosen one takes the palette and the hex field, as fill and stroke do. Below, the
 /// picture converts to shapes, and its colours reset when any are changed. `None` for any other
@@ -547,7 +565,12 @@ fn svg_colours(s: &AppState, p: &Palette) -> Option<El> {
             .on_press(move |s: &mut AppState| s.select_svg_colour(&press));
             // A colour a stamp palette names shows the entry's name under its swatch.
             swatches = swatches.child(match name {
-                Some(name) => col().gap(2.0).child(cell).child(small(p, name)),
+                Some(name) => named_swatch(
+                    format!("svg-colour-name-{}", from.trim_start_matches('#')),
+                    cell,
+                    &name,
+                    p,
+                ),
                 None => col().gap(2.0).child(cell),
             });
         }
@@ -623,7 +646,8 @@ fn stamp_colours(s: &AppState, p: &Palette) -> Option<El> {
     {
         return None;
     }
-    let mut swatches = row().key("stamp-colour-swatches").gap(10.0).flex_wrap();
+    // Fixed-width cells wrap onto further lines at the panel's width, two or more to a line.
+    let mut swatches = row().key("stamp-colour-swatches").gap(8.0).flex_wrap();
     for (name, colour) in &entries {
         let active = s.stamp_colour.as_deref() == Some(name.as_str());
         let press = name.clone();
@@ -635,7 +659,12 @@ fn stamp_colours(s: &AppState, p: &Palette) -> Option<El> {
         )
         .label(format!("{name}: {colour}"))
         .on_press(move |s: &mut AppState| s.select_stamp_colour(&press));
-        swatches = swatches.child(col().gap(2.0).child(cell).child(small(p, name.clone())));
+        swatches = swatches.child(named_swatch(
+            format!("stamp-colour-name-{}", crate::stamps::slug_of(name)),
+            cell,
+            name,
+            p,
+        ));
     }
     let mut body = col().key("stamp-colours").gap(6.0).w_full().child(swatches);
     // The chosen entry takes the palette and the hex field, as the picture's colours do.

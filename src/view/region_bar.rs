@@ -53,22 +53,7 @@ fn placement(
 ) -> [f32; 4] {
     let [x0, y0] = s.world_to_screen(rect[0], rect[1]);
     let [_, y1] = s.world_to_screen(rect[2], rect[3]);
-    let left_edge = if super::style_panel::is_shown(s) {
-        20.0 + super::style_panel::panel_width(p.scale) + 8.0
-    } else {
-        8.0
-    };
-    let right_edge = if s.layoutui.open {
-        w - super::layoutui::panel_width(w, p.scale) - 20.0 - 8.0
-    } else if s.ai_panel.open {
-        w - super::ai_panel::panel_width(w, p.scale) - 20.0 - 8.0
-    } else if s.layers_panel {
-        w - super::layers::panel_width(p.scale) - 20.0 - 8.0
-    } else if s.versions.open {
-        w - super::history::panel_width(p.scale) - 16.0 - 8.0
-    } else {
-        w - 8.0
-    };
+    let (left_edge, right_edge) = clear_span(s, w, p);
     let bar_w = (BAR_W * p.scale)
         .round()
         .min((right_edge - left_edge).max(180.0));
@@ -101,6 +86,29 @@ fn placement(
         below.clamp(top_bound, max_y)
     };
     [x, y, bar_w, bar_h]
+}
+
+/// The horizontal span, `[left, right]` in screen points, that a floating bar may use: between the
+/// open side panels (the style panel on the left; the layout, AI, layers or history panel on the
+/// right), so a bar never covers one. Shared by every bar that floats over the canvas.
+pub(super) fn clear_span(s: &AppState, w: f32, p: &Palette) -> (f32, f32) {
+    let left = if super::style_panel::is_shown(s) {
+        20.0 + super::style_panel::panel_width(p.scale) + 8.0
+    } else {
+        8.0
+    };
+    let right = if s.layoutui.open {
+        w - super::layoutui::panel_width(w, p.scale) - 20.0 - 8.0
+    } else if s.ai_panel.open {
+        w - super::ai_panel::panel_width(w, p.scale) - 20.0 - 8.0
+    } else if s.layers_panel {
+        w - super::layers::panel_width(p.scale) - 20.0 - 8.0
+    } else if s.versions.open {
+        w - super::history::panel_width(p.scale) - 16.0 - 8.0
+    } else {
+        w - 8.0
+    };
+    (left, right)
 }
 
 /// The panel frame shared by both bars, placed at `at`.
