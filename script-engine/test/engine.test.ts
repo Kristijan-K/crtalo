@@ -330,3 +330,50 @@ describe("canvas tool arguments", () => {
     expect(calls[1].args).toEqual("sp1-1")
   })
 })
+
+describe("checks", () => {
+  // One check line, served; returns the checked answers it produced.
+  async function check(h: Harness, code: string, id = "k1"): Promise<any[]> {
+    h.feed(JSON.stringify({ type: "check", check: id, code }))
+    await h.engine.serve()
+    return h.out.filter((m) => m.type === "checked")
+  }
+
+  test("a program that parses is answered ok with its id, and nothing runs", async () => {
+    const h = harness()
+    const answers = await check(h, "canvas.shapes({ shapes: [] }); throw new Error('ran')")
+    expect(answers).toEqual([{ type: "checked", check: "k1", ok: true }])
+    expect(callsOf(h)).toEqual([])
+    expect(h.out.some((m) => m.type === "done")).toBe(false)
+  })
+
+  test("a top-level return parses, as it does in a run", async () => {
+    const answers = await check(harness(), "return canvas.ids()")
+    expect(answers).toEqual([{ type: "checked", check: "k1", ok: true }])
+  })
+
+  test("a syntax error is answered with the diagnostic a run of the same text fails with", async () => {
+    const checked = harness()
+    const [answer] = await check(checked, "const = ;")
+    expect(answer.ok).toBe(false)
+    const ran = await run(harness(), { code: "const = ;" })
+    expect(ran.ok).toBe(false)
+    expect(answer.error).toEqual(ran.error)
+  })
+
+  test("a check keeps no session: a name it declares is not there for the next run", async () => {
+    const h = harness()
+    await check(h, "const kept = 5; return kept")
+    const done = await run(h, { code: "return typeof kept" })
+    expect(done.value).toBe("undefined")
+  })
+
+  test("a check with no code text or no id is a bad line, and answers nothing", async () => {
+    const h = harness()
+    h.feed(JSON.stringify({ type: "check", check: "k2", code: 7 }))
+    h.feed(JSON.stringify({ type: "check", code: "return 1" }))
+    await h.engine.serve()
+    expect(h.out.filter((m) => m.type === "checked")).toEqual([])
+    expect(h.logs.join("\n")).toContain("check needs")
+  })
+})

@@ -14,6 +14,7 @@ import {
   SERVICES,
   TOOLS,
   parseLine,
+  type CheckRequest,
   type Diagnostic,
   type Json,
   type Outgoing,
@@ -147,6 +148,16 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
     return kept
   }
 
+  // A program's parse and compile, as its run would do them, with nothing run: the same diagnostic a run would
+  // fail with first (psychoscript's Runtime.compile). A check touches no session and no host.
+  let checker: ReturnType<typeof Runtime.make> | undefined
+  function checkAnswer(request: CheckRequest): Outgoing {
+    checker ??= Runtime.make()
+    const compiled = checker.compile(request.code)
+    if (compiled.ok) return { type: "checked", check: request.check, ok: true }
+    return { type: "checked", check: request.check, ok: false, error: { ...compiled.error } }
+  }
+
   // A failed run drops its session: the live one may hold the changes of the failed cell.
   function failed(request: RunRequest, error: Diagnostic, logs: string[]): void {
     sessions.delete(request.key)
@@ -260,6 +271,10 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
     }
     if (parsed.message.type === "reply") {
       log("ignored a reply for run " + parsed.message.run + ": no call is waiting")
+      return
+    }
+    if (parsed.message.type === "check") {
+      io.send(checkAnswer(parsed.message))
       return
     }
     await execute(parsed.message)
