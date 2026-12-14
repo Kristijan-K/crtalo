@@ -1084,10 +1084,58 @@ fn a_memory_key_changed_by_both_is_refused_by_name_and_the_run_waits_body(engine
     let refused = f.resume(&run, json!(1)).unwrap_err();
     let text = refused["error"].as_str().unwrap();
     assert!(text.contains("shared"), "{refused}");
+    assert_eq!(refused["code"], "memory_conflict", "{refused}");
+    assert_eq!(
+        refused["last_refusal"]["code"], "memory_conflict",
+        "{refused}"
+    );
+    assert!(
+        refused["say"].as_str().unwrap().contains("cancel"),
+        "{refused}"
+    );
     assert!(text.contains("Nothing was saved"), "{refused}");
     assert_eq!(f.runs().len(), 1, "the refused run still waits: {refused}");
+    assert_eq!(
+        f.runs()[0]["last_refusal"]["code"],
+        "memory_conflict",
+        "crtalo.runs.list shows the refusal"
+    );
     let all = f.draw("return memory.all()").unwrap();
     assert_eq!(all["value"]["shared"], json!("other"), "{all}");
     call(&f.service, "script", json!({"cancel": run})).unwrap();
+    assert!(f.runs().is_empty());
+}
+
+/// A checklist that fails at the final save refuses it: the run stays waiting with the refusal recorded, and the
+/// resume that sends `accept: ["spec_failed"]` keeps the checklist and saves (TypeScript and Rust alike).
+#[test]
+fn a_failing_checklist_refuses_the_final_save_until_it_is_accepted() {
+    each_engine(a_failing_checklist_refuses_the_final_save_until_it_is_accepted_body);
+}
+
+fn a_failing_checklist_refuses_the_final_save_until_it_is_accepted_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let waiting = f
+        .draw("await crtalo.ask({question: 'q'}); canvas.spec.set({checks: [{check: 'ids_exist', ids: ['never'], name: 'the never box exists'}]}); return 'done'")
+        .unwrap();
+    let run = waiting_run(&waiting);
+    let refused = f.resume(&run, json!(1)).unwrap_err();
+    assert_eq!(refused["code"], "spec_failed", "{refused}");
+    assert_eq!(refused["last_refusal"]["code"], "spec_failed", "{refused}");
+    assert!(
+        refused["say"].as_str().unwrap().contains("accept"),
+        "{refused}"
+    );
+    assert_eq!(f.runs().len(), 1, "the refused run still waits: {refused}");
+    let accepted = call(
+        &f.service,
+        "script",
+        json!({"resume": run, "answer": 1, "accept": ["spec_failed"]}),
+    )
+    .unwrap();
+    assert_eq!(accepted["ok"], true, "{accepted}");
+    assert_eq!(accepted["value"], "done", "{accepted}");
     assert!(f.runs().is_empty());
 }
