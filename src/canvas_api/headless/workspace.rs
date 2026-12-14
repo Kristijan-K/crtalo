@@ -45,9 +45,9 @@ pub(super) const MAX_OPEN: usize = 8;
 const DEFAULT_TTL_MINUTES: u64 = 30;
 const MAX_TTL_MINUTES: u64 = 24 * 60;
 /// The most one workspace's record may hold: its base drawing, its changes, its session and memory.
-const MAX_RECORD_BYTES: u64 = 64 << 20;
+pub(super) const MAX_RECORD_BYTES: u64 = 64 << 20;
 /// A lease is a few hundred bytes; this is a ceiling, not an expectation.
-const LEASE_LIMIT: u64 = 1 << 20;
+pub(super) const LEASE_LIMIT: u64 = 1 << 20;
 /// A drawing whose JSON is bigger than this cannot be the base of a workspace.
 const MAX_BASE_BYTES: usize = 48 << 20;
 /// The folder beside a drawing's record that holds its workspaces.
@@ -59,14 +59,14 @@ pub(super) fn is_workspace(text: &str) -> bool {
 }
 
 /// The drawing a workspace id belongs to, when the id has the form the service gives.
-fn drawing_of(workspace: &str) -> Option<&str> {
+pub(super) fn drawing_of(workspace: &str) -> Option<&str> {
     let (drawing, rest) = workspace.split_at_checked(32)?;
     let hex = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_hexdigit());
     let tail = rest.strip_prefix('-')?;
     (hex(drawing) && tail.len() == 12 && hex(tail)).then_some(drawing)
 }
 
-fn new_id(drawing: &str) -> String {
+pub(super) fn new_id(drawing: &str) -> String {
     format!(
         "{drawing}-{}",
         &uuid::Uuid::new_v4().simple().to_string()[..12]
@@ -112,7 +112,7 @@ impl Drop for Busy {
     }
 }
 
-fn enter(workspace: &str) -> Result<(Arc<AtomicBool>, Busy), String> {
+pub(super) fn enter(workspace: &str) -> Result<(Arc<AtomicBool>, Busy), String> {
     let mut map = running();
     if map.contains_key(workspace) {
         return Err(busy_message(workspace));
@@ -122,7 +122,7 @@ fn enter(workspace: &str) -> Result<(Arc<AtomicBool>, Busy), String> {
     Ok((flag, Busy(workspace.to_owned())))
 }
 
-fn is_running(workspace: &str) -> bool {
+pub(super) fn is_running(workspace: &str) -> bool {
     running().contains_key(workspace)
 }
 
@@ -180,15 +180,15 @@ fn folder_of(folder: &Path) -> PathBuf {
     folder.join(FOLDER)
 }
 
-fn lease_path(folder: &Path, workspace: &str) -> PathBuf {
+pub(super) fn lease_path(folder: &Path, workspace: &str) -> PathBuf {
     folder_of(folder).join(format!("{workspace}.lease.json"))
 }
 
-fn record_path(folder: &Path, workspace: &str) -> PathBuf {
+pub(super) fn record_path(folder: &Path, workspace: &str) -> PathBuf {
     folder_of(folder).join(format!("{workspace}.json"))
 }
 
-fn write_json(path: &Path, value: &impl Serialize, limit: u64) -> Result<(), String> {
+pub(super) fn write_json(path: &Path, value: &impl Serialize, limit: u64) -> Result<(), String> {
     let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > limit {
         return Err(format!(
@@ -200,14 +200,14 @@ fn write_json(path: &Path, value: &impl Serialize, limit: u64) -> Result<(), Str
     crate::persistence::atomic_write(path, &bytes)
 }
 
-fn read_lease(folder: &Path, workspace: &str) -> Result<Lease, String> {
+pub(super) fn read_lease(folder: &Path, workspace: &str) -> Result<Lease, String> {
     let bytes =
         crate::persistence::read_regular_bounded(&lease_path(folder, workspace), LEASE_LIMIT)?
             .ok_or_else(|| unknown(workspace))?;
     serde_json::from_slice(&bytes).map_err(|e| format!("The workspace's lease is unreadable: {e}"))
 }
 
-fn read_record(folder: &Path, workspace: &str) -> Result<Record, String> {
+pub(super) fn read_record(folder: &Path, workspace: &str) -> Result<Record, String> {
     let bytes = crate::persistence::read_regular_bounded(
         &record_path(folder, workspace),
         MAX_RECORD_BYTES,
@@ -216,14 +216,14 @@ fn read_record(folder: &Path, workspace: &str) -> Result<Record, String> {
     serde_json::from_slice(&bytes).map_err(|e| format!("The workspace's record is unreadable: {e}"))
 }
 
-fn remove_files(folder: &Path, workspace: &str) {
+pub(super) fn remove_files(folder: &Path, workspace: &str) {
     // The lease goes first: once it is gone nothing holds the area.
     let _ = std::fs::remove_file(lease_path(folder, workspace));
     let _ = std::fs::remove_file(record_path(folder, workspace));
 }
 
 /// Every lease in a drawing's folder, by workspace id.
-fn list_leases(folder: &Path) -> Vec<Lease> {
+pub(super) fn list_leases(folder: &Path) -> Vec<Lease> {
     let Ok(entries) = std::fs::read_dir(folder_of(folder)) else {
         return Vec::new();
     };
@@ -243,8 +243,11 @@ fn list_leases(folder: &Path) -> Vec<Lease> {
 /// Clears what has expired, and what a restart left running. An expired workspace that no run holds is
 /// removed with its record; a background run the service lost is marked failed, and its lease released.
 fn sweep(folder: &Path, now: u64) {
+    super::pause::sweep(folder, now);
     for lease in list_leases(folder) {
-        if is_running(&lease.workspace) {
+        // A workspace that holds a paused run lives as long as the run does (pause.rs sweeps the run).
+        if is_running(&lease.workspace) || super::pause::run_in(folder, &lease.workspace).is_some()
+        {
             continue;
         }
         if lease.running {
@@ -318,7 +321,7 @@ pub(super) fn direct_refusal(folder: &Path, before: &Document, after: &Document)
 /// The scope a workspace's runs may change, over the drawing as it is now: the whole drawing for a whole
 /// workspace; a region, or a scene's rectangle, for those; and for a selection the padded box, limited to
 /// the elements the selection owns.
-fn scope_of(area: &StoredArea, document: &Document) -> Scope {
+pub(super) fn scope_of(area: &StoredArea, document: &Document) -> Scope {
     match area {
         StoredArea::Whole => Scope::everything(),
         StoredArea::Region { rect } | StoredArea::Scene { rect, .. } => {
@@ -342,13 +345,13 @@ fn region_value(area: &StoredArea) -> Value {
 
 /// The arguments of one `script` call on a workspace, read and checked.
 #[derive(Clone)]
-struct Program {
-    code: String,
-    library: Option<String>,
-    clear: Vec<String>,
-    reset: bool,
-    keep: bool,
-    timeout_ms: u64,
+pub(super) struct Program {
+    pub(super) code: String,
+    pub(super) library: Option<String>,
+    pub(super) clear: Vec<String>,
+    pub(super) reset: bool,
+    pub(super) keep: bool,
+    pub(super) timeout_ms: u64,
 }
 
 fn program_of(rest: &Value, timeout_ms: u64) -> Result<Program, Value> {
@@ -431,21 +434,21 @@ fn program_of(rest: &Value, timeout_ms: u64) -> Result<Program, Value> {
 }
 
 /// A workspace as one run starts from it.
-struct Opened {
-    workspace: String,
-    drawing: String,
-    folder: PathBuf,
-    record: Record,
+pub(super) struct Opened {
+    pub(super) workspace: String,
+    pub(super) drawing: String,
+    pub(super) folder: PathBuf,
+    pub(super) record: Record,
     /// The drawing as it was when the run began: the run's own changes are measured from it.
-    start: Arc<Document>,
+    pub(super) start: Arc<Document>,
     /// The workspace as the run began: `start` with the workspace's changes on top.
-    view: Arc<Document>,
-    draft: Draft,
+    pub(super) view: Arc<Document>,
+    pub(super) draft: Draft,
 }
 
 /// Reads a workspace for a run: the drawing as it is now, with the workspace's changes on top, and the
 /// workspace's record. The drawing lock is held only for the read.
-fn open_for_run(s: &Service, drawing: &str, workspace: &str) -> Result<Opened, Value> {
+pub(super) fn open_for_run(s: &Service, drawing: &str, workspace: &str) -> Result<Opened, Value> {
     let lock = s.drawing_lock(drawing).map_err(failure)?;
     let _guard = lock.lock().map_err(|_| failure("Drawing unavailable"))?;
     let folder = dir(s, drawing).map_err(failure)?;
@@ -498,7 +501,7 @@ fn open_for_run(s: &Service, drawing: &str, workspace: &str) -> Result<Opened, V
 
 /// The run context: the workspace's own library, memory and session, under a key of their own, so the
 /// drawing's session never sees what a workspace declares.
-fn context_for(open: &Opened, program: &Program) -> script::Context {
+pub(super) fn context_for(open: &Opened, program: &Program) -> script::Context {
     let clears_library = program.clear.iter().any(|c| c == "library");
     script::Context {
         library: program
@@ -519,6 +522,7 @@ fn context_for(open: &Opened, program: &Program) -> script::Context {
         key: format!("{}:{}", open.drawing, open.workspace),
         keep: program.keep,
         spec: open.record.spec.clone(),
+        pausable: super::pause::has_room(&open.folder),
         ..script::Context::default()
     }
 }
@@ -566,12 +570,16 @@ fn message_of(reply: &Value) -> String {
 /// Ends one run: the run's changes since its start are checked against what the drawing changed meanwhile,
 /// and saved in the workspace's record (never the drawing). A run that failed without keeping anything saves
 /// nothing. The drawing lock is held for the check and the save.
-fn finish_run(
+pub(super) fn finish_run(
     s: &Service,
     open: &Opened,
     program: &Program,
     outcome: &script::ScriptOutcome,
 ) -> Result<ToolResult, Value> {
+    // A run that paused keeps its draft in this workspace, saved but uncommitted, and waits (pause.rs).
+    if outcome.paused.is_some() {
+        return super::pause::park_workspace(s, open, program, outcome);
+    }
     let lock = s.drawing_lock(&open.drawing).map_err(failure)?;
     let _guard = lock.lock().map_err(|_| failure("Drawing unavailable"))?;
     let folder = dir(s, &open.drawing).map_err(failure)?;
@@ -634,6 +642,18 @@ fn finish_run(
     Ok(answer)
 }
 
+/// The program a resumed run ends with: its flags, since its code ran in the segments before the pause.
+pub(super) fn resumed_program(keep: bool, timeout_ms: u64) -> Program {
+    Program {
+        code: String::new(),
+        library: None,
+        clear: Vec::new(),
+        reset: false,
+        keep,
+        timeout_ms,
+    }
+}
+
 /// `script {id, workspace, code}`: one run in a workspace, in the foreground, or with `background: true` as a
 /// job that holds only this workspace.
 pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Value, Value> {
@@ -650,6 +670,16 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
         return Err(failure(format!(
             "workspace {workspace} does not belong to drawing {drawing}: give the drawing it was begun on"
         )));
+    }
+    {
+        let lock = s.drawing_lock(&drawing).map_err(failure)?;
+        let _guard = lock.lock().map_err(|_| failure("Drawing unavailable"))?;
+        let folder = dir(s, &drawing).map_err(failure)?;
+        if let Some(run) = super::pause::run_in(&folder, &workspace) {
+            return Err(failure(format!(
+                "workspace {workspace} waits in paused run {run}: resume it with script {{\"resume\": \"{run}\", \"answer\": ...}}, or cancel it with script {{\"cancel\": \"{run}\"}}, before it runs again."
+            )));
+        }
     }
     for key in ["preview", "apply_preview", "preview_token"] {
         if rest
@@ -770,9 +800,17 @@ fn start_background(
             match ran {
                 Ok(outcome) => match finish_run(&state, &open, &program, &outcome) {
                     Ok(answer) => {
+                        let status = if outcome.paused.is_some() {
+                            "waiting"
+                        } else if outcome.ok {
+                            "succeeded"
+                        } else {
+                            "failed"
+                        };
                         let job = JobRecord {
-                            status: if outcome.ok { "succeeded" } else { "failed" }.into(),
-                            error: (!outcome.ok).then(|| outcome_message(&outcome)),
+                            status: status.into(),
+                            error: (!outcome.ok && outcome.paused.is_none())
+                                .then(|| outcome_message(&outcome)),
                             result: Some(answer.value),
                         };
                         let _ = set_job(&state, &drawing_id, &workspace_id, Some(job), false);
@@ -999,6 +1037,7 @@ fn begin(s: &Service, args: &Value) -> Result<Value, Value> {
         created_at: at,
         expires_at: at + ttl_minutes * 60,
         running: false,
+        run: None,
     };
     let record = Record {
         base_revision: current.revision,
@@ -1039,7 +1078,7 @@ fn workspace_arg(args: &Value) -> Result<String, Value> {
     }
 }
 
-fn accept_of(args: &Value) -> Vec<String> {
+pub(super) fn accept_of(args: &Value) -> Vec<String> {
     args.get("accept")
         .and_then(Value::as_array)
         .map(|items| {
@@ -1054,7 +1093,7 @@ fn accept_of(args: &Value) -> Vec<String> {
 
 /// The checklist's failures on a drawing, as `finish` reports them: its blocking `spec_failed` warnings. Empty
 /// when the checklist passes or none is saved. `finish` also runs the review checks; only that warning is kept.
-fn spec_failures(
+pub(super) fn spec_failures(
     folder: &Path,
     document: &Document,
     revision: u64,
@@ -1107,6 +1146,11 @@ fn commit_workspace(s: &Service, workspace: &str, accept: &[String]) -> Result<V
     let (current, mut job, folder, before) = load(s, &drawing).map_err(|e| e.to_mcp())?;
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err(failure("The drawing is busy; wait for its job to finish"));
+    }
+    if let Some(run) = super::pause::run_in(&folder, workspace) {
+        return Err(failure(format!(
+            "workspace {workspace} waits in paused run {run}, so it cannot be committed yet. Resume the run and let it finish, or cancel it (script {{\"cancel\": \"{run}\"}}); the workspace is still open."
+        )));
     }
     let lease = read_lease(&folder, workspace).map_err(failure)?;
     let record = read_record(&folder, workspace).map_err(failure)?;
@@ -1220,6 +1264,7 @@ fn discard_workspace(s: &Service, workspace: &str) -> Result<Value, Value> {
     let folder = dir(s, &drawing).map_err(failure)?;
     let _file = crate::persistence::lock_document(&document_path(&folder)).map_err(failure)?;
     read_lease(&folder, workspace).map_err(failure)?;
+    super::pause::discard_runs_in(&folder, workspace);
     remove_files(&folder, workspace);
     Ok(json!({
         "discarded": true,
@@ -1266,6 +1311,7 @@ fn status(s: &Service, workspace: &str) -> Result<Value, Value> {
         "saves": record.saves,
         "changed_elements": changed,
         "conflict": conflict,
+        "paused_run": super::pause::run_in(&folder, workspace),
     }))
 }
 
@@ -1324,7 +1370,7 @@ fn list(s: &Service, args: &Value) -> Result<Value, Value> {
     let mut open = Vec::new();
     for folder in folders {
         for lease in list_leases(&folder) {
-            if lease.expires_at <= at && !is_running(&lease.workspace) {
+            if lease.run.is_some() || (lease.expires_at <= at && !is_running(&lease.workspace)) {
                 continue;
             }
             open.push(json!({

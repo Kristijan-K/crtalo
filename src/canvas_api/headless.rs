@@ -33,6 +33,8 @@ mod export_orch;
 mod leases;
 #[path = "headless/lifecycle.rs"]
 mod lifecycle;
+#[path = "headless/pause.rs"]
+mod pause;
 #[path = "headless/persistence.rs"]
 mod persistence;
 #[path = "headless/preview.rs"]
@@ -53,6 +55,9 @@ mod workspace;
 #[cfg(test)]
 #[path = "headless/components_tests.rs"]
 mod components_tests;
+#[cfg(test)]
+#[path = "headless/pause_tests.rs"]
+mod pause_tests;
 #[cfg(test)]
 #[path = "headless/preview_tests.rs"]
 mod preview_tests;

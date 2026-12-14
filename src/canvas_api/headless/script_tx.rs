@@ -19,8 +19,20 @@ use std::{fs, path::Path};
 /// and one save, or with `background: true` a background job (script_jobs.rs). Off unless CRTALO_SCRIPT is
 /// on (docs/next/script-tool.md).
 pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Value, Value> {
+    // `script {resume: run, answer}` continues a run that paused at crtalo.ask; it names no drawing and no program
+    // (pause.rs).
+    if args.get("resume").is_some_and(|value| !value.is_null()) {
+        return super::pause::resume_call(s, args, client);
+    }
     // `script {cancel: job}` stops a background run; it names no drawing and runs no program.
     if args.get("cancel").is_some_and(|value| !value.is_null()) {
+        if args
+            .get("cancel")
+            .and_then(Value::as_str)
+            .is_some_and(crate::canvas_api::script_pause::is_run)
+        {
+            return super::pause::cancel(s, args);
+        }
         if args
             .get("cancel")
             .and_then(Value::as_str)
@@ -294,6 +306,9 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
         |begun| format!("{id}:preview:{}", begun.hash),
     );
     context.read_only = read_only;
+    // crtalo.ask may pause a saved run that can be resumed: not a preview, a stale revision, or a drawing that
+    // already holds the most paused runs (pause.rs).
+    context.pausable = !preview && !read_only && super::pause::has_room(&dir);
     // A failed run has put the draft back, unless it kept what it did (on_error "keep"); then that is saved.
     // The service functions answer through the same host (their drawing-run refusals apply here).
     let budget = script::Budget {
@@ -304,6 +319,21 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
         let mut calls = service_calls::WithServices::new(&mut host, s, client);
         script::run_budgeted(&mut draft, code, &context, &mut calls, &budget, None)
     };
+    // A run that asked the model waits: its draft is held (uncommitted) until it is resumed, and nothing is saved.
+    if outcome.paused.is_some() {
+        let pause = super::pause::DrawingPause {
+            base: before_doc.clone(),
+            revision,
+            draft: &draft,
+            saved: &saved,
+            library: &library,
+            clear: &clear,
+            keep,
+            timeout_ms,
+        };
+        return super::pause::park_drawing(s, &id, &dir, pause, &outcome)
+            .map(|answer| answer.to_mcp());
+    }
     if read_only {
         // A read-only run (a stale revision) saves nothing: no sidecars, no journal, no revision. Its
         // answer names the current revision, so the program can be repeated with it to change anything.
@@ -498,6 +528,8 @@ pub(super) fn run_context(
         spec: saved.spec.clone(),
         service: false,
         read_only: false,
+        pausable: false,
+        resume: None,
     }
 }
 

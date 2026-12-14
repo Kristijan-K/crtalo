@@ -354,6 +354,9 @@ impl ScopedScriptSession {
             read_only: false,
             // A scoped run keeps its checklist on the draft for the job, not in a sidecar.
             spec: None,
+            // An editor or live run is never paused: the editor's own model answers its questions.
+            pausable: false,
+            resume: None,
         };
         let mut scoped = ScopedHost {
             inner: host,

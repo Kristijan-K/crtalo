@@ -416,6 +416,12 @@ fn node_major(version: &str) -> Option<u32> {
 }
 
 /// The bundle as a file in the data folder: script-engine/engine-<12 hex digits of its sha256>.mjs, written once.
+/// The build a paused run's state is pinned to: the digest of the embedded bundle, which carries its psychoscript
+/// (docs/next/script-workspaces.md section 7). A different bundle, an update, refuses the paused runs it wrote.
+pub(super) fn engine_pin() -> String {
+    super::script_pause::sha256_hex(BUNDLE.as_bytes())
+}
+
 fn bundle_file() -> Result<PathBuf, String> {
     #[cfg(test)]
     if let Some(forced) = BUNDLE_FORCED.with(|f| f.borrow().clone()) {
@@ -634,6 +640,7 @@ pub(super) fn run(
         let mut pid = None;
         let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
         let mut engine_version = String::new();
+        let segment_started = Instant::now();
         let (result, logs, broken, peak) = match ensure(&mut guard, runtime, &bundle) {
             Ok(process) => {
                 pid = Some(process.pid);
@@ -654,8 +661,24 @@ pub(super) fn run(
         if broken && let Some(process) = guard.take() {
             process.stop();
         }
+        // A run that paused asks for its crops now, while the draft is still this run's (script_pause.rs).
+        let result = match result {
+            Ok(mut done) => {
+                if let Some(paused) = done.pause.as_mut() {
+                    paused.pictures = super::script_pause::render_crops(
+                        &mut progress,
+                        draft,
+                        host,
+                        &mut paused.ask,
+                    );
+                }
+                Ok(done)
+            }
+            failed => failed,
+        };
         let mut outcome = conclude(progress, draft, before, result, logs, ENGINE, context.keep);
         outcome.engine_version = engine_version;
+        outcome.active_ms = segment_started.elapsed().as_millis() as u64;
         (outcome, pid, peak)
     };
     // The run is complete and any broken worker already stopped above: settle the
@@ -761,6 +784,8 @@ fn talk(
     let mut peak_rss: Option<u64> = None;
     // When a cancel was first seen: the engine gets the grace to reach its next call before it is stopped.
     let mut cancel_seen: Option<Instant> = None;
+    // The request of the `ask` this run made last, kept for the `suspended` line that follows it.
+    let mut pending_ask: Option<Value> = None;
     if write_line(process, &request, silence).is_err() {
         let failure = Failure::new(
             "Internal",
@@ -800,6 +825,42 @@ fn talk(
                     continue;
                 }
                 match message["type"].as_str() {
+                    // crtalo.ask: Crtalo says whether this run may pause, and what it asked (script_pause.rs).
+                    Some("ask") => {
+                        let decided = if script::cancelled(&timing.cancel) {
+                            Err(CANCELLED.to_owned())
+                        } else {
+                            super::script_pause::decide(context, &message["args"])
+                        };
+                        let answer = match decided {
+                            Ok(request) => {
+                                pending_ask = Some(request);
+                                Ok(json!({"pause": true}))
+                            }
+                            Err(error) => Err(error),
+                        };
+                        let reply = reply_message(run, &message["call"], answer);
+                        if write_line(process, &reply, silence).is_err() {
+                            let failure =
+                                Failure::new("Internal", "could not answer a call of the program");
+                            return (Err(failure), Vec::new(), true, peak_rss);
+                        }
+                        deadline = Instant::now() + silence;
+                    }
+                    // The run stopped at its ask and its state is saved; the caller parks it.
+                    Some("suspended") => {
+                        let result =
+                            match super::script_pause::paused_from(&message, pending_ask.take()) {
+                                Ok(paused) => Ok(Completed {
+                                    value: Value::Null,
+                                    memory: paused.memory.clone(),
+                                    session: None,
+                                    pause: Some(paused),
+                                }),
+                                Err(text) => Err(Failure::new("Internal", text)),
+                            };
+                        return (result, Vec::new(), false, peak_rss);
+                    }
                     Some("call") => {
                         // A cancelled run answers its next call with an error, so the program ends
                         // (and `on_error` keeps or rolls back what it did); no tool runs for it.
@@ -917,7 +978,7 @@ fn run_message(run: u64, code: &str, context: &Context, timing: &Timing) -> Valu
     } else {
         Value::Object(context.memory.clone())
     };
-    json!({
+    let mut message = json!({
         "type": "run",
         "run": run,
         "key": context.key,
@@ -930,11 +991,20 @@ fn run_message(run: u64, code: &str, context: &Context, timing: &Timing) -> Valu
         "timeout_ms": timing.timeout_ms,
         "max_output_bytes": timing.max_output_bytes,
         "max_session_bytes": timing.max_session_bytes,
+        "max_snapshot_bytes": super::script_pause::MAX_SNAPSHOT_BYTES,
         "script_api": script::SCRIPT_API_VERSION,
         "tools": super::registry::engine_tool_names(),
         "services": super::registry::service_names(),
         "scope": if context.service { "service" } else { "drawing" },
-    })
+    });
+    // A paused run continues from its saved state: no code, library or session of its own (the state has them).
+    if let Some(resume) = &context.resume {
+        message["library"] = Value::Null;
+        message["reset"] = json!(false);
+        message["session"] = Value::Null;
+        message["resume"] = super::script_pause::resume_message(resume);
+    }
+    message
 }
 
 /// Answers one call from the engine the way the Rust engine answers a tool call: the same Progress.
@@ -1055,6 +1125,7 @@ fn finished(message: &Value, timing: &Timing) -> Result<Completed, Failure> {
         value: message.get("value").cloned().unwrap_or(Value::Null),
         memory,
         session: Some(session),
+        pause: None,
     })
 }
 
@@ -1105,6 +1176,25 @@ thread_local! {
     static RUNTIME_FORCED: std::cell::RefCell<Option<Option<PathBuf>>> = const { std::cell::RefCell::new(None) };
     /// Tests: the bundle file this thread runs.
     static BUNDLE_FORCED: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tests: stops every pooled engine, so the next run starts a fresh process, as after a restart of the service.
+/// A slot's lock is held by any run that uses it, so this waits for runs in flight and never stops one.
+#[cfg(test)]
+pub(crate) fn stop_engines_for_test() {
+    if let Some(pool) = POOL.get() {
+        let slots = pool
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        for slot in slots {
+            let process = slot.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(process) = process {
+                process.stop();
+            }
+        }
+    }
 }
 
 /// Tests: the runtime for this thread; None restores the real search.
