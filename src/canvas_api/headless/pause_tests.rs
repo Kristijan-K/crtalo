@@ -1215,3 +1215,23 @@ fn the_service_start_sweep_removes_a_run_from_another_build_body(engine: &str) {
     let resumed = f.resume(&current, json!(5)).unwrap();
     assert_eq!(resumed["value"], json!(2), "{resumed}");
 }
+
+/// A run's logs from before its pause are kept: the answer of the resumed run carries them with the logs after it.
+#[test]
+fn a_pause_keeps_the_logs_of_the_segment_before_it() {
+    each_engine(a_pause_keeps_the_logs_of_the_segment_before_it_body);
+}
+
+fn a_pause_keeps_the_logs_of_the_segment_before_it_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let waiting = f
+        .draw("console.log('before the pause'); await crtalo.ask({question: 'q'}); console.log('after the pause'); return 1")
+        .unwrap();
+    let run = waiting_run(&waiting);
+    let resumed = f.resume(&run, json!(1)).unwrap();
+    let logs = resumed["logs"].to_string();
+    assert!(logs.contains("before the pause"), "{engine}: {resumed}");
+    assert!(logs.contains("after the pause"), "{engine}: {resumed}");
+}
