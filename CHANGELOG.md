@@ -10,6 +10,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Added
+
+- **Stamps say what they are and keep their colours.** A stamp is one image, one shape (its label included) or a drawing of anything else, and the Save-as-stamp dialog and the stamps panel show that kind with a detail line such as "Shape · Rect". The colours a stamp paints are kept as a named palette ("Colour 1", "Colour 2"…, heaviest first, near-identical colours merged, at most 12). A new headless tool, `stamp_add`, saves elements of a drawing as a stamp through the same save as the dialog, with an optional `palette` that renames colours and gives them default colours; the drawing itself does not change. `stamps` lists each stamp's kind, detail and palette.
+
 ### Changed
 
 - **Updates are checked again while the window stays open.** The launch check still runs once per launch, and an open window now also checks every six hours. The re-check is quiet: a newer version only shows the top-bar pill and never opens the Updates dialog over a drawing. Nothing is checked while an update runs, a check is already running, a dialog is open, or the launch check is switched off.
@@ -27,6 +31,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Upgrade notes
 
 - None: nothing is migrated. Existing rollback folders named `unknown-…` stay as they are, and new builds are named by version.
+- Stamps saved before this version still open: they list as drawings with no palette. A stamp saved now records its kind and palette in its file, and older builds ignore that record. A "My template" saved now also carries colour tags on its elements, which older builds do not understand: they refuse to copy such a template into a project until Crtalo is updated there.
 - Frames now stack with pictures and shapes. A frame with a solid fill that sits above other objects in the stack covers them, where it used to sit behind. Send it to back, or give it a transparent fill, to keep the old look. Frames with the default transparent fill look the same.
 - `display.json` appears in the state folder once a window has opened; it is safe to delete, and the next window writes it again. Untouched new drawings use the recorded size at once; drawings already saved keep their content.
 

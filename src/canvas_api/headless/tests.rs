@@ -2300,6 +2300,43 @@ fn replay_crop_covers_the_clipped_marker_fill_pieces() {
 }
 
 #[test]
+fn stamp_add_is_advertised_routed_and_saves_through_the_service() {
+    let f = JobFixture::new();
+    let folder = f.root.join("stamps");
+    crate::stamps::set_test_dir(Some(folder.clone()));
+    assert!(
+        crate::canvas_api::tools(crate::canvas_api::Profile::Headless)
+            .iter()
+            .any(|t| t["name"] == "stamp_add"),
+        "stamp_add is advertised"
+    );
+    f.call(
+        "shapes",
+        json!({"revision": 0, "shapes": [{
+            "id": "tile", "kind": "rect", "at": [200, 200], "box": [80, 50],
+            "fill": "#ff8800", "color": "#222222"
+        }]}),
+    )
+    .unwrap();
+
+    let saved = f
+        .call("stamp_add", json!({"ids": ["tile"], "name": "Tile"}))
+        .unwrap();
+    assert_eq!(saved["kind"], "shape");
+    assert_eq!(saved["detail"], "Shape · Rect");
+    assert_eq!(saved["palette"][0]["color"], "#ff8800");
+    // The drawing is unchanged: the only edit was the shapes call, so the revision is 1.
+    assert_eq!(f.call("get_state", json!({})).unwrap()["revision"], 1);
+
+    // The stamps tool, routed through the service, lists it with its kind.
+    let listed = run(&f.service, "stamps", json!({})).unwrap();
+    assert_eq!(listed["stamps"][0]["name"], "Tile");
+    assert_eq!(listed["stamps"][0]["kind"], "shape");
+    crate::stamps::set_test_dir(None);
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
 fn stamps_lists_the_library_and_takes_no_drawing_id() {
     let root = std::env::temp_dir().join(format!(
         "crtalo-headless-stamps-{}",
@@ -2309,7 +2346,7 @@ fn stamps_lists_the_library_and_takes_no_drawing_id() {
     let source = crate::assets::Assets::at(root.join("source"));
     let mut e = crate::scene::Element::new("rect", 0.0, 0.0);
     (e.x, e.y, e.w, e.h) = (0.0, 0.0, 80.0, 40.0);
-    crate::stamps::save(&library, "Crate box", vec![e], &source).unwrap();
+    crate::stamps::save(&library, "Crate box", vec![e], &source.folders(), None).unwrap();
     let text = |answer: Value| {
         answer
             .pointer("/content/0/text")

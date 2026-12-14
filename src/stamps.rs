@@ -6,9 +6,10 @@ use crate::app::{AppState, Modal, Popover};
 use crate::assets::{Assets, referenced};
 use crate::canvas_api::render::{private_directory, replace_private};
 use crate::geometry;
-use crate::scene::{Document, Element};
+use crate::scene::{Document, Element, PaletteTags};
 use rune::TextEdit;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -17,6 +18,62 @@ const SUFFIX: &str = ".rune-canvas.json";
 /// Larger stamp files are not read.
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_NAME: usize = 80;
+/// Most palette entries a stamp keeps; colours beyond them fold into the nearest kept one.
+pub const MAX_PALETTE: usize = 12;
+/// Longest name a palette entry may have.
+const MAX_PALETTE_NAME: usize = 40;
+/// Two colours whose channels all differ by at most this are one palette entry.
+const MERGE_WITHIN: i32 = 6;
+
+/// What a stamp is: one image, one shape, or a drawing of anything else.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StampKind {
+    Image,
+    Shape,
+    /// Also what stamps saved before kinds existed are.
+    #[default]
+    Drawing,
+}
+
+impl StampKind {
+    /// The kind's name in tool answers.
+    pub fn name(self) -> &'static str {
+        match self {
+            StampKind::Image => "image",
+            StampKind::Shape => "shape",
+            StampKind::Drawing => "drawing",
+        }
+    }
+}
+
+/// A colour a stamp was saved with, under a name, for choosing colours later.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PaletteEntry {
+    pub name: String,
+    /// `#rrggbb`, or `#rrggbbaa` when the colour has alpha.
+    pub color: String,
+}
+
+/// What a stamp file records beside its drawing: its kind, a short description and its palette.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct StampMeta {
+    #[serde(default)]
+    pub kind: StampKind,
+    #[serde(default)]
+    pub detail: String,
+    #[serde(default)]
+    pub palette: Vec<PaletteEntry>,
+}
+
+/// A caller's choice for one captured colour: the colour as captured (`from`), the name it gets
+/// and an optional default colour the saved stamp uses in its place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaletteChoice {
+    pub from: String,
+    pub name: String,
+    pub color: Option<String>,
+}
 
 /// A saved stamp, as listed.
 #[derive(Clone)]
@@ -25,6 +82,11 @@ pub struct Stamp {
     pub name: String,
     /// Width and height in document units.
     pub size: [f32; 2],
+    pub kind: StampKind,
+    /// A short description, such as "Shape · Rect" or "Drawing · 14 elements".
+    pub detail: String,
+    /// The colours the stamp was saved with, named; empty for stamps saved before palettes.
+    pub palette: Vec<PaletteEntry>,
     pub document: Document,
     /// The stamp's own image folder and its preview cache.
     pub assets: Arc<Assets>,
@@ -32,9 +94,26 @@ pub struct Stamp {
 
 /// The stamps folder in Crtalo's data folder, or `None` when no home folder can be found.
 pub fn dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(folder) = TEST_DIR.with(|f| f.borrow().clone()) {
+        return Some(folder);
+    }
     crate::paths::try_current()
         .ok()
         .map(|dirs| dirs.data.join("stamps"))
+}
+
+// Tests point the stamps folder at their own temporary folder on their own thread, so the
+// service's stamp routing (which reads `dir`) never touches the user's real stamps.
+#[cfg(test)]
+thread_local! {
+    static TEST_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Sets, or with `None` clears, the stamps folder `dir` reports on this thread.
+#[cfg(test)]
+pub fn set_test_dir(folder: Option<PathBuf>) {
+    TEST_DIR.with(|f| *f.borrow_mut() = folder);
 }
 
 /// A file-name safe name: lower case words joined by dashes.
@@ -115,13 +194,281 @@ pub fn load(dir: &Path, slug: &str) -> Result<Stamp, String> {
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let document = crate::persistence::read_document(&bytes).map_err(|e| e.to_string())?;
     document.validate()?;
+    // A stamp saved before kinds existed has no record: it is a drawing with no palette.
+    let meta = document.meta.stamp.clone().unwrap_or_else(|| StampMeta {
+        kind: StampKind::Drawing,
+        detail: drawing_detail(document.elements.len()),
+        palette: Vec::new(),
+    });
     Ok(Stamp {
         slug: slug.to_owned(),
         name: document.meta.title.clone(),
         size: size_of(&document),
+        kind: meta.kind,
+        detail: meta.detail,
+        palette: meta.palette,
         document,
         assets: Arc::new(Assets::at(assets_folder(dir, slug))),
     })
+}
+
+/// What a set of elements is, and a short description of it: exactly one image, or exactly one
+/// shape (anything but a stroke, a path or a connector), is named as such; anything else is a
+/// drawing. A label is part of its shape, and parents and children play no part.
+pub fn classify(elements: &[Element]) -> (StampKind, String) {
+    if let [only] = elements {
+        if only.kind == "image" {
+            let extension = only
+                .image
+                .as_ref()
+                .and_then(|image| image.asset.rsplit_once('.'))
+                .map(|(_, extension)| extension.to_ascii_uppercase())
+                .filter(|extension| !extension.is_empty() && extension.len() <= 5);
+            let detail = match extension {
+                Some(extension) => format!("Image · {extension}"),
+                None => "Image".to_owned(),
+            };
+            return (StampKind::Image, detail);
+        }
+        if !geometry::is_path(only) {
+            return (
+                StampKind::Shape,
+                format!("Shape · {}", kind_label(&only.kind)),
+            );
+        }
+    }
+    (StampKind::Drawing, drawing_detail(elements.len()))
+}
+
+fn drawing_detail(count: usize) -> String {
+    format!(
+        "Drawing · {count} element{}",
+        if count == 1 { "" } else { "s" }
+    )
+}
+
+/// An element kind as a short label: `rect` is "Rect", `ui_button` is "UI button".
+fn kind_label(kind: &str) -> String {
+    if let Some(rest) = kind.strip_prefix("ui_") {
+        return format!("UI {}", rest.replace('_', " "));
+    }
+    let text = kind.replace('_', " ");
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => text,
+    }
+}
+
+/// A colour as `#rrggbb`, or `#rrggbbaa` with alpha, in lower case. Anything that is not a literal
+/// hex colour (`transparent`, `auto`, a token reference) is `None`.
+pub fn hex_colour(text: &str) -> Option<String> {
+    let text = text.trim().to_ascii_lowercase();
+    let digits = text.strip_prefix('#')?;
+    if !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    match digits.len() {
+        3 | 4 => Some(format!(
+            "#{}",
+            digits.chars().flat_map(|c| [c, c]).collect::<String>()
+        )),
+        6 | 8 => Some(format!("#{digits}")),
+        _ => None,
+    }
+}
+
+/// The channels of a normalised colour, with alpha 255 when it has none.
+fn channels(colour: &str) -> Option<[i32; 4]> {
+    let digits = colour.strip_prefix('#')?;
+    let byte = |i: usize| {
+        u8::from_str_radix(digits.get(i..i + 2)?, 16)
+            .ok()
+            .map(i32::from)
+    };
+    let alpha = if digits.len() == 8 { byte(6)? } else { 255 };
+    Some([byte(0)?, byte(2)?, byte(4)?, alpha])
+}
+
+/// The largest channel difference between two colours; colours that cannot be compared, or that
+/// differ in having alpha, are infinitely far apart.
+fn distance(a: &str, b: &str) -> i32 {
+    match (channels(a), channels(b)) {
+        (Some(x), Some(y)) if a.len() == b.len() => x
+            .iter()
+            .zip(y)
+            .map(|(p, q)| (p - q).abs())
+            .max()
+            .unwrap_or(0),
+        _ => i32::MAX,
+    }
+}
+
+/// The colours a set of elements paints, with how much each paints. A fill weighs its box's
+/// area; a stroke weighs its outline (the perimeter times the width), which is less; text weighs
+/// a small share of its box.
+fn tally(elements: &[Element]) -> Vec<(String, f32)> {
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut out: Vec<(String, f32)> = Vec::new();
+    let mut add = |colour: String, weight: f32| {
+        let weight = weight.max(1.0);
+        match index.get(&colour) {
+            Some(&i) => out[i].1 += weight,
+            None => {
+                index.insert(colour.clone(), out.len());
+                out.push((colour, weight));
+            }
+        }
+    };
+    for e in elements {
+        let (w, h) = (e.w.abs(), e.h.abs());
+        if let Some(colour) = hex_colour(&e.style.fill) {
+            add(colour, w * h);
+        }
+        if let Some(colour) = hex_colour(&e.style.stroke) {
+            add(colour, (w + h) * e.style.stroke_width.max(1.0) * 0.5);
+        }
+        if e.label.is_some()
+            && let Some(colour) = e.style.text_color.as_deref().and_then(hex_colour)
+        {
+            add(colour, w * h * 0.05);
+        }
+    }
+    for (colour, weight) in image_palette(elements) {
+        if let Some(colour) = hex_colour(&colour) {
+            add(colour, weight);
+        }
+    }
+    out
+}
+
+/// The colours of an image, weighted by how much they paint. Only an SVG image has colours the
+/// palette can take (the native SVG colour work fills this in). Raster images contribute none, so
+/// a stamp made of pictures has no palette yet.
+fn image_palette(_elements: &[Element]) -> Vec<(String, f32)> {
+    Vec::new()
+}
+
+/// Merges colours that are one colour within `MERGE_WITHIN` per channel (heaviest first, so the
+/// group keeps its heaviest colour), then keeps the `MAX_PALETTE` heaviest groups.
+fn merged(mut tally: Vec<(String, f32)>) -> Vec<(String, f32)> {
+    // A stable sort: colours that paint the same amount keep the order they were first used in.
+    tally.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut groups: Vec<(String, f32)> = Vec::new();
+    for (colour, weight) in tally {
+        match groups
+            .iter_mut()
+            .find(|(rep, _)| distance(rep, &colour) <= MERGE_WITHIN)
+        {
+            Some(group) => group.1 += weight,
+            None => groups.push((colour, weight)),
+        }
+    }
+    groups.sort_by(|a, b| b.1.total_cmp(&a.1));
+    groups.truncate(MAX_PALETTE);
+    groups
+}
+
+/// The colours a selection uses, as named palette entries ("Colour 1" is the one that paints
+/// most). Colours that are near one another are one entry; at most `MAX_PALETTE` entries.
+pub fn capture_palette(elements: &[Element]) -> Vec<PaletteEntry> {
+    merged(tally(elements))
+        .into_iter()
+        .enumerate()
+        .map(|(i, (color, _))| PaletteEntry {
+            name: format!("Colour {}", i + 1),
+            color,
+        })
+        .collect()
+}
+
+/// The entry a colour belongs to: the nearest one of the palette. Colours that were folded into
+/// the palette map to their nearest kept entry.
+fn entry_of(colour: &str, palette: &[PaletteEntry]) -> Option<usize> {
+    palette
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.color.len() == colour.len())
+        .min_by_key(|(_, e)| distance(&e.color, colour))
+        .filter(|(_, e)| distance(&e.color, colour) != i32::MAX)
+        .map(|(i, _)| i)
+}
+
+/// Applies a caller's names and default colours to the captured palette. Every `from` must be a
+/// colour captured from the selection; the error lists the ones that were.
+fn apply_choices(palette: &mut [PaletteEntry], choices: &[PaletteChoice]) -> Result<(), String> {
+    let captured = palette
+        .iter()
+        .map(|e| e.color.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut named = HashSet::new();
+    for choice in choices {
+        let index = hex_colour(&choice.from)
+            .and_then(|from| palette.iter().position(|e| e.color == from))
+            .ok_or_else(|| {
+                format!(
+                    "{} is not a colour captured from this selection. The captured colours are: {captured}",
+                    choice.from
+                )
+            })?;
+        if !named.insert(index) {
+            return Err(format!("{} is named more than once", choice.from));
+        }
+        let name = choice.name.trim();
+        if name.is_empty() || name.chars().count() > MAX_PALETTE_NAME {
+            return Err(format!(
+                "A palette name must be 1 to {MAX_PALETTE_NAME} characters"
+            ));
+        }
+        palette[index].name = name.to_owned();
+        if let Some(text) = &choice.color {
+            palette[index].color = hex_colour(text)
+                .ok_or_else(|| format!("{text} is not a colour; write it as #rrggbb"))?;
+        }
+    }
+    for (i, entry) in palette.iter().enumerate() {
+        if palette[..i].iter().any(|other| other.name == entry.name) {
+            return Err(format!("Two palette entries are called {}", entry.name));
+        }
+    }
+    Ok(())
+}
+
+/// Replaces a colour with its entry's new default, when the entry has one.
+fn recolour(colour: &mut String, captured: &[PaletteEntry], palette: &[PaletteEntry]) {
+    if let Some(i) = hex_colour(colour).and_then(|c| entry_of(&c, captured))
+        && palette[i].color != captured[i].color
+    {
+        colour.clone_from(&palette[i].color);
+    }
+}
+
+/// The palette tags and default colours of one saved element. Tags name the entry each colour
+/// came from, read before any default is applied.
+fn tag_and_recolour(
+    e: &mut Element,
+    stamp: &str,
+    captured: &[PaletteEntry],
+    palette: &[PaletteEntry],
+) {
+    let named = |colour: &str| {
+        hex_colour(colour)
+            .and_then(|c| entry_of(&c, captured))
+            .map(|i| palette[i].name.clone())
+    };
+    let tags = PaletteTags {
+        stamp: Some(stamp.to_owned()),
+        fill: named(&e.style.fill),
+        stroke: named(&e.style.stroke),
+        text: e.style.text_color.as_deref().and_then(named),
+    };
+    recolour(&mut e.style.fill, captured, palette);
+    recolour(&mut e.style.stroke, captured, palette);
+    if let Some(text) = &mut e.style.text_color {
+        recolour(text, captured, palette);
+    }
+    e.palette = Some(tags);
 }
 
 /// Every readable stamp, by name.
@@ -161,12 +508,15 @@ pub fn make_independent(elements: &mut [Element]) {
 }
 
 /// Saves `elements` as a stamp named `name`, moved to the origin, with fresh ids and the images
-/// they use copied from `source`. Returns the stamp's slug.
+/// they use copied from the first of `images` folders that holds them. The stamp records its kind
+/// and its palette. `palette` names the captured colours (and may give them default colours);
+/// without it the captured names and colours are kept. Returns the stamp's slug.
 pub fn save(
     dir: &Path,
     name: &str,
     elements: Vec<Element>,
-    source: &Assets,
+    images: &[PathBuf],
+    palette: Option<&[PaletteChoice]>,
 ) -> Result<String, String> {
     crate::migrate::write_allowed()?;
     if elements.is_empty() {
@@ -200,16 +550,42 @@ pub fn save(
     // elements must not carry links to one. This document's lists stay empty, as `default` made
     // them, and the elements keep their resolved look.
     make_independent(&mut document.elements);
+    // The kind and colours come from the saved elements. The default colours are applied after
+    // the palette is captured, so the captured colours still map each element to its entry.
+    let (kind, detail) = classify(&document.elements);
+    let captured = capture_palette(&document.elements);
+    let mut palette_entries = captured.clone();
+    if let Some(choices) = palette {
+        apply_choices(&mut palette_entries, choices)?;
+    }
+    for e in &mut document.elements {
+        tag_and_recolour(e, &name, &captured, &palette_entries);
+    }
+    document.meta.stamp = Some(StampMeta {
+        kind,
+        detail,
+        palette: palette_entries,
+    });
     document.validate()?;
     private_directory(dir)?;
     let slug = unique(dir, &slug_of(&name));
     let bytes = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
     replace_private(&file_of(dir, &slug), &bytes)?;
-    if let Err(e) = source.copy_to(&assets_folder(dir, &slug), &document, std::iter::empty()) {
+    if let Err(e) = copy_images(images, &assets_folder(dir, &slug), &document) {
         let _ = std::fs::remove_file(file_of(dir, &slug));
         return Err(e);
     }
     Ok(slug)
+}
+
+/// Copies the images `document` uses into `target`, each from the first folder that holds it.
+fn copy_images(folders: &[PathBuf], target: &Path, document: &Document) -> Result<(), String> {
+    for name in referenced(document) {
+        let bytes = crate::assets::load_from(folders, name)
+            .map_err(|e| format!("An image in this drawing cannot be saved: {e}"))?;
+        crate::assets::keep_embedded(target, name, &bytes)?;
+    }
+    Ok(())
 }
 
 /// Renames a stamp. Returns its slug, which changes with the name.
@@ -286,6 +662,25 @@ impl AppState {
         self.popover = Some(Popover::Stamps);
     }
 
+    /// What saving the selection would make: its kind, its description and its colours. The name
+    /// dialog shows this before the stamp is saved.
+    pub fn stamp_preview(&self) -> StampMeta {
+        let elements: Vec<Element> = self
+            .store
+            .document
+            .elements
+            .iter()
+            .filter(|e| self.selected.contains(&e.id))
+            .cloned()
+            .collect();
+        let (kind, detail) = classify(&elements);
+        StampMeta {
+            kind,
+            detail,
+            palette: capture_palette(&elements),
+        }
+    }
+
     /// Asks for a name, then saves the selection as a stamp.
     pub fn begin_save_stamp(&mut self) {
         if self.selected.is_empty() || self.modal != Modal::None {
@@ -330,7 +725,7 @@ impl AppState {
                     .filter(|e| self.selected.contains(&e.id))
                     .cloned()
                     .collect();
-                save(&folder, &name, elements, &self.assets).map(|_| ())
+                save(&folder, &name, elements, &self.assets.folders(), None).map(|_| ())
             }
         };
         match result {
@@ -431,7 +826,7 @@ mod tests {
             natural: added.natural,
             ..ImageData::default()
         });
-        let slug = save(&dir, "Fox", vec![e], &source).unwrap();
+        let slug = save(&dir, "Fox", vec![e], &source.folders(), None).unwrap();
         let before = std::fs::read(file_of(&dir, &slug)).unwrap();
 
         // The folder refuses new names, so the first step fails before anything has moved.
@@ -467,7 +862,7 @@ mod tests {
         b.parent = Some("a".into());
         a.parent = Some("gone".into());
         let source = Assets::at(folder("src"));
-        let slug = save(&dir, "Fox box", vec![a, b], &source).expect("saves");
+        let slug = save(&dir, "Fox box", vec![a, b], &source.folders(), None).expect("saves");
         assert_eq!(slug, "fox-box");
 
         let listed = list(&dir);
@@ -504,8 +899,16 @@ mod tests {
             natural: added.natural,
             ..Default::default()
         });
-        let first = save(&dir, "Fox", vec![picture.clone()], &source).expect("saves");
-        let second = save(&dir, "Fox", vec![boxed("q", 0.0, 0.0)], &source).expect("saves");
+        let first =
+            save(&dir, "Fox", vec![picture.clone()], &source.folders(), None).expect("saves");
+        let second = save(
+            &dir,
+            "Fox",
+            vec![boxed("q", 0.0, 0.0)],
+            &source.folders(),
+            None,
+        )
+        .expect("saves");
         assert_eq!((first.as_str(), second.as_str()), ("fox", "fox-2"));
         assert!(
             dir.join("fox.assets").join(&added.name).is_file(),
@@ -527,7 +930,7 @@ mod tests {
             natural: added.natural,
             ..Default::default()
         });
-        let slug = save(&dir, "Fox", vec![picture], &source).expect("saves");
+        let slug = save(&dir, "Fox", vec![picture], &source.folders(), None).expect("saves");
 
         let renamed = rename(&dir, &slug, "Owl").expect("renames");
         assert_eq!(renamed, "owl");
@@ -761,7 +1164,7 @@ mod tests {
         elements.push(picture);
         let before = elements.clone();
 
-        let slug = save(&dir, "Linked", elements, &source_assets).expect("saves");
+        let slug = save(&dir, "Linked", elements, &source_assets.folders(), None).expect("saves");
         let stamp = load(&dir, &slug).expect("loads");
         assert!(
             stamp.document.components.is_empty()
@@ -919,7 +1322,228 @@ mod tests {
         std::fs::write(file_of(&dir, "junk"), "{not a drawing").expect("written");
         assert!(list(&dir).is_empty());
         let source = Assets::at(folder("none"));
-        assert!(save(&dir, "Nothing", Vec::new(), &source).is_err());
+        assert!(save(&dir, "Nothing", Vec::new(), &source.folders(), None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A rectangle or other element of `w` by `h`, with no stroke, so only its fill is painted.
+    fn painted(kind: &str, id: &str, w: f32, h: f32) -> Element {
+        let mut e = Element::new(kind, 0.0, 0.0);
+        e.id = id.into();
+        (e.x, e.y, e.w, e.h) = (0.0, 0.0, w, h);
+        e.style.stroke = "transparent".into();
+        e
+    }
+
+    #[test]
+    fn a_selection_is_an_image_a_shape_or_a_drawing() {
+        let picture = |asset: &str| {
+            let mut e = painted("image", "pic", 40.0, 30.0);
+            e.image = Some(ImageData {
+                asset: asset.into(),
+                ..Default::default()
+            });
+            e
+        };
+        assert_eq!(
+            classify(&[picture("sha256-abc.png")]),
+            (StampKind::Image, "Image · PNG".to_owned())
+        );
+        assert_eq!(
+            classify(&[picture("sha256-abc.svg")]),
+            (StampKind::Image, "Image · SVG".to_owned())
+        );
+        assert_eq!(
+            classify(&[painted("rect", "a", 10.0, 10.0)]),
+            (StampKind::Shape, "Shape · Rect".to_owned())
+        );
+        assert_eq!(
+            classify(&[painted("ui_button", "b", 10.0, 10.0)]),
+            (StampKind::Shape, "Shape · UI button".to_owned()),
+            "a labelled shape is one shape, label and all"
+        );
+        assert_eq!(
+            classify(&[painted("freehand", "f", 10.0, 10.0)]).0,
+            StampKind::Drawing,
+            "a stroke is a drawing"
+        );
+        assert_eq!(
+            classify(&[painted("arrow", "r", 10.0, 0.0)]).0,
+            StampKind::Drawing,
+            "a connector is a drawing"
+        );
+        assert_eq!(
+            classify(&[
+                painted("rect", "a", 1.0, 1.0),
+                painted("rect", "b", 1.0, 1.0)
+            ]),
+            (StampKind::Drawing, "Drawing · 2 elements".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_stamp_saved_before_kinds_existed_loads_as_a_drawing_with_no_palette() {
+        let dir = folder("old-kind");
+        write_legacy_stamp(&dir, "old", vec![boxed("a", 0.0, 0.0)]);
+        let stamp = load(&dir, "old").expect("an old stamp loads");
+        assert_eq!(stamp.kind, StampKind::Drawing);
+        assert_eq!(stamp.detail, "Drawing · 1 element");
+        assert!(stamp.palette.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn palette_capture_merges_near_colours_and_orders_by_area() {
+        let mut big = painted("rect", "big", 200.0, 200.0);
+        big.style.fill = "#ff0000".into();
+        // Within 6 per channel of the big red, so it is the same entry.
+        let mut near = painted("rect", "near", 10.0, 10.0);
+        near.style.fill = "#FE0101".into();
+        let mut blue = painted("rect", "blue", 50.0, 50.0);
+        blue.style.fill = "#0000ff".into();
+        // Seven apart from the red in one channel: a colour of its own.
+        let mut apart = painted("rect", "apart", 5.0, 5.0);
+        apart.style.fill = "#ff0007".into();
+        let mut words = painted("text", "words", 100.0, 20.0);
+        words.label = Some("Hi".into());
+        words.style.fill = "transparent".into();
+        words.style.text_color = Some("#00ff00".into());
+        let mut frame = painted("rect", "frame", 30.0, 30.0);
+        frame.style.fill = "transparent".into();
+        frame.style.stroke = "auto".into();
+
+        let palette = capture_palette(&[big, near, blue, apart, words, frame]);
+        let found: Vec<(&str, &str)> = palette
+            .iter()
+            .map(|e| (e.name.as_str(), e.color.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Colour 1", "#ff0000"),
+                ("Colour 2", "#0000ff"),
+                ("Colour 3", "#00ff00"),
+                ("Colour 4", "#ff0007"),
+            ],
+            "merged, heaviest first; transparent and theme colours are skipped"
+        );
+
+        assert_eq!(hex_colour("#F0A"), Some("#ff00aa".to_owned()));
+        assert_eq!(hex_colour("#abcdef80"), Some("#abcdef80".to_owned()));
+        assert_eq!(hex_colour("transparent"), None);
+        assert_eq!(hex_colour("auto"), None);
+        assert_eq!(hex_colour("$accent"), None);
+
+        // Fourteen separate colours keep the twelve that paint most.
+        let many: Vec<Element> = (0..14)
+            .map(|i| {
+                let mut e = painted("rect", &format!("r{i}"), 10.0 + i as f32, 10.0);
+                e.style.fill = format!("#{:02x}0000", i * 17);
+                e
+            })
+            .collect();
+        assert_eq!(capture_palette(&many).len(), MAX_PALETTE);
+    }
+
+    #[test]
+    fn saving_records_the_kind_and_palette_and_tags_each_element() {
+        let dir = folder("palette-save");
+        let mut e = painted("rect", "box", 80.0, 40.0);
+        e.style.fill = "#ff0000".into();
+        e.style.stroke = "#000000".into();
+        e.style.stroke_width = 4.0;
+        e.label = Some("Go".into());
+        e.style.text_color = Some("#ffffff".into());
+
+        let slug = save(&dir, "Button", vec![e.clone()], &[], None).expect("saves");
+        let stamp = load(&dir, &slug).expect("loads");
+        assert_eq!(stamp.kind, StampKind::Shape);
+        assert_eq!(stamp.detail, "Shape · Rect");
+        // Fill paints most, then the outline, then the text.
+        let colours: Vec<(&str, &str)> = stamp
+            .palette
+            .iter()
+            .map(|p| (p.name.as_str(), p.color.as_str()))
+            .collect();
+        assert_eq!(
+            colours,
+            [
+                ("Colour 1", "#ff0000"),
+                ("Colour 2", "#000000"),
+                ("Colour 3", "#ffffff")
+            ]
+        );
+        assert_eq!(
+            stamp.document.elements[0].palette,
+            Some(PaletteTags {
+                stamp: Some("Button".into()),
+                fill: Some("Colour 1".into()),
+                stroke: Some("Colour 2".into()),
+                text: Some("Colour 3".into()),
+            })
+        );
+
+        // A caller's names and default colours are what the file keeps.
+        let choice = PaletteChoice {
+            from: "#ff0000".into(),
+            name: "Brand".into(),
+            color: Some("#00aa00".into()),
+        };
+        let branded = save(&dir, "Brand", vec![e.clone()], &[], Some(&[choice])).expect("saves");
+        let stamp = load(&dir, &branded).expect("loads");
+        assert_eq!(stamp.palette[0].name, "Brand");
+        assert_eq!(stamp.palette[0].color, "#00aa00");
+        let saved = &stamp.document.elements[0];
+        assert_eq!(
+            saved.style.fill, "#00aa00",
+            "the default colour is in the file"
+        );
+        assert_eq!(
+            saved.palette.as_ref().and_then(|t| t.fill.as_deref()),
+            Some("Brand")
+        );
+
+        // A colour the selection does not use is refused, and the error lists the ones it has.
+        let unknown = PaletteChoice {
+            from: "#123456".into(),
+            name: "Nope".into(),
+            color: None,
+        };
+        let error = save(&dir, "Nope", vec![e], &[], Some(&[unknown])).unwrap_err();
+        assert!(
+            error.contains("#123456") && error.contains("#ff0000"),
+            "{error}"
+        );
+        assert!(!file_of(&dir, "nope").exists(), "nothing is saved");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn images_come_from_whichever_folder_holds_them() {
+        let dir = folder("two-folders");
+        let first = folder("first-images");
+        let second = folder("second-images");
+        let added = Assets::at(second.clone())
+            .add_bytes(&png(4))
+            .expect("image stored");
+        let mut picture = painted("image", "p", 40.0, 40.0);
+        picture.image = Some(ImageData {
+            asset: added.name.clone(),
+            natural: added.natural,
+            ..Default::default()
+        });
+        let slug = save(
+            &dir,
+            "Photo",
+            vec![picture],
+            &[first.clone(), second.clone()],
+            None,
+        )
+        .expect("saves");
+        assert!(assets_folder(&dir, &slug).join(&added.name).is_file());
+        assert_eq!(load(&dir, &slug).unwrap().kind, StampKind::Image);
+        for folder in [dir, first, second] {
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
 }

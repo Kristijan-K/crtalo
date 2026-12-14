@@ -64,7 +64,7 @@ pub fn save_user(
     elements: Vec<Element>,
     source: &Assets,
 ) -> Result<String, String> {
-    crate::stamps::save(dir, name, elements, source)
+    crate::stamps::save(dir, name, elements, &source.folders(), None)
 }
 
 /// The elements of a built-in template, or of a saved one by slug.

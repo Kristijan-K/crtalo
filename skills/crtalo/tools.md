@@ -500,7 +500,20 @@ Lists the saved stamps on this computer, by name and size. Stamps belong to the 
 |---|---|
 | (none) | Send `{}`. An `id` is refused. |
 
-Answer: `stamps`, sorted by name; each has `name` and `size` (`[w, h]`). An empty list means there are no saved stamps.
+Answer: `stamps`, sorted by name; each has `name`, `size` (`[w, h]`), `kind` (`image`, `shape` or `drawing`), `detail` (for example `Shape · Rect`, `Image · PNG` or `Drawing · 14 elements`) and `palette` (the colours it was saved with, as `{name, color}` entries, possibly empty). An empty list means there are no saved stamps.
+
+### `stamp_add`
+
+Saves elements of this drawing as a reusable stamp, only when the person asks for one. It is the same save as the Save-as-stamp dialog (Ctrl+Alt+K): the kind is detected from the elements (one image, one shape, or a drawing of anything else), and the colours they paint are captured as a palette named "Colour 1", "Colour 2"… (heaviest first, near-identical colours merged, at most 12). The drawing does not change and no revision is spent, so no `revision` is sent.
+
+| Argument | Meaning |
+|---|---|
+| `id` | The drawing's id, required. |
+| `ids` | Element ids or group names to save, required, as for a selection. |
+| `name` | The stamp's name, required. A taken name gets a new file (`crate-box-2`). |
+| `palette` | Optional list of `{from, name, color?}`. `from` is a colour captured from the selection (`#rrggbb`); `name` renames that entry; `color` is a default colour the saved stamp uses in its place. A `from` the selection does not use is refused, and the error lists the captured colours. |
+
+Answer: `name`, `slug`, `kind`, `detail`, `size` and `palette`, as `stamps` lists them. It is not offered in the compact profile (`CRTALO_MCP_PROFILE=compact`) and cannot be called from `script`; the full profile has it. A stamp keeps the palette it was saved with. Saving the same elements again makes a new stamp; it never changes an existing one.
 
 
 ### `layout_align`

@@ -54,13 +54,25 @@ fn stamp_row(stamp: &crate::stamps::Stamp, p: &Palette) -> El {
         .on_press(move |s: &mut AppState| s.insert_stamp(&place))
         .child(preview(stamp, p))
         .child(
-            col()
-                .grow(1.0)
-                .gap(2.0)
-                .child(col().child(small(p, stamp.name.clone())).child(small(
-                    p,
-                    format!("{} × {}", stamp.size[0].round(), stamp.size[1].round()),
-                ))),
+            col().grow(1.0).shrink().gap(2.0).child(
+                col()
+                    .w_full()
+                    .child(small(p, stamp.name.clone()).truncate())
+                    .child(small(
+                        p,
+                        format!("{} × {}", stamp.size[0].round(), stamp.size[1].round()),
+                    ))
+                    .child(
+                        small(p, stamp.detail.clone())
+                            .truncate()
+                            .key(format!("stamp-{slug}-detail")),
+                    )
+                    .child(palette_row(
+                        p,
+                        &stamp.palette,
+                        &format!("stamp-{slug}-swatch"),
+                    )),
+            ),
         )
         .child(
             button(p, "Rename", false)
@@ -72,6 +84,25 @@ fn stamp_row(stamp: &crate::stamps::Stamp, p: &Palette) -> El {
                 .key(format!("stamp-delete-{slug}"))
                 .on_press(move |s: &mut AppState| s.delete_stamp(&delete)),
         )
+}
+
+/// A row of the palette's colours, one swatch per entry, keyed `<key>-<index>`. An empty palette
+/// is an empty row, so a stamp without colours has nothing to show.
+pub(super) fn palette_row(p: &Palette, palette: &[crate::stamps::PaletteEntry], key: &str) -> El {
+    let mut strip = row().gap(4.0).items_center();
+    for (i, entry) in palette.iter().enumerate() {
+        let fill = rune::color::hex(&entry.color).unwrap_or(p.wash);
+        strip = strip.child(
+            el().key(format!("{key}-{i}"))
+                .label(entry.name.clone())
+                .w(12.0)
+                .h(12.0)
+                .radius(3.0)
+                .fill(fill)
+                .border(1.0, p.border),
+        );
+    }
+    strip
 }
 
 /// The stamp scaled to fit the preview box, drawn with the document renderer.

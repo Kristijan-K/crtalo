@@ -1108,6 +1108,7 @@ fn expanded_parts(
         requires: Default::default(),
         version,
         meta: Meta {
+            stamp: None,
             title: String::new(),
             grid_size: 16.0,
             paper: None,
@@ -1280,6 +1281,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         scene: _,
         component: _,
         style_ref: _,
+        palette: _,
         brush,
         hand,
         closed,

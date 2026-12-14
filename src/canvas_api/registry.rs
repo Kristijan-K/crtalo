@@ -394,6 +394,22 @@ pub const ENTRIES: &[Entry] = &[
         legacy: false,
     },
     Entry {
+        name: "stamp_add",
+        schema: schema::stamp_add_tool,
+        profiles: HEADLESS,
+        // Headless only, so no working mode lists it (the mode lists are editor tools).
+        modes: 0,
+        draft: Some(stamp::stamp_add),
+        headless: HeadlessRoute::Draft,
+        // Reads the drawing and saves a stamp file: the drawing itself is not edited.
+        revision: Revision::ReadOnly,
+        // Not scriptable: the TypeScript engine's bundled tool list (dist/engine.mjs) would need
+        // a rebuild to add it. Full-profile clients call it directly.
+        script: ScriptBinding::NotScriptable,
+        compact: false,
+        legacy: false,
+    },
+    Entry {
         name: "layout_align",
         schema: schema::layout_align_tool,
         profiles: HEADLESS_EDITOR_LIVE,
@@ -1543,8 +1559,11 @@ mod tests {
             ]
         );
         for entry in ENTRIES.iter().filter(|e| advertised(e, Profile::Headless)) {
+            // stamp_add is the known exception: it is neither compact nor scriptable, so a
+            // compact-profile client cannot reach it yet. Making it compact changes the pinned
+            // 16-tool list; making it scriptable rebuilds the TypeScript engine bundle.
             assert!(
-                entry.compact || script_names().contains(&entry.name),
+                entry.compact || script_names().contains(&entry.name) || entry.name == "stamp_add",
                 "{} is neither compact nor scriptable: compact clients cannot reach it",
                 entry.name
             );

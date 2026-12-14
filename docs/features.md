@@ -129,7 +129,7 @@ A slideshow video (MP4 or GIF with scenes) skips the pen: the finished drawing s
 
 ## Stamps
 
-Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are reusable pieces you can place again from the stamps panel. They are stored in your data folder (see [Files and folders](files.md)). A placed stamp is an independent snapshot: it keeps the saved look, group and connections between its own elements, but no link to a component master or named style — even when the stamp was saved from a component instance. Later edits to the original never change a placed stamp.
+Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are reusable pieces you can place again from the stamps panel. They are stored in your data folder (see [Files and folders](files.md)). A stamp records what it is: one image, one shape (with its label) or a drawing of anything else, shown under its name in the stamps panel with the colours it uses as small swatches. The name dialog shows that kind and palette before you save. Agents can save part of a drawing with the `stamp_add` tool, which is the same save. A placed stamp is an independent snapshot: it keeps the saved look, group and connections between its own elements, but no link to a component master or named style — even when the stamp was saved from a component instance. Later edits to the original never change a placed stamp.
 
 ## Reusable components
 

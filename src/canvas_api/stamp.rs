@@ -1,12 +1,14 @@
-//! The stamps tool for models: list the saved stamps, and place one by name (see `place`). An
-//! import shares `fit` and `position`, so a diagram is sized and placed the way a stamp is.
+//! The stamps tool for models: list the saved stamps, place one by name (see `place`), or save part
+//! of a drawing as one (`stamp_add`). An import shares `fit` and `position`, so a diagram is sized
+//! and placed the way a stamp is.
+use super::args::{Object, Problems, at};
 use super::{Draft, Host, Outcome, ToolResult, geometry};
 use crate::assets::referenced;
 use crate::scene::{Author, Document, Element};
 use crate::stamps::{self, Stamp};
 use kurbo::Affine;
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -30,10 +32,105 @@ fn listing(folder: Option<PathBuf>) -> Value {
             json!({
                 "name": s.name,
                 "size": [s.size[0].round(), s.size[1].round()],
+                "kind": s.kind.name(),
+                "detail": s.detail,
+                "palette": palette_json(&s.palette),
             })
         })
         .collect();
     json!({"stamps": stamps})
+}
+
+/// A palette as tool answers show it: each entry's name and colour.
+fn palette_json(palette: &[stamps::PaletteEntry]) -> Value {
+    Value::Array(
+        palette
+            .iter()
+            .map(|e| json!({"name": e.name, "color": e.color}))
+            .collect(),
+    )
+}
+
+/// Saves the named elements of this drawing as a stamp, the same way the Save-as-stamp dialog saves
+/// a selection. The drawing does not change: nothing is added to it and no revision is spent.
+pub(super) fn stamp_add(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
+    let mut problems = Problems::default();
+    let call = Object::read(
+        arguments,
+        "",
+        &[("ids", &[]), ("name", &[]), ("palette", &[])],
+        &mut problems,
+    );
+    let names = if call.require(
+        "ids",
+        "the element ids or group names to save",
+        &mut problems,
+    ) {
+        call.strings("ids", 500, &mut problems)
+    } else {
+        Vec::new()
+    };
+    let name = if call.require("name", "the stamp's name", &mut problems) {
+        call.text("name", 80, &mut problems)
+    } else {
+        None
+    };
+    let mut palette = Vec::new();
+    for (i, item) in call
+        .list("palette", stamps::MAX_PALETTE, &mut problems)
+        .iter()
+        .enumerate()
+    {
+        let path = at("palette", i);
+        let entry = Object::read(
+            item,
+            &path,
+            &[("from", &[]), ("name", &[]), ("color", &[])],
+            &mut problems,
+        );
+        let from = entry.require("from", "a captured colour, #rrggbb", &mut problems);
+        let named = entry.require("name", "the palette entry's name", &mut problems);
+        if from && named {
+            palette.push(stamps::PaletteChoice {
+                from: entry.text("from", 16, &mut problems).unwrap_or_default(),
+                name: entry.text("name", 40, &mut problems).unwrap_or_default(),
+                color: entry.text("color", 16, &mut problems),
+            });
+        }
+    }
+    let ids = draft.resolve(&names, "ids", &mut problems);
+    problems.check()?;
+    let Some(name) = name else {
+        return Ok(ToolResult::error("The stamp needs a name"));
+    };
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let elements: Vec<Element> = draft
+        .document
+        .elements
+        .iter()
+        .filter(|e| wanted.contains(e.id.as_str()))
+        .cloned()
+        .collect();
+    let Some(folder) = host.stamp_folder() else {
+        return Ok(ToolResult::error("No folder to keep stamps in"));
+    };
+    let palette = (!palette.is_empty()).then_some(palette);
+    let slug = match stamps::save(&folder, &name, elements, &draft.assets, palette.as_deref()) {
+        Ok(slug) => slug,
+        Err(message) => return Ok(ToolResult::error(message)),
+    };
+    let stamp = match stamps::load(&folder, &slug) {
+        Ok(stamp) => stamp,
+        Err(message) => return Ok(ToolResult::error(message)),
+    };
+    Ok(ToolResult::ok(json!({
+        "name": stamp.name,
+        "slug": stamp.slug,
+        "kind": stamp.kind.name(),
+        "detail": stamp.detail,
+        "size": [stamp.size[0].round(), stamp.size[1].round()],
+        "palette": palette_json(&stamp.palette),
+    })))
 }
 
 fn saved(host: &dyn Host) -> Vec<Stamp> {
@@ -292,7 +389,7 @@ mod tests {
                 ..Default::default()
             });
         }
-        crate::stamps::save(dir, name, vec![e], &source).expect("saves");
+        crate::stamps::save(dir, name, vec![e], &source.folders(), None).expect("saves");
     }
 
     fn host_for(dir: &std::path::Path) -> Recorder {
@@ -471,7 +568,8 @@ mod tests {
             &dir,
             "Mixed",
             vec![picture, points, path, arrow, bound, text, default_text],
-            &source,
+            &source.folders(),
+            None,
         )
         .unwrap();
         let original = crate::stamps::load(&dir, "mixed").unwrap();
@@ -602,7 +700,7 @@ mod tests {
         let source = Assets::at(dir.join("source"));
         let mut tall = Element::new("rect", 0.0, 0.0);
         (tall.x, tall.y, tall.w, tall.h) = (100.0, 100.0, 30.0, 90.0);
-        crate::stamps::save(&dir, "Tall", vec![tall], &source).unwrap();
+        crate::stamps::save(&dir, "Tall", vec![tall], &source.folders(), None).unwrap();
         let mut d = Draft::new(Document::default(), 0, Profile::Editor, Mode::Draw);
         let reply = call(
             &mut d,
@@ -849,7 +947,7 @@ mod tests {
         picture.style_ref = Some("style-1".into());
         elements.push(picture);
         let source_elements = elements.clone();
-        crate::stamps::save(&dir, "Linked", elements, &source).expect("saves");
+        crate::stamps::save(&dir, "Linked", elements, &source.folders(), None).expect("saves");
         let saved_bytes = stamp_file(&dir, "linked");
 
         let mut d = Draft::new(target_document(), 0, Profile::Editor, Mode::Draw);
@@ -969,7 +1067,14 @@ mod tests {
         let mut arrow = Element::new("arrow", 0.0, 0.0);
         arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
         arrow.label = Some("A connector label".into());
-        crate::stamps::save(&dir, "Large label", vec![picture, arrow], &source).unwrap();
+        crate::stamps::save(
+            &dir,
+            "Large label",
+            vec![picture, arrow],
+            &source.folders(),
+            None,
+        )
+        .unwrap();
         let mut draft = Draft::new(Document::default(), 0, Profile::Editor, Mode::Draw);
         let mut host = host_for(&dir);
         let result = call(
@@ -981,6 +1086,114 @@ mod tests {
         assert!(result.error && result.value.to_string().contains("too small"));
         assert!(draft.document.elements.is_empty());
         assert!(host.images.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A drawing of two rectangles: `box` (orange, with an outline) and `other`.
+    fn two_boxes() -> Document {
+        let mut boxed = Element::new("rect", 0.0, 0.0);
+        boxed.id = "box".into();
+        (boxed.x, boxed.y, boxed.w, boxed.h) = (300.0, 200.0, 60.0, 40.0);
+        boxed.style.fill = "#ff8800".into();
+        boxed.style.stroke = "#222222".into();
+        boxed.style.stroke_width = 2.0;
+        let mut other = Element::new("rect", 0.0, 0.0);
+        other.id = "other".into();
+        other.x = 500.0;
+        Document {
+            elements: vec![boxed, other],
+            ..Document::default()
+        }
+    }
+
+    #[test]
+    fn stamp_add_saves_the_selection_as_a_stamp_and_leaves_the_drawing_alone() {
+        let dir = folder("add");
+        let mut d = Draft::new(two_boxes(), 3, Profile::Headless, Mode::Draw);
+        let mut host = host_for(&dir);
+
+        let reply = call(
+            &mut d,
+            "stamp_add",
+            &json!({"ids": ["box"], "name": "Crate box"}),
+            &mut host,
+        );
+        assert!(!reply.error, "{}", reply.value);
+        assert_eq!(reply.value["slug"], "crate-box");
+        assert_eq!(reply.value["kind"], "shape");
+        assert_eq!(reply.value["detail"], "Shape · Rect");
+        assert_eq!(reply.value["palette"][0]["name"], "Colour 1");
+        assert_eq!(reply.value["palette"][0]["color"], "#ff8800");
+        assert_eq!(
+            d.document.elements.len(),
+            2,
+            "nothing is added to the drawing"
+        );
+        assert_eq!(d.revision, 3, "no revision is spent");
+
+        // A name that is taken makes a new file, as the dialog does.
+        let again = call(
+            &mut d,
+            "stamp_add",
+            &json!({"ids": ["box"], "name": "Crate box"}),
+            &mut host,
+        );
+        assert_eq!(again.value["slug"], "crate-box-2");
+
+        // Names and default colours come from the palette argument.
+        let named = call(
+            &mut d,
+            "stamp_add",
+            &json!({"ids": ["box"], "name": "Brand box", "palette": [
+                {"from": "#ff8800", "name": "Accent", "color": "#e8833a"}
+            ]}),
+            &mut host,
+        );
+        assert!(!named.error, "{}", named.value);
+        assert_eq!(named.value["palette"][0]["name"], "Accent");
+        assert_eq!(named.value["palette"][0]["color"], "#e8833a");
+
+        // A colour the selection does not use is refused and nothing is saved.
+        let refused = call(
+            &mut d,
+            "stamp_add",
+            &json!({"ids": ["box"], "name": "Bad", "palette": [
+                {"from": "#123456", "name": "Nope"}
+            ]}),
+            &mut host,
+        );
+        assert!(refused.error);
+        assert!(
+            refused.value.to_string().contains("#ff8800"),
+            "{}",
+            refused.value
+        );
+        assert_eq!(crate::stamps::list(&dir).len(), 3);
+
+        // Without a name the call is refused, not guessed.
+        let unnamed = call(&mut d, "stamp_add", &json!({"ids": ["box"]}), &mut host);
+        assert!(unnamed.error && unnamed.value.to_string().contains("name"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_stamps_tool_lists_each_stamps_kind_detail_and_palette() {
+        let dir = folder("listing");
+        let mut d = Draft::new(two_boxes(), 0, Profile::Headless, Mode::Draw);
+        let mut host = host_for(&dir);
+        let saved = call(
+            &mut d,
+            "stamp_add",
+            &json!({"ids": ["box"], "name": "Box"}),
+            &mut host,
+        );
+        assert!(!saved.error, "{}", saved.value);
+        let listed = call(&mut d, "stamps", &json!({}), &mut host);
+        let first = &listed.value["stamps"][0];
+        assert_eq!(first["name"], "Box");
+        assert_eq!(first["kind"], "shape");
+        assert_eq!(first["detail"], "Shape · Rect");
+        assert_eq!(first["palette"][0]["color"], "#ff8800");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
