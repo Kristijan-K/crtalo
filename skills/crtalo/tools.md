@@ -750,6 +750,8 @@ Experimental. Runs a JavaScript program against one drawing, with the drawing to
 | `reset` | `true` starts a fresh session for this drawing. |
 | `clear` | A list naming saved pieces to clear with this run's checkpoint: `"memory"`, `"library"`, `"declarations"`. Code may be omitted for a clear-only call. A rolled-back run clears nothing; the answer echoes `clear` with `clear_persisted`. |
 | `library` | JavaScript helpers stored with the drawing and run when a session is built; an empty string clears them. |
+| `recipe` | The name of a saved script recipe (`crtalo.recipes.save`) to run in place of `code`: its program runs with its parameters as the global `params`. Drawing runs only; not with `code`. |
+| `params` | The recipe's parameter values by name; a parameter left out takes its default. An unknown or mistyped value is refused by name before anything runs. Only with `recipe`. |
 | `preview` | `true` dry-runs the program and saves nothing (requires `on_error: "rollback"`, the preview default). The answer adds `preview_token`/`commit_id`, `added`, `modified`, `deleted`, `before_revision`, `after_revision`, `before_image` and `after_image`; `revision` stays the current one. A failed previewed run reports the error with `rolled_back: true` and no token. |
 | `apply_preview` | A `preview_token` to apply without running any code; cannot combine with `code` or `library`. With `discard: true` it deletes the preview instead. |
 | `discard` | With `apply_preview`, delete the preview without applying it. |
