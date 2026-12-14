@@ -27,6 +27,8 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `export` `width` and `height` | 16 to 4096 pixels; one is enough and the other follows the target's aspect ratio |
 | `export` and `wait` `seconds` | 2 to 300 for export (default 8), 0 to 60 for wait (default 20) |
 | `export` `speed` | 0.25 to 10; 1 is natural hand pace. Not with `seconds`. A video longer than 60 s whose length comes from its pace gets a note in the answer, which says `seconds` fixes the length |
+| `script` `timeout_ms` | A call's run time limit: 1 to 120,000 ms, default 20,000 (editor and live runs: at most 20,000) |
+| `script` `max_seconds` | A background run's limit: 1 to 300 seconds, default 120; `background: true` only |
 | `export` `scene_hold` | Seconds each scene rests: after drawing (`style` draw, 0 to 30, replaces each scene's own hold) or on screen (`style` slides, 0.5 to 120) |
 | `list` `limit` | 1 to 200 (default 50) |
 | `canvas_open` `size` | 50 to 20,000 on each side (default: the monitor's size in pixels, or `[1200, 800]` where no display size is known) |
@@ -738,7 +740,7 @@ Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the 
 
 ### `script`
 
-Experimental. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas`. It is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. Its edits are saved together with one new revision. After an uncaught error what ran before it is kept by default (`on_error: "keep"`); `on_error: "rollback"` makes the call all or nothing. `canvas.erase({ids})` or `canvas.erase({in: [x, y, w, h]})` deletes by id, group or rectangle. `canvas.components({...})` is available in both the `ts` and `rust` engines with the same ops and scope rules as the direct tool (see `components`); Boolean is `canvas.revise` in both. See `scripting.md` for the API and examples.
+Experimental. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas`. It is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. Time: `timeout_ms` sets one call's run time limit (a whole number from 1 to 120000 ms; the default is 20000, and anything else is refused by name). `background` set to `true` (not with `preview`, and not for a drawing open in a window) starts the run as a job and answers at once with `status: "running"` and `job` (the drawing's id); its limit is `max_seconds` (1 to 300; default 120). Poll it with `wait` (id = job): its final answer is the job's `result`. While it runs, reads answer from the last saved revision and every write is refused, naming the job. `cancel` (a job id, and no other field) stops it, following its `on_error`. See `scripting.md`, "Time limits and background runs". Its edits are saved together with one new revision. After an uncaught error what ran before it is kept by default (`on_error: "keep"`); `on_error: "rollback"` makes the call all or nothing. `canvas.erase({ids})` or `canvas.erase({in: [x, y, w, h]})` deletes by id, group or rectangle. `canvas.components({...})` is available in both the `ts` and `rust` engines with the same ops and scope rules as the direct tool (see `components`); Boolean is `canvas.revise` in both. See `scripting.md` for the API and examples.
 
 | Argument | Meaning |
 |---|---|

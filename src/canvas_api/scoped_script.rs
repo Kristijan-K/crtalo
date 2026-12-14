@@ -34,8 +34,7 @@
 
 use super::args::{Problems, closest};
 use super::geometry::Rect;
-use super::script;
-use super::{Change, Draft, Host, ImageSource, Mode, Profile, ToolResult};
+use super::{Change, Draft, Host, ImageSource, Mode, Profile, ToolResult, script, script_limits};
 use serde_json::{Map, Value, json};
 #[cfg(test)]
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -363,7 +362,12 @@ impl ScopedScriptSession {
             // Only the editor agent's own run may generate images, as the editor's direct tool could.
             generation: self.agent && draft.profile == Profile::Editor,
         };
-        let outcome = script::run_in(draft, &parsed.code, &context, &mut scoped);
+        let budget = script::Budget {
+            timeout_ms: parsed.timeout_ms,
+            cancel: None,
+        };
+        let outcome =
+            script::run_budgeted(draft, &parsed.code, &context, &mut scoped, &budget, None);
         let (ok, kept, logs) = (outcome.ok, outcome.kept, outcome.logs.clone());
         if ok || kept {
             if let Some(part) = oversized(&outcome.memory, outcome.session.as_ref()) {
@@ -439,13 +443,23 @@ struct Parsed {
     keep: bool,
     revision: Option<u64>,
     clear: Vec<String>,
+    /// The run's time limit in milliseconds: at most script_limits::SCOPED_MAX_MS (the default).
+    timeout_ms: u64,
 }
 
 /// The scoped call's arguments. Unlike the headless tool there is no id (the draft is the
 /// caller's), no finish/export/canvas_open of its own, and on_error defaults to rollback:
 /// an unsuccessful scoped program changes nothing unless it asks to keep its checkpoint.
 fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
-    let known = ["code", "library", "reset", "on_error", "revision", "clear"];
+    let known = [
+        "code",
+        "library",
+        "reset",
+        "on_error",
+        "revision",
+        "clear",
+        "timeout_ms",
+    ];
     let mut problems = Problems::default();
     let Some(map) = arguments.as_object() else {
         problems.add("", "arguments must be an object");
@@ -559,6 +573,14 @@ fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
             "library and clear: [\"library\"] conflict: give one or the other",
         );
     }
+    // Editor and live runs keep the default unless they ask for less (script_limits.rs explains why).
+    let timeout_ms = match script_limits::scoped_timeout_ms(map.get("timeout_ms")) {
+        Ok(ms) => ms,
+        Err(message) => {
+            problems.add("timeout_ms", message);
+            script::MAX_TIMEOUT_MS
+        }
+    };
     problems.check()?;
     Ok(Parsed {
         code,
@@ -567,6 +589,7 @@ fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
         keep,
         revision,
         clear,
+        timeout_ms,
     })
 }
 
@@ -1480,6 +1503,34 @@ mod tests {
         assert_eq!(result.value["value"]["stamps"], json!(0));
         assert_eq!(result.value["value"]["masters"], json!(0));
         assert_eq!(draft.document, before, "read-only tools changed the draft");
+        off();
+    }
+
+    /// An editor or live run may shorten its time limit, never lengthen it: the window holds its turn
+    /// while a run goes, so a longer one would tie it up (script_limits.rs explains the cap).
+    #[test]
+    fn an_editor_run_may_shorten_its_limit_but_not_lengthen_it() {
+        let _guard = test_lock();
+        let mut session = on();
+        let mut draft = editor();
+        let longer = session.run(
+            &mut draft,
+            &json!({"code": "return 1", "timeout_ms": 30000}),
+            &mut Recorder::default(),
+        );
+        assert!(longer.error, "{:?}", longer.value);
+        assert!(
+            longer.value.to_string().contains("from 1 to 20000"),
+            "{}",
+            longer.value
+        );
+        let shorter = session.run(
+            &mut draft,
+            &json!({"code": "return 1", "timeout_ms": 5000}),
+            &mut Recorder::default(),
+        );
+        assert!(!shorter.error, "{:?}", shorter.value);
+        assert_eq!(shorter.value["value"], json!(1), "{}", shorter.value);
         off();
     }
 }

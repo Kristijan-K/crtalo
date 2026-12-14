@@ -599,7 +599,10 @@ fn describe(name: &str) -> Result<Value, String> {
         // A service function is described from the tool it answers, so its arguments are that tool's.
         let schema = registry::find(function.tool).map(|entry| (entry.schema)(Profile::Headless));
         let description = schema.as_ref().map(|t| t.description).unwrap_or("");
-        let arguments = schema.as_ref().map(|t| t.schema.clone()).unwrap_or(Value::Null);
+        let arguments = schema
+            .as_ref()
+            .map(|t| t.schema.clone())
+            .unwrap_or(Value::Null);
         return Ok(json!({
             "name": name,
             "kind": "service",

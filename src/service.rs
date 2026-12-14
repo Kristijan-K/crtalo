@@ -266,6 +266,9 @@ struct Job {
     png_path: Option<String>,
     #[serde(default)]
     mp4_path: Option<String>,
+    /// A background script run's answer (headless/script_jobs.rs), once the run has ended. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    result: Option<Value>,
 }
 #[derive(Clone)]
 struct Service {
@@ -660,9 +663,16 @@ fn recover_interrupted(s: &Service) {
             if owner_running(job.owner_pid, job.owner_start) {
                 continue;
             }
+            // A background script run (its job record is the drawing's) left nothing to finish: its
+            // drawing was never saved mid-run, so the message says to run it again.
+            let background_script = job.stage == "script";
             job.status = "failed".into();
             job.stage = "interrupted".into();
-            job.error = Some("Service stopped before this job finished; submit a new job.".into());
+            job.error = Some(if background_script {
+                "Service stopped before this background script finished; nothing it had not saved was kept. Run it again.".into()
+            } else {
+                "Service stopped before this job finished; submit a new job.".into()
+            });
             let _ = write_job(s, &job);
         }
     }
@@ -751,6 +761,7 @@ fn submit(s: &Service, req: JobRequest) -> Result<Job, String> {
         document_path: None,
         png_path: None,
         mp4_path: None,
+        result: None,
     };
     let created = private_dir(&s.root.join(&id))
         .and_then(|()| match &location {
@@ -1797,6 +1808,7 @@ mod tests {
                 document_path: None,
                 png_path: None,
                 mp4_path: None,
+                result: None,
             };
             fs::create_dir_all(dir.join(&job.id)).unwrap();
             write_job(&service, &job).unwrap();

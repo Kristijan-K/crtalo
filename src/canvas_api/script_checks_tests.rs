@@ -809,7 +809,10 @@ fn help_lists_and_describes_the_crtalo_service_functions() {
     assert_eq!(wait["kind"], "service", "{wait}");
     assert_eq!(wait["effect"], "read", "{wait}");
     assert!(
-        wait["example"].as_str().unwrap().starts_with("crtalo.wait("),
+        wait["example"]
+            .as_str()
+            .unwrap()
+            .starts_with("crtalo.wait("),
         "{wait}"
     );
     let open = value(&mut d, "return canvas.help('crtalo.open');");

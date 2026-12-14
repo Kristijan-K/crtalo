@@ -7,6 +7,8 @@
 //!   claims, metadata changes on reopen, and the read-side catalogue tools.
 //! - script_tx: script runs as transactions (journalled sidecars, crash recovery).
 //! - service_calls: service-level script runs and the crtalo.<name> functions.
+//! - script_jobs: background script runs (`background: true`): their job record, the busy refusal
+//!   of writes while one runs, cancellation, and the one save at the end.
 //! - export_orch: still and video exports of a drawing at one revision.
 //! - dispatch: the tool_as routing table and the shared one-drawing call path.
 //! - preview: dry-run previews of one edit and their token-bound apply.
@@ -31,6 +33,8 @@ mod lifecycle;
 mod persistence;
 #[path = "headless/preview.rs"]
 mod preview;
+#[path = "headless/script_jobs.rs"]
+mod script_jobs;
 #[path = "headless/script_tx.rs"]
 mod script_tx;
 #[path = "headless/service_calls.rs"]
@@ -45,6 +49,9 @@ mod preview_tests;
 #[cfg(test)]
 #[path = "headless/project_tests.rs"]
 mod project_tests;
+#[cfg(test)]
+#[path = "headless/script_jobs_tests.rs"]
+mod script_jobs_tests;
 #[cfg(test)]
 #[path = "headless/service_tests.rs"]
 mod service_tests;

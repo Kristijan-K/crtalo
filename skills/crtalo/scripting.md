@@ -1,6 +1,6 @@
 # Scripting with the `script` tool
 
-`script` is the only tool the Crtalo server lists. Every drawing action is a JavaScript function inside it: `canvas.<tool>(args)` edits a drawing, and `crtalo.<name>(args)` opens, exports, lists and reads things outside it. Scripting is on by default. An explicit off value in `CRTALO_SCRIPT` (`0`, `false`, `off` or `no`) turns it off; then every call fails with that reason, and no direct tool is offered instead. The in-app editor agent works the same way, with its own scoped functions (see the editor paragraph under the limits). If you cannot see a `script` tool, do not read this file.
+`script` is the only tool the Crtalo server lists. Every drawing action is a JavaScript function inside it: `canvas.<tool>(args)` edits a drawing, and `crtalo.<name>(args)` opens, exports, lists and reads things outside it. Scripting is on by default. An explicit off value in `CRTALO_SCRIPT` (`0`, `false`, `off` or `no`) turns it off; then every call fails with that reason, and no direct tool is offered instead. The in-app editor agent works the same way, with its own scoped functions (see *Drawings open in a window* under *Keep helpers and data between scripts*). If you cannot see a `script` tool, do not read this file.
 
 ## When to use it
 
@@ -20,7 +20,7 @@ Freehand drawing: a program may draw one stage, but you must still `look` betwee
 
 1. Open the drawing in a service-level run: `return crtalo.open({title, mode, size, folder})`. Keep the `id` and the `revision`.
 2. `script` with `id`, `revision` and `code`. The program's edits are saved together at the end. If it fails halfway, the preceding work is kept by default only when a consistent checkpoint is available; check `kept` versus `rolled_back` (see "When something fails").
-3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one. Revisions advance **per mutating inner call**, not per program: one `canvas.shapes(...)` with 200 shapes is +1, sixty one-shape calls are +60, and read-only calls (`look`, `get_state`, `inspect`, `query`, `element`, `ids`, every `layout.*` helper) are +0. A run that changes no element but changes its saved sidecars (library, `memory` or TS session) still advances by one. The same rule applies outside scripts: reopening `canvas_open` with a new `size`, `paper` or `mode` needs the current revision and commits as one new revision; a stale revision is refused and nothing is written.
+3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one. Revisions advance **per mutating inner call**, not per program: one `canvas.shapes(...)` with 200 shapes is +1, sixty one-shape calls are +60, and read-only calls (`look`, `get_state`, `inspect`, `query`, `element`, `ids`, every `layout.*` helper) are +0. A run that changes no element but changes its saved sidecars (library, `memory` or TS session) still advances by one. The same rule applies outside scripts: reopening a drawing with `crtalo.open` and a new `size`, `paper` or `mode` needs the current revision and commits as one new revision; a stale revision is refused and nothing is written.
 4. Look: at the end of the program, call `canvas.look({ crop: "all" })`, or use the normal `look` tool.
 5. Fix with another `script`. When it is right, end the drawing's program with `canvas.finish({summary})`, then export in its own service-level run: `return crtalo.export({id, format: "png"})`. `export` is an outside effect, so a drawing program refuses it.
 
@@ -69,7 +69,7 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 | `crtalo.stamp_add({id, ...})` | outside | Save a stamp from the drawing. |
 | `crtalo.skill(file)` | read | One reference file of the skill, such as `'hand-drawing.md'` (or `{file}`). |
 
-A **service-level run** is a `script` call with `code` and no `id`. It has no drawing, so it has no revision and no drawing transaction. Its program has `crtalo` and `layout` only: there is no `canvas` and no `memory`. Its answer is the program's `value`, `logs`, `calls`, `warnings` and `engine_info`. Each service-level run starts fresh; nothing it declares is kept.
+A **service-level run** is a `script` call with `code` and no `id` (it takes `timeout_ms` too, with the same 1 to 120000 limit; a `background` job needs a drawing id). It has no drawing, so it has no revision and no drawing transaction. Its program has `crtalo` and `layout` only: there is no `canvas` and no `memory`. Its answer is the program's `value`, `logs`, `calls`, `warnings` and `engine_info`. Each service-level run starts fresh; nothing it declares is kept.
 
 A **drawing run** is a `script` call with `id` and `revision`. Its outside effects are refused, because a rollback could not undo them; read-only functions work.
 
@@ -89,7 +89,7 @@ return crtalo.export({id: '<id>', format: 'png'})
 
 Self-checking functions (`savepoint`, `restore`, `diff`, `applyFixes`, `score`, `expect`, `spec`, `graph`, `texts`, `pixels`, `validate`, `help`, `handoff`) are described in "Check, correct and hand off" below.
 
-Not in a program: `canvas_open finish export wait list import_copy open_in_editor create_drawing get_drawing apply_preview tool_reference` (applying a preview token through the script tool's own `apply_preview` argument is separate, and runs no code).
+The tools that used to be direct calls are now functions: `canvas_open` is `crtalo.open`, `export` is `crtalo.export`, `wait` is `crtalo.wait`, `list` is `crtalo.list`, `get_drawing` is `crtalo.job`, `apply_preview` is `crtalo.preview.apply`, `finish` is `canvas.finish`, and `tool_reference` is `canvas.help()` (plus `crtalo.skill(file)` for a reference file of the skill).
 
 Shorthands:
 
@@ -142,12 +142,44 @@ For layout that respects lanes, locks, groups and bound connectors in the actual
 
 ### Limits
 
-- 20 seconds of program time; 2,000 tool calls in one program; 200,000 characters of `code`, 100,000 of `library`. Host tool calls are bounded by that count and by each tool's own limits, not by one end-to-end clock across calls: a long tool call (for example `canvas.inspect` on a large drawing, or a `look`) is not cut off by the 20 seconds, and repeated expensive calls each pay their full cost.
+- 20 seconds of run time per call by default (`timeout_ms` sets another limit, up to 120 seconds, and a background run up to 300; see "Time limits and background runs" below); 2,000 tool calls in one program; 200,000 characters of `code`, 100,000 of `library`. Host tool calls are bounded by that count and by each tool's own limits, and their time **counts** against the run's limit: five slow `canvas.inspect` calls on a large drawing use up their share of the 20 seconds, and a program that still has work to do after them can be stopped there. Measured: the Rust engine stops such a program reliably; the TypeScript engine checks the limit at its own points, so a program can finish a little past it, and a longer tail after slow calls is more likely to be stopped under load. Budget for the calls too, and keep a limit well above the calls' time. Repeated expensive calls each pay their full cost.
 - 64 KiB of logs and of the returned value.
 - At most the latest six `canvas.look` pictures are retained **during** the run (older ones are dropped as the run goes and counted in `engine_info.pictures_dropped`), not only in the answer.
 - Per-call caps still apply inside a program: one `shapes` call carries at most 200 items, one `draw` at most 200 strokes, and so on. Batch up to the cap, then chunk (see the bulk-edit example).
 - Every answer carries `engine_info.budgets` with the exact numbers for that run (source/library chars, timeout, calls, output, heap, RSS, memory, session, pictures, workers); trust it over any remembered figure.
 - Memory: 256 KiB of JSON. TS session: 64 MiB saved. TS workers run on a bounded pool (default 4, `CRTALO_SCRIPT_WORKERS` 1-8): independent drawings run in parallel in the pool, runs for one drawing serialize. Under Node the worker heap flag (default 128 MiB) is enforced; under Bun the host RSS watchdog (default 512 MiB, Linux `/proc` only) stops an over-limit worker, which fails the run rolled back and starts fresh next time. On non-Linux hosts there is no RSS polling (`peak_rss_bytes` is `null`). The Rust engine uses its own 128 MiB heap cap and no worker pool.
+
+### Time limits and background runs
+
+**Per call.** Every `script` call runs under one time limit. The default is 20 seconds. `timeout_ms` on the call sets another, as a whole number of milliseconds from 1 to 120000; anything else (0, a longer value, a fraction, a string) is refused by name and nothing runs. The answer's `engine_info.timeout_ms` (also `engine_info.budgets.timeout_ms`) reports the limit that run had. The limit is the same on both engines.
+
+```json
+{"id": "<drawing>", "revision": 4, "timeout_ms": 60000, "code": "for (const n of ['a', 'b', 'c']) canvas.shapes({shapes: [{id: n, kind: 'rect', at: [0, 0], box: [80, 50]}]}); return canvas.ids()"}
+```
+
+Editor and live runs (Ask AI, and chats in an open window) keep the 20-second default and may only shorten it with `timeout_ms`. They hold their window's turn while they run, and the live socket and the pen wait only so long, so a longer run would be discarded whenever the pen is used meanwhile.
+
+**Background runs (headless drawings only).** A run that will take longer than a call should, starts as a background job:
+
+```json
+{"id": "<drawing>", "revision": 4, "background": true, "max_seconds": 180, "on_error": "keep", "code": "const parts = ['head', 'body', 'legs']; const made = []; for (const name of parts) { canvas.shapes({shapes: [{id: name, kind: 'rect', at: [made.length * 200, 0], box: [160, 90], label: name}]}); made.push(name); } return {made, shapes: canvas.ids().length};"}
+```
+
+The call answers at once with `{"status": "running", "job": "<drawing>", ...}`. The job id is the drawing's id. Poll it from a service-level run, with no `id`, using `crtalo.wait` (or `crtalo.job({job_id})` for its status alone):
+
+```js
+// Service-level run: wait up to 60 s for the job; call again while the record still says running.
+return crtalo.wait({id: '<drawing>', seconds: 60})
+```
+
+`crtalo.wait` returns when the job is no longer running (at most 60 seconds per call; call it again if it is still running). The finished job's `result` is the normal script answer: `ok`, `value` (here `{made, shapes}`), `logs`, `warnings`, `revision`, `kept` or `rolled_back`, and `engine_info`. Its `status` is `succeeded` when the program ran to its end, and `failed` otherwise, with `result.error` saying why. A handoff ends a background run the same way: the job `succeeds` and `result.status` is `needs_decision`.
+
+- `max_seconds` is the run's whole limit, from 1 to 300 seconds (default 120); host time counts against it as it does in a call. `timeout_ms` is refused with a background run.
+- `preview: true` is refused with a background run: a preview saves nothing to wait for.
+- **While it runs**, the drawing takes reads: `get_state`, `look` and `inspect` answer from the last saved revision, which does not include the run's edits yet. Every write is refused at once, with an error that names the job (`background script job <drawing> is running`). Do not retry the write in a loop: wait for the job, or cancel it, and then write from the revision the job left.
+- A background run uses one script worker like any run; when all workers are busy it is refused, and nothing changes. A drawing open in a window cannot run one.
+- **Cancel:** `{"cancel": "<drawing>"}` (the job id, with no other field) stops the run. The program stops at its next canvas call, which answers with a "cancelled" error, so the program ends as a failure, and `on_error` decides what is kept, exactly as for any other error: `keep` saves what ran before the cancel, `rollback` restores the drawing. A program that makes no canvas call at all cannot reach its next call, so it is stopped 5 seconds after the cancel and rolled back (on the TypeScript engine; the Rust fallback runs such a program to its limit). Cancelling a job that has already finished is refused.
+- A run is saved once, at its end, as one revision, through the same path as any other run. If the service restarts while the run goes, the job is marked failed and nothing from it is saved; run the script again.
 
 ### When something fails
 
@@ -164,7 +196,7 @@ Failures keep their warnings, tagged `when`: `"current"` when the warning still 
 3. **Colour early.** Line art alone is hard to judge; a flat colour pass shows what reads as what.
 4. **Correct, do not redraw.** Fix what the look shows with small edits in the next call: `canvas.erase({ ids: ['bucket', 'arm2'] })` or `canvas.erase({ in: [x, y, w, h] })` to rub something out, then draw just that part again; `canvas.revise({ move, scale, rotate, replace, style })` to adjust in place. Erase answers the ids it removed. Colour areas from `fill` are their own elements in the outline's group: erase the **group** (`canvas.erase({ ids: ['dust'] })`) to remove outlines and their colour together; erasing only an outline leaves its colour behind.
 5. **If a call fails half way,** read `error.location`, fix that line, and run only what had not run yet.
-6. Repeat 2–5 until it looks right, then `finish` and `export` with the normal tools.
+6. Repeat 2–5 until it looks right, then end the program with `canvas.finish({summary})` and export in a service-level run with `crtalo.export`.
 
 ## Check, correct and hand off
 
@@ -243,11 +275,11 @@ canvas.spec.set({ checks: [
 return canvas.spec.check();
 ```
 
-The checklist is saved with the drawing in the same transaction as the run. `finish` then answers `finished: false` with a blocking `spec_failed` warning that names each failed check, until they pass. Fix the drawing, or name `spec_failed` in `accept` to keep it on purpose.
+The checklist is saved with the drawing in the same transaction as the run, and a background run saves it the same way. `finish` (`canvas.finish` in a program, or the tool) then answers `finished: false` with a blocking `spec_failed` warning that names each failed check, until they pass. Fix the drawing, or name `spec_failed` in `accept` to keep it on purpose.
 
 ### Ask the model when the program cannot decide
 
-A returned `canvas.handoff(...)` ends the run as `needs_decision`. The edits before it are kept. The answer carries `question`, `findings`, `tried`, the number of `crops`, and a picture of each crop only. Call `script` again with the choice.
+A returned `canvas.handoff(...)` ends the run as `needs_decision`. The edits before it are kept. The answer carries `question`, `findings`, `tried`, the number of `crops`, and a picture of each crop only. A background job that hands off stores the same status in its `result`. Call `script` again with the choice.
 
 ```js-example=checks-handoff
 const report = canvas.inspect({ min_severity: 'blocking' });
@@ -323,18 +355,18 @@ Two more things are kept with the drawing whatever the engine:
 - **`memory`**: `memory.set(key, value)`, `memory.get(key)` (`null` when missing), `memory.delete(key)`, `memory.all()`. Any JSON, up to 256 KB, kept with the drawing.
 - **`clear`**: `{clear: ["memory", "library", "declarations"]}` clears those saved pieces with the run's checkpoint (a rolled-back run clears nothing, and the answer echoes `clear_persisted`). Code may be omitted for a clear-only call. A run that changes only sidecars still moves the revision, so older revisions cannot apply over it.
 - **Failures keep their warnings**: a failed answer carries the run's `warnings` (tagged `when: "current"` for a kept or successful run, `"historical"` for a rolled-back one) and `caught_errors` for tool errors the program caught. Every answer carries `engine_info` (engine and API versions, run and queue durations, call counts, session and memory sizes, and every budget). At most the latest six `canvas.look` pictures are retained during a run.
-- **`preview: true`**: dry-runs the program and saves nothing (drawing, sidecars, review and preview images all unchanged); the answer carries added/modified/deleted ids, warnings, before/after pictures and a `preview_token`. Apply that exact result with the `apply_preview` tool (or a `script` call with only `apply_preview` set to the token): it runs no code again, works once, and is refused as stale once the drawing, its file or its script sidecars have moved. A preview needs `on_error: "rollback"`.
+- **`preview: true`**: dry-runs the program and saves nothing (drawing, sidecars, review and preview images all unchanged); the answer carries added/modified/deleted ids, warnings, before/after pictures and a `preview_token`. Apply that exact result with `crtalo.preview.apply({id, preview_token})` in a service-level run (or a `script` call with only `apply_preview` set to the token): it runs no code again, works once, and is refused as stale once the drawing, its file or its script sidecars have moved. A preview needs `on_error: "rollback"`.
 
   ```js
   // script with preview: true and on_error: "rollback" - revision unchanged, nothing saved
   canvas.shapes({ shapes: [{ id: 'pv1', kind: 'rect', at: [1150, 800], box: [80, 40], label: 'Previewed' }] });
   // reply: {preview: true, revision: <current>, after_revision: <current + 1>, added: ['pv1'], preview_token: '...', ...}
-  // then the normal apply_preview tool (no code runs again):
-  // {"id": "<drawing>", "preview_token": "<token from the reply>"}  ->  new revision = after_revision
+  // then, in a service-level run (no code runs again):
+  // crtalo.preview.apply({id: '<drawing>', preview_token: '<token from the reply>'})  ->  new revision = after_revision
   ```
 
   Tokens live 15 minutes, at most four per drawing, apply exactly once to their own drawing, and go stale (and are discarded) if the revision, file bytes or sidecars move first; `discard: true` deletes one without applying. Applying needs no `CRTALO_SCRIPT`, but creating a script preview does.
-- **Drawings open in a window, and the editor Ask AI agent**: a `script` call delegates to that window's scoped runner; agent runs there (Ask AI, live chats) script by default and are turned off only by an explicit off value (`CRTALO_SCRIPT=0`, `false` or `off`) in the window process - the headless service listing the tool is not enough on its own, and a turned-off window refuses at once, never queues. The editor Ask AI agent lists no direct tools: `script` is its only tool. Its programs get `canvas.*` (including `canvas.set_mode`, `canvas.generate_image` and `canvas.finish`, the last call) and `crtalo.skill(file)`; generation is for the editor agent's own run only, as its direct tool was. Scoped runs take no drawing `id`, check `revision` only when one is given, default to `on_error: "rollback"` (stricter than headless), and keep `library`/`memory`/declarations in memory for that job only - they die with the job and are never written to sidecars. Files cannot be read inside a scoped script, and there is no generation, export, open, finish or recursive `script`. `preview: true` and `apply_preview` on a window drawing are refused at the headless gate instead of delegated (previews are headless-only).
+- **Drawings open in a window, and the editor Ask AI agent**: a `script` call delegates to that window's scoped runner; agent runs there (Ask AI, live chats) script by default and are turned off only by an explicit off value (`CRTALO_SCRIPT=0`, `false` or `off`) in the window process - the headless service listing the tool is not enough on its own, and a turned-off window refuses at once, never queues. The editor Ask AI agent lists no direct tools: `script` is its only tool. Its programs get `canvas.*` (including `canvas.set_mode`, `canvas.generate_image` and `canvas.finish`, which is the last call) and `crtalo.skill(file)`; generation is for the editor agent's own run only, as its direct tool was. Scoped runs take no drawing `id`, check `revision` only when one is given, default to `on_error: "rollback"` (stricter than headless), and keep `library`/`memory`/declarations in memory for that job only - they die with the job and are never written to sidecars. Files cannot be read inside a scoped script, and there is no export, open, background job or recursive `script`. `preview: true` and `apply_preview` on a window drawing are refused at the headless gate instead of delegated (previews are headless-only).
 
 ### Worked session and recovery
 
@@ -373,15 +405,15 @@ canvas.shapes({shapes:[card('four',350,'Fourth')]});
 return {palette, ids:canvas.ids()};
 ```
 
-If it says `rolled_back: true`, the third call saved nothing: correct the failed operation and rerun the necessary work with the unchanged revision. (Each successful `card` shapes call above is one mutating inner call, so each moves the revision by exactly one.) In this example `three` and `four` intentionally overlap the first two cards so the recovery is easy to see in `ids`; move them to different positions for a finished layout. Finish and export using the normal tools.
+If it says `rolled_back: true`, the third call saved nothing: correct the failed operation and rerun the necessary work with the unchanged revision. (Each successful `card` shapes call above is one mutating inner call, so each moves the revision by exactly one.) In this example `three` and `four` intentionally overlap the first two cards so the recovery is easy to see in `ids`; move them to different positions for a finished layout. Finish with `canvas.finish({summary})` in a program, and export with `crtalo.export` in a service-level run.
 
 ## Worked examples
 
-Unless stated otherwise, each example starts with `return crtalo.open({...})` (a service-level run) at the size given, then one drawing `script` call. The examples below are the earlier direct-call form; a later pass rewrites them as script-only programs.
+Every example is a JavaScript program for the `script` tool. Each one starts from `return crtalo.open({...})` (a service-level run) at the size given, then runs as one drawing `script` call with the returned `id` and `revision`.
 
 ### (a) Five-step flowchart with bound arrows
 
-canvas_open with `size: [1200, 800]`.
+Open it with `crtalo.open({title: 'Fulfilment', mode: 'diagram', size: [1200, 800]})`.
 
 ```js
 const steps = ["Order received", "Check stock", "Pack", "Ship", "Delivered"];
@@ -394,7 +426,7 @@ return { shapes: shapes.length, arrows: arrows.length };
 
 ### (b) Four-slide presentation
 
-canvas_open with `size: [5600, 800]`, so the four 1280 by 720 frames fit with their gaps.
+Open it with `crtalo.open({title: 'Deck', size: [5600, 800]})`, so the four 1280 by 720 frames fit with their gaps.
 
 ```js
 const titles = ["Why now", "The plan", "Costs", "Next steps"];
@@ -420,7 +452,7 @@ return { slides: slots.length, revision_note: look.note };
 
 ### (c) Architecture: lanes and a database, from a data array
 
-canvas_open with `size: [1280, 800]`. Lanes come first, so they sit behind their children.
+Open it with `crtalo.open({title: 'Architecture', mode: 'diagram', size: [1280, 800]})`. Lanes come first, so they sit behind their children.
 
 ```js
 const tiers = [

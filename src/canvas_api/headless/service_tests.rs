@@ -479,3 +479,136 @@ fn after_a_stale_revision_reads_still_run_and_writes_and_saves_are_refused() {
     registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_service_level_run_takes_its_own_limit_and_refuses_a_background_job_on_both_engines() {
+    // timeout_ms applies to service-level runs as well as drawing runs (script_limits.rs).
+    registry::force_surface(Some(Surface::Script));
+    let root = scratch("service-limits");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let (answer, error) = script(&s, json!({"code": "while (true) {}", "timeout_ms": 300}));
+        assert!(error, "{engine}: {answer}");
+        assert_eq!(
+            answer["error"]["kind"], "TimeoutExceeded",
+            "{engine}: {answer}"
+        );
+        assert_eq!(
+            answer["engine_info"]["timeout_ms"], 300,
+            "{engine}: {answer}"
+        );
+
+        let (refused, error) = script(&s, json!({"code": "return 1", "timeout_ms": 120001}));
+        assert!(error, "{engine}: {refused}");
+        assert!(
+            refused.to_string().contains("from 1 to 120000"),
+            "{engine}: {refused}"
+        );
+
+        // A background job is a drawing's job record, so a service-level run cannot start one.
+        let (refused, error) = script(&s, json!({"code": "return 1", "background": true}));
+        assert!(error, "{engine}: {refused}");
+        assert!(
+            refused.to_string().contains("needs a drawing id"),
+            "{engine}: {refused}"
+        );
+    });
+    registry::force_surface(None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_background_job_is_started_and_polled_from_a_service_level_script_alone() {
+    // The script-only agent's loop: start a job with a drawing run (background: true), then poll it from
+    // a service-level run with crtalo.wait, which answers the job's record once it has finished.
+    registry::force_surface(Some(Surface::Script));
+    let root = scratch("service-poll");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let opened = value_of(&s, "return crtalo.open({title: 'Poll', mode: 'diagram'})");
+        let id = opened["id"].as_str().expect("an id").to_owned();
+        let revision = opened["revision"].clone();
+
+        let (started, error) = script(
+            &s,
+            json!({
+                "id": id,
+                "revision": revision,
+                "background": true,
+                "code": "for (let i = 0; i < 20; i++) { canvas.shapes({shapes: [{id: 'p' + i, kind: 'rect', at: [i * 40, 0], box: [30, 20]}]}); } return 42"
+            }),
+        );
+        assert!(
+            !error && started["status"] == "running",
+            "{engine}: {started}"
+        );
+        assert_eq!(started["job"], json!(id), "{engine}: {started}");
+
+        let polled = value_of(
+            &s,
+            &format!(
+                "for (let i = 0; i < 30; i++) {{ const job = crtalo.wait({{id: '{id}', seconds: 2}}); if (job.status !== 'running') return job; }} return {{status: 'still running'}};"
+            ),
+        );
+        assert_eq!(polled["status"], "succeeded", "{engine}: {polled}");
+        assert_eq!(polled["result"]["value"], 42, "{engine}: {polled}");
+        assert!(
+            polled["result"]["revision"].as_u64() > revision.as_u64(),
+            "{engine}: the job's edits were saved: {polled}"
+        );
+        let read = value_of(&s, &format!("return crtalo.job({{job_id: '{id}'}}).status"));
+        assert_eq!(
+            read, "succeeded",
+            "{engine}: crtalo.job reads the same record"
+        );
+    });
+    registry::force_surface(None);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_script_finish_applies_the_saved_checklist_gate_on_both_engines() {
+    // canvas.finish inside a program is the same finish as the tool's: the checklist it saved
+    // refuses it with spec_failed until the checks pass (finish_warnings in script_spec.rs).
+    registry::force_surface(Some(Surface::Script));
+    let root = scratch("finish-gate");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let opened = value_of(&s, "return crtalo.open({title: 'Gate', mode: 'diagram'})");
+        let id = opened["id"].as_str().expect("an id").to_owned();
+        let revision = opened["revision"].clone();
+
+        let (first, error) = script(
+            &s,
+            json!({
+                "id": id,
+                "revision": revision,
+                "on_error": "rollback",
+                "code": "canvas.shapes({shapes:[{id:'a', kind:'rect', at:[40,40], box:[160,70], label:'Start'}]}); canvas.spec.set({checks:[{check:'ids_exist', ids:['missing']}]}); return canvas.finish({summary:'gated'})"
+            }),
+        );
+        assert!(!error && first["ok"] == true, "{engine}: {first}");
+        assert_eq!(first["value"]["finished"], false, "{engine}: {first}");
+        assert!(
+            first["value"].to_string().contains("spec_failed"),
+            "{engine}: {first}"
+        );
+
+        let (second, error) = script(
+            &s,
+            json!({
+                "id": id,
+                "revision": first["revision"].clone(),
+                "on_error": "rollback",
+                "code": "canvas.spec.set({checks:[{check:'ids_exist', ids:['a']}]}); return canvas.finish({summary:'gated'})"
+            }),
+        );
+        assert!(!error && second["ok"] == true, "{engine}: {second}");
+        assert!(
+            !second["value"].to_string().contains("spec_failed"),
+            "{engine}: the passing checklist still gates: {second}"
+        );
+    });
+    registry::force_surface(None);
+    let _ = fs::remove_dir_all(&root);
+}

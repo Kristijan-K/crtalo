@@ -123,19 +123,31 @@ fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, 
     script_service::payload(reply)
 }
 
-/// A service-level run: the `script` tool with no drawing id. It takes `code` only; a program that
-/// needs a drawing gives its id, or reaches the drawing through crtalo.* functions.
+/// A service-level run: the `script` tool with no drawing id. It takes `code` and `timeout_ms` only; a
+/// program that needs a drawing gives its id, or reaches the drawing through crtalo.* functions. A
+/// background job is a drawing's (its record is the drawing's), so it is refused here.
 pub(super) fn run(s: &Service, args: &Value, client: &str) -> Result<Value, Value> {
     let Some(map) = args.as_object() else {
         return Err(failure("arguments must be an object"));
     };
     for key in map.keys() {
-        if key != "code" {
-            return Err(failure(format!(
-                "{key} needs a drawing: a script without id is a service-level run, which takes code only. Give the drawing id to run against a drawing; inside the program, crtalo.* functions reach the service."
-            )));
+        match key.as_str() {
+            "code" | "timeout_ms" => {}
+            "background" | "max_seconds" => {
+                return Err(failure(format!(
+                    "{key} needs a drawing id: a background job is the drawing's job, so it is started with id. A service-level run answers when its program ends; poll a job you started with crtalo.wait({{id}}) from here."
+                )));
+            }
+            _ => {
+                return Err(failure(format!(
+                    "{key} needs a drawing: a script without id is a service-level run, which takes code and timeout_ms only. Give the drawing id to run against a drawing; inside the program, crtalo.* functions reach the service."
+                )));
+            }
         }
     }
+    // The same limit an interactive drawing run gets (script_limits::timeout_ms), checked before the run.
+    let timeout_ms =
+        crate::canvas_api::script_limits::timeout_ms(map.get("timeout_ms")).map_err(failure)?;
     let code = match map.get("code") {
         Some(Value::String(code)) => code.as_str(),
         _ => {
@@ -160,7 +172,11 @@ pub(super) fn run(s: &Service, args: &Value, client: &str) -> Result<Value, Valu
     let mut draft = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
     let mut none = NoDrawing;
     let mut host = WithServices::new(&mut none, s, client);
-    let outcome = script::run_in(&mut draft, code, &context, &mut host);
+    let budget = script::Budget {
+        timeout_ms,
+        cancel: None,
+    };
+    let outcome = script::run_budgeted(&mut draft, code, &context, &mut host, &budget, None);
     let mut answer = script::tool_result(&outcome, 0);
     if let Some(map) = answer.value.as_object_mut() {
         map.remove("revision");

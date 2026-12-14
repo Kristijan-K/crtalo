@@ -1118,14 +1118,18 @@ pub(crate) fn script_tool_entry(profile: Profile) -> Tool {
             title: "Run a JavaScript program",
             read_only: false,
             destructive: false,
-            description: r##"Run a JavaScript program. This is the only tool: every drawing action and every service action is a function the program calls. With id and revision the program runs against that drawing as one transaction: drawing tools are canvas.<tool>(args) with the tool's own arguments minus id and revision (canvas.shapes({shapes:[...]}), canvas.draw, canvas.fill, canvas.revise, canvas.look({}), canvas.inspect({}), canvas.state(), canvas.query(filters), canvas.element(id), canvas.ids(), canvas.erase({ids} or {in:[x,y,w,h]}), canvas.finish({summary}), which checks the drawing and says what is still wrong). Each returns the tool's result and throws a catchable Error on failure. Without id it is a service-level run: crtalo.* and layout.* only, no drawing and no revision. Service functions: crtalo.open({title,brief,folder,size,mode,...}), crtalo.list({query}), crtalo.import_copy({path}), crtalo.create_drawing({plan}), crtalo.job({job_id}), crtalo.wait({id,seconds}), crtalo.export({id,format,...}), crtalo.open_in_editor({id}), crtalo.preview.apply({id,preview_token}), crtalo.preview.discard({id,preview_token}), crtalo.stamps(), crtalo.stamp_add({id,...}), crtalo.skill('hand-drawing.md'). A function with an outside effect (open, export, import, create, open_in_editor, preview apply or discard, stamp_add) is refused inside a drawing run, because a rollback could not undo it: run it in its own script without id. Layout helpers draw nothing: layout.row, column, grid, center, stack, wrap, distribute, fit, flow, tree, graph, radial, measureText, avoidCollisions, routeOrthogonal. The answer carries the return value, logs (console.log), warnings, caught_errors and engine_info (engine, versions, durations, budgets). A drawing run's library (helpers kept with the drawing) and memory (memory.get/set/delete/all) persist with it; reset:true starts a fresh session, and clear:["memory","library","declarations"] clears granularly. A failure rolls back unless on_error is keep; check kept and rolled_back, then fix the failing line and run the rest with the latest revision. preview:true (with on_error rollback) saves nothing and returns a preview_token for crtalo.preview.apply. No timers, fetch or imports; 20 s, 2000 calls. Example: const slots = layout.row({count:3, at:[40,100], size:[160,80], gap:60}); return canvas.shapes({shapes: slots.map((s,i) => ({...s, id:'step'+i, kind:'rect', label:'Step '+(i+1)}))})"##,
+            description: r##"Run a JavaScript program. This is the only tool: every drawing action and every service action is a function the program calls. With id and revision the program runs against that drawing as one transaction: drawing tools are canvas.<tool>(args) with the tool's own arguments minus id and revision (canvas.shapes({shapes:[...]}), canvas.draw, canvas.fill, canvas.revise, canvas.look({}), canvas.inspect({}), canvas.state(), canvas.query(filters), canvas.element(id), canvas.ids(), canvas.erase({ids} or {in:[x,y,w,h]}), canvas.finish({summary}), which checks the drawing and says what is still wrong). Each returns the tool's result and throws a catchable Error on failure. Without id it is a service-level run: crtalo.* and layout.* only, no drawing and no revision. Service functions: crtalo.open({title,brief,folder,size,mode,...}), crtalo.list({query}), crtalo.import_copy({path}), crtalo.create_drawing({plan}), crtalo.job({job_id}), crtalo.wait({id,seconds}), crtalo.export({id,format,...}), crtalo.open_in_editor({id}), crtalo.preview.apply({id,preview_token}), crtalo.preview.discard({id,preview_token}), crtalo.stamps(), crtalo.stamp_add({id,...}), crtalo.skill('hand-drawing.md'). A function with an outside effect (open, export, import, create, open_in_editor, preview apply or discard, stamp_add) is refused inside a drawing run, because a rollback could not undo it: run it in its own script without id. Layout helpers draw nothing: layout.row, column, grid, center, stack, wrap, distribute, fit, flow, tree, graph, radial, measureText, avoidCollisions, routeOrthogonal. The answer carries the return value, logs (console.log), warnings, caught_errors and engine_info (engine, versions, durations, budgets). A drawing run's library (helpers kept with the drawing) and memory (memory.get/set/delete/all) persist with it; reset:true starts a fresh session, and clear:["memory","library","declarations"] clears granularly. A failure rolls back unless on_error is keep; check kept and rolled_back, then fix the failing line and run the rest with the latest revision. preview:true (with on_error rollback) saves nothing and returns a preview_token for crtalo.preview.apply. No timers, fetch or imports; 20 s by default (timeout_ms up to 120000), 2000 calls. With id and background:true the program runs as a job of up to 300 s (max_seconds): wait polls it, cancel stops it. Example: const slots = layout.row({count:3, at:[40,100], size:[160,80], gap:60}); return canvas.shapes({shapes: slots.map((s,i) => ({...s, id:'step'+i, kind:'rect', label:'Step '+(i+1)}))})"##,
             schema: object(
                 &[],
                 json!({
-                    "id": text("Drawing id. Omit it for a service-level run (crtalo.* and layout.* only)"),
+                    "id": text("Drawing id. Omit it for a service-level run (crtalo.* and layout.* only); not with cancel"),
                     "revision": {"type":"integer","description":"Latest revision of the drawing; required with id"},
                     "code": {"type":"string","maxLength":200000,"description":"JavaScript program, at most 200000 characters; required unless library or clear is given (a service-level run takes code only)"},
                     "library": {"type":"string","maxLength":100000,"description":"Helper functions kept with the drawing and run when a session is built (drawing runs only)"},
+                    "timeout_ms": {"type":"integer","minimum":1,"maximum":120000,"description":"Run limit in ms (default 20000); a service-level run takes it too"},
+                    "background": {"type":"boolean","description":"With id: run as a job; answers running, job = the drawing id, and wait polls it"},
+                    "max_seconds": {"type":"integer","minimum":1,"maximum":300,"description":"Background limit in seconds (default 120)"},
+                    "cancel": {"type":"string","description":"A background job id to stop (the only argument then)"},
                     "reset": {"type":"boolean","description":"start a fresh session: drop the top-level declarations kept from earlier calls"},
                     "preview": {"type":"boolean","description":"dry-run: save nothing; reply carries added/modified/deleted ids, warnings, before/after pictures and a preview_token to apply with crtalo.preview.apply (requires on_error rollback)"},
                     "clear": {"type":"array","items":{"type":"string","enum":["memory","library","declarations"]},"description":"Granular clears saved with this run's checkpoint (drawing runs only). A rolled-back run clears nothing; code may be omitted for a clear-only call"},
@@ -1160,6 +1164,7 @@ fn script_tool_scoped() -> Tool {
             &[],
             json!({
                 "revision": {"type":"integer","description":"The draft revision from get_state or the last call; when given it must match, or nothing runs"},
+                "timeout_ms": {"type":"integer","minimum":1,"maximum":20000,"description":"Run time limit in milliseconds (default 20000; an editor or live run may only shorten it)"},
                 "code": {"type":"string","maxLength":200000,"description":"JavaScript program, at most 200000 characters; required unless library or clear is given"},
                 "library": {"type":"string","maxLength":100000,"description":"Helper functions kept for this job only and run when a session is built; empty string clears them for this job"},
                 "reset": {"type":"boolean","description":"Start a fresh session for this job: drop declarations kept from earlier calls in this job"},
@@ -1495,36 +1500,44 @@ mod tests {
         // shape, while the_editor_lists_script_first_tools test pins the
         // small advertised set exactly. Stamp palettes add about 400 bytes: revise's recolor
         // key and place's colors field, so the headless caps grew by 500 bytes.
+        // Measured after the script-only cutover (2026-12-14), the serialized tool list in bytes:
+        // the script-only default (what an agent gets) 4,611 with scripting on and off, since `script`
+        // is listed either way and fails closed when off; the editor's script-first list 12,669; the
+        // explicit full surface (CRTALO_MCP_PROFILE=full, the bench) 63,166 with scripting off and
+        // 67,776 on, where the script entry is the 4,610-byte delta. The caps below hold these
+        // shapes with headroom; none was raised. The services (crtalo.*) and the checks (canvas.*
+        // toolkit) are described inside the script entry, not listed as tools, so they cost bytes only
+        // in its description.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 53_000, "{}", size(Profile::Editor));
-        // The explicit full surface (CRTALO_MCP_PROFILE=full, the bench) carries the longer script
-        // description: the canvas.* and crtalo.* forms, the service-level rules and the examples.
-        // Raised from 63,500 for that text (about 3,600 bytes), and no further.
-        assert!(
-            size(Profile::Headless) <= 68_000,
-            "{}",
-            size(Profile::Headless)
-        );
-        // The default surface lists one tool, so its list is a small fraction of either cap.
         crate::canvas_api::registry::force_surface(Some(
-            crate::canvas_api::registry::Surface::Script,
+            crate::canvas_api::registry::Surface::Full,
         ));
-        let script_only = size(Profile::Headless);
+        crate::canvas_api::script::force_enabled(Some(false));
+        let full_off = size(Profile::Headless);
+        crate::canvas_api::script::force_enabled(Some(true));
+        let full_on = size(Profile::Headless);
+        crate::canvas_api::script::force_enabled(None);
         crate::canvas_api::registry::force_surface(None);
         assert!(
-            script_only < 9_000,
-            "the script-only list is {script_only} bytes"
+            full_off <= 68_000,
+            "full surface, scripting off: {full_off}"
         );
-        // With the script tool listed, its entry (jshelpers layout guidance, clear,
-        // engine_info and preview fields) adds roughly 5,000 measured bytes over the bare list;
-        // the cap below is that merged shape plus headroom (components adds ~4,500).
-        crate::canvas_api::script::force_enabled(Some(true));
-        let with_script = size(Profile::Headless);
-        crate::canvas_api::script::force_enabled(None);
-        assert!(
-            with_script <= 68_500,
-            "headless tools with script: {with_script}"
-        );
+        assert!(full_on <= 69_000, "full surface, scripting on: {full_on}");
+        // The default surface lists one tool, so its list is a small fraction of either cap.
+        for on in [true, false] {
+            crate::canvas_api::registry::force_surface(Some(
+                crate::canvas_api::registry::Surface::Script,
+            ));
+            crate::canvas_api::script::force_enabled(Some(on));
+            let script_only = size(Profile::Headless);
+            crate::canvas_api::script::force_enabled(None);
+            crate::canvas_api::registry::force_surface(None);
+            assert!(
+                script_only < 9_000,
+                "the script-only list (scripting {on}) is {script_only} bytes"
+            );
+        }
         for tool in tools(Profile::Headless) {
             assert_eq!(tool["inputSchema"]["type"], "object");
             assert!(tool["annotations"]["openWorldHint"] == false);
