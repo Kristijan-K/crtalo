@@ -517,6 +517,17 @@ return crtalo.wait({id: started.job, seconds: 60})
 
 To stop it, run `crtalo.jobs.cancel('<drawing>')` in a service-level run, then poll with `crtalo.wait` once more for the final answer. For a workspace's run, cancel with `crtalo.jobs.cancel('<workspace>')` and poll with `crtalo.workspace.status('<workspace>')`.
 
+Which call polls each kind of job, and which one stops it:
+
+| Job | Started by | Poll | Stop, or drop |
+|---|---|---|---|
+| A drawing's background run | `script` with `background: true`, or `crtalo.jobs.script` | `crtalo.wait({id: drawing})`; its status alone: `crtalo.job({job_id})` | `crtalo.jobs.cancel(drawing)`, or `script {cancel: job}` |
+| A workspace's background run | `script` with `workspace` and `background: true`, or `crtalo.jobs.script` with `workspace` | `crtalo.workspace.status(ws)` | `crtalo.jobs.cancel(ws)`, or `script {cancel: ws}` |
+| A recipe run | `crtalo.recipes.run` (a drawing, or with `workspace` a workspace) | `crtalo.wait` on the drawing; `crtalo.workspace.status` for a workspace | as for the run it started |
+| A video or GIF export | `crtalo.export` with `format: 'mp4'` or `'gif'` | `crtalo.wait({id: drawing})` | none: it renders to the end |
+| A drawing made from a plan | `crtalo.create_drawing({plan})` | `crtalo.wait({id})`, then `crtalo.job({job_id})` for its answer | none |
+| A paused run | `await crtalo.ask` in a drawing, workspace or background run | the waiting answer is the answer; a background run's `crtalo.wait` returns `status: "waiting"` | `script {resume: run, answer}` continues it; `script {cancel: run}` drops it |
+
 ## Pause and ask
 
 A drawing program can stop at a decision, ask the model, and continue from the answer on the same line with its variables, its helpers and its position intact. Only the TypeScript engine can do this (the default); the Rust fallback refuses `crtalo.ask` by name.
