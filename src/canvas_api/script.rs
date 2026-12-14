@@ -339,6 +339,18 @@ pub(crate) fn effective_engine() -> &'static str {
     }
 }
 
+/// Parses and compiles `code` on the engine a run would use, without running it: Err carries that engine's
+/// message. A script recipe is checked this way before it is saved (recipes/program.rs, headless/service_recipes.rs).
+pub(crate) fn check_syntax(code: &str) -> Result<(), String> {
+    match choose_engine() {
+        Engine::Ts(runtime) => script_ts::check(&runtime, code),
+        Engine::Rust(_) => Runtime::make()
+            .compile(code)
+            .map(|_| ())
+            .map_err(|diagnostic| diagnostic.message_lossy()),
+    }
+}
+
 /// CRTALO_SCRIPT_ENGINE, trimmed and lower case; empty when unset.
 #[cfg(not(test))]
 pub(crate) fn engine_setting() -> String {

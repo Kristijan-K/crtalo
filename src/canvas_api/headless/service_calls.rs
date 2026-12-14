@@ -10,6 +10,7 @@
 use super::super::Service;
 use super::dispatch::{drawing_call, session};
 use super::persistence::{failure, result};
+use super::{service_jobs, service_recipes};
 use crate::canvas_api::registry::SessionKind;
 use crate::canvas_api::script_service;
 use crate::canvas_api::{
@@ -118,6 +119,14 @@ fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, 
         "stamps" => result(session(s, SessionKind::Stamps, args, client)),
         "stamp_add" => result(drawing_call(s, "stamp_add", args)),
         "skill" => return script_service::skill(args),
+        "jobs.script" => return service_jobs::script(s, args, client),
+        "jobs.cancel" => return service_jobs::cancel(args),
+        "jobs.list" => return service_jobs::list(s, args),
+        "recipes.save" => return service_recipes::save(s, args, client),
+        "recipes.list" => return service_recipes::list(args),
+        "recipes.get" => return service_recipes::get(args),
+        "recipes.delete" => return service_recipes::delete(args),
+        "recipes.run" => return service_recipes::run(s, args, client),
         other => return Err(format!("crtalo.{other} is not a Crtalo function")),
     };
     script_service::payload(reply)

@@ -9,6 +9,8 @@
 //! - service_calls: service-level script runs and the crtalo.<name> functions.
 //! - script_jobs: background script runs (`background: true`): their job record, the busy refusal
 //!   of writes while one runs, cancellation, and the one save at the end.
+//! - service_jobs: the crtalo.jobs.* functions (start, cancel, list background script jobs).
+//! - service_recipes: saved script recipes (crtalo.recipes.*) and `script {recipe, params}`.
 //! - export_orch: still and video exports of a drawing at one revision.
 //! - dispatch: the tool_as routing table and the shared one-drawing call path.
 //! - preview: dry-run previews of one edit and their token-bound apply.
@@ -39,6 +41,10 @@ mod script_jobs;
 mod script_tx;
 #[path = "headless/service_calls.rs"]
 mod service_calls;
+#[path = "headless/service_jobs.rs"]
+mod service_jobs;
+#[path = "headless/service_recipes.rs"]
+mod service_recipes;
 
 #[cfg(test)]
 #[path = "headless/components_tests.rs"]
@@ -52,6 +58,9 @@ mod project_tests;
 #[cfg(test)]
 #[path = "headless/script_jobs_tests.rs"]
 mod script_jobs_tests;
+#[cfg(test)]
+#[path = "headless/service_recipes_tests.rs"]
+mod service_recipes_tests;
 #[cfg(test)]
 #[path = "headless/service_tests.rs"]
 mod service_tests;

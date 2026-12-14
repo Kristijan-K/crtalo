@@ -671,6 +671,76 @@ pub(super) fn run(
     outcome
 }
 
+/// How long a check waits for the engine's answer before it calls the engine silent.
+const CHECK_WAIT: Duration = Duration::from_secs(15);
+
+/// Parses and compiles `code` on the TypeScript engine without running it (the protocol's `check` message), so a
+/// recipe is refused before it is saved when this engine would fail it. It takes a free worker and never waits
+/// for one: a background job may hold every worker for minutes, and a save should say so at once. Err carries the
+/// engine's message.
+pub(crate) fn check(runtime: &Path, code: &str) -> Result<(), String> {
+    let bundle = bundle_file()?;
+    let claimed = try_slot().ok_or_else(|| {
+        "all script workers are busy, and a check needs one. Try again when a run finishes"
+            .to_owned()
+    })?;
+    let answer = {
+        let mut guard = claimed.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let (answer, broken) = match ensure(&mut guard, runtime, &bundle) {
+            Ok(process) => ask_check(process, code),
+            Err(e) => (Err(e), false),
+        };
+        // A worker that went silent or could not be written to is stopped; the next check starts another.
+        if broken && let Some(process) = guard.take() {
+            process.stop();
+        }
+        answer
+    };
+    claimed.settle();
+    drop(claimed);
+    answer
+}
+
+/// Sends one check and waits for its `checked` answer. The bool says the engine can no longer be used.
+fn ask_check(process: &mut EngineProcess, code: &str) -> (Result<(), String>, bool) {
+    process.runs += 1;
+    let number = process.runs;
+    let request = json!({"type": "check", "check": number, "code": code});
+    if write_line(process, &request, CHECK_WAIT).is_err() {
+        return (
+            Err("could not send the program to the script engine".into()),
+            true,
+        );
+    }
+    let deadline = Instant::now() + CHECK_WAIT;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match process.lines.recv_timeout(left) {
+            Ok(line) => {
+                let Some(message) = parse(&line) else {
+                    continue;
+                };
+                if message["type"] != "checked" || message["check"] != json!(number) {
+                    continue;
+                }
+                if message["ok"] == true {
+                    return (Ok(()), false);
+                }
+                let text = message["error"]["message"]
+                    .as_str()
+                    .unwrap_or("the program does not parse");
+                return (Err(text.to_owned()), false);
+            }
+            Err(_) => {
+                return (
+                    Err("the script engine did not answer the check".into()),
+                    true,
+                );
+            }
+        }
+    }
+}
+
 /// Sends the run, answers its calls until its done line, and returns the result, the logs, and whether the engine
 /// can no longer be used (it went silent, stopped or could not be written to), so the caller stops it.
 #[allow(clippy::too_many_arguments)]

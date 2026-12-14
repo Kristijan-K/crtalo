@@ -27,7 +27,9 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
     if args.get("id").is_none_or(Value::is_null) {
         return super::service_calls::run(s, args, client);
     }
-    let (id, mut rest) = split_id(args)?;
+    let (id, rest) = split_id(args)?;
+    // A saved script recipe runs as its program, with its parameters declared (service_recipes.rs).
+    let mut rest = super::service_recipes::expand(rest)?;
     // A background run holds its drawing: another program on it is refused at once, naming the job.
     super::script_jobs::refuse_while_running(s, &id, "script")?;
     let background = super::script_jobs::requested(&rest)?;

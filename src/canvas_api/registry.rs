@@ -785,6 +785,49 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
         tool: "read_skill",
         effect: Effect::ReadOnly,
     },
+    // Background jobs and saved script recipes (headless/service_jobs.rs, headless/service_recipes.rs). They are
+    // answered by the script tool's own service handlers, so each names `script`. Starting, cancelling, saving
+    // and deleting change something outside the drawing; listing and reading do not.
+    ServiceFn {
+        js: "jobs.script",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "jobs.cancel",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "jobs.list",
+        tool: "script",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "recipes.save",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "recipes.list",
+        tool: "script",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "recipes.get",
+        tool: "script",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "recipes.delete",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "recipes.run",
+        tool: "script",
+        effect: Effect::Outside,
+    },
 ];
 
 /// The service function names a run binds, in table order (`crtalo.<name>`, dotted for nested ones).
