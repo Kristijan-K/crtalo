@@ -54,7 +54,7 @@ Select a picture to show the image toolbar:
 - **Redact**: each drag adds a solid block. Export destroys the pixels under it.
 - **Spotlight**: dims everything outside a rectangle you drag, to 35% black.
 - **Reset** appears once the picture has a crop, a redaction or a spotlight, and removes them.
-- **Colours** (SVG pictures only, in the inspector): each colour the file uses is a swatch showing the colour it is drawn in. Press one, then pick from the palette or type a hex value; the picture is drawn in that colour on the canvas and in every export. The file itself is not changed, and **Reset colours** brings back its own colours. **Convert to shapes** replaces the picture with its shapes, scaled into the same box, grouped and in the colours it is drawn in; one Undo puts the picture back.
+- **Colours** (SVG pictures only, in the inspector): each colour the file uses is a swatch showing the colour it is drawn in. Press one, then pick from the palette or type a hex value; the picture is drawn in that colour on the canvas and in every export. A colour the file draws with transparency (such as `#ff000080` or `rgba(…)`) is listed by its hue, and a swap keeps that transparency. The file itself is not changed, and **Reset colours** brings back its own colours. **Convert to shapes** replaces the picture with its shapes, scaled into the same box, grouped and in the colours it is drawn in; one Undo puts the picture back.
 
 Pins, callouts, drawing over a picture and locking use the normal tools: the Pin tool (**N**), the Callout tool (**K**), the Pen, and the right-click menu's **Lock**. A picture traced by the MCP `picture` tool shows **Stop tracing** in its right-click menu, which restores its opacity and lock.
 

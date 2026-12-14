@@ -563,3 +563,165 @@ fn the_inspector_offers_colours_and_convert_only_for_an_svg_picture() {
         "nothing to reset yet"
     );
 }
+
+/// The colour text a recoloured SVG holds for one element's `fill`, as written.
+fn fill_of(out: &str, id: &str) -> String {
+    let tag = out
+        .split('<')
+        .find(|t| t.contains(&format!("id='{id}'")))
+        .unwrap_or_else(|| panic!("no element {id}: {out}"));
+    tag.split("fill='")
+        .nth(1)
+        .and_then(|rest| rest.split('\'').next())
+        .unwrap_or_else(|| panic!("no fill on {id}: {out}"))
+        .to_owned()
+}
+
+#[test]
+fn alpha_colours_are_read_as_their_opaque_hue() {
+    let found = colors(&svg("<rect fill='#ff000080' width='1' height='1'/>\
+         <rect fill='#f008' width='1' height='1'/>\
+         <rect fill='rgba(0,0,255,.5)' width='1' height='1'/>\
+         <rect fill='rgb(0 255 0 / 50%)' width='1' height='1'/>\
+         <rect fill='hsla(0, 100%, 50%, .5)' width='1' height='1'/>\
+         <rect fill='#00ffff' width='1' height='1'/>"));
+    for hex in ["#ff0000", "#0000ff", "#00ff00", "#00ffff"] {
+        assert!(has(&found, hex), "{hex}: {found:?}");
+    }
+    assert_eq!(found.len(), 4, "one swatch per hue: {found:?}");
+}
+
+#[test]
+fn alpha_is_kept_when_a_colour_is_swapped() {
+    let source = svg("<rect id='a' fill='#ff000080' width='1' height='1'/>\
+         <rect id='b' fill='#f008' width='1' height='1'/>\
+         <rect id='c' fill='rgba(255,0,0,.5)' width='1' height='1'/>\
+         <rect id='d' fill='rgb(255 0 0 / 50%)' width='1' height='1'/>\
+         <rect id='e' fill='hsla(0, 100%, 50%, .5)' width='1' height='1'/>");
+    let out = recolor(&source, &[swap("#ff0000", "#00ff00")]);
+    assert_eq!(fill_of(&out, "a"), "#00ff0080", "{out}");
+    assert_eq!(fill_of(&out, "b"), "#00ff0088", "{out}");
+    assert_eq!(fill_of(&out, "c"), "rgba(0, 255, 0, 0.5)", "{out}");
+    assert_eq!(fill_of(&out, "d"), "rgba(0, 255, 0, 0.5)", "{out}");
+    assert_eq!(fill_of(&out, "e"), "rgba(0, 255, 0, 0.5)", "{out}");
+    let found = colors(&out);
+    assert!(
+        has(&found, "#00ff00") && !has(&found, "#ff0000"),
+        "{found:?}"
+    );
+    assert!(
+        matches!(assets::sniff(out.as_bytes()), Ok(("svg", _))),
+        "the recoloured picture still passes the SVG checks"
+    );
+}
+
+#[test]
+fn an_opaque_colour_takes_the_alpha_of_an_alpha_swap_target() {
+    let out = recolor(
+        &svg("<rect id='a' fill='#ff0000' width='1' height='1'/>"),
+        &[swap("#ff0000", "#00ff0080")],
+    );
+    assert_eq!(fill_of(&out, "a"), "#00ff0080", "{out}");
+    let short = recolor(
+        &svg("<rect id='a' fill='#ff0000' width='1' height='1'/>"),
+        &[swap("#ff0000", "#0f08")],
+    );
+    assert_eq!(fill_of(&short, "a"), "#00ff0088", "{short}");
+}
+
+#[test]
+fn a_file_alpha_wins_over_the_alpha_of_the_swap_target() {
+    let out = recolor(
+        &svg("<rect id='a' fill='#ff000080' width='1' height='1'/>"),
+        &[swap("#ff0000", "#00ff00cc")],
+    );
+    assert_eq!(fill_of(&out, "a"), "#00ff0080", "{out}");
+}
+
+#[test]
+fn a_swap_to_an_alpha_colour_also_sets_the_root_for_black() {
+    let out = recolor(
+        &svg("<rect width='10' height='10'/>"),
+        &[swap("#000000", "#ff000080")],
+    );
+    assert!(out.contains("fill=\"#ff000080\""), "{out}");
+}
+
+#[test]
+fn hsl_colours_convert_to_their_channels() {
+    let found = colors(&svg("<rect fill='hsl(0 100% 50%)' width='1' height='1'/>\
+         <rect fill='hsl(240, 100%, 50%)' width='1' height='1'/>\
+         <rect fill='hsl(60, 100%, 50%)' width='1' height='1'/>\
+         <rect fill='hsl(120, 100%, 25%)' width='1' height='1'/>\
+         <rect fill='hsl(-120deg, 100%, 50%)' width='1' height='1'/>\
+         <rect fill='hsl(0, 0%, 50%)' width='1' height='1'/>\
+         <rect fill='hsl(1turn, 100%, 50%)' width='1' height='1'/>"));
+    for hex in ["#ff0000", "#0000ff", "#ffff00", "#008000", "#808080"] {
+        assert!(has(&found, hex), "{hex}: {found:?}");
+    }
+    assert!(
+        !found.iter().any(|c| c == "#00ff00"),
+        "a turn unit is not read, so it is left alone: {found:?}"
+    );
+}
+
+#[test]
+fn the_named_colours_are_the_full_css_list() {
+    assert_eq!(NAMED.len(), 148, "CSS Color Module 4 names");
+    let unique: std::collections::HashSet<&str> = NAMED.iter().map(|(n, _)| *n).collect();
+    assert_eq!(unique.len(), NAMED.len(), "no name is listed twice");
+    for (name, hex) in [
+        ("rebeccapurple", "#663399"),
+        ("papayawhip", "#ffefd5"),
+        ("lightgoldenrodyellow", "#fafad2"),
+        ("darkslategrey", "#2f4f4f"),
+        ("lightslategray", "#778899"),
+        ("aliceblue", "#f0f8ff"),
+        ("yellowgreen", "#9acd32"),
+    ] {
+        assert_eq!(named(name).as_deref(), Some(hex), "{name}");
+        let found = colors(&svg(&format!("<rect fill='{name}' width='1' height='1'/>")));
+        assert!(has(&found, hex), "{name} is read: {found:?}");
+    }
+    assert!(named("transparent").is_none(), "transparent is a keyword");
+}
+
+#[test]
+fn names_do_not_match_inside_other_words_or_references() {
+    let source = svg("<rect id='redbox' fill='none' width='1' height='1'/>\
+         <rect fill='url(#tan)' width='1' height='1'/>\
+         <rect fill='#red' width='1' height='1'/>\
+         <rect fill='tan()' width='1' height='1'/>\
+         <rect fill='redbox' width='1' height='1'/>");
+    assert!(colors(&source).is_empty(), "{:?}", colors(&source));
+    let out = recolor(
+        &source,
+        &[swap("#d2b48c", "#0000ff"), swap("#ff0000", "#00ff00")],
+    );
+    assert_eq!(out, source, "nothing here is a colour");
+}
+
+#[test]
+fn a_recoloured_alpha_colour_is_drawn_with_its_transparency() {
+    for (source, expect) in [
+        ("#ff000080", "#00ff0080"),
+        ("rgba(255,0,0,.5)", "rgba(0, 255, 0, 0.5)"),
+    ] {
+        let text = svg(&format!("<rect width='200' height='100' fill='{source}'/>"));
+        let out = recolor(&text, &[swap("#ff0000", "#00ff00")]);
+        assert!(out.contains(expect), "{out}");
+        assert!(
+            matches!(assets::sniff(out.as_bytes()), Ok(("svg", _))),
+            "{out}"
+        );
+        let (w, h, rgba) = rune::image::svg_rgba(out.as_bytes(), 256).expect("it renders");
+        let at = ((h / 2) * w + w / 2) as usize * 4;
+        let px = &rgba[at..at + 4];
+        assert!(px[0] <= 4 && px[2] <= 4, "green, not red or blue: {px:?}");
+        assert!(px[1] >= 250, "green: {px:?}");
+        assert!(
+            (124..=132).contains(&px[3]),
+            "half transparent, as the file says: {px:?}"
+        );
+    }
+}

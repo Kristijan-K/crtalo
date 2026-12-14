@@ -26,111 +26,216 @@ const PAINTED: [&str; 7] = [
     "path", "rect", "circle", "ellipse", "polygon", "polyline", "text",
 ];
 
-/// CSS named colours: the basic sixteen and the common others.
+/// The CSS named colours (CSS Color Module 4: 148 names, `rebeccapurple` included), lowercase.
+/// `transparent` is a keyword of its own, not a named colour, and is handled where it is written.
 const NAMED: &[(&str, &str)] = &[
-    ("black", "000000"),
-    ("silver", "c0c0c0"),
-    ("gray", "808080"),
-    ("grey", "808080"),
-    ("white", "ffffff"),
-    ("maroon", "800000"),
-    ("red", "ff0000"),
-    ("purple", "800080"),
-    ("fuchsia", "ff00ff"),
-    ("magenta", "ff00ff"),
-    ("green", "008000"),
-    ("lime", "00ff00"),
-    ("olive", "808000"),
-    ("yellow", "ffff00"),
-    ("navy", "000080"),
-    ("blue", "0000ff"),
-    ("teal", "008080"),
+    ("aliceblue", "f0f8ff"),
+    ("antiquewhite", "faebd7"),
     ("aqua", "00ffff"),
-    ("cyan", "00ffff"),
-    ("orange", "ffa500"),
-    ("darkorange", "ff8c00"),
-    ("orangered", "ff4500"),
-    ("pink", "ffc0cb"),
-    ("hotpink", "ff69b4"),
-    ("deeppink", "ff1493"),
-    ("brown", "a52a2a"),
-    ("saddlebrown", "8b4513"),
-    ("sienna", "a0522d"),
-    ("chocolate", "d2691e"),
-    ("tan", "d2b48c"),
-    ("khaki", "f0e68c"),
+    ("aquamarine", "7fffd4"),
+    ("azure", "f0ffff"),
     ("beige", "f5f5dc"),
-    ("ivory", "fffff0"),
-    ("gold", "ffd700"),
-    ("violet", "ee82ee"),
-    ("orchid", "da70d6"),
-    ("plum", "dda0dd"),
-    ("indigo", "4b0082"),
-    ("midnightblue", "191970"),
-    ("lavender", "e6e6fa"),
+    ("bisque", "ffe4c4"),
+    ("black", "000000"),
+    ("blanchedalmond", "ffebcd"),
+    ("blue", "0000ff"),
+    ("blueviolet", "8a2be2"),
+    ("brown", "a52a2a"),
+    ("burlywood", "deb887"),
+    ("cadetblue", "5f9ea0"),
+    ("chartreuse", "7fff00"),
+    ("chocolate", "d2691e"),
     ("coral", "ff7f50"),
-    ("salmon", "fa8072"),
-    ("tomato", "ff6347"),
+    ("cornflowerblue", "6495ed"),
+    ("cornsilk", "fff8dc"),
     ("crimson", "dc143c"),
-    ("darkred", "8b0000"),
-    ("darkgreen", "006400"),
-    ("forestgreen", "228b22"),
-    ("seagreen", "2e8b57"),
-    ("limegreen", "32cd32"),
-    ("lightgreen", "90ee90"),
+    ("cyan", "00ffff"),
     ("darkblue", "00008b"),
-    ("royalblue", "4169e1"),
-    ("steelblue", "4682b4"),
-    ("skyblue", "87ceeb"),
-    ("lightblue", "add8e6"),
-    ("turquoise", "40e0d0"),
-    ("slategray", "708090"),
-    ("slategrey", "708090"),
+    ("darkcyan", "008b8b"),
+    ("darkgoldenrod", "b8860b"),
+    ("darkgray", "a9a9a9"),
+    ("darkgreen", "006400"),
+    ("darkgrey", "a9a9a9"),
+    ("darkkhaki", "bdb76b"),
+    ("darkmagenta", "8b008b"),
+    ("darkolivegreen", "556b2f"),
+    ("darkorange", "ff8c00"),
+    ("darkorchid", "9932cc"),
+    ("darkred", "8b0000"),
+    ("darksalmon", "e9967a"),
+    ("darkseagreen", "8fbc8f"),
+    ("darkslateblue", "483d8b"),
+    ("darkslategray", "2f4f4f"),
+    ("darkslategrey", "2f4f4f"),
+    ("darkturquoise", "00ced1"),
+    ("darkviolet", "9400d3"),
+    ("deeppink", "ff1493"),
+    ("deepskyblue", "00bfff"),
     ("dimgray", "696969"),
     ("dimgrey", "696969"),
-    ("darkgray", "a9a9a9"),
-    ("darkgrey", "a9a9a9"),
-    ("lightgray", "d3d3d3"),
-    ("lightgrey", "d3d3d3"),
+    ("dodgerblue", "1e90ff"),
+    ("firebrick", "b22222"),
+    ("floralwhite", "fffaf0"),
+    ("forestgreen", "228b22"),
+    ("fuchsia", "ff00ff"),
     ("gainsboro", "dcdcdc"),
+    ("ghostwhite", "f8f8ff"),
+    ("goldenrod", "daa520"),
+    ("gold", "ffd700"),
+    ("gray", "808080"),
+    ("green", "008000"),
+    ("greenyellow", "adff2f"),
+    ("grey", "808080"),
+    ("honeydew", "f0fff0"),
+    ("hotpink", "ff69b4"),
+    ("indianred", "cd5c5c"),
+    ("indigo", "4b0082"),
+    ("ivory", "fffff0"),
+    ("khaki", "f0e68c"),
+    ("lavenderblush", "fff0f5"),
+    ("lavender", "e6e6fa"),
+    ("lawngreen", "7cfc00"),
+    ("lemonchiffon", "fffacd"),
+    ("lightblue", "add8e6"),
+    ("lightcoral", "f08080"),
+    ("lightcyan", "e0ffff"),
+    ("lightgoldenrodyellow", "fafad2"),
+    ("lightgray", "d3d3d3"),
+    ("lightgreen", "90ee90"),
+    ("lightgrey", "d3d3d3"),
+    ("lightpink", "ffb6c1"),
+    ("lightsalmon", "ffa07a"),
+    ("lightseagreen", "20b2aa"),
+    ("lightskyblue", "87cefa"),
+    ("lightslategray", "778899"),
+    ("lightslategrey", "778899"),
+    ("lightsteelblue", "b0c4de"),
+    ("lightyellow", "ffffe0"),
+    ("lime", "00ff00"),
+    ("limegreen", "32cd32"),
+    ("linen", "faf0e6"),
+    ("magenta", "ff00ff"),
+    ("maroon", "800000"),
+    ("mediumaquamarine", "66cdaa"),
+    ("mediumblue", "0000cd"),
+    ("mediumorchid", "ba55d3"),
+    ("mediumpurple", "9370db"),
+    ("mediumseagreen", "3cb371"),
+    ("mediumslateblue", "7b68ee"),
+    ("mediumspringgreen", "00fa9a"),
+    ("mediumturquoise", "48d1cc"),
+    ("mediumvioletred", "c71585"),
+    ("midnightblue", "191970"),
+    ("mintcream", "f5fffa"),
+    ("mistyrose", "ffe4e1"),
+    ("moccasin", "ffe4b5"),
+    ("navajowhite", "ffdead"),
+    ("navy", "000080"),
+    ("oldlace", "fdf5e6"),
+    ("olive", "808000"),
+    ("olivedrab", "6b8e23"),
+    ("orange", "ffa500"),
+    ("orangered", "ff4500"),
+    ("orchid", "da70d6"),
+    ("palegoldenrod", "eee8aa"),
+    ("palegreen", "98fb98"),
+    ("paleturquoise", "afeeee"),
+    ("palevioletred", "db7093"),
+    ("papayawhip", "ffefd5"),
+    ("peachpuff", "ffdab9"),
+    ("peru", "cd853f"),
+    ("pink", "ffc0cb"),
+    ("plum", "dda0dd"),
+    ("powderblue", "b0e0e6"),
+    ("purple", "800080"),
+    ("rebeccapurple", "663399"),
+    ("red", "ff0000"),
+    ("rosybrown", "bc8f8f"),
+    ("royalblue", "4169e1"),
+    ("saddlebrown", "8b4513"),
+    ("salmon", "fa8072"),
+    ("sandybrown", "f4a460"),
+    ("seagreen", "2e8b57"),
+    ("seashell", "fff5ee"),
+    ("sienna", "a0522d"),
+    ("silver", "c0c0c0"),
+    ("skyblue", "87ceeb"),
+    ("slateblue", "6a5acd"),
+    ("slategray", "708090"),
+    ("slategrey", "708090"),
+    ("snow", "fffafa"),
+    ("springgreen", "00ff7f"),
+    ("steelblue", "4682b4"),
+    ("tan", "d2b48c"),
+    ("teal", "008080"),
+    ("thistle", "d8bfd8"),
+    ("tomato", "ff6347"),
+    ("turquoise", "40e0d0"),
+    ("violet", "ee82ee"),
+    ("wheat", "f5deb3"),
+    ("white", "ffffff"),
     ("whitesmoke", "f5f5f5"),
+    ("yellow", "ffff00"),
+    ("yellowgreen", "9acd32"),
 ];
 
-/// A colour as the SVG wrote it: a normalised `#rrggbb`, or `currentColor`.
+/// A colour as the SVG wrote it: a normalised opaque `#rrggbb`, or `currentColor`.
 #[derive(Debug, PartialEq)]
 enum Paint {
     Hex(String),
     Current,
 }
 
-/// One colour in a value, as byte offsets into it.
+/// The alpha a colour was written with. A `#rgba` or `#rrggbbaa` keeps its byte, and `rgb()`,
+/// `rgba()`, `hsl()` and `hsla()` keep their number, so a swap writes the alpha back in the same
+/// form. See [`written`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Alpha {
+    Byte(u8),
+    Number(f32),
+}
+
+/// One colour in a value, as byte offsets into it. `alpha` is `None` for an opaque colour.
 struct Token {
     start: usize,
     end: usize,
     paint: Paint,
+    alpha: Option<Alpha>,
 }
 
 fn is_word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
 }
 
-/// `#rgb` or `#rrggbb` as `#rrggbb`, lowercase. Other lengths (with alpha) are not swapped.
-fn norm_hex(text: &str) -> Option<String> {
+/// The `#rrggbb` text of channels.
+fn hex_string(rgb: [u8; 3]) -> String {
+    format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
+}
+
+/// `#rgb`, `#rgba`, `#rrggbb` or `#rrggbbaa`: its channels, and its alpha byte if it has one.
+/// Each short digit stands for a doubled one: `#abc` is `#aabbcc`.
+fn hex_colour(text: &str) -> Option<([u8; 3], Option<u8>)> {
     let digits = text.strip_prefix('#')?;
     if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let digits = digits.to_ascii_lowercase();
+    let pair = |i: usize| u8::from_str_radix(&digits[i..i + 2], 16).ok();
+    let short = |i: usize| u8::from_str_radix(&digits[i..i + 1].repeat(2), 16).ok();
     match digits.len() {
-        // Each short digit stands for a doubled one: #abc is #aabbcc.
-        3 => Some(
-            digits
-                .chars()
-                .map(|c| format!("{c}{c}"))
-                .collect::<String>(),
-        )
-        .map(|d| format!("#{d}")),
-        6 => Some(format!("#{digits}")),
+        3 => Some(([short(0)?, short(1)?, short(2)?], None)),
+        4 => Some(([short(0)?, short(1)?, short(2)?], Some(short(3)?))),
+        6 => Some(([pair(0)?, pair(2)?, pair(4)?], None)),
+        8 => Some(([pair(0)?, pair(2)?, pair(4)?], Some(pair(6)?))),
+        _ => None,
+    }
+}
+
+/// `#rgb` or `#rrggbb` as `#rrggbb`, lowercase. Colours with alpha are not swap sources: a swap
+/// matches the opaque colour the file lists.
+fn norm_hex(text: &str) -> Option<String> {
+    match hex_colour(text)? {
+        (rgb, None) => Some(hex_string(rgb)),
         _ => None,
     }
 }
@@ -142,32 +247,77 @@ fn named(word: &str) -> Option<String> {
         .map(|(_, hex)| format!("#{hex}"))
 }
 
-/// The arguments of `rgb(...)` (numbers or percentages) as `#rrggbb`.
-fn rgb_hex(args: &str) -> Option<String> {
-    let parts: Vec<&str> = args
-        .split(|c: char| c == ',' || c == '/' || c.is_whitespace())
+/// One channel of `rgb()`: a number, or a percentage of 255.
+fn channel(v: &str) -> Option<u8> {
+    let n = match v.strip_suffix('%') {
+        Some(p) => p.parse::<f32>().ok()? * 2.55,
+        None => v.parse::<f32>().ok()?,
+    };
+    n.is_finite().then(|| n.clamp(0.0, 255.0).round() as u8)
+}
+
+/// A value from 0 to 1 written as a number or a percentage: an alpha, saturation or lightness.
+fn unit(v: &str) -> Option<f32> {
+    let n = match v.strip_suffix('%') {
+        Some(p) => p.parse::<f32>().ok()? / 100.0,
+        None => v.parse::<f32>().ok()?,
+    };
+    n.is_finite().then(|| n.clamp(0.0, 1.0))
+}
+
+/// The parts of a functional colour's arguments, split at commas, slashes and spaces.
+fn parts(args: &str) -> Vec<&str> {
+    args.split(|c: char| c == ',' || c == '/' || c.is_whitespace())
         .filter(|p| !p.is_empty())
-        .collect();
-    let [r, g, b] = parts.as_slice() else {
-        return None;
+        .collect()
+}
+
+/// The arguments of `rgb()` or `rgba()`: three channels and an optional alpha.
+fn rgb_colour(args: &str) -> Option<([u8; 3], Option<f32>)> {
+    let (rgb, alpha) = match parts(args).as_slice() {
+        [r, g, b] => ([*r, *g, *b], None),
+        [r, g, b, a] => ([*r, *g, *b], Some(unit(a)?)),
+        _ => return None,
     };
-    let channel = |v: &str| -> Option<u8> {
-        let n = match v.strip_suffix('%') {
-            Some(p) => p.parse::<f32>().ok()? * 2.55,
-            None => v.parse::<f32>().ok()?,
-        };
-        n.is_finite().then(|| n.clamp(0.0, 255.0).round() as u8)
-    };
-    Some(format!(
-        "#{:02x}{:02x}{:02x}",
-        channel(r)?,
-        channel(g)?,
-        channel(b)?
+    Some((
+        [channel(rgb[0])?, channel(rgb[1])?, channel(rgb[2])?],
+        alpha,
     ))
 }
 
+/// The arguments of `hsl()` or `hsla()`: a hue in degrees, saturation and lightness, and an
+/// optional alpha. Converted to the channels it stands for.
+fn hsl_colour(args: &str) -> Option<([u8; 3], Option<f32>)> {
+    let (h, s, l, alpha) = match parts(args).as_slice() {
+        [h, s, l] => (*h, *s, *l, None),
+        [h, s, l, a] => (*h, *s, *l, Some(unit(a)?)),
+        _ => return None,
+    };
+    let hue = h.strip_suffix("deg").unwrap_or(h).parse::<f32>().ok()?;
+    if !hue.is_finite() {
+        return None;
+    }
+    let (s, l) = (unit(s)?, unit(l)?);
+    // The standard HSL to RGB conversion, with the hue in [0, 360).
+    let h = hue.rem_euclid(360.0);
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = l - c / 2.0;
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let byte = |v: f32| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8;
+    Some(([byte(r), byte(g), byte(b)], alpha))
+}
+
 /// Every colour in a value (an attribute or a declaration list). `url(...)` references are
-/// skipped, and `#` followed by something that is not a colour is left alone.
+/// skipped, and `#` followed by something that is not a colour is left alone. A name is a whole
+/// word: `redbox`, `#red` and `tan(` are not colours.
 fn scan(text: &str) -> Vec<Token> {
     let b = text.as_bytes();
     let mut out = Vec::new();
@@ -179,20 +329,21 @@ fn scan(text: &str) -> Vec<Token> {
                 j += 1;
             }
             let digits = j - i - 1;
-            if (digits == 3 || digits == 6)
+            if matches!(digits, 3 | 4 | 6 | 8)
                 && !(j < b.len() && is_word(b[j]))
-                && let Some(hex) = norm_hex(&text[i..j])
+                && let Some((rgb, alpha)) = hex_colour(&text[i..j])
             {
                 out.push(Token {
                     start: i,
                     end: j,
-                    paint: Paint::Hex(hex),
+                    paint: Paint::Hex(hex_string(rgb)),
+                    alpha: alpha.map(Alpha::Byte),
                 });
             }
             i = j;
             continue;
         }
-        if b[i].is_ascii_alphabetic() && (i == 0 || !is_word(b[i - 1])) {
+        if b[i].is_ascii_alphabetic() && (i == 0 || !(is_word(b[i - 1]) || b[i - 1] == b'#')) {
             let mut j = i;
             while j < b.len() && is_word(b[j]) {
                 j += 1;
@@ -204,16 +355,23 @@ fn scan(text: &str) -> Vec<Token> {
                 i = text[j..].find(')').map_or(b.len(), |k| j + k + 1);
                 continue;
             }
-            if word == "rgb"
-                && call
+            if call
+                && matches!(word.as_str(), "rgb" | "rgba" | "hsl" | "hsla")
                 && let Some(k) = text[j..].find(')')
             {
                 let end = j + k + 1;
-                if let Some(hex) = rgb_hex(&text[j + 1..j + k]) {
+                let args = &text[j + 1..j + k];
+                let parsed = if word.starts_with("rgb") {
+                    rgb_colour(args)
+                } else {
+                    hsl_colour(args)
+                };
+                if let Some((rgb, alpha)) = parsed {
                     out.push(Token {
                         start: i,
                         end,
-                        paint: Paint::Hex(hex),
+                        paint: Paint::Hex(hex_string(rgb)),
+                        alpha: alpha.map(Alpha::Number),
                     });
                 }
                 i = end;
@@ -224,12 +382,14 @@ fn scan(text: &str) -> Vec<Token> {
                     start: i,
                     end: j,
                     paint: Paint::Current,
+                    alpha: None,
                 });
-            } else if let Some(hex) = named(&word) {
+            } else if !call && let Some(hex) = named(&word) {
                 out.push(Token {
                     start: i,
                     end: j,
                     paint: Paint::Hex(hex),
+                    alpha: None,
                 });
             }
             i = j;
@@ -238,6 +398,37 @@ fn scan(text: &str) -> Vec<Token> {
         i += 1;
     }
     out
+}
+
+/// The text a swap writes for a colour that was written with `source` alpha. `to` is a checked
+/// `#` colour (see [`target`]). A file's alpha wins over the swap's: an `#rgba` or `#rrggbbaa`
+/// source writes 8-digit hex with its own byte, and an `rgb()`/`rgba()`/`hsl()`/`hsla()` source
+/// writes `rgba()` with its own number. An opaque source takes the alpha of `to` if `to` has one,
+/// so `#ff0000` swapped to `#00ff0080` is drawn at half opacity. `transparent` is written as it is.
+fn written(to: &str, source: Option<Alpha>) -> String {
+    if to == "transparent" {
+        return to.to_owned();
+    }
+    let Some((rgb, to_alpha)) = hex_colour(to) else {
+        return to.to_owned();
+    };
+    let [r, g, b] = rgb;
+    match (source, to_alpha) {
+        (Some(Alpha::Number(a)), _) => format!("rgba({r}, {g}, {b}, {})", number(a)),
+        (Some(Alpha::Byte(byte)), _) | (None, Some(byte)) => {
+            format!("{}{byte:02x}", hex_string(rgb))
+        }
+        (None, None) => hex_string(rgb),
+    }
+}
+
+/// An alpha as CSS writes it: up to four decimals, without trailing zeros.
+fn number(a: f32) -> String {
+    let text = format!("{:.4}", a.clamp(0.0, 1.0));
+    match text.trim_end_matches('0').trim_end_matches('.') {
+        "" => "0".into(),
+        trimmed => trimmed.into(),
+    }
 }
 
 /// The same text with every CSS comment replaced by spaces, so offsets are unchanged.
@@ -322,7 +513,8 @@ fn resolve(paint: &Paint, node: roxmltree::Node) -> String {
 
 /// The distinct colours an SVG uses, lowercase `#rrggbb`, most used first, at most
 /// [`MAX_COLORS`]. A shape with no fill paints black, which is included when one relies on it.
-/// Empty when the text does not parse.
+/// A colour's alpha is left out, so a swatch stands for its hue (the file keeps the alpha). Empty
+/// when the text does not parse.
 pub fn colors(svg: &str) -> Vec<String> {
     let Ok(xml) = roxmltree::Document::parse(svg) else {
         return Vec::new();
@@ -491,6 +683,10 @@ fn tags(text: &str) -> Vec<Tag> {
 /// `#ffffff`, `white` and `rgb(255,255,255)` are the same colour. Swapping black also sets the
 /// root's `fill` and `color` when it has none, since a shape with no fill paints black. A text
 /// that does not parse, or no usable swap, comes back unchanged.
+///
+/// Alpha belongs to the file: a colour written with alpha (`#rgba`, `#rrggbbaa`, `rgb()` or
+/// `rgba()` with a fourth value, `hsl()` or `hsla()` with alpha) keeps it when swapped, in the
+/// same form (see [`written`]). `fill-opacity` and `stroke-opacity` are never touched.
 pub fn recolor(svg: &str, swaps: &[ColorSwap]) -> String {
     let map = swap_map(swaps);
     if map.is_empty() {
@@ -503,7 +699,11 @@ pub fn recolor(svg: &str, swaps: &[ColorSwap]) -> String {
             if let Paint::Hex(hex) = &token.paint
                 && let Some(to) = map.get(hex)
             {
-                edits.push((base + token.start, base + token.end, to.clone()));
+                edits.push((
+                    base + token.start,
+                    base + token.end,
+                    written(to, token.alpha),
+                ));
             }
         }
     };
@@ -537,7 +737,7 @@ pub fn recolor(svg: &str, swaps: &[ColorSwap]) -> String {
             }
         }
         if root && name == "svg" && map.contains_key("#000000") {
-            let to = &map["#000000"];
+            let to = written(&map["#000000"], None);
             let mut inserted = String::new();
             // Shapes with no fill take the root's, so it carries the swapped black. `color` only
             // matters to `currentColor`, so it is set only when the file uses that.
