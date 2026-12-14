@@ -8,7 +8,9 @@
 
 use super::script_ts;
 use super::{Draft, Host, Picture, ToolResult};
-use psychoscript::{Call, HostError, HostFunction, HostResult, HostValue, Limits, Runtime};
+use psychoscript::{
+    Call, HostError, HostFunction, HostResult, HostValue, Limits, RunOutcome, Runtime,
+};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -443,11 +445,19 @@ fn run_budget(
     let mut progress = Progress::for_run(context.service, context.read_only);
     let kept = memory.clone();
     let service = context.service;
+    // A run that may pause, and a resumed run's state and answer (script_rust_pause.rs).
+    let pausing = super::script_rust_pause::Shared::new(
+        context.pausable,
+        cancel.clone(),
+        context.resume.as_ref().map(|resume| resume.answer.clone()),
+    );
+    let resumed = context.resume.as_ref().map(|resume| resume.state.clone());
     let mut finished = thread::scope(|scope| {
         let worker = thread::Builder::new()
             .stack_size(WORKER_STACK)
-            .spawn_scoped(scope, move || {
-                execute(requests, &source, kept, limits, service)
+            .spawn_scoped(scope, {
+                let pausing = pausing.clone();
+                move || execute(requests, &source, kept, limits, service, &pausing, resumed)
             });
         match worker {
             Ok(worker) => {
@@ -475,14 +485,32 @@ fn run_budget(
         failure.kind = "Cancelled".to_owned();
     }
     let logs = finished.logs;
-    let result = match finished.result {
-        Ok(value) => Ok(Completed {
+    let suspended = finished.suspended.take();
+    let result = match (suspended, finished.result) {
+        // The run stopped at its ask: its state goes with the question and the crops the calling thread made.
+        (Some(state), _) => match pausing.take_pause() {
+            Some(mut paused) => {
+                paused.state = state;
+                paused.memory = memory.lock().map(|m| m.clone()).unwrap_or_default();
+                Ok(Completed {
+                    value: Value::Null,
+                    memory: paused.memory.clone(),
+                    session: None,
+                    pause: Some(paused),
+                })
+            }
+            None => Err(Failure::new(
+                "ExecutionFailure",
+                "the run paused without a question to ask",
+            )),
+        },
+        (None, Ok(value)) => Ok(Completed {
             value,
             memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
             session: None,
             pause: None,
         }),
-        Err(mut failure) => {
+        (None, Err(mut failure)) => {
             failure.relocate(offset);
             failure.partial = Some(Partial {
                 memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
@@ -492,6 +520,8 @@ fn run_budget(
         }
     };
     let mut outcome = conclude(progress, draft, before, result, logs, "rust", context.keep);
+    // The time this segment ran, not counting the wait for an answer (summed across resumes by the caller).
+    outcome.active_ms = started.elapsed().as_millis() as u64;
     enrich(&mut outcome, context, started, 0);
     outcome
 }
@@ -795,6 +825,8 @@ pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
 struct Finished {
     result: Result<Value, Failure>,
     logs: Vec<String>,
+    /// The saved state of a run that paused at `crtalo.ask` (script_rust_pause.rs), as psychoscript's bytes.
+    suspended: Option<Vec<u8>>,
 }
 
 impl Finished {
@@ -808,6 +840,7 @@ impl Finished {
                 partial: None,
             }),
             logs: Vec::new(),
+            suspended: None,
         }
     }
 }
@@ -903,16 +936,21 @@ pub(super) enum Work {
     Ids,
     /// `crtalo.<name>(args)`: a service function (registry::SERVICE_FUNCTIONS), answered by the host.
     Service { name: String, args: Value },
+    /// `crtalo.ask(args)` on the Rust engine: the run pauses here (script_rust_pause.rs).
+    Pause {
+        ask: Value,
+        shared: Arc<super::script_rust_pause::Shared>,
+    },
 }
 
 /// A request from a host function on the worker thread, answered on the calling thread.
-struct Request {
-    work: Work,
-    reply: Sender<Reply>,
+pub(super) struct Request {
+    pub(super) work: Work,
+    pub(super) reply: Sender<Reply>,
 }
 
 /// A tool's value, or the message the program throws.
-type Reply = Result<Value, String>;
+pub(super) type Reply = Result<Value, String>;
 
 /// Tool calls, errors and output that the calling thread keeps across one run.
 #[derive(Default)]
@@ -1043,6 +1081,9 @@ impl Progress {
                 json!(ids)
             }),
             Work::Service { name, args } => self.service(host, &name, &args),
+            Work::Pause { ask, shared } => {
+                super::script_rust_pause::pause(self, draft, host, ask, &shared)
+            }
         }
     }
 
@@ -1346,37 +1387,73 @@ fn execute(
     memory: Arc<Mutex<Map<String, Value>>>,
     limits: Limits,
     service: bool,
+    pausing: &Arc<super::script_rust_pause::Shared>,
+    resumed: Option<Vec<u8>>,
 ) -> Finished {
     let runtime = Runtime::make()
-        .globals(move |_run| {
-            let mut all = globals(&requests, service);
-            // A service-level run has no drawing and so no memory: memory is kept with a drawing.
-            if !service {
-                all.push(("memory", memory_object(memory.clone())));
+        .globals({
+            let pausing = pausing.clone();
+            move |_run| {
+                let mut all = globals(&requests, service, &pausing);
+                // A service-level run has no drawing and so no memory: memory is kept with a drawing.
+                if !service {
+                    all.push(("memory", memory_object(memory.clone())));
+                }
+                all
             }
-            all
         })
         .limits(limits);
-    let outcome = runtime.execute(code);
-    let logs = outcome.log_lines();
-    let result = outcome.json().map_err(|d| Failure {
-        kind: d.kind.name().to_owned(),
-        message: d.message_lossy(),
-        location: d.location,
-        in_library: false,
-        partial: None,
-    });
-    Finished { result, logs }
+    // A resumed run continues from its saved state, which carries its source; a new run starts from `code`.
+    let program = match resumed {
+        Some(bytes) => match runtime.resume_bytes(&bytes) {
+            Ok(program) => program,
+            Err(error) => {
+                return Finished::failed(
+                    "ExecutionFailure",
+                    format!("The paused run could not resume: {error}"),
+                );
+            }
+        },
+        None => runtime.program(code, &psychoscript::ProgramOptions::default()),
+    };
+    pausing.set_suspender(program.suspender());
+    match program.run_resumable() {
+        Ok(RunOutcome::Done(outcome)) => {
+            let logs = outcome.log_lines();
+            let result = outcome.json().map_err(|d| Failure {
+                kind: d.kind.name().to_owned(),
+                message: d.message_lossy(),
+                location: d.location,
+                in_library: false,
+                partial: None,
+            });
+            Finished {
+                result,
+                logs,
+                suspended: None,
+            }
+        }
+        Ok(RunOutcome::Suspended(suspended)) => Finished {
+            result: Ok(Value::Null),
+            logs: Vec::new(),
+            suspended: Some(psychoscript::to_bytes(&suspended.state)),
+        },
+        Err(interrupted) => Finished::failed("ExecutionFailure", interrupted.to_string()),
+    }
 }
 
 /// The globals a run gets: `canvas` (a drawing run only), `crtalo` and `layout` (`console` is built in;
 /// `memory` is added by the caller for a drawing run).
-fn globals(tx: &Sender<Request>, service: bool) -> Vec<(&'static str, HostValue)> {
+fn globals(
+    tx: &Sender<Request>,
+    service: bool,
+    pausing: &Arc<super::script_rust_pause::Shared>,
+) -> Vec<(&'static str, HostValue)> {
     let mut all = Vec::new();
     if !service {
         all.push(("canvas", HostValue::object(canvas_entries(tx))));
     }
-    all.push(("crtalo", crtalo_global(tx)));
+    all.push(("crtalo", crtalo_global(tx, pausing)));
     all.push(("layout", layout_global()));
     all
 }
@@ -1422,7 +1499,10 @@ fn canvas_entries(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
 }
 
 /// `crtalo`: the service functions, nested by their dotted names (`crtalo.preview.apply`).
-fn crtalo_global(tx: &Sender<Request>) -> HostValue {
+fn crtalo_global(
+    tx: &Sender<Request>,
+    pausing: &Arc<super::script_rust_pause::Shared>,
+) -> HostValue {
     enum Node {
         Leaf(HostValue),
         Group(Vec<(&'static str, Node)>),
@@ -1459,11 +1539,13 @@ fn crtalo_global(tx: &Sender<Request>) -> HostValue {
     let mut top: Vec<(&'static str, Node)> = Vec::new();
     for name in super::registry::service_names() {
         let path: Vec<&'static str> = name.split('.').collect();
-        insert(
-            &mut top,
-            &path,
-            HostValue::from(service_function(tx.clone(), name)),
-        );
+        // `ask` pauses the run, so it is asynchronous (script_rust_pause.rs); every other service function is not.
+        let function = if name == "ask" {
+            super::script_rust_pause::ask_function(tx.clone(), pausing.clone())
+        } else {
+            service_function(tx.clone(), name)
+        };
+        insert(&mut top, &path, HostValue::from(function));
     }
     build(top)
 }
@@ -1569,7 +1651,7 @@ fn ask(
 }
 
 /// The arguments as JSON. Undefined is `{}`; anything that is not plain data is `None`.
-fn plain(arg: Option<&HostValue>) -> Option<Value> {
+pub(super) fn plain(arg: Option<&HostValue>) -> Option<Value> {
     match arg {
         None | Some(HostValue::Undefined) => Some(json!({})),
         Some(value) => value.to_json(),

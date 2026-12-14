@@ -61,15 +61,17 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new() -> Option<Self> {
-        if script_ts::runtime().is_none() {
-            eprintln!("skipped: no JavaScript runtime, so no TypeScript engine can pause a run");
+    /// A fixture whose runs use `engine`. The TypeScript engine needs a JavaScript runtime: without one that
+    /// scenario says so and returns.
+    fn new(engine: &str) -> Option<Self> {
+        if engine == "ts" && script_ts::runtime().is_none() {
+            eprintln!("skipped: no JavaScript runtime, so the TypeScript engine cannot run here");
             return None;
         }
         let root = std::env::temp_dir().join(format!("crtalo-pause-{}", Uuid::new_v4().simple()));
         private_dir(&root).unwrap();
         let root = fs::canonicalize(root).unwrap();
-        scripting("ts");
+        scripting(engine);
         let service = service_in(&root);
         let opened = call(
             &service,
@@ -165,6 +167,13 @@ fn serial() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Runs one scenario on both script engines, one after the other, in turn with the other pause tests.
+fn each_engine(body: fn(&str)) {
+    let _serial = serial();
+    body("ts");
+    body("rust");
+}
+
 /// The waiting answer's run id.
 fn waiting_run(answer: &Value) -> String {
     assert_eq!(
@@ -176,8 +185,13 @@ fn waiting_run(answer: &Value) -> String {
 
 #[test]
 fn a_paused_run_keeps_its_variables_and_the_answer_steers_its_branch() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_paused_run_keeps_its_variables_and_the_answer_steers_its_branch_body);
+}
+
+fn a_paused_run_keeps_its_variables_and_the_answer_steers_its_branch_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let before = f.file();
     let revision = f.revision();
     let waiting = f
@@ -205,8 +219,13 @@ fn a_paused_run_keeps_its_variables_and_the_answer_steers_its_branch() {
 
 #[test]
 fn a_keep_answer_saves_the_run_as_one_revision() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_keep_answer_saves_the_run_as_one_revision_body);
+}
+
+fn a_keep_answer_saves_the_run_as_one_revision_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let revision = f.revision();
     let waiting = f
         .draw("canvas.shapes({shapes: [{id: 'mid', kind: 'rect', at: [300, 40], box: [120, 80], label: 'Mid'}]}); const a = await crtalo.ask({question: 'Keep?'}); return a")
@@ -222,8 +241,13 @@ fn a_keep_answer_saves_the_run_as_one_revision() {
 
 #[test]
 fn a_loop_over_answers_pauses_many_times_and_keeps_helpers_and_totals() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_loop_over_answers_pauses_many_times_and_keeps_helpers_and_totals_body);
+}
+
+fn a_loop_over_answers_pauses_many_times_and_keeps_helpers_and_totals_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let revision = f.revision();
     let code = "function step(n) { return n * 10 } let total = 0; let a; while (!(a = await crtalo.ask({question: 'next?'})).done) { total += step(a.n); canvas.shapes({shapes: [{id: 'p' + a.n, kind: 'rect', at: [40 + a.n * 130, 300], box: [100, 60], label: 'P' + a.n}]}); } return {total, asks: a.asked}";
     let mut answer = f.draw(code).unwrap();
@@ -261,8 +285,13 @@ fn a_loop_over_answers_pauses_many_times_and_keeps_helpers_and_totals() {
 
 #[test]
 fn a_paused_run_resumes_in_a_fresh_service_and_a_fresh_engine() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_paused_run_resumes_in_a_fresh_service_and_a_fresh_engine_body);
+}
+
+fn a_paused_run_resumes_in_a_fresh_service_and_a_fresh_engine_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let waiting = f
         .draw("let n = 5; const a = await crtalo.ask({question: 'go?'}); return n + a")
         .unwrap();
@@ -277,8 +306,13 @@ fn a_paused_run_resumes_in_a_fresh_service_and_a_fresh_engine() {
 
 #[test]
 fn a_mutating_call_before_the_pause_is_not_replayed_on_resume() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_mutating_call_before_the_pause_is_not_replayed_on_resume_body);
+}
+
+fn a_mutating_call_before_the_pause_is_not_replayed_on_resume_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let waiting = f
         .draw("canvas.shapes({shapes: [{id: 'once', kind: 'rect', at: [300, 300], box: [100, 60], label: 'Once'}]}); await crtalo.ask({question: 'q'}); canvas.shapes({shapes: [{id: 'after', kind: 'rect', at: [500, 300], box: [100, 60], label: 'After'}]}); return canvas.ids().filter((i) => i === 'once').length")
         .unwrap();
@@ -296,14 +330,19 @@ fn a_mutating_call_before_the_pause_is_not_replayed_on_resume() {
 
 #[test]
 fn a_snapshot_from_another_engine_build_is_refused_and_cleaned_up() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_snapshot_from_another_engine_build_is_refused_and_cleaned_up_body);
+}
+
+fn a_snapshot_from_another_engine_build_is_refused_and_cleaned_up_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let waiting = f
         .draw("await crtalo.ask({question: 'q'}); return 1")
         .unwrap();
     let run = waiting_run(&waiting);
     // The engine was updated since: the record names another build.
-    pause_test::set_engine(&f.dir(), &run, "an-older-build");
+    pause_test::set_engine(&f.dir(), &run, &format!("{}:an-older-build", engine));
     let refused = f.resume(&run, json!(1)).unwrap_err();
     assert!(
         refused["error"]
@@ -324,8 +363,13 @@ fn a_snapshot_from_another_engine_build_is_refused_and_cleaned_up() {
 
 #[test]
 fn an_expired_run_takes_its_implicit_workspace_with_it() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(an_expired_run_takes_its_implicit_workspace_with_it_body);
+}
+
+fn an_expired_run_takes_its_implicit_workspace_with_it_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let waiting = f
         .draw("canvas.shapes({shapes: [{id: 'mid', kind: 'rect', at: [300, 40], box: [120, 80], label: 'Mid'}]}); await crtalo.ask({question: 'q', ttl_minutes: 1}); return 1")
         .unwrap();
@@ -359,8 +403,13 @@ fn an_expired_run_takes_its_implicit_workspace_with_it() {
 
 #[test]
 fn an_expired_workspace_run_releases_its_lock_and_restores_its_draft() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(an_expired_workspace_run_releases_its_lock_and_restores_its_draft_body);
+}
+
+fn an_expired_workspace_run_releases_its_lock_and_restores_its_draft_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let begun = call(
         &f.service,
         "script",
@@ -397,8 +446,13 @@ fn an_expired_workspace_run_releases_its_lock_and_restores_its_draft() {
 
 #[test]
 fn a_change_outside_the_run_is_rebased_on_resume() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_change_outside_the_run_is_rebased_on_resume_body);
+}
+
+fn a_change_outside_the_run_is_rebased_on_resume_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let waiting = f
         .draw("canvas.shapes({shapes: [{id: 'mid', kind: 'rect', at: [300, 40], box: [120, 80], label: 'Mid'}]}); await crtalo.ask({question: 'q'}); return 1")
         .unwrap();
@@ -420,8 +474,13 @@ fn a_change_outside_the_run_is_rebased_on_resume() {
 
 #[test]
 fn a_change_to_what_the_run_changed_is_refused_and_the_run_waits() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_change_to_what_the_run_changed_is_refused_and_the_run_waits_body);
+}
+
+fn a_change_to_what_the_run_changed_is_refused_and_the_run_waits_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let waiting = f
         .draw("canvas.revise({move: [{ids: ['left'], by: [0, 20]}]}); await crtalo.ask({question: 'q'}); return 1")
         .unwrap();
@@ -442,8 +501,13 @@ fn a_change_to_what_the_run_changed_is_refused_and_the_run_waits() {
 
 #[test]
 fn a_change_made_while_the_resumed_run_goes_on_is_refused_on_the_final_save() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_change_made_while_the_resumed_run_goes_on_is_refused_on_the_final_save_body);
+}
+
+fn a_change_made_while_the_resumed_run_goes_on_is_refused_on_the_final_save_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let waiting = f
         .draw("canvas.revise({move: [{ids: ['left'], by: [0, 20]}]}); await crtalo.ask({question: 'q'}); const t = Date.now(); while (Date.now() - t < 500) {} return 1")
         .unwrap();
@@ -476,8 +540,13 @@ fn a_change_made_while_the_resumed_run_goes_on_is_refused_on_the_final_save() {
 
 #[test]
 fn a_cancelled_run_drops_its_draft() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_cancelled_run_drops_its_draft_body);
+}
+
+fn a_cancelled_run_drops_its_draft_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let before = f.file();
     let waiting = f
         .draw("canvas.shapes({shapes: [{id: 'mid', kind: 'rect', at: [300, 40], box: [120, 80], label: 'Mid'}]}); await crtalo.ask({question: 'q'}); return 1")
@@ -497,8 +566,13 @@ fn a_cancelled_run_drops_its_draft() {
 
 #[test]
 fn a_run_that_runs_past_its_time_limit_across_resumes_is_stopped() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_run_that_runs_past_its_time_limit_across_resumes_is_stopped_body);
+}
+
+fn a_run_that_runs_past_its_time_limit_across_resumes_is_stopped_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     // Each segment spends 150 ms of run time; the limit is 250 ms, so the second segment cannot finish. Waiting is free.
     let busy = "{ const t = Date.now(); while (Date.now() - t < 150) {} }";
     let waiting = f
@@ -524,8 +598,13 @@ fn a_run_that_runs_past_its_time_limit_across_resumes_is_stopped() {
 
 #[test]
 fn a_workspace_run_pauses_blocks_its_commit_and_commits_after_the_resume() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_workspace_run_pauses_blocks_its_commit_and_commits_after_the_resume_body);
+}
+
+fn a_workspace_run_pauses_blocks_its_commit_and_commits_after_the_resume_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let begun = call(
         &f.service,
         "script",
@@ -577,8 +656,13 @@ fn a_workspace_run_pauses_blocks_its_commit_and_commits_after_the_resume() {
 
 #[test]
 fn cancelling_a_workspace_run_puts_its_draft_back() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(cancelling_a_workspace_run_puts_its_draft_back_body);
+}
+
+fn cancelling_a_workspace_run_puts_its_draft_back_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let begun = call(
         &f.service,
         "script",
@@ -606,8 +690,13 @@ fn cancelling_a_workspace_run_puts_its_draft_back() {
 
 #[test]
 fn a_background_run_ends_waiting_and_resumes() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_background_run_ends_waiting_and_resumes_body);
+}
+
+fn a_background_run_ends_waiting_and_resumes_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let revision = f.revision();
     // Other tests share the engine pool: a background run waits for a free worker rather than failing at once.
     let mut started = None;
@@ -653,8 +742,13 @@ fn a_background_run_ends_waiting_and_resumes() {
 
 #[test]
 fn a_drawing_holds_at_most_eight_paused_runs() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_drawing_holds_at_most_eight_paused_runs_body);
+}
+
+fn a_drawing_holds_at_most_eight_paused_runs_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     for n in 0..8 {
         let answer = f
             .draw(&format!(
@@ -677,8 +771,13 @@ fn a_drawing_holds_at_most_eight_paused_runs() {
 
 #[test]
 fn a_service_level_run_and_a_read_only_run_refuse_ask() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_service_level_run_and_a_read_only_run_refuse_ask_body);
+}
+
+fn a_service_level_run_and_a_read_only_run_refuse_ask_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let service_level = call(
         &f.service,
         "script",
@@ -707,26 +806,47 @@ fn a_service_level_run_and_a_read_only_run_refuse_ask() {
     assert!(f.runs().is_empty());
 }
 
+/// A run waits on one engine, and the other engine refuses to resume it by name: nothing runs, and the run stays
+/// waiting for the engine that paused it.
 #[test]
-fn the_rust_engine_refuses_ask_by_name() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
-    scripting("rust");
-    let refused = f
-        .draw("try { await crtalo.ask({question: 'q'}); return 'paused' } catch (e) { return 'refused: ' + e.message }")
+fn a_snapshot_from_one_engine_is_refused_by_name_on_the_other() {
+    each_engine(a_snapshot_from_one_engine_is_refused_by_name_on_the_other_body);
+}
+
+fn a_snapshot_from_one_engine_is_refused_by_name_on_the_other_body(engine: &str) {
+    let other = if engine == "ts" { "rust" } else { "ts" };
+    if other == "ts" && script_ts::runtime().is_none() {
+        return;
+    }
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let waiting = f
+        .draw("await crtalo.ask({question: 'q'}); return 1")
         .unwrap();
-    assert_eq!(refused["ok"], true, "{refused}");
+    let run = waiting_run(&waiting);
+    scripting(other);
+    let refused = f.resume(&run, json!(1)).unwrap_err();
+    let text = refused["error"].as_str().unwrap();
     assert!(
-        refused["value"].as_str().unwrap().contains("TypeScript"),
+        text.contains(&format!("paused on the {engine} script engine")),
         "{refused}"
     );
-    scripting("ts");
+    assert_eq!(f.runs().len(), 1, "the run still waits: {refused}");
+    scripting(engine);
+    let resumed = f.resume(&run, json!(7)).unwrap();
+    assert_eq!(resumed["value"], json!(1), "{resumed}");
 }
 
 #[test]
 fn the_service_start_sweep_drops_a_run_whose_time_has_run_out() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(the_service_start_sweep_drops_a_run_whose_time_has_run_out_body);
+}
+
+fn the_service_start_sweep_drops_a_run_whose_time_has_run_out_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let waiting = f
         .draw("await crtalo.ask({question: 'q', ttl_minutes: 1}); return 1")
         .unwrap();
@@ -741,8 +861,13 @@ fn the_service_start_sweep_drops_a_run_whose_time_has_run_out() {
 
 #[test]
 fn a_question_must_be_given_and_the_ttl_must_be_sane() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_question_must_be_given_and_the_ttl_must_be_sane_body);
+}
+
+fn a_question_must_be_given_and_the_ttl_must_be_sane_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let bad = f
         .draw("try { await crtalo.ask({}); return 'paused' } catch (e) { return e.message }")
         .unwrap();
@@ -758,8 +883,13 @@ fn a_question_must_be_given_and_the_ttl_must_be_sane() {
 
 #[test]
 fn a_resume_takes_no_new_program() {
-    let _serial = serial();
-    let Some(f) = Fixture::new() else { return };
+    each_engine(a_resume_takes_no_new_program_body);
+}
+
+fn a_resume_takes_no_new_program_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
     let waiting = f
         .draw("await crtalo.ask({question: 'q'}); return 1")
         .unwrap();
@@ -805,11 +935,16 @@ fn guide_pause_blocks() -> Vec<(String, String)> {
 
 #[test]
 fn the_guide_pause_blocks_run_and_resume_to_the_end() {
-    let _serial = serial();
+    each_engine(the_guide_pause_blocks_run_and_resume_to_the_end_body);
+}
+
+fn the_guide_pause_blocks_run_and_resume_to_the_end_body(engine: &str) {
     let blocks = guide_pause_blocks();
     assert_eq!(blocks.len(), 2, "the guide gives a run and a loop");
     for (name, code) in blocks {
-        let Some(f) = Fixture::new() else { return };
+        let Some(f) = Fixture::new(engine) else {
+            return;
+        };
         let mut answer = f.draw(&code).unwrap_or_else(|e| panic!("{name}: {e}"));
         // The run answers the check's question with skip; the loop says one more note, then done.
         let answers = match name.as_str() {

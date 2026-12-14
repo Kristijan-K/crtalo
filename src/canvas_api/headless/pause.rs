@@ -340,7 +340,7 @@ pub(super) fn park_drawing(
         workspace: workspace_id.clone(),
         call: paused.call.clone(),
         ask: paused.ask.clone(),
-        engine: script_pause::engine_pin(),
+        engine: script_pause::pin_of(outcome.engine),
         created_at: at,
         expires_at: at + ttl * 60,
         ttl_minutes: ttl,
@@ -473,7 +473,7 @@ pub(super) fn park_workspace(
         workspace: open.workspace.clone(),
         call: paused.call.clone(),
         ask: paused.ask.clone(),
-        engine: script_pause::engine_pin(),
+        engine: script_pause::pin_of(outcome.engine),
         created_at: earlier
             .as_ref()
             .map_or_else(workspace::now, |parked| parked.created_at),
@@ -526,7 +526,17 @@ pub(super) fn resume_call(s: &Service, args: &Value, client: &str) -> Result<Val
                 "Run {run} is going on now: wait for it, or cancel it with script {{\"cancel\": \"{run}\"}} once it has paused."
             )));
         }
-        if parked.engine != script_pause::engine_pin() {
+        // A state is resumed only by the engine that wrote it. The run stays waiting when this call would use the
+        // other engine: the caller can run the resume on the engine that paused it, or cancel the run.
+        let now = script::effective_engine();
+        let wrote = script_pause::engine_of(&parked.engine);
+        if wrote != now {
+            return Err(failure(format!(
+                "Run {run} paused on the {wrote} script engine, and this call would resume it on the {now} engine, which cannot read its saved state. Nothing ran, and the run still waits. Resume it on the {wrote} engine (CRTALO_SCRIPT_ENGINE={}), or cancel it with script {{\"cancel\": \"{run}\"}}.",
+                if wrote == "rust" { "rust" } else { "unset" }
+            )));
+        }
+        if parked.engine != script_pause::pin_of(wrote) {
             discard(&folder, &parked);
             return Err(failure(format!(
                 "The script engine was updated since run {run} paused, so its saved state cannot be resumed. The paused run was cleaned up: run the script again."
@@ -639,7 +649,7 @@ fn park_again_drawing(
     let next = Parked {
         ask: paused.ask.clone(),
         call: paused.call.clone(),
-        engine: script_pause::engine_pin(),
+        engine: script_pause::pin_of(outcome.engine),
         expires_at,
         ttl_minutes: ttl,
         resumes: outcome.resumes,

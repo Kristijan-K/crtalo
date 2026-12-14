@@ -171,45 +171,35 @@ fn check_on_draft(engine: &str, op: &Operation) -> Result<(), String> {
     Ok(())
 }
 
-/// A pausing example (`functions_doc::PAUSES`), answered by the test suite. On the TypeScript engine the first call
-/// must answer `waiting`, and a resume with a canned answer must end ok with that answer as its value. The Rust
-/// engine cannot pause, so its first call must be refused by name, and the refusal is what the test asserts.
+/// A pausing example (`functions_doc::PAUSES`), answered by the test suite, on either engine: the first call must
+/// answer `waiting`, and a resume with a canned answer must end ok with that answer as its value.
 fn check_pause(
     engine: &str,
     op: &Operation,
     service: &Service,
     first: Result<Value, Value>,
 ) -> Result<(), String> {
-    if engine == "rust" {
-        return match first {
-            Err(error) if error.to_string().contains("TypeScript script engine") => Ok(()),
-            other => Err(format!(
-                "rust: {} should be refused by name, and answered {}",
-                op.js,
-                match &other {
-                    Ok(answer) => answer.to_string(),
-                    Err(error) => error["error"].to_string(),
-                }
-            )),
-        };
-    }
-    let waiting = first
-        .map_err(|error| format!("ts: {} failed before its pause: {}", op.js, error["error"]))?;
+    let waiting = first.map_err(|error| {
+        format!(
+            "{engine}: {} failed before its pause: {}",
+            op.js, error["error"]
+        )
+    })?;
     if waiting["status"] != json!("waiting") {
-        return Err(format!("ts: {} did not pause: {waiting}", op.js));
+        return Err(format!("{engine}: {} did not pause: {waiting}", op.js));
     }
     let run = waiting["run"]
         .as_str()
-        .ok_or_else(|| format!("ts: {} waiting answer names no run: {waiting}", op.js))?
+        .ok_or_else(|| format!("{engine}: {} waiting answer names no run: {waiting}", op.js))?
         .to_owned();
     let resumed = script_call(
         service,
         json!({"resume": run, "answer": {"action": "keep"}}),
     )
-    .map_err(|error| format!("ts: {} failed on resume: {error}", op.js))?;
+    .map_err(|error| format!("{engine}: {} failed on resume: {error}", op.js))?;
     if resumed["value"] != json!({"action": "keep"}) {
         return Err(format!(
-            "ts: {} resumed to {resumed}, not its answer",
+            "{engine}: {} resumed to {resumed}, not its answer",
             op.js
         ));
     }
