@@ -487,8 +487,35 @@ pub(crate) fn stamps_tool(_profile: Profile) -> Tool {
         title: "List stamps",
         read_only: true,
         destructive: false,
-        description: r##"List the saved stamps by name and size, to place with place {"stamp":"name"}. Example: {}"##,
+        description: r##"List the saved stamps by name, size, kind (image, shape or drawing), detail and palette, to place with place {"stamp":"name"}. Example: {}"##,
         schema: object(&[], json!({})),
+    }
+}
+
+/// Saves elements of a drawing as a stamp.
+pub(crate) fn stamp_add_tool(_profile: Profile) -> Tool {
+    Tool {
+        name: "stamp_add",
+        title: "Save elements as a stamp",
+        read_only: false,
+        destructive: false,
+        description: r##"Save elements of a drawing as a reusable stamp, only when the person asks for one. Detects the kind (image, shape or drawing) and captures its colours as a default palette. The drawing does not change. Example: {"ids":["box"],"name":"Crate box"} or {"ids":["box"],"name":"Fox","palette":[{"from":"#ff8800","name":"Accent","color":"#e8833a"}]}"##,
+        schema: object(
+            &["ids", "name"],
+            json!({
+                "ids": ids(),
+                "name": text("The stamp's name"),
+                "palette": list(json!({
+                    "type": "object",
+                    "properties": {
+                        "from": text("A colour captured from the selection, #rrggbb"),
+                        "name": text("The palette entry's name"),
+                        "color": text("Default colour for this entry, #rrggbb"),
+                    },
+                    "required": ["from", "name"],
+                })),
+            }),
+        ),
     }
 }
 
@@ -1993,7 +2020,23 @@ mod tests {
                             draft.document_mut().elements.push(e);
                         }
                     }
+                    if name == "stamp_add" {
+                        // The example saves the drawing's box, filled as its palette names it, into a
+                        // stamp folder of its own (removed below) rather than the person's stamps.
+                        let mut boxed = crate::scene::Element::new("rect", 0.0, 0.0);
+                        boxed.id = "box".into();
+                        (boxed.x, boxed.y, boxed.w, boxed.h) = (300.0, 200.0, 60.0, 40.0);
+                        boxed.style.fill = "#ff8800".into();
+                        draft.document_mut().elements.push(boxed);
+                        host.stamps = Some(std::env::temp_dir().join(format!(
+                            "crtalo-example-stamps-{}",
+                            uuid::Uuid::new_v4().simple()
+                        )));
+                    }
                     let result = call(&mut draft, name, &args, &mut host);
+                    if let Some(folder) = host.stamps.take() {
+                        let _ = std::fs::remove_dir_all(folder);
+                    }
                     assert!(!result.error, "{name} {example}: {}", result.value);
                 }
             }

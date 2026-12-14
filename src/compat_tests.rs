@@ -133,6 +133,7 @@ fn kitchen_sink() -> Document {
         }),
         component: None,
         style_ref: None,
+        palette: None,
     };
     // One element per anchor variant that a binding can hold, so each variant key is written.
     let anchored = |id: &str, start: Option<Anchor>, end: Option<Anchor>| Element {
@@ -156,6 +157,7 @@ fn kitchen_sink() -> Document {
     Document {
         version: 2,
         meta: Meta {
+            stamp: None,
             title: "Kitchen sink".into(),
             grid_size: 8.0,
             paper: Some("#fbf8f1".into()),

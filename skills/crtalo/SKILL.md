@@ -62,7 +62,7 @@ If your client reads MCP resources instead of this folder, the same files are at
 
 ## Do not
 
-- Place a saved stamp unless the person asks for that stamp. `stamps` (with `{}`) lists them.
+- Place a saved stamp unless the person asks for that stamp. `stamps` (with `{}`) lists them. Save one with `stamp_add` only when the person asks for a stamp; it never changes the drawing.
 - Call a redaction secure deletion. `picture` redacts exports, but Crtalo keeps the source image and `reset` can bring the area back (see `annotate.md`).
 - Use `live` unless the person has allowed agent chats to draw in an open window. With `live`, pass a `scope` (a region, a scene or some elements) and stay inside it; other chats may be drawing elsewhere in the same window.
 

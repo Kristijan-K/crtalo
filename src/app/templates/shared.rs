@@ -52,7 +52,7 @@ const ELEMENT_KEYS: &[&str] = &[
     "id", "kind", "x", "y", "w", "h", "label", "style", "points", "bindings", "rotation", "group",
     "parent", "pin", "locked", "hidden", "author", "stage", "scene", "brush", "hand", "closed",
     "d", "pressure", "time_ms", "tilt", "image", "code", "table", "markdown", "lane", "source",
-    "timeline", "chart",
+    "timeline", "chart", "palette",
 ];
 
 /// A shared template as listed in the palette. Its document is read again on insert.
@@ -1488,7 +1488,8 @@ mod tests {
             &user_dir,
             "My starter",
             vec![boxed("a", 0.0, 0.0, "Mine")],
-            &source,
+            &source.folders(),
+            None,
         )
         .expect("my template saved");
 

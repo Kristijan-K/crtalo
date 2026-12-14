@@ -90,6 +90,7 @@ fn timeline_document(text: &str) -> Document {
         named_styles: Vec::new(),
         version: crate::scene::VERSION,
         meta: crate::scene::Meta {
+            stamp: None,
             title: "clock".into(),
             grid_size: 16.0,
             paper: None,

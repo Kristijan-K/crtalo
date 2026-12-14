@@ -85,21 +85,33 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         | Modal::Setup
         | Modal::CommandPalette
         | Modal::Welcome => body,
-        Modal::StampName => body
-            .child(small(p, "STAMP"))
-            .child(title(
-                p,
-                if s.stamp_target.is_some() {
-                    "Rename stamp"
-                } else {
-                    "Save as stamp"
-                },
-            ))
-            .child(small(
-                p,
-                "Stamps are kept on this computer and listed under More → Stamps.",
-            ))
-            .child(
+        Modal::StampName => {
+            let mut body = body
+                .child(small(p, "STAMP"))
+                .child(title(
+                    p,
+                    if s.stamp_target.is_some() {
+                        "Rename stamp"
+                    } else {
+                        "Save as stamp"
+                    },
+                ))
+                .child(small(
+                    p,
+                    "Stamps are kept on this computer and listed under More → Stamps.",
+                ));
+            // Saving shows what the selection is and the colours it will keep; renaming does not.
+            if s.stamp_target.is_none() {
+                let preview = s.stamp_preview();
+                body = body
+                    .child(small(p, preview.detail.clone()).key("stamp-name-detail"))
+                    .child(super::stamps::palette_row(
+                        p,
+                        &preview.palette,
+                        "stamp-name-swatch",
+                    ));
+            }
+            body.child(
                 text_input(&s.stamp_name, type_::BODY)
                     .key("stamp-name")
                     .label("Name")
@@ -126,7 +138,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             .key("stamp-save")
                             .on_press(|s: &mut AppState| s.confirm_stamp_name()),
                     ),
-            ),
+            )
+        }
         // The Updates dialog is returned by its own view above.
         Modal::Picker | Modal::InsertOptions | Modal::Updates => body,
         Modal::Settings => {

@@ -1647,6 +1647,7 @@ fn ink_key(e: &Element) -> u64 {
         scene: _,
         component: _,
         style_ref: _,
+        palette: _,
         brush,
         hand,
         closed,

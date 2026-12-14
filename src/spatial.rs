@@ -153,6 +153,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
         scene: _,
         component: _,
         style_ref: _,
+        palette: _,
         brush,
         hand,
         closed,

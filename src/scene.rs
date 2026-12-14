@@ -386,6 +386,10 @@ pub struct Meta {
     /// Presentation settings for the drawing's slides. Absent means the defaults.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slides: Option<SlideSettings>,
+    /// What a stamp file is: its kind, a short description and its colour palette. Absent in a
+    /// drawing and in stamps saved before kinds existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<crate::stamps::StampMeta>,
 }
 
 fn grid_default() -> f32 {
@@ -414,6 +418,7 @@ impl Default for Document {
         Self {
             version: VERSION,
             meta: Meta {
+                stamp: None,
                 title: "Untitled drawing".into(),
                 grid_size: 16.0,
                 paper: None,
@@ -522,6 +527,27 @@ pub struct Element {
     /// The named style this element's concrete style was resolved from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style_ref: Option<String>,
+    /// The palette entries this element's colours came from, when it was saved in a stamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub palette: Option<PaletteTags>,
+}
+
+/// The names of the palette entries an element's colours came from, and the stamp it was saved in.
+/// Each field is absent when that colour was not one of the stamp's palette entries.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct PaletteTags {
+    /// The stamp's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<String>,
+    /// The palette entry the fill came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<String>,
+    /// The palette entry the stroke came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stroke: Option<String>,
+    /// The palette entry the text colour came from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -2085,6 +2111,7 @@ mod timeline_serde_tests {
             named_styles: Vec::new(),
             version: VERSION,
             meta: Meta {
+                stamp: None,
                 title: String::new(),
                 grid_size: 16.0,
                 paper: None,
