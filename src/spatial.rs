@@ -263,9 +263,16 @@ fn hash_element(f: &mut Fp, e: &Element) {
             source: _,
             spotlight,
             trace: _,
+            colors,
         } = image;
         f.word(1);
         f.string(asset);
+        // A recoloured SVG draws differently, so its swaps are part of what the element is.
+        f.word(colors.len() as u64);
+        for swap in colors {
+            f.string(&swap.from);
+            f.string(&swap.to);
+        }
         f.f32(natural[0]);
         f.f32(natural[1]);
         f.opt_string(alt.as_deref());

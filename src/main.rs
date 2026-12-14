@@ -52,6 +52,7 @@ mod setup_assistant;
 mod shortcut_text;
 mod spatial;
 mod stamps;
+mod svg_colors;
 mod tablet;
 mod themes;
 mod timeline;

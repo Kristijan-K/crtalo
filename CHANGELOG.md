@@ -13,6 +13,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Added
 
 - **Stamps say what they are and keep their colours.** A stamp is one image, one shape (its label included) or a drawing of anything else, and the Save-as-stamp dialog and the stamps panel show that kind with a detail line such as "Shape · Rect". The colours a stamp paints are kept as a named palette ("Colour 1", "Colour 2"…, heaviest first, near-identical colours merged, at most 12). A new headless tool, `stamp_add`, saves elements of a drawing as a stamp through the same save as the dialog, with an optional `palette` that renames colours and gives them default colours; the drawing itself does not change. `stamps` lists each stamp's kind, detail and palette.
+- **SVG pictures can be recoloured and turned into shapes.** An SVG picture's inspector has a Colours section with one swatch for each colour in the file. Pick a swatch, then a palette colour or a hex value, and the picture is drawn in it on the canvas and in PNG, SVG, PDF, MP4 and GIF exports; the file is not changed, and Reset colours restores its own colours. Convert to shapes replaces the picture with its shapes in the same box, grouped, as one undo step. The swaps are stored on the picture as `colors`, shown by `get_state` in full detail; recolouring over MCP comes later.
+- **SVG pictures stay sharp when zoomed.** An SVG is rasterized at a size chosen from its on-screen size (256 to 4096 pixels, in powers of two), not at one fixed 1024-pixel size, so a zoomed-in picture no longer looks soft.
 
 ### Changed
 

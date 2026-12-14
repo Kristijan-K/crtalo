@@ -626,7 +626,8 @@ const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 pub(super) fn picture_file(e: &Element, assets: &[PathBuf]) -> Option<(&'static str, Vec<u8>)> {
     let data = e.image.as_ref()?;
     let path = asset_path(e, assets)?;
-    let bytes = std::fs::read(&path).ok()?;
+    // The picture as drawn: an SVG with its colour swaps applied, whichever way it is embedded.
+    let bytes = crate::svg_colors::picture_bytes(data, std::fs::read(&path).ok()?);
     let vector = data.asset.ends_with(".svg");
     if vector && !edited(data) {
         return Some(("image/svg+xml", bytes));
@@ -1033,6 +1034,57 @@ mod picture_tests;
 mod tests {
     use super::*;
     use crate::scene::{Dash, Element};
+
+    /// A folder holding one SVG picture, a red square, and the picture's asset name.
+    fn red_svg_folder(tag: &str) -> (PathBuf, String) {
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-export-colour-{tag}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100' viewBox='0 0 200 100'>\
+                   <rect width='200' height='100' fill='#ff0000'/></svg>";
+        let name = crate::assets::name_for(svg.as_bytes(), "svg");
+        std::fs::write(dir.join(&name), svg).unwrap();
+        (dir, name)
+    }
+
+    #[test]
+    fn a_cropped_svg_picture_exports_as_png_in_its_swapped_colour() {
+        let (dir, name) = red_svg_folder("png");
+        let mut e = Element::new("image", 0.0, 0.0);
+        (e.x, e.y, e.w, e.h) = (0.0, 0.0, 200.0, 100.0);
+        // A crop makes the export rasterize the picture, so its pixels are what the swap changes.
+        let picture = |colors: Vec<crate::scene::ColorSwap>| ImageData {
+            asset: name.clone(),
+            natural: [200.0, 100.0],
+            crop: Some([0.25, 0.25, 0.5, 0.5]),
+            colors,
+            ..ImageData::default()
+        };
+        let mut centre = |colors| {
+            e.image = Some(picture(colors));
+            let (mime, bytes) = picture_file(&e, std::slice::from_ref(&dir)).unwrap();
+            assert_eq!(mime, "image/png");
+            let rgba = image::load_from_memory(&bytes).unwrap().to_rgba8();
+            *rgba.get_pixel(rgba.width() / 2, rgba.height() / 2)
+        };
+        let original = centre(Vec::new());
+        assert!(
+            original[0] > 200 && original[2] < 60,
+            "red as the file has it: {original:?}"
+        );
+        let swapped = centre(vec![crate::scene::ColorSwap {
+            from: "#ff0000".into(),
+            to: "#0000ff".into(),
+            name: None,
+        }]);
+        assert!(
+            swapped[2] > 200 && swapped[0] < 60,
+            "blue after the swap: {swapped:?}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn marker_shapes_keep_clipped_texture_with_rounded_borders_and_shadows() {

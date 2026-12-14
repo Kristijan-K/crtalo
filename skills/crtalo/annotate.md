@@ -72,3 +72,7 @@ Give `rect` as `[x, y, w, h]` in world units, inside the visible picture, for `c
 Redaction protects the export, not the source. Crtalo leaves the original image file unchanged, and `reset` can bring the area back, so do not call a redaction secure deletion or promise that the content is gone from the drawing, its images or its history. If the person needs the original destroyed, say that the source picture must be edited outside Crtalo.
 
 A box drawn with `draw` over a picture covers it in the drawing but is not a redaction: it does not change the image data. Do not report content as redacted when only a box covers it.
+
+## SVG picture colours
+
+An SVG picture can be recoloured in the editor: its inspector's Colours section draws each colour in the file in another colour, and exports draw the change too. The swaps are kept on the picture as `colors`, a list of `{from, to}` hex pairs, which `get_state` shows in full detail. Recolouring by MCP is not available yet; change the colours in the editor, or place an SVG that already has the colours you want.

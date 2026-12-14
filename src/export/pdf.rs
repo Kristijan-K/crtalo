@@ -1111,6 +1111,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_svg_picture_reaches_the_pdf_in_its_swapped_colour() {
+        use crate::scene::{ColorSwap, Document, Element, ImageData};
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-pdf-colour-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100' viewBox='0 0 200 100'>\
+                   <rect width='200' height='100' fill='#ff0000'/></svg>";
+        let name = crate::assets::name_for(svg.as_bytes(), "svg");
+        std::fs::write(dir.join(&name), svg).unwrap();
+        let mut e = Element::new("image", 0.0, 0.0);
+        (e.x, e.y, e.w, e.h) = (0.0, 0.0, 200.0, 100.0);
+        e.id = "pic".into();
+        e.image = Some(ImageData {
+            asset: name,
+            natural: [200.0, 100.0],
+            colors: vec![ColorSwap {
+                from: "#ff0000".into(),
+                to: "#0000ff".into(),
+                name: None,
+            }],
+            ..ImageData::default()
+        });
+        let mut doc = Document::default();
+        doc.elements.push(e);
+        let folders = [dir.clone()];
+        let viewport = crate::scene::Viewport::default();
+        let output = crate::export::svg(
+            &doc,
+            &crate::export::Options {
+                viewport: &viewport,
+                size: [400.0, 300.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &folders,
+                mine: None,
+            },
+        );
+        // The PDF rasterizes the picture from the same data URL the SVG export embeds.
+        let start = output.find("data:image/svg+xml;base64,").expect("embedded");
+        let href: String = output[start..]
+            .chars()
+            .take_while(|c| *c != '\'' && *c != '"')
+            .collect();
+        let (w, h, colour, _) = decode_image(&href, [200.0, 100.0]).expect("decodes");
+        let at = (((h / 2) * w + w / 2) * 3) as usize;
+        let pixel = &colour[at..at + 3];
+        assert!(
+            pixel[2] > 200 && pixel[0] < 60,
+            "blue in the PDF: {pixel:?}"
+        );
+        assert!(from_svg(&output).is_ok(), "the PDF builds");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn helvetica_table_covers_printable_ascii() {
         assert_eq!(font_metrics::HELVETICA.len(), 224);
         assert_eq!(measure(Face::normal(Family::Sans), "a", 1000.0), 556.0);

@@ -23,9 +23,10 @@
 
 use super::{
     RenderContext, Theme, append_batched_vector_clipped, can_batch_vector, element_fingerprint,
-    is_pixels_element, paint_order, render_element_into_tile, render_element_into_tile_clipped,
+    is_pixels_element, paint_order, picture_pixels, picture_slot, render_element_into_tile,
+    render_element_into_tile_clipped,
 };
-use crate::assets::Picture;
+use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
 use crate::scene::{Document, Element, Viewport};
 use crate::spatial::DocCache;
@@ -480,9 +481,10 @@ impl TileSource {
                 continue;
             }
             if let Some(image) = &element.image {
+                let px = picture_pixels(element, tile_zoom);
                 pictures
-                    .entry(image.asset.clone())
-                    .or_insert_with(|| context.assets.picture(&image.asset));
+                    .entry(picture_slot(image, px))
+                    .or_insert_with(|| context.assets.picture_as(&image.asset, &image.colors, px));
             }
         }
         // The gate. Most commits during a gesture re-send exactly what the last one did: a rigid
@@ -1012,7 +1014,7 @@ pub fn active_layer(
         let scroll = context
             .scroll
             .and_then(|scrolls| scrolls.get(&element.id).copied());
-        let picture = drawable_picture(&element, |asset| context.assets.picture(asset));
+        let picture = drawable_picture(&element, zoom, context.assets);
         let fingerprint = element_fingerprint(
             &element,
             &theme,
@@ -1092,7 +1094,7 @@ fn prepare_active_item<'a>(
     let scroll = context
         .scroll
         .and_then(|scrolls| scrolls.get(&element.id).copied());
-    let picture = drawable_picture(element.as_ref(), |asset| context.assets.picture(asset));
+    let picture = drawable_picture(element.as_ref(), zoom, context.assets);
     let fingerprint = element_fingerprint(
         element.as_ref(),
         theme,
@@ -1327,12 +1329,12 @@ pub fn active_dependents_layer(
 }
 
 /// The picture an element draws, for the one kind that paints one.
-fn drawable_picture(element: &Element, look_up: impl FnOnce(&str) -> Picture) -> Option<Picture> {
+fn drawable_picture(element: &Element, zoom: f32, assets: &Assets) -> Option<Picture> {
     element
         .image
         .as_ref()
         .filter(|_| element.kind == "image")
-        .map(|image| look_up(&image.asset))
+        .map(|image| assets.picture_as(&image.asset, &image.colors, picture_pixels(element, zoom)))
 }
 
 /// An element with its linked chart (or its error) and its pin resolved.
@@ -1732,7 +1734,10 @@ fn prepare_element(snapshot: &Snapshot, index: &Index, i: usize) -> Prepared {
         .image
         .as_ref()
         .filter(|_| element.kind == "image")
-        .and_then(|image| snapshot.pictures.get(&image.asset).cloned());
+        .and_then(|image| {
+            let px = picture_pixels(&element, snapshot.tile_zoom);
+            snapshot.pictures.get(&picture_slot(image, px)).cloned()
+        });
     let fingerprint = element_fingerprint(
         &element,
         &snapshot.theme,

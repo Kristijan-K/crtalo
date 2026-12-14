@@ -595,6 +595,21 @@ pub struct ImageData {
     /// Set while the picture is traced: the opacity and lock it had before, restored on untrace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trace: Option<Trace>,
+    /// Colours of an SVG picture replaced when it is drawn and exported. Only for `.svg` assets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub colors: Vec<ColorSwap>,
+}
+
+/// One colour of an SVG picture, and the colour it is drawn in instead.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ColorSwap {
+    /// The colour in the file, as `#rrggbb`.
+    pub from: String,
+    /// The colour to draw: `#rrggbb`, or `transparent`.
+    pub to: String,
+    /// A label for the colour, if the person gave one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 /// The text a picture was drawn from, and what kind of text it is.
@@ -1074,6 +1089,23 @@ fn valid_fraction(r: &[f32; 4]) -> bool {
     r.iter().all(|n| (0.0..=1.0).contains(n)) && r[0] + r[2] <= 1.001 && r[1] + r[3] <= 1.001
 }
 
+/// Colour swaps are only for SVG pictures, and each colour must be a real colour (`#` form, or
+/// `transparent` as the target). `auto` means nothing in a file, so it is refused.
+fn valid_swaps(image: &ImageData) -> bool {
+    if image.colors.is_empty() {
+        return true;
+    }
+    image.asset.ends_with(".svg")
+        && image.colors.len() <= 64
+        && image.colors.iter().all(|c| {
+            c.from.starts_with('#')
+                && valid_color(&c.from)
+                && (valid_color(&c.to) || c.to == "transparent")
+                && c.to != "auto"
+                && c.name.as_ref().is_none_or(|n| n.len() <= 200)
+        })
+}
+
 fn valid_content(e: &Element) -> bool {
     let content = match e.kind.as_str() {
         "image" => e.image.is_some(),
@@ -1097,6 +1129,7 @@ fn valid_content(e: &Element) -> bool {
                     .as_ref()
                     .is_none_or(|t| (0.0..=1.0).contains(&t.opacity))
                 && i.alt.as_ref().is_none_or(|s| s.len() <= 10_000)
+                && valid_swaps(i)
         })
         && e.code.as_ref().is_none_or(|c| {
             c.text.len() <= 500_000

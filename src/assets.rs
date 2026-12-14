@@ -5,7 +5,8 @@
 //! them in one shared, content-addressed folder under the app data directory, which every lookup
 //! also searches. Names come only from content hashes, so nothing in a document can name a path,
 //! and nothing is read through a symlink.
-use crate::scene::{Document, valid_asset};
+use crate::scene::{ColorSwap, Document, valid_asset};
+use crate::svg_colors;
 use rune::{Image, ImageCache, Waker};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -53,14 +54,45 @@ struct Slot {
     used: u64,
 }
 
+/// One decoded picture: its folder and name, then the colour map hash (0 for a picture with no
+/// colour swaps, and for anything not an SVG) and the raster size in pixels (0 for non-SVG).
+type PictureKey = (PathBuf, String, u64, u32);
+
+/// The raster size an SVG is drawn at when nothing asks for another: what it was before sizes.
+const DEFAULT_SVG_PIXELS: u32 = 1024;
+
+/// The raster size for an SVG drawn `side` screen points across: the next power of two from 256
+/// to 4096, so zooming re-rasterizes only when it crosses a power of two.
+pub fn svg_pixels(side: f32) -> u32 {
+    let side = side.clamp(1.0, 4096.0).ceil() as u32;
+    side.next_power_of_two().clamp(256, 4096)
+}
+
 #[derive(Default)]
 struct Decoded {
-    slots: HashMap<(PathBuf, String), Slot>,
+    slots: HashMap<PictureKey, Slot>,
     clock: u64,
 }
 
+/// A ready picture of the same asset, colours and folder, at the nearest other size: drawn while
+/// the wanted size decodes, so zooming shows the last sharp copy rather than a placeholder.
+fn nearby_ready(decoded: &Decoded, key: &PictureKey) -> Option<Picture> {
+    decoded
+        .slots
+        .iter()
+        .filter(|(other, _)| {
+            other.0 == key.0 && other.1 == key.1 && other.2 == key.2 && other.3 != key.3
+        })
+        .filter_map(|(other, slot)| match &slot.picture {
+            Picture::Ready(image) if image.is_ready() => Some((other.3.abs_diff(key.3), image)),
+            _ => None,
+        })
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, image)| Picture::Ready(image.clone()))
+}
+
 impl Decoded {
-    fn prune(&mut self, keep: &(PathBuf, String)) {
+    fn prune(&mut self, keep: &PictureKey) {
         loop {
             let bytes: u64 = self
                 .slots
@@ -678,10 +710,28 @@ impl Assets {
         Ok(())
     }
 
-    /// The picture for an asset. The first request starts loading it; the window wakes when it
-    /// is ready.
+    /// The picture for an asset, at the default SVG size and with no colour swaps. The first request
+    /// starts loading it; the window wakes when it is ready.
     pub fn picture(&self, name: &str) -> Picture {
-        let key = (self.folder.clone(), name.to_owned());
+        self.picture_as(name, &[], DEFAULT_SVG_PIXELS)
+    }
+
+    /// The picture for an asset drawn with these colour swaps (an SVG only) and, for an SVG, at
+    /// `px` pixels on its longer side (see [`svg_pixels`]). Each distinct colour map and size has
+    /// its own decoded copy; while a new one decodes, the nearest ready copy is drawn.
+    pub fn picture_as(&self, name: &str, colors: &[ColorSwap], px: u32) -> Picture {
+        let svg = name.ends_with(".svg");
+        let key: PictureKey = (
+            self.folder.clone(),
+            name.to_owned(),
+            if svg {
+                svg_colors::colour_key(colors)
+            } else {
+                0
+            },
+            if svg { px } else { 0 },
+        );
+        let colors: Vec<ColorSwap> = if svg { colors.to_vec() } else { Vec::new() };
         let folders = self.folders();
         let Ok(mut decoded) = self.decoded.lock() else {
             return Picture::Broken("Images are unavailable".into());
@@ -693,10 +743,14 @@ impl Assets {
             if !stale {
                 slot.used = clock;
                 let picture = settle(slot);
+                let nearby = matches!(picture, Picture::Loading)
+                    .then(|| nearby_ready(&decoded, &key))
+                    .flatten();
                 decoded.prune(&key);
-                return picture;
+                return nearby.unwrap_or(picture);
             }
         }
+        let nearby = nearby_ready(&decoded, &key);
         if !self.blocking
             && self
                 .pending
@@ -706,7 +760,7 @@ impl Assets {
                 .is_err()
         {
             // A finishing job wakes the window, which will ask again.
-            return Picture::Loading;
+            return nearby.unwrap_or(Picture::Loading);
         }
         decoded.slots.insert(
             key.clone(),
@@ -737,7 +791,14 @@ impl Assets {
                 // Files may have been put there by someone else, so check them again.
                 inspect(&bytes, false).map(|found| (bytes, found))
             }) {
-                Ok((bytes, ("svg", _))) => Picture::Ready(cache.svg(bytes, 512.0, 2.0)),
+                Ok((bytes, ("svg", _))) => {
+                    // Rasterized here at the wanted size: Rune's own SVG path stops at 1024 pixels.
+                    let bytes = svg_colors::recolour_bytes(&colors, bytes);
+                    match rune::image::svg_rgba(&bytes, px) {
+                        Ok((w, h, rgba)) => Picture::Ready(cache.rgba(w, h, rgba)),
+                        Err(e) => Picture::Broken(e.to_string()),
+                    }
+                }
                 Ok((bytes, _)) => Picture::Ready(cache.load(bytes)),
                 Err(e) => Picture::Broken(e),
             };
@@ -773,11 +834,16 @@ impl Assets {
                 slot.since = Instant::now();
             }
         }
-        self.decoded
+        let picture = self
+            .decoded
             .lock()
             .ok()
             .and_then(|mut d| d.slots.get_mut(&key).map(settle))
-            .unwrap_or(Picture::Loading)
+            .unwrap_or(Picture::Loading);
+        match (&picture, nearby) {
+            (Picture::Loading, Some(nearby)) => nearby,
+            _ => picture,
+        }
     }
 }
 
