@@ -341,7 +341,7 @@ def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep
                 rec["error"] = parsed
                 if index in expected:
                     # A declared failure (for example a script checkpoint that
-                    # keeps its work) still advances the drawing revision:
+                    # keeps the elements it drew) still advances the drawing revision:
                     # take it from the error answer so the next call in the
                     # sequence uses the current revision, not a stale one.
                     rec["expected_failure"] = True

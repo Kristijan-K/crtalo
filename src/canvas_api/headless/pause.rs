@@ -373,6 +373,10 @@ pub(super) fn park_drawing(
 /// from. The session is not in it: every drawing run saves its session (a read does too), so comparing it would refuse
 /// any resume after an unrelated read. Declarations another run made while this one waited are replaced by the
 /// resumed run's own, as its helpers continue as they paused.
+/// What a paused run must find unchanged when it resumes: the drawing's library, memory and checklist. The
+/// TypeScript session is left out on purpose: every run re-saves it, and psychoscript's per-run counters change its
+/// bytes even when the run declares nothing, so a read during the pause would refuse every resume. The price: a
+/// declaration another run makes during a pause is replaced when the paused run saves its own session.
 fn checkpoint_of(context: &script::Context) -> String {
     let state = serde_json::json!({
         "library": context.library,
@@ -712,12 +716,13 @@ fn finish_drawing(
                     .unwrap_or("The saved checklist does not pass.")
             )));
         }
+        // Only an element, scene, page, library or asset change moves the revision; a checklist or
+        // other sidecar change is saved by save_run at the same revision (script_tx.rs `save_sidecars`).
         let content_changed = store.revision != current_revision;
-        let spec_changed = open.draft.spec != saved.spec;
         let mut next = current;
         next.document = Arc::new(store.document);
         next.spec = open.draft.spec.clone();
-        next.revision = if content_changed || spec_changed {
+        next.revision = if content_changed {
             current_revision + 1
         } else {
             current_revision

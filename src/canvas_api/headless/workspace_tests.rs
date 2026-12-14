@@ -564,6 +564,34 @@ fn the_checklist_gates_the_commit_until_it_passes_or_is_accepted() {
 }
 
 #[test]
+fn a_workspace_that_only_saves_a_checklist_keeps_the_revision() {
+    for engine in engines() {
+        let fixture = Fixture::new(engine);
+        let before_revision = fixture.revision();
+        let ws = fixture.begin("region: [0, 0, 400, 300]").unwrap();
+        fixture
+            .in_workspace(
+                &ws,
+                "canvas.spec.set({checks: [{check: 'ids_exist', ids: [], name: 'no ids to check'}]}); return 1",
+            )
+            .unwrap();
+        let commit = fixture.commit(&format!("'{ws}'")).unwrap();
+        assert_eq!(commit["committed"], json!(true), "{engine}: {commit}");
+        // The checklist is a sidecar: no element changed, so the revision does not move.
+        assert_eq!(commit["revision"], before_revision, "{engine}: {commit}");
+        assert_eq!(
+            fixture.revision(),
+            before_revision,
+            "{engine}: a checklist-only commit is no revision"
+        );
+        let saved = fixture
+            .draw("return canvas.spec.get() === null ? 'none' : 'saved'")
+            .unwrap();
+        assert_eq!(saved["value"], json!("saved"), "{engine}: {saved}");
+    }
+}
+
+#[test]
 fn a_background_run_holds_only_its_workspace() {
     for engine in engines() {
         let fixture = Fixture::new(engine);

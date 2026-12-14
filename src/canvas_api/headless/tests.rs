@@ -3,7 +3,8 @@ use super::export_orch::{ServiceHost, export_file, export_label, long_replay_not
 use super::lifecycle::stamps;
 use super::persistence::*;
 use super::script_tx::{
-    SCRIPT_JOURNAL, SCRIPT_MEMORY, SCRIPT_SESSION, ScriptCheckpoint, ScriptJournal, script_context,
+    SCRIPT_GENERATION, SCRIPT_JOURNAL, SCRIPT_MEMORY, SCRIPT_SESSION, ScriptCheckpoint,
+    ScriptJournal, script_context,
 };
 use super::*;
 use crate::canvas_api::script_ts;
@@ -2984,12 +2985,12 @@ fn interrupted_script_sidecars_follow_the_checked_drawing_revision() {
         spec: None,
     };
     let put = |before_revision, after_revision| {
-        let journal = ScriptJournal {
+        let journal = ScriptJournal::document(
             before_revision,
             after_revision,
-            before: checkpoint("old"),
-            after: checkpoint("new"),
-        };
+            checkpoint("old"),
+            checkpoint("new"),
+        );
         fs::write(
             dir.join(SCRIPT_JOURNAL),
             serde_json::to_vec(&journal).unwrap(),
@@ -3026,6 +3027,108 @@ fn interrupted_script_sidecars_follow_the_checked_drawing_revision() {
     put(rev + 1, rev + 2);
     assert!(f.call("get_state", json!({})).is_err());
     assert!(dir.join(SCRIPT_JOURNAL).exists());
+}
+
+#[test]
+fn interrupted_sidecar_only_scripts_follow_the_sidecar_generation() {
+    let f = JobFixture::new();
+    let dir = f.path.parent().unwrap();
+    let rev = f.call("get_state", json!({})).unwrap()["revision"]
+        .as_u64()
+        .unwrap();
+    let checkpoint = |label: &str| ScriptCheckpoint {
+        library: format!("function {label}() {{}}"),
+        memory: serde_json::from_value(json!({"which": label})).unwrap(),
+        session: Some(STANDARD.encode(label.as_bytes())),
+        spec: None,
+    };
+    // A run that changed no element journals its sidecar generations at one drawing revision.
+    let put = |revision: u64, before_generation, after_generation| {
+        let journal = ScriptJournal {
+            before_revision: revision,
+            after_revision: revision,
+            before_generation,
+            after_generation,
+            before: checkpoint("old"),
+            after: checkpoint("new"),
+        };
+        fs::write(
+            dir.join(SCRIPT_JOURNAL),
+            serde_json::to_vec(&journal).unwrap(),
+        )
+        .unwrap();
+    };
+    let generation = |value: Option<&str>| match value {
+        Some(text) => fs::write(dir.join(SCRIPT_GENERATION), text).unwrap(),
+        None => {
+            let _ = fs::remove_file(dir.join(SCRIPT_GENERATION));
+        }
+    };
+    // The commit point (the generation file) was never written: the old checkpoint, even when
+    // partly written new files are there.
+    put(rev, 0, 1);
+    generation(None);
+    fs::write(dir.join(SCRIPT_MEMORY), b"corrupt partial state").unwrap();
+    f.call("get_state", json!({})).unwrap();
+    let state = script_context(dir).unwrap();
+    assert_eq!(state.memory["which"], "old");
+    assert_eq!(state.session.as_deref(), Some(&b"old"[..]));
+    assert!(!dir.join(SCRIPT_JOURNAL).exists());
+    assert!(!dir.join(SCRIPT_GENERATION).exists(), "nothing committed");
+
+    // The generation was committed: the new checkpoint completes, whatever the files hold.
+    put(rev, 0, 1);
+    generation(Some("1"));
+    fs::write(dir.join(SCRIPT_MEMORY), b"corrupt partial state").unwrap();
+    f.call("get_state", json!({})).unwrap();
+    let state = script_context(dir).unwrap();
+    assert_eq!(state.memory["which"], "new");
+    assert_eq!(state.session.as_deref(), Some(&b"new"[..]));
+    assert!(state.library.contains("function new"));
+    assert!(!dir.join(SCRIPT_JOURNAL).exists());
+    assert_eq!(
+        fs::read_to_string(dir.join(SCRIPT_GENERATION)).unwrap(),
+        "1"
+    );
+
+    // The generation was committed and a sidecar file cannot be written during recovery: the open
+    // refuses and keeps the journal; once the file can be written, the new checkpoint completes.
+    put(rev, 1, 2);
+    generation(Some("2"));
+    fs::remove_file(dir.join(SCRIPT_MEMORY)).unwrap();
+    fs::create_dir(dir.join(SCRIPT_MEMORY)).unwrap();
+    assert!(f.call("get_state", json!({})).is_err());
+    assert!(
+        dir.join(SCRIPT_JOURNAL).exists(),
+        "a failed recovery lost its journal"
+    );
+    fs::remove_dir(dir.join(SCRIPT_MEMORY)).unwrap();
+    f.call("get_state", json!({})).unwrap();
+    let state = script_context(dir).unwrap();
+    assert_eq!(state.memory["which"], "new");
+    assert!(!dir.join(SCRIPT_JOURNAL).exists());
+
+    // A generation the journal names neither way: refuse, and keep the evidence.
+    put(rev, 1, 2);
+    generation(Some("7"));
+    assert!(f.call("get_state", json!({})).is_err());
+    assert!(dir.join(SCRIPT_JOURNAL).exists());
+
+    // A corrupt generation file: refuse, and keep the journal.
+    generation(Some("not a number"));
+    assert!(f.call("get_state", json!({})).is_err());
+    assert!(dir.join(SCRIPT_JOURNAL).exists());
+
+    // The drawing is not where the sidecar-only run started: refuse rather than apply it.
+    put(rev + 1, 1, 2);
+    generation(Some("2"));
+    assert!(f.call("get_state", json!({})).is_err());
+    assert!(dir.join(SCRIPT_JOURNAL).exists());
+
+    // Once the evidence is cleared by hand, the drawing opens again, on the generation it names.
+    fs::remove_file(dir.join(SCRIPT_JOURNAL)).unwrap();
+    generation(Some("1"));
+    f.call("get_state", json!({})).unwrap();
 }
 
 #[test]
@@ -3691,16 +3794,13 @@ fn validate_changes_no_element_and_writes_no_element_on_both_engines() {
             "{engine}: a dry run changed the drawing"
         );
         assert_eq!(answer["value"]["after"], json!([]), "{engine}");
-        // A TypeScript run saves its session, and a saved session moves the revision even when no
-        // element changed (existing behaviour); the Rust engine keeps none, so its revision holds.
-        let moved = answer["revision"].as_u64().unwrap() - rev;
-        assert!(
-            moved <= 1,
-            "{engine}: at most the session moved the revision"
+        // A dry check changes no element, so the revision holds on both engines. A TypeScript run still
+        // re-saves its session, but that is a sidecar, saved at the same revision (script_tx.rs `save_sidecars`).
+        assert_eq!(
+            answer["revision"],
+            json!(rev),
+            "{engine}: a dry check moved the revision"
         );
-        if engine == "rust" {
-            assert_eq!(moved, 0, "rust: a dry run moved the revision");
-        }
         assert!(
             !fs::read_to_string(&f.path).unwrap().contains("\"dry\""),
             "{engine}: a dry run wrote an element"

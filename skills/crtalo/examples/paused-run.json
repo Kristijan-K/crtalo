@@ -43,7 +43,7 @@
       }
     },
     {
-      "note": "The model's answer: keep. script {resume, answer} continues the paused program at the await, with this answer as its value, so the keep branch runs. The run ends and is saved as one revision, the revision the answer carries.",
+      "note": "The model's answer: keep. script {resume, answer} continues the paused program at the await, with this answer as its value, so the keep branch runs. The run ends and is saved; the answer carries the revision it ended at. An element change moves the revision by one, while a run that changed only memory, the library or the checklist keeps it.",
       "tool": "script",
       "arguments": {
         "resume": "$run",

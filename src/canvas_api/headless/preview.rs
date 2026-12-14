@@ -23,11 +23,12 @@
 use super::super::Service;
 use super::dispatch::split_id;
 use super::persistence::{
-    asset_dir, checksum, commit, dir, document_path, drawing_host, embedded_cache, failure,
-    is_digest, load, write_preview, write_review,
+    asset_dir, checksum, claim_for_writing, commit, dir, document_path, drawing_host,
+    embedded_cache, failure, is_digest, load, write_preview, write_review,
 };
 use super::script_tx::{
-    SCRIPT_JOURNAL, ScriptCheckpoint, ScriptJournal, recover_script_journal, script_context,
+    SCRIPT_JOURNAL, ScriptCheckpoint, ScriptJournal, recover_script_journal, save_sidecars,
+    script_context,
 };
 use crate::canvas_api::{Draft, Host, Mode, Picture, Profile, ToolResult};
 use crate::scene::{Document, Element, Stage};
@@ -703,33 +704,60 @@ pub(super) fn apply_preview_call(s: &Service, args: &Value) -> Result<Value, Val
     {
         return Err(failure(message));
     }
-    if record.sidecar_changed {
-        // The same journal a script run writes before it saves, so an interruption here
-        // recovers to the checkpoint matching the saved drawing revision.
-        let journal = ScriptJournal {
-            before_revision: record.before_revision,
-            after_revision: record.after_revision,
-            before: record.before_sidecar.clone(),
-            after: record.after_sidecar.clone(),
-        };
-        let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
-        crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes).map_err(failure)?;
-    }
-    // Refuses a window lease before saving anything; the token stays for a later retry.
-    commit(s, &dir, &mut job, &draft, &before_bytes)?;
-    if let Err(e) = discard_files(&dir, &hash) {
-        return Err(failure(format!(
-            "The preview was applied at revision {} but its record could not be cleared: {e}. The token is spent either way; do not apply it again.",
-            record.after_revision
-        )));
-    }
-    if record.sidecar_changed {
-        recover_script_journal(&dir, draft.revision).map_err(|e| {
-            failure(format!(
-                "The preview was applied at revision {} but its script sidecars are not yet settled: {e}. The journal beside the drawing completes them on the next open.",
+    if record.before_revision != record.after_revision {
+        if record.sidecar_changed {
+            // The same journal a script run writes before it saves, so an interruption here
+            // recovers to the checkpoint matching the saved drawing revision.
+            let journal = ScriptJournal::document(
+                record.before_revision,
+                record.after_revision,
+                record.before_sidecar.clone(),
+                record.after_sidecar.clone(),
+            );
+            let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
+            crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes).map_err(failure)?;
+        }
+        // Refuses a window lease before saving anything; the token stays for a later retry.
+        commit(s, &dir, &mut job, &draft, &before_bytes)?;
+        if let Err(e) = discard_files(&dir, &hash) {
+            return Err(failure(format!(
+                "The preview was applied at revision {} but its record could not be cleared: {e}. The token is spent either way; do not apply it again.",
                 record.after_revision
-            ))
-        })?;
+            )));
+        }
+        if record.sidecar_changed {
+            recover_script_journal(&dir, draft.revision).map_err(|e| {
+                failure(format!(
+                    "The preview was applied at revision {} but its script sidecars are not yet settled: {e}. The journal beside the drawing completes them on the next open.",
+                    record.after_revision
+                ))
+            })?;
+        }
+    } else {
+        // A sidecar-only preview: the drawing file is not written and its revision does not move, so
+        // the commit (and its preview and job bookkeeping) is skipped. The sidecars go through their own
+        // generation, as a sidecar-only script run's do.
+        claim_for_writing(s, &dir, &draft.document.meta.title).map_err(failure)?;
+        if record.sidecar_changed {
+            save_sidecars(
+                &dir,
+                record.before_revision,
+                record.before_sidecar.clone(),
+                record.after_sidecar.clone(),
+            )
+            .map_err(|e| {
+                failure(format!(
+                    "The preview was applied at revision {} but its script sidecars are not yet settled: {e}. The journal beside the drawing completes them on the next open.",
+                    record.after_revision
+                ))
+            })?;
+        }
+        if let Err(e) = discard_files(&dir, &hash) {
+            return Err(failure(format!(
+                "The preview was applied at revision {} but its record could not be cleared: {e}. The token is spent either way; do not apply it again.",
+                record.after_revision
+            )));
+        }
     }
     if let Some(encoded) = &record.last_picture_b64
         && let Ok(bytes) = STANDARD.decode(encoded)

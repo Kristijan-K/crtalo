@@ -182,7 +182,7 @@ fn a_script_preview_saves_nothing_until_applied() {
 }
 
 #[test]
-fn a_memory_only_script_moves_the_revision() {
+fn a_memory_only_script_keeps_the_revision() {
     let f = Fixture::new();
     script::force_enabled(Some(true));
     script::force_engine(Some("rust"));
@@ -192,23 +192,24 @@ fn a_memory_only_script_moves_the_revision() {
             json!({"revision": 0, "code": "memory.set('one', 1); return 1"}),
         )
         .unwrap();
-    assert_eq!(first["revision"], 1, "{first}");
+    assert_eq!(first["revision"], 0, "{first}");
+    // A sidecar-only run keeps the drawing revision: nothing in the drawing changed.
     let preview = f
         .call(
             "script",
-            json!({"revision": 1, "preview": true, "on_error": "rollback", "code": "memory.set('two', 2); return 2"}),
+            json!({"revision": 0, "preview": true, "on_error": "rollback", "code": "memory.set('two', 2); return 2"}),
         )
         .unwrap();
-    assert_eq!(preview["revision"], 1, "{preview}");
-    assert_eq!(preview["after_revision"], 2, "{preview}");
-    assert_eq!(f.revision(), 1);
+    assert_eq!(preview["revision"], 0, "{preview}");
+    assert_eq!(preview["after_revision"], 0, "{preview}");
+    assert_eq!(f.revision(), 0);
     let token = preview["preview_token"].as_str().unwrap().to_string();
     let applied = f.apply(&token).unwrap();
-    assert_eq!(applied["revision"], 2, "{applied}");
+    assert_eq!(applied["revision"], 0, "{applied}");
     let read_back = f
         .call(
             "script",
-            json!({"revision": 2, "code": "return [memory.get('one'), memory.get('two')]"}),
+            json!({"revision": 0, "code": "return [memory.get('one'), memory.get('two')]"}),
         )
         .unwrap();
     assert_eq!(read_back["value"], json!([1, 2]), "{read_back}");
@@ -303,21 +304,22 @@ fn a_clear_preview_applies_the_cleared_sidecars_and_nothing_stale_replays() {
             json!({"revision": 0, "code": "memory.set('a', 1); return helper()", "library": "function helper() { return 7 }"}),
         )
         .unwrap();
-    assert_eq!(seeded["revision"], 1, "{seeded}");
+    assert_eq!(seeded["revision"], 0, "{seeded}");
+    // A run that changed only sidecars (library, memory) keeps the drawing revision (no element changed).
     // A clear-only preview (no code) saves nothing: the saved sidecars are still
     // there, byte for byte, until the token is applied.
     let preview = f
         .call(
             "script",
-            json!({"revision": 1, "preview": true, "on_error": "rollback", "clear": ["library", "memory"]}),
+            json!({"revision": 0, "preview": true, "on_error": "rollback", "clear": ["library", "memory"]}),
         )
         .unwrap();
     assert_eq!(preview["clear"], json!(["library", "memory"]), "{preview}");
     assert_eq!(preview["clear_persisted"], false, "{preview}");
-    assert_eq!(preview["revision"], 1, "{preview}");
-    assert_eq!(preview["after_revision"], 2, "{preview}");
+    assert_eq!(preview["revision"], 0, "{preview}");
+    assert_eq!(preview["after_revision"], 0, "{preview}");
     let token = preview["preview_token"].as_str().unwrap().to_string();
-    assert_eq!(f.revision(), 1);
+    assert_eq!(f.revision(), 0);
     assert!(
         fs::read_to_string(dir.join("script-library.js"))
             .unwrap()
@@ -332,41 +334,45 @@ fn a_clear_preview_applies_the_cleared_sidecars_and_nothing_stale_replays() {
     );
     // Applying commits the cleared checkpoint, not the stale sidecars.
     let applied = f.apply(&token).unwrap();
-    assert_eq!(applied["revision"], 2, "{applied}");
+    assert_eq!(applied["revision"], 0, "{applied}");
     let cleared = f
         .call(
             "script",
-            json!({"revision": 2, "code": "return memory.get('a')"}),
+            json!({"revision": 0, "code": "return memory.get('a')"}),
         )
         .unwrap();
     assert_eq!(cleared["value"], Value::Null, "{cleared}");
-    let helper = f.call("script", json!({"revision": 2, "code": "return helper()"}));
+    let helper = f.call("script", json!({"revision": 0, "code": "return helper()"}));
     assert!(
         helper.is_err(),
         "helper survived its applied clear: {helper:?}"
     );
-    // A token previewed against revision 2 goes stale once a real run moves the
-    // sidecars; applying it must not replay its checkpoint over the newer state.
+    // A token previewed at revision 0 goes stale once a real run changes the sidecars (the
+    // revision does not move for a sidecar change, so the sidecar checkpoint is what catches it);
+    // applying it must not replay its checkpoint over the newer state.
     let stale_preview = f
         .call(
             "script",
-            json!({"revision": 2, "preview": true, "on_error": "rollback", "code": "memory.set('c', 3); return 3"}),
+            json!({"revision": 0, "preview": true, "on_error": "rollback", "code": "memory.set('c', 3); return 3"}),
         )
         .unwrap();
     let stale_token = stale_preview["preview_token"].as_str().unwrap().to_string();
     let moved = f
         .call(
             "script",
-            json!({"revision": 2, "code": "memory.set('b', 2); return 2"}),
+            json!({"revision": 0, "code": "memory.set('b', 2); return 2"}),
         )
         .unwrap();
-    assert_eq!(moved["revision"], 3, "{moved}");
+    assert_eq!(moved["revision"], 0, "{moved}");
     let stale = f.apply(&stale_token).unwrap_err();
-    assert!(stale.to_string().contains("stale"), "{stale}");
+    assert!(
+        stale.to_string().contains("changed since that preview"),
+        "{stale}"
+    );
     let read_back = f
         .call(
             "script",
-            json!({"revision": 3, "code": "return [memory.get('b'), memory.get('c')]"}),
+            json!({"revision": 0, "code": "return [memory.get('b'), memory.get('c')]"}),
         )
         .unwrap();
     assert_eq!(read_back["value"], json!([2, null]), "{read_back}");

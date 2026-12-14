@@ -1,12 +1,15 @@
 //! Script transactions: one program, one save. The journal written before a save ties
-//! a script's sidecars (library, memory, session) to the drawing revision they belong
-//! to, so recovery after a crash never mixes the old drawing with the new sidecars.
+//! a script's sidecars (library, memory, session, checklist) to the drawing revision they
+//! belong to, or, for a run that changed no element, to the sidecar generation it commits
+//! (`save_sidecars`), so recovery after a crash never mixes the old drawing with the new
+//! sidecars and a sidecar-only run never moves the revision.
 //! The caller holds the drawing lock for the whole run.
 
 use super::super::{Job, Service};
 use super::dispatch::split_id;
 use super::persistence::{
-    checksum, commit, dir, document_path, drawing_host, failure, load, write_preview, write_review,
+    checksum, claim_for_writing, commit, dir, document_path, drawing_host, failure, load,
+    write_preview, write_review,
 };
 use super::service_calls;
 use crate::canvas_api::{Draft, Host, Picture, ToolResult, live, script, script_limits};
@@ -443,27 +446,28 @@ pub(super) fn save_run(
         }
         let before_checkpoint = ScriptCheckpoint::from_context(saved);
         let after_checkpoint = ScriptCheckpoint::from_context(&next);
-        // A run that changed only the sidecars (library, memory or session) still moves
-        // the revision, so an edit based on the old revision is stale rather than
-        // silently applying over the new script state.
-        if draft.revision == revision
-            && super::preview::checkpoint_hash(&before_checkpoint)
-                != super::preview::checkpoint_hash(&after_checkpoint)
-        {
-            draft.revision += 1;
-        }
-        let journal = ScriptJournal {
-            before_revision: revision,
-            after_revision: draft.revision,
-            before: before_checkpoint,
-            after: after_checkpoint,
-        };
-        let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
-        crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes).map_err(failure)?;
-        if revision != draft.revision {
+        // The draft's revision moves only when an accepted change altered an element, a scene, a page, the
+        // library or an asset (draft.rs `accept`). Such a run saves its drawing as one revision, with its
+        // sidecars in the same journal. A run that changed only sidecars (library, memory, session, checklist)
+        // keeps the revision: its sidecars go through their own generation (`save_sidecars`), so a read
+        // (which always re-saves the TypeScript session) does not make another agent's revision stale.
+        if draft.revision != revision {
+            let journal = ScriptJournal::document(
+                revision,
+                draft.revision,
+                before_checkpoint,
+                after_checkpoint,
+            );
+            let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
+            crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes).map_err(failure)?;
             commit(s, dir, job, draft, before)?;
+            recover_script_journal(dir, draft.revision).map_err(failure)?;
+        } else if super::preview::checkpoint_hash(&before_checkpoint)
+            != super::preview::checkpoint_hash(&after_checkpoint)
+        {
+            claim_for_writing(s, dir, &draft.document.meta.title).map_err(failure)?;
+            save_sidecars(dir, revision, before_checkpoint, after_checkpoint).map_err(failure)?;
         }
-        recover_script_journal(dir, draft.revision).map_err(failure)?;
         if !outcome.pictures.is_empty() {
             write_review(dir, draft)?;
         }
@@ -611,10 +615,8 @@ fn preview_outcome(
     let sidecar_changed = super::preview::checkpoint_hash(&before_checkpoint)
         != super::preview::checkpoint_hash(&after_checkpoint);
     let document_changed = !std::sync::Arc::ptr_eq(&draft.document, before_doc);
-    let mut after_revision = draft.revision;
-    if after_revision == revision && sidecar_changed {
-        after_revision += 1;
-    }
+    // Only a document change moves the revision (see save_run); a sidecar-only preview applies at the same one.
+    let after_revision = draft.revision;
     let (added, modified, deleted) = super::preview::diff_ids(before_doc, &draft.document);
     // A script's components calls may change only the library (masters, tokens,
     // named styles): name that too, or the preview reads as an empty diff.
@@ -747,8 +749,83 @@ impl ScriptCheckpoint {
 pub(super) struct ScriptJournal {
     pub(super) before_revision: u64,
     pub(super) after_revision: u64,
+    /// The sidecar generation before and after the run. Only a run that changed no element uses them
+    /// (`before_revision == after_revision`); then the generation file is the commit point. Zero and
+    /// unused for a document change, and absent (zero) in journals older builds wrote.
+    #[serde(default)]
+    pub(super) before_generation: u64,
+    #[serde(default)]
+    pub(super) after_generation: u64,
     pub(super) before: ScriptCheckpoint,
     pub(super) after: ScriptCheckpoint,
+}
+
+impl ScriptJournal {
+    /// The journal of a run that changed the document: the drawing file commits `before_revision` to
+    /// `after_revision`, and recovery picks the checkpoint that matches the revision it finds.
+    pub(super) fn document(
+        before_revision: u64,
+        after_revision: u64,
+        before: ScriptCheckpoint,
+        after: ScriptCheckpoint,
+    ) -> Self {
+        Self {
+            before_revision,
+            after_revision,
+            before_generation: 0,
+            after_generation: 0,
+            before,
+            after,
+        }
+    }
+}
+
+/// The sidecar generation: a decimal counter that a run changing only sidecars moves (`save_sidecars`).
+/// Absent means generation zero, so drawings saved before it existed need no migration.
+pub(super) const SCRIPT_GENERATION: &str = "script-generation";
+
+/// The sidecar generation a drawing's script state was last committed at.
+pub(super) fn read_generation(dir: &Path) -> Result<u64, String> {
+    let path = dir.join(SCRIPT_GENERATION);
+    match crate::persistence::read_regular_bounded(&path, 32)? {
+        None => Ok(0),
+        Some(bytes) => std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok())
+            .ok_or_else(|| format!("Invalid script generation in {}", path.display())),
+    }
+}
+
+/// Saves the sidecars of a run that changed no element, at the drawing revision it ran against. The
+/// journal names the sidecar generation before and after; the generation file, written after the
+/// journal, is the commit point; the sidecars follow it. A crash at any step is finished or undone by
+/// `recover_script_journal`, exactly as a document change's sidecars are. The caller holds the drawing
+/// and document locks and has claimed the drawing for writing.
+pub(super) fn save_sidecars(
+    dir: &Path,
+    revision: u64,
+    before: ScriptCheckpoint,
+    after: ScriptCheckpoint,
+) -> Result<(), String> {
+    let before_generation = read_generation(dir)?;
+    let after_generation = before_generation
+        .checked_add(1)
+        .ok_or("The script generation is exhausted; nothing was saved")?;
+    let journal = ScriptJournal {
+        before_revision: revision,
+        after_revision: revision,
+        before_generation,
+        after_generation,
+        before,
+        after,
+    };
+    let bytes = serde_json::to_vec(&journal).map_err(|e| e.to_string())?;
+    crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes)?;
+    crate::persistence::atomic_write(
+        &dir.join(SCRIPT_GENERATION),
+        after_generation.to_string().as_bytes(),
+    )?;
+    recover_script_journal(dir, revision)
 }
 
 /// Recover a transaction idempotently; keep the journal if any write fails.
@@ -763,15 +840,38 @@ pub(super) fn recover_script_journal(dir: &Path, revision: u64) -> Result<(), St
             path.display()
         )
     })?;
-    let chosen = if revision == journal.after_revision {
-        &journal.after
-    } else if revision == journal.before_revision {
-        &journal.before
+    let chosen = if journal.before_revision != journal.after_revision {
+        // A document change: the drawing file's revision says whether it committed.
+        if revision == journal.after_revision {
+            &journal.after
+        } else if revision == journal.before_revision {
+            &journal.before
+        } else {
+            return Err(format!(
+                "Script transaction does not match drawing revision {revision}; preserve {} for recovery",
+                path.display()
+            ));
+        }
     } else {
-        return Err(format!(
-            "Script transaction does not match drawing revision {revision}; preserve {} for recovery",
-            path.display()
-        ));
+        // A sidecar-only change: the drawing is still at its revision, and the generation file says
+        // whether the run's generation was committed.
+        if revision != journal.before_revision {
+            return Err(format!(
+                "Script transaction does not match drawing revision {revision}; preserve {} for recovery",
+                path.display()
+            ));
+        }
+        let generation = read_generation(dir)?;
+        if generation == journal.after_generation {
+            &journal.after
+        } else if generation == journal.before_generation {
+            &journal.before
+        } else {
+            return Err(format!(
+                "Script transaction does not match script generation {generation}; preserve {} for recovery",
+                path.display()
+            ));
+        }
     };
     let session = chosen
         .session

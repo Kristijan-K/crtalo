@@ -18,7 +18,7 @@
 
 use super::super::{Job, Service, process_start, read_job, write_job};
 use super::persistence::{document_path, drawing_host, failure, load};
-use super::script_tx::{Attempt, run_context, save_run, script_context};
+use super::script_tx::{Attempt, ScriptCheckpoint, run_context, save_run, script_context};
 use super::service_calls;
 use crate::canvas_api::{
     Draft, ToolResult,
@@ -265,6 +265,22 @@ fn finish(
             s,
             id,
             "the drawing changed while the script ran, so nothing was saved; run the script again",
+        );
+    }
+    // A sidecar-only change moves no revision, so the revision cannot show that the library, memory,
+    // checklist or session moved under this run: compare them with what the run started from.
+    let moved = match script_context(&dir) {
+        Ok(now) => {
+            super::preview::checkpoint_hash(&ScriptCheckpoint::from_context(&now))
+                != super::preview::checkpoint_hash(&ScriptCheckpoint::from_context(saved))
+        }
+        Err(e) => return fail(s, id, &e),
+    };
+    if moved {
+        return fail(
+            s,
+            id,
+            "the drawing's library, memory, checklist or script session changed while the script ran, so nothing was saved; run the script again",
         );
     }
     // A run that asked the model ends here as waiting: its draft is held until it is resumed, and nothing is saved.
