@@ -155,7 +155,7 @@ pub struct Context {
 }
 
 /// What one run did.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ScriptOutcome {
     pub ok: bool,
     /// What the program returned (JSON), `Value::Null` when nothing or on failure.

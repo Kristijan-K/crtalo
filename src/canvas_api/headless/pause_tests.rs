@@ -964,3 +964,130 @@ fn the_guide_pause_blocks_run_and_resume_to_the_end_body(engine: &str) {
         assert!(f.runs().is_empty(), "{name}: nothing waits at the end");
     }
 }
+
+/// A resumed run's declarations are saved when nothing else saved the drawing's session meanwhile (TypeScript).
+#[test]
+fn a_resumed_run_keeps_its_declarations_when_the_session_did_not_change() {
+    each_engine(a_resumed_run_keeps_its_declarations_when_the_session_did_not_change_body);
+}
+
+fn a_resumed_run_keeps_its_declarations_when_the_session_did_not_change_body(engine: &str) {
+    if engine != "ts" {
+        return; // The Rust engine keeps no session between runs.
+    }
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let waiting = f
+        .draw("function paused_helper(x) { return x * 2 }; const r = await crtalo.ask({question: 'q'}); return paused_helper(r)")
+        .unwrap();
+    let run = waiting_run(&waiting);
+    let resumed = f.resume(&run, json!(21)).unwrap();
+    assert_eq!(resumed["value"], json!(42), "{resumed}");
+    assert!(
+        resumed["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|w| w["warning"]["code"] != "session_kept_newer"),
+        "{resumed}"
+    );
+    let later = f.draw("return typeof paused_helper").unwrap();
+    assert_eq!(later["value"], "function", "{later}");
+}
+
+/// Another run saves the drawing's session while a run waits: the drawing keeps that newer session, the resumed
+/// run's declarations are not saved, and the answer carries `session_kept_newer` (TypeScript).
+#[test]
+fn a_resumed_run_keeps_the_newer_session_another_run_saved_meanwhile() {
+    each_engine(a_resumed_run_keeps_the_newer_session_another_run_saved_meanwhile_body);
+}
+
+fn a_resumed_run_keeps_the_newer_session_another_run_saved_meanwhile_body(engine: &str) {
+    if engine != "ts" {
+        return;
+    }
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let waiting = f
+        .draw("function paused_helper(x) { return x * 2 }; const r = await crtalo.ask({question: 'q'}); return paused_helper(r)")
+        .unwrap();
+    let run = waiting_run(&waiting);
+    let other = f
+        .draw("function other_helper() { return 'other' }; return 1")
+        .unwrap();
+    assert_eq!(other["ok"], true, "{other}");
+    let resumed = f.resume(&run, json!(21)).unwrap();
+    assert_eq!(
+        resumed["value"],
+        json!(42),
+        "the run still answers its own question: {resumed}"
+    );
+    let warning = resumed["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["warning"]["code"] == "session_kept_newer")
+        .unwrap_or_else(|| panic!("no session_kept_newer warning: {resumed}"));
+    assert!(
+        warning["warning"]["say"]
+            .as_str()
+            .unwrap()
+            .contains("not saved"),
+        "{warning}"
+    );
+    let kept = f
+        .draw("return [typeof other_helper, typeof paused_helper]")
+        .unwrap();
+    assert_eq!(kept["value"], json!(["function", "undefined"]), "{kept}");
+}
+
+/// Memory is merged key by key: the run's key and the key another run set meanwhile both survive.
+#[test]
+fn a_resumed_run_merges_its_memory_onto_the_drawings_newer_memory() {
+    each_engine(a_resumed_run_merges_its_memory_onto_the_drawings_newer_memory_body);
+}
+
+fn a_resumed_run_merges_its_memory_onto_the_drawings_newer_memory_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let waiting = f
+        .draw("memory.set('from_run', 1); await crtalo.ask({question: 'q'}); return 'done'")
+        .unwrap();
+    let run = waiting_run(&waiting);
+    f.draw("memory.set('other', 2); return 1").unwrap();
+    let resumed = f.resume(&run, json!(1)).unwrap();
+    assert_eq!(resumed["ok"], true, "{resumed}");
+    let all = f.draw("return memory.all()").unwrap();
+    assert_eq!(all["value"]["from_run"], json!(1), "{all}");
+    assert_eq!(all["value"]["other"], json!(2), "{all}");
+}
+
+/// A key both the run and another run changed differently is a conflict: the final save is refused by name, nothing
+/// is saved, and the run stays waiting until it is cancelled.
+#[test]
+fn a_memory_key_changed_by_both_is_refused_by_name_and_the_run_waits() {
+    each_engine(a_memory_key_changed_by_both_is_refused_by_name_and_the_run_waits_body);
+}
+
+fn a_memory_key_changed_by_both_is_refused_by_name_and_the_run_waits_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let waiting = f
+        .draw("memory.set('shared', 'run'); await crtalo.ask({question: 'q'}); return 'done'")
+        .unwrap();
+    let run = waiting_run(&waiting);
+    f.draw("memory.set('shared', 'other'); return 1").unwrap();
+    let refused = f.resume(&run, json!(1)).unwrap_err();
+    let text = refused["error"].as_str().unwrap();
+    assert!(text.contains("shared"), "{refused}");
+    assert!(text.contains("Nothing was saved"), "{refused}");
+    assert_eq!(f.runs().len(), 1, "the refused run still waits: {refused}");
+    let all = f.draw("return memory.all()").unwrap();
+    assert_eq!(all["value"]["shared"], json!("other"), "{all}");
+    call(&f.service, "script", json!({"cancel": run})).unwrap();
+    assert!(f.runs().is_empty());
+}
