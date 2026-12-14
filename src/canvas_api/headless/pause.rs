@@ -332,6 +332,7 @@ pub(super) fn park_drawing(
         expires_at: at + ttl * 60,
         running: false,
         run: Some(run.clone()),
+        released: false,
     };
     let parked = Parked {
         run: run.clone(),

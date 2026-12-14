@@ -18,6 +18,8 @@ use axum::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+/// Workspace leases as an open window reads and releases them (headless/window_leases.rs).
+pub(crate) use staged::window_leases;
 use std::{
     fs,
     path::{Path as FsPath, PathBuf},

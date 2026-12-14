@@ -176,6 +176,14 @@ impl JobRecord {
     }
 }
 
+/// What the workspace is told once the person has released its lease in the window: the area is no longer its.
+/// Its own work stays in the workspace, which can still be discarded.
+pub(super) fn released_message(workspace: &str) -> String {
+    format!(
+        "The person released this lease in the window: workspace {workspace} no longer holds its area. Discard it (crtalo.workspace.discard) and begin again if you still need that area."
+    )
+}
+
 fn folder_of(folder: &Path) -> PathBuf {
     folder.join(FOLDER)
 }
@@ -285,7 +293,7 @@ pub(super) fn attach(folder: &Path, draft: &mut Draft) {
     sweep(folder, now());
     let others: Vec<_> = list_leases(folder)
         .iter()
-        .filter(|lease| lease.locks)
+        .filter(|lease| lease.holds())
         .map(Lease::claim_info)
         .collect();
     draft.claims = (!others.is_empty()).then_some(ClaimView {
@@ -312,7 +320,7 @@ pub(crate) fn sweep_all(root: &Path) {
 /// definition while one is leased. `folder` is the drawing's folder; the answer is the refusal message.
 pub(super) fn direct_refusal(folder: &Path, before: &Document, after: &Document) -> Option<String> {
     let leases = list_leases(folder);
-    if leases.iter().all(|lease| !lease.locks) {
+    if leases.iter().all(|lease| !lease.holds()) {
         return None;
     }
     leases::direct_refusal(before, after, &leases)
@@ -466,6 +474,12 @@ pub(super) fn open_for_run(s: &Service, drawing: &str, workspace: &str) -> Resul
     // A drawing job (drawing-wide, T3) may be running: reads and workspace runs go on from the last saved revision;
     // a save of the drawing by that job is checked against the leases when it lands.
     let lease = read_lease(&folder, workspace).map_err(failure)?;
+    if lease.released {
+        return Err(failure(format!(
+            "{} The workspace was not run, and nothing changed.",
+            released_message(workspace)
+        )));
+    }
     let record = read_record(&folder, workspace).map_err(failure)?;
     if let Some(message) = leases::conflict(
         &record.base,
@@ -602,6 +616,12 @@ pub(super) fn finish_run(
     }
     let mut record = read_record(&folder, &open.workspace).map_err(failure)?;
     let mut lease = read_lease(&folder, &open.workspace).map_err(failure)?;
+    if lease.released {
+        return Err(failure(format!(
+            "{} Nothing from this run was saved.",
+            released_message(&open.workspace)
+        )));
+    }
     if let Some(message) = leases::conflict(
         &record.base,
         &current.document,
@@ -1038,6 +1058,7 @@ fn begin(s: &Service, args: &Value) -> Result<Value, Value> {
         expires_at: at + ttl_minutes * 60,
         running: false,
         run: None,
+        released: false,
     };
     let record = Record {
         base_revision: current.revision,
@@ -1153,6 +1174,12 @@ fn commit_workspace(s: &Service, workspace: &str, accept: &[String]) -> Result<V
         )));
     }
     let lease = read_lease(&folder, workspace).map_err(failure)?;
+    if lease.released {
+        return Err(failure(format!(
+            "{} Nothing was committed; the workspace is still open.",
+            released_message(workspace)
+        )));
+    }
     let record = read_record(&folder, workspace).map_err(failure)?;
     let saved = script_context(&folder).map_err(failure)?;
     if record.own.is_none() && record.spec == saved.spec {
@@ -1307,6 +1334,8 @@ fn status(s: &Service, workspace: &str) -> Result<Value, Value> {
         "lock": lease.locks,
         "expires_at": lease.expires_at,
         "running": is_running(workspace),
+        "released": lease.released,
+        "holds": lease.holds(),
         "job": record.job,
         "saves": record.saves,
         "changed_elements": changed,
@@ -1379,6 +1408,7 @@ fn list(s: &Service, args: &Value) -> Result<Value, Value> {
                 "scope": lease.area.describe(),
                 "region": region_value(&lease.area),
                 "lock": lease.locks,
+                "released": lease.released,
                 "expires_at": lease.expires_at,
                 "running": lease.running || is_running(&lease.workspace),
             }));

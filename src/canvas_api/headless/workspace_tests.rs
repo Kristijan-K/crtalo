@@ -876,3 +876,130 @@ fn an_applied_preview_is_refused_inside_a_leased_area() {
     assert!(!fixture.ids().contains(&"previewed".to_owned()));
     assert_eq!(fixture.revision(), revision);
 }
+
+#[test]
+fn a_release_in_the_window_refuses_the_workspace_and_its_commit_and_frees_the_area() {
+    use super::window_leases::{
+        editor_notice, folders_of, held_in, release_in, short_id, unix_now,
+    };
+    for engine in engines() {
+        let fixture = Fixture::new(engine);
+        let ws = fixture.begin("region: [0, 0, 400, 400]").unwrap();
+        fixture
+            .in_workspace(&ws, &box_at("inside", 40, 200))
+            .unwrap();
+        let document = document_path(&fixture.dir());
+        // A window reads the lease from the drawing's own folder: it is held, named, and shown among the claims.
+        let folders = folders_of(&fixture.root, &document);
+        assert_eq!(folders, vec![fixture.dir()], "{engine}");
+        let now = unix_now();
+        let held = held_in(&folders, now);
+        assert_eq!(held.len(), 1, "{engine}: {held:?}");
+        assert_eq!(held[0].workspace, ws);
+        assert!(
+            held[0].label().contains(&short_id(&ws)),
+            "{}",
+            held[0].label()
+        );
+        let notice = editor_notice(&fixture.root, &document).expect("a held lease is noticed");
+        assert!(
+            said(&notice["warnings"]).contains(&short_id(&ws)),
+            "{engine}"
+        );
+        let state = run(&fixture.service, "get_state", json!({"id": fixture.id})).unwrap();
+        assert!(said(&state["other_claims"]).contains(&ws), "{engine}");
+        let status = fixture.status(&ws);
+        assert_eq!(status["released"], false, "{engine}");
+        assert_eq!(status["holds"], true, "{engine}");
+
+        // The person releases it in the window.
+        release_in(&folders, &ws, now).unwrap();
+        assert!(
+            held_in(&folders, now).is_empty(),
+            "{engine}: a released lease holds nothing"
+        );
+        let status = fixture.status(&ws);
+        assert_eq!(status["released"], true, "{engine}");
+        assert_eq!(status["holds"], false, "{engine}");
+        let state = run(&fixture.service, "get_state", json!({"id": fixture.id})).unwrap();
+        assert!(!said(&state["other_claims"]).contains(&ws), "{engine}");
+
+        // The workspace's next call is refused, and says why. Nothing ran.
+        let refused = fixture
+            .in_workspace(&ws, &box_at("again", 40, 240))
+            .unwrap_err();
+        assert!(
+            said(&refused).contains("The person released this lease in the window"),
+            "{engine}: {refused}"
+        );
+        // Its commit is refused the same way, and the workspace stays open, so it can be discarded.
+        let commit = fixture.commit(&format!("'{ws}'")).unwrap_err();
+        assert!(
+            said(&commit).contains("The person released this lease in the window"),
+            "{engine}: {commit}"
+        );
+        assert_eq!(fixture.status(&ws)["released"], true, "{engine}");
+        assert!(
+            said(
+                &fixture
+                    .service_run("return crtalo.workspace.list()")
+                    .unwrap()
+            )
+            .contains(&ws)
+        );
+
+        // The area is free: the drawing takes a direct edit there, and another workspace begins on it.
+        fixture.draw(&box_at("direct", 40, 240)).unwrap();
+        assert!(fixture.ids().contains(&"direct".to_owned()), "{engine}");
+        let again = fixture.begin("region: [0, 0, 400, 400]").unwrap();
+        assert_ne!(again, ws);
+        // Discarding the released workspace drops it and everything in it; the drawing keeps the direct edit.
+        fixture
+            .service_run(&format!("return crtalo.workspace.discard('{ws}')"))
+            .unwrap();
+        assert!(
+            !said(
+                &fixture
+                    .service_run("return crtalo.workspace.list()")
+                    .unwrap()
+            )
+            .contains(&ws)
+        );
+        assert!(fixture.ids().contains(&"direct".to_owned()), "{engine}");
+    }
+}
+
+#[test]
+fn a_workspace_begins_on_a_drawing_open_in_a_window_and_commits_once_the_window_lets_go() {
+    use crate::file_lease::Holder;
+    for engine in engines() {
+        let fixture = Fixture::new(engine);
+        let document = document_path(&fixture.dir());
+        // A window has the drawing open: it holds the drawing's file, as another process.
+        fixture
+            .service
+            .leases
+            .plant(&document, Holder::Window, 1, "Checkout", 0);
+        // Allowed: the window shows the lease and refuses edits in its area, so the begin is honoured there.
+        let ws = fixture.begin("region: [0, 0, 400, 400]").unwrap();
+        // Its runs save to the workspace only, so they work while the window is open.
+        fixture
+            .in_workspace(&ws, &box_at("inside", 40, 200))
+            .unwrap();
+        // The commit writes the file, which the window owns: it waits, and the workspace stays open.
+        let refused = fixture.commit(&format!("'{ws}'")).unwrap_err();
+        assert!(
+            said(&refused).contains("open in a Crtalo window"),
+            "{engine}: {refused}"
+        );
+        assert_eq!(fixture.status(&ws)["holds"], true, "{engine}");
+        // The window closes (its record goes stale); the commit applies, once.
+        fixture
+            .service
+            .leases
+            .plant(&document, Holder::Window, 1, "Checkout", 60);
+        let committed = fixture.commit(&format!("'{ws}'")).unwrap();
+        assert_eq!(committed["committed"], true, "{engine}");
+        assert!(fixture.ids().contains(&"inside".to_owned()), "{engine}");
+    }
+}

@@ -49,6 +49,8 @@ mod service_calls;
 mod service_jobs;
 #[path = "headless/service_recipes.rs"]
 mod service_recipes;
+#[path = "headless/window_leases.rs"]
+pub(crate) mod window_leases;
 #[path = "headless/workspace.rs"]
 mod workspace;
 
