@@ -127,7 +127,8 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             ("move", &["translate"]),
             ("scale", &["resize"]),
             ("rotate", &["turn"]),
-            ("style", &["restyle", "recolor", "recolour"]),
+            ("style", &["restyle"]),
+            ("recolor", &["recolour"]),
             ("replace", &["redraw", "update"]),
             ("delete", &["remove", "delete_ids"]),
             ("front", &["to_front"]),
@@ -386,6 +387,50 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 }
                 touched.push(id);
             }
+        }
+    }
+
+    // A stamp's palette entries, recoloured by name on the elements given, as one revision.
+    for (i, item) in call.list("recolor", 100, &mut problems).iter().enumerate() {
+        let path = at("recolor", i);
+        let object = Object::read(
+            item,
+            &path,
+            &fields(&[("ids", &["id", "elements"]), ("colors", &["colours"])]),
+            &mut problems,
+        );
+        let ids = target(draft, &object, &mut problems);
+        let colors = object.get("colors").and_then(Value::as_object).map(|map| {
+            map.iter()
+                .filter_map(|(name, colour)| Some((name.clone(), colour.as_str()?.to_owned())))
+                .collect::<std::collections::HashMap<String, String>>()
+        });
+        let Some(colors) = colors else {
+            problems.add(
+                object.path("colors"),
+                "expected an object of palette name to #rrggbb colour",
+            );
+            continue;
+        };
+        if ids.is_empty() {
+            continue;
+        }
+        let mut picked: Vec<Element> = next
+            .elements
+            .iter()
+            .filter(|e| ids.contains(&e.id))
+            .cloned()
+            .collect();
+        match crate::stamps::recolor(&mut picked, &colors) {
+            Ok(()) => {
+                for copy in picked {
+                    if let Some(slot) = next.elements.iter_mut().find(|e| e.id == copy.id) {
+                        *slot = copy;
+                    }
+                }
+                touched.extend(ids);
+            }
+            Err(error) => problems.add(&path, error),
         }
     }
 
@@ -651,6 +696,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         "scale",
         "rotate",
         "style",
+        "recolor",
         "replace",
         "delete",
         "duplicate",
@@ -673,7 +719,7 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     if problems.is_empty() && !acted && touched.is_empty() && gone.is_empty() {
         problems.add(
             "arguments",
-            "nothing to do: give move, scale, rotate, style, replace, delete, duplicate, group, ungroup, lock, unlock, hide, show, flip, match, forward, backward, front, back or boolean",
+            "nothing to do: give move, scale, rotate, style, recolor, replace, delete, duplicate, group, ungroup, lock, unlock, hide, show, flip, match, forward, backward, front, back or boolean",
         );
     }
     problems.check()?;
@@ -1600,5 +1646,52 @@ mod tests {
             .contains("boolean op")
         );
         assert_eq!(d2.document, before);
+    }
+
+    #[test]
+    fn recolor_changes_a_stamps_named_colours_on_the_elements_given_and_names_what_there_is() {
+        let mut doc = crate::scene::Document::default();
+        let mut button = crate::scene::Element::new("rect", 0.0, 0.0);
+        button.id = "btn".into();
+        (button.w, button.h) = (60.0, 40.0);
+        button.style.fill = "#ff0000".into();
+        button.style.stroke = "transparent".into();
+        button.palette = Some(crate::scene::PaletteTags {
+            stamp: Some("Button".into()),
+            fill: Some("Brand".into()),
+            stroke: None,
+            text: None,
+        });
+        let mut plain = crate::scene::Element::new("rect", 200.0, 0.0);
+        plain.id = "plain".into();
+        plain.style.fill = "#ff0000".into();
+        doc.elements.push(button);
+        doc.elements.push(plain);
+        let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Draw);
+
+        let value = run(
+            &mut d,
+            "revise",
+            json!({"recolor":[{"ids":["btn","plain"],"colors":{"Brand":"#123456"}}]}),
+        );
+        assert_eq!(d.element("btn").unwrap().style.fill, "#123456");
+        assert_eq!(
+            d.element("plain").unwrap().style.fill,
+            "#ff0000",
+            "an element without the entry is not changed"
+        );
+        assert!(value.to_string().contains("btn"), "{value}");
+
+        let error = fails(
+            &mut d,
+            "revise",
+            json!({"recolor":[{"ids":["btn"],"colors":{"Nope":"#000000"}}]}),
+        );
+        assert!(error.contains("Brand"), "{error}");
+        assert_eq!(
+            d.element("btn").unwrap().style.fill,
+            "#123456",
+            "a refused call changes nothing"
+        );
     }
 }

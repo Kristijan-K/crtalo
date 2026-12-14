@@ -526,23 +526,30 @@ fn svg_colours(s: &AppState, p: &Palette) -> Option<El> {
     } else {
         let mut swatches = row().key("svg-colour-swatches").gap(4.0).flex_wrap();
         for from in &source {
-            let to = data
+            let swap = data
                 .colors
                 .iter()
-                .find(|c| c.from.eq_ignore_ascii_case(from))
-                .map_or(from.as_str(), |c| c.to.as_str());
+                .find(|c| c.from.eq_ignore_ascii_case(from));
+            let to = swap.map_or(from.as_str(), |c| c.to.as_str());
+            let name = swap.and_then(|c| c.name.clone());
             let active = s.svg_colour.as_deref() == Some(from.as_str());
             let press = from.clone();
-            swatches = swatches.child(
-                swatch(
-                    format!("svg-colour-{}", from.trim_start_matches('#')),
-                    swatch_colour(to),
-                    active,
-                    p,
-                )
-                .label(format!("{from}, drawn as {to}"))
-                .on_press(move |s: &mut AppState| s.select_svg_colour(&press)),
-            );
+            let cell = swatch(
+                format!("svg-colour-{}", from.trim_start_matches('#')),
+                swatch_colour(to),
+                active,
+                p,
+            )
+            .label(match &name {
+                Some(name) => format!("{name}: {from}, drawn as {to}"),
+                None => format!("{from}, drawn as {to}"),
+            })
+            .on_press(move |s: &mut AppState| s.select_svg_colour(&press));
+            // A colour a stamp palette names shows the entry's name under its swatch.
+            swatches = swatches.child(match name {
+                Some(name) => col().gap(2.0).child(cell).child(small(p, name)),
+                None => col().gap(2.0).child(cell),
+            });
         }
         body = body.child(swatches);
     }
@@ -595,7 +602,103 @@ fn svg_colours(s: &AppState, p: &Palette) -> Option<El> {
         );
     }
     body = body.child(actions);
+    if let Some(reset) = stamp_reset(s, p) {
+        body = body.child(reset);
+    }
     Some(body)
+}
+
+/// The Stamp colours of the selection: one swatch and name per palette entry the selected elements
+/// came from, showing its current colour. Editing recolours that entry in the selection only, and
+/// the reset action restores the stamp's defaults. A single SVG picture has no section of its own:
+/// its entry names are on its Colours swatches. `None` when nothing selected came from a stamp.
+fn stamp_colours(s: &AppState, p: &Palette) -> Option<El> {
+    let entries = s.selected_stamp_colours();
+    if entries.is_empty() {
+        return None;
+    }
+    if s.selected_picture()
+        .and_then(|e| e.image.as_ref())
+        .is_some_and(|d| d.asset.ends_with(".svg"))
+    {
+        return None;
+    }
+    let mut swatches = row().key("stamp-colour-swatches").gap(10.0).flex_wrap();
+    for (name, colour) in &entries {
+        let active = s.stamp_colour.as_deref() == Some(name.as_str());
+        let press = name.clone();
+        let cell = swatch(
+            format!("stamp-colour-{}", crate::stamps::slug_of(name)),
+            swatch_colour(colour),
+            active,
+            p,
+        )
+        .label(format!("{name}: {colour}"))
+        .on_press(move |s: &mut AppState| s.select_stamp_colour(&press));
+        swatches = swatches.child(col().gap(2.0).child(cell).child(small(p, name.clone())));
+    }
+    let mut body = col().key("stamp-colours").gap(6.0).w_full().child(swatches);
+    // The chosen entry takes the palette and the hex field, as the picture's colours do.
+    if let Some(active) = s
+        .stamp_colour
+        .clone()
+        .filter(|c| entries.iter().any(|(name, _)| name == c))
+    {
+        let current = entries
+            .iter()
+            .find(|(name, _)| *name == active)
+            .map(|(_, colour)| colour.clone())
+            .unwrap_or_default();
+        let mut palette = row().key("stamp-colour-palette").gap(4.0).flex_wrap();
+        for &color in s.active_palette() {
+            let name = active.clone();
+            palette = palette.child(
+                swatch(
+                    format!("stamp-colour-to-{}", color.trim_start_matches('#')),
+                    p_color(color),
+                    color.eq_ignore_ascii_case(&current),
+                    p,
+                )
+                .label(color.to_string())
+                .on_press(move |s: &mut AppState| s.set_stamp_colour(&name, color)),
+            );
+        }
+        body = body.child(palette);
+        let invalid = hex_invalid(&s.stamp_hex.borrow());
+        body = body.child(
+            row().key("stamp-hex-row").gap(6.0).items_center().child(
+                hex_field("stamp-hex", &s.stamp_hex.borrow(), p, invalid)
+                    .on_submit(|s: &mut AppState, _| s.apply_stamp_hex())
+                    .on_edit(|s: &mut AppState| s.stamp_hex.get_mut()),
+            ),
+        );
+    }
+    if let Some(reset) = stamp_reset(s, p) {
+        body = body.child(reset);
+    }
+    Some(body)
+}
+
+/// The action that restores the selection's palette colours to its stamp's defaults. When the
+/// stamp is gone, a short note says so instead, and nothing is offered. `None` without a stamp.
+fn stamp_reset(s: &AppState, p: &Palette) -> Option<El> {
+    let name = s.selected_stamp_name()?;
+    if s.stamp_exists(&name) {
+        return Some(
+            button(p, "Reset to stamp defaults", false)
+                .key("stamp-colours-reset")
+                .on_press(|s: &mut AppState| s.reset_stamp_colours()),
+        );
+    }
+    Some(
+        small(
+            p,
+            format!("The stamp “{name}” is no longer in the library, so there are no defaults to reset to."),
+        )
+        .w_full()
+        .wrap()
+        .key("stamp-colours-gone"),
+    )
 }
 
 /// The visible way into the source editor for a timeline, ERD table or Markdown card: the
@@ -681,6 +784,10 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
 
     if let Some(colours) = svg_colours(s, p) {
         body = body.child(section(p, "COLOURS", colours));
+    }
+
+    if let Some(colours) = stamp_colours(s, p) {
+        body = body.child(section(p, "STAMP COLOURS", colours));
     }
 
     let stroke_label = if want.text_only {

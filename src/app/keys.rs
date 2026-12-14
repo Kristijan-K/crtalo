@@ -150,6 +150,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Export => s.close_export(),
             Modal::Calibrate => s.close_calibration(),
             Modal::StampName => s.close_stamp_name(),
+            Modal::StampPalette => s.close_stamp_palette(),
             Modal::InsertOptions => s.cancel_insert_options(),
             Modal::Timeline => s.close_timeline_edit(),
             Modal::Chart => s.close_chart_edit(),
@@ -882,6 +883,11 @@ impl AppState {
             || self.stroke_hex.borrow().focused
             || self.fill_hex.borrow().focused
             || self.stamp_name.focused
+            || self
+                .stamp_palette_edit
+                .iter()
+                .any(|(name, colour)| name.focused || colour.focused)
+            || self.stamp_hex.borrow().focused
             || self.layoutui.h_gap_text.focused
             || self.layoutui.v_gap_text.focused
             || self.settings_model.focused

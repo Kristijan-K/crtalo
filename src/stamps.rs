@@ -6,7 +6,7 @@ use crate::app::{AppState, Modal, Popover};
 use crate::assets::{Assets, referenced};
 use crate::canvas_api::render::{private_directory, replace_private};
 use crate::geometry;
-use crate::scene::{Document, Element, PaletteTags};
+use crate::scene::{ColorSwap, Document, Element, ImageData, PaletteTags};
 use rune::TextEdit;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -306,8 +306,9 @@ fn distance(a: &str, b: &str) -> i32 {
 
 /// The colours a set of elements paints, with how much each paints. A fill weighs its box's
 /// area; a stroke weighs its outline (the perimeter times the width), which is less; text weighs
-/// a small share of its box.
-fn tally(elements: &[Element]) -> Vec<(String, f32)> {
+/// a small share of its box. SVG pictures paint the colours they are drawn in (see
+/// [`image_palette`]). `folders` are where the pictures' files are read from.
+fn tally(elements: &[Element], folders: &[PathBuf]) -> Vec<(String, f32)> {
     let mut index: HashMap<String, usize> = HashMap::new();
     let mut out: Vec<(String, f32)> = Vec::new();
     let mut add = |colour: String, weight: f32| {
@@ -334,7 +335,7 @@ fn tally(elements: &[Element]) -> Vec<(String, f32)> {
             add(colour, w * h * 0.05);
         }
     }
-    for (colour, weight) in image_palette(elements) {
+    for (colour, weight) in image_palette(elements, folders) {
         if let Some(colour) = hex_colour(&colour) {
             add(colour, weight);
         }
@@ -342,11 +343,46 @@ fn tally(elements: &[Element]) -> Vec<(String, f32)> {
     out
 }
 
-/// The colours of an image, weighted by how much they paint. Only an SVG image has colours the
-/// palette can take (the native SVG colour work fills this in). Raster images contribute none, so
-/// a stamp made of pictures has no palette yet.
-fn image_palette(_elements: &[Element]) -> Vec<(String, f32)> {
-    Vec::new()
+/// The colours an SVG picture is drawn in, as the palette sees them: each colour the file uses,
+/// with the picture's colour swap applied, weighted by the picture's area shared among its colours.
+/// Raster pictures have no colours the palette can take, and neither has an SVG that cannot be read.
+fn image_palette(elements: &[Element], folders: &[PathBuf]) -> Vec<(String, f32)> {
+    let mut out = Vec::new();
+    for e in elements {
+        let Some(data) = e.image.as_ref() else {
+            continue;
+        };
+        let Some(source) = svg_source(data, folders) else {
+            continue;
+        };
+        if source.is_empty() {
+            continue;
+        }
+        let share = (e.w.abs() * e.h.abs()).max(1.0) / source.len() as f32;
+        for from in &source {
+            out.push((shown_as(from, &data.colors), share));
+        }
+    }
+    out
+}
+
+/// The colours an SVG picture's file uses, as `#rrggbb`, when the picture is an SVG whose file can
+/// be read. The file is the picture's asset, found in the first of `folders` that holds it.
+fn svg_source(data: &ImageData, folders: &[PathBuf]) -> Option<Vec<String>> {
+    if !data.asset.ends_with(".svg") {
+        return None;
+    }
+    let bytes = crate::assets::load_from(folders, &data.asset).ok()?;
+    let text = String::from_utf8(bytes).ok()?;
+    Some(crate::svg_colors::colors(&text))
+}
+
+/// The colour a colour of an SVG file is drawn in: its swap's `to`, or the colour itself.
+fn shown_as(from: &str, swaps: &[ColorSwap]) -> String {
+    swaps
+        .iter()
+        .find(|c| c.from.eq_ignore_ascii_case(from))
+        .map_or_else(|| from.to_owned(), |c| c.to.clone())
 }
 
 /// Merges colours that are one colour within `MERGE_WITHIN` per channel (heaviest first, so the
@@ -370,9 +406,10 @@ fn merged(mut tally: Vec<(String, f32)>) -> Vec<(String, f32)> {
 }
 
 /// The colours a selection uses, as named palette entries ("Colour 1" is the one that paints
-/// most). Colours that are near one another are one entry; at most `MAX_PALETTE` entries.
-pub fn capture_palette(elements: &[Element]) -> Vec<PaletteEntry> {
-    merged(tally(elements))
+/// most), as they are drawn now: SVG pictures contribute the colours of their files as recoloured.
+/// Colours that are near one another are one entry; at most `MAX_PALETTE` entries.
+pub fn capture_palette(elements: &[Element], folders: &[PathBuf]) -> Vec<PaletteEntry> {
+    merged(tally(elements, folders))
         .into_iter()
         .enumerate()
         .map(|(i, (color, _))| PaletteEntry {
@@ -445,12 +482,15 @@ fn recolour(colour: &mut String, captured: &[PaletteEntry], palette: &[PaletteEn
 }
 
 /// The palette tags and default colours of one saved element. Tags name the entry each colour
-/// came from, read before any default is applied.
+/// came from, read before any default is applied. An SVG picture's colour swaps are named the same
+/// way, and each takes its entry's default: the colour it is drawn in when the default is the
+/// captured colour, so a stamp saved as it is draws as it was.
 fn tag_and_recolour(
     e: &mut Element,
     stamp: &str,
     captured: &[PaletteEntry],
     palette: &[PaletteEntry],
+    folders: &[PathBuf],
 ) {
     let named = |colour: &str| {
         hex_colour(colour)
@@ -469,6 +509,48 @@ fn tag_and_recolour(
         recolour(text, captured, palette);
     }
     e.palette = Some(tags);
+    if let Some(data) = e.image.as_mut() {
+        tag_svg(data, folders, captured, palette);
+    }
+}
+
+/// Names an SVG picture's colour swaps by their palette entries, and sets each to its entry's
+/// default. A colour the palette does not hold keeps the swap it had.
+fn tag_svg(
+    data: &mut ImageData,
+    folders: &[PathBuf],
+    captured: &[PaletteEntry],
+    palette: &[PaletteEntry],
+) {
+    let Some(source) = svg_source(data, folders) else {
+        return;
+    };
+    let mut swaps = Vec::new();
+    for from in &source {
+        let shown = shown_as(from, &data.colors);
+        let entry = hex_colour(&shown).and_then(|c| entry_of(&c, captured));
+        match entry {
+            Some(i) => {
+                let to = if palette[i].color == captured[i].color {
+                    shown
+                } else {
+                    palette[i].color.clone()
+                };
+                swaps.push(ColorSwap {
+                    from: from.clone(),
+                    to,
+                    name: Some(palette[i].name.clone()),
+                });
+            }
+            None => swaps.extend(
+                data.colors
+                    .iter()
+                    .find(|c| c.from.eq_ignore_ascii_case(from))
+                    .cloned(),
+            ),
+        }
+    }
+    data.colors = swaps;
 }
 
 /// Every readable stamp, by name.
@@ -553,13 +635,13 @@ pub fn save(
     // The kind and colours come from the saved elements. The default colours are applied after
     // the palette is captured, so the captured colours still map each element to its entry.
     let (kind, detail) = classify(&document.elements);
-    let captured = capture_palette(&document.elements);
+    let captured = capture_palette(&document.elements, images);
     let mut palette_entries = captured.clone();
     if let Some(choices) = palette {
         apply_choices(&mut palette_entries, choices)?;
     }
     for e in &mut document.elements {
-        tag_and_recolour(e, &name, &captured, &palette_entries);
+        tag_and_recolour(e, &name, &captured, &palette_entries, images);
     }
     document.meta.stamp = Some(StampMeta {
         kind,
@@ -642,6 +724,175 @@ pub fn delete(dir: &Path, slug: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The palette entry names the elements use, in the order they first appear: the names their
+/// colours were tagged with, and the names of their SVG colour swaps.
+pub fn entry_names(elements: &[Element]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut note = |name: &Option<String>| {
+        if let Some(name) = name
+            && !names.contains(name)
+        {
+            names.push(name.clone());
+        }
+    };
+    for e in elements {
+        if let Some(tags) = &e.palette {
+            note(&tags.fill);
+            note(&tags.stroke);
+            note(&tags.text);
+        }
+        if let Some(data) = &e.image {
+            for swap in &data.colors {
+                note(&swap.name);
+            }
+        }
+    }
+    names
+}
+
+/// The colour an entry is drawn in across the elements: the first one tagged or named with it.
+fn current_colour_of(elements: &[Element], name: &str) -> Option<String> {
+    elements.iter().find_map(|e| {
+        let tags = e.palette.as_ref();
+        let tagged = |slot: &Option<String>| slot.as_deref() == Some(name);
+        if tags.is_some_and(|t| tagged(&t.fill)) {
+            return Some(e.style.fill.clone());
+        }
+        if tags.is_some_and(|t| tagged(&t.stroke)) {
+            return Some(e.style.stroke.clone());
+        }
+        if tags.is_some_and(|t| tagged(&t.text)) {
+            return e.style.text_color.clone();
+        }
+        e.image.as_ref().and_then(|data| {
+            data.colors
+                .iter()
+                .find(|c| c.name.as_deref() == Some(name))
+                .map(|c| c.to.clone())
+        })
+    })
+}
+
+/// Recolours palette entries of the elements: `colors` maps an entry name to its new `#rrggbb`.
+/// A fill, outline or text colour tagged with the entry takes the colour; an SVG colour swap named
+/// with the entry is drawn in it. Only these elements change, and nothing is saved anywhere.
+///
+/// Errors, with nothing changed, when an entry is not among the elements (the error lists the
+/// names they have) or a colour is not a `#` colour.
+pub fn recolor(elements: &mut [Element], colors: &HashMap<String, String>) -> Result<(), String> {
+    let present = entry_names(elements);
+    let mut wanted: Vec<(&String, &String)> = colors.iter().collect();
+    wanted.sort();
+    let mut resolved: HashMap<String, String> = HashMap::new();
+    for (name, colour) in wanted {
+        if !present.contains(name) {
+            return Err(if present.is_empty() {
+                format!("These elements have no stamp colours, so {name} cannot be changed")
+            } else {
+                format!(
+                    "No palette colour called {name}. The colours in these elements are: {}",
+                    present.join(", ")
+                )
+            });
+        }
+        let hex = hex_colour(colour)
+            .ok_or_else(|| format!("{colour} is not a colour; write it as #rrggbb"))?;
+        resolved.insert(name.clone(), hex);
+    }
+    for e in elements {
+        if let Some(tags) = &e.palette {
+            if let Some(colour) = tags.fill.as_ref().and_then(|n| resolved.get(n)) {
+                e.style.fill = colour.clone();
+            }
+            if let Some(colour) = tags.stroke.as_ref().and_then(|n| resolved.get(n)) {
+                e.style.stroke = colour.clone();
+            }
+            if let Some(colour) = tags.text.as_ref().and_then(|n| resolved.get(n)) {
+                e.style.text_color = Some(colour.clone());
+            }
+        }
+        if let Some(data) = e.image.as_mut() {
+            for swap in &mut data.colors {
+                if let Some(colour) = swap.name.as_ref().and_then(|n| resolved.get(n)) {
+                    swap.to = colour.clone();
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Rewrites a stamp's palette: `entries` are the stamp's entries in their order, each with the
+/// name and default colour it should have. The stamp's elements follow: their tags are renamed, and
+/// their colours and SVG colour swaps take the new defaults. Placed copies are not touched.
+pub fn update_palette(dir: &Path, slug: &str, entries: &[PaletteEntry]) -> Result<(), String> {
+    crate::migrate::write_allowed()?;
+    let stamp = load(dir, slug)?;
+    if entries.len() != stamp.palette.len() {
+        return Err(format!(
+            "This stamp has {} palette colours; {} were given",
+            stamp.palette.len(),
+            entries.len()
+        ));
+    }
+    let mut next: Vec<PaletteEntry> = Vec::new();
+    for entry in entries {
+        let name = entry.name.trim();
+        if name.is_empty() || name.chars().count() > MAX_PALETTE_NAME {
+            return Err(format!(
+                "A palette name must be 1 to {MAX_PALETTE_NAME} characters"
+            ));
+        }
+        if next.iter().any(|other| other.name == name) {
+            return Err(format!("Two palette entries are called {name}"));
+        }
+        let color = hex_colour(&entry.color)
+            .ok_or_else(|| format!("{} is not a colour; write it as #rrggbb", entry.color))?;
+        next.push(PaletteEntry {
+            name: name.to_owned(),
+            color,
+        });
+    }
+    // Each stored name maps to its new name and default colour.
+    let renamed: HashMap<String, (String, String)> = stamp
+        .palette
+        .iter()
+        .zip(&next)
+        .map(|(old, new)| (old.name.clone(), (new.name.clone(), new.color.clone())))
+        .collect();
+    let mut document = stamp.document;
+    for e in &mut document.elements {
+        if let Some(tags) = e.palette.as_mut() {
+            if let Some((name, colour)) = tags.fill.as_ref().and_then(|n| renamed.get(n)) {
+                tags.fill = Some(name.clone());
+                e.style.fill = colour.clone();
+            }
+            if let Some((name, colour)) = tags.stroke.as_ref().and_then(|n| renamed.get(n)) {
+                tags.stroke = Some(name.clone());
+                e.style.stroke = colour.clone();
+            }
+            if let Some((name, colour)) = tags.text.as_ref().and_then(|n| renamed.get(n)) {
+                tags.text = Some(name.clone());
+                e.style.text_color = Some(colour.clone());
+            }
+        }
+        if let Some(data) = e.image.as_mut() {
+            for swap in &mut data.colors {
+                if let Some((name, colour)) = swap.name.as_ref().and_then(|n| renamed.get(n)) {
+                    swap.name = Some(name.clone());
+                    swap.to = colour.clone();
+                }
+            }
+        }
+    }
+    if let Some(meta) = document.meta.stamp.as_mut() {
+        meta.palette = next;
+    }
+    document.validate()?;
+    let bytes = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
+    replace_private(&file_of(dir, slug), &bytes)
+}
+
 impl AppState {
     fn stamp_folder(&self) -> Option<PathBuf> {
         self.stamp_dir.clone().or_else(dir)
@@ -677,7 +928,190 @@ impl AppState {
         StampMeta {
             kind,
             detail,
-            palette: capture_palette(&elements),
+            palette: capture_palette(&elements, &self.assets.folders()),
+        }
+    }
+
+    /// The selected elements, copied, in drawing order.
+    fn selected_elements(&self) -> Vec<Element> {
+        self.store
+            .document
+            .elements
+            .iter()
+            .filter(|e| self.selected.contains(&e.id))
+            .cloned()
+            .collect()
+    }
+
+    /// The palette entries the selection uses, each with its current colour, in the order they
+    /// first appear. Empty when nothing selected came from a stamp.
+    pub fn selected_stamp_colours(&self) -> Vec<(String, String)> {
+        let elements = self.selected_elements();
+        entry_names(&elements)
+            .into_iter()
+            .filter_map(|name| {
+                let colour = current_colour_of(&elements, &name)?;
+                Some((name, colour))
+            })
+            .collect()
+    }
+
+    /// The name of the stamp the selection's palette came from, when the selection has one.
+    pub fn selected_stamp_name(&self) -> Option<String> {
+        self.selected_elements()
+            .iter()
+            .find_map(|e| e.palette.as_ref().and_then(|t| t.stamp.clone()))
+    }
+
+    /// Makes a palette entry the one being changed, and shows its colour in the hex field.
+    pub fn select_stamp_colour(&mut self, name: &str) {
+        let colour = current_colour_of(&self.selected_elements(), name).unwrap_or_default();
+        self.stamp_colour = Some(name.to_owned());
+        self.sync_stamp_hex(&colour);
+    }
+
+    /// Keeps the stamp colour's hex field on `colour`, unless the person is typing in it.
+    pub fn sync_stamp_hex(&self, colour: &str) {
+        if !self.stamp_hex.borrow().focused {
+            *self.stamp_hex.borrow_mut() = TextEdit::new(colour.trim_start_matches('#'));
+        }
+    }
+
+    /// Recolours a palette entry in the selected elements only, as one undo step.
+    pub fn set_stamp_colour(&mut self, name: &str, colour: &str) {
+        if self.modal != Modal::None {
+            return;
+        }
+        let Some(hex) = hex_colour(colour) else {
+            self.error = Some(format!("{colour} is not a colour; write it as #rrggbb"));
+            return;
+        };
+        let colors = HashMap::from([(name.to_owned(), hex.clone())]);
+        if self.recolour_selected(&colors) {
+            self.sync_stamp_hex(&hex);
+        }
+    }
+
+    /// Applies palette colours to the selected elements, as one undo step. Returns whether the
+    /// drawing changed. Naming an entry the selection does not hold is refused, as `recolor` is.
+    fn recolour_selected(&mut self, colors: &HashMap<String, String>) -> bool {
+        let mut next = self.store.document.clone();
+        let mut picked: Vec<Element> = next
+            .elements
+            .iter()
+            .filter(|e| self.selected.contains(&e.id))
+            .cloned()
+            .collect();
+        if let Err(e) = recolor(&mut picked, colors) {
+            self.error = Some(e);
+            return false;
+        }
+        for copy in picked {
+            if let Some(slot) = next.elements.iter_mut().find(|e| e.id == copy.id) {
+                *slot = copy;
+            }
+        }
+        self.commit(next)
+    }
+
+    /// Whether the stamp called `name` is still in the library. The list from the last refresh
+    /// answers first; otherwise the stamp's file is looked for by its name, since the list is only
+    /// read when the library opens. Stamps are saved under their names' slugs.
+    pub fn stamp_exists(&self, name: &str) -> bool {
+        if self.stamps.iter().any(|s| s.name == name) {
+            return true;
+        }
+        self.stamp_folder()
+            .is_some_and(|folder| file_of(&folder, &slug_of(name)).is_file())
+    }
+
+    /// Applies the hex typed in the stamp colour field to the entry being changed.
+    pub fn apply_stamp_hex(&mut self) {
+        let Some(name) = self.stamp_colour.clone() else {
+            return;
+        };
+        let text = self.stamp_hex.borrow().text.clone();
+        if let Some(hex) = hex_colour(&format!("#{}", text.trim_start_matches('#'))) {
+            self.set_stamp_colour(&name, &hex);
+        }
+    }
+
+    /// Restores the selection's palette colours to the defaults of the stamp they came from, as
+    /// one undo step. Entries the stamp no longer has keep their colours.
+    pub fn reset_stamp_colours(&mut self) {
+        let Some(name) = self.selected_stamp_name() else {
+            return;
+        };
+        // The defaults are read fresh from the library, so a stamp changed elsewhere is up to date.
+        let stamp = self
+            .stamp_folder()
+            .map(|folder| list(&folder))
+            .unwrap_or_default()
+            .into_iter()
+            .find(|s| s.name == name);
+        let Some(stamp) = stamp else {
+            self.error = Some(format!("The stamp “{name}” no longer exists"));
+            return;
+        };
+        let present = entry_names(&self.selected_elements());
+        let colors: HashMap<String, String> = stamp
+            .palette
+            .into_iter()
+            .filter(|entry| present.contains(&entry.name))
+            .map(|entry| (entry.name, entry.color))
+            .collect();
+        self.recolour_selected(&colors);
+    }
+
+    /// Asks to edit a stamp's palette: each entry's name and default colour.
+    pub fn begin_edit_stamp_palette(&mut self, slug: &str) {
+        let Some(stamp) = self.stamps.iter().find(|s| s.slug == slug) else {
+            return;
+        };
+        self.stamp_palette_edit = stamp
+            .palette
+            .iter()
+            .map(|e| {
+                (
+                    TextEdit::new(e.name.clone()),
+                    TextEdit::new(e.color.clone()),
+                )
+            })
+            .collect();
+        self.stamp_palette_target = Some(slug.to_owned());
+        self.modal = Modal::StampPalette;
+    }
+
+    pub fn close_stamp_palette(&mut self) {
+        self.modal = Modal::None;
+        self.stamp_palette_target = None;
+        self.stamp_palette_edit.clear();
+    }
+
+    /// Saves the edited names and default colours into the stamp's file. Placed copies keep theirs.
+    pub fn confirm_stamp_palette(&mut self) {
+        let Some(slug) = self.stamp_palette_target.clone() else {
+            return;
+        };
+        let Some(folder) = self.stamp_folder() else {
+            self.error = Some("No folder to keep stamps in".into());
+            return;
+        };
+        let entries: Vec<PaletteEntry> = self
+            .stamp_palette_edit
+            .iter()
+            .map(|(name, colour)| PaletteEntry {
+                name: name.text.clone(),
+                color: colour.text.trim().to_owned(),
+            })
+            .collect();
+        match update_palette(&folder, &slug, &entries) {
+            Ok(()) => {
+                self.status = "Stamp colours saved".into();
+                self.close_stamp_palette();
+                self.refresh_stamps();
+            }
+            Err(e) => self.error = Some(e),
         }
     }
 
@@ -1412,7 +1846,7 @@ mod tests {
         frame.style.fill = "transparent".into();
         frame.style.stroke = "auto".into();
 
-        let palette = capture_palette(&[big, near, blue, apart, words, frame]);
+        let palette = capture_palette(&[big, near, blue, apart, words, frame], &[]);
         let found: Vec<(&str, &str)> = palette
             .iter()
             .map(|e| (e.name.as_str(), e.color.as_str()))
@@ -1442,7 +1876,7 @@ mod tests {
                 e
             })
             .collect();
-        assert_eq!(capture_palette(&many).len(), MAX_PALETTE);
+        assert_eq!(capture_palette(&many, &[]).len(), MAX_PALETTE);
     }
 
     #[test]
@@ -1545,5 +1979,381 @@ mod tests {
         for folder in [dir, first, second] {
             let _ = std::fs::remove_dir_all(folder);
         }
+    }
+
+    /// An SVG with a red rectangle and a blue circle.
+    const RED_AND_BLUE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect x="0" y="0" width="100" height="50" fill="#ff0000"/><circle cx="50" cy="75" r="20" fill="#0000ff"/></svg>"##;
+
+    /// A picture of the red and blue SVG, stored in `source`, with the given colour swaps.
+    fn svg_picture(source: &Assets, id: &str, swaps: Vec<ColorSwap>) -> Element {
+        let added = source
+            .add_bytes(RED_AND_BLUE.as_bytes())
+            .expect("svg stored");
+        let mut e = painted("image", id, 100.0, 100.0);
+        e.style.fill = "transparent".into();
+        e.image = Some(ImageData {
+            asset: added.name,
+            natural: added.natural,
+            colors: swaps,
+            ..Default::default()
+        });
+        e
+    }
+
+    #[test]
+    fn an_svg_pictures_palette_is_the_colours_it_is_drawn_in_and_they_are_named() {
+        let dir = folder("svg-palette");
+        let source = Assets::at(folder("svg-palette-src"));
+        // The red is drawn green, so the palette holds green (not the file's red), and blue.
+        let picture = svg_picture(
+            &source,
+            "pic",
+            vec![ColorSwap {
+                from: "#ff0000".into(),
+                to: "#00ff00".into(),
+                name: None,
+            }],
+        );
+        let palette = capture_palette(std::slice::from_ref(&picture), &source.folders());
+        let colours: Vec<&str> = palette.iter().map(|e| e.color.as_str()).collect();
+        assert!(
+            colours.contains(&"#00ff00") && colours.contains(&"#0000ff"),
+            "{colours:?}"
+        );
+        assert!(
+            !colours.contains(&"#ff0000"),
+            "the file's colour is not drawn: {colours:?}"
+        );
+
+        let slug =
+            save(&dir, "Two colours", vec![picture], &source.folders(), None).expect("saves");
+        let stamp = load(&dir, &slug).expect("loads");
+        assert_eq!(stamp.kind, StampKind::Image);
+        let swaps = &stamp.document.elements[0]
+            .image
+            .as_ref()
+            .expect("picture")
+            .colors;
+        let green = stamp
+            .palette
+            .iter()
+            .find(|e| e.color == "#00ff00")
+            .expect("green entry");
+        let swap = swaps
+            .iter()
+            .find(|c| c.from == "#ff0000")
+            .expect("the red is swapped");
+        assert_eq!(swap.to, "#00ff00", "the default is what it is drawn in");
+        assert_eq!(swap.name.as_deref(), Some(green.name.as_str()));
+        assert!(
+            swaps.iter().all(|c| c.name.is_some()),
+            "every palette colour is named"
+        );
+        for folder in [dir, source.folders()[0].clone()] {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+
+    #[test]
+    fn a_drawing_with_a_shape_and_a_picture_has_one_palette_for_both() {
+        let source = Assets::at(folder("merged-src"));
+        // The rectangle is the blue the circle is: one entry, with the red picture's, not two blues.
+        let mut shape = painted("rect", "box", 200.0, 200.0);
+        shape.style.fill = "#0000ff".into();
+        let picture = svg_picture(&source, "pic", Vec::new());
+        let palette = capture_palette(&[shape, picture], &source.folders());
+        let colours: Vec<&str> = palette.iter().map(|e| e.color.as_str()).collect();
+        assert_eq!(colours.len(), 2, "{colours:?}");
+        assert!(
+            colours.contains(&"#0000ff") && colours.contains(&"#ff0000"),
+            "{colours:?}"
+        );
+        let _ = std::fs::remove_dir_all(&source.folders()[0]);
+    }
+
+    #[test]
+    fn recolour_changes_named_entries_on_shapes_and_pictures_and_refuses_what_it_cannot_do() {
+        let source = Assets::at(folder("recolor-src"));
+        let mut shape = painted("rect", "box", 50.0, 50.0);
+        shape.style.fill = "#ff0000".into();
+        shape.palette = Some(PaletteTags {
+            stamp: Some("Button".into()),
+            fill: Some("Brand".into()),
+            stroke: None,
+            text: None,
+        });
+        let mut picture = svg_picture(
+            &source,
+            "pic",
+            vec![ColorSwap {
+                from: "#ff0000".into(),
+                to: "#ff0000".into(),
+                name: Some("Accent".into()),
+            }],
+        );
+        picture.palette = None;
+        let mut elements = vec![shape, picture];
+        let colors = HashMap::from([
+            ("Brand".to_owned(), "#112233".to_owned()),
+            ("Accent".to_owned(), "#445566".to_owned()),
+        ]);
+        recolor(&mut elements, &colors).expect("recolours");
+        assert_eq!(elements[0].style.fill, "#112233");
+        let swap = &elements[1].image.as_ref().expect("picture").colors[0];
+        assert_eq!(
+            (swap.from.as_str(), swap.to.as_str()),
+            ("#ff0000", "#445566")
+        );
+
+        let unknown = HashMap::from([("Nope".to_owned(), "#000000".to_owned())]);
+        let error = recolor(&mut elements, &unknown).unwrap_err();
+        assert!(
+            error.contains("Brand") && error.contains("Accent"),
+            "{error}"
+        );
+        let not_hex = HashMap::from([("Brand".to_owned(), "red".to_owned())]);
+        assert!(
+            recolor(&mut elements, &not_hex)
+                .unwrap_err()
+                .contains("#rrggbb")
+        );
+        assert_eq!(
+            elements[0].style.fill, "#112233",
+            "a refused call changes nothing"
+        );
+        let mut plain = vec![painted("rect", "x", 1.0, 1.0)];
+        let error = recolor(&mut plain, &colors).unwrap_err();
+        assert!(error.contains("no stamp colours"), "{error}");
+        let _ = std::fs::remove_dir_all(&source.folders()[0]);
+    }
+
+    #[test]
+    fn updating_a_palette_renames_entries_and_changes_defaults_in_the_file_only() {
+        let dir = folder("update-palette");
+        let source = Assets::at(folder("update-src"));
+        let mut shape = painted("rect", "box", 80.0, 40.0);
+        shape.style.fill = "#ff0000".into();
+        let picture = svg_picture(&source, "pic", Vec::new());
+        let slug =
+            save(&dir, "Badge", vec![shape, picture], &source.folders(), None).expect("saves");
+
+        let before = load(&dir, &slug).expect("loads");
+        let mut entries = before.palette.clone();
+        let red = entries
+            .iter_mut()
+            .find(|e| e.color == "#ff0000")
+            .expect("the red entry");
+        red.name = "Brand".into();
+        red.color = "#00aa00".into();
+        update_palette(&dir, &slug, &entries).expect("updates");
+
+        let after = load(&dir, &slug).expect("loads after the change");
+        assert!(
+            after
+                .palette
+                .iter()
+                .any(|e| e.name == "Brand" && e.color == "#00aa00")
+        );
+        let shape = &after.document.elements[0];
+        assert_eq!(
+            shape.palette.as_ref().and_then(|t| t.fill.as_deref()),
+            Some("Brand")
+        );
+        assert_eq!(
+            shape.style.fill, "#00aa00",
+            "the default colour is the new one"
+        );
+        let swap = after.document.elements[1]
+            .image
+            .as_ref()
+            .expect("picture")
+            .colors
+            .iter()
+            .find(|c| c.from == "#ff0000")
+            .expect("the red swap")
+            .clone();
+        assert_eq!(
+            (swap.name.as_deref(), swap.to.as_str()),
+            (Some("Brand"), "#00aa00")
+        );
+
+        // A palette of the wrong length, or with a repeated name, is refused and the file is kept.
+        let bytes = std::fs::read(file_of(&dir, &slug)).expect("file");
+        assert!(update_palette(&dir, &slug, &entries[1..]).is_err());
+        let mut repeated = entries.clone();
+        repeated[1].name = repeated[0].name.clone();
+        assert!(update_palette(&dir, &slug, &repeated).is_err());
+        assert_eq!(std::fs::read(file_of(&dir, &slug)).expect("file"), bytes);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&source.folders()[0]);
+    }
+
+    /// A stamp named `name` made of one red box, in `dir`; returns its file name.
+    fn red_box_stamp(dir: &Path, name: &str) -> String {
+        let source = Assets::at(folder("app-src"));
+        let mut e = painted("rect", "orig", 60.0, 40.0);
+        e.style.fill = "#ff0000".into();
+        save(dir, name, vec![e], &source.folders(), None).expect("saves")
+    }
+
+    #[test]
+    fn a_placed_copy_recolours_one_entry_as_one_undo_step_and_resets_to_the_stamp() {
+        let dir = folder("app-reset");
+        let slug = red_box_stamp(&dir, "Brand");
+        let mut s = crate::app::tests::state();
+        s.stamp_dir = Some(dir.clone());
+        s.refresh_stamps();
+        // A copy of the stamp, recoloured green, and selected.
+        let mut copy = painted("rect", "copy", 60.0, 40.0);
+        copy.style.fill = "#00ff00".into();
+        copy.palette = Some(PaletteTags {
+            stamp: Some("Brand".into()),
+            fill: Some("Colour 1".into()),
+            stroke: None,
+            text: None,
+        });
+        let mut document = s.store.document.clone();
+        document.elements = vec![copy];
+        s.commit(document);
+        s.selected = vec!["copy".into()];
+        assert_eq!(
+            s.selected_stamp_colours(),
+            vec![("Colour 1".to_owned(), "#00ff00".to_owned())]
+        );
+        assert_eq!(s.selected_stamp_name().as_deref(), Some("Brand"));
+
+        s.set_stamp_colour("Colour 1", "#0000ff");
+        assert!(s.error.is_none(), "{:?}", s.error);
+        assert_eq!(s.store.document.elements[0].style.fill, "#0000ff");
+        s.undo(false);
+        assert_eq!(
+            s.store.document.elements[0].style.fill, "#00ff00",
+            "one undo step"
+        );
+        s.undo(true);
+        s.selected = vec!["copy".into()];
+
+        s.reset_stamp_colours();
+        assert_eq!(
+            s.store.document.elements[0].style.fill, "#ff0000",
+            "back to the stamp's default"
+        );
+
+        // A stamp that is gone is reported, and the copy keeps its colour.
+        s.set_stamp_colour("Colour 1", "#00ff00");
+        delete(&dir, &slug).expect("deletes");
+        s.refresh_stamps();
+        assert!(!s.stamp_exists("Brand"));
+        s.reset_stamp_colours();
+        assert!(
+            s.error
+                .as_deref()
+                .is_some_and(|e| e.contains("no longer exists")),
+            "{:?}",
+            s.error
+        );
+        assert_eq!(s.store.document.elements[0].style.fill, "#00ff00");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn editing_a_stamps_palette_renames_it_and_saves_the_file() {
+        let dir = folder("app-edit");
+        let slug = red_box_stamp(&dir, "Brand");
+        let mut s = crate::app::tests::state();
+        s.stamp_dir = Some(dir.clone());
+        s.refresh_stamps();
+        s.begin_edit_stamp_palette(&slug);
+        assert!(s.modal == Modal::StampPalette);
+        assert_eq!(s.stamp_palette_edit.len(), 1);
+        s.stamp_palette_edit[0] = (TextEdit::new("Accent"), TextEdit::new("#00aa00"));
+        s.confirm_stamp_palette();
+        assert!(s.error.is_none(), "{:?}", s.error);
+        assert!(s.modal == Modal::None);
+        let after = load(&dir, &slug).expect("loads");
+        assert_eq!(after.palette[0].name, "Accent");
+        assert_eq!(after.palette[0].color, "#00aa00");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The red and blue SVG, stored in the window's own folder, as a picture of 100 by 100.
+    fn svg_in_window(s: &mut AppState, swaps: Vec<ColorSwap>) -> Element {
+        let added = s
+            .assets
+            .add_bytes(RED_AND_BLUE.as_bytes())
+            .expect("svg stored");
+        let mut e = painted("image", "pic", 100.0, 100.0);
+        e.style.fill = "transparent".into();
+        e.image = Some(ImageData {
+            asset: added.name,
+            natural: added.natural,
+            colors: swaps,
+            ..Default::default()
+        });
+        e
+    }
+
+    #[test]
+    fn an_svg_colour_keeps_its_stamp_name_and_a_failed_conversion_says_why() {
+        let mut s = crate::app::tests::state();
+        let picture = svg_in_window(
+            &mut s,
+            vec![ColorSwap {
+                from: "#ff0000".into(),
+                to: "#ff0000".into(),
+                name: Some("Accent".into()),
+            }],
+        );
+        let mut document = s.store.document.clone();
+        document.elements = vec![picture];
+        s.commit(document);
+        s.selected = vec!["pic".into()];
+
+        s.set_svg_colour("#ff0000", "#00ff00");
+        let swap = s.store.document.elements[0]
+            .image
+            .as_ref()
+            .expect("picture")
+            .colors[0]
+            .clone();
+        assert_eq!(
+            (swap.to.as_str(), swap.name.as_deref()),
+            ("#00ff00", Some("Accent"))
+        );
+
+        s.reset_svg_colours();
+        let swap = s.store.document.elements[0]
+            .image
+            .as_ref()
+            .expect("picture")
+            .colors[0]
+            .clone();
+        assert_eq!(
+            (swap.from.as_str(), swap.to.as_str(), swap.name.as_deref()),
+            ("#ff0000", "#ff0000", Some("Accent")),
+            "reset keeps the named colour, drawn as the file has it"
+        );
+
+        // A picture with no shapes to make says so, and changes nothing.
+        let bad = s
+            .assets
+            .add_bytes(
+                b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"></svg>",
+            )
+            .expect("svg stored");
+        let mut document = s.store.document.clone();
+        document.elements[0].image.as_mut().expect("picture").asset = bad.name;
+        document.elements[0]
+            .image
+            .as_mut()
+            .expect("picture")
+            .colors
+            .clear();
+        s.commit(document);
+        let before = s.store.document.elements.clone();
+        s.error = None;
+        assert!(!s.convert_selected_svg());
+        assert!(s.error.is_some(), "the failure is shown");
+        assert_eq!(s.store.document.elements, before);
     }
 }

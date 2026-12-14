@@ -3512,3 +3512,76 @@ fn insert_and_more_tools_menus_keep_every_keycap_inside_the_card() {
         }
     }
 }
+
+/// A selected copy of a stamp, recoloured green, with the stamp's palette tags.
+fn stamp_copy_state(stamp_dir: &std::path::Path) -> AppState {
+    let mut s = state();
+    s.stamp_dir = Some(stamp_dir.to_path_buf());
+    s.refresh_stamps();
+    let mut copy = crate::scene::Element::new("rect", 100.0, 100.0);
+    copy.id = "copy".into();
+    (copy.w, copy.h) = (60.0, 40.0);
+    copy.style.fill = "#00ff00".into();
+    copy.style.stroke = "transparent".into();
+    copy.palette = Some(crate::scene::PaletteTags {
+        stamp: Some("Brand".into()),
+        fill: Some("Colour 1".into()),
+        stroke: None,
+        text: None,
+    });
+    let mut document = s.store.document.clone();
+    document.elements = vec![copy];
+    s.commit(document);
+    s.selected = vec!["copy".into()];
+    s
+}
+
+#[test]
+fn a_selected_stamp_copy_shows_its_stamp_colours_and_reset_and_the_library_has_edit() {
+    let dir = std::env::temp_dir().join(format!(
+        "crtalo-panel-stamps-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let source = crate::assets::Assets::at(dir.join("source"));
+    let mut stamp = crate::scene::Element::new("rect", 0.0, 0.0);
+    (stamp.w, stamp.h) = (60.0, 40.0);
+    stamp.style.fill = "#ff0000".into();
+    stamp.style.stroke = "transparent".into();
+    let library = dir.join("library");
+    crate::stamps::save(&library, "Brand", vec![stamp], &source.folders(), None).expect("saves");
+
+    let s = stamp_copy_state(&library);
+    let rt = rt_sized(s, 1400.0, 1600.0);
+    assert!(
+        has(&rt, "stamp-colours"),
+        "the Stamp colours section is shown"
+    );
+    assert!(has(&rt, "stamp-colour-colour-1"), "one swatch per entry");
+    assert!(
+        has(&rt, "stamp-colours-reset"),
+        "the stamp is there, so it can reset"
+    );
+    assert!(!has(&rt, "stamp-colours-gone"));
+
+    // The library's popover offers Edit beside Rename and Delete.
+    let mut library_open = stamp_copy_state(&library);
+    library_open.selected.clear();
+    library_open.refresh_stamps();
+    library_open.popover = Some(crate::app::Popover::Stamps);
+    let slug = library_open.stamps[0].slug.clone();
+    let rt = rt_sized(library_open, 1400.0, 1600.0);
+    assert!(has(&rt, &format!("stamp-edit-{slug}")), "Edit is listed");
+    assert!(has(&rt, &format!("stamp-rename-{slug}")));
+    // The stamp is deleted: the section stays, with a note in place of the reset action.
+    crate::stamps::delete(&library, &crate::stamps::slug_of("Brand")).expect("deletes");
+    let gone = stamp_copy_state(&library);
+    let rt = rt_sized(gone, 1400.0, 1600.0);
+    assert!(has(&rt, "stamp-colours"));
+    assert!(
+        has(&rt, "stamp-colours-gone"),
+        "the note says the stamp is gone"
+    );
+    assert!(!has(&rt, "stamp-colours-reset"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
