@@ -46,7 +46,7 @@ distinct from `failed_call`, the error that ended the run uncaught.
 | Bound | Value | Enforced by |
 |---|---|---|
 | Program length | 200,000 chars (`code`), 100,000 (`library`) | Host, before anything runs |
-| Run time | 20 s (`MAX_TIMEOUT_MS`) | psychoscript (both engines); host silence watchdog stops a TS worker that goes silent past it plus 5 s grace |
+| Run time | 20 s by default (`MAX_TIMEOUT_MS`); a call may ask for `timeout_ms` up to 120 s; a background job (`background: true`) up to `max_seconds`, 300 s | psychoscript (both engines), counting host call time too; host silence watchdog stops a TS worker that goes silent past its run's own limit plus 5 s grace |
 | Tool calls | 2,000 | Host (`Progress`) |
 | Output (result + logs) | 64 KiB | psychoscript `maxOutputBytes` (both engines) |
 | Heap | 128 MiB | Rust: psychoscript `max_heap_bytes`. TS: see below |

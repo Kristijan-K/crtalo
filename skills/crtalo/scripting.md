@@ -100,12 +100,43 @@ For layout that respects lanes, locks, groups and bound connectors in the actual
 
 ### Limits
 
-- 20 seconds of program time; 2,000 tool calls in one program; 200,000 characters of `code`, 100,000 of `library`. Host tool calls are bounded by that count and by each tool's own limits, not by one end-to-end clock across calls: a long tool call (for example `canvas.inspect` on a large drawing, or a `look`) is not cut off by the 20 seconds, and repeated expensive calls each pay their full cost.
+- 20 seconds of run time per call by default (`timeout_ms` sets another limit, up to 120 seconds, and a background run up to 300; see "Time limits and background runs" below); 2,000 tool calls in one program; 200,000 characters of `code`, 100,000 of `library`. Host tool calls are bounded by that count and by each tool's own limits, and their time **counts** against the run's limit: five slow `canvas.inspect` calls on a large drawing use up their share of the 20 seconds, and a program that still has work to do after them can be stopped there. Measured: the Rust engine stops such a program reliably; the TypeScript engine checks the limit at its own points, so a program can finish a little past it, and a longer tail after slow calls is more likely to be stopped under load. Budget for the calls too, and keep a limit well above the calls' time. Repeated expensive calls each pay their full cost.
 - 64 KiB of logs and of the returned value.
 - At most the latest six `canvas.look` pictures are retained **during** the run (older ones are dropped as the run goes and counted in `engine_info.pictures_dropped`), not only in the answer.
 - Per-call caps still apply inside a program: one `shapes` call carries at most 200 items, one `draw` at most 200 strokes, and so on. Batch up to the cap, then chunk (see the bulk-edit example).
 - Every answer carries `engine_info.budgets` with the exact numbers for that run (source/library chars, timeout, calls, output, heap, RSS, memory, session, pictures, workers); trust it over any remembered figure.
 - Memory: 256 KiB of JSON. TS session: 64 MiB saved. TS workers run on a bounded pool (default 4, `CRTALO_SCRIPT_WORKERS` 1-8): independent drawings run in parallel in the pool, runs for one drawing serialize. Under Node the worker heap flag (default 128 MiB) is enforced; under Bun the host RSS watchdog (default 512 MiB, Linux `/proc` only) stops an over-limit worker, which fails the run rolled back and starts fresh next time. On non-Linux hosts there is no RSS polling (`peak_rss_bytes` is `null`). The Rust engine uses its own 128 MiB heap cap and no worker pool.
+
+### Time limits and background runs
+
+**Per call.** Every `script` call runs under one time limit. The default is 20 seconds. `timeout_ms` on the call sets another, as a whole number of milliseconds from 1 to 120000; anything else (0, a longer value, a fraction, a string) is refused by name and nothing runs. The answer's `engine_info.timeout_ms` (also `engine_info.budgets.timeout_ms`) reports the limit that run had. The limit is the same on both engines.
+
+```json
+{"id": "<drawing>", "revision": 4, "timeout_ms": 60000, "code": "for (const n of ['a', 'b', 'c']) canvas.shapes({shapes: [{id: n, kind: 'rect', at: [0, 0], box: [80, 50]}]}); return canvas.ids()"}
+```
+
+Editor and live runs (Ask AI, and chats in an open window) keep the 20-second default and may only shorten it with `timeout_ms`. They hold their window's turn while they run, and the live socket and the pen wait only so long, so a longer run would be discarded whenever the pen is used meanwhile.
+
+**Background runs (headless drawings only).** A run that will take longer than a call should, starts as a background job:
+
+```json
+{"id": "<drawing>", "revision": 4, "background": true, "max_seconds": 180, "on_error": "keep", "code": "const parts = ['head', 'body', 'legs']; const made = []; for (const name of parts) { canvas.shapes({shapes: [{id: name, kind: 'rect', at: [made.length * 200, 0], box: [160, 90], label: name}]}); made.push(name); } return {made, shapes: canvas.ids().length};"}
+```
+
+The call answers at once with `{"status": "running", "job": "<drawing>", ...}`. The job id is the drawing's id, so the job is read with `wait`:
+
+```json
+{"id": "<drawing>", "seconds": 60}
+```
+
+`wait` returns when the job is no longer running (at most 60 seconds per call; call it again if it is still running). The finished job's `result` is the normal script answer: `ok`, `value` (here `{made, shapes}`), `logs`, `warnings`, `revision`, `kept` or `rolled_back`, and `engine_info`. Its `status` is `succeeded` when the program ran to its end, and `failed` otherwise, with `result.error` saying why.
+
+- `max_seconds` is the run's whole limit, from 1 to 300 seconds (default 120); host time counts against it as it does in a call. `timeout_ms` is refused with a background run.
+- `preview: true` is refused with a background run: a preview saves nothing to wait for.
+- **While it runs**, the drawing takes reads: `get_state`, `look` and `inspect` answer from the last saved revision, which does not include the run's edits yet. Every write is refused at once, with an error that names the job (`background script job <drawing> is running`). Do not retry the write in a loop: wait for the job, or cancel it, and then write from the revision the job left.
+- A background run uses one script worker like any run; when all workers are busy it is refused, and nothing changes. A drawing open in a window cannot run one.
+- **Cancel:** `{"cancel": "<drawing>"}` (the job id, with no other field) stops the run. The program stops at its next canvas call, which answers with a "cancelled" error, so the program ends as a failure, and `on_error` decides what is kept, exactly as for any other error: `keep` saves what ran before the cancel, `rollback` restores the drawing. A program that makes no canvas call at all cannot reach its next call, so it is stopped 5 seconds after the cancel and rolled back (on the TypeScript engine; the Rust fallback runs such a program to its limit). Cancelling a job that has already finished is refused.
+- A run is saved once, at its end, as one revision, through the same path as any other run. If the service restarts while the run goes, the job is marked failed and nothing from it is saved; run the script again.
 
 ### When something fails
 
