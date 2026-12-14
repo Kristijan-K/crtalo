@@ -219,6 +219,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     overlays = marquee(overlays, s, p, w, h, &overlay_viewport);
     overlays = region(overlays, s, p, w, h, &overlay_viewport);
     overlays = claim_frames(overlays, s, p, w, h, &overlay_viewport);
+    overlays = lease_frames(overlays, s, p, w, h, &overlay_viewport);
     overlays = image_drag(overlays, s, p, &overlay_viewport);
     overlays = snap_guides(overlays, s, p, w, h, &overlay_viewport);
     overlays = laser(overlays, s, p, w, h, &overlay_viewport);
@@ -465,6 +466,68 @@ fn claim_frames(
                 .fill(colour)
                 .child(
                     rune::text(job.caption())
+                        .font(rune::tok::type_::LABEL)
+                        .color(Color::WHITE),
+                ),
+        );
+    }
+    root
+}
+
+/// Each workspace lease this window holds (workspace_leases.rs): a dashed frame in the lease colour, captioned with
+/// the workspace's short name and how long its lease has. A whole-drawing lease frames the visible canvas edge.
+fn lease_frames(
+    mut root: El,
+    s: &AppState,
+    p: &Palette,
+    w: f32,
+    h: f32,
+    viewport: &Viewport,
+) -> El {
+    let now = crate::service::window_leases::unix_now();
+    let colour = rune::color::hex(crate::app::workspace_leases::LEASE_COLOUR).unwrap_or(p.accent);
+    for lease in &s.workspace_leases.shown {
+        let (x0, y0, x1, y1) = match lease.area.rect() {
+            Some([left, top, right, bottom]) => {
+                let [x0, y0] = to_screen(viewport, left, top);
+                let [x1, y1] = to_screen(viewport, right, bottom);
+                (x0, y0, x1, y1)
+            }
+            None => (0.0, 0.0, w, h),
+        };
+        let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(w), y1.min(h));
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        let mut shape = Shape::new();
+        for (a, b) in [
+            ([x0, y0], [x1, y0]),
+            ([x1, y0], [x1, y1]),
+            ([x1, y1], [x0, y1]),
+            ([x0, y1], [x0, y0]),
+        ] {
+            shape = dash_line(shape, a, b, colour);
+        }
+        root = root.child(
+            canvas(shape)
+                .key(format!("lease-frame-{}", lease.workspace))
+                .size(w, h)
+                .absolute(0.0, 0.0),
+        );
+        let caption = format!(
+            "workspace {} · {}",
+            lease.short_id(),
+            crate::app::workspace_leases::expiry_text(lease.expires_at, now)
+        );
+        root = root.child(
+            el().key(format!("lease-label-{}", lease.workspace))
+                .absolute(x0 + 6.0, y0 + 6.0)
+                .px(7.0)
+                .py(3.0)
+                .radius(6.0)
+                .fill(colour)
+                .child(
+                    rune::text(caption)
                         .font(rune::tok::type_::LABEL)
                         .color(Color::WHITE),
                 ),

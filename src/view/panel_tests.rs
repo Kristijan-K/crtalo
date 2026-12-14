@@ -3670,3 +3670,24 @@ fn stamp_colour_names_are_cut_to_their_cells_and_wrap_inside_the_style_panel() {
         "two swatches share a line when the panel has room: {long:?} {ink:?}"
     );
 }
+
+#[test]
+fn a_workspace_lease_is_framed_on_the_canvas_and_its_row_offers_release() {
+    use crate::app::tests::{LEASED_WORKSPACE, lease_record, lease_test_root, window_with_lease};
+    let root = lease_test_root("panel");
+    let (mut s, document) = window_with_lease(&root, [-10.0, -10.0, 300.0, 300.0]);
+    s.ai_panel.open = true;
+    let mut rt = rt_sized(s, 1200.0, 1000.0);
+    let frame = format!("lease-frame-{LEASED_WORKSPACE}");
+    let row = format!("lease-{LEASED_WORKSPACE}");
+    assert!(has(&rt, &frame), "the leased area is framed on the canvas");
+    assert!(has(&rt, &format!("lease-label-{LEASED_WORKSPACE}")));
+    assert!(has(&rt, &row), "the AI panel lists the lease");
+    click(&mut rt, &format!("{row}-release"));
+    assert!(rt.state.workspace_leases.shown.is_empty());
+    assert_eq!(lease_record(&document)["released"], true);
+    rt.frame(0.02);
+    assert!(!has(&rt, &row), "the row goes with the lease");
+    assert!(!has(&rt, &frame), "and so does its frame");
+    let _ = std::fs::remove_dir_all(&root);
+}
