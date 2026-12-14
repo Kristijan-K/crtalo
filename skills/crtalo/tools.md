@@ -332,6 +332,7 @@ Changes what is already there, without drawing it again. Every change is in one 
 | `move` | Each `{ids, by}` or `{ids, to}`: move by `[dx, dy]`, or so that the centre of `ids` is at `[x, y]` (`to` is a centre, not a top left). Moving a lane moves its children. |
 | `scale` | Each `{ids, by, about}`: scale by a factor, about the centre of `ids` unless `about` is given. |
 | `rotate` | Each `{ids, degrees, about}`. A moved, scaled or turned outline takes its colour areas (from `fill`) along. |
+| `recolor` | Each `{ids, colors}`: `colors` maps a stamp palette entry name (such as `Colour 1` or `Brand`) to a `#rrggbb` colour. The elements of `ids` tagged with that entry (their fill, outline or text colour, and an SVG picture's colour drawn under it) take the colour. Only those elements change, and the stamp file does not. A name the elements do not have is refused, and the error lists the names they have. Use it to recolour a placed stamp's copy. |
 | `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `font`, `font_size`, `align`, `text_color` (label colour), `corner_radius`, `route` (connector), `dash`, `fill_angle`, `head`, `tail` (connector ends), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |
 | `replace` | Each `{id, d, points, closed, color, size, label, at, box, pressure, style}`: a new path or points for the same id. `box` `[w, h]` resizes a shape, and `at` `[x, y]` moves its top left, so a `text` or box can be resized without redrawing it. `pressure` gives per-point widths for a new line; `style` takes the look fields (`brush`, `color`, `size`, `hand`, `fill`, `fill_style`, `fill_angle`, `opacity`, `dash`, `stage`, `group`, `closed`). A colour area that filled exactly this closed outline takes its new shape; one filled from several strokes gets a `stale_fill` warning naming it, so delete it and fill again. |
 | `delete` | Element ids or group names to delete. |
@@ -457,6 +458,7 @@ Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas.
 | `lang` | The language of `code`, for colours. |
 | `highlight` | Line numbers of `code` to highlight. |
 | `title` | The title of a code card. |
+| `colors` | With `stamp`: palette entry names to `#rrggbb` colours, for this placed copy only. The stamp file is not changed and other copies keep the stamp's colours. Refused without `stamp`, and a name the stamp lacks is refused with the names it has. |
 | `stamp` | A saved stamp, by name (see `stamps`). Use it only when the person asks for that stamp. Placing a stamp is an independent snapshot, not a component instance: the copies keep their look, group and internal connections but no master/style link, even for an older stamp saved from a component instance. Use `components` `insert` when a linked instance is wanted. |
 | `mermaid` | Mermaid source. A flowchart, sequence, state, class or ER diagram becomes editable shapes, tables and bound arrows; `pie` and `xychart-beta` / `xychart` become native chart elements. Other kinds (such as a Gantt chart) are refused. |
 | `svg` | SVG markup. Rectangles, ellipses, lines and paths become editable elements, and text stays text. Scripts and external references are refused; images and gradients are skipped with a warning. |
@@ -504,7 +506,7 @@ Answer: `stamps`, sorted by name; each has `name`, `size` (`[w, h]`), `kind` (`i
 
 ### `stamp_add`
 
-Saves elements of this drawing as a reusable stamp, only when the person asks for one. It is the same save as the Save-as-stamp dialog (Ctrl+Alt+K): the kind is detected from the elements (one image, one shape, or a drawing of anything else), and the colours they paint are captured as a palette named "Colour 1", "Colour 2"… (heaviest first, near-identical colours merged, at most 12). The drawing does not change and no revision is spent, so no `revision` is sent.
+Saves elements of this drawing as a reusable stamp, only when the person asks for one. It is the same save as the Save-as-stamp dialog (Ctrl+Alt+K): the kind is detected from the elements (one image, one shape, or a drawing of anything else), and the colours they paint are captured as a palette named "Colour 1", "Colour 2"… (heaviest first, near-identical colours merged, at most 12). An SVG picture contributes the colours it is drawn in, with its colour changes applied, and each is named too, so a recoloured SVG keeps its colours as the stamp's default. The drawing does not change and no revision is spent, so no `revision` is sent.
 
 | Argument | Meaning |
 |---|---|

@@ -200,7 +200,7 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
         title: "Change the drawing",
         read_only: false,
         destructive: true,
-        description: r##"Change parts without resending the rest. ids: element ids or group names. In style, font, font_size, align and text_color set text, corner_radius rounds corners, and route, head and tail change a connector without detaching it. Duplicate keeps children, fresh groups and copied bindings; flip mirrors; match copies a size; boolean combines closed shapes (op union|intersect|subtract|xor, ids in order, first is the subject) and answers boolean [{op,results,removed,area}]. Locked objects accept only unlock, and only in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
+        description: r##"Change parts without resending the rest. ids: element ids or group names. recolor sets stamp palette colours by name. In style, font, font_size, align and text_color set text, corner_radius rounds corners, and route, head and tail change a connector without detaching it. Duplicate keeps children, fresh groups and copied bindings; flip mirrors; match copies a size; boolean combines closed shapes (op union|intersect|subtract|xor, ids in order, first is the subject) and answers boolean [{op,results,removed,area}]. Locked objects accept only unlock, and only in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
         schema: object(
             &[],
             json!({
@@ -223,6 +223,7 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
                     "head":choice(Arrowhead::NAMES),
                     "tail":choice(Arrowhead::NAMES)
                 }), &[]), &["ids"]),
+                "recolor": step(json!({"ids":ids(),"colors":{"type":"object","description":"Palette name to #rrggbb"}}), &["ids","colors"]),
                 "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"},"at":point(),"box":point(),"pressure":{"type":"array","items":{"type":"number"}},"style":{"type":"object","properties":with(json!({}), &[])}}), &["id"]),
                 "delete": ids(),
                 "duplicate": step(json!({"ids":ids(),"by":point(),"children":{"type":"boolean"},"group":{"type":"string"}}), &["ids"]),
@@ -572,9 +573,9 @@ pub(crate) fn chart_edit_tool(profile: Profile) -> Tool {
 pub(crate) fn place_tool(profile: Profile) -> Tool {
     let headless = profile == Profile::Headless;
     let description = if headless {
-        r##"Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy) or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     } else {
-        r##"Put an image (base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy) or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     };
     // Headless calls take the drawing id as id, so the element id is element_id there; editor calls use id.
     let element_key = if headless { "element_id" } else { "id" };
@@ -586,6 +587,7 @@ pub(crate) fn place_tool(profile: Profile) -> Tool {
             "markdown": text("Markdown source, at most 200,000 characters"),
             "plain": {"type":"boolean"},
             "stamp": text("Saved stamp name (see stamps)"),
+            "colors": {"type":"object","description":"With stamp: palette name to #rrggbb"},
             "mermaid": {"type":"string"},
             "svg": {"type":"string"},
             "sql": {"type":"string"},
@@ -1501,11 +1503,12 @@ mod tests {
         // the scoped script tool, so its actual size is far below the cap;
         // the cap keeps about 2,000 bytes of headroom over the full-listing
         // shape, while the_editor_lists_script_first_tools test pins the
-        // small advertised set exactly.
+        // small advertised set exactly. Stamp palettes add about 400 bytes: revise's recolor
+        // key and place's colors field, so the headless caps grew by 500 bytes.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 53_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 63_000,
+            size(Profile::Headless) <= 63_500,
             "{}",
             size(Profile::Headless)
         );
@@ -1516,7 +1519,7 @@ mod tests {
         let with_script = size(Profile::Headless);
         crate::canvas_api::script::force_enabled(None);
         assert!(
-            with_script <= 68_000,
+            with_script <= 68_500,
             "headless tools with script: {with_script}"
         );
         for tool in tools(Profile::Headless) {

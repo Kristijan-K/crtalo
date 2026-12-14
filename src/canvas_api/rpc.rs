@@ -273,6 +273,7 @@ mod place_parity_tests {
                 ("markdown", json!({"markdown": "# Hi"})),
                 ("plain", json!({"markdown": "*x*", "plain": true})),
                 ("stamp", json!({"stamp": "Logo"})),
+                ("stamp", json!({"stamp": "Logo", "colors": {"Colour 1": "#00ff00"}})),
                 ("mermaid", json!({"mermaid": "flowchart LR\nA-->B"})),
                 ("svg", json!({"svg": svg})),
                 ("sql", json!({"sql": "CREATE TABLE users (id INT);"})),

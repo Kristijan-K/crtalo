@@ -5,7 +5,7 @@ use super::draw::{check_id, receipt};
 use super::{Draft, Host, Outcome, ToolResult, geometry, look, review};
 use crate::scene::{Author, CodeData, Document, Element, Hand, ImageData, MarkdownData};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Characters of Markdown source one card may hold (the same limit the document enforces).
 const MAX_MARKDOWN: usize = 200_000;
@@ -71,6 +71,7 @@ const FIELDS: &[Field] = &[
     ("markdown", &[]),
     ("plain", &[]),
     ("stamp", &[]),
+    ("colors", &["colours"]),
     ("mermaid", &[]),
     ("svg", &[]),
     ("sql", &["ddl"]),
@@ -90,6 +91,33 @@ const FIELDS: &[Field] = &[
     ("id", &["element_id"]),
     ("group", &[]),
 ];
+
+/// The `colors` of a stamp placement: palette entry names and the `#rrggbb` colours they take.
+fn palette_colours(call: &Object, problems: &mut Problems) -> HashMap<String, String> {
+    let mut colours = HashMap::new();
+    let Some(value) = call.get("colors") else {
+        return colours;
+    };
+    let Some(map) = value.as_object() else {
+        problems.add(
+            "colors",
+            "expected an object of palette name to #rrggbb colour",
+        );
+        return colours;
+    };
+    for (name, colour) in map {
+        match colour.as_str() {
+            Some(colour) => {
+                colours.insert(name.clone(), colour.to_owned());
+            }
+            None => problems.add(
+                super::args::join("colors", name),
+                "expected a #rrggbb colour",
+            ),
+        }
+    }
+    colours
+}
 
 pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
     let mut problems = Problems::default();
@@ -131,6 +159,11 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         );
         return Err(problems);
     };
+    // Colours recolour a stamp's palette entries in this placed copy only; the stamp is not changed.
+    let colors = palette_colours(&call, &mut problems);
+    if call.has("colors") && *what != "stamp" {
+        problems.add("colors", "only applies to a stamp");
+    }
     let source = (*what == "image")
         .then(|| look::source(draft, &call, "image", &mut problems))
         .flatten();
@@ -198,17 +231,23 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     ];
     let mut warnings = Vec::new();
     let mut elements = match *what {
-        "stamp" => match super::stamp::elements(
-            draft,
-            host,
-            &text.unwrap_or_default(),
-            size,
-            width_only,
-            at,
-        ) {
-            Ok(elements) => elements,
-            Err(e) => return Err(Problems::one("stamp", e)),
-        },
+        "stamp" => {
+            let mut elements = match super::stamp::elements(
+                draft,
+                host,
+                &text.unwrap_or_default(),
+                size,
+                width_only,
+                at,
+            ) {
+                Ok(elements) => elements,
+                Err(e) => return Err(Problems::one("stamp", e)),
+            };
+            if let Err(e) = crate::stamps::recolor(&mut elements, &colors) {
+                return Err(Problems::one("colors", e));
+            }
+            elements
+        }
         "markdown" => {
             let text = text.unwrap_or_default();
             let [natural_w, natural_h] = crate::import::markdown_note_size(&text, plain);

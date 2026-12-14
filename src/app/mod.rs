@@ -120,6 +120,8 @@ pub enum Modal {
     Settings,
     /// Naming a stamp: a new one from the selection, or a new name for an existing one.
     StampName,
+    /// Editing a stamp's palette: each entry's name and default colour.
+    StampPalette,
     /// The structured editor for a selected timeline's lanes, tracks and events.
     Timeline,
     /// The chart editor: data, series, and axes and labels for a selected chart.
@@ -280,6 +282,12 @@ pub struct AppState {
     pub stamp_name: TextEdit,
     /// The stamp being renamed; `None` saves the selection as a new one.
     pub stamp_target: Option<String>,
+    /// The palette entry being changed in the inspector, and its hex field.
+    pub stamp_colour: Option<String>,
+    pub stamp_hex: RefCell<TextEdit>,
+    /// The stamp whose palette is being edited, and each entry's name and colour fields.
+    pub stamp_palette_target: Option<String>,
+    pub stamp_palette_edit: Vec<(TextEdit, TextEdit)>,
     /// The Components library panel's window state. See components.rs.
     pub components_panel: components::ComponentsPanelState,
     /// The person's own hand, taught in Settings; drawn for `Hand::Mine`.
@@ -652,6 +660,10 @@ impl AppState {
             stamps: Vec::new(),
             stamp_name: TextEdit::new(""),
             stamp_target: None,
+            stamp_colour: None,
+            stamp_hex: RefCell::new(TextEdit::new("")),
+            stamp_palette_target: None,
+            stamp_palette_edit: Vec::new(),
             components_panel: Default::default(),
             hand_path: None,
             calibration: hand::Calibration::default(),

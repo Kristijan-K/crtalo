@@ -85,6 +85,68 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         | Modal::Setup
         | Modal::CommandPalette
         | Modal::Welcome => body,
+        Modal::StampPalette => {
+            let mut body = body
+                .child(small(p, "STAMP COLOURS"))
+                .child(title(p, "Edit stamp colours"))
+                .child(small(
+                    p,
+                    "New copies of this stamp take these names and colours. Placed copies keep theirs.",
+                ));
+            if s.stamp_palette_edit.is_empty() {
+                body = body.child(small(p, "This stamp has no colours to edit."));
+            }
+            for (i, (name, colour)) in s.stamp_palette_edit.iter().enumerate() {
+                body = body.child(
+                    row()
+                        .key(format!("stamp-palette-row-{i}"))
+                        .gap(8.0)
+                        .items_center()
+                        .child(
+                            text_input(name, type_::BODY)
+                                .key(format!("stamp-palette-name-{i}"))
+                                .label("Colour name")
+                                .single_line()
+                                .on_edit(move |s: &mut AppState| &mut s.stamp_palette_edit[i].0)
+                                .caret(p.accent, p.wash)
+                                .color(p.ink)
+                                .grow(1.0)
+                                .h(36.0)
+                                .padding(8.0)
+                                .radius(6.0)
+                                .fill(p.wash),
+                        )
+                        .child(
+                            text_input(colour, type_::BODY)
+                                .key(format!("stamp-palette-hex-{i}"))
+                                .label("Default colour")
+                                .single_line()
+                                .on_edit(move |s: &mut AppState| &mut s.stamp_palette_edit[i].1)
+                                .caret(p.accent, p.wash)
+                                .color(p.ink)
+                                .w(120.0)
+                                .h(36.0)
+                                .padding(8.0)
+                                .radius(6.0)
+                                .fill(p.wash),
+                        ),
+                );
+            }
+            body.child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        button(p, "Cancel", false)
+                            .key("stamp-palette-cancel")
+                            .on_press(|s: &mut AppState| s.close_stamp_palette()),
+                    )
+                    .child(
+                        button(p, "Save colours", true)
+                            .key("stamp-palette-save")
+                            .on_press(|s: &mut AppState| s.confirm_stamp_palette()),
+                    ),
+            )
+        }
         Modal::StampName => {
             let mut body = body
                 .child(small(p, "STAMP"))

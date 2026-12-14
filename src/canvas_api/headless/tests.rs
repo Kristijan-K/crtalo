@@ -2337,6 +2337,66 @@ fn stamp_add_is_advertised_routed_and_saves_through_the_service() {
 }
 
 #[test]
+fn stamp_colours_are_placed_and_revised_through_the_service() {
+    let f = JobFixture::new();
+    let folder = f.root.join("stamps");
+    crate::stamps::set_test_dir(Some(folder.clone()));
+    f.call(
+        "shapes",
+        json!({"revision": 0, "shapes": [{
+            "id": "tile", "kind": "rect", "at": [200, 200], "box": [80, 50], "fill": "#ff8800"
+        }]}),
+    )
+    .unwrap();
+    f.call("stamp_add", json!({"ids": ["tile"], "name": "Tile"}))
+        .unwrap();
+    // The stamp's one colour is named Colour 1; a copy placed in green is green, and the stamp is not.
+    let placed = f
+        .call(
+            "place",
+            json!({"revision": 1, "stamp": "Tile", "colors": {"Colour 1": "#00ff00"}, "at": [400, 300]}),
+        )
+        .unwrap();
+    assert_eq!(placed["placed"], "stamp", "{placed}");
+    let drawing =
+        |f: &JobFixture| -> Value { serde_json::from_slice(&fs::read(&f.path).unwrap()).unwrap() };
+    let copy = |f: &JobFixture| -> Value {
+        drawing(f)["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["palette"]["stamp"] == "Tile")
+            .expect("the placed copy")
+            .clone()
+    };
+    assert_eq!(copy(&f)["style"]["fill"], "#00ff00");
+    let stamp = run(&f.service, "stamps", json!({})).unwrap();
+    assert_eq!(
+        stamp["stamps"][0]["palette"][0]["color"], "#ff8800",
+        "the stamp keeps its colour"
+    );
+
+    // Revise recolours the placed copy by entry name, in one revision.
+    let id = copy(&f)["id"].as_str().unwrap().to_owned();
+    f.call(
+        "revise",
+        json!({"revision": 2, "recolor": [{"ids": [id.clone()], "colors": {"Colour 1": "#123456"}}]}),
+    )
+    .unwrap();
+    assert_eq!(copy(&f)["style"]["fill"], "#123456");
+
+    // A name the copy does not have is refused, and the copy keeps its colour.
+    let refused = f.call(
+        "revise",
+        json!({"revision": 3, "recolor": [{"ids": [id], "colors": {"Nope": "#000000"}}]}),
+    );
+    assert!(refused.is_err() && refused.unwrap_err().to_string().contains("Colour 1"));
+    assert_eq!(copy(&f)["style"]["fill"], "#123456");
+    crate::stamps::set_test_dir(None);
+    let _ = fs::remove_dir_all(&folder);
+}
+
+#[test]
 fn stamps_lists_the_library_and_takes_no_drawing_id() {
     let root = std::env::temp_dir().join(format!(
         "crtalo-headless-stamps-{}",

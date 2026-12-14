@@ -1196,4 +1196,74 @@ mod tests {
         assert_eq!(first["palette"][0]["color"], "#ff8800");
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn place_with_colors_recolours_that_copy_and_leaves_the_stamp_and_other_copies_alone() {
+        let dir = folder("place-colours");
+        let source = crate::assets::Assets::at(folder("place-colours-src"));
+        let mut e = Element::new("rect", 0.0, 0.0);
+        e.id = "orig".into();
+        (e.x, e.y, e.w, e.h) = (0.0, 0.0, 60.0, 40.0);
+        e.style.fill = "#ff0000".into();
+        e.style.stroke = "transparent".into();
+        crate::stamps::save(&dir, "Brand box", vec![e], &source.folders(), None).expect("saves");
+        let file = dir.join("brand-box.rune-canvas.json");
+        let before = std::fs::read(&file).expect("stamp file");
+
+        let mut d = Draft::new(Document::default(), 0, Profile::Editor, Mode::Draw);
+        let mut host = host_for(&dir);
+        let recoloured = call(
+            &mut d,
+            "place",
+            &json!({"stamp":"Brand box","colors":{"Colour 1":"#00ff00"}}),
+            &mut host,
+        );
+        assert!(!recoloured.error, "{}", recoloured.value);
+        assert_eq!(
+            d.document.elements.last().expect("placed").style.fill,
+            "#00ff00"
+        );
+
+        // The next copy, with no colours, has the stamp's own colour: the copies are independent.
+        let plain = call(&mut d, "place", &json!({"stamp":"Brand box"}), &mut host);
+        assert!(!plain.error, "{}", plain.value);
+        assert_eq!(
+            d.document.elements.last().expect("placed").style.fill,
+            "#ff0000"
+        );
+        assert_eq!(
+            d.document.elements[0].style.fill, "#00ff00",
+            "the first copy keeps its colour"
+        );
+        assert_eq!(
+            std::fs::read(&file).expect("stamp file"),
+            before,
+            "the stamp is unchanged"
+        );
+
+        // A refused colour list places nothing: a name the stamp lacks lists the ones it has, and
+        // colours need a stamp.
+        let count = d.document.elements.len();
+        let unknown = call(
+            &mut d,
+            "place",
+            &json!({"stamp":"Brand box","colors":{"Nope":"#000000"}}),
+            &mut host,
+        );
+        assert!(
+            unknown.error && unknown.value.to_string().contains("Colour 1"),
+            "{}",
+            unknown.value
+        );
+        let no_stamp = call(
+            &mut d,
+            "place",
+            &json!({"markdown":"Hi","colors":{"Colour 1":"#000000"}}),
+            &mut host,
+        );
+        assert!(no_stamp.error, "{}", no_stamp.value);
+        assert_eq!(d.document.elements.len(), count, "nothing was placed");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&source.folders()[0]);
+    }
 }

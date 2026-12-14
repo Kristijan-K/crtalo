@@ -981,7 +981,8 @@ impl AppState {
     }
 
     /// Draws the selected SVG picture's `from` colour as `to`, as one undo step. Back at the
-    /// file's own colour the swap is dropped, so the file is drawn as it is.
+    /// file's own colour the swap is dropped, so the file is drawn as it is. A swap named by a stamp
+    /// palette keeps its name, so the colour stays one of the stamp's entries.
     pub fn set_svg_colour(&mut self, from: &str, to: &str) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
@@ -994,28 +995,25 @@ impl AppState {
             from.to_ascii_lowercase(),
             to.to_ascii_lowercase(),
         );
-        let current = picture
-            .image
-            .as_ref()
-            .and_then(|data| {
-                data.colors
-                    .iter()
-                    .find(|c| c.from.eq_ignore_ascii_case(&from))
-            })
-            .map(|c| c.to.to_ascii_lowercase());
-        let wanted = (to != from).then(|| to.clone());
-        if current == wanted {
+        let existing = picture.image.as_ref().and_then(|data| {
+            data.colors
+                .iter()
+                .find(|c| c.from.eq_ignore_ascii_case(&from))
+        });
+        let current = existing.map_or_else(|| from.clone(), |c| c.to.to_ascii_lowercase());
+        if current == to {
             self.sync_svg_hex(&to);
             return;
         }
+        let name = existing.and_then(|c| c.name.clone());
         self.change_image(&id, |e| {
             if let Some(data) = e.image.as_mut() {
                 data.colors.retain(|c| !c.from.eq_ignore_ascii_case(&from));
-                if to != from {
+                if to != from || name.is_some() {
                     data.colors.push(crate::scene::ColorSwap {
                         from: from.clone(),
                         to: to.clone(),
-                        name: None,
+                        name,
                     });
                 }
             }
@@ -1035,7 +1033,8 @@ impl AppState {
         }
     }
 
-    /// Clears every colour swap of the selected SVG picture, as one undo step.
+    /// Clears the colour swaps of the selected SVG picture, as one undo step. A swap named by a
+    /// stamp palette is kept, drawn in its file's colour, so the picture keeps its palette entries.
     pub fn reset_svg_colours(&mut self) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
@@ -1049,7 +1048,10 @@ impl AppState {
         let id = picture.id.clone();
         self.change_image(&id, |e| {
             if let Some(data) = e.image.as_mut() {
-                data.colors.clear();
+                data.colors.retain(|c| c.name.is_some());
+                for swap in &mut data.colors {
+                    swap.to = swap.from.clone();
+                }
             }
         });
         self.svg_colour = None;
@@ -1091,12 +1093,16 @@ impl AppState {
             hand: crate::scene::Hand::Clean,
             ..Default::default()
         };
-        let Ok(imported) = crate::import::import(crate::import::Format::Svg, &text, &options)
-        else {
-            return false;
+        let imported = match crate::import::import(crate::import::Format::Svg, &text, &options) {
+            Ok(imported) => imported,
+            Err(e) => {
+                self.error = Some(format!("This picture cannot become shapes: {e}"));
+                return false;
+            }
         };
         let source = imported.elements;
         if source.is_empty() {
+            self.error = Some("This picture has no shapes to make".into());
             return false;
         }
         // The file's own box, scaled to the picture's box. Strokes and type scale by the mean.

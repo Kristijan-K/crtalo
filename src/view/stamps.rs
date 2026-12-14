@@ -37,21 +37,16 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
 
 fn stamp_row(stamp: &crate::stamps::Stamp, p: &Palette) -> El {
     let slug = stamp.slug.clone();
+    let edit = slug.clone();
     let rename = slug.clone();
     let delete = slug.clone();
     let place = slug.clone();
-    row()
-        .key(format!("stamp-{slug}"))
+    // The stamp's preview and details, then its actions on a line of their own, so a narrow
+    // popover keeps the details readable.
+    let details = row()
         .w_full()
         .gap(10.0)
         .items_center()
-        .padding(6.0)
-        .radius(8.0)
-        .fill(p.wash)
-        .role("menuitem")
-        .label(stamp.name.clone())
-        .focusable(true)
-        .on_press(move |s: &mut AppState| s.insert_stamp(&place))
         .child(preview(stamp, p))
         .child(
             col().grow(1.0).shrink().gap(2.0).child(
@@ -73,6 +68,15 @@ fn stamp_row(stamp: &crate::stamps::Stamp, p: &Palette) -> El {
                         &format!("stamp-{slug}-swatch"),
                     )),
             ),
+        );
+    let actions = row()
+        .w_full()
+        .gap(6.0)
+        .child(
+            button(p, "Edit", false)
+                .key(format!("stamp-edit-{slug}"))
+                .help("Rename this stamp's colours and change their defaults")
+                .on_press(move |s: &mut AppState| s.begin_edit_stamp_palette(&edit)),
         )
         .child(
             button(p, "Rename", false)
@@ -83,7 +87,20 @@ fn stamp_row(stamp: &crate::stamps::Stamp, p: &Palette) -> El {
             button(p, "Delete", false)
                 .key(format!("stamp-delete-{slug}"))
                 .on_press(move |s: &mut AppState| s.delete_stamp(&delete)),
-        )
+        );
+    col()
+        .key(format!("stamp-{}", stamp.slug))
+        .w_full()
+        .gap(8.0)
+        .padding(6.0)
+        .radius(8.0)
+        .fill(p.wash)
+        .role("menuitem")
+        .label(stamp.name.clone())
+        .focusable(true)
+        .on_press(move |s: &mut AppState| s.insert_stamp(&place))
+        .child(details)
+        .child(actions)
 }
 
 /// A row of the palette's colours, one swatch per entry, keyed `<key>-<index>`. An empty palette
