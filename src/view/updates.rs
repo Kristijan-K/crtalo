@@ -67,7 +67,7 @@ pub(super) fn dialog(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             col()
                 .w_full()
                 .gap(4.0)
-                .child(small(p, page.eyebrow))
+                .child(note(p, page.eyebrow))
                 .child(title(p, page.heading)),
         )
         .child(page.body)
@@ -89,7 +89,12 @@ fn page(s: &AppState, p: &Palette) -> Page {
         return Page::new(
             "UPDATES",
             format!("Crtalo {current}"),
-            body(p, error.clone()),
+            col()
+                .w_full()
+                .gap(10.0)
+                .min_w(0.0)
+                .child(body(p, "Updates cannot run for this install."))
+                .child(details_box(p, "updates-manifest-error", error)),
             close_footer(p),
         );
     }
@@ -141,7 +146,36 @@ fn body(p: &Palette, message: impl Into<String>) -> El {
         .font(type_::BODY)
         .color(p.ink)
         .w_full()
-        .wrap()
+        .min_w(0.0)
+        .wrap_anywhere()
+}
+
+/// A note line under the content. It wraps inside the card, so a long sentence never runs past it.
+fn note(p: &Palette, message: impl Into<String>) -> El {
+    small(p, message).w_full().min_w(0.0).wrap_anywhere()
+}
+
+/// Raw error text, such as an installer's message with long Windows paths, in a bordered box that
+/// scrolls. Unbroken tokens wrap anywhere inside the box, so the text never runs past the dialog.
+fn details_box(p: &Palette, key: &str, raw: &str) -> El {
+    col()
+        .key(format!("{key}-box"))
+        .w_full()
+        .min_w(0.0)
+        .max_h(160.0)
+        .padding(10.0)
+        .radius(8.0)
+        .fill(p.wash)
+        .border(1.0, p.border)
+        .child(scroll_body(
+            key,
+            text(raw.to_owned())
+                .font(p.font_label().mono())
+                .color(p.ink)
+                .w_full()
+                .min_w(0.0)
+                .wrap_anywhere(),
+        ))
 }
 
 /// Release notes in a bordered box that scrolls, so a long list cannot push the buttons out of the window.
@@ -281,7 +315,7 @@ fn notes_content(p: &Palette, notes: &str) -> El {
                 if apart {
                     content = content.child(el().h(8.0));
                 }
-                content = content.child(small(p, heading.to_uppercase()));
+                content = content.child(note(p, heading.to_uppercase()));
             }
             NoteBlock::Bullet(item) => {
                 content = content.child(
@@ -353,7 +387,12 @@ fn check_page(s: &AppState, p: &Palette, installed: &str, current: &str) -> Page
         Check::Failed(message) => Page::new(
             "UPDATES",
             heading,
-            body(p, message.clone()),
+            col()
+                .w_full()
+                .gap(10.0)
+                .min_w(0.0)
+                .child(body(p, "Crtalo could not check for updates."))
+                .child(details_box(p, "updates-check-error", message)),
             footer([
                 spacer(),
                 button(p, "Close", false)
@@ -396,7 +435,7 @@ fn check_page(s: &AppState, p: &Palette, installed: &str, current: &str) -> Page
                 col()
                     .w_full()
                     .gap(10.0)
-                    .child(small(p, format!("You have {installed}")))
+                    .child(note(p, format!("You have {installed}")))
                     .child(notes),
                 buttons,
             )
@@ -426,7 +465,7 @@ fn installing_page(
     if let Some((_, message)) = running
         && !message.trim().is_empty()
     {
-        content = content.child(small(p, message.clone()));
+        content = content.child(note(p, message.clone()));
     }
     content = content.child(small(
         p,
@@ -494,7 +533,7 @@ fn done_page(
         Some(notes) => content.child(notes_box(p, "updates-whats-new", notes)),
         None => content.child(body(p, format!("Crtalo {installed} is installed."))),
     };
-    content = content.child(small(p, "Restart Crtalo to use it."));
+    content = content.child(note(p, "Restart Crtalo to use it."));
     if restart_windows {
         content = content.child(small(
             p,
@@ -525,10 +564,10 @@ fn done_page(
 
 /// The page when the update failed: the message, and whether the old version was kept.
 fn failed_page(p: &Palette, message: &str, rolled_back: bool) -> Page {
-    let note = if rolled_back {
+    let outcome = if rolled_back {
         "Crtalo rolled back to the version you had."
     } else {
-        "The update did not finish. Your installed version is unchanged unless the message above says otherwise."
+        "The update did not finish. Your installed version is unchanged unless the details above say otherwise."
     };
     Page::new(
         "UPDATES",
@@ -536,8 +575,10 @@ fn failed_page(p: &Palette, message: &str, rolled_back: bool) -> Page {
         col()
             .w_full()
             .gap(10.0)
-            .child(body(p, message.to_owned()))
-            .child(small(p, note)),
+            .min_w(0.0)
+            .child(body(p, "The update could not finish installing."))
+            .child(details_box(p, "updates-error", message))
+            .child(note(p, outcome)),
         footer([
             spacer(),
             button(p, "Close", false)

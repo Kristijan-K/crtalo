@@ -896,14 +896,14 @@ pub(super) fn more_flyout(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                         .center()
                         .child(icon(glyph, if on { p.accent } else { p.ink })),
                 )
-                .child(text(name).font(p.font_body()).color(p.ink))
+                .child(text(name).font(p.font_body()).color(p.ink).truncate())
                 .child(el().grow(1.0))
-                .child(menu_keycap(p, shortcut))
+                .child(menu_keycap(p, &format!("more-{key}"), shortcut))
                 .on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx)),
         );
     }
     let y = layout.y + 48.0;
-    let menu_w = 280.0;
+    let menu_w = menu_width(p, MENU_W_MORE, w);
     let x = (layout.x + layout.width - menu_w).clamp(8.0, (w - menu_w - 8.0).max(8.0));
     panel(p)
         .key("more-tools")
@@ -971,38 +971,52 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette, w: f32) -> El {
                         .center()
                         .child(icon(glyph, if active { p.accent } else { p.ink })),
                 )
-                .child(text(*name).font(p.font_body()).color(p.ink))
+                .child(text(*name).font(p.font_body()).color(p.ink).truncate())
                 .child(el().grow(1.0))
-                .child(menu_keycap(p, key_hint))
+                .child(menu_keycap(p, &format!("brush-{name}"), key_hint))
                 .on_press(move |s: &mut AppState| {
                     s.set_brush(brush);
                     s.popover = None;
                 }),
         );
     }
+    let menu_w = menu_width(p, 170.0, w);
     panel(p)
         .key("brush-flyout")
         .child(body)
         .absolute(
-            (placement(w).x + 72.0).min((w - 178.0).max(8.0)),
+            (placement(w).x + 72.0).min((w - menu_w - 8.0).max(8.0)),
             placement(w).y + 48.0,
         )
-        .w(170.0)
+        .w(menu_w)
 }
 
-/// A right-aligned keycap badge inside menu popovers.
-fn menu_keycap(p: &Palette, keys: &str) -> El {
+/// The base widths of the popover menus at 100%. A menu grows with the interface size like the
+/// text and padding inside it, and never wider than the window allows.
+const MENU_W_INSERT: f32 = 326.0;
+const MENU_W_MORE: f32 = 300.0;
+
+/// The width of a popover menu at the current interface size, kept inside the window.
+fn menu_width(p: &Palette, base: f32, w: f32) -> f32 {
+    p.sp(base).min((w - 16.0).max(180.0))
+}
+
+/// A right-aligned keycap badge inside menu popovers. `row_key` is the key of the menu row it sits
+/// in; the badge is keyed `{row}-keys` so tests can find it.
+fn menu_keycap(p: &Palette, row_key: &str, keys: &str) -> El {
     let font = if p.scale >= 0.999 {
         rune::tok::TextStyle::new(11.0, 600.0).mono()
     } else {
         rune::tok::TextStyle::new((11.0 * p.scale).max(9.0), 600.0).mono()
     };
     row()
+        .key(format!("{row_key}-keys"))
         .px(p.sp(6.0).max(4.0))
         .py(1.0)
         .radius(p.sp(5.0).max(4.0))
         .fill(p.wash)
         .border(1.0, p.border)
+        .shrink_by(0.0)
         .child(
             text(shortcut_label(keys).into_owned())
                 .font(font)
@@ -1014,6 +1028,7 @@ fn menu_keycap(p: &Palette, keys: &str) -> El {
 fn menu_item(p: &Palette, key: &'static str, label: &str, shortcut: &'static str) -> El {
     let row = row()
         .key(key)
+        .gap(p.sp(8.0).max(5.0))
         .px(p.sp(10.0).max(7.0))
         .py(p.sp(7.0).max(4.0))
         .items_center()
@@ -1021,11 +1036,12 @@ fn menu_item(p: &Palette, key: &'static str, label: &str, shortcut: &'static str
         .role("menuitem")
         .label(label)
         .focusable(true)
-        .child(text(label).font(p.font_body()).color(p.ink));
+        .child(text(label).font(p.font_body()).color(p.ink).truncate());
     if shortcut.is_empty() {
         row
     } else {
-        row.child(el().grow(1.0)).child(menu_keycap(p, shortcut))
+        row.child(el().grow(1.0))
+            .child(menu_keycap(p, key, shortcut))
     }
 }
 
@@ -1123,7 +1139,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
         );
     let layout = placement(w);
     let y = layout.y + 48.0;
-    let menu_w = 252.0;
+    let menu_w = menu_width(p, MENU_W_INSERT, w);
     let x = (layout.x + layout.width - menu_w).clamp(8.0, (w - menu_w - 8.0).max(8.0));
     panel(p)
         .key("diagram-menu")
