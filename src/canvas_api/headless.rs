@@ -27,6 +27,8 @@
 mod dispatch;
 #[path = "headless/export_orch.rs"]
 mod export_orch;
+#[path = "headless/leases.rs"]
+mod leases;
 #[path = "headless/lifecycle.rs"]
 mod lifecycle;
 #[path = "headless/persistence.rs"]
@@ -39,6 +41,8 @@ mod script_jobs;
 mod script_tx;
 #[path = "headless/service_calls.rs"]
 mod service_calls;
+#[path = "headless/workspace.rs"]
+mod workspace;
 
 #[cfg(test)]
 #[path = "headless/components_tests.rs"]
@@ -58,9 +62,13 @@ mod service_tests;
 #[cfg(test)]
 #[path = "headless/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "headless/workspace_tests.rs"]
+mod workspace_tests;
 
 pub(super) use dispatch::tool_as;
 pub(super) use lifecycle::{claim_project_location, private_folders};
+pub(super) use workspace::sweep_all as sweep_workspaces;
 
 #[cfg(test)]
 pub(super) use dispatch::tool;

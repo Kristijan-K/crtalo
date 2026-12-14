@@ -65,6 +65,8 @@ pub enum SessionKind {
     Export,
     ImportCopy,
     ApplyPreview,
+    /// The workspace operations (`op` names one); served by headless/workspace.rs.
+    Workspace,
 }
 
 /// Whether a program may call the tool as `canvas.<name>(args)`.
@@ -509,6 +511,20 @@ pub const ENTRIES: &[Entry] = &[
         legacy: false,
     },
     Entry {
+        name: "workspace",
+        schema: schema::workspace_tool,
+        profiles: HEADLESS,
+        modes: 0,
+        draft: None,
+        headless: HeadlessRoute::Session(SessionKind::Workspace),
+        // Each operation carries its own arguments (`op`, a workspace id, a begin area).
+        revision: Revision::Own,
+        // Reached as crtalo.workspace.<op>(args) in a service-level run (SERVICE_FUNCTIONS), never as canvas.*.
+        script: ScriptBinding::NotScriptable,
+        compact: false,
+        legacy: false,
+    },
+    Entry {
         name: "wait",
         schema: schema::wait_tool,
         profiles: HEADLESS,
@@ -783,6 +799,33 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
     ServiceFn {
         js: "skill",
         tool: "read_skill",
+        effect: Effect::ReadOnly,
+    },
+    // Workspaces (docs/next/script-workspaces.md section 3). begin, commit and discard change state outside a
+    // drawing transaction, so a drawing run refuses them; list and status only read.
+    ServiceFn {
+        js: "workspace.begin",
+        tool: "workspace",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "workspace.commit",
+        tool: "workspace",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "workspace.discard",
+        tool: "workspace",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "workspace.list",
+        tool: "workspace",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "workspace.status",
+        tool: "workspace",
         effect: Effect::ReadOnly,
     },
 ];
@@ -1896,8 +1939,14 @@ mod tests {
             // stamp_add is the known exception: it is neither compact nor scriptable, so a
             // compact-profile client cannot reach it yet. Making it compact changes the pinned
             // 16-tool list; making it scriptable rebuilds the TypeScript engine bundle.
+            // A tool a service function answers (crtalo.<name>, SERVICE_FUNCTIONS) is reached through
+            // `script`, which every compact client has: stamp_add is one, and so is workspace.
+            let through_service = SERVICE_FUNCTIONS.iter().any(|f| f.tool == entry.name);
             assert!(
-                entry.compact || script_names().contains(&entry.name) || entry.name == "stamp_add",
+                entry.compact
+                    || script_names().contains(&entry.name)
+                    || entry.name == "stamp_add"
+                    || through_service,
                 "{} is neither compact nor scriptable: compact clients cannot reach it",
                 entry.name
             );

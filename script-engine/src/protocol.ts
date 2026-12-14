@@ -30,6 +30,7 @@ export const TOOLS = [
 export const SERVICES = [
   "open", "list", "import_copy", "create_drawing", "job", "wait", "export", "open_in_editor",
   "preview.apply", "preview.discard", "stamps", "stamp_add", "skill",
+  "workspace.begin", "workspace.commit", "workspace.discard", "workspace.list", "workspace.status",
 ] as const
 
 /** Which globals a run gets: a drawing run has canvas, and a service run (no drawing) has crtalo and layout only. */

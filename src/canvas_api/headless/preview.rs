@@ -696,6 +696,13 @@ pub(super) fn apply_preview_call(s: &Service, args: &Value) -> Result<Value, Val
     assets.push(asset_dir(&dir));
     assets.push(crate::assets::embedded_folder());
     let draft = draft_from_record(&record, assets);
+    // A leased area is not written by an applied preview either (docs/next/script-workspaces.md section 3.2).
+    // Refused before anything is saved; the token stays, as for the window lease below.
+    if let Some(message) =
+        super::workspace::direct_refusal(&dir, &current.document, &draft.document)
+    {
+        return Err(failure(message));
+    }
     if record.sidecar_changed {
         // The same journal a script run writes before it saves, so an interruption here
         // recovers to the checkpoint matching the saved drawing revision.

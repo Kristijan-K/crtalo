@@ -76,6 +76,7 @@ pub(super) fn session(
         SessionKind::Export => export(s, args),
         SessionKind::ImportCopy => import_copy(s, args),
         SessionKind::ApplyPreview => preview::apply_preview_call(s, args),
+        SessionKind::Workspace => super::workspace::direct(s, args),
     }
 }
 
@@ -217,11 +218,18 @@ pub(super) fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Valu
         draft.spec = super::script_tx::read_spec(&dir).map_err(failure)?;
     }
     let revision = draft.revision;
+    let before_doc = draft.document.clone();
     let mut host = drawing_host(&dir, &draft.assets);
     host.files = true;
     let mut answer = canvas_api::call(&mut draft, name, &rest, &mut host);
     if !answer.error {
         if revision != draft.revision {
+            // A leased area is not written by a direct edit (docs/next/script-workspaces.md section 3.2).
+            if let Some(message) =
+                super::workspace::direct_refusal(&dir, &before_doc, &draft.document)
+            {
+                return Err(failure(message));
+            }
             commit(s, &dir, &mut job, &draft, &before)?;
         }
         if name == "look" {
