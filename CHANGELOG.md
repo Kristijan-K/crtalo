@@ -17,6 +17,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Fixed
 
+- **The six-hourly update re-check never opens the Updates dialog over a drawing, and a clock set back no longer makes it retry every poll.** A re-check that finds a newer version only shows the top-bar pill; only the launch check may open the dialog. A re-check that started less than six hours ago is not due again, even when the last check is in the future.
 - **In-app updates on Windows no longer fail with "Could not flush ...crtalo.new.exe: Access is denied".** The flush after copying a program opened the file read-only, which Windows refuses; it now opens the file for writing and retries briefly, as the file swaps already do. Installs, updates and rollbacks on Windows are affected.
 - **New drawings get the monitor's size on Windows, macOS and the headless service.** The default was only read from X11, so Windows and macOS always used 1200×800, and a headless service with no display did too. The open window now records its monitor's size in physical pixels in `display.json` in the state folder, and every process reads that record before it asks the platform. On Linux the primary monitor is preferred over the whole X root window, which spans every monitor. `crtalo doctor` shows the size and where it came from, for example `Default canvas: 2560x1440 (recorded display)`.
 
