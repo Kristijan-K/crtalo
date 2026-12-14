@@ -1898,6 +1898,45 @@ mod tests {
                 "committed bundle does not offer {tool}; rebuild with bun run build in script-engine/"
             );
         }
+        // The service functions (crtalo.<name>) are held the same way: protocol.ts SERVICES is the
+        // registry's SERVICE_FUNCTIONS names, and the bundle carries each one.
+        let quoted = |list: &str| -> Vec<String> {
+            let mut names = Vec::new();
+            for line in list.lines() {
+                let line = line.split("//").next().unwrap_or(line);
+                let mut rest = line;
+                while let Some(open) = rest.find('"') {
+                    let Some(close) = rest[open + 1..].find('"') else {
+                        break;
+                    };
+                    names.push(rest[open + 1..open + 1 + close].to_owned());
+                    rest = &rest[open + 1 + close + 1..];
+                }
+            }
+            names
+        };
+        let services = protocol
+            .split("export const SERVICES = [")
+            .nth(1)
+            .and_then(|rest| rest.split("] as const").next())
+            .expect("protocol.ts declares SERVICES");
+        let mut ts_services = quoted(services);
+        let mut want_services: Vec<String> = crate::canvas_api::registry::service_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        ts_services.sort_unstable();
+        want_services.sort_unstable();
+        assert_eq!(
+            ts_services, want_services,
+            "TS and Rust service registries drifted"
+        );
+        for name in &want_services {
+            assert!(
+                bundle.contains(&format!("\"{name}\"")),
+                "committed bundle does not offer crtalo.{name}; rebuild with bun run build in script-engine/"
+            );
+        }
     }
 
     /// `canvas.components` end to end on the Rust engine: create a master from

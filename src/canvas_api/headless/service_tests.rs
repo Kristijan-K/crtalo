@@ -67,10 +67,22 @@ fn text_of(reply: &Value) -> Value {
     serde_json::from_str(text).unwrap_or_else(|_| json!(text))
 }
 
-/// A script call's answer body (the JSON in its text), and whether the reply was an error.
+/// A script call's answer body (the JSON in its text), and whether the reply was an error. The
+/// TypeScript workers are one pool shared by every test in the binary, so a call refused only because
+/// all of them are busy is asked again (a refusal changes nothing), for up to a minute.
 fn script(s: &Service, arguments: Value) -> (Value, bool) {
-    let reply = call(s, "script", arguments);
-    (text_of(&reply), reply["isError"] == true)
+    let started = std::time::Instant::now();
+    loop {
+        let reply = call(s, "script", arguments.clone());
+        let body = text_of(&reply);
+        if body.to_string().contains("script workers are busy")
+            && started.elapsed() < std::time::Duration::from_secs(60)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            continue;
+        }
+        return (body, reply["isError"] == true);
+    }
 }
 
 /// The value a successful service-level script returned; panics with the answer otherwise.
