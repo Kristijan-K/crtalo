@@ -429,6 +429,19 @@ pub struct AppState {
     rx: Receiver<Event>,
 }
 
+/// Records the monitor the window is on (see `display.rs`). Snapshot, canvas-only and headless runs
+/// never write the state folder, so they skip it.
+fn observe_monitor(s: &AppState) {
+    if s.snapshot_only || s.canvas_only || rune::is_headless() {
+        return;
+    }
+    crate::display::observe(
+        s.display_scale.get(),
+        s.canvas_size,
+        crate::paths::state_dir,
+    );
+}
+
 /// Whether a drawing opened by this run is fitted to the window. Only an interactive window fits
 /// it. Scripted, headless, replay and canvas-only runs keep the view that the file stores.
 fn fits_opened_drawings(snapshot_only: bool, canvas_only: bool, headless_run: bool) -> bool {
@@ -1128,6 +1141,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     }
     let now = Instant::now();
     let presenting = s.presentation_busy(now);
+    observe_monitor(s);
     s.tick_recovery(now);
     if let Some(wait) = s.tick_lease(now) {
         tx.wake_after(wait);

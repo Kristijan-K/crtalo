@@ -101,6 +101,7 @@ pub fn checks_with(dirs: &Dirs, exec: &dyn Exec, agents: &dyn AgentProbe) -> Vec
     )];
     manifest_checks(dirs, exec, &mut out);
     out.push(data_check(dirs));
+    out.push(canvas_check(dirs));
     out.push(service_check(dirs, exec));
     out.push(service_version_check(dirs));
     skill_checks(dirs, &|agent| agents.on_path(agent), &mut out);
@@ -537,6 +538,35 @@ fn opencode_check(dirs: &Dirs) -> Check {
     }
 }
 
+/// The default canvas size new drawings get, and where it came from.
+fn canvas_check(dirs: &Dirs) -> Check {
+    let (size, source) = crate::export::spec::default_canvas_for(&dirs.state);
+    canvas_line(size, source)
+}
+
+/// The line for a default canvas size. A fallback is a warning, because a headless service then
+/// gets 1200x800 until a window has recorded the monitor.
+fn canvas_line(size: [f32; 2], source: crate::export::spec::CanvasSource) -> Check {
+    use crate::export::spec::CanvasSource;
+    let summary = format!(
+        "Default canvas: {}x{} ({})",
+        size[0] as u32,
+        size[1] as u32,
+        source.label()
+    );
+    match source {
+        CanvasSource::Fallback => check(
+            "default_canvas",
+            Level::Warn,
+            summary,
+            Some(
+                "Open the Crtalo window once to record your monitor, or set CRTALO_CANVAS_SIZE to WIDTHxHEIGHT.",
+            ),
+        ),
+        _ => check("default_canvas", Level::Ok, summary, None),
+    }
+}
+
 /// The disk used by the builds, the build checkout and the build cache, plus the legacy folder that is safe to delete.
 fn disk_checks(dirs: &Dirs) -> Vec<Check> {
     let versions = super::dir_size(&dirs.data.join("versions"));
@@ -599,6 +629,32 @@ pub fn render(checks: &[Check]) -> Vec<String> {
         }
     }
     lines
+}
+
+#[cfg(test)]
+mod canvas_tests {
+    use super::{Level, canvas_line};
+    use crate::export::spec::CanvasSource;
+
+    #[test]
+    fn the_default_canvas_line_names_its_size_and_source() {
+        let check = canvas_line([2560.0, 1440.0], CanvasSource::RecordedDisplay);
+        assert_eq!(check.id, "default_canvas");
+        assert_eq!(check.level, Level::Ok);
+        assert_eq!(
+            check.summary,
+            "Default canvas: 2560x1440 (recorded display)"
+        );
+        assert_eq!(check.hint, None);
+    }
+
+    #[test]
+    fn a_fallback_size_warns_and_says_how_to_get_a_real_one() {
+        let check = canvas_line([1200.0, 800.0], CanvasSource::Fallback);
+        assert_eq!(check.level, Level::Warn);
+        assert_eq!(check.summary, "Default canvas: 1200x800 (fallback)");
+        assert!(check.hint.expect("a hint").contains("CRTALO_CANVAS_SIZE"));
+    }
 }
 
 #[cfg(test)]

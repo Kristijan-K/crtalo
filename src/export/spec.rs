@@ -7,6 +7,7 @@
 
 use crate::scene_plan::{Rest, Style};
 use crate::scenes::{MAX_HOLD, MAX_SHOW_FOR, MIN_SHOW_FOR};
+use std::path::Path;
 
 /// The smallest side of a fixed output, in pixels.
 pub const MIN_SIDE: u32 = 16;
@@ -46,18 +47,9 @@ fn parse_canvas_size(value: &str) -> Option<[f32; 2]> {
         .then_some(size)
 }
 
-/// The primary monitor's size in pixels through X11, when an X display is reachable.
-/// XWayland counts: it reports the monitor the window system sees. Linux only:
-/// `x11rb` is a Linux-only dependency, so other platforms fall back below.
-#[cfg(target_os = "linux")]
-fn monitor_size() -> Option<[f32; 2]> {
-    use x11rb::connection::Connection as _;
-    let (conn, screen) = x11rb::connect(None).ok()?;
-    let screen = conn.setup().roots.get(screen)?;
-    let size = [
-        screen.width_in_pixels as f32,
-        screen.height_in_pixels as f32,
-    ];
+/// Whether a size is usable as a default canvas: both sides inside the range `canvas_open`
+/// accepts. Returns the size itself when it is.
+pub(crate) fn usable_size(size: [f32; 2]) -> Option<[f32; 2]> {
     (size[0] >= MIN_DEFAULT_SIDE
         && size[0] <= MAX_DEFAULT_SIDE
         && size[1] >= MIN_DEFAULT_SIDE
@@ -65,28 +57,155 @@ fn monitor_size() -> Option<[f32; 2]> {
         .then_some(size)
 }
 
-/// Other platforms have no display query here: the override or the fallback decides.
-#[cfg(not(target_os = "linux"))]
+/// The primary monitor's mode through RandR, or None when the server reports no primary output
+/// or the primary output has no active mode. The mode is in physical pixels.
+#[cfg(target_os = "linux")]
+fn primary_output_size(
+    conn: &impl x11rb::protocol::randr::ConnectionExt,
+    root: u32,
+) -> Option<[f32; 2]> {
+    let output = conn
+        .randr_get_output_primary(root)
+        .ok()?
+        .reply()
+        .ok()?
+        .output;
+    if output == 0 {
+        return None;
+    }
+    let info = conn
+        .randr_get_output_info(output, x11rb::CURRENT_TIME)
+        .ok()?
+        .reply()
+        .ok()?;
+    if info.crtc == 0 {
+        return None;
+    }
+    let crtc = conn
+        .randr_get_crtc_info(info.crtc, info.timestamp)
+        .ok()?
+        .reply()
+        .ok()?;
+    usable_size([crtc.width as f32, crtc.height as f32])
+}
+
+/// The primary monitor's size in physical pixels through X11, when an X display is reachable.
+/// The primary RandR output is preferred; the root window spans every monitor, so it is only the
+/// fallback. XWayland counts: it reports the monitor the window system sees. A headless service
+/// has no `DISPLAY`, so it gets None here and uses the recorded display instead. Linux only:
+/// `x11rb` is a Linux-only dependency.
+#[cfg(target_os = "linux")]
+fn monitor_size() -> Option<[f32; 2]> {
+    use x11rb::connection::Connection as _;
+    let (conn, screen) = x11rb::connect(None).ok()?;
+    let root = conn.setup().roots.get(screen)?;
+    primary_output_size(&conn, root.root)
+        .or_else(|| usable_size([root.width_in_pixels as f32, root.height_in_pixels as f32]))
+}
+
+/// The primary monitor's size in physical pixels. The thread is made per-monitor DPI aware for
+/// the query, so the metrics are not scaled, and its previous awareness is restored straight
+/// after. A window that is open records the monitor itself (see `display.rs`).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn monitor_size() -> Option<[f32; 2]> {
+    use windows_sys::Win32::UI::HiDpi::{
+        DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+    // SAFETY: `DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2` is a predefined context handle.
+    let previous =
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    // SAFETY: plain system metric queries that take no pointers.
+    let (width, height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    if !previous.is_null() {
+        // SAFETY: `previous` was returned by `SetThreadDpiAwarenessContext` on this thread.
+        unsafe { SetThreadDpiAwarenessContext(previous) };
+    }
+    usable_size([width as f32, height as f32])
+}
+
+/// Other platforms (macOS) have no query here: the recorded display or the fallback decides.
+#[cfg(not(any(target_os = "linux", windows)))]
 fn monitor_size() -> Option<[f32; 2]> {
     None
 }
 
-/// The default canvas size for drawings that do not choose one: `CRTALO_CANVAS_SIZE`
-/// when it names a size, else the primary monitor's size when a display is reachable,
-/// else 1200x800. A new drawing fills its monitor, and exports of an empty drawing
-/// match the screen they are viewed on.
-pub fn default_canvas_size() -> [f32; 2] {
-    if let Ok(value) = std::env::var("CRTALO_CANVAS_SIZE")
-        && !value.trim().is_empty()
-    {
-        match parse_canvas_size(&value) {
-            Some(size) => return size,
-            None => eprintln!(
-                "Crtalo: ignoring CRTALO_CANVAS_SIZE {value:?}: expected WIDTHxHEIGHT within 50..=20000"
-            ),
+/// Where a default canvas size came from, in lookup order. `crtalo doctor` names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanvasSource {
+    /// `CRTALO_CANVAS_SIZE`.
+    Env,
+    /// The monitor recorded by the window in `display.json`.
+    RecordedDisplay,
+    /// The platform's own query, now.
+    Monitor,
+    /// Nothing was known: 1200x800.
+    Fallback,
+}
+
+impl CanvasSource {
+    /// The words `crtalo doctor` uses for the source.
+    pub fn label(self) -> &'static str {
+        match self {
+            CanvasSource::Env => "CRTALO_CANVAS_SIZE",
+            CanvasSource::RecordedDisplay => "recorded display",
+            CanvasSource::Monitor => "monitor",
+            CanvasSource::Fallback => "fallback",
         }
     }
-    monitor_size().unwrap_or([PAGE[2], PAGE[3]])
+}
+
+/// The lookup order as a pure choice: `CRTALO_CANVAS_SIZE`, then the recorded display, then the
+/// platform query, then the fallback. `monitor` runs only when the first two have nothing.
+pub fn choose_default(
+    env: Option<[f32; 2]>,
+    recorded: Option<[f32; 2]>,
+    monitor: impl FnOnce() -> Option<[f32; 2]>,
+) -> ([f32; 2], CanvasSource) {
+    if let Some(size) = env {
+        return (size, CanvasSource::Env);
+    }
+    if let Some(size) = recorded {
+        return (size, CanvasSource::RecordedDisplay);
+    }
+    match monitor() {
+        Some(size) => (size, CanvasSource::Monitor),
+        None => ([PAGE[2], PAGE[3]], CanvasSource::Fallback),
+    }
+}
+
+/// The override from `CRTALO_CANVAS_SIZE`, when it is set and valid. An invalid value is reported
+/// and ignored.
+fn env_canvas_size() -> Option<[f32; 2]> {
+    let value = std::env::var("CRTALO_CANVAS_SIZE")
+        .ok()
+        .filter(|value| !value.trim().is_empty())?;
+    let size = parse_canvas_size(&value);
+    if size.is_none() {
+        eprintln!(
+            "Crtalo: ignoring CRTALO_CANVAS_SIZE {value:?}: expected WIDTHxHEIGHT within 50..=20000"
+        );
+    }
+    size
+}
+
+/// The default canvas size and where it came from, for this process. `state_dir` is the folder
+/// that holds the recorded display.
+pub fn default_canvas_for(state_dir: &Path) -> ([f32; 2], CanvasSource) {
+    choose_default(
+        env_canvas_size(),
+        crate::display::recorded_size(state_dir),
+        monitor_size,
+    )
+}
+
+/// The default canvas size for drawings that do not choose one: `CRTALO_CANVAS_SIZE` when it
+/// names a size, else the monitor recorded by the window, else the platform's query, else
+/// 1200x800. A new drawing fills its monitor, and exports of an empty drawing match the screen
+/// they are viewed on.
+pub fn default_canvas_size() -> [f32; 2] {
+    default_canvas_for(&crate::paths::state_dir()).0
 }
 
 /// The default page rect: the default canvas size with its origin at zero.
@@ -663,9 +782,68 @@ mod tests {
         // Whatever provides it (override, monitor, fallback), the default is a
         // usable canvas on every machine this test runs on.
         let [w, h] = default_canvas_size();
-        assert!(w >= 50.0 && w <= 20_000.0, "{w}");
-        assert!(h >= 50.0 && h <= 20_000.0, "{h}");
+        assert!((50.0..=20_000.0).contains(&w), "{w}");
+        assert!((50.0..=20_000.0).contains(&h), "{h}");
         assert_eq!(default_page(), [0.0, 0.0, w, h]);
+    }
+
+    #[test]
+    fn the_override_beats_the_recorded_display_which_beats_the_monitor() {
+        let monitor = || Some([3840.0, 2160.0]);
+        let recorded = Some([2560.0, 1440.0]);
+        let env = Some([1920.0, 1080.0]);
+        assert_eq!(
+            choose_default(env, recorded, monitor),
+            ([1920.0, 1080.0], CanvasSource::Env)
+        );
+        assert_eq!(
+            choose_default(None, recorded, monitor),
+            ([2560.0, 1440.0], CanvasSource::RecordedDisplay)
+        );
+        assert_eq!(
+            choose_default(None, None, monitor),
+            ([3840.0, 2160.0], CanvasSource::Monitor)
+        );
+        assert_eq!(
+            choose_default(None, None, || None),
+            ([1200.0, 800.0], CanvasSource::Fallback)
+        );
+    }
+
+    #[test]
+    fn the_platform_query_runs_only_when_nothing_recorded_says_the_size() {
+        let asked = std::cell::Cell::new(false);
+        let ask = || {
+            asked.set(true);
+            Some([3840.0, 2160.0])
+        };
+        choose_default(Some([1920.0, 1080.0]), None, ask);
+        assert!(!asked.get(), "an override needs no query");
+        choose_default(None, Some([2560.0, 1440.0]), ask);
+        assert!(!asked.get(), "a recorded display needs no query");
+        choose_default(None, None, ask);
+        assert!(asked.get(), "with nothing else, the platform is asked");
+    }
+
+    #[test]
+    fn a_recorded_display_is_read_from_the_state_folder() {
+        let dir = std::env::temp_dir().join(format!("crtalo-spec-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::display::record(&dir, 2560, 1440, 1.5).expect("record");
+        assert_eq!(crate::display::recorded_size(&dir), Some([2560.0, 1440.0]));
+        let (size, source) = choose_default(None, crate::display::recorded_size(&dir), || None);
+        assert_eq!(
+            (size, source),
+            ([2560.0, 1440.0], CanvasSource::RecordedDisplay)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_monitor_size_is_used_only_when_it_is_a_usable_canvas() {
+        assert_eq!(usable_size([2560.0, 1440.0]), Some([2560.0, 1440.0]));
+        assert_eq!(usable_size([49.0, 1440.0]), None);
+        assert_eq!(usable_size([2560.0, 20_001.0]), None);
     }
 
     #[test]

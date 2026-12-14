@@ -29,7 +29,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `export` `speed` | 0.25 to 10; 1 is natural hand pace. Not with `seconds`. A video longer than 60 s whose length comes from its pace gets a note in the answer, which says `seconds` fixes the length |
 | `export` `scene_hold` | Seconds each scene rests: after drawing (`style` draw, 0 to 30, replaces each scene's own hold) or on screen (`style` slides, 0.5 to 120) |
 | `list` `limit` | 1 to 200 (default 50) |
-| `canvas_open` `size` | 50 to 20,000 on each side (default `[1200, 800]`) |
+| `canvas_open` `size` | 50 to 20,000 on each side (default: the monitor's size in pixels, or `[1200, 800]` where no display size is known) |
 | `layout_align` `gap` | 0 to 1,000 (default 24) |
 | `tidy` `ids` | 1 to 500 elements or group names, or one `region` |
 | `auto_layout` `ids` | 1 to 500 elements or group names, one `region`, the `selection`, or the whole drawing |
@@ -116,7 +116,7 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `brief` | The person's request. Colours and words are checked against it. |
 | `folder` | Your working directory: an absolute path to an existing folder. The drawing and its exports are saved in `<folder>/.crtalo/drawings`. Not with `id` or `live`; with `file` it is required. Without it the drawing stays in Crtalo's private folder and the answer has a warning. |
 | `file` | With `folder`: the name of a drawing already in `<folder>/.crtalo/drawings`, such as `fox.rune-canvas.json`. A plain name ending `.rune-canvas.json`, with no slash, no `..` and no leading dot, and it must be a regular file. Opens it for editing. If that file was opened before, its id comes back. Not with `id` or `live`. |
-| `size` | `[width, height]` of the page, 50 to 20,000 (default `[1200, 800]`). With `id` it resizes the page of an existing drawing from its top left, without moving anything or changing the revision; the answer then has `resized: true`. |
+| `size` | `[width, height]` of the page, 50 to 20,000 (default: the monitor's size in pixels, or `[1200, 800]` where no display size is known). With `id` it resizes the page of an existing drawing from its top left, without moving anything or changing the revision; the answer then has `resized: true`. |
 | `paper` | Paper colour, `#rrggbb`. |
 | `theme` | `light` or `dark`. |
 | `mode` | `draw` (pen strokes, default), `annotate`, `diagram`, or `tidy`. With `id`, a `mode` switches the saved drawing to that mode (saved with it, revision unchanged) and the answer gives it as `mode`. Without `mode`, the saved mode stands. |
