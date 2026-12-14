@@ -612,6 +612,13 @@ fn preview_outcome(
     }
     let before_checkpoint = ScriptCheckpoint::from_context(saved);
     let after_checkpoint = ScriptCheckpoint::from_context(&next);
+    let before_generation = match read_generation(dir) {
+        Ok(generation) => generation,
+        Err(e) => {
+            super::preview::cleanup_staging(dir, &begun.hash);
+            return Err(failure(e));
+        }
+    };
     let sidecar_changed = super::preview::checkpoint_hash(&before_checkpoint)
         != super::preview::checkpoint_hash(&after_checkpoint);
     let document_changed = !std::sync::Arc::ptr_eq(&draft.document, before_doc);
@@ -636,6 +643,7 @@ fn preview_outcome(
             last_picture: outcome.pictures.last().cloned(),
             before: before_checkpoint,
             after: after_checkpoint,
+            before_generation,
             staging: Some(begun.hash.clone()),
         };
         let record = super::preview::build(draft, before_doc, id, &begun.hash, pending);

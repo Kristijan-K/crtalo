@@ -37,8 +37,8 @@ const FOLDER: &str = "paused";
 const MAX_RECORD_BYTES: u64 = 1 << 20;
 /// The warning a resumed run carries when the drawing's session was saved meanwhile, so the run's own declarations
 /// were not kept (the drawing keeps its newer session).
-const SESSION_KEPT_NEWER: &str = "session_kept_newer";
-const SESSION_KEPT_NEWER_SAY: &str = "The drawing's script session changed while this run was paused, so the run's own top-level declarations (its functions and variables) were not saved: the drawing keeps its newer session. The session is saved as one state, so the names are not listed.";
+pub(super) const SESSION_KEPT_NEWER: &str = "session_kept_newer";
+pub(super) const SESSION_KEPT_NEWER_SAY: &str = "The drawing's script session changed while this run was paused, so the run's own top-level declarations (its functions and variables) were not saved: the drawing keeps its newer session. The session is saved as one state, so the names are not listed.";
 
 /// Adds a warning to an answer's `warnings` list, in the shape the other warnings have.
 fn push_warning(answer: &mut ToolResult, code: &str, say: &str) {

@@ -270,7 +270,7 @@ fn a_second_agents_write_with_the_revision_it_read_before_another_agents_read_su
 }
 
 #[test]
-fn a_preview_with_a_read_in_between_applies_on_rust_and_is_refused_as_changed_on_typescript() {
+fn a_preview_with_a_read_in_between_applies_on_both_engines() {
     registry::force_surface(Some(Surface::Script));
     let root = scratch("preview-read");
     let s = service_in(&root);
@@ -287,23 +287,19 @@ fn a_preview_with_a_read_in_between_applies_on_rust_and_is_refused_as_changed_on
         let read = run(&s, &id, written, "return canvas.ids()");
         assert_eq!(read["revision"], written, "{engine}: {read}");
         let (applied, error) = script(&s, json!({"id": id, "preview_token": token}));
-        if engine == "ts" {
-            // The TypeScript session is re-saved by every run (psychoscript's per-run counters change its
-            // bytes), so a preview is refused as changed by a run in between, as it always was. A later
-            // preview on the same revision applies. This is a known limitation, not a revision move.
-            assert!(error, "{engine}: {applied}");
-            assert!(
-                applied.to_string().contains("changed since that preview"),
-                "{engine}: {applied}"
-            );
-            assert_eq!(read["revision"], written);
-        } else {
-            assert!(
-                !error && applied["applied_preview"] == true,
-                "{engine}: {applied}"
-            );
-            assert_eq!(applied["revision"], written + 1, "{engine}: {applied}");
-        }
+        // The read moved the TypeScript session (every run re-saves it), not the library, memory or checklist, so
+        // the preview applies on both engines. On TypeScript the drawing keeps the newer session, and the answer
+        // says so (`session_kept_newer`); a Rust run keeps no session, so there is nothing to keep.
+        assert!(
+            !error && applied["applied_preview"] == true,
+            "{engine}: {applied}"
+        );
+        assert_eq!(applied["revision"], written + 1, "{engine}: {applied}");
+        assert_eq!(
+            applied.to_string().contains("session_kept_newer"),
+            engine == "ts",
+            "{engine}: {applied}"
+        );
     });
     registry::force_surface(None);
 }
