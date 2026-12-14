@@ -6,7 +6,7 @@ Experimental, behind `CRTALO_SCRIPT=1`. Proposal and build spec, 2026-12-11. Bra
 
 - a persistent TypeScript session with a bounded worker pool, and the Rust engine as fallback;
 - `on_error` (headless default `keep`: a consistent checkpoint is saved and only the rest is rerun; `rollback` for all-or-nothing), `canvas.erase`, `canvas.query`, typed `layout.*` helpers (`stack/wrap/flow/tree/graph/radial/fit/distribute/measureText/avoidCollisions/routeOrthogonal`, plus counted `canvas.auto_layout`), granular `clear`, `engine_info` on every answer, and failure warnings tagged `when: "current"`/`"historical"`;
-- revisions advancing per mutating inner call (not one per program) and by one for sidecar-only changes;
+- revisions advancing per mutating inner call (not one per program), and not for sidecar-only changes, which save through their own generation (script-generation);
 - `preview: true` dry-runs with one-shot `preview_token`s applied via `apply_preview` (headless only); and
 - scoped runs for drawings open in a window and for the editor Ask AI agent when scripting is enabled in that process too (in-memory job state only, no sidecars, default rollback).
 

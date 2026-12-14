@@ -929,17 +929,17 @@ const d = crtalo.open({ title: 'Recipe', size: [800, 600] }); crtalo.recipes.sav
 
 ### `crtalo.ask`
 
-Pauses a drawing, workspace or background run until a model answers: the answer is what the await returns, and nothing is saved. The waiting answer carries the question and the crop pictures; continue it with script {resume: run, answer}, or drop it with script {cancel: run}. TypeScript engine only.
+Pauses a drawing, workspace or background run until a model answers: the answer is what the await returns, and nothing is saved. The waiting answer carries the question and the crop pictures; continue it with script {resume: run, answer}, or drop it with script {cancel: run}.
 
 - Arguments: `question` (string, required), `crops` (as canvas.handoff takes them), `findings`, `options`, `ttl_minutes` (1 to 1440; default 30)
-- Works in: drawing, workspace and background runs on the TypeScript engine; a service-level run and the Rust engine refuse it
+- Works in: drawing, workspace and background runs on either engine; an editor or window run, a service-level run, a preview and a stale-revision run refuse it
 - Effect: pauses the run; nothing saved
 
 ```js
 canvas.shapes({ shapes: [{ id: 'maybe', kind: 'rect', at: [300, 40], box: [120, 80], label: 'Maybe' }] }); const answer = await crtalo.ask({ question: 'Keep the Maybe box?', options: ['keep', 'drop'] }); if (answer.action === 'drop') canvas.erase({ ids: ['maybe'] }); return answer
 ```
 
-_Run by the test suite with a pause: Only the TypeScript engine can pause a run. The example waits, and the test suite resumes it with {action: 'keep'}._
+_Run by the test suite with a pause: The example waits, and the test suite resumes it with {action: 'keep'}._
 
 ### `crtalo.runs.list`
 

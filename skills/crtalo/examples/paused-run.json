@@ -1,6 +1,6 @@
 {
   "title": "Paused run: a script asks the model, then continues from its answer",
-  "about": "A drawing run draws two boxes, then `await crtalo.ask` pauses it on that line. The waiting answer is {status: \"waiting\", run, question, crops}, and nothing is saved: the draft waits in an uncommitted workspace. `script {resume, answer}` continues the same program at the await, with the answer as the value the await returns, so the answer steers the branch. The resumed run ends as one saved revision. TypeScript engine only: the Rust engine refuses crtalo.ask by name, so the bench replays this on ts alone. Needs CRTALO_SCRIPT=1 (the default).",
+  "about": "A drawing run draws two boxes, then `await crtalo.ask` pauses it on that line. The waiting answer is {status: \"waiting\", run, question, crops}, and nothing is saved: the draft waits in an uncommitted workspace. `script {resume, answer}` continues the same program at the await, with the answer as the value the await returns, so the answer steers the branch. The resumed run ends as one saved revision. Both script engines pause the same way, and the bench replays this on each. Needs CRTALO_SCRIPT=1 (the default).",
   "calls": [
     {
       "note": "Open a drawing. A service-level run: no id.",
@@ -43,7 +43,7 @@
       }
     },
     {
-      "note": "The model's answer: keep. script {resume, answer} continues the paused program at the await, with this answer as its value, so the keep branch runs. The run ends and is saved as one revision, the revision the answer carries.",
+      "note": "The model's answer: keep. script {resume, answer} continues the paused program at the await, with this answer as its value, so the keep branch runs. The run ends and is saved; the answer carries the revision it ended at. An element change moves the revision by one, while a run that changed only memory, the library or the checklist keeps it.",
       "tool": "script",
       "arguments": {
         "resume": "$run",

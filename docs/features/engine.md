@@ -93,7 +93,7 @@ window's scoped runner instead (docs/features/scoped.md); previews of it are ref
 
 Revision advances **per accepted mutating inner call**, not per program (headless draft: each applied change increments the revision). A program with one batched `canvas.shapes` call advances by one however many shapes it carried; sixty one-shape calls advance by sixty; read-only calls (`look`, `get_state`, `canvas.query/element/ids`) and pure `layout.*` helpers advance by zero. Inner calls take no `id`/`revision` of their own - the host strips them. Two further rules complete the contract:
 
-- **Sidecar-only runs still advance by one**: if a run changes no element but its saved checkpoint (library, memory or TS session) differs, the revision moves by one, so an edit based on the older revision is refused as stale instead of silently landing over new script state.
+- **Sidecar-only runs keep the revision**: a run that changes no element keeps it even when its saved checkpoint (library, memory, TS session or checklist) changes. Those sidecars are saved through their own generation (`script-generation`, the commit point of their journal), so an interrupted save settles to one checkpoint on the next open. Every TypeScript run re-saves its session, so a read never makes another agent's revision stale.
 - **Metadata changes behave the same outside scripts**: reopening with a new page `size`, `paper` or `mode` requires the current revision and commits as one new revision (see storage.md); a no-op reopen does not bump.
 
 A rolled-back run leaves the revision unchanged; a kept run reports the advanced revision and only the remaining work should be resent. Per-call tool caps still apply inside a program (for example `shapes` at most 200 items per call), so large batches chunk - each chunk is its own inner call and its own revision increment.
@@ -111,7 +111,7 @@ saved pieces **as part of the run's transaction**:
 
 Clears are saved only with the run's checkpoint: a successful run, a kept partial failure, or
 a crash between the drawing commit and the sidecar write (the existing journal picks the
-before/after checkpoint by revision, where "before" is the pre-clear state). A rolled-back
+before/after checkpoint by revision, where "before" is the pre-clear state; a run that changed no element picks it by the sidecar generation). A rolled-back
 run clears nothing. The answer echoes `clear` and `clear_persisted` (true exactly when the
 checkpoint was saved). With only `clear` and no `code`, the call runs an empty program and
 persists the clears by itself.

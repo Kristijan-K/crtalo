@@ -92,7 +92,8 @@ Engine to Crtalo, for a check: `{"type":"checked","check":N,"ok":true}` or `{"ty
   kind `TimeoutExceeded`, rollback. Pipe writes are also watched so a child that stops reading cannot block the host.
 - **Job folder:** `script-session.bin` (raw bytes) next to `script-library.js` and `script-memory.json`. Updated on
   success or a kept checkpoint; `reset` with success replaces it. A write-ahead `script-transaction.json` reconciles
-  all sidecars against the checked drawing revision after an interrupted save.
+  all sidecars after an interrupted save: against the checked drawing revision when the run changed an element, and
+  against `script-generation` when it changed only sidecars (the revision does not move then).
 - **Tool:** new optional argument `reset` (boolean). The answer adds `engine` (`"ts"` or `"rust"`) and, with ts,
   `session: true`.
 - **Fallback compatibility:** the Rust engine has no persistent session; a saved Rust run invalidates the previous

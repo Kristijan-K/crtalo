@@ -66,7 +66,7 @@ Write only what was asked for, and do not name parts nobody asked to have named.
 - `canvas.revise` also duplicates, groups, flips and matches objects; locked ones accept only `unlock`.
 - Results carry measured bounds, coverage and warnings. Act on them; `canvas.finish` repeats every one still true.
 - Coverage is the larger of the drawing's share of the page width and of its height. Under 55%, scale it about its centre: `canvas.revise({scale: [{ids: ['…'], by: 1.3}]})`. The centre of the ids is the default.
-- `await crtalo.ask({question, crops})` pauses a run (TypeScript engine); `script {resume: run, answer}` continues it. See `crtalo://skill/scripting.md`.
+- `await crtalo.ask({question, crops})` pauses a run on either engine; `script {resume: run, answer}` continues it. See `crtalo://skill/scripting.md`.
 - A program that fails changes nothing for that function, and the error lists every problem at once with its path. Earlier functions in the same program may have been kept: check `kept` or `rolled_back` in the answer.
 - Change what is wrong with `canvas.revise`; do not draw over it. `style` sets `font`, `font_size`, `align`, `text_color`, `corner_radius`, `route`, `dash` and `fill_angle`.
 - Every `canvas.look` returns a picture or an error. `crop` is `[x, y, w, h]`, `'drawing'`, `"page"`, `'all'`, an id or a group. Content crops include painted ink, rotated objects and labels.

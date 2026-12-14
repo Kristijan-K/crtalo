@@ -4,7 +4,7 @@
 //! This module holds what the engine and the service share: the request a program makes (checked and bounded),
 //! the state a paused run carries in and out of the engine, the build that wrote that state, the run id, and the
 //! crop pictures a waiting answer shows. Where a paused draft waits, how it is resumed, cancelled and expired is in
-//! `headless/pause.rs`. Only the TypeScript engine can pause; the Rust engine refuses `crtalo.ask` by name.
+//! `headless/pause.rs`. Both engines pause: the TypeScript one in script_ts.rs, the Rust one in script_rust_pause.rs.
 use super::script::{Context, Progress};
 use super::script_checks::{MAX_HANDOFF_CROPS, bounded_list, clip, handoff_crops};
 use super::{Draft, Host, Picture};
@@ -88,10 +88,25 @@ pub(crate) fn decide(context: &Context, args: &Value) -> Result<Value, String> {
     request(args)
 }
 
-/// The build a saved state was written by: the TypeScript engine's bundle, which carries its psychoscript. A
-/// paused run is refused once this changes (an update), since its state cannot be resumed by another build.
-pub(crate) fn engine_pin() -> String {
-    super::script_ts::engine_pin()
+/// The build a saved state was written by, as `engine:build`: the TypeScript engine's bundle (which carries its
+/// psychoscript), or for the Rust engine the crate version and the crtalo commit. A paused run is refused once this
+/// changes (an update), since its state cannot be resumed by another build, and a state written by one engine is
+/// refused by name on the other (headless/pause.rs).
+pub(crate) fn pin_of(engine: &str) -> String {
+    match engine {
+        "rust" => format!(
+            "rust:psychoscript {}:crtalo {}:{}",
+            super::script::RUST_ENGINE_VERSION,
+            crate::version::VERSION,
+            crate::version::COMMIT
+        ),
+        _ => format!("ts:{}", super::script_ts::engine_pin()),
+    }
+}
+
+/// The engine a pin names: "ts" or "rust".
+pub(crate) fn engine_of(pin: &str) -> &str {
+    pin.split_once(':').map_or(pin, |(engine, _)| engine)
 }
 
 /// A new run id for a drawing: `r_<drawing>-<12 hex>`.

@@ -575,7 +575,7 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
         "recipes.delete" => "Deletes one saved script recipe.",
         "recipes.run" => "Starts a saved script recipe as a background job on a drawing.",
         "ask" => {
-            "Pauses a drawing, workspace or background run until a model answers: the answer is what the await returns, and nothing is saved. The waiting answer carries the question and the crop pictures; continue it with script {resume: run, answer}, or drop it with script {cancel: run}. TypeScript engine only."
+            "Pauses a drawing, workspace or background run until a model answers: the answer is what the await returns, and nothing is saved. The waiting answer carries the question and the crop pictures; continue it with script {resume: run, answer}, or drop it with script {cancel: run}."
         }
         "runs.list" => "The paused runs still waiting, all of them or one drawing's with {id}.",
         _ => return tool_summary(function.tool),

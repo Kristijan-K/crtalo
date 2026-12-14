@@ -352,6 +352,7 @@ impl ScopedScriptSession {
             keep: parsed.keep,
             service: false,
             read_only: false,
+            busy_job: None,
             // A scoped run keeps its checklist on the draft for the job, not in a sidecar.
             spec: None,
             // An editor or live run is never paused: the editor's own model answers its questions.

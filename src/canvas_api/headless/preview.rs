@@ -23,11 +23,12 @@
 use super::super::Service;
 use super::dispatch::split_id;
 use super::persistence::{
-    asset_dir, checksum, commit, dir, document_path, drawing_host, embedded_cache, failure,
-    is_digest, load, write_preview, write_review,
+    asset_dir, checksum, claim_for_writing, commit, dir, document_path, drawing_host,
+    embedded_cache, failure, is_digest, load, write_preview, write_review,
 };
 use super::script_tx::{
-    SCRIPT_JOURNAL, ScriptCheckpoint, ScriptJournal, recover_script_journal, script_context,
+    SCRIPT_JOURNAL, ScriptCheckpoint, ScriptJournal, recover_script_journal, save_sidecars,
+    script_context,
 };
 use crate::canvas_api::{Draft, Host, Mode, Picture, Profile, ToolResult};
 use crate::scene::{Document, Element, Stage};
@@ -106,7 +107,13 @@ pub(super) struct PreviewRecord {
     after_revision: u64,
     before_artifact_sha256: String,
     before_sidecar: ScriptCheckpoint,
-    before_sidecar_hash: String,
+    /// The library, memory and checklist before the preview (`state_hash`): what apply must still find. The session is
+    /// not in it, since every run re-saves it (see `before_generation`).
+    before_state_hash: String,
+    /// The sidecar generation before the preview. A moved generation means another run saved the drawing's script state
+    /// since, so apply keeps the drawing's newer session (script_tx.rs `read_generation`).
+    #[serde(default)]
+    before_generation: u64,
     after_sidecar: ScriptCheckpoint,
     document: Document,
     canvas: [f32; 4],
@@ -142,6 +149,7 @@ pub(super) struct Pending {
     pub(super) before_artifact_sha256: String,
     pub(super) before: ScriptCheckpoint,
     pub(super) after: ScriptCheckpoint,
+    pub(super) before_generation: u64,
     pub(super) warnings: Vec<Value>,
     pub(super) last_picture: Option<Picture>,
     pub(super) staging: Option<String>,
@@ -207,6 +215,20 @@ pub(super) fn flag(args: &Value) -> Result<bool, String> {
 
 pub(super) fn checkpoint_hash(checkpoint: &ScriptCheckpoint) -> String {
     checksum(&serde_json::to_vec(checkpoint).unwrap_or_default())
+}
+
+/// The library, memory and checklist of a checkpoint, without its session: what a preview depends on. A run re-saves
+/// its session every time (psychoscript's counters change its bytes), so the session is not part of a preview's
+/// dependencies; a session another run saved since is kept newer at apply instead (`session_kept_newer`).
+pub(super) fn state_hash(checkpoint: &ScriptCheckpoint) -> String {
+    checksum(
+        &serde_json::to_vec(&json!({
+            "library": checkpoint.library,
+            "memory": checkpoint.memory,
+            "spec": checkpoint.spec,
+        }))
+        .unwrap_or_default(),
+    )
 }
 
 /// Added, modified and deleted element ids between two documents, in document order.
@@ -351,8 +373,8 @@ pub(super) fn build(
     pending: Pending,
 ) -> PreviewRecord {
     let (added, modified, deleted) = diff_ids(before_doc, &draft.document);
-    let before_hash = checkpoint_hash(&pending.before);
-    let sidecar_changed = before_hash != checkpoint_hash(&pending.after);
+    let before_state_hash = state_hash(&pending.before);
+    let sidecar_changed = checkpoint_hash(&pending.before) != checkpoint_hash(&pending.after);
     let now = now_unix();
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -368,7 +390,8 @@ pub(super) fn build(
         after_revision: pending.after_revision,
         before_artifact_sha256: pending.before_artifact_sha256,
         before_sidecar: pending.before,
-        before_sidecar_hash: before_hash,
+        before_state_hash,
+        before_generation: pending.before_generation,
         after_sidecar: pending.after,
         document: draft.stage(),
         canvas: draft.canvas,
@@ -683,12 +706,32 @@ pub(super) fn apply_preview_call(s: &Service, args: &Value) -> Result<Value, Val
         ));
     }
     let saved = script_context(&dir).map_err(failure)?;
-    if checkpoint_hash(&ScriptCheckpoint::from_context(&saved)) != record.before_sidecar_hash {
+    if state_hash(&ScriptCheckpoint::from_context(&saved)) != record.before_state_hash {
         let _ = discard_files(&dir, &hash);
         return Err(failure(
-            "The drawing's script library, memory or session changed since that preview; nothing was applied and the preview was discarded. Preview the edit anew.",
+            "The drawing's script library, memory or checklist changed since that preview; nothing was applied and the preview was discarded. Preview the edit anew.",
         ));
     }
+    // The session may have moved since (another run saved it): the drawing keeps that newer session, and the
+    // preview's own session is not saved, as a resumed run's is not (pause.rs `session_kept_newer`).
+    let session_moved =
+        super::script_tx::read_generation(&dir).map_err(failure)? != record.before_generation;
+    let (before_sidecar, after_sidecar) = if session_moved {
+        let current = ScriptCheckpoint::from_context(&saved);
+        let mut after = record.after_sidecar.clone();
+        after.session = current.session.clone();
+        (current, after)
+    } else {
+        (record.before_sidecar.clone(), record.after_sidecar.clone())
+    };
+    let sidecars_changed = if session_moved {
+        state_hash(&before_sidecar) != state_hash(&after_sidecar)
+    } else {
+        record.sidecar_changed
+    };
+    let kept_newer = session_moved
+        && saved.session.is_some()
+        && record.after_sidecar.session != record.before_sidecar.session;
     let mut assets = vec![embedded_cache(&dir)];
     if let Some(staging) = record.staging.as_deref().filter(|h| is_digest(h)) {
         assets.push(staging_path(&dir, staging));
@@ -703,33 +746,60 @@ pub(super) fn apply_preview_call(s: &Service, args: &Value) -> Result<Value, Val
     {
         return Err(failure(message));
     }
-    if record.sidecar_changed {
-        // The same journal a script run writes before it saves, so an interruption here
-        // recovers to the checkpoint matching the saved drawing revision.
-        let journal = ScriptJournal {
-            before_revision: record.before_revision,
-            after_revision: record.after_revision,
-            before: record.before_sidecar.clone(),
-            after: record.after_sidecar.clone(),
-        };
-        let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
-        crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes).map_err(failure)?;
-    }
-    // Refuses a window lease before saving anything; the token stays for a later retry.
-    commit(s, &dir, &mut job, &draft, &before_bytes)?;
-    if let Err(e) = discard_files(&dir, &hash) {
-        return Err(failure(format!(
-            "The preview was applied at revision {} but its record could not be cleared: {e}. The token is spent either way; do not apply it again.",
-            record.after_revision
-        )));
-    }
-    if record.sidecar_changed {
-        recover_script_journal(&dir, draft.revision).map_err(|e| {
-            failure(format!(
-                "The preview was applied at revision {} but its script sidecars are not yet settled: {e}. The journal beside the drawing completes them on the next open.",
+    if record.before_revision != record.after_revision {
+        if sidecars_changed {
+            // The same journal a script run writes before it saves, so an interruption here
+            // recovers to the checkpoint matching the saved drawing revision.
+            let journal = ScriptJournal::document(
+                record.before_revision,
+                record.after_revision,
+                before_sidecar.clone(),
+                after_sidecar.clone(),
+            );
+            let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
+            crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes).map_err(failure)?;
+        }
+        // Refuses a window lease before saving anything; the token stays for a later retry.
+        commit(s, &dir, &mut job, &draft, &before_bytes)?;
+        if let Err(e) = discard_files(&dir, &hash) {
+            return Err(failure(format!(
+                "The preview was applied at revision {} but its record could not be cleared: {e}. The token is spent either way; do not apply it again.",
                 record.after_revision
-            ))
-        })?;
+            )));
+        }
+        if sidecars_changed {
+            recover_script_journal(&dir, draft.revision).map_err(|e| {
+                failure(format!(
+                    "The preview was applied at revision {} but its script sidecars are not yet settled: {e}. The journal beside the drawing completes them on the next open.",
+                    record.after_revision
+                ))
+            })?;
+        }
+    } else {
+        // A sidecar-only preview: the drawing file is not written and its revision does not move, so
+        // the commit (and its preview and job bookkeeping) is skipped. The sidecars go through their own
+        // generation, as a sidecar-only script run's do.
+        claim_for_writing(s, &dir, &draft.document.meta.title).map_err(failure)?;
+        if sidecars_changed {
+            save_sidecars(
+                &dir,
+                record.before_revision,
+                before_sidecar.clone(),
+                after_sidecar.clone(),
+            )
+            .map_err(|e| {
+                failure(format!(
+                    "The preview was applied at revision {} but its script sidecars are not yet settled: {e}. The journal beside the drawing completes them on the next open.",
+                    record.after_revision
+                ))
+            })?;
+        }
+        if let Err(e) = discard_files(&dir, &hash) {
+            return Err(failure(format!(
+                "The preview was applied at revision {} but its record could not be cleared: {e}. The token is spent either way; do not apply it again.",
+                record.after_revision
+            )));
+        }
     }
     if let Some(encoded) = &record.last_picture_b64
         && let Ok(bytes) = STANDARD.decode(encoded)
@@ -755,10 +825,17 @@ pub(super) fn apply_preview_call(s: &Service, args: &Value) -> Result<Value, Val
         "modified": record.modified,
         "deleted": record.deleted,
         "warnings": record.warnings,
-        "sidecars_applied": record.sidecar_changed,
+        "sidecars_applied": sidecars_changed,
     });
     if let Some(changes) = &record.library_changes {
         applied["library_changes"] = changes.clone();
+    }
+    if kept_newer && let Some(list) = applied["warnings"].as_array_mut() {
+        list.push(json!({
+            "tool": "session",
+            "warning": {"code": super::pause::SESSION_KEPT_NEWER, "say": super::pause::SESSION_KEPT_NEWER_SAY},
+            "when": "current",
+        }));
     }
     Ok(ToolResult::ok(applied).to_mcp())
 }
@@ -828,6 +905,7 @@ pub(super) fn drawing_preview(s: &Service, name: &str, args: &Value) -> Result<V
     let mut token: Option<String> = None;
     let mut expires_at: Option<u64> = None;
     if document_changed {
+        let before_generation = super::script_tx::read_generation(&dir).map_err(failure)?;
         let pending = Pending {
             source: "drawing",
             tool: name.to_owned(),
@@ -839,6 +917,7 @@ pub(super) fn drawing_preview(s: &Service, name: &str, args: &Value) -> Result<V
             last_picture: answer.pictures.last().cloned(),
             before: before_sidecar.clone(),
             after: before_sidecar,
+            before_generation,
             staging: Some(begun.hash.clone()),
         };
         let record = build(&draft, &before_doc, &id, &begun.hash, pending);

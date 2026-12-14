@@ -976,9 +976,9 @@
       }
     ],
     "engines": [
+      "rust",
       "ts"
-    ],
-    "engines_note": "the Rust engine cannot pause a run: its crtalo.ask is refused by name (the functions parity test and pause_tests assert that refusal), so this example is replayed on the TypeScript engine only"
+    ]
   },
   "presentation-five-slides": {
     "labels_present": [

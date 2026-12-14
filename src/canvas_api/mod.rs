@@ -47,6 +47,7 @@ pub(crate) mod script_layout;
 pub(crate) mod script_limits;
 pub(crate) mod script_pause;
 mod script_pixels;
+mod script_rust_pause;
 pub(crate) mod script_service;
 mod script_spec;
 pub(crate) mod script_ts;

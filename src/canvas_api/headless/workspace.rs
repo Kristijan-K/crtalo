@@ -17,11 +17,14 @@
 use super::super::Service;
 use super::dispatch::split_id;
 use super::leases::{self, Lease, StoredArea};
-use super::persistence::{commit, dir, document_path, drawing_host, failure, load};
+use super::persistence::{
+    claim_for_writing, commit, dir, document_path, drawing_host, failure, load,
+};
 use super::preview;
 use super::script_jobs;
 use super::script_tx::{
-    SCRIPT_JOURNAL, ScriptCheckpoint, ScriptJournal, recover_script_journal, script_context,
+    SCRIPT_JOURNAL, ScriptCheckpoint, ScriptJournal, recover_script_journal, save_sidecars,
+    script_context,
 };
 use super::service_calls::WithServices;
 use crate::canvas_api::geometry::element_bounds;
@@ -303,7 +306,14 @@ pub(crate) fn sweep_all(root: &Path) {
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
         if name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
-            sweep(&entry.path(), now());
+            let folder = entry.path();
+            sweep(&folder, now());
+            // A paused run saved by another build of the engine cannot resume: it goes now, and the log says so.
+            for run in super::pause::sweep_builds(&folder) {
+                eprintln!(
+                    "Crtalo service: removed paused run {run}: the script engine was updated since it paused, so its saved state cannot be resumed."
+                );
+            }
         }
     }
 }
@@ -1206,31 +1216,33 @@ fn commit_workspace(s: &Service, workspace: &str, accept: &[String]) -> Result<V
     }
     let (added, modified, deleted) = preview::diff_ids(&current.document, &store.document);
     let spec_changed = record.spec != saved.spec;
+    // Only an element, scene, page, library or asset change moves the revision; a checklist change alone is a
+    // sidecar change and keeps it (script_tx.rs `save_sidecars`).
     let content_changed = store.revision != current_revision;
-    let next_revision = if content_changed || spec_changed {
+    let next_revision = if content_changed {
         current_revision + 1
     } else {
         current_revision
     };
+    // The checklist is a sidecar: it goes through the same journal a script run uses, so a crash
+    // between the drawing and its sidecar is recovered, as it is for a run.
+    let checklist = |spec: Option<Value>| ScriptCheckpoint {
+        library: saved.library.clone(),
+        memory: saved.memory.clone(),
+        session: saved.session.as_ref().map(|bytes| STANDARD.encode(bytes)),
+        spec,
+    };
     let mut next = current;
     next.document = Arc::new(store.document);
     next.revision = next_revision;
-    if next_revision != current_revision {
+    if content_changed {
         if spec_changed {
-            // The checklist is a sidecar: write it under the same journal a script run uses, so a crash
-            // between the drawing and its sidecar is recovered from the revision, as it is for a run.
-            let checkpoint = |spec: Option<Value>| ScriptCheckpoint {
-                library: saved.library.clone(),
-                memory: saved.memory.clone(),
-                session: saved.session.as_ref().map(|bytes| STANDARD.encode(bytes)),
-                spec,
-            };
-            let journal = ScriptJournal {
-                before_revision: current_revision,
-                after_revision: next_revision,
-                before: checkpoint(saved.spec.clone()),
-                after: checkpoint(record.spec.clone()),
-            };
+            let journal = ScriptJournal::document(
+                current_revision,
+                next_revision,
+                checklist(saved.spec.clone()),
+                checklist(record.spec.clone()),
+            );
             let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
             crate::persistence::atomic_write(&folder.join(SCRIPT_JOURNAL), &bytes)
                 .map_err(failure)?;
@@ -1239,8 +1251,22 @@ fn commit_workspace(s: &Service, workspace: &str, accept: &[String]) -> Result<V
         if spec_changed {
             recover_script_journal(&folder, next_revision).map_err(failure)?;
         }
+    } else if spec_changed {
+        claim_for_writing(s, &folder, &next.document.meta.title).map_err(failure)?;
+        save_sidecars(
+            &folder,
+            current_revision,
+            checklist(saved.spec.clone()),
+            checklist(record.spec.clone()),
+        )
+        .map_err(failure)?;
     }
     remove_files(&folder, workspace);
+    let say = if content_changed {
+        "The workspace's changes are in the drawing as one revision. The workspace, its script session and its memory are closed; the drawing's own memory and library are unchanged."
+    } else {
+        "The workspace's checklist was saved. The drawing's elements did not change, so its revision did not move. The workspace, its script session and its memory are closed; the drawing's own memory and library are unchanged."
+    };
     Ok(json!({
         "committed": true,
         "workspace": workspace,
@@ -1249,7 +1275,7 @@ fn commit_workspace(s: &Service, workspace: &str, accept: &[String]) -> Result<V
         "revision": next_revision,
         "changed": {"added": added, "modified": modified, "deleted": deleted},
         "spec_failed_accepted": accepted && !warnings.is_empty(),
-        "say": "The workspace's changes are in the drawing as one revision. The workspace, its script session and its memory are closed; the drawing's own memory and library are unchanged."
+        "say": say
     }))
 }
 

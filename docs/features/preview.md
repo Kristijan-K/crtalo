@@ -27,7 +27,7 @@ The reply keeps the tool's own answer (for `script`: `ok`, `value`, `logs`,
   because nothing was saved. The proposed revision is `after_revision`.
   For a script, `after_revision` advances once per mutating inner call exactly as a
   real run would (one batched `shapes` call is +1; three chunked `revise` calls are
-  +3), and a sidecar-only preview also proposes +1. Applying lands on
+  +3); a sidecar-only preview proposes no change to the revision. Applying lands on
   `after_revision`; the token is stale if the revision, file or sidecars move first.
 - `preview_token` / `commit_id` — the token to apply, or `null` with
   `nothing_to_apply: true` when the run changes nothing.
@@ -86,10 +86,12 @@ evicts the oldest.
   a separate feature. Applying never runs a script, so it works whether or not
   `CRTALO_SCRIPT` is on — but creating a script preview still needs the script
   tool, which needs that flag.
-- A script run that changes only its sidecars (library, memory or session) now
-  also moves the drawing revision by one, previewed or not, so a following edit
-  based on the older revision is refused as stale instead of silently landing
-  on top of the new script state.
+- A script run that changes only its sidecars (library, memory, session or checklist) keeps
+  the drawing revision, previewed or not. Its sidecars are saved through the sidecar generation
+  (see storage.md), and a preview made against the old library, memory or checklist is refused
+  as changed. Every TypeScript run re-saves the session, so a run in between that changed only
+  the session does not make the preview stale: applying it keeps the drawing's newer session and
+  the answer carries `session_kept_newer`. The Rust engine keeps no session, so its preview applies.
 - A previewed `clear: ["memory", "library", "declarations"]` rides the token's
   sidecar checkpoint: the preview answer echoes `clear` with
   `clear_persisted: false` (nothing is saved yet), and applying the token

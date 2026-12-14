@@ -133,10 +133,11 @@ fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, 
         "recipes.delete" => return service_recipes::delete(args),
         "recipes.run" => return service_recipes::run(s, args, client),
         "runs.list" => return super::pause::list(s, args),
-        // The TypeScript engine answers `ask` itself and never sends it here; this is the Rust engine's refusal.
+        // Both engines answer `ask` in the run itself (script_ts.rs, script_rust_pause.rs): nothing sends it here.
         "ask" => {
             return Err(
-                "crtalo.ask needs the TypeScript script engine, the only one that can pause a run. This run used the Rust engine (no JavaScript runtime was found, or CRTALO_SCRIPT_ENGINE is rust), so the question was not asked. Run the script again on the TypeScript engine, or make the decision in the script.".into(),
+                "crtalo.ask is answered by the script run that calls it, not by a service call."
+                    .into(),
             );
         }
         other => return Err(format!("crtalo.{other} is not a Crtalo function")),

@@ -35,6 +35,20 @@ use std::sync::Arc;
 const FOLDER: &str = "paused";
 /// A paused run's record is small; this is a ceiling.
 const MAX_RECORD_BYTES: u64 = 1 << 20;
+/// The warning a resumed run carries when the drawing's session was saved meanwhile, so the run's own declarations
+/// were not kept (the drawing keeps its newer session).
+pub(super) const SESSION_KEPT_NEWER: &str = "session_kept_newer";
+pub(super) const SESSION_KEPT_NEWER_SAY: &str = "The drawing's script session changed while this run was paused, so the run's own top-level declarations (its functions and variables) were not saved: the drawing keeps its newer session. The session is saved as one state, so the names are not listed.";
+
+/// Adds a warning to an answer's `warnings` list, in the shape the other warnings have.
+fn push_warning(answer: &mut ToolResult, code: &str, say: &str) {
+    let warning =
+        json!({"tool": "session", "warning": {"code": code, "say": say}, "when": "current"});
+    match answer.value["warnings"].as_array_mut() {
+        Some(list) => list.push(warning),
+        None => answer.value["warnings"] = json!([warning]),
+    }
+}
 /// A saved state is at most the engine's cap.
 const MAX_STATE_BYTES: u64 = script_pause::MAX_SNAPSHOT_BYTES as u64;
 
@@ -77,11 +91,170 @@ struct Parked {
     keep: bool,
     /// The drawing revision the run began on.
     revision: u64,
-    /// Drawing runs: the drawing's script state when the run paused, so a final save never writes over a change
-    /// another run made meanwhile.
-    checkpoint: Option<String>,
+    /// Drawing runs: the drawing's script state when the run began, which its final save merges onto the drawing's
+    /// current state (`merged_state`), and the session generation it began at (`Base`).
+    #[serde(default)]
+    base: Option<Base>,
     /// Workspace runs: the state to return to on cancel or expiry.
     restore: Option<Restore>,
+    /// The latest final save that was refused (the run stays waiting): what it was refused for, and when.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_refusal: Option<Refusal>,
+}
+
+/// A refused final save, kept on the waiting run so the person can see why it did not finish.
+#[derive(Clone, Serialize, Deserialize)]
+struct Refusal {
+    /// `conflict` (the drawing changed what the run changed), `library_conflict`, `memory_conflict`,
+    /// `checklist_conflict` or `spec_failed` (the checklist does not pass).
+    code: String,
+    message: String,
+    at: u64,
+}
+
+/// Refuses a final save: records the refusal on the waiting run (`last_refusal`) and answers with its code, its
+/// message and how to proceed. Nothing was saved, and the run stays waiting.
+fn refused(folder: &Path, parked: &Parked, code: &str, message: String) -> Value {
+    let refusal = Refusal {
+        code: code.to_owned(),
+        message: message.clone(),
+        at: workspace::now(),
+    };
+    if let Ok(mut record) = read(folder, &parked.run) {
+        record.last_refusal = Some(refusal.clone());
+        let _ = write_record(folder, &record);
+    }
+    let say = if code == "spec_failed" {
+        format!(
+            "Nothing was saved, and run {} still waits. Resume it with accept: [\"spec_failed\"] to keep the failing checklist, or cancel it with script {{\"cancel\": \"{}\"}}.",
+            parked.run, parked.run
+        )
+    } else {
+        format!(
+            "Nothing was saved, and run {} still waits. Cancel it with script {{\"cancel\": \"{}\"}}, then run the script again on the drawing as it is now.",
+            parked.run, parked.run
+        )
+    };
+    let mut answer = ToolResult::error(message);
+    answer.value["code"] = json!(code);
+    answer.value["run"] = json!(parked.run);
+    answer.value["id"] = json!(parked.drawing);
+    answer.value["saved"] = json!(false);
+    answer.value["last_refusal"] = json!(refusal);
+    answer.value["say"] = json!(say);
+    answer.to_mcp()
+}
+
+/// A drawing run's script state when it began: the library, memory and checklist its final save merges onto, and the
+/// sidecar generation its session was at. A later run that changed the session moves the generation, so the final
+/// save sees it without comparing session bytes (every run re-saves its session, so the bytes always change).
+#[derive(Clone, Serialize, Deserialize)]
+struct Base {
+    library: String,
+    memory: Map<String, Value>,
+    spec: Option<Value>,
+    generation: u64,
+}
+
+/// The script state a drawing run began from.
+fn base_of(drawing: &Path, saved: &script::Context) -> Result<Base, String> {
+    Ok(Base {
+        library: saved.library.clone(),
+        memory: saved.memory.clone(),
+        spec: saved.spec.clone(),
+        generation: super::script_tx::read_generation(drawing)?,
+    })
+}
+
+/// The script state a resumed drawing run saves, merged onto the drawing's current state.
+struct Merged {
+    library: String,
+    memory: Map<String, Value>,
+    spec: Option<Value>,
+}
+
+/// One value both sides may have changed: the run's value when only the run changed it, the drawing's when only the
+/// drawing did (or both made the same change), and None when they changed it differently.
+fn take_changed<T: PartialEq + Clone>(base: &T, run: &T, current: &T) -> Option<T> {
+    if run == base {
+        Some(current.clone())
+    } else if current == base || current == run {
+        Some(run.clone())
+    } else {
+        None
+    }
+}
+
+/// Memory merged key by key: a key only the run changed takes the run's value (or is removed), and a key both
+/// changed differently is a conflict, named.
+fn merge_memory(
+    base: &Map<String, Value>,
+    run: &Map<String, Value>,
+    current: &Map<String, Value>,
+) -> Result<Map<String, Value>, Vec<String>> {
+    let mut merged = current.clone();
+    let mut conflicts = Vec::new();
+    let keys: std::collections::BTreeSet<&String> = base.keys().chain(run.keys()).collect();
+    for key in keys {
+        let (before, after, now) = (base.get(key), run.get(key), current.get(key));
+        if before == after {
+            continue;
+        }
+        if now != before && now != after {
+            conflicts.push(key.clone());
+            continue;
+        }
+        match after {
+            Some(value) => merged.insert(key.clone(), value.clone()),
+            None => merged.remove(key),
+        };
+    }
+    if conflicts.is_empty() {
+        Ok(merged)
+    } else {
+        Err(conflicts)
+    }
+}
+
+/// The script state a resumed drawing run's final save writes: its library, memory and checklist, merged onto the
+/// drawing's current state (see `take_changed`, `merge_memory`). A conflict is named, and nothing is saved.
+fn merged_state(
+    run: &str,
+    base: &Base,
+    current: &script::Context,
+    library: &str,
+    memory: &Map<String, Value>,
+    spec: &Option<Value>,
+) -> Result<Merged, (&'static str, String)> {
+    let leave = format!(
+        "Nothing was saved, and run {run} stays paused: cancel it with script {{\"cancel\": \"{run}\"}}, then run the script again."
+    );
+    let library = take_changed(&base.library, &library.to_owned(), &current.library).ok_or_else(|| {
+        (
+            "library_conflict",
+            format!("The drawing's script library changed while this run was paused, and the run changed it too. {leave}"),
+        )
+    })?;
+    let memory = merge_memory(&base.memory, memory, &current.memory).map_err(|keys| {
+        (
+            "memory_conflict",
+            format!(
+                "The drawing's memory changed these keys while this run was paused, and the run changed them too: {}. {leave}",
+                keys.join(", ")
+            ),
+        )
+    })?;
+    let spec = take_changed(&base.spec, spec, &current.spec).ok_or_else(|| {
+        (
+            "checklist_conflict",
+            format!("The drawing's checklist changed while this run was paused, and the run changed it too. {leave}"),
+        )
+    })?;
+    Ok(Merged {
+        library,
+        memory,
+        spec,
+    })
 }
 
 /// A drawing run that paused, as the park needs it: the drawing as it began, the draft at the pause and the
@@ -200,6 +373,20 @@ pub(super) fn discard_runs_in(drawing: &Path, workspace: &str) {
     }
 }
 
+/// At service start: drops the paused runs whose saved state another build of the engine wrote (the build pin no
+/// longer matches), since they cannot resume. Returns the runs it removed, for the service log.
+pub(super) fn sweep_builds(drawing: &Path) -> Vec<String> {
+    let mut removed = Vec::new();
+    for parked in all(drawing) {
+        let current = script_pause::pin_of(script_pause::engine_of(&parked.engine));
+        if parked.engine != current && !workspace::is_running(&parked.workspace) {
+            discard(drawing, &parked);
+            removed.push(parked.run);
+        }
+    }
+    removed
+}
+
 /// Drops the paused runs whose time has run out, when nothing is running in them. Called where workspaces are swept.
 pub(super) fn sweep(drawing: &Path, now: u64) {
     for parked in all(drawing) {
@@ -273,6 +460,15 @@ fn waiting(parked: &Parked, pictures: Vec<Picture>) -> ToolResult {
     if parked.kind == "workspace" {
         value["workspace"] = json!(parked.workspace);
     }
+    if let Some(refusal) = &parked.last_refusal {
+        value["last_refusal"] = json!(refusal);
+        value["say"] = json!(format!(
+            "{} The last final save was refused ({}): {}",
+            value["say"].as_str().unwrap_or_default(),
+            refusal.code,
+            refusal.message
+        ));
+    }
     ToolResult {
         value,
         pictures,
@@ -340,7 +536,7 @@ pub(super) fn park_drawing(
         workspace: workspace_id.clone(),
         call: paused.call.clone(),
         ask: paused.ask.clone(),
-        engine: script_pause::engine_pin(),
+        engine: script_pause::pin_of(outcome.engine),
         created_at: at,
         expires_at: at + ttl * 60,
         ttl_minutes: ttl,
@@ -350,8 +546,9 @@ pub(super) fn park_drawing(
         timeout_ms: pause.timeout_ms,
         keep: pause.keep,
         revision: pause.revision,
-        checkpoint: Some(checkpoint_of(pause.saved)),
+        base: Some(base_of(drawing, pause.saved).map_err(failure)?),
         restore: None,
+        last_refusal: None,
     };
     workspace::write_json(
         &workspace::record_path(drawing, &workspace_id),
@@ -367,19 +564,6 @@ pub(super) fn park_drawing(
     .map_err(failure)?;
     write_parked(drawing, &parked, &paused.state).map_err(failure)?;
     Ok(waiting(&parked, paused.pictures.clone()))
-}
-
-/// The digest a drawing run's state is checked against at its final save: the library, memory and checklist it began
-/// from. The session is not in it: every drawing run saves its session (a read does too), so comparing it would refuse
-/// any resume after an unrelated read. Declarations another run made while this one waited are replaced by the
-/// resumed run's own, as its helpers continue as they paused.
-fn checkpoint_of(context: &script::Context) -> String {
-    let state = serde_json::json!({
-        "library": context.library,
-        "memory": context.memory,
-        "spec": context.spec,
-    });
-    script_pause::sha256_hex(state.to_string().as_bytes())
 }
 
 fn ttl_of(paused: &Paused) -> u64 {
@@ -469,7 +653,7 @@ pub(super) fn park_workspace(
         workspace: open.workspace.clone(),
         call: paused.call.clone(),
         ask: paused.ask.clone(),
-        engine: script_pause::engine_pin(),
+        engine: script_pause::pin_of(outcome.engine),
         created_at: earlier
             .as_ref()
             .map_or_else(workspace::now, |parked| parked.created_at),
@@ -481,8 +665,9 @@ pub(super) fn park_workspace(
         timeout_ms: program.timeout_ms,
         keep: program.keep,
         revision: open.record.base_revision,
-        checkpoint: None,
+        base: None,
         restore: Some(restore),
+        last_refusal: None,
     };
     write_parked(&folder, &parked, &paused.state).map_err(failure)?;
     Ok(waiting(&parked, paused.pictures.clone()))
@@ -522,7 +707,17 @@ pub(super) fn resume_call(s: &Service, args: &Value, client: &str) -> Result<Val
                 "Run {run} is going on now: wait for it, or cancel it with script {{\"cancel\": \"{run}\"}} once it has paused."
             )));
         }
-        if parked.engine != script_pause::engine_pin() {
+        // A state is resumed only by the engine that wrote it. The run stays waiting when this call would use the
+        // other engine: the caller can run the resume on the engine that paused it, or cancel the run.
+        let now = script::effective_engine();
+        let wrote = script_pause::engine_of(&parked.engine);
+        if wrote != now {
+            return Err(failure(format!(
+                "Run {run} paused on the {wrote} script engine, and this call would resume it on the {now} engine, which cannot read its saved state. Nothing ran, and the run still waits. Resume it on the {wrote} engine (CRTALO_SCRIPT_ENGINE={}), or cancel it with script {{\"cancel\": \"{run}\"}}.",
+                if wrote == "rust" { "rust" } else { "unset" }
+            )));
+        }
+        if parked.engine != script_pause::pin_of(wrote) {
             discard(&folder, &parked);
             return Err(failure(format!(
                 "The script engine was updated since run {run} paused, so its saved state cannot be resumed. The paused run was cleaned up: run the script again."
@@ -635,7 +830,7 @@ fn park_again_drawing(
     let next = Parked {
         ask: paused.ask.clone(),
         call: paused.call.clone(),
-        engine: script_pause::engine_pin(),
+        engine: script_pause::pin_of(outcome.engine),
         expires_at,
         ttl_minutes: ttl,
         resumes: outcome.resumes,
@@ -668,20 +863,33 @@ fn finish_drawing(
     let saved = script_context(&folder).map_err(failure)?;
     let saves_something = outcome.ok || outcome.kept;
     if saves_something {
-        // The drawing's memory, library and session must be what the run paused on: another run's changes stay.
-        if parked.checkpoint.as_deref() != Some(checkpoint_of(&saved).as_str()) {
-            return Err(failure(
-                "The drawing's memory, library or script session changed while this run was paused, so the run cannot be saved over them. Nothing was saved and the run stays paused: cancel it, then run the script again.",
-            ));
-        }
+        let base = parked.base.as_ref().ok_or_else(|| {
+            failure("The paused run has no script state to save over: cancel it, then run the script again.")
+        })?;
         let own = leases::changes_between(&open.start, &open.draft.document);
         let record = workspace::read_record(&folder, &parked.workspace).map_err(failure)?;
         if let Some(message) = leases::conflict(&record.base, &current.document, own.as_ref(), None)
         {
-            return Err(failure(format!(
-                "{message} Nothing was saved, and the run stays paused: cancel it, or run the script again."
-            )));
+            return Err(refused(
+                drawing_dir,
+                parked,
+                "conflict",
+                format!(
+                    "{message} Nothing was saved, and the run stays paused: cancel it, or run the script again."
+                ),
+            ));
         }
+        // The script state: what the run changed is merged onto the drawing's current library, memory and checklist.
+        // A conflict is refused by name, and nothing is saved (merged_state).
+        let merged = merged_state(
+            &parked.run,
+            base,
+            &saved,
+            &record.library,
+            &outcome.memory,
+            &open.draft.spec,
+        )
+        .map_err(|(code, message)| refused(drawing_dir, parked, code, message))?;
         let mut store = Store::new((*current.document).clone()).map_err(failure)?;
         store.revision = current_revision;
         if let Some(own) = &own {
@@ -690,9 +898,12 @@ fn finish_drawing(
             crate::canvas_api::Scope::everything()
                 .commit_rebased(&mut store, &open.start, &patch)
                 .map_err(|message| {
-                    failure(format!(
-                        "{message}. Nothing was saved, and the run stays paused."
-                    ))
+                    refused(
+                        drawing_dir,
+                        parked,
+                        "conflict",
+                        format!("{message}. Nothing was saved, and the run stays paused."),
+                    )
                 })?;
         }
         let accepted = accept.iter().any(|name| name == "spec_failed");
@@ -700,29 +911,45 @@ fn finish_drawing(
             &folder,
             &store.document,
             store.revision,
-            open.draft.spec.clone(),
+            merged.spec.clone(),
         );
         if let Some(warning) = warnings.first()
             && !accepted
         {
-            return Err(failure(format!(
-                "{} Nothing was saved, and the run stays paused: resume it with accept: [\"spec_failed\"] to keep the failing checklist, or cancel it.",
-                warning["say"]
-                    .as_str()
-                    .unwrap_or("The saved checklist does not pass.")
-            )));
+            return Err(refused(
+                drawing_dir,
+                parked,
+                "spec_failed",
+                format!(
+                    "{} Nothing was saved, and the run stays paused: resume it with accept: [\"spec_failed\"] to keep the failing checklist, or cancel it.",
+                    warning["say"]
+                        .as_str()
+                        .unwrap_or("The saved checklist does not pass.")
+                ),
+            ));
         }
+        // Only an element, scene, page, library or asset change moves the revision; a checklist or
+        // other sidecar change is saved by save_run at the same revision (script_tx.rs `save_sidecars`).
         let content_changed = store.revision != current_revision;
-        let spec_changed = open.draft.spec != saved.spec;
         let mut next = current;
         next.document = Arc::new(store.document);
-        next.spec = open.draft.spec.clone();
-        next.revision = if content_changed || spec_changed {
+        next.spec = merged.spec.clone();
+        next.revision = if content_changed {
             current_revision + 1
         } else {
             current_revision
         };
-        let library = Some(record.library.clone());
+        // The session: when the drawing's session was saved by another run meanwhile (its generation moved), the
+        // drawing keeps that newer session and this run's declarations are not saved (`session_kept_newer`).
+        let session_changed =
+            super::script_tx::read_generation(&folder).map_err(failure)? != base.generation;
+        let mut to_save = outcome.clone();
+        to_save.memory = merged.memory.clone();
+        let dropped = session_changed && outcome.session.is_some();
+        if session_changed {
+            to_save.session = saved.session.clone();
+        }
+        let library = Some(merged.library.clone());
         let none: Vec<String> = Vec::new();
         let attempt = Attempt {
             id: drawing,
@@ -733,7 +960,10 @@ fn finish_drawing(
             clear: &none,
             revision: current_revision,
         };
-        let mut answer = save_run(s, &attempt, &mut job, &mut next, outcome)?;
+        let mut answer = save_run(s, &attempt, &mut job, &mut next, &to_save)?;
+        if dropped {
+            push_warning(&mut answer, SESSION_KEPT_NEWER, SESSION_KEPT_NEWER_SAY);
+        }
         remove_files(drawing_dir, parked);
         answer.value["run"] = json!(parked.run);
         answer.value["resumed"] = json!(true);
@@ -816,6 +1046,7 @@ pub(super) fn list(s: &Service, args: &Value) -> Result<Value, String> {
             runs.push(json!({
                 "run": parked.run,
                 "id": parked.drawing,
+                "engine": script_pause::engine_of(&parked.engine),
                 "kind": parked.kind,
                 "workspace": if parked.kind == "workspace" { json!(parked.workspace) } else { Value::Null },
                 "question": parked.ask["question"],
@@ -823,6 +1054,7 @@ pub(super) fn list(s: &Service, args: &Value) -> Result<Value, String> {
                 "expires_at": parked.expires_at,
                 "resumes": parked.resumes,
                 "active_ms": parked.active_ms,
+                "last_refusal": parked.last_refusal,
             }));
         }
     }

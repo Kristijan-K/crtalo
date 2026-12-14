@@ -872,8 +872,8 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
         effect: Effect::Outside,
     },
     // crtalo.ask pauses a drawing run until its answer comes back, and crtalo.runs.list shows the paused runs
-    // (headless/pause.rs). Only the TypeScript engine pauses: the engine answers `ask` itself, so a service call
-    // reaches the Rust engine's refusal. Both read: a paused run is saved, and nothing it holds is written.
+    // (headless/pause.rs). Both engines pause: each answers `ask` inside the run (script_ts.rs, script_rust_pause.rs).
+    // Both read: a paused run is saved, and nothing it holds is written.
     ServiceFn {
         js: "ask",
         tool: "script",

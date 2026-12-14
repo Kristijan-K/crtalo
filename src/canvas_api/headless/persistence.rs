@@ -670,7 +670,7 @@ fn remove_old_baseline(dir: &Path, previous: &Stored, new_revision: u64) {
 }
 /// Before a write: refused while a Crtalo window holds the drawing; otherwise this service leaves
 /// its own record, so the window can see that an AI chat has been editing it. See file_lease.rs.
-fn claim_for_writing(s: &Service, dir: &Path, label: &str) -> Result<(), String> {
+pub(super) fn claim_for_writing(s: &Service, dir: &Path, label: &str) -> Result<(), String> {
     let path = document_path(dir);
     if let Some(record) = s.leases.current(&path)
         && record.holder == crate::file_lease::Holder::Window
