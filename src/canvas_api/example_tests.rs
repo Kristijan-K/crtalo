@@ -34,6 +34,12 @@ fn every_example_program_parses_on_each_engine() {
         script::force_engine(Some(engine));
         for (path, spec) in skill::examples() {
             for (i, call) in spec["calls"].as_array().expect("calls").iter().enumerate() {
+                // A resume or cancel call carries no program: there is nothing to parse.
+                if call["arguments"].get("resume").is_some()
+                    || call["arguments"].get("cancel").is_some()
+                {
+                    continue;
+                }
                 let program = skill::program_of(&call["arguments"]);
                 if let Err(message) = check(&program) {
                     problems.push(format!("{engine} {path} call {i}: {message}"));
