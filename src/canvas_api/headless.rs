@@ -58,6 +58,7 @@ mod components_tests;
 #[cfg(test)]
 #[path = "headless/pause_tests.rs"]
 mod pause_tests;
+#[cfg(test)]
 #[path = "headless/functions_tests.rs"]
 mod functions_tests;
 #[cfg(test)]
