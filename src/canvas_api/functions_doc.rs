@@ -332,6 +332,11 @@ const EXAMPLES: &[(&str, &str)] = &[
         "crtalo.recipes.run",
         "const d = crtalo.open({ title: 'Recipe', size: [800, 600] }); crtalo.recipes.save({ name: 'Row of boxes', replace: true, params: { count: { type: 'integer', default: 2, min: 1, max: 5 } }, code: \"for (let i = 0; i < params.count; i++) canvas.shapes({ shapes: [{ id: 'box' + i, kind: 'rect', at: [i * 100, 0], box: [80, 50] }] }); return params.count\" }); return crtalo.recipes.run({ id: d.id, revision: d.revision, name: 'Row of boxes', params: { count: 3 } })",
     ),
+    (
+        "crtalo.ask",
+        "canvas.shapes({ shapes: [{ id: 'maybe', kind: 'rect', at: [300, 40], box: [120, 80], label: 'Maybe' }] }); const answer = await crtalo.ask({ question: 'Keep the Maybe box?', options: ['keep', 'drop'] }); if (answer.action === 'drop') canvas.erase({ ids: ['maybe'] }); return answer",
+    ),
+    ("crtalo.runs.list", "return crtalo.runs.list({})"),
     // Layout helpers.
     (
         "layout.row",
@@ -429,6 +434,13 @@ pub(crate) const DRAFT_RUN: &[(&str, &str)] = &[
         "It measures a rendered picture, so the suite runs it on a draft with the test host's picture.",
     ),
 ];
+
+/// Functions whose example pauses the run. The test suite answers the pause: on the TypeScript engine it resumes the
+/// run with a canned answer and asserts the resumed run ends ok; on the Rust engine it asserts the refusal by name.
+pub(crate) const PAUSES: &[(&str, &str)] = &[(
+    "crtalo.ask",
+    "Only the TypeScript engine can pause a run. The example waits, and the test suite resumes it with {action: 'keep'}.",
+)];
 
 /// The registry operations that are not bound to a script function, each with its reason and, when a
 /// function replaces it, that function. A registry operation absent from here must have a binding.
@@ -667,6 +679,10 @@ pub(crate) fn operations() -> Vec<Operation> {
         let entry = registry::find(function.tool);
         let arguments = match entry {
             // Jobs and recipes answer through the script tool, whose arguments are its own.
+            _ if function.js == "ask" => {
+                "`question` (string, required), `crops` (as canvas.handoff takes them), `findings`, `options`, `ttl_minutes` (1 to 1440; default 30)".to_owned()
+            }
+            _ if function.js == "runs.list" => "`id` (a drawing id, or all drawings)".to_owned(),
             _ if function.tool == "script" => {
                 "the arguments of the script tool (see tools.md)".to_owned()
             }
@@ -839,6 +855,9 @@ pub(crate) fn markdown() -> String {
         out.push_str("\n```\n\n");
         if let Some(reason) = op.untestable {
             out.push_str(&format!("_Not run by the test suite: {reason}_\n\n"));
+        }
+        if let Some((_, reason)) = PAUSES.iter().find(|(name, _)| *name == op.js) {
+            out.push_str(&format!("_Run by the test suite with a pause: {reason}_\n\n"));
         }
         if let Some(reason) = draft_reason(&op.js) {
             out.push_str(&format!(

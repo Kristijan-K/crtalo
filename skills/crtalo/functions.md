@@ -52,7 +52,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
-| `script` | service | `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run` | service-level runs only: a drawing run refuses it | outside |
+| `script` | service | `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list` | service-level runs only: a drawing run refuses it | outside |
 | `tool_reference` | not bound | not bound: Its reference is canvas.help(), which reads the same schemas from inside a program. Replaced by `canvas.help`. | - | - |
 
 ## canvas: drawing tools
@@ -925,6 +925,32 @@ Starts a saved script recipe as a background job on a drawing.
 
 ```js
 const d = crtalo.open({ title: 'Recipe', size: [800, 600] }); crtalo.recipes.save({ name: 'Row of boxes', replace: true, params: { count: { type: 'integer', default: 2, min: 1, max: 5 } }, code: "for (let i = 0; i < params.count; i++) canvas.shapes({ shapes: [{ id: 'box' + i, kind: 'rect', at: [i * 100, 0], box: [80, 50] }] }); return params.count" }); return crtalo.recipes.run({ id: d.id, revision: d.revision, name: 'Row of boxes', params: { count: 3 } })
+```
+
+### `crtalo.ask`
+
+Pauses a drawing, workspace or background run until a model answers: the answer is what the await returns. The waiting answer carries the question and the crop pictures, and nothing is saved.
+
+- Arguments: `question` (string, required), `crops` (as canvas.handoff takes them), `findings`, `options`, `ttl_minutes` (1 to 1440; default 30)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+canvas.shapes({ shapes: [{ id: 'maybe', kind: 'rect', at: [300, 40], box: [120, 80], label: 'Maybe' }] }); const answer = await crtalo.ask({ question: 'Keep the Maybe box?', options: ['keep', 'drop'] }); if (answer.action === 'drop') canvas.erase({ ids: ['maybe'] }); return answer
+```
+
+_Run by the test suite with a pause: Only the TypeScript engine can pause a run. The example waits, and the test suite resumes it with {action: 'keep'}._
+
+### `crtalo.runs.list`
+
+The paused runs still waiting, all of them or one drawing's with {id}.
+
+- Arguments: `id` (a drawing id, or all drawings)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.runs.list({})
 ```
 
 ## layout: geometry

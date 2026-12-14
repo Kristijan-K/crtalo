@@ -574,6 +574,10 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
         "recipes.get" => "One saved script recipe: its parameters and its program.",
         "recipes.delete" => "Deletes one saved script recipe.",
         "recipes.run" => "Starts a saved script recipe as a background job on a drawing.",
+        "ask" => {
+            "Pauses a drawing, workspace or background run until a model answers: the answer is what the await returns. The waiting answer carries the question and the crop pictures, and nothing is saved."
+        }
+        "runs.list" => "The paused runs still waiting, all of them or one drawing's with {id}.",
         _ => return tool_summary(function.tool),
     };
     own.to_owned()

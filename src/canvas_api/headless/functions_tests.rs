@@ -171,16 +171,56 @@ fn check_on_draft(engine: &str, op: &Operation) -> Result<(), String> {
     Ok(())
 }
 
+/// A pausing example (`functions_doc::PAUSES`), answered by the test suite. On the TypeScript engine the first call
+/// must answer `waiting`, and a resume with a canned answer must end ok with that answer as its value. The Rust
+/// engine cannot pause, so its first call must be refused by name, and the refusal is what the test asserts.
+fn check_pause(
+    engine: &str,
+    op: &Operation,
+    service: &Service,
+    first: Result<Value, Value>,
+) -> Result<(), String> {
+    if engine == "rust" {
+        return match first {
+            Err(error) if error.to_string().contains("TypeScript script engine") => Ok(()),
+            other => Err(format!(
+                "rust: {} should be refused by name, and answered {}",
+                op.js,
+                match &other {
+                    Ok(answer) => answer.to_string(),
+                    Err(error) => error["error"].to_string(),
+                }
+            )),
+        };
+    }
+    let waiting = first.map_err(|error| format!("ts: {} failed before its pause: {}", op.js, error["error"]))?;
+    if waiting["status"] != json!("waiting") {
+        return Err(format!("ts: {} did not pause: {waiting}", op.js));
+    }
+    let run = waiting["run"]
+        .as_str()
+        .ok_or_else(|| format!("ts: {} waiting answer names no run: {waiting}", op.js))?
+        .to_owned();
+    let resumed = script_call(service, json!({"resume": run, "answer": {"action": "keep"}}))
+        .map_err(|error| format!("ts: {} failed on resume: {error}", op.js))?;
+    if resumed["value"] != json!({"action": "keep"}) {
+        return Err(format!("ts: {} resumed to {resumed}, not its answer", op.js));
+    }
+    Ok(())
+}
+
 /// Runs one operation's example on one engine, as a `script` call, and asserts it succeeded.
 fn check_example(engine: &str, op: &Operation) -> Result<(), String> {
     let sandbox = Sandbox::new();
     let mut code = op.example.to_owned();
     // A canvas, toolkit, shorthand or layout example runs in a drawing; a service example runs alone unless it
     // names a drawing, or needs one (an import copies a drawing file; a preview needs a drawing to preview on).
+    let pauses = functions_doc::PAUSES.iter().any(|(name, _)| *name == op.js);
     let needs_drawing = op.group != Group::Service
         || code.contains("<drawing>")
         || code.contains("<preview_token>")
-        || code.contains("import_copy");
+        || code.contains("import_copy")
+        || pauses;
     let drawing = needs_drawing.then(|| sandbox.seeded_drawing());
     if let Some((id, revision)) = &drawing {
         if code.contains("<preview_token>") {
@@ -195,11 +235,14 @@ fn check_example(engine: &str, op: &Operation) -> Result<(), String> {
         }
     }
     let args = match (&drawing, op.group) {
-        (Some((id, revision)), group) if group != Group::Service => {
+        (Some((id, revision)), group) if group != Group::Service || pauses => {
             json!({"id": id, "revision": revision, "code": code})
         }
         _ => json!({"code": code}),
     };
+    if pauses {
+        return check_pause(engine, op, &sandbox.service, script_call(&sandbox.service, args));
+    }
     let answer = script_call(&sandbox.service, args)
         .map_err(|error| format!("{engine}: {} failed: {error}", op.js))?;
     if answer["ok"] == json!(false) {
