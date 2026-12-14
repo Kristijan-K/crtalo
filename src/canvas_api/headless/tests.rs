@@ -2790,22 +2790,35 @@ fn script_is_listed_and_routed_only_when_enabled() {
     let code = json!({"id": f.id, "revision": 0, "code": "return 1"});
 
     assert!(entry(false).is_empty());
+    // Off, the script tool still routes and fails closed with the reason (never a direct tool instead).
     script::force_enabled(Some(false));
-    assert!(tool(&f.service, "script", &code).is_none());
-    assert!(!crate::canvas_api::instructions(Profile::Headless).contains("script tool"));
+    let refused = tool(&f.service, "script", &code).expect("the script tool routes while off");
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(
+        refused.to_string().contains("turned off"),
+        "the refusal names the cause: {refused}"
+    );
+    assert!(crate::canvas_api::instructions(Profile::Headless).contains("script"));
 
     let listed = entry(true);
     assert_eq!(listed.len(), 1, "the script tool is listed once");
-    let required = listed[0]["inputSchema"]["required"].as_array().unwrap();
-    assert_eq!(required.len(), 2, "{required:?}");
-    for name in ["id", "revision"] {
-        assert!(required.contains(&json!(name)), "{name} is not required");
+    // The id and revision are optional: a service-level run (no drawing) takes code alone.
+    let required = listed[0]["inputSchema"]
+        .get("required")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for name in ["id", "revision", "code"] {
+        assert!(
+            !required.contains(&json!(name)),
+            "{name} is required: {required:?}"
+        );
     }
     assert_eq!(
         listed[0]["inputSchema"]["properties"]["code"]["maxLength"],
         200_000
     );
-    assert!(crate::canvas_api::instructions(Profile::Headless).contains("script tool"));
+    assert!(crate::canvas_api::instructions(Profile::Headless).contains("script"));
     script::force_enabled(None);
 }
 
@@ -2824,12 +2837,14 @@ fn script_refuses_bad_arguments_before_it_runs_anything() {
         .to_string();
     assert!(missing.contains("revision is required"), "{missing}");
 
+    // A stale revision runs the program read-only: its write is refused and nothing is saved.
     let stale = f
         .call("script", json!({"revision": revision + 7, "code": code}))
-        .unwrap_err()
-        .to_string();
+        .unwrap_or_else(|refusal| refusal);
+    assert_eq!(stale["ok"], false, "{stale}");
+    assert_eq!(stale["read_only"], true, "{stale}");
     assert!(
-        stale.contains("it changed since you last saw it"),
+        stale.to_string().contains("only reads the drawing"),
         "{stale}"
     );
 
@@ -3396,14 +3411,16 @@ fn a_live_get_state_reports_both_scripting_gates_and_the_gateway_advertisement()
         caps["script"]["engine"], "rust",
         "executor facts survive: {caps}"
     );
+    let refused = tool(
+        &service,
+        "script",
+        &json!({"id": id, "revision": 0, "code": "return 1"}),
+    )
+    .expect("the script tool routes while the gateway is off");
+    assert_eq!(refused["isError"], true, "{refused}");
     assert!(
-        tool(
-            &service,
-            "script",
-            &json!({"id": id, "revision": 0, "code": "return 1"})
-        )
-        .is_none(),
-        "with the gateway gate off the script tool does not route at all"
+        refused.to_string().contains("turned off"),
+        "the refusal names the gateway's gate: {refused}"
     );
 
     // Both off: the gateway is the reported blocker.

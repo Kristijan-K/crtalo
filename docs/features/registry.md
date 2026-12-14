@@ -19,18 +19,21 @@ One typed table, `src/canvas_api/registry.rs` (`ENTRIES`), is the canonical list
 
 Tools added after the registry landed (the quality `inspect`, `auto_layout`, `components`, `apply_preview` and the scoped editor/live `script`) slot in the same way: a new `HeadlessRoute` or `ScriptBinding` variant only if the routing kind is genuinely new, otherwise just an entry. Granular script permissions belong in `ScriptBinding` (for example a read-only tier) rather than a new list.
 
-## MCP profiles
+## MCP surfaces
 
-The full profile is the default: every advertised tool with its complete schema.
-
-The **compact profile** (REVIEW section 5E) is opt-in for scripting-capable clients:
+The **script-only surface** is the default (`registry::Surface::Script`). `tools/list` returns exactly one tool, `script`, for the headless service, the editor endpoint and live chats, whatever the scripting gate says. `tools/call` refuses every other name with `registry::direct_refusal`, which names the JavaScript form of the call (`canvas.<tool>(args)` or `crtalo.<fn>(args)`), including names a client holds from an older cached list. Every drawing action is a function inside `script`: `canvas.<tool>` is the `ScriptBinding::Tool` entries, and the service functions are `registry::SERVICE_FUNCTIONS`, each answered by a registered tool and marked with its effect (an outside effect is refused inside a drawing run).
 
 | Environment | Effect |
 |---|---|
-| `CRTALO_MCP_PROFILE=compact` (unset/`full` = off) | Asks for the compact profile. |
-| `CRTALO_SCRIPT=1` | Required for compact to take effect. Without scripting the server falls back to the full profile (safe fallback), because the compact surface's drawing edits go through `script`, which would be unavailable. |
+| unset, or any value other than the two below | The script-only surface. |
+| `CRTALO_MCP_PROFILE=full` | Explicit operator choice (tests and the bench): every advertised tool with its complete schema. |
+| `CRTALO_MCP_PROFILE=compact` | Explicit operator choice: the compact list. Falls back to full when scripting is off. |
+| `CRTALO_SCRIPT` unset or on | Scripting is on. |
+| `CRTALO_SCRIPT=0`, `false`, `off` or `no` | Scripting is off: `script` is still the only listed tool, and every call fails with that reason. Nothing falls back to direct tools. |
 
-In the compact profile `tools/list` offers exactly 16 tools: `canvas_open`, `import_copy`, `get_state`, `look`, `stamps`, `inspect`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `apply_preview`, `create_drawing`, `get_drawing`, `script`, and `tool_reference` — the read tools and every session/job tool directly, plus discovery. The remaining drawing tools are refused when called directly by name, with a pointer to `script`/`tool_reference`, and stay available inside a program as `canvas.<tool>` (including the read-only `canvas.inspect`). No headless functionality is stranded: each headless entry is either compact or scriptable (a registry test pins that). `tool_reference` returns the complete definitions (nested schemas included) for one tool (`name`/`names`) or all of them, plus the generated tables with `format: "markdown"`.
+`tool_reference` is not advertised in any surface: discovery moved into JavaScript.
+
+The compact surface's list, for the operator who asked for it, is 15 tools: `canvas_open`, `import_copy`, `get_state`, `look`, `stamps`, `inspect`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `apply_preview`, `create_drawing`, `get_drawing` and `script`. The remaining drawing tools stay reachable as `canvas.<tool>` inside a program. A registry test pins that every headless entry is either compact or scriptable.
 
 ## Capability discovery
 
@@ -42,14 +45,14 @@ Every `get_state` answer includes `capabilities`:
   "profile": "headless",
   "connection_profile": "headless",
   "mode": "draw",
-  "mcp": {"profile": "full", "compact_requested": false, "fingerprint": "<sha256 of the advertised list>", "full_fingerprint": "<sha256 of the full list>", "tools": ["canvas_open", "..."], "full_tools": ["canvas_open", "..."]},
+  "mcp": {"profile": "script", "compact_requested": false, "fingerprint": "<sha256 of the advertised list>", "full_fingerprint": "<sha256 of the full list>", "tools": ["script"]},
   "script": {"enabled": true, "usable": true, "gateway_enabled": true, "window_enabled": null, "blocked_by": null, "executor": "service", "api_version": 2, "engine": "ts", "runtime": "bun", "persistent": true, "session_lifetime": "file-sidecar", "tools": ["draw", "..."], "bound_tools": ["draw", "...", "erase"], "allowed_tools": ["draw", "..."], "extras": ["erase", "state", "element", "ids", "query"]},
   "persistence": {"kind": "file", "locking": "per-drawing", "revision_checked": true},
   "limits": {"script_calls": 2000, "script_seconds": 20, "script_source_chars": 200000, "script_library_chars": 100000, "script_memory_bytes": 262144, "script_pictures": 6, "get_state_page_bytes": 120000, "get_state_page_limit": 1000}
 }
 ```
 
-- `mcp.fingerprint` is the sha256 of the canonical JSON of the **actually advertised** `tools/list` (compact list in compact mode, full list otherwise; the `script` tool itself is present only while scripting is on, so toggling scripting or compact/full changes it — compare it with a cached list to detect staleness). `mcp.full_fingerprint` is the digest of the full (never compact) list: stable across the compact selection, still following the scripting gate. `version::tools_digest` reports the advertised fingerprint, inheriting the caller's environment. A live drawing delegated to a window reports the gateway advertisement with the window's engine facts overlaid (`connection_profile` stays `"headless"` while `profile` is `"live"`).
+- `mcp.fingerprint` is the sha256 of the canonical JSON of the **actually advertised** `tools/list`: the one-tool script list by default (`mcp.profile` `script`), the compact or full list under the explicit opt-in. A changed surface changes it, so a client compares it with a cached list to detect staleness. `script.functions` lists the JavaScript functions by namespace (`canvas`, `layout`, `crtalo`). `mcp.full_fingerprint` is the digest of the full (never compact) list: stable across the compact selection, still following the scripting gate. `version::tools_digest` reports the advertised fingerprint, inheriting the caller's environment. A live drawing delegated to a window reports the gateway advertisement with the window's engine facts overlaid (`connection_profile` stays `"headless"` while `profile` is `"live"`).
 - `script.enabled`/`usable` is the end-to-end answer for this connection (`gateway_enabled` and, for live drawings, the window's `window_enabled`; `blocked_by` names the refusing gate). `script.engine`/`runtime` always describe the executor process (`service`, `editor`, `window`); `session_lifetime` is `file-sidecar` (headless TS), `job` (editor/live TS, in-memory only) or `none` (Rust fallback). `script.tools` keeps its historic meaning; `bound_tools` is what the engines actually bind (including `erase`), and `allowed_tools` narrows that by the profile/mode gates a direct call would meet. `script.api_version` is `script::SCRIPT_API_VERSION` (currently 2); the TypeScript engine receives it as `script_api` with every run.
 - `persistence.kind` is `file` (headless), `draft` (editor) or `window` (live).
 
@@ -102,7 +105,7 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | `timeline_edit` | headless, editor, live | id + revision | canvas tool | - |
 | `chart_edit` | headless, editor, live | id + revision | canvas tool | - |
 | `components` | headless, editor, live | id + revision | canvas tool | - |
-| `finish` | headless, editor, live | id, revision optional | - | yes |
+| `finish` | headless, editor, live | id, revision optional | canvas tool | yes |
 | `export` | headless | own | - | yes |
 | `wait` | headless | own | - | yes |
 | `list` | headless | own | - | yes |
@@ -110,14 +113,14 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | `apply_preview` | headless | own | - | yes |
 | `create_drawing` | headless | own | - | yes |
 | `get_drawing` | headless | own | - | yes |
-| `generate_image` | editor | id + revision | - | - |
+| `generate_image` | editor | id + revision | canvas tool | - |
 | `read_skill` | editor | own | - | - |
-| `set_mode` | editor | own | - | - |
+| `set_mode` | editor | own | canvas tool | - |
 | `canvas_get_state` | editor | own | - | - |
 | `canvas_layout_align` | editor | own | - | - |
 | `canvas_apply_patch` | editor | own | - | - |
 | `auto_layout` | headless, editor, live | id + revision | canvas tool | - |
 | `script` | headless, editor, live | own | - | yes |
-| `tool_reference` | headless | own | - | yes |
+| `tool_reference` |  | own | - | - |
 
 Script extras (not MCP tools): `canvas.erase`, `canvas.state`, `canvas.element`, `canvas.ids`, `canvas.query`

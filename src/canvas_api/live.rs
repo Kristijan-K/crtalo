@@ -696,6 +696,10 @@ fn run_tool(
     tool: &str,
     arguments: &Value,
 ) -> Result<Value, String> {
+    // The script-only surface: a chat's direct tool call is refused in the window too (see registry::direct_refusal).
+    if let Some(message) = super::registry::direct_refusal(tool) {
+        return Ok(json!({"result":ToolResult::error(message).to_mcp()}));
+    }
     const GONE: &str = "That live drawing has ended; open it again to continue";
     type Snapshot = (
         Draft,

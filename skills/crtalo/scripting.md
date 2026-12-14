@@ -1,6 +1,6 @@
 # Scripting with the `script` tool
 
-The `script` tool is experimental. On the headless service it is in the tool list only when the server runs with `CRTALO_SCRIPT=1`. The in-app editor agent is the exception: it always lists `script` (unless `CRTALO_SCRIPT` is set to an off value such as `0` in the editor process) and edits only through it. If you cannot see a `script` tool, do not read this file; use the normal tools.
+`script` is the only tool the Crtalo server lists. Every drawing action is a JavaScript function inside it: `canvas.<tool>(args)` edits a drawing, and `crtalo.<name>(args)` opens, exports, lists and reads things outside it. Scripting is on by default. An explicit off value in `CRTALO_SCRIPT` (`0`, `false`, `off` or `no`) turns it off; then every call fails with that reason, and no direct tool is offered instead. The in-app editor agent works the same way, with its own scoped functions (see the editor paragraph under the limits). If you cannot see a `script` tool, do not read this file.
 
 ## When to use it
 
@@ -18,11 +18,11 @@ Freehand drawing: a program may draw one stage, but you must still `look` betwee
 
 ## The workflow
 
-1. `canvas_open` (a normal tool). Keep the `id` and the `revision`.
+1. Open the drawing in a service-level run: `return crtalo.open({title, mode, size, folder})`. Keep the `id` and the `revision`.
 2. `script` with `id`, `revision` and `code`. The program's edits are saved together at the end. If it fails halfway, the preceding work is kept by default only when a consistent checkpoint is available; check `kept` versus `rolled_back` (see "When something fails").
 3. Read the answer: `ok`, `value`, `logs`, `warnings`, `revision`. Take the new `revision` into the next call. Always use the newest one. Revisions advance **per mutating inner call**, not per program: one `canvas.shapes(...)` with 200 shapes is +1, sixty one-shape calls are +60, and read-only calls (`look`, `get_state`, `inspect`, `query`, `element`, `ids`, every `layout.*` helper) are +0. A run that changes no element but changes its saved sidecars (library, `memory` or TS session) still advances by one. The same rule applies outside scripts: reopening `canvas_open` with a new `size`, `paper` or `mode` needs the current revision and commits as one new revision; a stale revision is refused and nothing is written.
 4. Look: at the end of the program, call `canvas.look({ crop: "all" })`, or use the normal `look` tool.
-5. Fix with another `script` (or `revise`). When it is right, call `finish` and `export` with the normal tools. Those two are not available inside a program.
+5. Fix with another `script`. When it is right, end the drawing's program with `canvas.finish({summary})`, then export in its own service-level run: `return crtalo.export({id, format: "png"})`. `export` is an outside effect, so a drawing program refuses it.
 
 ## The answer
 
@@ -45,9 +45,47 @@ Globals: `canvas`, `layout`, `memory` and `console`, plus the JavaScript support
 
 Each drawing tool is a function on `canvas`. Its arguments are the same as the MCP tool's, without `id` and `revision`. It returns the tool's result, the same JSON the tool returns. A tool error throws `Error("<tool>: <message>")`.
 
-Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy auto_layout diagram picture edit_content timeline_edit chart_edit components get_state look inspect stamps erase`. `auto_layout` is a counted tool call that edits the draft (its `preview: true` plans without changing anything or spending a revision); scope and locks apply exactly as for a direct call. `inspect` is read-only and spends no revision: it checks the drawing as the calls before it in the program left it and returns the same paged findings (with suggested `fix` calls it never applies for you) as the direct tool. It re-inspects the whole drawing on every call, so call it once per stage, not in a loop over an unchanged drawing.
+Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy auto_layout diagram picture edit_content timeline_edit chart_edit components get_state look inspect finish stamps erase`. `finish` checks the drawing and reports what is still wrong; in the editor and live runs it is the last call and ends the run as one undo step. `set_mode` and `generate_image` are functions of the editor agent's run only. `auto_layout` is a counted tool call that edits the draft (its `preview: true` plans without changing anything or spending a revision); scope and locks apply exactly as for a direct call. `inspect` is read-only and spends no revision: it checks the drawing as the calls before it in the program left it and returns the same paged findings (with suggested `fix` calls it never applies for you) as the direct tool. It re-inspects the whole drawing on every call, so call it once per stage, not in a loop over an unchanged drawing.
 
-Not in a program: `canvas_open finish export wait list import_copy open_in_editor create_drawing get_drawing apply_preview tool_reference` (applying a preview token through the script tool's own `apply_preview` argument is separate, and runs no code).
+Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`, `crtalo.import_copy`, `crtalo.create_drawing`, `crtalo.open_in_editor`, `crtalo.stamp_add`, `crtalo.preview.apply` and `crtalo.preview.discard` change something outside the drawing, so a drawing run refuses them. Run them in their own service-level `script` call, which has no id (see *The crtalo namespace*). The read-only functions (`crtalo.list`, `crtalo.job`, `crtalo.wait`, `crtalo.stamps`, `crtalo.skill`) work in both kinds of run.
+
+## The crtalo namespace and service-level runs
+
+`crtalo.<name>(args)` takes the same arguments as the tool it names and returns the same answer, as its value. An error is a catchable Error.
+
+| Function | Effect | What it does |
+|---|---|---|
+| `crtalo.open(args)` | outside | Start or continue a drawing (`open`'s arguments: title, brief, mode, size, paper, folder, live, window, scope). Answers the `id` and `revision`. |
+| `crtalo.list(args)` | read | Earlier drawings, and open windows that allow drawing (`query`, `limit`, `folder`). |
+| `crtalo.import_copy({path})` | outside | Copy an export of a drawing from the import folder. |
+| `crtalo.create_drawing({plan})` | outside | Make a drawing from a structured plan; answers a job. |
+| `crtalo.job({job_id})` | read | A job's status. |
+| `crtalo.wait({id, seconds, preview})` | read | Wait up to 60 s for a job to finish. |
+| `crtalo.export({id, format, ...})` | outside | Export png, svg, pdf, mp4 or gif. Images and documents answer with the file; a video or GIF is a job for `crtalo.wait`. |
+| `crtalo.open_in_editor({id})` | outside | Show the drawing in the Crtalo app. |
+| `crtalo.preview.apply({id, preview_token})` | outside | Apply a preview once. |
+| `crtalo.preview.discard({id, preview_token})` | outside | Discard a preview. |
+| `crtalo.stamps()` | read | The saved stamps. |
+| `crtalo.stamp_add({id, ...})` | outside | Save a stamp from the drawing. |
+| `crtalo.skill(file)` | read | One reference file of the skill, such as `'hand-drawing.md'` (or `{file}`). |
+
+A **service-level run** is a `script` call with `code` and no `id`. It has no drawing, so it has no revision and no drawing transaction. Its program has `crtalo` and `layout` only: there is no `canvas` and no `memory`. Its answer is the program's `value`, `logs`, `calls`, `warnings` and `engine_info`. Each service-level run starts fresh; nothing it declares is kept.
+
+A **drawing run** is a `script` call with `id` and `revision`. Its outside effects are refused, because a rollback could not undo them; read-only functions work.
+
+```js
+// Service-level run (no id): open a drawing and keep its id and revision.
+return crtalo.open({title: 'Fox', brief: 'an orange fox with brown socks', folder: '<working directory>'})
+
+// Drawing run (id and the latest revision): draw, look, then finish.
+canvas.draw({strokes: [{points: [[120, 300], [240, 180], [360, 300]], group: 'tail'}]});
+return canvas.finish({summary: 'Fox tail'})
+
+// Service-level run (no id): export the finished drawing.
+return crtalo.export({id: '<id>', format: 'png'})
+```
+
+**A stale revision** (one that is not the drawing's current revision) does not stop reading. The program runs read-only: `canvas.state`, `look`, `inspect`, `query` and `element` answer from the current drawing, every tool that would change it is refused, and nothing the program does is saved (no memory, no library, no revision). The answer says `read_only: true` and names the current revision; repeat the program with that revision to change anything. A missing revision is still refused, and a preview under a stale revision is refused, because a preview is a change.
 
 Shorthands:
 
@@ -188,7 +226,7 @@ Two more things are kept with the drawing whatever the engine:
   ```
 
   Tokens live 15 minutes, at most four per drawing, apply exactly once to their own drawing, and go stale (and are discarded) if the revision, file bytes or sidecars move first; `discard: true` deletes one without applying. Applying needs no `CRTALO_SCRIPT`, but creating a script preview does.
-- **Drawings open in a window, and the editor Ask AI agent**: a `script` call delegates to that window's scoped runner; agent runs there (Ask AI, live chats) script by default and are turned off only by an explicit off value (`CRTALO_SCRIPT=0`, `false` or `off`) in the window process - the headless service listing the tool is not enough on its own, and a turned-off window refuses at once, never queues. The editor Ask AI agent lists no direct editing tools: `script` is its only editing surface, with `get_state`/`look`/`inspect`/`generate_image`/`read_skill`/`set_mode`/`finish` direct. Scoped runs take no drawing `id`, check `revision` only when one is given, default to `on_error: "rollback"` (stricter than headless), and keep `library`/`memory`/declarations in memory for that job only - they die with the job and are never written to sidecars. Files cannot be read inside a scoped script, and there is no generation, export, open, finish or recursive `script`. `preview: true` and `apply_preview` on a window drawing are refused at the headless gate instead of delegated (previews are headless-only).
+- **Drawings open in a window, and the editor Ask AI agent**: a `script` call delegates to that window's scoped runner; agent runs there (Ask AI, live chats) script by default and are turned off only by an explicit off value (`CRTALO_SCRIPT=0`, `false` or `off`) in the window process - the headless service listing the tool is not enough on its own, and a turned-off window refuses at once, never queues. The editor Ask AI agent lists no direct tools: `script` is its only tool. Its programs get `canvas.*` (including `canvas.set_mode`, `canvas.generate_image` and `canvas.finish`, the last call) and `crtalo.skill(file)`; generation is for the editor agent's own run only, as its direct tool was. Scoped runs take no drawing `id`, check `revision` only when one is given, default to `on_error: "rollback"` (stricter than headless), and keep `library`/`memory`/declarations in memory for that job only - they die with the job and are never written to sidecars. Files cannot be read inside a scoped script, and there is no generation, export, open, finish or recursive `script`. `preview: true` and `apply_preview` on a window drawing are refused at the headless gate instead of delegated (previews are headless-only).
 
 ### Worked session and recovery
 
@@ -231,7 +269,7 @@ If it says `rolled_back: true`, the third call saved nothing: correct the failed
 
 ## Worked examples
 
-Unless stated otherwise, each example starts with `canvas_open` at the size given, then one `script` call.
+Unless stated otherwise, each example starts with `return crtalo.open({...})` (a service-level run) at the size given, then one drawing `script` call. The examples below are the earlier direct-call form; a later pass rewrites them as script-only programs.
 
 ### (a) Five-step flowchart with bound arrows
 

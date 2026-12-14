@@ -222,6 +222,10 @@ fn run_tool_in(
             .ok_or("The OpenCode session identity is required.")?,
     };
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    // The script-only surface: a direct tool, including one a client cached from an older list, is refused.
+    if let Some(message) = canvas_api::registry::direct_refusal(name) {
+        return Ok(ToolResult::error(message).to_mcp());
+    }
     let empty = json!({});
     let arguments = params.get("arguments").unwrap_or(&empty);
     let (control, serial, script) = with_run(state, session, None, |r| {

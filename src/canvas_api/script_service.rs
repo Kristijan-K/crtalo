@@ -1,0 +1,113 @@
+//! The `crtalo.<name>(args)` service functions a program calls, shared by every host.
+//!
+//! The table is `registry::SERVICE_FUNCTIONS`; this module holds what every host applies to it:
+//! the refusal rule (a function with outside effects does not run inside a drawing run, because a
+//! drawing rollback could not undo it), the conversion of a tool's MCP-shaped answer into the value
+//! a program gets, and the reader for the skill's reference files, which the editor agent may use.
+//! The handlers that need the headless service live with the service (`headless/service_calls.rs`).
+//! The editor and live hosts (`scoped_script.rs`) answer only `skill`.
+use super::ToolResult;
+use super::registry::{self, Effect};
+use serde_json::{Value, json};
+
+/// Why a service function may not run in this run, or None when it may. A service-level run
+/// (no drawing) may call every function; a drawing run may call the read-only ones.
+pub(crate) fn refusal(name: &str, service_run: bool) -> Option<String> {
+    let Some(function) = registry::service_fn(name) else {
+        return Some(format!(
+            "crtalo.{name} is not a Crtalo function. The functions are: {}",
+            registry::service_names().join(", ")
+        ));
+    };
+    if service_run || function.effect == Effect::ReadOnly {
+        return None;
+    }
+    Some(format!(
+        "crtalo.{name} changes something outside the drawing, and a drawing run's rollback cannot undo that, so it is refused inside this drawing's script. Run it in its own script call without id (a service-level run, with code only), then continue the drawing with the id it names."
+    ))
+}
+
+/// The value a program gets from one MCP-shaped answer: the JSON of its text, or the text when that
+/// is not JSON. An error answer throws its message (its `error` field when it has one). Pictures are
+/// not returned to a program; a look is a canvas.look call inside a drawing run.
+pub(crate) fn payload(reply: Value) -> Result<Value, String> {
+    let text = reply["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    let parsed = serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!(text));
+    if reply["isError"] == true {
+        return Err(match parsed.get("error").and_then(Value::as_str) {
+            Some(message) => message.to_owned(),
+            None => text,
+        });
+    }
+    Ok(parsed)
+}
+
+/// `crtalo.skill(file)` or `crtalo.skill({file})`: one reference file of the crtalo skill.
+pub(crate) fn skill(args: &Value) -> Result<Value, String> {
+    let arguments = match args {
+        Value::String(file) => json!({"file": file}),
+        other => other.clone(),
+    };
+    match super::work_mode::read_skill(&arguments) {
+        Ok(result) if result.error => Err(message_of(&result)),
+        Ok(result) => Ok(result.value),
+        Err(problems) => Err(message_of(&ToolResult::from(problems))),
+    }
+}
+
+fn message_of(result: &ToolResult) -> String {
+    result
+        .value
+        .get("error")
+        .and_then(Value::as_str)
+        .map_or_else(|| result.value.to_string(), str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drawing_run_refuses_only_the_functions_with_outside_effects() {
+        for name in [
+            "open",
+            "export",
+            "stamp_add",
+            "preview.apply",
+            "preview.discard",
+        ] {
+            let message = refusal(name, false).unwrap_or_else(|| panic!("{name} allowed"));
+            assert!(message.contains("own script call without id"), "{message}");
+        }
+        for name in ["list", "job", "wait", "stamps", "skill"] {
+            assert!(refusal(name, false).is_none(), "{name}");
+        }
+        for name in ["open", "export", "stamp_add", "list"] {
+            assert!(refusal(name, true).is_none(), "{name} in a service run");
+        }
+        let unknown = refusal("nope", true).unwrap();
+        assert!(unknown.contains("not a Crtalo function"), "{unknown}");
+    }
+
+    #[test]
+    fn a_tool_answer_becomes_the_value_or_the_message_a_program_throws() {
+        let ok = ToolResult::ok(json!({"id": "d1", "revision": 2})).to_mcp();
+        assert_eq!(payload(ok).unwrap(), json!({"id": "d1", "revision": 2}));
+        let text = ToolResult::ok(json!("plain")).to_mcp();
+        assert_eq!(payload(text).unwrap(), json!("plain"));
+        let failed = ToolResult::error("Unknown job").to_mcp();
+        assert_eq!(payload(failed).unwrap_err(), "Unknown job");
+    }
+
+    #[test]
+    fn skill_takes_a_file_name_or_an_object_and_refuses_anything_else() {
+        let by_name = skill(&json!("hand-drawing.md")).unwrap();
+        assert!(by_name["text"].as_str().unwrap().len() > 100);
+        assert_eq!(skill(&json!({"file": "hand-drawing.md"})).unwrap(), by_name);
+        let missing = skill(&json!("missing.md")).unwrap_err();
+        assert!(missing.contains("Available"), "{missing}");
+    }
+}

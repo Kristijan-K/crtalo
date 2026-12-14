@@ -1131,48 +1131,56 @@ fn tool_call(s: &Service, params: &Value, client: &str) -> Value {
         .cloned()
         .unwrap_or_else(|| json!({}));
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    // The script-only surface answers no direct tool, whatever the client cached (see registry::direct_refusal).
+    if let Some(message) = canvas_api::registry::direct_refusal(name) {
+        return tool_error(&message);
+    }
     if let Some(result) = staged::tool_as(s, name, &args, client) {
         return result;
     }
     match name {
-        "create_drawing" => {
-            let elements = args
-                .pointer("/plan/elements")
-                .cloned()
-                .unwrap_or(Value::Null);
-            let mut problems = canvas_api::Problems::default();
-            canvas_api::legacy::plan(&elements, "plan.elements", true, &mut problems);
-            if !problems.is_empty() {
-                return ToolResult::from(problems).to_mcp();
-            }
-            let unstyled = canvas_api::legacy::unstyled(&elements);
-            match serde_json::from_value::<JobRequest>(args).map_err(|e| e.to_string()).and_then(|r| { if r.prompt.is_some() { return Err("MCP accepts a structured plan, not a prompt; use the current model to supply the plan".into()); } submit(s,r) }) {
-                Ok(job) => { let mut value = json!(job); if unstyled > 0 { value["warnings"] = json!([format!("{unstyled} freehand strokes have no style; default ink will be used.")]); } text(value) },
-                Err(e) => tool_error(&e),
-            }
-        }
-        "get_drawing" => {
-            let Some(id) = args.get("job_id").and_then(Value::as_str) else {
-                return tool_error("job_id is required");
-            };
-            let Ok(job) = read_job(s, id) else {
-                return tool_error("Unknown job");
-            };
-            let mut content =
-                vec![json!({"type":"text","text":serde_json::to_string(&job).unwrap()})];
-            if args.get("include_preview").and_then(Value::as_bool) == Some(true)
-                && job.png.is_some()
-                && let Ok(bytes) = fs::read(s.root.join(id).join("preview.png"))
-                && bytes.len() <= 2_000_000
-            {
-                content.push(
-                    json!({"type":"image","data":STANDARD.encode(bytes),"mimeType":"image/png"}),
-                );
-            }
-            json!({"content":content})
-        }
+        "create_drawing" => create_drawing(s, &args),
+        "get_drawing" => job_status(s, &args),
         _ => tool_error("Unknown tool"),
     }
+}
+
+/// `create_drawing`: a structured plan becomes a job. Shared by the MCP tool and `crtalo.create_drawing`.
+fn create_drawing(s: &Service, args: &Value) -> Value {
+    let elements = args
+        .pointer("/plan/elements")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut problems = canvas_api::Problems::default();
+    canvas_api::legacy::plan(&elements, "plan.elements", true, &mut problems);
+    if !problems.is_empty() {
+        return ToolResult::from(problems).to_mcp();
+    }
+    let unstyled = canvas_api::legacy::unstyled(&elements);
+    match serde_json::from_value::<JobRequest>(args.clone()).map_err(|e| e.to_string()).and_then(|r| { if r.prompt.is_some() { return Err("MCP accepts a structured plan, not a prompt; use the current model to supply the plan".into()); } submit(s,r) }) {
+        Ok(job) => { let mut value = json!(job); if unstyled > 0 { value["warnings"] = json!([format!("{unstyled} freehand strokes have no style; default ink will be used.")]); } text(value) },
+        Err(e) => tool_error(&e),
+    }
+}
+
+/// `get_drawing`: one job's status, with its preview picture when asked. Shared by the MCP tool and
+/// `crtalo.job`.
+fn job_status(s: &Service, args: &Value) -> Value {
+    let Some(id) = args.get("job_id").and_then(Value::as_str) else {
+        return tool_error("job_id is required");
+    };
+    let Ok(job) = read_job(s, id) else {
+        return tool_error("Unknown job");
+    };
+    let mut content = vec![json!({"type":"text","text":serde_json::to_string(&job).unwrap()})];
+    if args.get("include_preview").and_then(Value::as_bool) == Some(true)
+        && job.png.is_some()
+        && let Ok(bytes) = fs::read(s.root.join(id).join("preview.png"))
+        && bytes.len() <= 2_000_000
+    {
+        content.push(json!({"type":"image","data":STANDARD.encode(bytes),"mimeType":"image/png"}));
+    }
+    json!({"content":content})
 }
 async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Response {
     if !authorized(&s, &headers) {
@@ -1317,7 +1325,7 @@ mod tests {
         canvas_api::script::force_enabled(Some(true));
         canvas_api::registry::force_compact(Some(true));
         let listed = protocol_listed(&service);
-        assert_eq!(listed.len(), 16, "{listed:?}");
+        assert_eq!(listed.len(), 15, "{listed:?}");
         for name in [
             "canvas_open",
             "import_copy",
@@ -1334,7 +1342,6 @@ mod tests {
             "apply_preview",
             "create_drawing",
             "get_drawing",
-            "tool_reference",
         ] {
             assert!(listed.iter().any(|n| n == name), "{name} in {listed:?}");
         }
@@ -1365,17 +1372,9 @@ mod tests {
             protocol_call(&service, "stamps", json!({})).contains("\"stamps\""),
             "stamps answers its list in the compact profile"
         );
-        let reference: Value = serde_json::from_str(&protocol_call(
-            &service,
-            "tool_reference",
-            json!({"names":["draw","revise"]}),
-        ))
-        .unwrap();
-        let tools = reference["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 2);
-        assert!(tools[0]["inputSchema"]["properties"]["strokes"].is_object());
-        assert!(tools[1]["inputSchema"]["properties"]["replace"].is_object());
-        assert!(reference["fingerprint"].as_str().unwrap().len() == 64);
+        // tool_reference is gone from the list: the compact client reads a tool's schema inside a program.
+        let gone = protocol_call(&service, "tool_reference", json!({"names":["draw"]}));
+        assert!(gone.contains("Unknown tool"), "{gone}");
         canvas_api::registry::force_compact(None);
         canvas_api::script::force_enabled(None);
         let _ = fs::remove_dir_all(&root);

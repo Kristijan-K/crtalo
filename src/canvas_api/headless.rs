@@ -6,6 +6,7 @@
 //! - lifecycle: opening/creating/importing drawings, adoption and project-name
 //!   claims, metadata changes on reopen, and the read-side catalogue tools.
 //! - script_tx: script runs as transactions (journalled sidecars, crash recovery).
+//! - service_calls: service-level script runs and the crtalo.<name> functions.
 //! - export_orch: still and video exports of a drawing at one revision.
 //! - dispatch: the tool_as routing table and the shared one-drawing call path.
 //! - preview: dry-run previews of one edit and their token-bound apply.
@@ -32,6 +33,8 @@ mod persistence;
 mod preview;
 #[path = "headless/script_tx.rs"]
 mod script_tx;
+#[path = "headless/service_calls.rs"]
+mod service_calls;
 
 #[cfg(test)]
 #[path = "headless/components_tests.rs"]
@@ -42,6 +45,9 @@ mod preview_tests;
 #[cfg(test)]
 #[path = "headless/project_tests.rs"]
 mod project_tests;
+#[cfg(test)]
+#[path = "headless/service_tests.rs"]
+mod service_tests;
 #[cfg(test)]
 #[path = "headless/tests.rs"]
 mod tests;

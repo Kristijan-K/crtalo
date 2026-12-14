@@ -11,6 +11,7 @@ import {
   ENGINE,
   ENGINE_VERSION,
   PROTOCOL_VERSION,
+  SERVICES,
   TOOLS,
   parseLine,
   type Diagnostic,
@@ -18,6 +19,7 @@ import {
   type Outgoing,
   type RunRequest,
   type RunId,
+  type Scope,
 } from "./protocol"
 import { forwardedLayout, layoutFunctions } from "./layout"
 import { memoryGlobal, type MemoryMap } from "./memory"
@@ -86,10 +88,17 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
   // bundled fallback before the first run names one. Part of the runtime
   // cache key, so a changed list rebuilds the canvas globals.
   let sentTools: readonly string[] | null = null
+  // The service functions and the scope of the current run, with the same rules: both are part of
+  // the runtime cache key. A service run has no canvas and no memory.
+  let sentServices: readonly string[] | null = null
+  let sentScope: Scope = "drawing"
 
   function globals(): { [name: string]: unknown } {
+    const crtalo = serviceGlobals(call, sentServices ?? SERVICES)
+    if (sentScope === "service") return { crtalo, layout: layoutGlobals(call) }
     return {
       canvas: canvasGlobals(call, sentTools ?? TOOLS),
+      crtalo,
       layout: layoutGlobals(call),
       memory: memoryGlobal(() => {
         if (active === null) throw new Error("memory is unavailable")
@@ -99,7 +108,8 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
   }
 
   function runtimeFor(timeoutMs: number, maxOutputBytes: number): { runtime: RuntimeHandle; limits: string } {
-    const limits = timeoutMs + ":" + maxOutputBytes + ":" + (sentTools ?? TOOLS).join(",")
+    const limits =
+      timeoutMs + ":" + maxOutputBytes + ":" + (sentTools ?? TOOLS).join(",") + ":" + (sentServices ?? SERVICES).join(",") + ":" + sentScope
     let runtime = runtimes.get(limits)
     if (runtime === undefined) {
       if (runtimes.size >= MAX_RUNTIMES) runtimes.clear()
@@ -145,6 +155,8 @@ export function createEngine(io: Io, log: Log = () => {}): Engine {
 
   async function execute(request: RunRequest): Promise<void> {
     if (request.tools !== undefined) sentTools = request.tools
+    if (request.services !== undefined) sentServices = request.services
+    sentScope = request.scope ?? "drawing"
     const run: Active = { run: request.run, memory: new Map(Object.entries(request.memory)), calls: 0 }
     active = run
     const logs: string[] = []
@@ -321,6 +333,24 @@ function canvasGlobals(call: (tool: string, args: Json) => Json, tools: readonly
   // a program gets every match in one call. Undefined filters are {} (every element).
   canvas.query = Host.fn((args) => call("query", args[0] === undefined ? {} : args[0]))
   return canvas
+}
+
+// crtalo.<name>(args): a service function, answered by Crtalo as a "service" call with its name and arguments
+// (undefined is {}). Dotted names nest, so "preview.apply" is crtalo.preview.apply. Crtalo decides what each
+// one may do in this run (a drawing run refuses the ones with outside effects).
+function serviceGlobals(call: (tool: string, args: Json) => Json, names: readonly string[]): { [name: string]: unknown } {
+  const crtalo: { [name: string]: unknown } = {}
+  for (const name of names) {
+    const path = name.split(".")
+    const leaf = path.pop() as string
+    let group = crtalo
+    for (const part of path) {
+      if (!isRecord(group[part])) group[part] = {}
+      group = group[part] as { [name: string]: unknown }
+    }
+    group[leaf] = Host.fn((args) => call("service", { name, args: args[0] === undefined ? {} : args[0] }))
+  }
+  return crtalo
 }
 
 function layoutGlobals(call: (tool: string, args: Json) => Json): { [name: string]: unknown } {

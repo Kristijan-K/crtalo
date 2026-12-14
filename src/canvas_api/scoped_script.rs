@@ -351,11 +351,15 @@ impl ScopedScriptSession {
             clear_declarations: parsed.clear.iter().any(|c| c == "declarations"),
             key: self.context.key.clone(),
             keep: parsed.keep,
+            service: false,
+            read_only: false,
         };
         let mut scoped = ScopedHost {
             inner: host,
             changes: Vec::new(),
             looks: Vec::new(),
+            // Only the editor agent's own run may generate images, as the editor's direct tool could.
+            generation: self.agent && draft.profile == Profile::Editor,
         };
         let outcome = script::run_in(draft, &parsed.code, &context, &mut scoped);
         let (ok, kept, logs) = (outcome.ok, outcome.kept, outcome.logs.clone());
@@ -582,6 +586,9 @@ struct ScopedHost<'a> {
     inner: &'a mut dyn Host,
     changes: Vec<Change>,
     looks: Vec<Rect>,
+    /// Whether this run may call `canvas.generate_image`: the editor agent's run only (live
+    /// windows and the Automation panel's scripts may not).
+    generation: bool,
 }
 
 impl ScopedHost<'_> {
@@ -635,11 +642,22 @@ impl Host for ScopedHost<'_> {
         self.inner.stamp_folder()
     }
 
-    fn generate_image(
-        &mut self,
-        _request: &super::GenerateImageRequest,
-    ) -> Result<Vec<u8>, String> {
+    fn generate_image(&mut self, request: &super::GenerateImageRequest) -> Result<Vec<u8>, String> {
+        if self.generation {
+            return self.inner.generate_image(request);
+        }
         Err("Image generation is not available inside a scoped script".into())
+    }
+
+    /// Only `crtalo.skill` (a reference file of the skill) is answered in a scoped run; every other
+    /// service function changes outside the draft or reads the drawing service, so it is refused.
+    fn service(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        match name {
+            "skill" => super::script_service::skill(args),
+            other => Err(format!(
+                "crtalo.{other} is not available inside a scoped script; crtalo.skill reads a reference file, and everything else is refused in this run"
+            )),
+        }
     }
 }
 
@@ -956,12 +974,13 @@ mod tests {
     }
 
     #[test]
-    fn a_script_cannot_recurse_finish_generate_or_read_files() {
+    fn a_script_cannot_recurse_generate_or_read_files() {
         let _guard = test_lock();
         let mut session = on();
+        // canvas.finish is no longer refused: it is the editor and live run's terminal step (see
+        // the_editor_agent_finishes_and_generates_in_its_own_script).
         for code in [
             "canvas.script({code: '1'})",
-            "canvas.finish({})",
             "canvas.generate_image({prompt: 'a cat'})",
             "canvas.export({format: 'png'})",
             "canvas.canvas_open({title: 'x'})",
@@ -994,6 +1013,7 @@ mod tests {
             inner: &mut recorder,
             changes: Vec::new(),
             looks: Vec::new(),
+            generation: false,
         };
         let path_error = wrapper
             .read_image(&ImageSource::Path(std::path::PathBuf::from(
@@ -1270,12 +1290,16 @@ mod tests {
         assert!(!drawn.error, "{}", drawn.value);
         assert!(draft.element("n1").is_some());
 
+        // The plain gate is the CRTALO_SCRIPT opt-in, which an off value now turns off (scripting is on
+        // by default for agents, and the plain gate follows script::enabled).
+        script::force_enabled(Some(false));
         let mut plain = ScopedScriptSession::new("plain-job");
         let refused = plain.run_code(
             &mut draft,
             "canvas.shapes({shapes:[{id:'n2',kind:'rect',at:[10,10],box:[20,20]}]})",
             &mut Recorder::default(),
         );
+        script::force_enabled(None);
         assert!(refused.error, "{}", refused.value);
         assert!(
             refused.value.to_string().contains("not enabled"),
@@ -1301,6 +1325,59 @@ mod tests {
         );
         assert!(draft.element("n3").is_none());
         off();
+    }
+
+    #[test]
+    fn the_editor_agent_finishes_and_generates_in_its_own_script() {
+        // The editor agent's run may generate an image from a script, exactly where its direct
+        // generate_image tool was allowed (Profile::Editor, any mode), and its finish is the terminal
+        // step. A live chat's run and a plain session may not generate.
+        let _guard = test_lock();
+        let mut agent = on_agent();
+        let mut draft = editor();
+        let generated = agent.run_code(
+            &mut draft,
+            "return canvas.generate_image({prompt: 'a cat'}).warnings",
+            &mut Recorder::default(),
+        );
+        assert!(!generated.error, "{}", generated.value);
+        let finished = agent.run_code(
+            &mut draft,
+            "canvas.shapes({shapes:[{id:'f1',kind:'rect',at:[10,10],box:[20,20]}]}); return canvas.finish({summary:'one box'})",
+            &mut Recorder::default(),
+        );
+        assert!(!finished.error, "{}", finished.value);
+        assert!(draft.element("f1").is_some());
+
+        let mut live = Draft::new((*editor().document).clone(), 7, Profile::Live, Mode::Draw);
+        let refused = agent.run_code(
+            &mut live,
+            "canvas.generate_image({prompt: 'a cat'})",
+            &mut Recorder::default(),
+        );
+        assert!(refused.error, "{}", refused.value);
+        assert!(
+            refused
+                .value
+                .to_string()
+                .contains("not available inside a scoped script"),
+            "{}",
+            refused.value
+        );
+        let mut plain = ScopedScriptSession::new("plain-job");
+        let refused = plain.run_code(
+            &mut draft,
+            "canvas.generate_image({prompt: 'a cat'})",
+            &mut Recorder::default(),
+        );
+        assert!(refused.error, "{}", refused.value);
+        off();
+    }
+
+    fn on_agent() -> ScopedScriptSession {
+        script::force_enabled(Some(true));
+        force_scoped_on(Some(true));
+        ScopedScriptSession::new("agent-job").for_agent()
     }
 
     #[test]

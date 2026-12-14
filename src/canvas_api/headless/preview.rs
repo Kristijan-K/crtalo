@@ -782,7 +782,7 @@ pub(super) fn drawing_preview(s: &Service, name: &str, args: &Value) -> Result<V
     }
     if rest.get("revision").is_none_or(Value::is_null) {
         return Err(failure(
-            "revision is required for edits; use the revision returned by canvas_open or the last edit",
+            "revision is required for edits; use the revision returned by crtalo.open or the last edit",
         ));
     }
     let lock = s.drawing_lock(&id).map_err(failure)?;

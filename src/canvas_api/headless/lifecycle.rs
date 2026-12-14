@@ -696,7 +696,7 @@ fn unopened_files(folder: &Path, recorded: &std::collections::HashSet<String>) -
             continue;
         }
         files.push(
-            json!({"file":file,"status":"not opened","hint":"canvas_open with folder and file"}),
+            json!({"file":file,"status":"not opened","hint":"crtalo.open with folder and file"}),
         );
         if files.len() == 1000 {
             break;

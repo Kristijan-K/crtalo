@@ -8,13 +8,19 @@ use super::dispatch::split_id;
 use super::persistence::{
     checksum, commit, dir, document_path, drawing_host, failure, load, write_preview, write_review,
 };
+use super::service_calls;
 use crate::canvas_api::{Draft, Host, Picture, live, script};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-/// The `script` tool: one program, one transaction, one save. Off unless CRTALO_SCRIPT is on (docs/next/script-tool.md).
-pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
+/// The `script` tool. With a drawing id it is one drawing run: one program, one transaction, one save
+/// (docs/next/script-tool.md). Without one it is a service-level run: no drawing, no transaction, and
+/// the crtalo.* functions are its only reach (service_calls.rs).
+pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Value, Value> {
+    if args.get("id").is_none_or(Value::is_null) {
+        return super::service_calls::run(s, args, client);
+    }
     let (id, mut rest) = split_id(args)?;
     let window = s
         .live
@@ -89,7 +95,7 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
     };
     if rest.get("revision").is_none_or(Value::is_null) {
         return Err(failure(
-            "revision is required for edits; use the revision returned by canvas_open or the last edit",
+            "revision is required for edits; use the revision returned by crtalo.open or the last edit",
         ));
     }
     // A fresh session drops the top-level declarations kept from earlier runs.
@@ -187,13 +193,16 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         return Err(failure("The drawing is busy; wait for its job to finish"));
     }
     let expected = rest["revision"].clone();
-    if expected
+    // A stale revision does not stop reading: the program runs read-only, so its reads (canvas.state,
+    // look, inspect, query) answer from the current drawing, and any change it makes is refused. Nothing
+    // it runs is saved. A preview is a change, so it is refused.
+    let read_only = expected
         .as_u64()
         .or_else(|| expected.as_str().and_then(|v| v.parse::<u64>().ok()))
-        != Some(draft.revision)
-    {
+        != Some(draft.revision);
+    if read_only && preview {
         return Err(failure(format!(
-            "The drawing is at revision {}, not {expected}: it changed since you last saw it. Look again, then repeat the call with the new revision.",
+            "The drawing is at revision {}, not {expected}: it changed since you last saw it, and a preview is a change. Read it again with script (no change), then repeat the call with the new revision.",
             draft.revision
         )));
     }
@@ -227,9 +236,26 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             |begun| format!("{id}:preview:{}", begun.hash),
         ),
         keep,
+        service: false,
+        read_only,
     };
     // A failed run has put the draft back, unless it kept what it did (on_error "keep"); then that is saved.
-    let outcome = script::run_in(&mut draft, code, &context, &mut host);
+    // The service functions answer through the same host (their drawing-run refusals apply here).
+    let outcome = {
+        let mut calls = service_calls::WithServices::new(&mut host, s, client);
+        script::run_in(&mut draft, code, &context, &mut calls)
+    };
+    if read_only {
+        // A read-only run (a stale revision) saves nothing: no sidecars, no journal, no revision. Its
+        // answer names the current revision, so the program can be repeated with it to change anything.
+        let mut answer = script::tool_result(&outcome, draft.revision);
+        answer.value["read_only"] = json!(true);
+        answer.value["say"] = json!(format!(
+            "The drawing is at revision {}, not {expected}, so this program only read it: nothing was saved. Repeat it with revision {} to change anything.",
+            draft.revision, draft.revision
+        ));
+        return Ok(answer.to_mcp());
+    }
     if preview {
         return preview_outcome(
             &dir,
