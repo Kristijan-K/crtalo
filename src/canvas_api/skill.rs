@@ -430,11 +430,27 @@ mod tests {
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
                 .collect();
-            let stem_known = ["drawing", "revision", "job", "folder", "image", "workspace", "run"]
-                .iter()
-                .any(|stem| name.starts_with(stem));
-            let known = ["drawing", "revision", "job", "folder", "image", "workspace", "run"]
-                .contains(&name.as_str())
+            let stem_known = [
+                "drawing",
+                "revision",
+                "job",
+                "folder",
+                "image",
+                "workspace",
+                "run",
+            ]
+            .iter()
+            .any(|stem| name.starts_with(stem));
+            let known = [
+                "drawing",
+                "revision",
+                "job",
+                "folder",
+                "image",
+                "workspace",
+                "run",
+            ]
+            .contains(&name.as_str())
                 || name
                     .strip_prefix("workspace_")
                     .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
@@ -538,7 +554,8 @@ mod tests {
                 );
                 let mut arguments = call["arguments"].clone();
                 let program = program_of(&arguments);
-                let control = arguments.get("resume").is_some() || arguments.get("cancel").is_some();
+                let control =
+                    arguments.get("resume").is_some() || arguments.get("cancel").is_some();
                 if control {
                     // A resume or cancel call carries no program: it names its run and, for a resume, the answer.
                     for key in arguments.as_object().into_iter().flat_map(|map| map.keys()) {

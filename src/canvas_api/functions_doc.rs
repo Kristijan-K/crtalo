@@ -879,7 +879,9 @@ pub(crate) fn markdown() -> String {
             out.push_str(&format!("_Not run by the test suite: {reason}_\n\n"));
         }
         if let Some((_, reason)) = PAUSES.iter().find(|(name, _)| *name == op.js) {
-            out.push_str(&format!("_Run by the test suite with a pause: {reason}_\n\n"));
+            out.push_str(&format!(
+                "_Run by the test suite with a pause: {reason}_\n\n"
+            ));
         }
         if let Some(reason) = draft_reason(&op.js) {
             out.push_str(&format!(

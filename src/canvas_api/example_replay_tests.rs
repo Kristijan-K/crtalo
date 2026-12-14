@@ -69,7 +69,11 @@ fn picture(example: &str) -> Vec<u8> {
 fn engines_of(example: &str) -> Vec<String> {
     let all: Value = serde_json::from_str(EXPECTATIONS).expect("bench/expectations.json");
     match all[example]["engines"].as_array() {
-        Some(list) => list.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        Some(list) => list
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
         None => vec!["rust".to_owned(), "ts".to_owned()],
     }
 }
@@ -77,7 +81,10 @@ fn engines_of(example: &str) -> Vec<String> {
 /// Why an example runs on fewer engines than the others (its `engines_note` in bench/expectations.json).
 fn engines_note(example: &str) -> String {
     let all: Value = serde_json::from_str(EXPECTATIONS).expect("bench/expectations.json");
-    all[example]["engines_note"].as_str().unwrap_or("no reason given").to_owned()
+    all[example]["engines_note"]
+        .as_str()
+        .unwrap_or("no reason given")
+        .to_owned()
 }
 
 /// A service rooted in its own folder, as the tests of this module use them.

@@ -56,11 +56,11 @@ mod workspace;
 #[path = "headless/components_tests.rs"]
 mod components_tests;
 #[cfg(test)]
-#[path = "headless/pause_tests.rs"]
-mod pause_tests;
-#[cfg(test)]
 #[path = "headless/functions_tests.rs"]
 mod functions_tests;
+#[cfg(test)]
+#[path = "headless/pause_tests.rs"]
+mod pause_tests;
 #[cfg(test)]
 #[path = "headless/preview_tests.rs"]
 mod preview_tests;

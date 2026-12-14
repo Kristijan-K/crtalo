@@ -193,7 +193,8 @@ fn check_pause(
             )),
         };
     }
-    let waiting = first.map_err(|error| format!("ts: {} failed before its pause: {}", op.js, error["error"]))?;
+    let waiting = first
+        .map_err(|error| format!("ts: {} failed before its pause: {}", op.js, error["error"]))?;
     if waiting["status"] != json!("waiting") {
         return Err(format!("ts: {} did not pause: {waiting}", op.js));
     }
@@ -201,10 +202,16 @@ fn check_pause(
         .as_str()
         .ok_or_else(|| format!("ts: {} waiting answer names no run: {waiting}", op.js))?
         .to_owned();
-    let resumed = script_call(service, json!({"resume": run, "answer": {"action": "keep"}}))
-        .map_err(|error| format!("ts: {} failed on resume: {error}", op.js))?;
+    let resumed = script_call(
+        service,
+        json!({"resume": run, "answer": {"action": "keep"}}),
+    )
+    .map_err(|error| format!("ts: {} failed on resume: {error}", op.js))?;
     if resumed["value"] != json!({"action": "keep"}) {
-        return Err(format!("ts: {} resumed to {resumed}, not its answer", op.js));
+        return Err(format!(
+            "ts: {} resumed to {resumed}, not its answer",
+            op.js
+        ));
     }
     Ok(())
 }
@@ -241,7 +248,12 @@ fn check_example(engine: &str, op: &Operation) -> Result<(), String> {
         _ => json!({"code": code}),
     };
     if pauses {
-        return check_pause(engine, op, &sandbox.service, script_call(&sandbox.service, args));
+        return check_pause(
+            engine,
+            op,
+            &sandbox.service,
+            script_call(&sandbox.service, args),
+        );
     }
     let answer = script_call(&sandbox.service, args)
         .map_err(|error| format!("{engine}: {} failed: {error}", op.js))?;
