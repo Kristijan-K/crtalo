@@ -755,11 +755,7 @@ fn close_on_escape(s: &mut AppState, ev: &rune::KeyEvent, _tx: &mut rune::Tx) ->
 
 /// Escape in the model filter closes the picker, not the whole panel; the field
 /// would otherwise only drop its focus while the dropdown stays open.
-fn close_ask_picker_on_escape(
-    s: &mut AppState,
-    ev: &rune::KeyEvent,
-    _tx: &mut rune::Tx,
-) -> bool {
+fn close_ask_picker_on_escape(s: &mut AppState, ev: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
     if !matches!(ev.key, Key::Escape) {
         return false;
     }
