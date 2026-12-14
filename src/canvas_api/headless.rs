@@ -6,6 +6,8 @@
 //! - lifecycle: opening/creating/importing drawings, adoption and project-name
 //!   claims, metadata changes on reopen, and the read-side catalogue tools.
 //! - script_tx: script runs as transactions (journalled sidecars, crash recovery).
+//! - script_jobs: background script runs (`background: true`): their job record, the busy refusal
+//!   of writes while one runs, cancellation, and the one save at the end.
 //! - export_orch: still and video exports of a drawing at one revision.
 //! - dispatch: the tool_as routing table and the shared one-drawing call path.
 //! - preview: dry-run previews of one edit and their token-bound apply.
@@ -30,6 +32,8 @@ mod lifecycle;
 mod persistence;
 #[path = "headless/preview.rs"]
 mod preview;
+#[path = "headless/script_jobs.rs"]
+mod script_jobs;
 #[path = "headless/script_tx.rs"]
 mod script_tx;
 
@@ -45,6 +49,9 @@ mod project_tests;
 #[cfg(test)]
 #[path = "headless/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "headless/script_jobs_tests.rs"]
+mod script_jobs_tests;
 
 pub(super) use dispatch::tool_as;
 pub(super) use lifecycle::{claim_project_location, private_folders};

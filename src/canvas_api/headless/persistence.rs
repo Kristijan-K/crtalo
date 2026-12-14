@@ -869,8 +869,14 @@ pub(super) fn commit(
     job.mp4_path = None;
     job.gif = None;
     job.gif_path = None;
-    job.status = "succeeded".into();
-    job.stage = "ready".into();
+    // A background script's answer describes the run that made it; a new save retires it.
+    job.result = None;
+    // A background run saves under its own running record: its answer is written once the save is
+    // done, so `wait` never sees it succeed without its result (script_jobs.rs `finish`).
+    if job.stage != "script" {
+        job.status = "succeeded".into();
+        job.stage = "ready".into();
+    }
     job.error = None;
     write_job(s, job).map_err(failure)?;
     save(draft, dir, Some(before)).map_err(failure)?;

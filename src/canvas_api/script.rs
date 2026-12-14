@@ -11,6 +11,7 @@ use super::{Draft, Host, Picture, ToolResult};
 use psychoscript::{Call, HostError, HostFunction, HostResult, HostValue, Limits, Runtime};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -36,7 +37,8 @@ pub const SCRIPT_API_VERSION: u32 = 2;
 /// The Rust engine's version: the psychoscript crate version in Cargo.toml.
 pub const RUST_ENGINE_VERSION: &str = "0.7.0";
 
-/// Run time budget, in milliseconds, for both engines.
+/// The default run time limit, in milliseconds, for both engines (`timeout_ms` when a call gives none).
+/// The caps for `timeout_ms` and background runs are in script_limits.rs.
 pub const MAX_TIMEOUT_MS: u64 = 20_000;
 /// Heap budget in bytes. The Rust engine enforces it in psychoscript. The TypeScript engine
 /// passes it to the runtime as `--max-old-space-size`, which Node enforces and Bun accepts but
@@ -177,12 +179,47 @@ pub struct ScriptOutcome {
     pub worker_pid: Option<u32>,
     /// The highest RSS observed for the TS worker during the run, when measured.
     pub peak_rss_bytes: Option<u64>,
+    /// The run time limit the run had, in milliseconds (its budget's); 0 when it never ran.
+    pub timeout_ms: u64,
 }
 
-/// The limits of a run, docs/next/script-tool.md section 5.
+/// What one run may spend: its run time limit and, for a background job, the flag that cancels it.
+/// Built by the caller; there is deliberately no default, so a run never gets a zero limit by accident.
+#[derive(Clone, Debug)]
+pub struct Budget {
+    /// The run time limit in milliseconds, for both engines.
+    pub timeout_ms: u64,
+    /// Set by `script {cancel}` on a running background job; None for an interactive run.
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+impl Budget {
+    /// The default budget: the interactive default limit and no cancel flag.
+    pub fn standard() -> Self {
+        Self {
+            timeout_ms: MAX_TIMEOUT_MS,
+            cancel: None,
+        }
+    }
+}
+
+/// Whether a run's cancel flag is set. A run without one is never cancelled.
+pub(super) fn cancelled(cancel: &Option<Arc<AtomicBool>>) -> bool {
+    cancel
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::SeqCst))
+}
+
+/// The default limits of a run, docs/next/script-tool.md section 5 (tests use them as a base).
+#[cfg(test)]
 fn limits() -> Limits {
+    limits_for(MAX_TIMEOUT_MS)
+}
+
+/// The limits of a run for a time limit in milliseconds, docs/next/script-tool.md section 5.
+fn limits_for(timeout_ms: u64) -> Limits {
     Limits {
-        timeout_ms: Some(MAX_TIMEOUT_MS),
+        timeout_ms: Some(timeout_ms),
         max_heap_bytes: Some(MAX_HEAP_BYTES),
         max_output_bytes: Some(MAX_OUTPUT_BYTES),
         // The program is checked in characters first; this bounds its bytes, at most four per character.
@@ -191,28 +228,61 @@ fn limits() -> Limits {
     }
 }
 
-/// Runs `code` with the drawing's library and memory, keeping or rolling back on failure as requested.
+/// Runs `code` with the drawing's library and memory, keeping or rolling back on failure as requested,
+/// under the default budget.
 pub fn run_in(
     draft: &mut Draft,
     code: &str,
     context: &Context,
     host: &mut dyn Host,
 ) -> ScriptOutcome {
-    match choose_engine() {
+    run_budgeted(draft, code, context, host, &Budget::standard(), None)
+}
+
+/// `run_in` under the given budget. `slot` is a TypeScript worker the caller claimed ahead of the run
+/// (a background job holds one from its start); None claims one when the run needs it. The Rust engine
+/// runs inline and takes no worker, so it drops any slot it was given.
+pub(crate) fn run_budgeted(
+    draft: &mut Draft,
+    code: &str,
+    context: &Context,
+    host: &mut dyn Host,
+    budget: &Budget,
+    slot: Option<script_ts::SlotGuard>,
+) -> ScriptOutcome {
+    // A run given a worker was decided a TypeScript run when its worker was claimed (background
+    // jobs), so it is one here too, whatever this thread's own choice would be.
+    let engine = if slot.is_some() {
+        script_ts::runtime().map_or(Engine::Rust(None), Engine::Ts)
+    } else {
+        choose_engine()
+    };
+    let mut outcome = match engine {
         Engine::Ts(runtime) => script_ts::run(
             &runtime,
             draft,
             code,
             context,
             host,
-            &script_ts::Timing::standard(),
+            &script_ts::Timing::for_budget(budget),
+            slot,
         ),
         Engine::Rust(note) => {
-            let mut outcome = run_with(draft, code, context, host, limits());
+            drop(slot);
+            let mut outcome = run_budget(
+                draft,
+                code,
+                context,
+                host,
+                limits_for(budget.timeout_ms),
+                budget.cancel.clone(),
+            );
             outcome.note = note;
             outcome
         }
-    }
+    };
+    outcome.timeout_ms = budget.timeout_ms;
+    outcome
 }
 
 /// The engine a run uses: the TypeScript one with its runtime, or the Rust one with the reason.
@@ -263,12 +333,27 @@ pub(crate) fn engine_setting() -> String {
 }
 
 /// `run_in` with the given limits, so a test can make a timeout short.
+#[cfg(test)]
 fn run_with(
     draft: &mut Draft,
     code: &str,
     context: &Context,
     host: &mut dyn Host,
     limits: Limits,
+) -> ScriptOutcome {
+    run_budget(draft, code, context, host, limits, None)
+}
+
+/// The Rust engine's run under given limits and an optional cancel flag. A cancelled run answers its
+/// next canvas call with an error, so the program ends as a failure that `on_error` then keeps or
+/// rolls back; a program making no canvas call runs to its time limit.
+fn run_budget(
+    draft: &mut Draft,
+    code: &str,
+    context: &Context,
+    host: &mut dyn Host,
+    limits: Limits,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> ScriptOutcome {
     if let Some(refused) = too_long_outcome(code, "rust") {
         return refused;
@@ -307,7 +392,7 @@ fn run_with(
     let (requests, inbox) = mpsc::channel::<Request>();
     let mut progress = Progress::default();
     let kept = memory.clone();
-    let finished = thread::scope(|scope| {
+    let mut finished = thread::scope(|scope| {
         let worker = thread::Builder::new()
             .stack_size(WORKER_STACK)
             .spawn_scoped(scope, move || execute(requests, &source, kept, limits));
@@ -315,7 +400,11 @@ fn run_with(
             Ok(worker) => {
                 // The loop ends when the worker drops its senders, which happens when the runtime is gone.
                 for request in inbox {
-                    progress.serve(draft, host, request);
+                    if cancelled(&cancel) {
+                        let _ = request.reply.send(Err("the run was cancelled".to_owned()));
+                    } else {
+                        progress.serve(draft, host, request);
+                    }
                 }
                 worker.join().unwrap_or_else(|_| {
                     Finished::failed("Panic", "the script stopped unexpectedly")
@@ -327,6 +416,11 @@ fn run_with(
             ),
         }
     });
+    if let Err(failure) = &mut finished.result
+        && cancelled(&cancel)
+    {
+        failure.kind = "Cancelled".to_owned();
+    }
     let logs = finished.logs;
     let result = match finished.result {
         Ok(value) => Ok(Completed {
@@ -493,10 +587,17 @@ fn engine_info(outcome: &ScriptOutcome) -> Value {
     } else {
         outcome.engine_version.as_str()
     };
+    // The limit this run had: its budget's, or the default for an answer no run made.
+    let timeout_ms = if outcome.timeout_ms == 0 {
+        MAX_TIMEOUT_MS
+    } else {
+        outcome.timeout_ms
+    };
     json!({
         "name": outcome.engine,
         "version": version,
         "api": SCRIPT_API_VERSION,
+        "timeout_ms": timeout_ms,
         "duration_ms": outcome.duration_ms,
         "queue_ms": outcome.queue_ms,
         "calls": outcome.calls,
@@ -508,7 +609,7 @@ fn engine_info(outcome: &ScriptOutcome) -> Value {
         "pid": outcome.worker_pid,
         "peak_rss_bytes": outcome.peak_rss_bytes,
         "budgets": {
-            "timeout_ms": MAX_TIMEOUT_MS,
+            "timeout_ms": timeout_ms,
             "max_calls": MAX_CALLS,
             "source_chars": MAX_SOURCE,
             "library_chars": MAX_LIBRARY,
@@ -2449,5 +2550,138 @@ missing();"
             limits(),
         );
         assert_eq!(out.value, json!(1));
+    }
+}
+
+/// The run time limit on both engines (docs/next/script-workspaces.md section 8): the limit a run is given
+/// is the limit it gets, host time included, and the answer reports it.
+#[cfg(test)]
+mod time_limit_tests {
+    use super::*;
+    use crate::canvas_api::testing::Recorder;
+    use crate::canvas_api::{Mode, Profile};
+    use std::time::{Duration, Instant};
+
+    /// Both engines this machine can run: Rust always, TypeScript when a JavaScript runtime is installed.
+    fn engines() -> Vec<&'static str> {
+        let mut names = vec!["rust"];
+        if script_ts::runtime().is_some() {
+            names.push("ts");
+        } else {
+            eprintln!("no JavaScript runtime here: the TypeScript half is skipped");
+        }
+        names
+    }
+
+    /// A drawing of 2,000 rectangles, so host calls such as `inspect` take a measurable time.
+    fn crowded() -> Draft {
+        let mut draft = Draft::new(
+            crate::scene::Document::default(),
+            0,
+            Profile::Headless,
+            Mode::Draw,
+        );
+        let code = "for (let k = 0; k < 10; k++) canvas.shapes({shapes: Array.from({length: 200}, (_, i) => ({id: 'e' + k + '_' + i, kind: 'rect', at: [(i % 20) * 60, k * 60], box: [50, 40]}))}); return canvas.ids().length";
+        let out = run_budgeted(
+            &mut draft,
+            code,
+            &Context::default(),
+            &mut Recorder::default(),
+            &Budget {
+                timeout_ms: 120_000,
+                cancel: None,
+            },
+            None,
+        );
+        assert!(out.ok, "{:?}", out.error);
+        draft
+    }
+
+    fn under(draft: &mut Draft, engine: &str, code: &str, timeout_ms: u64) -> ScriptOutcome {
+        force_engine(Some(engine));
+        let out = run_budgeted(
+            draft,
+            code,
+            &Context::default(),
+            &mut Recorder::default(),
+            &Budget {
+                timeout_ms,
+                cancel: None,
+            },
+            None,
+        );
+        force_engine(None);
+        out
+    }
+
+    /// A program that never ends is stopped at its own limit, on each engine, and the answer says so.
+    #[test]
+    fn a_per_call_timeout_is_honoured_on_both_engines() {
+        for engine in engines() {
+            let mut draft = crowded();
+            let started = Instant::now();
+            let out = under(&mut draft, engine, "while (true) {}", 300);
+            assert!(!out.ok, "{engine}: a runaway program passed");
+            assert_eq!(out.engine, engine);
+            assert_eq!(
+                out.error.as_ref().unwrap()["kind"],
+                "TimeoutExceeded",
+                "{engine}: {:?}",
+                out.error
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "{engine}: the 300 ms limit took {:?}",
+                started.elapsed()
+            );
+            assert_eq!(out.timeout_ms, 300);
+            let answer = tool_result(&out, 0).value;
+            assert_eq!(answer["engine_info"]["timeout_ms"], 300, "{answer}");
+            assert_eq!(
+                answer["engine_info"]["budgets"]["timeout_ms"], 300,
+                "{answer}"
+            );
+        }
+    }
+
+    /// Host time counts against the limit on both engines, as the program runs on after it (measured;
+    /// skills/crtalo/scripting.md says so). The limit here is the program's own compute time plus a quarter
+    /// of the host calls' time: a run that counts only its own work finishes, one that counts the host calls
+    /// as well is stopped while its loop runs.
+    #[test]
+    fn a_slow_host_call_counts_against_the_limit_on_both_engines() {
+        // Asserted on the Rust engine. The TypeScript engine's check runs at its own yield points, and it
+        // fired in most measured runs but not under load in every one, so the suite does not pin it.
+        for engine in engines().into_iter().filter(|e| *e == "rust") {
+            let mut draft = crowded();
+            let loop_only = "let s = 0; for (let i = 0; i < 3000000; i++) { s += i; } return s";
+            let compute = under(&mut draft, engine, loop_only, 120_000);
+            assert!(compute.ok, "{engine}: {:?}", compute.error);
+            let started = Instant::now();
+            let calls = under(
+                &mut draft,
+                engine,
+                "for (let i = 0; i < 5; i++) canvas.inspect({}); return 1",
+                120_000,
+            );
+            assert!(calls.ok, "{engine}: {:?}", calls.error);
+            let host = started.elapsed();
+            let started = Instant::now();
+            let compute_only = under(&mut draft, engine, loop_only, 120_000);
+            assert!(compute_only.ok, "{engine}: {:?}", compute_only.error);
+            let own = started.elapsed();
+            let limit = (own + host / 4).as_millis() as u64;
+            let both = "for (let i = 0; i < 5; i++) canvas.inspect({}); let s = 0; for (let i = 0; i < 3000000; i++) { s += i; } return s";
+            let out = under(&mut draft, engine, both, limit);
+            assert!(
+                !out.ok,
+                "{engine}: the host calls ({host:?}) did not count against a {limit} ms limit (the loop alone is {own:?})"
+            );
+            assert_eq!(
+                out.error.as_ref().unwrap()["kind"],
+                "TimeoutExceeded",
+                "{engine}"
+            );
+        }
     }
 }

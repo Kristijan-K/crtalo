@@ -9,6 +9,7 @@ use super::persistence::{
     commit, dir, document_path, drawing_host, failure, load, result, write_preview, write_review,
 };
 use super::preview;
+use super::script_jobs;
 use super::script_tx::script_call;
 use crate::canvas_api::{self, live, script};
 use serde_json::{Value, json};
@@ -109,6 +110,9 @@ pub(super) fn split_id(args: &Value) -> Result<(String, Value), Value> {
 
 fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     let (id, mut rest) = split_id(args)?;
+    // A drawing whose background script is running takes reads only (script_jobs.rs); this also refuses
+    // a preview, which would otherwise be computed against a revision about to change.
+    script_jobs::refuse_while_running(s, &id, name)?;
     // A preview never reaches a live window or the tool parsers: it is refused for
     // non-editing tools here, refused for live drawings in preview::drawing_preview,
     // and otherwise dry-run by that module. 'preview: false' is a normal call.
@@ -183,8 +187,8 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     let dir = dir(s, &id).map_err(failure)?;
     let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
     let (mut draft, mut job, dir, before) = load(s, &id).map_err(|e| e.to_mcp())?;
-    if matches!(job.status.as_str(), "queued" | "running") {
-        return Err(failure("The drawing is busy; wait for its job to finish"));
+    if let Some(message) = script_jobs::busy_for(&job, &id, name) {
+        return Err(failure(message));
     }
     let revision = draft.revision;
     let mut host = drawing_host(&dir, &draft.assets);

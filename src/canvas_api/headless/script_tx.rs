@@ -3,19 +3,26 @@
 //! to, so recovery after a crash never mixes the old drawing with the new sidecars.
 //! The caller holds the drawing lock for the whole run.
 
-use super::super::Service;
+use super::super::{Job, Service};
 use super::dispatch::split_id;
 use super::persistence::{
     checksum, commit, dir, document_path, drawing_host, failure, load, write_preview, write_review,
 };
-use crate::canvas_api::{Draft, Host, Picture, live, script};
+use crate::canvas_api::{Draft, Host, Picture, ToolResult, live, script, script_limits};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 /// The `script` tool: one program, one transaction, one save. Off unless CRTALO_SCRIPT is on (docs/next/script-tool.md).
 pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
+    // `script {cancel: job}` stops a background run; it names no drawing and runs no program.
+    if args.get("cancel").is_some_and(|value| !value.is_null()) {
+        return super::script_jobs::cancel(args);
+    }
     let (id, mut rest) = split_id(args)?;
+    // A background run holds its drawing: another program on it is refused at once, naming the job.
+    super::script_jobs::refuse_while_running(s, &id, "script")?;
+    let background = super::script_jobs::requested(&rest)?;
     let window = s
         .live
         .lock()
@@ -23,6 +30,16 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         .get(&id)
         .cloned();
     if let Some(window) = window {
+        if background.is_some() {
+            return Err(failure(
+                "background runs need a headless drawing; this one is open in a window, so run it there or close the window",
+            ));
+        }
+        // The window's own limit rules apply to its runs (script_limits::scoped_timeout_ms), and are
+        // checked here too, so a refused limit never reaches the window.
+        if let Err(message) = script_limits::scoped_timeout_ms(rest.get("timeout_ms")) {
+            return Err(failure(message));
+        }
         // Scoped live script (docs/features/scoped.md): a drawing open in a window runs
         // through the window's own scoped runner, which rechecks that scripting is
         // enabled in its process, the revision, claim scope and locks, and refuses file
@@ -69,6 +86,11 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         .or_else(|| rest.get("preview_token"))
         .and_then(Value::as_str)
     {
+        if background.is_some() {
+            return Err(failure(
+                "apply_preview runs no code, so it cannot be a background job; apply the token alone",
+            ));
+        }
         let has_program = matches!(rest.get("code"), Some(Value::String(text)) if !text.trim().is_empty())
             || matches!(rest.get("library"), Some(Value::String(text)) if !text.is_empty())
             || matches!(rest.get("clear"), Some(Value::Array(items)) if !items.is_empty());
@@ -87,6 +109,11 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         Ok(on) => on,
         Err(e) => return Err(failure(e)),
     };
+    if preview && background.is_some() {
+        return Err(failure(
+            "preview:true is not a background job: a preview saves nothing to wait for. Run it without background, or background the real run",
+        ));
+    }
     if rest.get("revision").is_none_or(Value::is_null) {
         return Err(failure(
             "revision is required for edits; use the revision returned by canvas_open or the last edit",
@@ -108,6 +135,8 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         ));
     }
     let keep = keep && !preview;
+    // A background run takes its limit from max_seconds (requested above); an interactive one from timeout_ms.
+    let timeout_ms = script_limits::timeout_ms(rest.get("timeout_ms")).map_err(failure)?;
     let reset = match rest.get("reset") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(on)) => *on,
@@ -139,9 +168,7 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         }
         Some(_) => return Err(failure("clear must be a list such as [\"memory\"]")),
     }
-    let clear_memory = clear.iter().any(|c| c == "memory");
     let clear_library = clear.iter().any(|c| c == "library");
-    let clear_declarations = clear.iter().any(|c| c == "declarations");
     // A library given here replaces the drawing's; "" clears it. With a library, code may be left out.
     let library = match rest.get("library") {
         None | Some(Value::Null) => None,
@@ -198,6 +225,19 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         )));
     }
     let revision = draft.revision;
+    // A background run leaves the drawing unlocked while it runs, and saves through the same path below.
+    if let Some(seconds) = background {
+        let launch = super::script_jobs::Launch {
+            code: code.to_owned(),
+            library: library.clone(),
+            clear: clear.clone(),
+            reset,
+            keep,
+            seconds,
+            base: revision,
+        };
+        return super::script_jobs::start(s, &id, launch, draft, job, dir);
+    }
     // The pre-run snapshot is shared, not copied: tools stage a fresh document on
     // accept, so this Arc keeps naming the exact pre-run document (and pointer
     // equality against it later is exactly "nothing changed").
@@ -213,23 +253,17 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         host.assets = begun.staging.clone();
     }
     let before_render = preview.then(|| super::preview::try_render(&draft, &mut host));
-    let context = script::Context {
-        library: library.clone().unwrap_or_else(|| saved.library.clone()),
-        memory: saved.memory.clone(),
-        session: saved.session.clone(),
-        reset,
-        library_given: library.is_some() || clear_library,
-        clear_memory,
-        clear_library,
-        clear_declarations,
-        key: begun.as_ref().map_or_else(
-            || id.clone(),
-            |begun| format!("{id}:preview:{}", begun.hash),
-        ),
-        keep,
-    };
+    let mut context = run_context(&id, &saved, &library, reset, &clear, keep);
+    context.key = begun.as_ref().map_or_else(
+        || id.clone(),
+        |begun| format!("{id}:preview:{}", begun.hash),
+    );
     // A failed run has put the draft back, unless it kept what it did (on_error "keep"); then that is saved.
-    let outcome = script::run_in(&mut draft, code, &context, &mut host);
+    let budget = script::Budget {
+        timeout_ms,
+        cancel: None,
+    };
+    let outcome = script::run_budgeted(&mut draft, code, &context, &mut host, &budget, None);
     if preview {
         return preview_outcome(
             &dir,
@@ -247,6 +281,55 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             &clear,
         );
     }
+    let attempt = Attempt {
+        id: &id,
+        dir: &dir,
+        before: &before,
+        saved: &saved,
+        library: &library,
+        clear: &clear,
+        revision,
+    };
+    let answer = save_run(s, &attempt, &mut job, &mut draft, &outcome)?;
+    Ok(answer.to_mcp())
+}
+
+/// What a run was made against, for the one save it ends with.
+pub(super) struct Attempt<'a> {
+    pub(super) id: &'a str,
+    pub(super) dir: &'a Path,
+    /// The drawing file's bytes before the run, the baseline the commit preserves.
+    pub(super) before: &'a [u8],
+    /// The library, memory and session the run started from.
+    pub(super) saved: &'a script::Context,
+    /// A library the call gave (replacing the saved one), if any.
+    pub(super) library: &'a Option<String>,
+    /// The granular clears the call asked for.
+    pub(super) clear: &'a [String],
+    /// The drawing revision the run started at.
+    pub(super) revision: u64,
+}
+
+/// The one save of a finished run, interactive or background: the drawing, its sidecars and the
+/// journal that ties them together, the review and preview picture, and the answer. A failed run that
+/// kept nothing saves nothing. The caller holds the drawing and document locks.
+pub(super) fn save_run(
+    s: &Service,
+    at: &Attempt,
+    job: &mut Job,
+    draft: &mut Draft,
+    outcome: &script::ScriptOutcome,
+) -> Result<ToolResult, Value> {
+    let (id, dir, before, saved, library, clear, revision) = (
+        at.id,
+        at.dir,
+        at.before,
+        at.saved,
+        at.library,
+        at.clear,
+        at.revision,
+    );
+    let clear_library = clear.iter().any(|c| c == "library");
     if outcome.ok || outcome.kept {
         // Write the intent before changing either the drawing or its sidecars.
         // Recovery uses the checked drawing revision to choose the old or new
@@ -272,7 +355,7 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
                 "The script session exceeds the 64 MiB limit; nothing was saved",
             ));
         }
-        let before_checkpoint = ScriptCheckpoint::from_context(&saved);
+        let before_checkpoint = ScriptCheckpoint::from_context(saved);
         let after_checkpoint = ScriptCheckpoint::from_context(&next);
         // A run that changed only the sidecars (library, memory or session) still moves
         // the revision, so an edit based on the old revision is stale rather than
@@ -292,19 +375,19 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
         crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes).map_err(failure)?;
         if revision != draft.revision {
-            commit(s, &dir, &mut job, &draft, &before)?;
+            commit(s, dir, job, draft, before)?;
         }
-        recover_script_journal(&dir, draft.revision).map_err(failure)?;
+        recover_script_journal(dir, draft.revision).map_err(failure)?;
         if !outcome.pictures.is_empty() {
-            write_review(&dir, &draft)?;
+            write_review(dir, draft)?;
         }
         if let Some(picture) = outcome.pictures.last()
             && picture.mime == "image/png"
         {
-            write_preview(s, &dir, &id, &mut job, picture)?;
+            write_preview(s, dir, id, job, picture)?;
         }
     }
-    let mut answer = script::tool_result(&outcome, draft.revision);
+    let mut answer = script::tool_result(outcome, draft.revision);
     answer.value["engine"] = json!(outcome.engine);
     if let Some(note) = &outcome.note {
         answer.value["note"] = json!(note);
@@ -320,7 +403,7 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         let kept = if clear_library {
             String::new()
         } else {
-            library.unwrap_or(saved.library)
+            library.clone().unwrap_or_else(|| saved.library.clone())
         };
         if !kept.is_empty() {
             answer.value["library_lines"] = json!(kept.lines().count());
@@ -330,7 +413,32 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             answer.value["memory_keys"] = json!(keys);
         }
     }
-    Ok(answer.to_mcp())
+    Ok(answer)
+}
+
+/// The context a run gets: the drawing's saved library, memory and session, with the call's library,
+/// reset and clears applied. The key names the session; the preview path changes it.
+pub(super) fn run_context(
+    id: &str,
+    saved: &script::Context,
+    library: &Option<String>,
+    reset: bool,
+    clear: &[String],
+    keep: bool,
+) -> script::Context {
+    let clear_library = clear.iter().any(|c| c == "library");
+    script::Context {
+        library: library.clone().unwrap_or_else(|| saved.library.clone()),
+        memory: saved.memory.clone(),
+        session: saved.session.clone(),
+        reset,
+        library_given: library.is_some() || clear_library,
+        clear_memory: clear.iter().any(|c| c == "memory"),
+        clear_library,
+        clear_declarations: clear.iter().any(|c| c == "declarations"),
+        key: id.to_owned(),
+        keep,
+    }
 }
 
 /// The preview half of a script run: the outcome is reported and stored under a token,

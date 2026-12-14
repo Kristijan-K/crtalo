@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::io::{BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::thread;
@@ -53,7 +54,7 @@ pub(super) fn max_rss_bytes() -> u64 {
 }
 
 /// The worker pool's size bound.
-pub(super) fn pool_max() -> usize {
+pub(crate) fn pool_max() -> usize {
     #[cfg(test)]
     if let Some(size) = POOL_FORCED.with(|f| f.get()) {
         return size;
@@ -87,23 +88,43 @@ pub(crate) fn force_pool_max(size: Option<usize>) {
     POOL_FORCED.with(|f| f.set(size));
 }
 
+/// How long an engine may stay silent past its run's own time limit before it is stopped.
+const GRACE: Duration = Duration::from_secs(5);
+
+/// The error a cancelled run's next canvas call answers with (the program sees it as a thrown Error).
+const CANCELLED: &str = "the run was cancelled";
+
 /// The limits sent with each run, and how long the engine may stay silent past its own time limit.
 pub(super) struct Timing {
     pub(super) timeout_ms: u64,
     pub(super) grace: Duration,
     pub(super) max_output_bytes: usize,
     pub(super) max_session_bytes: usize,
+    /// The run's cancel flag (a background job's); None for an interactive run.
+    pub(super) cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Timing {
-    /// docs/next/script-tool.md section 5, and the five seconds of grace of docs/next/script-ts-engine.md section 5.
-    pub(super) fn standard() -> Self {
+    /// The timing of a run under `budget`: its own time limit, and docs/next/script-ts-engine.md section 5's grace.
+    pub(super) fn for_budget(budget: &script::Budget) -> Self {
         Self {
-            timeout_ms: script::MAX_TIMEOUT_MS,
-            grace: Duration::from_secs(5),
+            timeout_ms: budget.timeout_ms,
+            grace: GRACE,
             max_output_bytes: script::MAX_OUTPUT_BYTES,
             max_session_bytes: script::MAX_SESSION_BYTES,
+            cancel: budget.cancel.clone(),
         }
+    }
+
+    /// The default budget's timing (docs/next/script-tool.md section 5).
+    pub(super) fn standard() -> Self {
+        Self::for_budget(&script::Budget::standard())
+    }
+
+    /// How long the host waits for a line from the engine before it calls the engine silent: the run's
+    /// time limit as the host counts it, plus the grace. Computed from this run's limit, never a constant.
+    pub(super) fn silence(&self) -> Duration {
+        Duration::from_millis(self.timeout_ms) + self.grace
     }
 }
 
@@ -162,34 +183,48 @@ impl Pool {
     /// The returned guard owns the slot: dropping it frees the slot and wakes the waiters,
     /// including on unwind, so a panicking host can never strand a busy slot.
     fn acquire(&'static self) -> SlotGuard {
+        match self.claim(true) {
+            Some(slot) => slot,
+            // A waiting claim only returns once it has a slot.
+            None => unreachable!("a waiting claim always takes a slot"),
+        }
+    }
+
+    /// Claims a slot as `acquire` does, but without waiting when `wait` is false: None when every
+    /// slot is busy and the pool is at its bound.
+    fn claim(&'static self, wait: bool) -> Option<SlotGuard> {
         let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
-            if let Some(at) = busy.iter().position(|b| !*b) {
+            // Only the first `pool_max()` slots are the pool: a slot past the bound is never handed out.
+            let bound = pool_max();
+            if let Some(at) = busy.iter().take(bound).position(|b| !*b) {
                 busy[at] = true;
-                let slot = self.slots.lock().unwrap_or_else(PoisonError::into_inner)[at].clone();
-                return SlotGuard {
-                    pool: self,
-                    at,
-                    slot,
-                    settled: std::cell::Cell::new(false),
-                };
+                return Some(self.guard(at));
             }
-            if busy.len() < pool_max() {
+            if busy.len() < bound {
                 let at = busy.len();
                 busy.push(true);
                 self.slots
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(Arc::new(Mutex::new(None)));
-                let slot = self.slots.lock().unwrap_or_else(PoisonError::into_inner)[at].clone();
-                return SlotGuard {
-                    pool: self,
-                    at,
-                    slot,
-                    settled: std::cell::Cell::new(false),
-                };
+                return Some(self.guard(at));
+            }
+            if !wait {
+                return None;
             }
             busy = self.free.wait(busy).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// The guard for slot `at`, which the caller has just marked busy.
+    fn guard(&'static self, at: usize) -> SlotGuard {
+        let slot = self.slots.lock().unwrap_or_else(PoisonError::into_inner)[at].clone();
+        SlotGuard {
+            pool: self,
+            at,
+            slot,
+            settled: std::cell::Cell::new(false),
         }
     }
 
@@ -208,7 +243,7 @@ impl Pool {
 /// broken worker handled; dropping an unsettled guard (unwind, or any path that abandons
 /// the run mid-talk) stops the half-used worker first, so the next run on this key starts
 /// a fresh engine instead of talking to one whose protocol state is unknown.
-struct SlotGuard {
+pub(crate) struct SlotGuard {
     pool: &'static Pool,
     at: usize,
     slot: Arc<Mutex<Option<EngineProcess>>>,
@@ -219,6 +254,12 @@ impl SlotGuard {
     fn settle(&self) {
         self.settled.set(true);
     }
+}
+
+/// A worker slot claimed without waiting: None when every worker is busy and the pool is full. A
+/// background job takes one at its start and runs on it, so it counts against the pool like any run.
+pub(crate) fn try_slot() -> Option<SlotGuard> {
+    pool().claim(false)
 }
 
 impl Drop for SlotGuard {
@@ -291,7 +332,7 @@ fn release_key(key: &str) {
 
 /// The JavaScript runtime that runs the engine, or None when there is none. Found once per service, in the order
 /// of docs/next/script-ts-engine.md section 5.
-pub(super) fn runtime() -> Option<PathBuf> {
+pub(crate) fn runtime() -> Option<PathBuf> {
     #[cfg(test)]
     if let Some(forced) = RUNTIME_FORCED.with(|f| f.borrow().clone()) {
         return forced;
@@ -553,6 +594,7 @@ pub(super) fn run(
     context: &Context,
     host: &mut dyn Host,
     timing: &Timing,
+    claimed: Option<SlotGuard>,
 ) -> ScriptOutcome {
     if let Some(refused) = script::too_long_outcome(code, ENGINE) {
         return refused;
@@ -583,7 +625,8 @@ pub(super) fn run(
     let _key_guard = acquire_key(&context.key);
     let key_wait = key_started.elapsed();
     let worker_started = Instant::now();
-    let slot_guard = pool().acquire();
+    // A claimed slot (a background job's) is already this run's; otherwise wait for one.
+    let slot_guard = claimed.unwrap_or_else(|| pool().acquire());
     let slot = &slot_guard.slot;
     let queue_ms = (key_wait + worker_started.elapsed()).as_millis() as u64;
     let mut progress = Progress::default();
@@ -643,9 +686,11 @@ fn talk(
     process.runs += 1;
     let run = process.runs;
     let request = run_message(run, code, context, timing);
-    let silence = Duration::from_millis(timing.timeout_ms) + timing.grace;
+    let silence = timing.silence();
     let rss_cap = max_rss_bytes();
     let mut peak_rss: Option<u64> = None;
+    // When a cancel was first seen: the engine gets the grace to reach its next call before it is stopped.
+    let mut cancel_seen: Option<Instant> = None;
     if write_line(process, &request, silence).is_err() {
         let failure = Failure::new(
             "Internal",
@@ -686,7 +731,13 @@ fn talk(
                 }
                 match message["type"].as_str() {
                     Some("call") => {
-                        let answer = answer_call(progress, draft, host, &message);
+                        // A cancelled run answers its next call with an error, so the program ends
+                        // (and `on_error` keeps or rolls back what it did); no tool runs for it.
+                        let answer = if script::cancelled(&timing.cancel) {
+                            Err(CANCELLED.to_owned())
+                        } else {
+                            answer_call(progress, draft, host, &message)
+                        };
                         let reply = reply_message(run, &message["call"], answer);
                         if write_line(process, &reply, silence).is_err() {
                             let failure =
@@ -696,12 +747,13 @@ fn talk(
                         deadline = Instant::now() + silence;
                     }
                     Some("done") => {
-                        return (
-                            finished(&message, timing),
-                            strings(&message["logs"]),
-                            false,
-                            peak_rss,
-                        );
+                        let mut result = finished(&message, timing);
+                        if script::cancelled(&timing.cancel)
+                            && let Err(failure) = &mut result
+                        {
+                            failure.kind = "Cancelled".to_owned();
+                        }
+                        return (result, strings(&message["logs"]), false, peak_rss);
                     }
                     _ => {}
                 }
@@ -716,6 +768,18 @@ fn talk(
                                 "the script engine worker used {rss} bytes of memory (peak {} bytes), over the {rss_cap} byte cap, so it was stopped; the next program starts a fresh worker",
                                 peak_rss.unwrap_or(rss)
                             ),
+                        );
+                        return (Err(failure), Vec::new(), true, peak_rss);
+                    }
+                }
+                if script::cancelled(&timing.cancel) {
+                    let seen = *cancel_seen.get_or_insert_with(Instant::now);
+                    if seen.elapsed() >= timing.grace {
+                        // A program that makes no canvas call cannot reach its next one: stop the engine.
+                        // Its state died with it, so the run is rolled back, whatever `on_error` says.
+                        let failure = Failure::new(
+                            "Cancelled",
+                            "the run was cancelled and made no canvas call within the grace, so the script engine was stopped",
                         );
                         return (Err(failure), Vec::new(), true, peak_rss);
                     }
@@ -1201,7 +1265,56 @@ mod tests {
             grace: Duration::from_millis(300),
             max_output_bytes: 64 * 1024,
             max_session_bytes: script::MAX_SESSION_BYTES,
+            cancel: None,
         }
+    }
+
+    /// The watchdog's silence is each run's own limit plus the grace, never a fixed figure.
+    #[test]
+    fn the_silence_watchdog_follows_each_runs_own_limit() {
+        let short = Timing::for_budget(&script::Budget {
+            timeout_ms: 300,
+            cancel: None,
+        });
+        assert_eq!(short.silence(), Duration::from_millis(300) + GRACE);
+        let long = Timing::for_budget(&script::Budget {
+            timeout_ms: 300_000,
+            cancel: None,
+        });
+        assert_eq!(long.silence(), Duration::from_secs(305));
+        assert_eq!(Timing::standard().silence(), Duration::from_secs(25));
+    }
+
+    /// A pool at its bound refuses a claim that would wait, and a freed slot can be claimed again.
+    #[test]
+    fn a_full_pool_refuses_a_claim_without_waiting() {
+        let private: &'static Pool = Box::leak(Box::new(Pool {
+            slots: Mutex::new(Vec::new()),
+            busy: Mutex::new(Vec::new()),
+            free: Condvar::new(),
+        }));
+        force_pool_max(Some(1));
+        let first = private
+            .claim(false)
+            .expect("the first claim takes the only slot");
+        assert!(
+            private.claim(false).is_none(),
+            "a full pool gave out a second slot"
+        );
+        drop(first);
+        assert!(
+            private.claim(false).is_some(),
+            "a freed slot was not claimable again"
+        );
+        force_pool_max(None);
+    }
+
+    /// A background run claims its worker up front: a pool with no worker refuses it at once.
+    #[test]
+    fn try_slot_is_none_when_the_pool_has_no_worker_to_give() {
+        force_pool_max(Some(0));
+        assert!(try_slot().is_none());
+        force_pool_max(None);
     }
 
     #[test]
@@ -1524,6 +1637,7 @@ mod tests {
             &Context::default(),
             &mut Recorder::default(),
             &quick(),
+            None,
         );
         assert!(!out.ok);
         assert!(
@@ -1555,6 +1669,7 @@ mod tests {
             &Context::default(),
             &mut Recorder::default(),
             &quick(),
+            None,
         );
         assert_eq!(out.error.as_ref().unwrap()["kind"], "TimeoutExceeded");
         assert!(start.elapsed() < Duration::from_secs(5));
@@ -1599,6 +1714,7 @@ mod tests {
             &Context::default(),
             &mut Recorder::default(),
             &quick(),
+            None,
         );
         assert!(!stuck.ok);
         assert_eq!(stuck.error.as_ref().unwrap()["kind"], "TimeoutExceeded");

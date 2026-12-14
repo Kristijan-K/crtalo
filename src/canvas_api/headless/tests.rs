@@ -416,7 +416,7 @@ fn a_legacy_project_drawing_keeps_its_sidecar_and_embeds_on_its_next_edit() {
 
 /// A service whose chat windows register in their own folder, so a test can stand in for one.
 /// Returns the service, the window folder and the data root, which the caller removes.
-fn live_service() -> (Service, PathBuf, PathBuf) {
+pub(super) fn live_service() -> (Service, PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("crtalo-live-svc-{}", Uuid::new_v4().simple()));
     private_dir(&root).unwrap();
     let root = fs::canonicalize(root).unwrap();
@@ -439,7 +439,7 @@ fn live_service() -> (Service, PathBuf, PathBuf) {
 }
 
 /// The JSON a tool reply carries in its first text item.
-fn reply_json(reply: &Value) -> Value {
+pub(super) fn reply_json(reply: &Value) -> Value {
     serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
 }
 
@@ -2796,11 +2796,13 @@ fn script_is_listed_and_routed_only_when_enabled() {
 
     let listed = entry(true);
     assert_eq!(listed.len(), 1, "the script tool is listed once");
-    let required = listed[0]["inputSchema"]["required"].as_array().unwrap();
-    assert_eq!(required.len(), 2, "{required:?}");
-    for name in ["id", "revision"] {
-        assert!(required.contains(&json!(name)), "{name} is not required");
-    }
+    // No field is required: `script {cancel: job}` names a background job, not a drawing, and needs
+    // no id or revision (headless/script_jobs.rs).
+    assert!(
+        listed[0]["inputSchema"].get("required").is_none(),
+        "{}",
+        listed[0]
+    );
     assert_eq!(
         listed[0]["inputSchema"]["properties"]["code"]["maxLength"],
         200_000
