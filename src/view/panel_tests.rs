@@ -3463,3 +3463,52 @@ fn context_menu_scrolls_inside_short_window() {
     rt.frame(0.1);
     assert!(inside(rect_of(&rt, "context-Save as stamp"), menu));
 }
+
+/// Every row of a popover menu and every keycap inside it lies within the menu's width, so no
+/// shortcut is pushed past the card's edge when the interface size or window changes.
+#[test]
+fn insert_and_more_tools_menus_keep_every_keycap_inside_the_card() {
+    use crate::app::Popover;
+    for (w, h) in [(1920.0, 1080.0), (1280.0, 800.0)] {
+        for scale in [1.0_f32, 1.5, 2.0] {
+            for (popover, menu_key) in [
+                (Popover::DiagramMenu, "diagram-menu"),
+                (Popover::MoreTools, "more-tools"),
+            ] {
+                let mut s = state();
+                s.settings.interface_scale = scale;
+                s.popover = Some(popover);
+                let rt = rt_sized(s, w, h);
+                let menu = rect_of(&rt, menu_key);
+                let label = format!("{menu_key} at {w}x{h} scale {scale}");
+                assert!(contained(menu, [0.0, 0.0, w, h]), "{label}: menu {menu:?}");
+                let root = element_by_key(&rt, menu_key);
+                let inside_menu_x =
+                    |r: [f32; 4]| r[0] >= menu[0] - 0.5 && r[0] + r[2] <= menu[0] + menu[2] + 0.5;
+                let mut keycaps = 0;
+                for e in rt.elements() {
+                    if !e.path.starts_with(&format!("{}/", root.path)) {
+                        continue;
+                    }
+                    assert!(
+                        inside_menu_x(e.rect),
+                        "{label}: {:?} {:?} runs past the card {menu:?}",
+                        e.key,
+                        e.rect
+                    );
+                    if let Some(row_key) = e.key.as_deref().and_then(|k| k.strip_suffix("-keys")) {
+                        keycaps += 1;
+                        let row = element_by_key(&rt, row_key);
+                        assert!(
+                            contained(e.rect, row.rect),
+                            "{label}: keycap {:?} leaves its row {:?}",
+                            e.rect,
+                            row.rect
+                        );
+                    }
+                }
+                assert!(keycaps >= 4, "{label}: only {keycaps} keycaps found");
+            }
+        }
+    }
+}

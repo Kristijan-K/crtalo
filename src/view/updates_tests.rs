@@ -408,3 +408,73 @@ fn plain_text_with_no_markdown_is_text() {
         ]
     );
 }
+
+/// A real Windows install error with a long unbroken path, plus a 200-character path segment.
+fn long_install_error() -> String {
+    let segment = "x".repeat(200);
+    format!(
+        "The new build could not be installed: Crtalo install: Could not flush \
+         C:\\Users\\Ana\\AppData\\Local\\Crtalo\\data\\versions\\unknown-20261213\\{segment}\\.crtalo.new.exe: \
+         Access is denied. (os error 5)"
+    )
+}
+
+#[test]
+fn a_failed_update_keeps_a_long_error_path_inside_the_dialog() {
+    for (w, h) in [(1280.0, 800.0), (800.0, 600.0)] {
+        let mut s = state();
+        s.updates.set_installed(Some(installed("0.4.0")));
+        s.updates.run = Run::Failed {
+            message: long_install_error(),
+            rolled_back: false,
+        };
+        s.modal = Modal::Updates;
+        let rt = rt_sized(s, w, h);
+        let dialog = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("updates-dialog"))
+            .expect("the update dialog is on screen");
+        let card = dialog.rect;
+        let prefix = format!("{}/", dialog.path);
+        let mut checked = 0;
+        for e in rt.elements() {
+            if !e.path.starts_with(&prefix) {
+                continue;
+            }
+            checked += 1;
+            let [x, y, cw, ch] = e.rect;
+            let inside = x >= card[0] - 0.5
+                && x + cw <= card[0] + card[2] + 0.5
+                && y >= card[1] - 0.5
+                && y + ch <= card[1] + card[3] + 0.5;
+            assert!(
+                inside,
+                "{w}x{h}: {:?} {:?} ({:?}) spills out of the dialog {card:?}",
+                e.key, e.rect, e.text
+            );
+        }
+        assert!(
+            checked > 5,
+            "{w}x{h}: only {checked} elements in the dialog"
+        );
+        // The raw error sits in its own bordered box that scrolls, under a short headline.
+        let details = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("updates-error-box"))
+            .unwrap_or_else(|| panic!("{w}x{h}: the error has no details box"));
+        assert!(
+            details.rect[3] <= 160.5,
+            "{w}x{h}: details box {:?} is taller than its scroll limit",
+            details.rect
+        );
+        let raw = long_install_error();
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(raw.as_str())),
+            "{w}x{h}: the raw error text is not on screen"
+        );
+    }
+}

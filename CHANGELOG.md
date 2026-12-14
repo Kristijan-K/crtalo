@@ -10,6 +10,15 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Fixed
+
+- **Menu shortcuts stay inside their menus.** The Insert, More tools and brush menus grow with the Interface size setting like their text, so "Components & library" and its Ctrl+Alt+Shift+L keycap no longer run past the card at 125–200%. Long labels truncate with an ellipsis before a keycap is ever cut.
+- **Update errors wrap inside the Updates dialog.** The failure and check messages show a short sentence, with the raw error (long Windows paths included) in a bordered box that scrolls and wraps anywhere, so nothing runs past the dialog.
+
+### Upgrade notes
+
+- None.
+
 ## [0.12.0] - 2026-12-13
 
 ### Added
