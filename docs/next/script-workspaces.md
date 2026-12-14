@@ -277,6 +277,8 @@ reliable end-of-chat signal.
 
 ## 7. Pause and resume: the model as a step in the loop
 
+**Status (2026-12-14): built** on the TypeScript engine (`crtalo.ask`, `script {resume}`, `script {cancel}`, `crtalo.runs.list`), as sections 7's requirements say, with these choices: the implicit workspace of a drawing run is `paused/` beside the drawing; a refused final save leaves the run waiting; the drawing's script state compared at the final save is library, memory and checklist (not the session, which every run re-saves); the Rust engine refuses `crtalo.ask` by name (no Rust suspend). The guide's "Pause and ask" section is the reference.
+
 psychoscript can suspend a run waiting on a host call, save it to bytes and resume it later from the same line. The
 earlier investigation ([script-pause.md](script-pause.md)) tested this on the Rust crate 0.7: a 2 KB snapshot,
 suspend in 4 to 18 ms, resumed in a fresh runtime without repeating earlier calls, and the reply steered which branch

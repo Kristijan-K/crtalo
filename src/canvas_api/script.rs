@@ -144,6 +144,12 @@ pub struct Context {
     /// The checklist saved with a headless drawing (`canvas.spec.set`), as the sidecar holds it.
     /// The run's own checklist is `Draft::spec`; this is what the transaction compares and saves.
     pub spec: Option<Value>,
+    /// Whether `crtalo.ask` may pause this run: a headless drawing run, its workspace or its background job, not
+    /// a preview, a stale revision, an editor or live run or a service-level run (docs/next/script-workspaces.md
+    /// section 7). False by default, so a caller must say so.
+    pub pausable: bool,
+    /// Continue a paused run from its saved state instead of running `code` (script_pause.rs). None for a new run.
+    pub resume: Option<super::script_pause::Resume>,
 }
 
 /// What one run did.
@@ -205,6 +211,14 @@ pub struct ScriptOutcome {
     pub handoff_pictures: Vec<Picture>,
     /// The run time limit the run had, in milliseconds (its budget's); 0 when it never ran.
     pub timeout_ms: u64,
+    /// The state of a run that paused at `crtalo.ask` (script_pause.rs). Such an outcome is not ok and saves nothing:
+    /// the caller parks the draft and the state instead (headless/pause.rs).
+    pub paused: Option<super::script_pause::Paused>,
+    /// The time the engine spent running the program, across every segment of a paused run, in milliseconds.
+    /// Waiting for an answer is not counted.
+    pub active_ms: u64,
+    /// How many times the run was resumed before this segment.
+    pub resumes: u64,
 }
 
 /// What one run may spend: its run time limit and, for a background job, the flag that cancels it.
@@ -466,6 +480,7 @@ fn run_budget(
             value,
             memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
             session: None,
+            pause: None,
         }),
         Err(mut failure) => {
             failure.relocate(offset);
@@ -534,6 +549,8 @@ pub(super) struct Completed {
     pub(super) value: Value,
     pub(super) memory: Map<String, Value>,
     pub(super) session: Option<Vec<u8>>,
+    /// Set when the run stopped at `crtalo.ask` rather than ending (script_pause.rs).
+    pub(super) pause: Option<super::script_pause::Paused>,
 }
 
 /// The outcome of a run from how it ended, its logs and its tool calls. A failure is kept only
@@ -557,6 +574,24 @@ pub(super) fn conclude(
         .ok()
         .and_then(|done| super::script_checks::handoff_of(&done.value));
     match result {
+        // A run that paused keeps its draft as it is (the caller parks it), saves nothing, and is not ok.
+        Ok(done) if done.pause.is_some() => ScriptOutcome {
+            ok: false,
+            error: Some(json!({
+                "kind": "Paused",
+                "message": "the run is paused, waiting for an answer to crtalo.ask",
+            })),
+            logs,
+            calls,
+            caught_errors,
+            caught_count,
+            pictures_dropped,
+            pictures: progress.pictures,
+            memory: done.memory,
+            paused: done.pause,
+            engine,
+            ..ScriptOutcome::default()
+        },
         Ok(done) => ScriptOutcome {
             ok: true,
             value: done.value,
@@ -662,6 +697,8 @@ fn engine_info(outcome: &ScriptOutcome) -> Value {
         "memory_bytes": outcome.memory_bytes,
         "pid": outcome.worker_pid,
         "peak_rss_bytes": outcome.peak_rss_bytes,
+        "active_ms": outcome.active_ms,
+        "resumes": outcome.resumes,
         "budgets": {
             "timeout_ms": timeout_ms,
             "max_calls": MAX_CALLS,

@@ -43,6 +43,7 @@ mod script_checks;
 mod script_graph;
 pub(crate) mod script_layout;
 pub(crate) mod script_limits;
+pub(crate) mod script_pause;
 mod script_pixels;
 pub(crate) mod script_service;
 mod script_spec;

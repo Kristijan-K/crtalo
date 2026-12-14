@@ -89,6 +89,10 @@ pub(super) struct Lease {
     /// A background script is running in the workspace.
     #[serde(default)]
     pub(super) running: bool,
+    /// The paused run this workspace belongs to, when it is one the run made for itself (an implicit workspace,
+    /// docs/next/script-workspaces.md section 7). Such a workspace is not listed for the person to commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) run: Option<String>,
 }
 
 impl Lease {
@@ -330,6 +334,7 @@ mod tests {
             created_at: 0,
             expires_at: 1_800,
             running: false,
+            run: None,
         }
     }
 

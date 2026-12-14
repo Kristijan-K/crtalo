@@ -622,6 +622,8 @@ mod tests {
                             spec: None,
                             key: name.to_owned(),
                             keep,
+                            pausable: false,
+                            resume: None,
                         };
                         let outcome =
                             crate::canvas_api::script::run_in(current, &code, &context, &mut host);

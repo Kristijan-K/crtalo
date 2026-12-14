@@ -32,6 +32,7 @@ export const SERVICES = [
   "preview.apply", "preview.discard", "stamps", "stamp_add", "skill",
   "workspace.begin", "workspace.commit", "workspace.discard", "workspace.list", "workspace.status",
   "jobs.script", "jobs.cancel", "jobs.list", "recipes.save", "recipes.list", "recipes.get", "recipes.delete", "recipes.run",
+  "ask", "runs.list",
 ] as const
 
 /** Which globals a run gets: a drawing run has canvas, and a service run (no drawing) has crtalo and layout only. */
@@ -62,6 +63,13 @@ export type RunRequest = {
   scope?: Scope
   /** The registry's service function names (dotted for nested ones), sent by Crtalo; the bundled list applies when absent. */
   services?: string[]
+  /** The most bytes a suspended run's saved state may hold; a larger one fails the suspend. */
+  max_snapshot_bytes: number
+  /**
+   * Continue a paused run from its saved state (base64 of the snapshot bytes) instead of running `code`, which must then
+   * be empty. `key` is the call that paused it, and `answer` is what that call returns now.
+   */
+  resume: { state: string; key: string; answer: Json } | null
 }
 
 export type ReplyMessage = {
@@ -97,6 +105,13 @@ export type Outgoing =
   | { type: "checked"; check: RunId; ok: true }
   | { type: "checked"; check: RunId; ok: false; error: Diagnostic }
   | { type: "call"; run: RunId; call: number; tool: string; args: Json }
+  /** `crtalo.ask(args)`: asks Crtalo whether this run may pause; the reply is `{pause: true}` or an error. */
+  | { type: "ask"; run: RunId; call: number; args: Json }
+  /**
+   * The run paused at `call` (its call key). `state` is the saved snapshot, base64 of its bytes; `memory` is the run's
+   * memory at the pause. Its logs stay in the snapshot and come back with the final answer.
+   */
+  | { type: "suspended"; run: RunId; call: string; state: string; memory: { [key: string]: Json }; segment_ms: number }
   | { type: "done"; run: RunId; ok: true; value: Json; logs: string[]; memory: { [key: string]: Json }; session: string }
   | {
       type: "done"
@@ -119,6 +134,7 @@ export type Parsed = { ok: true; message: Incoming } | { ok: false; reason: stri
 const DEFAULT_TIMEOUT_MS = 20000
 const DEFAULT_MAX_OUTPUT_BYTES = 65536
 const DEFAULT_MAX_SESSION_BYTES = 64 * 1024 * 1024
+const DEFAULT_MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 
 type Record_ = { [key: string]: unknown }
 
@@ -177,6 +193,7 @@ function parseRun(raw: Record_): Parsed {
   const bad = (reason: string): Parsed => ({ ok: false, reason, run })
   if (typeof raw.key !== "string") return bad("key must be a string")
   if (typeof raw.code !== "string") return bad("code must be a string")
+  const code = raw.code
   let library: string | null = null
   if (raw.library !== undefined && raw.library !== null) {
     if (typeof raw.library !== "string") return bad("library must be a string or null")
@@ -215,6 +232,16 @@ function parseRun(raw: Record_): Parsed {
     if (raw.scope !== "drawing" && raw.scope !== "service") return bad("scope must be drawing or service")
     scope = raw.scope
   }
+  const maxSnapshot = positive(raw.max_snapshot_bytes, DEFAULT_MAX_SNAPSHOT_BYTES)
+  if (maxSnapshot === undefined) return bad("max_snapshot_bytes must be a positive number")
+  let resume: RunRequest["resume"] = null
+  if (raw.resume !== undefined && raw.resume !== null) {
+    if (!isRecord(raw.resume)) return bad("resume must be an object with state, key and answer")
+    if (typeof raw.resume.state !== "string") return bad("resume.state must be the saved state as base64 text")
+    if (typeof raw.resume.key !== "string") return bad("resume.key must be the paused call's key")
+    if (code !== "") return bad("a resumed run takes no code")
+    resume = { state: raw.resume.state, key: raw.resume.key, answer: (raw.resume.answer ?? null) as Json }
+  }
   let services: string[] | undefined
   if (raw.services !== undefined) {
     if (!Array.isArray(raw.services) || !raw.services.every((t) => typeof t === "string" && t !== "")) return bad("services must be a list of names")
@@ -235,6 +262,8 @@ function parseRun(raw: Record_): Parsed {
       timeout_ms: timeout,
       max_output_bytes: maxOutput,
       max_session_bytes: maxSession,
+      max_snapshot_bytes: maxSnapshot,
+      resume,
       ...(tools !== undefined ? { tools } : {}),
       ...(scriptApi !== undefined ? { script_api: scriptApi } : {}),
       ...(scope !== undefined ? { scope } : {}),

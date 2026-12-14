@@ -81,6 +81,8 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 | `crtalo.recipes.get(name)` | read | One saved recipe: its parameters and its program. |
 | `crtalo.recipes.delete(name)` | outside | Delete one saved recipe. |
 | `crtalo.recipes.run({id, revision \| workspace, name, params})` | outside | Start a saved recipe as a background job on a drawing, or on a workspace on it. |
+| `crtalo.ask({question, crops?, findings?, options?, ttl_minutes?})` | outside | In a drawing run, a workspace run or a background run only: pauses the run until an answer comes back. The answer is `{status: "waiting", run, ...}` with the crop pictures. See *Pause and ask*. |
+| `crtalo.runs.list({id?})` | read | The waiting runs, of one drawing or of all: each with its question, expiry and resume count. |
 
 A **service-level run** is a `script` call with `code` and no `id` (it takes `timeout_ms` too, with the same 1 to 120000 limit; a `background` job needs a drawing id). It has no drawing, so it has no revision and no drawing transaction. Its program has `crtalo` and `layout` only: there is no `canvas` and no `memory`. Its answer is the program's `value`, `logs`, `calls`, `warnings` and `engine_info`. Each service-level run starts fresh; nothing it declares is kept.
 
@@ -501,6 +503,68 @@ return crtalo.wait({id: started.job, seconds: 60})
 ```
 
 To stop it, run `crtalo.jobs.cancel('<drawing>')` in a service-level run, then poll with `crtalo.wait` once more for the final answer. For a workspace's run, cancel with `crtalo.jobs.cancel('<workspace>')` and poll with `crtalo.workspace.status('<workspace>')`.
+
+## Pause and ask
+
+A drawing program can stop at a decision, ask the model, and continue from the answer on the same line with its variables, its helpers and its position intact. Only the TypeScript engine can do this (the default); the Rust fallback refuses `crtalo.ask` by name.
+
+```js-pause=run
+// Drawing run (id and revision): draw a label, check it, and ask the model only when the check finds problems.
+canvas.shapes({shapes: [{id: 'label', kind: 'rect', at: [300, 40], box: [120, 80], label: 'A label that is too long to fit the box'}]});
+const report = canvas.inspect({min_severity: 'blocking'});
+let a = {action: 'keep'};
+if (report.findings.length > 0) {
+  a = await crtalo.ask({
+    question: `The label has ${report.findings.length} blocking problems. Shrink the text, or skip the label?`,
+    crops: report.findings.filter((f) => f.rect).slice(0, 4).map((f) => f.rect),
+    findings: report.findings.slice(0, 4).map((f) => ({code: f.code, ids: f.ids, say: f.say})),
+    options: ['shrink', 'skip'],
+  });
+  if (a.action === 'skip') canvas.erase({ids: ['label']});
+}
+return {action: a.action, blocking: report.findings.length};
+```
+
+```js-pause=loop
+// Drawing run: ask until the model says it is done. Each answer is one more note, and the helper and the total survive every pause.
+function addNote(n) {
+  canvas.shapes({shapes: [{id: 'note' + n, kind: 'rect', at: [40 + n * 140, 300], box: [120, 60], label: 'Note ' + n}]});
+}
+let made = 0;
+let answer;
+while (!(answer = await crtalo.ask({question: 'Add another note?', options: ['add', 'done']})).done) {
+  made += 1;
+  addNote(made);
+}
+return {made};
+```
+
+How it works over MCP:
+
+1. `script {id, revision, code}` runs the program. When it reaches `crtalo.ask`, the run stops and the answer is `{"status": "waiting", "run": "r_...", "question": ..., "findings": ..., "options": ..., "crops": <count>, "expires_at": ..., "saved": false}`, with the crop pictures. Nothing is saved: the drawing file, its revision and its sidecars are as they were.
+2. The model decides from the question, the pictures and the findings.
+3. `script {"resume": "r_...", "answer": <JSON>}` continues the same program. The answer is what `await crtalo.ask(...)` returns. A resumed run takes no code, library or time limit: its program was written when it started.
+4. The run either asks again (another waiting answer) or ends. An ended run is saved the way a normal run ends: one revision, rebased on the drawing as it is then. As with any run, a run that changed only its saved session or memory still moves the revision by one.
+5. `script {"cancel": "r_..."}` drops a waiting run and its draft. `crtalo.runs.list()` shows the waiting runs.
+
+```json
+{"resume": "r_0123456789abcdef0123456789abcdef-0123456789ab", "answer": {"action": "shrink"}}
+```
+
+Rules:
+
+- **The draft waits, uncommitted.** A drawing run's changes wait in a workspace the run owns (the whole drawing, not locked, and not listed by `crtalo.workspace.list`). A workspace run's changes wait in that workspace, and its commit refuses until the run ends or is cancelled. Nothing reaches the drawing file while a run waits.
+- **Changes outside the run are rebased.** If someone else changes other parts of the drawing while the run waits, the resumed run is saved on top of them. If someone changes something the run changed, the resume is refused by name and the run keeps waiting (cancel it, or run the script again). A change made while the resumed program is still going is refused at its final save, with the same rule: nothing is saved, and the run keeps waiting.
+- **Refusals change nothing.** A refused final save (a failing checklist, a conflict, or the drawing's memory, library or script state changed while the run waited) saves nothing. Resume it again with `accept: ["spec_failed"]` to keep a failing checklist on purpose, or cancel it.
+- **Time.** A waiting run lasts `ttl_minutes` (default 30, at most 1440) from its last pause, and each resume starts that again. Expiry and cancel drop the run and its draft; a drawing run's implicit workspace goes with it. At most 8 runs may wait on one drawing.
+- **Replay.** A call that finished before the pause is not run again. The program continues from the `await`. Only the `crtalo.ask` itself is pending while the run waits, so no drawing edit is ever replayed.
+- **Time limit.** The run's `timeout_ms` counts the time it ran, summed across its resumes; the time it waited does not count. `engine_info.active_ms` and `engine_info.resumes` report it.
+- **What a pause does not keep.** Savepoints from before the pause are gone after it: `canvas.restore` of one is refused by name. The final answer's `warnings` and `pictures` are those of the last segment; its `logs` (kept in the saved state) and `calls` cover the whole run.
+- **Restarts.** A waiting run survives a restart of the service, and a fresh engine process resumes it. A run whose engine was updated after it paused is refused with "the engine was updated" and cleaned up: run the script again.
+- **Where it cannot pause.** `crtalo.ask` is refused by name in a service-level run, in an editor or open-window run, in a preview, in a run with a stale revision (it reads only), and in a library. The refusal is a catchable error at the `await`, so a program can fall back: `try { await crtalo.ask(...) } catch (e) { ... }`.
+- **Background runs.** `script {id, revision, background: true, code}` with an ask ends its job as `waiting` with the run id; `crtalo.wait` returns it, and `script {resume}` continues it like any other run.
+
+Arguments of `crtalo.ask`: `question` (required, at most 1,000 characters), `crops` (rectangles, ids or keywords such as `drawing`, at most four are rendered), `findings` and `options` (short lists, shown as given), and `ttl_minutes`.
 
 ## Recipes
 

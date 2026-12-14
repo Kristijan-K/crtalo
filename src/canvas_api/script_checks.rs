@@ -758,7 +758,7 @@ fn handoff(
 }
 
 /// The crops a handoff names: a list of crop values, or one [x, y, w, h] rectangle.
-fn handoff_crops(args: &Value) -> Result<Vec<Value>, String> {
+pub(super) fn handoff_crops(args: &Value) -> Result<Vec<Value>, String> {
     let list = match args.get("crops") {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Array(items)) if items.len() == 4 && items.iter().all(Value::is_number) => {
@@ -780,7 +780,7 @@ fn handoff_crops(args: &Value) -> Result<Vec<Value>, String> {
 }
 
 /// A list kept to `MAX_HANDOFF_LIST` entries, with how many were left out.
-fn bounded_list(value: Option<&Value>) -> (Value, usize) {
+pub(super) fn bounded_list(value: Option<&Value>) -> (Value, usize) {
     match value {
         Some(Value::Array(list)) if list.len() > MAX_HANDOFF_LIST => (
             Value::Array(list[..MAX_HANDOFF_LIST].to_vec()),

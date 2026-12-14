@@ -178,7 +178,7 @@ pub(super) fn start(
         timeout_ms: launch.seconds * 1000,
         cancel: Some(flag),
     };
-    let context = run_context(
+    let mut context = run_context(
         id,
         &saved,
         &launch.library,
@@ -186,6 +186,8 @@ pub(super) fn start(
         &launch.clear,
         launch.keep,
     );
+    // A background run may ask the model and wait, like an interactive one (pause.rs).
+    context.pausable = super::pause::has_room(&dir);
     let answer = json!({
         "id": id,
         "job": id,
@@ -264,6 +266,37 @@ fn finish(
             id,
             "the drawing changed while the script ran, so nothing was saved; run the script again",
         );
+    }
+    // A run that asked the model ends here as waiting: its draft is held until it is resumed, and nothing is saved.
+    if outcome.paused.is_some() {
+        let pause = super::pause::DrawingPause {
+            base: current.document.clone(),
+            revision: launch.base,
+            draft: &run,
+            saved,
+            library: &launch.library,
+            clear: &launch.clear,
+            keep: launch.keep,
+            timeout_ms: launch.seconds * 1000,
+        };
+        match super::pause::park_drawing(s, id, &dir, pause, outcome) {
+            Ok(answer) => {
+                job.status = "waiting".into();
+                job.stage = "paused".into();
+                job.error = None;
+                job.result = Some(answer.value);
+                let _ = write_job(s, &job);
+            }
+            Err(refusal) => {
+                let message = refusal
+                    .pointer("/content/0/text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("the pause failed")
+                    .to_owned();
+                fail(s, id, &message);
+            }
+        }
+        return;
     }
     // A leased area is not written by a background run either (docs/next/script-workspaces.md section 3.2).
     if let Some(message) = super::workspace::direct_refusal(&dir, &current.document, &run.document)
