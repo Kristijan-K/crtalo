@@ -117,6 +117,30 @@ pub(crate) fn force_scoped_on(on: Option<bool>) {
     );
 }
 
+/// Tests: hold the scoped-script lock and pin the process-wide choice for the guard's life.
+/// Dropping the guard clears the pin before the lock is released. A test that reads tool
+/// lists, schemas or instructions must use this (or hold test_lock) so a parallel test
+/// that flips the gate cannot change its answer mid-assertion. Never combine it with a
+/// second test_lock in the same test: the lock is not reentrant.
+#[cfg(test)]
+pub(crate) struct PinnedScoped {
+    _lock: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+pub(crate) fn pin_scoped_on(on: bool) -> PinnedScoped {
+    let lock = test_lock();
+    force_scoped_on(Some(on));
+    PinnedScoped { _lock: lock }
+}
+
+#[cfg(test)]
+impl Drop for PinnedScoped {
+    fn drop(&mut self) {
+        force_scoped_on(None);
+    }
+}
+
 /// One job's in-memory script state: the helper library, memory and saved TypeScript
 /// session, all bounded and all dropped with the job. One session belongs to one job's
 /// draft (an editor run or a live draft); calls are serialised by the caller's serial

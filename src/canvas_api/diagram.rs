@@ -133,6 +133,7 @@ mod tests {
 
     #[test]
     fn architecture_is_discoverable_and_works_in_all_profiles() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
             let tools = super::super::tools(profile);
             if profile == Profile::Editor {
@@ -262,6 +263,7 @@ mod tests {
 
     #[test]
     fn mcp_creates_and_restyles_each_optional_cardinality_without_detaching() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         use crate::scene::Arrowhead;
         for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
             // Schema wording is asserted on a profile that lists the tools

@@ -3997,6 +3997,7 @@ mod tests {
 
     #[test]
     fn schema_offers_auto_layout_directly_except_in_the_script_first_editor() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         for profile in [Profile::Headless, Profile::Live] {
             let tools = crate::canvas_api::tools(profile);
             let tool = tools

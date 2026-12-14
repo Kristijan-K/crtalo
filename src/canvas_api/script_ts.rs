@@ -161,13 +161,14 @@ impl Pool {
     /// Claims a free slot, creating one while under the bound; waits while every slot is busy.
     /// The returned guard owns the slot: dropping it frees the slot and wakes the waiters,
     /// including on unwind, so a panicking host can never strand a busy slot.
-    fn acquire(&self) -> SlotGuard {
+    fn acquire(&'static self) -> SlotGuard {
         let mut busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if let Some(at) = busy.iter().position(|b| !*b) {
                 busy[at] = true;
                 let slot = self.slots.lock().unwrap_or_else(PoisonError::into_inner)[at].clone();
                 return SlotGuard {
+                    pool: self,
                     at,
                     slot,
                     settled: std::cell::Cell::new(false),
@@ -182,6 +183,7 @@ impl Pool {
                     .push(Arc::new(Mutex::new(None)));
                 let slot = self.slots.lock().unwrap_or_else(PoisonError::into_inner)[at].clone();
                 return SlotGuard {
+                    pool: self,
                     at,
                     slot,
                     settled: std::cell::Cell::new(false),
@@ -207,6 +209,7 @@ impl Pool {
 /// the run mid-talk) stops the half-used worker first, so the next run on this key starts
 /// a fresh engine instead of talking to one whose protocol state is unknown.
 struct SlotGuard {
+    pool: &'static Pool,
     at: usize,
     slot: Arc<Mutex<Option<EngineProcess>>>,
     settled: std::cell::Cell<bool>,
@@ -226,7 +229,7 @@ impl Drop for SlotGuard {
                 process.stop();
             }
         }
-        pool().release(self.at);
+        self.pool.release(self.at);
     }
 }
 
@@ -1204,10 +1207,17 @@ mod tests {
     #[test]
     fn an_unwind_releases_the_key_and_worker_slot() {
         let key = "test-unwind-releases-key-and-worker";
+        // A private pool: the shared one is claimed by parallel engine tests, so a busy flag
+        // there says nothing about this slot.
+        let private: &'static Pool = Box::leak(Box::new(Pool {
+            slots: Mutex::new(Vec::new()),
+            busy: Mutex::new(Vec::new()),
+            free: Condvar::new(),
+        }));
         let slot_index = std::cell::Cell::new(None);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _key = acquire_key(key);
-            let slot = pool().acquire();
+            let slot = private.acquire();
             slot_index.set(Some(slot.at));
             panic!("simulated host panic");
         }));
@@ -1220,7 +1230,7 @@ mod tests {
                 .contains_key(key)
         );
         let at = slot_index.get().expect("the slot was acquired");
-        assert!(!pool().busy.lock().unwrap_or_else(PoisonError::into_inner)[at]);
+        assert!(!private.busy.lock().unwrap_or_else(PoisonError::into_inner)[at]);
         let _same_key = acquire_key(key);
     }
 

@@ -101,6 +101,7 @@ mod tests {
 
     #[test]
     fn initialize_negotiates_and_describes_the_server() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let reply = ask(
             Profile::Headless,
             "initialize",
