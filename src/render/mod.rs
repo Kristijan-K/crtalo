@@ -490,12 +490,32 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
     root
 }
 
-/// The picture an element draws: only an image reads one.
+/// The picture an element draws: only an image reads one, drawn with its colour swaps and at the
+/// size its screen box needs.
 fn picture_of(context: &RenderContext, e: &Element) -> Option<Picture> {
-    e.image
-        .as_ref()
-        .filter(|_| e.kind == "image")
-        .map(|image| context.assets.picture(&image.asset))
+    e.image.as_ref().filter(|_| e.kind == "image").map(|image| {
+        context.assets.picture_as(
+            &image.asset,
+            &image.colors,
+            picture_pixels(e, context.viewport.zoom),
+        )
+    })
+}
+
+/// The raster size, in pixels, an image element's picture is drawn at for this zoom: its longer
+/// side on screen, doubled so high-density screens stay sharp. Only an SVG is rasterized at it.
+pub(crate) fn picture_pixels(e: &Element, zoom: f32) -> u32 {
+    crate::assets::svg_pixels(e.w.max(e.h) * zoom.max(1e-9) * 2.0)
+}
+
+/// The key a tile snapshot holds an image's picture under: the asset, its colour swaps, and the
+/// raster size. Two images of one asset with different colours or sizes are separate pictures.
+pub(crate) fn picture_slot(image: &crate::scene::ImageData, px: u32) -> String {
+    format!(
+        "{}|{:x}|{px}",
+        image.asset,
+        crate::svg_colors::colour_key(&image.colors)
+    )
 }
 
 /// A world rectangle grown by two screen points, so texture and antialiased seams that are

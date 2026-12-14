@@ -930,6 +930,222 @@ impl AppState {
         }
     }
 
+    /// The colours the selected SVG picture's file uses, most used first. Empty for any other
+    /// selection. The file is read once per asset, not on every frame.
+    pub fn svg_source_colours(&self) -> Vec<String> {
+        let Some(data) = self.selected_picture().and_then(|e| e.image.as_ref()) else {
+            return Vec::new();
+        };
+        if !data.asset.ends_with(".svg") {
+            return Vec::new();
+        }
+        if let Some((asset, colours)) = self.svg_source.borrow().as_ref()
+            && *asset == data.asset
+        {
+            return colours.clone();
+        }
+        let colours = self
+            .assets
+            .load(&data.asset)
+            .ok()
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .map(|text| crate::svg_colors::colors(&text))
+            .unwrap_or_default();
+        *self.svg_source.borrow_mut() = Some((data.asset.clone(), colours.clone()));
+        colours
+    }
+
+    /// Makes the swatch of an SVG colour the one being changed, and shows its colour in the hex
+    /// field.
+    pub fn select_svg_colour(&mut self, from: &str) {
+        let from = from.to_ascii_lowercase();
+        let to = self
+            .selected_picture()
+            .and_then(|e| e.image.as_ref())
+            .and_then(|data| {
+                data.colors
+                    .iter()
+                    .find(|c| c.from.eq_ignore_ascii_case(&from))
+                    .map(|c| c.to.clone())
+            })
+            .unwrap_or_else(|| from.clone());
+        self.svg_colour = Some(from);
+        self.sync_svg_hex(&to);
+    }
+
+    /// Keeps the SVG colour's hex field on `colour`, unless the person is typing in it.
+    fn sync_svg_hex(&self, colour: &str) {
+        if !self.svg_hex.borrow().focused {
+            *self.svg_hex.borrow_mut() = rune::TextEdit::new(colour.trim_start_matches('#'));
+        }
+    }
+
+    /// Draws the selected SVG picture's `from` colour as `to`, as one undo step. Back at the
+    /// file's own colour the swap is dropped, so the file is drawn as it is.
+    pub fn set_svg_colour(&mut self, from: &str, to: &str) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let Some(picture) = self.selected_picture() else {
+            return;
+        };
+        let (id, from, to) = (
+            picture.id.clone(),
+            from.to_ascii_lowercase(),
+            to.to_ascii_lowercase(),
+        );
+        let current = picture
+            .image
+            .as_ref()
+            .and_then(|data| {
+                data.colors
+                    .iter()
+                    .find(|c| c.from.eq_ignore_ascii_case(&from))
+            })
+            .map(|c| c.to.to_ascii_lowercase());
+        let wanted = (to != from).then(|| to.clone());
+        if current == wanted {
+            self.sync_svg_hex(&to);
+            return;
+        }
+        self.change_image(&id, |e| {
+            if let Some(data) = e.image.as_mut() {
+                data.colors.retain(|c| !c.from.eq_ignore_ascii_case(&from));
+                if to != from {
+                    data.colors.push(crate::scene::ColorSwap {
+                        from: from.clone(),
+                        to: to.clone(),
+                        name: None,
+                    });
+                }
+            }
+        });
+        self.sync_svg_hex(&to);
+    }
+
+    /// Applies the hex typed for the chosen SVG colour.
+    pub fn apply_svg_hex(&mut self) {
+        let Some(from) = self.svg_colour.clone() else {
+            return;
+        };
+        let text = self.svg_hex.borrow().text.clone();
+        // `auto` means nothing in a file, so only a real colour or transparent is applied.
+        if let Some(value) = super::style::hex_value(&text).filter(|v| v != "auto") {
+            self.set_svg_colour(&from, &value);
+        }
+    }
+
+    /// Clears every colour swap of the selected SVG picture, as one undo step.
+    pub fn reset_svg_colours(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let Some(picture) = self.selected_picture() else {
+            return;
+        };
+        if picture.image.as_ref().is_none_or(|d| d.colors.is_empty()) {
+            return;
+        }
+        let id = picture.id.clone();
+        self.change_image(&id, |e| {
+            if let Some(data) = e.image.as_mut() {
+                data.colors.clear();
+            }
+        });
+        self.svg_colour = None;
+    }
+
+    /// Replaces the selected SVG picture with its shapes: the file, with its colour swaps, is
+    /// imported and scaled into the picture's box, grouped, and put where the picture was, as one
+    /// undo step. Refused for a locked picture, a picture with marks drawn on it, and a file that
+    /// does not import.
+    pub fn convert_selected_svg(&mut self) -> bool {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return false;
+        }
+        let Some(picture) = self.selected_picture().cloned() else {
+            return false;
+        };
+        let Some(data) = picture.image.clone() else {
+            return false;
+        };
+        if !data.asset.ends_with(".svg") || picture.locked {
+            return false;
+        }
+        if self
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.parent.as_deref() == Some(picture.id.as_str()))
+        {
+            return false;
+        }
+        let Ok(raw) = self.assets.load(&data.asset) else {
+            return false;
+        };
+        let Ok(text) = String::from_utf8(crate::svg_colors::picture_bytes(&data, raw)) else {
+            return false;
+        };
+        let options = crate::import::Options {
+            hand: crate::scene::Hand::Clean,
+            ..Default::default()
+        };
+        let Ok(imported) = crate::import::import(crate::import::Format::Svg, &text, &options)
+        else {
+            return false;
+        };
+        let source = imported.elements;
+        if source.is_empty() {
+            return false;
+        }
+        // The file's own box, scaled to the picture's box. Strokes and type scale by the mean.
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for e in &source {
+            lo = [lo[0].min(e.x), lo[1].min(e.y)];
+            hi = [hi[0].max(e.x + e.w), hi[1].max(e.y + e.h)];
+        }
+        let fit = |target: f32, size: f32| if size > 1e-6 { target / size } else { 1.0 };
+        let (sx, sy) = (fit(picture.w, hi[0] - lo[0]), fit(picture.h, hi[1] - lo[1]));
+        let mean = (sx.abs() + sy.abs()) / 2.0;
+        let group = format!("svg-{}", uuid::Uuid::new_v4().simple());
+        let shapes: Vec<Element> = source
+            .iter()
+            .map(|original| {
+                let mut e = original.clone();
+                let x = picture.x + (original.x - lo[0]) * sx;
+                let y = picture.y + (original.y - lo[1]) * sy;
+                crate::app::selection::place_scaled(
+                    &mut e,
+                    original,
+                    x,
+                    y,
+                    original.w * sx,
+                    original.h * sy,
+                );
+                e.style.stroke_width = (e.style.stroke_width * mean).clamp(0.0, 100.0);
+                e.style.font_size = e.style.font_size.map(|f| (f * mean).clamp(1.0, 2_000.0));
+                e.group = Some(group.clone());
+                e
+            })
+            .collect();
+        let mut next = self.store.document.clone();
+        let Some(at) = next.elements.iter().position(|e| e.id == picture.id) else {
+            return false;
+        };
+        next.elements.remove(at);
+        let ids: Vec<String> = shapes.iter().map(|e| e.id.clone()).collect();
+        for (offset, shape) in shapes.into_iter().enumerate() {
+            next.elements.insert(at + offset, shape);
+        }
+        if self.commit(next) {
+            self.selected = ids;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Change one element of the document, as one undo step. Returns whether it was found.
     fn change_image(&mut self, id: &str, change: impl FnOnce(&mut Element)) -> bool {
         let mut next = self.store.document.clone();
