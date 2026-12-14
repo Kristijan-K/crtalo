@@ -15,6 +15,8 @@ mod crop_check;
 mod diagram;
 mod draft;
 mod draw;
+#[cfg(test)]
+pub(crate) mod functions_doc;
 mod generate;
 pub mod geometry;
 pub mod inspect;

@@ -26,10 +26,10 @@ Public docs corrected against the sources: `docs/privacy.md` (full editor tool s
 Headless chats load the skill (or read `crtalo://skill/SKILL.md`, then the named file). The editor agent reads the same files in-window:
 
 ```json
-{"name":"read_skill","arguments":{"file":"quality-review.md"}}
+crtalo.skill('quality-review.md')
 ```
 
-Headless MCP clients can fetch any file as a resource, for example `resources/read` with uri `crtalo://skill/layout.md` (JSON-RPC shape per `tools.md`). Examples inside the new files use only shipped arguments: `letter`/`text` shapes, `shapes` + bound `arrows`, `layout_align`, `scenes` `set` with `show_for`, and the `script` flowchart from `scripting.md`.
+Headless MCP clients can fetch any file as a resource, for example `resources/read` with uri `crtalo://skill/layout.md`. Examples inside the new files use only shipped arguments: `letter`/`text` shapes, `shapes` + bound `arrows`, `layout_align`, `scenes` `set` with `show_for`, and the `script` flowchart from `scripting.md`.
 
 ## Limitations
 

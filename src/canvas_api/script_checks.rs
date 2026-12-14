@@ -560,7 +560,7 @@ fn listing() -> Vec<Value> {
 
 /// One line for a service function. The functions that answer through the `script` tool (background jobs and
 /// recipes) have their own line: the tool's first sentence would describe the whole script tool instead.
-fn service_summary(function: &registry::ServiceFn) -> String {
+pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
     let own = match function.js {
         "jobs.script" => {
             "Starts a background script run of a drawing and answers {job, status}; the arguments go to script unchanged."

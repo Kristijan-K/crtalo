@@ -34,12 +34,12 @@ fn row_params() -> Value {
 static RECIPES_LOCK: Mutex<()> = Mutex::new(());
 
 /// The recipes folder a test uses, held for the test's life. Dropping it empties the folder override again.
-struct Recipes {
+pub(super) struct Recipes {
     _lock: MutexGuard<'static, ()>,
     dir: PathBuf,
 }
 
-fn recipes_for_test(name: &str) -> Recipes {
+pub(super) fn recipes_for_test(name: &str) -> Recipes {
     let lock = RECIPES_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = scratch(name);
     program::set_test_dir(Some(dir.clone()));

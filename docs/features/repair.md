@@ -14,7 +14,7 @@ sequence (registered in src/canvas_api/skill.rs, row in
 skills/crtalo/examples/README.md, entry in bench/expectations.json,
 reference bench/references/inspector-repair.png):
 
-1. canvas_open (diagram, $folder) and shapes: a three-step launch
+1. `crtalo.open` (diagram, $folder) and `canvas.shapes`: a three-step launch
    plan whose middle box (step2, box [280, 120], font 24) is too short
    for its four-line label, so the last line is genuinely cut off.
 2. get_state with ids [step2] reads the stored box back, then look
