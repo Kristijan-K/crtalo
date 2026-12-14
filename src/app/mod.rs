@@ -51,6 +51,7 @@ mod theme;
 pub mod timeline;
 pub(crate) mod tutorial_state;
 pub mod updates;
+pub(crate) mod workspace_leases;
 
 use crate::scene_frame::{self, SceneReplay};
 pub use assist::{AiPanel, RunView};
@@ -439,6 +440,8 @@ pub struct AppState {
     lease_checked: Option<Instant>,
     /// The file the last look was for, so a retry while it is held elsewhere is throttled too.
     lease_path_checked: Option<PathBuf>,
+    /// The workspace leases of this drawing, as the service keeps them (workspace_leases.rs).
+    pub workspace_leases: workspace_leases::WorkspaceLeases,
     tx: Sender<Event>,
     rx: Receiver<Event>,
 }
@@ -760,6 +763,7 @@ impl AppState {
             lease_notice: None,
             lease_checked: None,
             lease_path_checked: None,
+            workspace_leases: workspace_leases::WorkspaceLeases::new(),
             persistence,
             tx,
             rx,
@@ -1165,6 +1169,9 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     observe_monitor(s);
     s.tick_recovery(now);
     if let Some(wait) = s.tick_lease(now) {
+        tx.wake_after(wait);
+    }
+    if let Some(wait) = s.tick_workspace_leases(now) {
         tx.wake_after(wait);
     }
     let theme_changed = s.theme_tick(now, tx);

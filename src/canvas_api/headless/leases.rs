@@ -93,9 +93,23 @@ pub(super) struct Lease {
     /// docs/next/script-workspaces.md section 7). Such a workspace is not listed for the person to commit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) run: Option<String>,
+    /// The person released this lease in an open window (window_leases.rs). A released lease holds nothing: its
+    /// area is free for others, and the workspace's next call and its commit are refused.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(super) released: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Lease {
+    /// Whether this lease keeps others out of its area now: it locks, and the person has not released it. Expiry is
+    /// checked by the sweep, which removes the record, so a lease still on disk may be past its time.
+    pub(super) fn holds(&self) -> bool {
+        self.locks && !self.released
+    }
+
     /// The holder's name in refusals and get_state: the workspace, then what it covers.
     pub(super) fn label(&self) -> String {
         format!("workspace {} ({})", self.workspace, self.area.describe())
@@ -145,7 +159,7 @@ pub(super) fn touches_library(patch: &Patch) -> bool {
 /// overlapping locks, which `begin` never allows) is left out of the list.
 fn claims_of(doc: &Document, leases: &[&Lease]) -> Claims {
     let mut claims = Claims::default();
-    for lease in leases.iter().filter(|lease| lease.locks) {
+    for lease in leases.iter().filter(|lease| lease.holds()) {
         let _ = claims.request(
             doc,
             holder(&lease.workspace),
@@ -193,7 +207,7 @@ pub(super) fn direct_refusal(
     after: &Document,
     leases: &[Lease],
 ) -> Option<String> {
-    let locked: Vec<&Lease> = leases.iter().filter(|lease| lease.locks).collect();
+    let locked: Vec<&Lease> = leases.iter().filter(|lease| lease.holds()).collect();
     if locked.is_empty() {
         return None;
     }
@@ -335,6 +349,7 @@ mod tests {
             expires_at: 1_800,
             running: false,
             run: None,
+            released: false,
         }
     }
 
@@ -369,6 +384,35 @@ mod tests {
             "workspace w-far",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn a_lease_the_person_released_holds_nothing() {
+        let d = doc();
+        let mut released = lease(
+            "w-released",
+            StoredArea::Region {
+                rect: [0.0, 0.0, 300.0, 300.0],
+            },
+            true,
+        );
+        released.released = true;
+        assert!(!released.holds());
+        let held = [released];
+        // Its area is free for another locked workspace, and a direct change there is not refused.
+        refuse_overlap(
+            &d,
+            &held,
+            "w-new",
+            &StoredArea::Region {
+                rect: [100.0, 100.0, 200.0, 200.0],
+            },
+            "x",
+        )
+        .unwrap();
+        let mut inside = d.clone();
+        inside.elements.push(boxed("new", 50.0, 50.0));
+        assert!(direct_refusal(&d, &inside, &held).is_none());
     }
 
     #[test]

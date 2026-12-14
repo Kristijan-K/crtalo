@@ -7,14 +7,17 @@ What is built (section numbers refer to this design):
 
 - **Section 2, script-only surface.** `script` is the only tool listed by default, and the headless service refuses every other Crtalo tool name by name, including from cached lists. `CRTALO_MCP_PROFILE=full` or `compact` are the operator's opt-ins for direct tools (bench and tests). The `crtalo.*` service functions (open, list, export, wait, job, create_drawing, import_copy, preview, stamps, stamp_add, skill, workspace, jobs, recipes, ask, runs) and `canvas.finish`, `canvas.set_mode`, `canvas.generate_image` are script functions. `crtalo selftest` runs a `script` program.
 - **Section 2.3, documentation and parity.** Every skill reference, `guide.md`, the examples and the feature docs show `script` programs only. `skills/crtalo/functions.md` is generated from the registry (`CRTALO_REGEN_DOCS=1 cargo test --locked functions_md`); the parity test in `headless/functions_tests.rs` checks every registry operation is bound or exempt with a reason, has a section and an example, and runs every example through the script tool on both engines. The 21 shipped examples and the seven advanced ones (`examples/`) are replayed by `bench/run.py examples` and by `example_replay_tests.rs`.
-- **Section 3, workspaces.** Begin, edit over many calls, commit as one rebased revision, discard, list and status, with region leases (shown in `get_state`), a TTL renewed by each call, and a journal beside the drawing. A workspace has its own session, library and memory.
+- **Section 3, workspaces.** Begin, edit over many calls, commit as one rebased revision, discard, list and status, with region leases (shown in `get_state` and in an open window), a TTL renewed by each call, and a journal beside the drawing. A workspace has its own session, library and memory.
+- **Section 3.2, leases in an open window.** A window that has the drawing open reads the drawing's leases about every two seconds and treats each as a claim (`Holder::Headless`): it frames the area as `workspace <short id>` with the time left, refuses the person's edits there and any AI job's or chat's result that would change it, and lists each lease with a Release in the AI panel. Release marks the lease `released` in its record; the workspace's next call and its commit are then refused with the reason, its area is free, and it can still be discarded. `crtalo.workspace.status` shows `released` and `holds`. `crtalo.open_in_editor` warns about a drawing's active leases. A workspace may begin on a drawing open in a plain window (its commit waits until the window closes, since the window owns the file). Live-chat windows (`live: true`) still refuse a begin.
 - **Sections 4 and 5, self-correction and the validation toolkit.** Savepoints, restore, diff, applyFixes, score, expect, the checklist (`spec.set`) that gates finish and commit, graph, texts, pixels, validate, help and handoff. `examples/` has the savepoint search, the auto-repair loop, the checklist finish and the handoff.
 - **Section 6, lifetimes.** Each workspace has its own session; a drawing keeps its own. Lifetime is by TTL, not by chat.
 - **Section 7, pause and resume (both engines).** `await crtalo.ask(...)` pauses a drawing run, a workspace run or a background run; `script {resume, answer}` continues it at the await; `script {cancel: run}` drops it; `crtalo.runs.list` lists the waiting runs. A waiting run is saved to bytes beside the drawing (`paused/`), with its draft in an implicit workspace (a drawing run) or the workspace (a workspace run), so the drawing file does not change until the run ends. The snapshot is pinned to the engine build: after an update the run is refused by name and removed. A refused final save (a conflict, a failing checklist, a changed script state) leaves the run waiting. Each run lasts `ttl_minutes` (default 30, at most 1440) from its last pause, at most 8 wait on one drawing, and the time limit is summed across resumes (`engine_info.active_ms`, `resumes`). The design's "interrupted calls run again" rule is not needed in practice: only `crtalo.ask` is asynchronous, so a suspend never interrupts another call, and no call before the pause runs again. `examples/paused-run.json` replays it; `functions.md` has its section.
 - **Section 8, time limits and background jobs.** A per-call `timeout_ms` (up to 120 s), background script runs (`background: true`, up to 300 s), and saved recipes with parameters (`program: true` recipe files; older builds skip them).
 
-Deviations and not built:
-- **Not built: window-visible leases.** A lease shows in `get_state`, but an open window does not show a workspace's lease, and a window opened after a workspace began does not honour it. Commit still refuses any conflict inside the region, so the rule holds at commit, not at the window's edit.
+Limits that remain (built, but with these edges):
+
+- **Limits of leases in a window.** A window reads the leases in the service's default data folder (`paths::jobs_dir`), so a service started with `--data-dir` is not seen from a window. A window sees a new lease up to about two seconds after it begins; an edit started in that moment can land before the window has read it (a drag that starts on a leased area reads the leases again first). A lease does not revoke an AI job that was already running in its area: the job keeps working, and its result is refused at commit with the workspace named. Live-chat windows still refuse `crtalo.workspace.begin`.
+- **Limits of resumed runs.** The final save merges the library whole: a part only one side changed keeps that side's value, and a part both sides changed differently is refused as `library_conflict`. Memory merges key by key. On TypeScript the session is one saved state, so when another run saved it while the run waited, the drawing keeps its newer session, the run's declarations are not saved, and the `session_kept_newer` warning does not name the declarations it left out.
 - **Not built, outside the repository:** the global `~/.config/opencode/AGENTS.md` and the `crtalo-dev` skill still describe direct tool calls; they were not edited here.
 - **Not measured:** the small-model evaluation in section 9 (call count, refused calls, tokens) before and after. The bench replays the examples; it does not evaluate a model.
 
@@ -149,7 +152,7 @@ Headless locks a drawing only for the length of one call. Workspaces add leases:
 
 - Reuse the live claim model (`src/claims.rs`): whole, region, scene or padded elements; overlapping claims refused.
 - A lease with a TTL that each call on the workspace renews, so a crashed agent cannot hold a region forever.
-- Visible in `get_state` and in an open window.
+- Visible in `get_state` and in an open window (built, with the limits under "Deviations and not built").
 - No waiting queue: refuse at once and name the holder, as live claims do, so agents cannot deadlock.
 - Shared definitions (masters, tokens, named styles, library import) need a whole-drawing claim, as now.
 
@@ -297,8 +300,8 @@ reliable end-of-chat signal.
 psychoscript can suspend a run waiting on a host call, save it to bytes and resume it later from the same line. The
 earlier investigation ([script-pause.md](script-pause.md)) tested this on the Rust crate 0.7: a 2 KB snapshot,
 suspend in 4 to 18 ms, resumed in a fresh runtime without repeating earlier calls, and the reply steered which branch
-ran. The bundled TS psychoscript (0.17.1) documents the same suspend, resume and session suspend. Crtalo does not use
-it yet: host calls are synchronous and the engine notes say programs must not need `await`.
+ran. The bundled TS psychoscript (0.17.1) documents the same suspend, resume and session suspend. At the time of that
+investigation Crtalo did not use it: host calls were synchronous and the engine notes said programs must not need `await`. Section 7's status says what is built now.
 
 ```js
 // Proposed.

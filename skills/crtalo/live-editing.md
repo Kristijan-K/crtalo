@@ -35,6 +35,12 @@ Components split by reach, and scope decides which half you may touch:
 
 Headless-only differences: a `canvas.components` call there can be dry-run with `preview: true` and committed with `crtalo.preview.apply`, and there is no window claim, so the full function applies subject to scope and lock checks. In the window there is no preview to apply later — make the change in the draft and finish.
 
+## Workspace leases in the window
+
+A headless workspace that locks part of a drawing can hold that part while the drawing is open in the person's window. The window then treats the lease as a claim, the same as an AI job's: it refuses the person's edits in the area, and your changes there, naming the workspace (`workspace <short id>`). It also shows the area with the workspace's name and how long the lease has. Stay out of a leased area and ask for a region that is free, or wait for the workspace to commit, be discarded or expire. A live chat whose scope overlaps a lease is refused when it opens, with the lease named among the holders.
+
+If the person releases the lease in the window, the area is free, and the workspace's own calls and commit are refused. That is not a fault in your work; do not try to get around it. Report it and stop.
+
 ## Live chats: scope and claims
 
 - Live drawing is off until the window's owner switches **Let agent chats draw in this window** on (Settings → Agent connections). It is off by default and the switch is not saved: it lasts for that window, and turning it off (or closing the window) ends every live draft in it.

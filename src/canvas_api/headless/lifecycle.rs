@@ -810,5 +810,12 @@ pub(super) fn open_editor(s: &Service, args: &Value) -> Result<Value, Value> {
     let child = open
         .spawn()
         .map_err(|e| failure(format!("Cannot open editor: {e}")))?;
-    Ok(ToolResult::ok(json!({"opened":true,"pid":child.id(),"path":path})).to_mcp())
+    let mut answer = ToolResult::ok(json!({"opened":true,"pid":child.id(),"path":path.clone()}));
+    // The window shows the drawing's workspace leases and refuses edits in them (window_leases.rs). Say so here too,
+    // so the caller knows before it looks at the window.
+    if let Some(notice) = super::window_leases::editor_notice(s.root.as_ref(), &path) {
+        answer.value["workspaces"] = notice["workspaces"].clone();
+        answer.value["warnings"] = notice["warnings"].clone();
+    }
+    Ok(answer.to_mcp())
 }
