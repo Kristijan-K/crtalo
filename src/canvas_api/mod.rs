@@ -14,6 +14,8 @@ pub mod copy_import;
 mod crop_check;
 mod diagram;
 mod draft;
+#[cfg(test)]
+pub(crate) mod functions_doc;
 mod draw;
 mod generate;
 pub mod geometry;

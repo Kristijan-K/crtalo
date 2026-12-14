@@ -51,6 +51,10 @@ pub const FILES: &[File] = &[
         text: include_str!("../../skills/crtalo/scripting.md"),
     },
     File {
+        path: "functions.md",
+        text: include_str!("../../skills/crtalo/functions.md"),
+    },
+    File {
         path: "tools.md",
         text: include_str!("../../skills/crtalo/tools.md"),
     },

@@ -74,6 +74,9 @@ mod tests;
 #[cfg(test)]
 #[path = "headless/workspace_tests.rs"]
 mod workspace_tests;
+#[cfg(test)]
+#[path = "headless/functions_tests.rs"]
+mod functions_tests;
 
 pub(super) use dispatch::tool_as;
 pub(super) use lifecycle::{claim_project_location, private_folders};
