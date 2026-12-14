@@ -1557,6 +1557,9 @@ mod tests {
         // description's workspace and recipe sentences about 600). Headroom kept at about 2,000 bytes, as before.
         // Measured 70,735 on 2026-12-14 with crtalo.ask's sentence in the script description and the resume and
         // answer fields (about 800 bytes of the script entry). The cap is not raised: about 1,250 bytes of headroom.
+        // Measured 2026-12-14 after the pause, examples and docs merges: the full surface 70,912 with scripting on
+        // and 64,165 off, the editor's list 12,669, and the script-only list 6,748 with scripting on or off. No cap
+        // was raised: about 1,090 bytes of headroom on the full surface with scripting on.
         assert!(full_on <= 72_000, "full surface, scripting on: {full_on}");
         // The default surface lists one tool, so its list is a small fraction of either cap.
         for on in [true, false] {
