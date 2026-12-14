@@ -1,10 +1,13 @@
-//! Service-level tests of script recipes (`crtalo.recipes.*`, `script {recipe, params}`) and of the background
-//! job functions (`crtalo.jobs.*`): what a client sees through the one listed `script` tool, on both engines.
+//! Service-level tests of script recipes (`crtalo.recipes.*`, `script {recipe, params}`), of the background
+//! job functions (`crtalo.jobs.*`), and of how those meet workspaces (`crtalo.workspace.*`, the end of this file):
+//! what a client sees through the one listed `script` tool, on both engines.
 //! Each test that saves a recipe holds the recipes folder for itself (the folder is process-wide, so the tests that
 //! use it run one at a time).
 
 use super::super::{Service, tool_call};
+use super::dispatch::tool;
 use super::service_jobs;
+use crate::canvas_api::registry::{self, Effect};
 use crate::canvas_api::{script, script_ts};
 use crate::recipes::{self, Placement, program};
 use serde_json::{Map, Value, json};
@@ -838,4 +841,374 @@ fn a_saved_recipe_is_a_script_only_surface_function_listed_with_its_effect() {
     assert_eq!(effect("crtalo.recipes.get"), Some(json!("read")));
     assert_eq!(effect("crtalo.jobs.script"), Some(json!("outside")));
     assert_eq!(effect("crtalo.recipes.save"), Some(json!("outside")));
+}
+
+// ---- Workspaces meeting background jobs and recipes (docs/next/script-workspaces.md sections 3, 7 and 8) ----
+
+/// Three boxes, one per id, inside a region of 400 by 300: the program a workspace job runs.
+const WRITE_THREE: &str = "for (let i = 0; i < 3; i++) { canvas.shapes({shapes: [{id: 'wj' + i, kind: 'rect', at: [i * 100, 0], box: [80, 50]}]}); } return 3";
+
+/// A drawing with one seed box, opened by a service-level run: its id and the revision the seed left it at.
+fn drawing_with_seed(s: &Service, title: &str) -> (String, Value) {
+    let (id, revision) = open(s, title);
+    let (_, after) = drawing_value(
+        s,
+        &id,
+        &revision,
+        "canvas.shapes({shapes: [{id: 'seed', kind: 'rect', at: [600, 0], box: [80, 50], label: 'Seed'}]}); return 1",
+    );
+    (id, after)
+}
+
+/// A workspace over `region` of a drawing, begun by a service-level run: its id.
+fn begin(s: &Service, id: &str, region: Value) -> String {
+    value_of(
+        s,
+        &format!(
+            "return crtalo.workspace.begin({})",
+            json!({"id": id, "region": region})
+        ),
+    )["workspace"]
+        .as_str()
+        .expect("a workspace id")
+        .to_owned()
+}
+
+/// Polls a workspace's background job with `crtalo.workspace.status` until it is no longer running, and returns its
+/// record. A workspace job is polled this way, not with `wait`, which reads drawing jobs.
+fn finished_workspace_job(s: &Service, workspace: &str) -> Value {
+    let started = Instant::now();
+    loop {
+        let job = value_of(
+            s,
+            &format!("return crtalo.workspace.status({}).job", json!(workspace)),
+        );
+        if job["status"] != json!("running") {
+            return job;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "workspace {workspace} still running: {job}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Commits a workspace from a service-level run: the commit's answer.
+fn commit(s: &Service, workspace: &str) -> Value {
+    value_of(
+        s,
+        &format!("return crtalo.workspace.commit({})", json!(workspace)),
+    )
+}
+
+#[test]
+fn a_workspace_job_started_by_jobs_script_is_polled_and_committed_as_one_revision_on_both_engines()
+{
+    let dir = scratch("ws-job");
+    let s = service_in(&dir.join("service"));
+    on_each_engine(|engine| {
+        let (id, base) = drawing_with_seed(&s, &format!("Workspace job {engine}"));
+        let ws = begin(&s, &id, json!([0, 0, 400, 300]));
+        let started = value_of(
+            &s,
+            &format!(
+                "return crtalo.jobs.script({})",
+                json!({"id": id, "workspace": ws, "code": WRITE_THREE})
+            ),
+        );
+        assert_eq!(started["status"], "running", "{engine}: {started}");
+        assert_eq!(started["job"], json!(ws), "{engine}: {started}");
+
+        let job = finished_workspace_job(&s, &ws);
+        assert_eq!(job["status"], "succeeded", "{engine}: {job}");
+        // The run wrote its copy only: until the commit, the drawing has no box of the job's.
+        let (before, current) = ids_of(&s, &id, &base);
+        assert!(
+            !before.iter().any(|i| i.starts_with("wj")),
+            "{engine}: {before:?}"
+        );
+
+        let commit = commit(&s, &ws);
+        assert_eq!(commit["committed"], true, "{engine}: {commit}");
+        assert_eq!(commit["base_revision"], base, "{engine}: {commit}");
+        assert_eq!(
+            commit["revision"].as_u64(),
+            current.as_u64().map(|c| c + 1),
+            "{engine}: one commit is one new revision: {commit}"
+        );
+        let (after, _) = ids_of(&s, &id, &commit["revision"]);
+        for expected in ["wj0", "wj1", "wj2", "seed"] {
+            assert!(after.iter().any(|i| i == expected), "{engine}: {after:?}");
+        }
+    });
+}
+
+#[test]
+fn jobs_list_shows_a_workspace_job_and_jobs_cancel_stops_it_as_script_cancel_does_on_both_engines()
+{
+    let dir = scratch("ws-cancel");
+    let s = service_in(&dir.join("service"));
+    on_each_engine(|engine| {
+        let (id, base) = drawing_with_seed(&s, &format!("Workspace cancel {engine}"));
+        let ws = begin(&s, &id, json!([0, 0, 1200, 800]));
+        let started = value_of(
+            &s,
+            &format!(
+                "return crtalo.jobs.script({})",
+                json!({"id": id, "workspace": ws, "code": LONG})
+            ),
+        );
+        assert_eq!(started["status"], "running", "{engine}: {started}");
+        std::thread::sleep(Duration::from_millis(500));
+
+        // Listed for its drawing and among all script jobs, by its workspace id, with no stage (it is polled by status).
+        let entry_in = |listed: &Value| {
+            listed["jobs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| j["job"] == json!(ws))
+                .cloned()
+        };
+        let listed = value_of(
+            &s,
+            &format!("return crtalo.jobs.list({})", json!({"id": id})),
+        );
+        let entry = entry_in(&listed).unwrap_or_else(|| panic!("{engine}: {listed}"));
+        assert_eq!(entry["status"], "running", "{engine}: {entry}");
+        assert_eq!(entry["workspace"], json!(ws), "{engine}: {entry}");
+        assert!(entry.get("stage").is_none(), "{engine}: {entry}");
+        let all = value_of(&s, "return crtalo.jobs.list()");
+        assert!(entry_in(&all).is_some(), "{engine}: {all}");
+
+        // jobs.cancel stops it the way script {cancel} does, and it ends failed, having written only its copy.
+        let asked = value_of(&s, &format!("return crtalo.jobs.cancel({})", json!(ws)));
+        assert_eq!(asked["status"], "cancelling", "{engine}: {asked}");
+        let done = finished_workspace_job(&s, &ws);
+        assert_eq!(done["status"], "failed", "{engine}: {done}");
+        let listed = value_of(
+            &s,
+            &format!("return crtalo.jobs.list({})", json!({"id": id})),
+        );
+        let entry = entry_in(&listed).unwrap_or_else(|| panic!("{engine}: {listed}"));
+        assert_eq!(entry["status"], "failed", "{engine}: {entry}");
+        assert_eq!(entry["ok"], false, "{engine}: {entry}");
+
+        // Once it has ended, both routes refuse a cancel by name.
+        let by_jobs = refused(
+            &s,
+            json!({"code": format!("return crtalo.jobs.cancel({})", json!(ws))}),
+        );
+        assert!(
+            by_jobs.contains("No script is running in workspace"),
+            "{engine}: {by_jobs}"
+        );
+        let by_script = refused(&s, json!({"cancel": ws}));
+        assert!(
+            by_script.contains("No script is running in workspace"),
+            "{engine}: {by_script}"
+        );
+
+        // Discarding the workspace ends its listing; the drawing never changed.
+        value_of(
+            &s,
+            &format!("return crtalo.workspace.discard({})", json!(ws)),
+        );
+        let listed = value_of(
+            &s,
+            &format!("return crtalo.jobs.list({})", json!({"id": id})),
+        );
+        assert!(entry_in(&listed).is_none(), "{engine}: {listed}");
+        let (ids, _) = ids_of(&s, &id, &base);
+        assert!(!ids.iter().any(|i| i.starts_with('c')), "{engine}: {ids:?}");
+    });
+}
+
+#[test]
+fn a_saved_recipe_runs_in_a_workspace_as_a_script_call_and_as_a_background_job_on_both_engines() {
+    let recipes = recipes_for_test("ws-recipe");
+    let s = service_in(&recipes.dir.join("service"));
+    on_each_engine(|engine| {
+        let name = format!("Workspace row {engine}");
+        value_of(
+            &s,
+            &format!(
+                "return crtalo.recipes.save({})",
+                json!({"name": name, "params": row_params(), "code": ROW})
+            ),
+        );
+        let (id, base) = drawing_with_seed(&s, &format!("Workspace recipe {engine}"));
+        let ws = begin(&s, &id, json!([0, 0, 400, 300]));
+
+        // script {id, workspace, recipe, params}: one call in the foreground, on the copy.
+        let (answer, error) = script(
+            &s,
+            json!({"id": id, "workspace": ws, "recipe": name, "params": {"count": 2, "prefix": "fg"}}),
+        );
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        assert_eq!(answer["value"], 2, "{engine}: {answer}");
+
+        // crtalo.recipes.run with the workspace: a background job on the same copy, polled by its status.
+        let started = value_of(
+            &s,
+            &format!(
+                "return crtalo.recipes.run({})",
+                json!({"id": id, "workspace": ws, "name": name, "params": {"count": 1, "prefix": "bg"}})
+            ),
+        );
+        assert_eq!(started["job"], json!(ws), "{engine}: {started}");
+        let job = finished_workspace_job(&s, &ws);
+        assert_eq!(job["status"], "succeeded", "{engine}: {job}");
+
+        let (_, current) = ids_of(&s, &id, &base);
+        let commit = commit(&s, &ws);
+        assert_eq!(
+            commit["revision"].as_u64(),
+            current.as_u64().map(|c| c + 1),
+            "{engine}: {commit}"
+        );
+        let (after, _) = ids_of(&s, &id, &commit["revision"]);
+        for expected in ["fg0", "fg1", "bg0"] {
+            assert!(after.iter().any(|i| i == expected), "{engine}: {after:?}");
+        }
+    });
+}
+
+#[test]
+fn a_recipe_test_on_a_leased_drawing_is_a_dry_run_and_a_preview_touching_the_lease_is_refused_on_apply_on_both_engines()
+ {
+    let recipes = recipes_for_test("ws-lease");
+    let s = service_in(&recipes.dir.join("service"));
+    on_each_engine(|engine| {
+        let (id, base) = drawing_with_seed(&s, &format!("Leased test {engine}"));
+        // The lease covers the area the recipe draws in.
+        let ws = begin(&s, &id, json!([0, 0, 400, 300]));
+
+        // recipes.save({test}) runs the program as a preview: it passes, the drawing stays at its revision, and
+        // the recipe is kept.
+        let name = format!("Leased row {engine}");
+        let saved = value_of(
+            &s,
+            &format!(
+                "return crtalo.recipes.save({})",
+                json!({"name": name, "params": row_params(), "code": ROW, "test": id})
+            ),
+        );
+        assert_eq!(saved["saved"], true, "{engine}: {saved}");
+        assert_eq!(saved["tested"]["ok"], true, "{engine}: {saved}");
+        let (ids, current) = ids_of(&s, &id, &base);
+        assert!(
+            !ids.iter().any(|i| i.starts_with("box")),
+            "{engine}: {ids:?}"
+        );
+
+        // The same program as an ordinary preview behaves the same: the token is issued, and applying it is
+        // refused by the lease, before anything is saved.
+        let (answer, error) = script(
+            &s,
+            json!({"id": id, "revision": current, "code": "canvas.shapes({shapes: [{id: 'probe', kind: 'rect', at: [10, 10], box: [40, 30]}]}); return 1", "preview": true}),
+        );
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        let token = answer["preview_token"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{engine}: {answer}"))
+            .to_owned();
+        let refusal = refused(
+            &s,
+            json!({"code": format!("return crtalo.preview.apply({})", json!({"id": id, "preview_token": token}))}),
+        );
+        assert!(refusal.contains("Nothing was saved"), "{engine}: {refusal}");
+        assert!(refusal.contains("holds"), "{engine}: {refusal}");
+        value_of(
+            &s,
+            &format!(
+                "return crtalo.preview.discard({})",
+                json!({"id": id, "preview_token": token})
+            ),
+        );
+        value_of(
+            &s,
+            &format!("return crtalo.workspace.discard({})", json!(ws)),
+        );
+    });
+}
+
+#[test]
+fn the_workspace_job_and_recipe_functions_are_listed_with_their_effects_and_refused_by_name_in_a_drawing_run_on_both_engines()
+ {
+    let dir = scratch("ws-surface");
+    let s = service_in(&dir.join("service"));
+    on_each_engine(|engine| {
+        let (id, revision) = drawing_with_seed(&s, &format!("Surface {engine}"));
+        let in_scope = |js: &str| {
+            js.starts_with("workspace.") || js.starts_with("jobs.") || js.starts_with("recipes.")
+        };
+
+        // canvas.help() lists each one with the effect the registry gives it. It is a drawing-run function (a service run
+        // has crtalo and layout only), and a read may move the revision on, so later calls use the one it answers.
+        let (help, revision) = drawing_value(&s, &id, &revision, "return canvas.help()");
+        let listing = help.as_array().expect("the listing");
+        for function in registry::SERVICE_FUNCTIONS
+            .iter()
+            .filter(|f| in_scope(f.js))
+        {
+            let name = format!("crtalo.{}", function.js);
+            let entry = listing
+                .iter()
+                .find(|e| e["name"] == json!(name))
+                .unwrap_or_else(|| panic!("{engine}: {name} is not in canvas.help()"));
+            let expected = match function.effect {
+                Effect::ReadOnly => "read",
+                Effect::Outside => "outside",
+            };
+            assert_eq!(entry["effect"], expected, "{engine}: {name}");
+        }
+
+        // get_state.capabilities names each one in the crtalo list.
+        let state = tool(&s, "get_state", &json!({"id": id})).unwrap();
+        let caps: Value =
+            serde_json::from_str(state["content"][0]["text"].as_str().unwrap()).unwrap();
+        let crtalo_names = caps["capabilities"]["script"]["functions"]["crtalo"].to_string();
+        for function in registry::SERVICE_FUNCTIONS
+            .iter()
+            .filter(|f| in_scope(f.js))
+        {
+            assert!(
+                crtalo_names.contains(&format!("\"{}\"", function.js)),
+                "{engine}: {} is not in capabilities: {crtalo_names}",
+                function.js
+            );
+        }
+
+        // A drawing run refuses each outside-effect function by name, before it does anything.
+        for function in registry::SERVICE_FUNCTIONS
+            .iter()
+            .filter(|f| in_scope(f.js) && f.effect == Effect::Outside)
+        {
+            let refusal = refused(
+                &s,
+                json!({"id": id, "revision": revision, "code": format!("return crtalo.{}({{id: '{id}'}})", function.js)}),
+            );
+            assert!(
+                refusal.contains("changes something outside the drawing"),
+                "{engine}: crtalo.{} was not refused in a drawing run: {refusal}",
+                function.js
+            );
+        }
+        // The read-only ones run in a drawing run: a listing is a read.
+        let (counts, _) = drawing_value(
+            &s,
+            &id,
+            &revision,
+            &format!(
+                "return [crtalo.workspace.list({{id: '{id}'}}).count, crtalo.jobs.list({{id: '{id}'}}).jobs.length, crtalo.recipes.list().recipes.length]"
+            ),
+        );
+        assert_eq!(
+            counts.as_array().map(Vec::len),
+            Some(3),
+            "{engine}: {counts}"
+        );
+    });
 }
