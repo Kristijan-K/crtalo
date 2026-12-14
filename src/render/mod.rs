@@ -299,9 +299,10 @@ fn fill_only(e: &Element) -> bool {
         && (e.style.stroke_width <= 0.0 || e.style.stroke == "transparent")
 }
 
-/// The order elements are painted in: frames and washes first, then everything else. Each group
-/// keeps document order (and frames still come before the elements inside them), so ink always
-/// lands on top of colour.
+/// The order elements are painted in: washes first, then everything else. Each group keeps
+/// document order (and a frame still comes before the elements inside it), so ink always lands on
+/// top of colour. A frame is an ordinary object in that order: bring it to front and it lies over
+/// a picture or shape beneath it, as the stack says.
 pub(crate) fn paint_order(document: &Document) -> Vec<usize> {
     let order = geometry::draw_order(document);
     // The cursor is an overlay, not a wash. Otherwise an already-finished opaque shape can
@@ -313,7 +314,7 @@ pub(crate) fn paint_order(document: &Document) -> Vec<usize> {
         let e = &document.elements[i];
         if replay_cursor(e) {
             cursor.push(i);
-        } else if e.kind == "frame" || is_wash(e) {
+        } else if e.kind != "frame" && is_wash(e) && !in_frame(document, e) {
             back.push(i);
         } else {
             front.push(i);
@@ -322,6 +323,17 @@ pub(crate) fn paint_order(document: &Document) -> Vec<usize> {
     back.extend(front);
     back.extend(cursor);
     back
+}
+
+/// Whether the element sits directly in a frame. Colour in a frame is painted with that frame,
+/// after it, so the frame's own fill cannot cover the colour.
+fn in_frame(document: &Document, e: &Element) -> bool {
+    e.parent.as_deref().is_some_and(|parent| {
+        document
+            .elements
+            .iter()
+            .any(|f| f.kind == "frame" && f.id == parent)
+    })
 }
 
 fn replay_cursor(e: &Element) -> bool {

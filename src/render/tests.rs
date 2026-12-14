@@ -453,19 +453,99 @@ fn washes_are_painted_before_ink_and_keep_document_order() {
         .into_iter()
         .map(|i| d.elements[i].id.as_str())
         .collect();
-    // A marker is opaque and drawn in order with the ink, so only the highlighter is a wash.
+    // A marker is opaque and drawn in order with the ink, so only the highlighter is a wash. A
+    // frame is an ordinary object: it is last in the document, so it paints last.
     assert_eq!(
         ids,
         [
             "hatch",
             "highlight",
             "fill",
-            "frame",
             "ink-1",
             "marker-1",
-            "ink-2"
+            "ink-2",
+            "frame"
         ]
     );
+}
+
+/// The ids of a document's elements in the order they are painted, bottom first.
+fn painted_ids(d: &Document) -> Vec<String> {
+    paint_order(d)
+        .into_iter()
+        .map(|i| d.elements[i].id.clone())
+        .collect()
+}
+
+fn named(kind: &str, id: &str) -> Element {
+    let mut e = Element::new(kind, 0.0, 0.0);
+    e.id = id.into();
+    e
+}
+
+#[test]
+fn a_frame_stacks_in_document_order_with_a_picture() {
+    // A frame made before the picture lies under it...
+    let below = Document {
+        elements: vec![named("frame", "frame"), named("image", "picture")],
+        ..Document::default()
+    };
+    assert_eq!(painted_ids(&below), ["frame", "picture"]);
+    // ...and brought to front, which moves it to the end, it lies over the picture.
+    let above = Document {
+        elements: vec![named("image", "picture"), named("frame", "frame")],
+        ..Document::default()
+    };
+    assert_eq!(painted_ids(&above), ["picture", "frame"]);
+}
+
+#[test]
+fn a_frame_with_only_a_fill_also_stacks_in_document_order() {
+    // With no outline the frame's fill alone is a wash, and a wash must not pin it under pictures.
+    let mut fill_only = named("frame", "frame");
+    fill_only.closed = true;
+    fill_only.style.stroke_width = 0.0;
+    fill_only.style.fill = "#eeebff".into();
+    let d = Document {
+        elements: vec![named("image", "picture"), fill_only],
+        ..Document::default()
+    };
+    assert_eq!(painted_ids(&d), ["picture", "frame"]);
+}
+
+#[test]
+fn a_frame_still_paints_before_the_elements_inside_it() {
+    let mut inside = named("rect", "inside");
+    inside.parent = Some("frame".into());
+    let d = Document {
+        elements: vec![inside, named("frame", "frame")],
+        ..Document::default()
+    };
+    assert_eq!(painted_ids(&d), ["frame", "inside"]);
+}
+
+#[test]
+fn colour_in_a_frame_paints_with_it_and_colour_outside_stays_under_it() {
+    // A solid colour with no outline: a wash.
+    let colour = |id: &str, parent: Option<&str>| {
+        let mut e = named("freehand", id);
+        e.closed = true;
+        e.style.stroke_width = 0.0;
+        e.style.fill = "#ff8800".into();
+        e.parent = parent.map(Into::into);
+        e
+    };
+    let mut frame = named("frame", "frame");
+    frame.style.fill = "#eeeeee".into();
+    let d = Document {
+        elements: vec![
+            colour("inside", Some("frame")),
+            frame,
+            colour("outside", None),
+        ],
+        ..Document::default()
+    };
+    assert_eq!(painted_ids(&d), ["outside", "frame", "inside"]);
 }
 
 #[test]
