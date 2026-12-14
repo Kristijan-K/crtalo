@@ -7,6 +7,7 @@ use super::super::{Service, private_dir};
 use super::dispatch::tool;
 use super::pause::testing as pause_test;
 use super::persistence::document_path;
+use super::window_leases::{editor_notice, folders_of, held_in, release_in, unix_now};
 use super::workspace::testing::set_clock;
 use crate::canvas_api::{script, script_ts};
 use serde_json::{Value, json};
@@ -686,6 +687,132 @@ fn cancelling_a_workspace_run_puts_its_draft_back_body(engine: &str) {
     .unwrap();
     assert_eq!(status["value"]["changed_elements"], 0, "{status}");
     assert_eq!(status["value"]["paused_run"], Value::Null);
+}
+
+#[test]
+fn a_run_paused_in_a_workspace_the_person_released_is_refused_on_resume_and_stays_cancellable() {
+    each_engine(
+        a_run_paused_in_a_workspace_the_person_released_is_refused_on_resume_and_stays_cancellable_body,
+    );
+}
+
+fn a_run_paused_in_a_workspace_the_person_released_is_refused_on_resume_and_stays_cancellable_body(
+    engine: &str,
+) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let begun = call(
+        &f.service,
+        "script",
+        json!({"code": format!("return crtalo.workspace.begin({{id: '{}', region: [0, 0, 600, 400]}})", f.id)}),
+    )
+    .unwrap();
+    let ws = begun["value"]["workspace"].as_str().unwrap().to_owned();
+    let waiting = call(
+        &f.service,
+        "script",
+        json!({"id": f.id, "workspace": ws, "code": "canvas.shapes({shapes: [{id: 'in-ws', kind: 'rect', at: [40, 200], box: [100, 60], label: 'In'}]}); await crtalo.ask({question: 'keep?'}); return 1"}),
+    )
+    .unwrap();
+    let run = waiting_run(&waiting);
+    // The person releases the workspace's lease in the window (the window writes it in the drawing's folder).
+    release_in(&[f.dir()], &ws, unix_now()).unwrap();
+
+    // The resume is refused by name before the program runs: nothing ran, nothing was saved.
+    let refused = f.resume(&run, json!("yes")).unwrap_err();
+    assert_eq!(refused["code"], "workspace_released", "{engine}: {refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("The person released this lease in the window"),
+        "{engine}: {refused}"
+    );
+    assert!(!f.ids().contains(&"in-ws".to_owned()), "{engine}");
+
+    // The run still waits, and runs.list says why.
+    let listed = f.runs();
+    let entry = listed
+        .iter()
+        .find(|r| r["run"] == run.as_str())
+        .unwrap_or_else(|| panic!("{engine}: the run still waits: {listed:?}"));
+    assert_eq!(
+        entry["last_refusal"]["code"], "workspace_released",
+        "{engine}: {entry}"
+    );
+
+    // It stays cancellable; the released workspace stays open until it is discarded, and the drawing is unchanged.
+    let cancelled = call(&f.service, "script", json!({"cancel": run})).unwrap();
+    assert_eq!(cancelled["cancelled"], true, "{engine}: {cancelled}");
+    assert!(f.runs().is_empty(), "{engine}");
+    assert!(!f.ids().contains(&"in-ws".to_owned()), "{engine}");
+    let status = call(
+        &f.service,
+        "script",
+        json!({"code": format!("return crtalo.workspace.status('{ws}')")}),
+    )
+    .unwrap();
+    assert_eq!(status["value"]["released"], true, "{engine}: {status}");
+    call(
+        &f.service,
+        "script",
+        json!({"code": format!("return crtalo.workspace.discard('{ws}')")}),
+    )
+    .unwrap();
+    let open = call(
+        &f.service,
+        "script",
+        json!({"code": "return crtalo.workspace.list()"}),
+    )
+    .unwrap();
+    assert!(!open.to_string().contains(&ws), "{engine}: {open}");
+}
+
+#[test]
+fn a_drawing_run_paused_in_its_implicit_workspace_is_no_lease_in_a_window_and_blocks_no_edit() {
+    each_engine(
+        a_drawing_run_paused_in_its_implicit_workspace_is_no_lease_in_a_window_and_blocks_no_edit_body,
+    );
+}
+
+fn a_drawing_run_paused_in_its_implicit_workspace_is_no_lease_in_a_window_and_blocks_no_edit_body(
+    engine: &str,
+) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let waiting = f
+        .draw("canvas.shapes({shapes: [{id: 'mid', kind: 'rect', at: [300, 40], box: [120, 80], label: 'Mid'}]}); await crtalo.ask({question: 'q'}); return 1")
+        .unwrap();
+    let run = waiting_run(&waiting);
+    let document = document_path(&f.dir());
+    let folders = folders_of(&f.root, &document);
+    assert_eq!(folders, vec![f.dir()], "{engine}");
+    // Its implicit workspace is unlocked: no window holds or shows it, and get_state lists no claim.
+    assert!(held_in(&folders, unix_now()).is_empty(), "{engine}");
+    assert!(editor_notice(&f.root, &document).is_none(), "{engine}");
+    let state = call(&f.service, "get_state", json!({"id": f.id})).unwrap();
+    assert!(
+        state["other_claims"].is_null()
+            || state["other_claims"].as_array().is_some_and(Vec::is_empty),
+        "{engine}: {state}"
+    );
+    // Nothing is blocked: a direct edit lands, and a locked workspace begins over the same area.
+    f.draw("canvas.shapes({shapes: [{id: 'direct', kind: 'rect', at: [40, 200], box: [100, 60], label: 'Direct'}]}); return 1")
+        .unwrap();
+    assert!(f.ids().contains(&"direct".to_owned()), "{engine}");
+    let begun = call(
+        &f.service,
+        "script",
+        json!({"code": format!("return crtalo.workspace.begin({{id: '{}', region: [0, 0, 600, 400]}})", f.id)}),
+    )
+    .unwrap();
+    assert!(begun["value"]["workspace"].is_string(), "{engine}: {begun}");
+    // The paused run still resumes and saves its shape.
+    let done = f.resume(&run, json!("yes")).unwrap();
+    assert_eq!(done["ok"], true, "{engine}: {done}");
+    assert!(f.ids().contains(&"mid".to_owned()), "{engine}");
 }
 
 #[test]

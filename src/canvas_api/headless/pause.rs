@@ -106,7 +106,8 @@ struct Parked {
 #[derive(Clone, Serialize, Deserialize)]
 struct Refusal {
     /// `conflict` (the drawing changed what the run changed), `library_conflict`, `memory_conflict`,
-    /// `checklist_conflict` or `spec_failed` (the checklist does not pass).
+    /// `checklist_conflict` or `spec_failed` (the checklist does not pass), or `workspace_released` (the person released
+    /// the run's workspace lease in the window, so the run cannot resume: cancel it).
     code: String,
     message: String,
     at: u64,
@@ -143,6 +144,25 @@ fn refused(folder: &Path, parked: &Parked, code: &str, message: String) -> Value
     answer.value["last_refusal"] = json!(refusal);
     answer.value["say"] = json!(say);
     answer.to_mcp()
+}
+
+/// The refusal for a waiting run whose workspace lease the person released in the window: nothing runs or saves,
+/// the run stays waiting, and the refusal is recorded on it (`last_refusal`), so `crtalo.runs.list` says why. None
+/// when the lease is still held.
+fn released_refusal(folder: &Path, parked: &Parked) -> Option<Value> {
+    let lease = workspace::read_lease(folder, &parked.workspace).ok()?;
+    if !lease.released {
+        return None;
+    }
+    Some(refused(
+        folder,
+        parked,
+        "workspace_released",
+        format!(
+            "{} Nothing ran.",
+            workspace::released_message(&parked.workspace)
+        ),
+    ))
 }
 
 /// A drawing run's script state when it began: the library, memory and checklist its final save merges onto, and the
@@ -708,6 +728,9 @@ pub(super) fn resume_call(s: &Service, args: &Value, client: &str) -> Result<Val
                 "Run {run} is going on now: wait for it, or cancel it with script {{\"cancel\": \"{run}\"}} once it has paused."
             )));
         }
+        if let Some(refusal) = released_refusal(&folder, &parked) {
+            return Err(refusal);
+        }
         // A state is resumed only by the engine that wrote it. The run stays waiting when this call would use the
         // other engine: the caller can run the resume on the engine that paused it, or cancel the run.
         let now = script::effective_engine();
@@ -775,6 +798,10 @@ pub(super) fn resume_call(s: &Service, args: &Value, client: &str) -> Result<Val
     let done = if parked.kind == "drawing" {
         finish_drawing(s, &drawing, &drawing_dir, &open, &parked, &outcome, &accept)?
     } else {
+        // The person may have released the lease while the program ran: nothing is saved then, and the run waits.
+        if let Some(refusal) = released_refusal(&drawing_dir, &parked) {
+            return Err(refusal);
+        }
         let mut answer = workspace::finish_run(s, &open, &program, &outcome)?;
         remove_files(&drawing_dir, &parked);
         answer.value["run"] = json!(parked.run);

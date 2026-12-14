@@ -318,6 +318,59 @@ fn a_background_run_answers_at_once_refuses_writes_while_it_runs_and_its_result_
 }
 
 #[test]
+fn reads_during_a_background_run_ignore_a_workspace_lease_the_person_released() {
+    use super::window_leases::{release_in, unix_now};
+    for engine in engines() {
+        scripting(engine);
+        let f = Fixture::new();
+        // A workspace holds a region, and the person releases its lease in the window.
+        let begun = run(
+            &f.service,
+            "script",
+            json!({"code": format!("return crtalo.workspace.begin({{id: '{}', region: [0, 0, 400, 400]}})", f.id)}),
+        )
+        .unwrap();
+        let ws = begun["value"]["workspace"].as_str().unwrap().to_owned();
+        release_in(&[f.dir()], &ws, unix_now()).unwrap();
+        let base = f.revision();
+
+        // A background run goes on in the drawing; reads answer from the saved drawing, and the released lease
+        // neither refuses them nor shows as a claim.
+        let held = testing::hold(&f.id);
+        let started = f.start_background(json!({
+            "revision": base,
+            "background": true,
+            "code": "canvas.shapes({shapes: [{id: 'bg1', kind: 'rect', at: [0, 0], box: [80, 50]}]}); return 7"
+        }));
+        assert_eq!(started["status"], "running", "{engine}: {started}");
+        let read = f
+            .script(json!({"revision": base, "code": "return [canvas.ids().length, canvas.inspect({}).findings.length]"}))
+            .unwrap();
+        assert_eq!(read["ok"], true, "{engine}: {read}");
+        assert_eq!(read["read_only"], true, "{engine}: {read}");
+        assert_eq!(read["busy_job"], f.id.as_str(), "{engine}: {read}");
+        assert_eq!(read["value"][0], 0, "{engine}: {read}");
+        let state = f.call("get_state", json!({})).unwrap();
+        assert!(
+            !said(&state["other_claims"]).contains(&ws),
+            "{engine}: a released lease is no claim: {state}"
+        );
+        assert_eq!(f.revision(), base, "{engine}: the reads kept the revision");
+        held.release();
+
+        // The run saves into the released area: the lease no longer holds it.
+        let done = f.finished();
+        assert_eq!(done["status"], "succeeded", "{engine}: {done}");
+        assert_eq!(done["result"]["revision"], base + 1, "{engine}: {done}");
+        assert!(
+            said(&f.call("get_state", json!({})).unwrap()).contains("bg1"),
+            "{engine}"
+        );
+        unscripted();
+    }
+}
+
+#[test]
 fn a_background_run_cancelled_with_keep_keeps_what_ran_and_with_rollback_restores_the_drawing() {
     for engine in engines() {
         scripting(engine);

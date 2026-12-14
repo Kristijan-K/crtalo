@@ -9441,6 +9441,52 @@ fn a_lease_that_expired_is_neither_shown_nor_honoured_and_a_file_change_drops_it
 }
 
 #[test]
+fn a_paused_drawing_runs_implicit_workspace_is_no_lease_in_the_window_and_blocks_no_edit() {
+    let root = lease_test_root("implicit");
+    let far = crate::service::window_leases::unix_now() + 1800;
+    let document = lease_on_disk(&root, [-10.0, -10.0, 300.0, 300.0], far);
+    // What the service writes for a drawing run's implicit workspace: the whole drawing, unlocked, held by its run.
+    let implicit = serde_json::json!({
+        "workspace": LEASED_WORKSPACE,
+        "base_revision": 1,
+        "area": {"kind": "whole"},
+        "locks": false,
+        "ttl_minutes": 30,
+        "created_at": 0,
+        "expires_at": far,
+        "running": false,
+        "run": "r_0123456789abcdef",
+    });
+    std::fs::write(
+        document
+            .parent()
+            .unwrap()
+            .join("workspaces")
+            .join(format!("{LEASED_WORKSPACE}.lease.json")),
+        implicit.to_string(),
+    )
+    .unwrap();
+    let mut s = state();
+    s.workspace_leases = crate::app::workspace_leases::WorkspaceLeases::in_root(root.clone());
+    s.file = Some(document);
+    s.tick_workspace_leases(Instant::now());
+    assert!(
+        s.workspace_leases.shown.is_empty(),
+        "no row in the AI panel and no frame on the canvas"
+    );
+    assert!(s.claims.iter().next().is_none(), "no claim is made");
+    let before = s.store.document.clone();
+    let mut inside = before.clone();
+    inside.elements.push(rect_at("mine", 40.0, 40.0));
+    assert!(
+        s.claim_refusal(&before, &inside).is_none(),
+        "an edit where the run's draft would land is not refused"
+    );
+    assert!(s.claim_message_at([50.0, 50.0]).is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_person_release_in_the_window_drops_the_hold_and_the_record_says_so() {
     let root = lease_test_root("release");
     let (mut s, document) = window_with_lease(&root, [-10.0, -10.0, 300.0, 300.0]);
