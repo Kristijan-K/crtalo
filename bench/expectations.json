@@ -974,6 +974,10 @@
         "op": "eq",
         "value": 1
       }
+    ],
+    "engines": [
+      "rust",
+      "ts"
     ]
   },
   "presentation-five-slides": {
