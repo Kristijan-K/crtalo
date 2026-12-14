@@ -3585,3 +3585,88 @@ fn a_selected_stamp_copy_shows_its_stamp_colours_and_reset_and_the_library_has_e
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A picture at the window's left edge, selected: its bar must not cover the style panel beside it.
+#[test]
+fn the_picture_bar_stays_clear_of_the_style_panel_at_the_left_edge() {
+    let mut s = state();
+    let mut picture = crate::scene::Element::new("image", 0.0, 200.0);
+    picture.id = "pic".into();
+    (picture.w, picture.h) = (240.0, 160.0);
+    picture.image = Some(crate::scene::ImageData {
+        asset: "sha256-0000000000000000000000000000000000000000000000000000000000000000.png".into(),
+        natural: [240.0, 160.0],
+        ..Default::default()
+    });
+    s.store.document.elements.push(picture);
+    s.selected = vec!["pic".into()];
+    let rt = rt_sized(s, 1000.0, 700.0);
+    let style = rect_of(&rt, "style-panel");
+    let bar = rect_of(&rt, "image-tools");
+    assert!(
+        !overlaps(style, bar),
+        "the picture bar {bar:?} covers the style panel {style:?}"
+    );
+    assert!(
+        bar[0] >= 0.0 && bar[0] + bar[2] <= 1000.0,
+        "the picture bar {bar:?} runs off the window"
+    );
+}
+
+/// Two palette-named colours of a selection: each name sits under its swatch in a cell of fixed
+/// width, cut short when long, so the names wrap to new lines instead of running into the panel's
+/// edge or each other.
+#[test]
+fn stamp_colour_names_are_cut_to_their_cells_and_wrap_inside_the_style_panel() {
+    use crate::scene::PaletteTags;
+    let mut s = state();
+    for (id, fill, colour, stroke) in [
+        (
+            "a",
+            "Primary brand blue for buttons",
+            "#1d4ed8",
+            Some("Ink"),
+        ),
+        ("b", "Accent", "#f59e0b", None),
+    ] {
+        let mut e = crate::scene::Element::new("rect", 100.0, 100.0);
+        e.id = id.into();
+        (e.w, e.h) = (60.0, 40.0);
+        e.style.fill = colour.into();
+        e.style.stroke = "#111827".into();
+        e.palette = Some(PaletteTags {
+            stamp: Some("Brand".into()),
+            fill: Some(fill.into()),
+            stroke: stroke.map(Into::into),
+            text: None,
+        });
+        s.store.document.elements.push(e);
+    }
+    s.selected = vec!["a".into(), "b".into()];
+    let rt = rt_sized(s, 1400.0, 900.0);
+    let panel = rect_of(&rt, "style-panel");
+    let cell = |name: &str| {
+        rect_of(
+            &rt,
+            &format!("stamp-colour-name-{}", crate::stamps::slug_of(name)),
+        )
+    };
+    let long = cell("Primary brand blue for buttons");
+    let ink = cell("Ink");
+    let accent = cell("Accent");
+    for (name, r) in [("long", long), ("Ink", ink), ("Accent", accent)] {
+        assert!(r[2] <= 64.5, "{name} cell {r:?} is wider than its cell");
+        assert!(
+            r[0] >= panel[0] && r[0] + r[2] <= panel[0] + panel[2],
+            "{name} cell {r:?} runs past the style panel {panel:?}"
+        );
+    }
+    assert!(
+        !overlaps(long, ink) && !overlaps(ink, accent) && !overlaps(long, accent),
+        "names run into each other: {long:?} {ink:?} {accent:?}"
+    );
+    assert!(
+        (long[1] - ink[1]).abs() < 0.5,
+        "two swatches share a line when the panel has room: {long:?} {ink:?}"
+    );
+}

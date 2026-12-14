@@ -36,7 +36,10 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
     let edited = picture.image.as_ref().is_some_and(|data| {
         data.crop.is_some() || !data.redact.is_empty() || data.spotlight.is_some()
     });
-    let x = anchor[0].min(w - WIDTH - 8.0).max(8.0);
+    // Kept between the open side panels, so the bar never covers the style panel (its Colours and
+    // Convert to shapes) or a panel on the right, even when the picture sits at the window's edge.
+    let (left, right) = super::region_bar::clear_span(s, w, p);
+    let x = anchor[0].clamp(left, (right - WIDTH).max(left));
     // Above the picture when there is room under the title bar, else just below it.
     let bottom = s.world_to_screen(picture.x, picture.y + picture.h)[1];
     let y = if anchor[1] - CLEARANCE >= ABOVE_CHROME {

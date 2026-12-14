@@ -129,7 +129,12 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                                 .padding(8.0)
                                 .radius(6.0)
                                 .fill(p.wash),
-                        ),
+                        )
+                        .child(hex_preview(
+                            format!("stamp-palette-swatch-{i}"),
+                            &colour.text,
+                            p,
+                        )),
                 );
             }
             body.child(
@@ -441,6 +446,28 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         body
     });
     shade
+}
+
+/// The colour a hex field's text names, as the swatch beside it shows it. `None` when the text is
+/// not a colour (still being typed, or wrong), so its swatch stays empty.
+fn typed_colour(text: &str) -> Option<rune::Color> {
+    crate::app::style::hex_value(text).and_then(|value| rune::color::hex(&value))
+}
+
+/// A small swatch beside a stamp colour's hex field, in the same size and corner as the other
+/// swatches: the colour as it is typed now, or an empty outlined square when it is not a colour.
+fn hex_preview(key: String, text: &str, p: &Palette) -> El {
+    let mut swatch = el()
+        .key(key)
+        .w(20.0)
+        .h(20.0)
+        .radius(6.0)
+        .border(1.0, p.border)
+        .label("Colour preview");
+    if let Some(colour) = typed_colour(text) {
+        swatch = swatch.fill(colour);
+    }
+    swatch
 }
 
 /// A compact, consistently sized picker with all component choices and an obvious way out.
@@ -2111,5 +2138,34 @@ mod settings_tests {
         click(&mut rt, "settings-shortcuts");
         assert_eq!(rt.state.modal, Modal::Help);
         assert!(has(&rt, "help-dialog"));
+    }
+
+    #[test]
+    fn each_stamp_colour_row_has_a_swatch_showing_the_colour_typed_in_its_hex_field() {
+        use super::typed_colour;
+        use rune::TextEdit;
+        assert!(typed_colour("#111827").is_some());
+        assert!(
+            typed_colour("111827").is_some(),
+            "bare hex digits are read as a colour"
+        );
+        assert!(
+            typed_colour("#11z").is_none(),
+            "text that is not a colour has an empty swatch"
+        );
+        assert!(typed_colour("").is_none());
+
+        let mut s = state();
+        s.modal = Modal::StampPalette;
+        s.stamp_palette_edit = vec![
+            (TextEdit::new("Ink"), TextEdit::new("#111827")),
+            (TextEdit::new("Typo"), TextEdit::new("#11z")),
+        ];
+        let rt = rt_sized(s, 1200.0, 1600.0);
+        assert!(has(&rt, "stamp-palette-swatch-0"), "a colour gets a swatch");
+        assert!(
+            has(&rt, "stamp-palette-swatch-1"),
+            "a colour still being typed keeps its (empty) swatch"
+        );
     }
 }
