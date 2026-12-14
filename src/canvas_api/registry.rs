@@ -403,8 +403,10 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         // Reads the drawing and saves a stamp file: the drawing itself is not edited.
         revision: Revision::ReadOnly,
-        // Not scriptable: the TypeScript engine's bundled tool list (dist/engine.mjs) would need
-        // a rebuild to add it. Full-profile clients call it directly.
+        // Not a canvas.* binding: it saves a stamp file outside the drawing, and a drawing run's
+        // rollback must never claim to have undone that. It is the crtalo.stamp_add service function,
+        // called in a service-level run (SERVICE_FUNCTIONS). The engines get their tool list with every
+        // run, so a canvas binding would need no rebuild; the rule is the effect.
         script: ScriptBinding::NotScriptable,
         compact: false,
         legacy: false,
@@ -489,7 +491,8 @@ pub const ENTRIES: &[Entry] = &[
         draft: Some(finish_entry),
         headless: HeadlessRoute::Draft,
         revision: Revision::EditOptional,
-        script: ScriptBinding::NotScriptable,
+        // canvas.finish is a check in a headless run and the terminal step of an editor or live run.
+        script: ScriptBinding::Tool,
         compact: true,
         legacy: false,
     },
@@ -585,7 +588,8 @@ pub const ENTRIES: &[Entry] = &[
         draft: Some(generate::generate_image),
         headless: HeadlessRoute::None,
         revision: Revision::Edit,
-        script: ScriptBinding::NotScriptable,
+        // Generation is granted by the host: a scoped script reaches it only in the editor agent's run.
+        script: ScriptBinding::Tool,
         compact: false,
         legacy: false,
     },
@@ -609,7 +613,7 @@ pub const ENTRIES: &[Entry] = &[
         draft: Some(set_mode_entry),
         headless: HeadlessRoute::None,
         revision: Revision::Own,
-        script: ScriptBinding::NotScriptable,
+        script: ScriptBinding::Tool,
         compact: false,
         legacy: false,
     },
@@ -673,16 +677,18 @@ pub const ENTRIES: &[Entry] = &[
         compact: true,
         legacy: false,
     },
+    // Not advertised in any profile: discovery moved into JavaScript (canvas.help, script_checks.rs).
+    // The entry stays so the reference table and the reference answer still describe it.
     Entry {
         name: "tool_reference",
         schema: schema::tool_reference_tool,
-        profiles: HEADLESS,
+        profiles: &[],
         modes: 0,
         draft: None,
         headless: HeadlessRoute::Reference,
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: true,
+        compact: false,
         legacy: false,
     },
 ];
@@ -691,6 +697,105 @@ pub const ENTRIES: &[Entry] = &[
 /// that are not MCP tools but travel through the same registry-checked
 /// dispatch. `erase` deletes through `revise`; the rest read the draft.
 pub const SCRIPT_EXTRAS: &[&str] = &["erase", "state", "element", "ids", "query"];
+
+/// Whether a service function changes anything outside the drawing.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Effect {
+    /// Reads only (a catalogue, a job's state, a stamp listing, a reference file). Any run may call it.
+    ReadOnly,
+    /// Writes a file, a drawing, a job or a window, or applies a preview. A drawing run refuses it:
+    /// its rollback could not undo the outside change, so it runs in its own service-level script.
+    Outside,
+}
+
+/// One service function a program calls as `crtalo.<js>(args)`: the registry tool whose handler answers
+/// it, its arguments as that tool takes them, and its effect. Dotted names nest (`preview.apply` is
+/// `crtalo.preview.apply`). The engines bind every name with every run (`services`).
+pub struct ServiceFn {
+    pub js: &'static str,
+    pub tool: &'static str,
+    pub effect: Effect,
+}
+
+/// The service functions. `preview.discard` is `apply_preview` with `discard: true`, and `skill` takes
+/// a file name (or `{file}`), as `read_skill` does.
+pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
+    ServiceFn {
+        js: "open",
+        tool: "canvas_open",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "list",
+        tool: "list",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "import_copy",
+        tool: "import_copy",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "create_drawing",
+        tool: "create_drawing",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "job",
+        tool: "get_drawing",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "wait",
+        tool: "wait",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "export",
+        tool: "export",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "open_in_editor",
+        tool: "open_in_editor",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "preview.apply",
+        tool: "apply_preview",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "preview.discard",
+        tool: "apply_preview",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "stamps",
+        tool: "stamps",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "stamp_add",
+        tool: "stamp_add",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "skill",
+        tool: "read_skill",
+        effect: Effect::ReadOnly,
+    },
+];
+
+/// The service function names a run binds, in table order (`crtalo.<name>`, dotted for nested ones).
+pub fn service_names() -> Vec<&'static str> {
+    SERVICE_FUNCTIONS.iter().map(|f| f.js).collect()
+}
+
+/// The service function called `js`, if there is one.
+pub fn service_fn(js: &str) -> Option<&'static ServiceFn> {
+    SERVICE_FUNCTIONS.iter().find(|f| f.js == js)
+}
 
 /// The entry for a tool name, if one is registered.
 pub fn find(name: &str) -> Option<&'static Entry> {
@@ -714,6 +819,7 @@ pub fn editor_names() -> Vec<&'static str> {
 }
 
 /// The legacy editor tools (`canvas_*`).
+#[cfg(test)]
 pub fn legacy_names() -> Vec<&'static str> {
     ENTRIES
         .iter()
@@ -759,42 +865,124 @@ pub fn script_callable(name: &str) -> bool {
     script_names().contains(&name) || SCRIPT_EXTRAS.contains(&name)
 }
 
-/// The environment value that asks for the compact MCP profile.
+/// The environment value that picks the MCP surface (see [`Surface`]).
 pub const COMPACT_ENV: &str = "CRTALO_MCP_PROFILE";
 
+/// Which tools a server lists and accepts. `Script`, the default, lists and accepts only `script`:
+/// every drawing action is a JavaScript function inside it (`canvas.<tool>`, `crtalo.<fn>`). `Full`
+/// and `Compact` are the earlier direct surfaces, kept for tests and the bench, reached only by an
+/// explicit `CRTALO_MCP_PROFILE=full` or `compact`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Surface {
+    Script,
+    Compact,
+    Full,
+}
+
+impl Surface {
+    fn key(self) -> u8 {
+        match self {
+            Surface::Script => 0,
+            Surface::Compact => 1,
+            Surface::Full => 2,
+        }
+    }
+}
+
+/// The surface a `CRTALO_MCP_PROFILE` value selects: `full` and `compact` select those, and anything
+/// else (unset, empty, `script`) selects the script-only surface.
+pub fn surface_of(setting: &str) -> Surface {
+    match setting.trim().to_ascii_lowercase().as_str() {
+        "full" => Surface::Full,
+        "compact" => Surface::Compact,
+        _ => Surface::Script,
+    }
+}
+
 #[cfg(not(test))]
-fn compact_setting() -> String {
-    std::env::var(COMPACT_ENV)
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase()
+fn surface_setting() -> String {
+    std::env::var(COMPACT_ENV).unwrap_or_default()
 }
 
 #[cfg(test)]
 thread_local! {
-    static FORCED_COMPACT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    static FORCED_SURFACE: std::cell::Cell<Option<Surface>> = const { std::cell::Cell::new(None) };
 }
 
-/// Tests: force the compact setting on this thread (None restores the env).
+/// Tests: force the surface on this thread (None restores the environment; with neither a forced
+/// surface nor a setting, tests run the full surface the existing suites were written against).
+#[cfg(test)]
+pub fn force_surface(surface: Option<Surface>) {
+    FORCED_SURFACE.with(|f| f.set(surface));
+}
+
+/// Tests: a surface pinned on this thread until the guard is dropped, which then restores the
+/// previous forced choice. The skill validator and the example replays pin the full surface, the
+/// one whose tool list they check.
+#[cfg(test)]
+pub(crate) struct PinnedSurface(Option<Surface>);
+
+#[cfg(test)]
+pub(crate) fn pin_surface(surface: Surface) -> PinnedSurface {
+    let previous = FORCED_SURFACE.with(std::cell::Cell::get);
+    force_surface(Some(surface));
+    PinnedSurface(previous)
+}
+
+#[cfg(test)]
+impl Drop for PinnedSurface {
+    fn drop(&mut self) {
+        force_surface(self.0);
+    }
+}
+
+/// Tests: force the compact setting on this thread (`true` is the compact surface, `false` the full one).
 #[cfg(test)]
 pub fn force_compact(on: Option<bool>) {
-    FORCED_COMPACT.with(|f| f.set(on));
+    force_surface(on.map(|on| if on { Surface::Compact } else { Surface::Full }));
 }
 
 #[cfg(test)]
-fn compact_setting() -> String {
-    if let Some(on) = FORCED_COMPACT.with(std::cell::Cell::get) {
-        return if on { "compact".into() } else { "full".into() };
+fn surface_setting() -> String {
+    match FORCED_SURFACE.with(std::cell::Cell::get) {
+        Some(Surface::Compact) => "compact".into(),
+        Some(Surface::Full) => "full".into(),
+        Some(Surface::Script) => "script".into(),
+        None => std::env::var(COMPACT_ENV).unwrap_or_else(|_| "full".into()),
     }
-    std::env::var(COMPACT_ENV)
-        .unwrap_or_default()
-        .trim()
-        .to_ascii_lowercase()
+}
+
+/// The surface in effect for this process.
+pub fn surface() -> Surface {
+    surface_of(&surface_setting())
 }
 
 /// The compact profile was asked for (`CRTALO_MCP_PROFILE=compact`).
 pub fn compact_requested() -> bool {
-    compact_setting() == "compact"
+    surface() == Surface::Compact
+}
+
+/// The one tool a script-only server lists and accepts.
+pub const SCRIPT_TOOL: &str = "script";
+
+/// The refusal for a direct tool call on the script-only surface: every name but `script`, including
+/// names a client holds from an earlier cached list. None when the call may proceed (always, on the
+/// full and compact surfaces). The message names the JavaScript form of the call.
+pub fn direct_refusal(name: &str) -> Option<String> {
+    if surface() != Surface::Script || name == SCRIPT_TOOL {
+        return None;
+    }
+    let how = match SERVICE_FUNCTIONS.iter().find(|f| f.tool == name) {
+        Some(function) => format!("crtalo.{}(args)", function.js),
+        None if name.starts_with("canvas_") => format!(
+            "canvas.{}(args) for the drawing tool it names",
+            name.trim_start_matches("canvas_")
+        ),
+        None => format!("canvas.{name}(args)"),
+    };
+    Some(format!(
+        "Crtalo is script-only: call script with JavaScript, e.g. canvas.<tool>(...) / crtalo.<fn>(...). {name} is not a tool on this server; write it as {how} inside a script call."
+    ))
 }
 
 /// Whether the compact profile is in effect for a profile. It is a headless
@@ -927,6 +1115,11 @@ fn render(entry: &Entry, profile: Profile, mut def: ToolDef) -> Value {
 /// MCP tool definitions for one server, with the compact profile applied
 /// when it is in effect for the headless server.
 pub fn tools(profile: Profile) -> Vec<Value> {
+    if surface() == Surface::Script {
+        // One tool, always: with scripting off it still lists, and every call fails closed.
+        let entry = find(SCRIPT_TOOL).expect("the script tool is registered");
+        return vec![render(entry, profile, (entry.schema)(profile))];
+    }
     build(
         profile,
         BuildOpts {
@@ -993,14 +1186,13 @@ pub fn full_fingerprint(profile: Profile) -> String {
 struct ListFacts {
     advertised_names: Vec<String>,
     advertised_hash: String,
-    full_names: Vec<String>,
     full_hash: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct FactsKey {
     profile: u8,
-    compact: bool,
+    surface: u8,
     script: bool,
 }
 
@@ -1014,7 +1206,7 @@ fn list_facts(profile: Profile) -> ListFacts {
             Profile::Editor => 1,
             Profile::Live => 2,
         },
-        compact: compact_effective(profile),
+        surface: surface().key(),
         script: script_listed(profile),
     };
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -1029,7 +1221,6 @@ fn list_facts(profile: Profile) -> ListFacts {
         advertised_hash: hash_tools(&advertised),
         full_hash: hash_tools(&full),
         advertised_names: tool_names(&advertised),
-        full_names: tool_names(&full),
     };
     if let Ok(mut held) = cache.lock() {
         held.insert(key, facts.clone());
@@ -1182,12 +1373,11 @@ pub fn capabilities(profile: Profile, mode: Mode) -> Value {
         "connection_profile": profile_name,
         "mode": mode.name(),
         "mcp": {
-            "profile": if compact_effective(profile) { "compact" } else { "full" },
+            "profile": mcp_profile(profile),
             "compact_requested": compact_requested(),
             "fingerprint": facts.advertised_hash,
             "full_fingerprint": facts.full_hash,
             "tools": facts.advertised_names,
-            "full_tools": facts.full_names,
         },
         "script": {
             "enabled": usable,
@@ -1205,6 +1395,9 @@ pub fn capabilities(profile: Profile, mode: Mode) -> Value {
             "bound_tools": engine_tool_names(),
             "allowed_tools": script_allowed_tools(profile, mode),
             "extras": SCRIPT_EXTRAS,
+            // crtalo.<name>(args): the service functions, and the run scopes they are offered in.
+            "services": service_names(),
+            "functions": script_functions(),
         },
         "persistence": {
             "kind": match profile {
@@ -1225,6 +1418,29 @@ pub fn capabilities(profile: Profile, mode: Mode) -> Value {
             "get_state_page_bytes": super::query::PAGE_BYTES,
             "get_state_page_limit": 1000,
         },
+    })
+}
+
+/// The `mcp.profile` a capabilities answer names: the surface, with the compact fallback applied.
+fn mcp_profile(profile: Profile) -> &'static str {
+    match surface() {
+        Surface::Script => "script",
+        _ if compact_effective(profile) => "compact",
+        _ => "full",
+    }
+}
+
+/// Every JavaScript function a program has, by its namespace, derived from the registry: `canvas`
+/// (the bound tools and shorthands), `layout` (the geometry helpers) and `crtalo` (the services).
+pub fn script_functions() -> Value {
+    let mut layout = vec!["row", "column", "grid", "center"];
+    layout.extend(super::script_layout::NAMES.iter().copied());
+    let mut canvas = script_names();
+    canvas.extend(SCRIPT_EXTRAS.iter().copied());
+    json!({
+        "canvas": canvas,
+        "layout": layout,
+        "crtalo": service_names(),
     })
 }
 
@@ -1249,12 +1465,11 @@ pub fn overlay_live_gateway(caps: &mut Value, gateway_enabled: bool) {
     let facts = list_facts(Profile::Headless);
     caps["connection_profile"] = json!("headless");
     caps["mcp"] = json!({
-        "profile": if compact_effective(Profile::Headless) { "compact" } else { "full" },
+        "profile": mcp_profile(Profile::Headless),
         "compact_requested": compact_requested(),
         "fingerprint": facts.advertised_hash,
         "full_fingerprint": facts.full_hash,
         "tools": facts.advertised_names,
-        "full_tools": facts.full_names,
     });
     let Some(script) = caps["script"].as_object_mut() else {
         return;
@@ -1507,16 +1722,19 @@ mod tests {
         ] {
             assert!(names.contains(&expected), "canvas.{expected} missing");
         }
+        // finish, set_mode and generate_image are drawing actions a script calls (the editor
+        // agent's terminal step, mode and picture); the rest are not canvas.* functions.
+        for name in ["finish", "set_mode", "generate_image", "get_state"] {
+            assert!(names.contains(&name), "canvas.{name} must be scriptable");
+        }
         for excluded in [
-            "finish",
             "canvas_open",
             "export",
             "script",
-            "generate_image",
             "read_skill",
-            "set_mode",
             "apply_preview",
             "tool_reference",
+            "stamp_add",
         ] {
             assert!(
                 !names.contains(&excluded),
@@ -1555,7 +1773,6 @@ mod tests {
                 "create_drawing",
                 "get_drawing",
                 "script",
-                "tool_reference"
             ]
         );
         for entry in ENTRIES.iter().filter(|e| advertised(e, Profile::Headless)) {
@@ -1596,7 +1813,8 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(names.len(), 16, "{names:?}");
+        assert_eq!(names.len(), 15, "{names:?}");
+        assert!(!names.contains(&"tool_reference".to_owned()), "{names:?}");
         for expected in [
             "canvas_open",
             "import_copy",
@@ -1613,7 +1831,6 @@ mod tests {
             "apply_preview",
             "create_drawing",
             "get_drawing",
-            "tool_reference",
         ] {
             assert!(names.contains(&expected.to_owned()), "{expected}");
         }
@@ -1753,6 +1970,75 @@ mod tests {
         assert_eq!(
             listed, wanted,
             "protocol.ts TOOLS drifted from the registry"
+        );
+    }
+
+    #[test]
+    fn typescript_default_service_list_matches_the_registry() {
+        // protocol.ts keeps a SERVICES fallback for runs sent without a services list; it must
+        // be the registry's service names (the run itself carries them).
+        let path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("script-engine/src/protocol.ts");
+        let text = std::fs::read_to_string(&path).expect("protocol.ts");
+        let start = text
+            .find("export const SERVICES")
+            .expect("SERVICES in protocol.ts");
+        let end = text[start..].find("] as const").expect("SERVICES list end") + start;
+        let list = &text[start..end];
+        let mut listed: Vec<String> = list
+            .split('"')
+            .skip(1)
+            .step_by(2)
+            .map(str::to_owned)
+            .collect();
+        let mut wanted: Vec<String> = service_names().iter().map(|n| n.to_string()).collect();
+        listed.sort();
+        wanted.sort();
+        assert_eq!(
+            listed, wanted,
+            "protocol.ts SERVICES drifted from the registry"
+        );
+    }
+
+    #[test]
+    fn every_service_function_is_answered_by_a_registered_tool() {
+        for function in SERVICE_FUNCTIONS {
+            assert!(
+                find(function.tool).is_some(),
+                "crtalo.{} names {} which is not registered",
+                function.js,
+                function.tool
+            );
+        }
+        // A tool may serve several functions (apply_preview serves two), never the same name twice.
+        let names = service_names();
+        for (index, name) in names.iter().enumerate() {
+            assert!(!names[..index].contains(name), "{name} twice");
+        }
+    }
+
+    #[test]
+    fn the_script_only_surface_refuses_every_direct_name_but_script() {
+        force_surface(Some(Surface::Script));
+        assert!(direct_refusal("script").is_none());
+        for name in [
+            "draw",
+            "canvas_open",
+            "get_drawing",
+            "tool_reference",
+            "canvas_apply_patch",
+        ] {
+            let message = direct_refusal(name).unwrap_or_else(|| panic!("{name} allowed"));
+            assert!(message.starts_with("Crtalo is script-only"), "{message}");
+        }
+        let open = direct_refusal("canvas_open").unwrap();
+        assert!(open.contains("crtalo.open(args)"), "{open}");
+        let draw = direct_refusal("draw").unwrap();
+        assert!(draw.contains("canvas.draw(args)"), "{draw}");
+        force_surface(None);
+        assert!(
+            direct_refusal("draw").is_none(),
+            "the full test surface offers direct tools"
         );
     }
 }

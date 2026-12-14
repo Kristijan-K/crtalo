@@ -21,32 +21,30 @@ use serde_json::{Value, json};
 /// is refused here, by name, rather than reaching a handler the client was
 /// never shown.
 pub(crate) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Option<Value> {
+    // On the script-only surface every name but `script` is refused by name, cached lists included.
+    if let Some(message) = canvas_api::registry::direct_refusal(name) {
+        return Some(failure(message));
+    }
     let entry = canvas_api::registry::find(name)?;
     if !canvas_api::registry::advertised(entry, canvas_api::Profile::Headless) {
         return None;
     }
     if canvas_api::registry::compact_effective(canvas_api::Profile::Headless) && !entry.compact {
         return Some(result(Err(failure(format!(
-            "{name} is not offered in the compact MCP profile; call it through script as canvas.{name}(...), or read its full schema with tool_reference"
+            "{name} is not offered in the compact MCP profile; call it through script as canvas.{name}(...)"
         )))));
     }
     Some(match entry.headless {
-        canvas_api::registry::HeadlessRoute::Session(kind) => result(match kind {
-            canvas_api::registry::SessionKind::Open => open(s, args, client),
-            canvas_api::registry::SessionKind::List => list(s, args),
-            canvas_api::registry::SessionKind::Stamps => stamps(args, crate::stamps::dir()),
-            canvas_api::registry::SessionKind::Wait => wait(s, args),
-            canvas_api::registry::SessionKind::OpenInEditor => open_editor(s, args),
-            canvas_api::registry::SessionKind::Export => export(s, args),
-            canvas_api::registry::SessionKind::ImportCopy => import_copy(s, args),
-            canvas_api::registry::SessionKind::ApplyPreview => preview::apply_preview_call(s, args),
-        }),
+        canvas_api::registry::HeadlessRoute::Session(kind) => {
+            result(session(s, kind, args, client))
+        }
         canvas_api::registry::HeadlessRoute::Draft => result(drawing_call(s, name, args)),
         canvas_api::registry::HeadlessRoute::Script => {
             if script::enabled() {
-                result(script_call(s, args))
+                result(script_call(s, args, client))
             } else {
-                return None;
+                // Fails closed with the reason: the script tool stays listed, and no direct tool is offered instead.
+                result(Err(failure(SCRIPT_OFF)))
             }
         }
         canvas_api::registry::HeadlessRoute::Reference => result(tool_reference(args)),
@@ -54,6 +52,30 @@ pub(crate) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Op
         canvas_api::registry::HeadlessRoute::Service
         | canvas_api::registry::HeadlessRoute::None => return None,
     })
+}
+
+/// The answer of a script call while scripting is off in this process (CRTALO_SCRIPT is an off value).
+pub(crate) const SCRIPT_OFF: &str = "Scripting is turned off on this computer: CRTALO_SCRIPT is set to an off value (0, false, off or no). Nothing was run or changed. Unset CRTALO_SCRIPT, or set it to 1, and restart the service to run JavaScript drawing programs.";
+
+/// One session action of the service (a catalogue, job, export or preview action). The MCP
+/// `tool_as` route and the `crtalo.<name>` script functions both answer through here.
+pub(super) fn session(
+    s: &Service,
+    kind: canvas_api::registry::SessionKind,
+    args: &Value,
+    client: &str,
+) -> Result<Value, Value> {
+    use canvas_api::registry::SessionKind;
+    match kind {
+        SessionKind::Open => open(s, args, client),
+        SessionKind::List => list(s, args),
+        SessionKind::Stamps => stamps(args, crate::stamps::dir()),
+        SessionKind::Wait => wait(s, args),
+        SessionKind::OpenInEditor => open_editor(s, args),
+        SessionKind::Export => export(s, args),
+        SessionKind::ImportCopy => import_copy(s, args),
+        SessionKind::ApplyPreview => preview::apply_preview_call(s, args),
+    }
 }
 
 /// The `tool_reference` discovery tool: the registry's full reference,
@@ -107,7 +129,7 @@ pub(super) fn split_id(args: &Value) -> Result<(String, Value), Value> {
     Ok((id, Value::Object(map)))
 }
 
-fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
+pub(super) fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     let (id, mut rest) = split_id(args)?;
     // A preview never reaches a live window or the tool parsers: it is refused for
     // non-editing tools here, refused for live drawings in preview::drawing_preview,

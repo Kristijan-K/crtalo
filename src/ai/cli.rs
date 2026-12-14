@@ -182,7 +182,15 @@ fn claude(launch: &Launch) -> Result<Invocation, String> {
     .map(str::to_owned)
     .into();
     args.push(config_path.to_string_lossy().into_owned());
-    args.extend(["--allowedTools", "mcp__crtalo", "--append-system-prompt"].map(str::to_owned));
+    // The editor agent's one tool: script (every drawing action is a function inside it).
+    args.extend(
+        [
+            "--allowedTools",
+            "mcp__crtalo__script",
+            "--append-system-prompt",
+        ]
+        .map(str::to_owned),
+    );
     args.push(launch.system.clone());
     args.push(
         if launch.follow_up {
@@ -648,7 +656,7 @@ mod tests {
             ("--output-format", "stream-json"),
             ("--input-format", "stream-json"),
             ("--tools", ""),
-            ("--allowedTools", "mcp__crtalo"),
+            ("--allowedTools", "mcp__crtalo__script"),
             ("--session-id", "11111111-2222-3333-4444-555555555555"),
             ("--model", "sonnet"),
         ] {

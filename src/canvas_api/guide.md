@@ -4,6 +4,8 @@ Coordinates are world units: x grows right, y grows down. The page is usually 12
 
 The crtalo skill (`crtalo://skill/SKILL.md`) has the full workflow, diagrams, architecture and worked examples.
 
+Tools below are `canvas.<tool>(args)` calls inside `script`.
+
 ## The order of work
 
 In short: sketch, ink, colour, then shade and highlights.

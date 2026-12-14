@@ -40,6 +40,7 @@ mod schema;
 pub mod scoped_script;
 pub mod script;
 pub(crate) mod script_layout;
+pub(crate) mod script_service;
 pub(crate) mod script_ts;
 pub mod segments;
 mod shapes;
@@ -74,6 +75,7 @@ pub enum Profile {
 /// Every editing tool of the editor agent, whatever its working mode. Session tools (canvas_open,
 /// list, export and so on) are not here: the editor works on the drawing already open in the window.
 /// `read_skill` and `set_mode` belong to the agent itself. Derived from the registry.
+#[cfg(test)]
 pub fn editor_tools() -> Vec<&'static str> {
     registry::editor_names()
 }
@@ -395,6 +397,12 @@ pub trait Host {
     /// Generates or edits an image with an image model, returning encoded image bytes.
     fn generate_image(&mut self, _request: &GenerateImageRequest) -> Result<Vec<u8>, String> {
         Err("Image generation is not available here".into())
+    }
+    /// `crtalo.<name>(args)`, a service function of the run (registry::SERVICE_FUNCTIONS), answered
+    /// with its value or the message the program throws. Only the hosts that a run's scope allows
+    /// answer; the default answers none.
+    fn service(&mut self, name: &str, _args: &Value) -> Result<Value, String> {
+        Err(format!("crtalo.{name} is not available in this run"))
     }
 }
 

@@ -219,17 +219,12 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/crtalo")
     }
 
+    /// One headless tool's definition on the explicit full surface, which the skill's examples are
+    /// checked against (the script-only default lists just `script`). Scripting is forced on for
+    /// this thread so the script definition is listed whatever the environment says.
     fn headless_tool(name: &str) -> Option<Value> {
-        let found = tools(Profile::Headless)
-            .into_iter()
-            .find(|tool| tool["name"] == name);
-        if found.is_some() || name != "script" {
-            return found;
-        }
-        // The script tool is listed only while CRTALO_SCRIPT is on (off by
-        // default), but script examples must still schema-check in a plain
-        // `cargo test`: borrow its definition with scripting forced on for
-        // this thread, then hand the setting back.
+        let _surface =
+            crate::canvas_api::registry::pin_surface(crate::canvas_api::registry::Surface::Full);
         crate::canvas_api::script::force_enabled(Some(true));
         let found = tools(Profile::Headless)
             .into_iter()
@@ -461,6 +456,8 @@ mod tests {
 
     #[test]
     fn tools_md_documents_every_tool_and_argument() {
+        let _surface =
+            crate::canvas_api::registry::pin_surface(crate::canvas_api::registry::Surface::Full);
         let doc = file("tools.md").expect("tools.md").text;
         // Check the script tool's section too, even though a default server
         // (and a plain `cargo test`) runs with scripting off: force it on
@@ -620,6 +617,8 @@ mod tests {
                             clear_memory: has_clear("memory"),
                             clear_library: has_clear("library"),
                             clear_declarations: has_clear("declarations"),
+                            service: false,
+                            read_only: false,
                             key: name.to_owned(),
                             keep,
                         };
@@ -728,6 +727,8 @@ mod tests {
         ] {
             assert!(text.contains(word), "instructions do not mention {word}");
         }
-        assert!(text.len() < 1_600, "{} bytes", text.len());
+        // The script-only instructions carry the forms of every call, so they are longer than the
+        // old direct-tool text; the budget keeps them to one screen of guidance.
+        assert!(text.len() < 2_000, "{} bytes", text.len());
     }
 }

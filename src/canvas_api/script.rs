@@ -53,14 +53,22 @@ pub const MAX_CAUGHT_ERRORS: usize = 50;
 /// Stack for the worker thread that runs the interpreter.
 const WORKER_STACK: usize = 16 << 20;
 
-/// Whether `CRTALO_SCRIPT` turns the tool on (`1`, `true` or `on`).
+/// Whether scripting is on: it is, unless `CRTALO_SCRIPT` is set to an explicit off value (`0`,
+/// `false`, `off` or `no`). Unset, or any other value, is on.
 pub fn enabled() -> bool {
     #[cfg(test)]
     if let Some(on) = FORCED.with(std::cell::Cell::get) {
         return on;
     }
-    std::env::var("CRTALO_SCRIPT")
-        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"))
+    !std::env::var("CRTALO_SCRIPT").is_ok_and(|v| is_off_value(&v))
+}
+
+/// Whether a `CRTALO_SCRIPT` value is an explicit off value.
+pub fn is_off_value(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "no"
+    )
 }
 
 #[cfg(test)]
@@ -123,6 +131,14 @@ pub struct Context {
     /// Drop the saved top-level declarations, as `reset` does. Kept separate so a caller can
     /// ask for it by name (`clear: ["declarations"]`) distinctly from a plain reset.
     pub clear_declarations: bool,
+    /// A service-level run: no drawing. The program gets `crtalo` and `layout` but no `canvas` and no
+    /// `memory`, and the draft it is given is a placeholder that nothing may change
+    /// (docs/next/script-workspaces.md section 2.2). False for every drawing run.
+    pub service: bool,
+    /// A drawing run that read the drawing but may not change it: the call named a stale revision,
+    /// so the program reads the current drawing and every tool that changes it is refused. Its
+    /// caller saves nothing. False for every other run.
+    pub read_only: bool,
 }
 
 /// What one run did.
@@ -305,12 +321,15 @@ fn run_with(
     };
     let memory = Arc::new(Mutex::new(initial_memory));
     let (requests, inbox) = mpsc::channel::<Request>();
-    let mut progress = Progress::default();
+    let mut progress = Progress::for_run(context.service, context.read_only);
     let kept = memory.clone();
+    let service = context.service;
     let finished = thread::scope(|scope| {
         let worker = thread::Builder::new()
             .stack_size(WORKER_STACK)
-            .spawn_scoped(scope, move || execute(requests, &source, kept, limits));
+            .spawn_scoped(scope, move || {
+                execute(requests, &source, kept, limits, service)
+            });
         match worker {
             Ok(worker) => {
                 // The loop ends when the worker drops its senders, which happens when the runtime is gone.
@@ -685,6 +704,8 @@ pub(super) enum Work {
     Query { args: Value },
     /// `canvas.ids()`: every element id.
     Ids,
+    /// `crtalo.<name>(args)`: a service function (registry::SERVICE_FUNCTIONS), answered by the host.
+    Service { name: String, args: Value },
 }
 
 /// A request from a host function on the worker thread, answered on the calling thread.
@@ -713,6 +734,10 @@ pub(super) struct Progress {
     caught_count: usize,
     /// The call number of the latest successful look.
     last_look: Option<usize>,
+    /// Whether this is a service-level run (no drawing): refuses no service function by its effect.
+    pub(super) service: bool,
+    /// Whether this run may read but not change the drawing (see Context::read_only).
+    pub(super) read_only: bool,
 }
 
 /// One inner tool call's arguments, as every script engine hands them to a handler:
@@ -739,6 +764,15 @@ pub(super) fn normalize_script_tool_args(_tool: &str, args: &Value) -> Value {
 }
 
 impl Progress {
+    /// The tallies of one run: whether it is a service-level run, and whether a drawing run may only read.
+    pub(super) fn for_run(service: bool, read_only: bool) -> Self {
+        Self {
+            service,
+            read_only,
+            ..Self::default()
+        }
+    }
+
     /// Counts one call, or refuses it past the limit.
     fn start(&mut self) -> Result<usize, String> {
         if self.calls >= MAX_CALLS {
@@ -811,6 +845,30 @@ impl Progress {
                 self.last_error = None;
                 json!(ids)
             }),
+            Work::Service { name, args } => self.service(host, &name, &args),
+        }
+    }
+
+    /// `crtalo.<name>(args)`: refused by its effect when this is a drawing run (see
+    /// script_service::refusal), otherwise answered by the host. A refusal or a failure is a thrown
+    /// error the program can catch, and counts as a call.
+    fn service(&mut self, host: &mut dyn Host, name: &str, args: &Value) -> Reply {
+        let call = self.start()?;
+        let answer = match super::script_service::refusal(name, self.service) {
+            Some(message) => Err(message),
+            None => host
+                .service(name, args)
+                .map_err(|message| format!("crtalo.{name}: {message}")),
+        };
+        match answer {
+            Ok(value) => {
+                self.last_error = None;
+                Ok(value)
+            }
+            Err(text) => {
+                self.record_failure(call, &format!("crtalo.{name}"), &text, None);
+                Err(text)
+            }
         }
     }
 
@@ -920,6 +978,15 @@ impl Progress {
     /// Runs one tool call and records its warnings, pictures or error.
     fn tool(&mut self, draft: &mut Draft, host: &mut dyn Host, name: &str, args: &Value) -> Reply {
         let call = self.start()?;
+        // A read-only run refuses every tool that changes the drawing, and says which revision would allow it.
+        if self.read_only && changes_drawing(name) {
+            let text = format!(
+                "{name}: this program only reads the drawing, because it named a revision other than the current {}. Nothing was changed. Repeat the program with revision {} to change anything.",
+                draft.revision, draft.revision
+            );
+            self.record_failure(call, name, &text, None);
+            return Err(text);
+        }
         let result = super::call(draft, name, args, host);
         if result.error {
             let mut message = match result.value.get("error").and_then(Value::as_str) {
@@ -979,6 +1046,17 @@ impl Progress {
         }
         Ok(value)
     }
+}
+
+/// Whether a tool changes the drawing: the registry's revision contract says it needs (or may take)
+/// a revision, which is how every edit is marked.
+fn changes_drawing(name: &str) -> bool {
+    super::registry::find(name).is_some_and(|entry| {
+        matches!(
+            entry.revision,
+            super::registry::Revision::Edit | super::registry::Revision::EditOptional
+        )
+    })
 }
 
 /// Keeps the latest of each kind of warning, with how many calls repeated it, and drops a
@@ -1046,11 +1124,15 @@ fn execute(
     code: &str,
     memory: Arc<Mutex<Map<String, Value>>>,
     limits: Limits,
+    service: bool,
 ) -> Finished {
     let runtime = Runtime::make()
         .globals(move |_run| {
-            let mut all = globals(&requests);
-            all.push(("memory", memory_object(memory.clone())));
+            let mut all = globals(&requests, service);
+            // A service-level run has no drawing and so no memory: memory is kept with a drawing.
+            if !service {
+                all.push(("memory", memory_object(memory.clone())));
+            }
             all
         })
         .limits(limits);
@@ -1066,8 +1148,20 @@ fn execute(
     Finished { result, logs }
 }
 
-/// The globals every run gets: `canvas`, `layout` (`console` is built in).
-fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
+/// The globals a run gets: `canvas` (a drawing run only), `crtalo` and `layout` (`console` is built in;
+/// `memory` is added by the caller for a drawing run).
+fn globals(tx: &Sender<Request>, service: bool) -> Vec<(&'static str, HostValue)> {
+    let mut all = Vec::new();
+    if !service {
+        all.push(("canvas", HostValue::object(canvas_entries(tx))));
+    }
+    all.push(("crtalo", crtalo_global(tx)));
+    all.push(("layout", layout_global()));
+    all
+}
+
+/// The `canvas.*` functions of a drawing run: every script-callable tool, then the shorthands.
+fn canvas_entries(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
     let mut canvas: Vec<(&str, HostValue)> = super::registry::engine_tool_names()
         .into_iter()
         .map(|name| (name, HostValue::from(tool_function(tx.clone(), name))))
@@ -1079,6 +1173,58 @@ fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
     canvas.push(("element", HostValue::from(element_function(tx.clone()))));
     canvas.push(("query", HostValue::from(query_function(tx.clone()))));
     canvas.push(("ids", HostValue::from(ids_function(tx.clone()))));
+    canvas
+}
+
+/// `crtalo`: the service functions, nested by their dotted names (`crtalo.preview.apply`).
+fn crtalo_global(tx: &Sender<Request>) -> HostValue {
+    enum Node {
+        Leaf(HostValue),
+        Group(Vec<(&'static str, Node)>),
+    }
+    fn insert(nodes: &mut Vec<(&'static str, Node)>, path: &[&'static str], leaf: HostValue) {
+        let (head, rest) = (path[0], &path[1..]);
+        if rest.is_empty() {
+            nodes.push((head, Node::Leaf(leaf)));
+            return;
+        }
+        let position = nodes.iter().position(|(name, _)| *name == head);
+        let index = match position {
+            Some(index) => index,
+            None => {
+                nodes.push((head, Node::Group(Vec::new())));
+                nodes.len() - 1
+            }
+        };
+        if let Node::Group(group) = &mut nodes[index].1 {
+            insert(group, rest, leaf);
+        }
+    }
+    fn build(nodes: Vec<(&'static str, Node)>) -> HostValue {
+        HostValue::object(nodes.into_iter().map(|(name, node)| {
+            (
+                name,
+                match node {
+                    Node::Leaf(value) => value,
+                    Node::Group(group) => build(group),
+                },
+            )
+        }))
+    }
+    let mut top: Vec<(&'static str, Node)> = Vec::new();
+    for name in super::registry::service_names() {
+        let path: Vec<&'static str> = name.split('.').collect();
+        insert(
+            &mut top,
+            &path,
+            HostValue::from(service_function(tx.clone(), name)),
+        );
+    }
+    build(top)
+}
+
+/// `layout`: the pure helpers, which draw nothing.
+fn layout_global() -> HostValue {
     let mut layout_entries: Vec<(&str, HostValue)> = vec![
         ("row", HostValue::from(layout_function("row", row))),
         ("column", HostValue::from(layout_function("column", column))),
@@ -1090,8 +1236,7 @@ fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
     for &name in super::script_layout::NAMES {
         layout_entries.push((name, HostValue::from(layout_compute_function(name))));
     }
-    let layout = HostValue::object(layout_entries);
-    vec![("canvas", HostValue::object(canvas)), ("layout", layout)]
+    HostValue::object(layout_entries)
 }
 
 /// "memory": get, set, delete and all over a JSON object the drawing keeps between runs. It needs
@@ -1199,6 +1344,27 @@ fn tool_function(tx: Sender<Request>, name: &'static str) -> HostFunction {
         })?;
         let value = ask(&tx, |reply| Request {
             work: Work::Tool {
+                name: name.to_owned(),
+                args: arguments,
+            },
+            reply,
+        })?;
+        Ok(HostValue::from_json(&value))
+    })
+}
+
+/// `crtalo.<name>(args)`: the arguments as plain data (undefined is {}), answered by the host
+/// (`Progress::service` decides first whether this run may call it at all).
+fn service_function(tx: Sender<Request>, name: &'static str) -> HostFunction {
+    HostFunction::new(move |args: Vec<HostValue>, _call: &Call| -> HostResult {
+        let arguments = plain(args.first()).ok_or_else(|| {
+            HostError::located(
+                "TypeError",
+                format!("crtalo.{name}: the arguments must be plain data"),
+            )
+        })?;
+        let value = ask(&tx, |reply| Request {
+            work: Work::Service {
                 name: name.to_owned(),
                 args: arguments,
             },

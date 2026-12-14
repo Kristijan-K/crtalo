@@ -915,7 +915,7 @@ fn draft(request: &Request, mode: Mode, scope: &Scope) -> Draft {
 fn context(draft: &Draft, follow_up: bool) -> String {
     let [x, y, w, h] = geometry::report(draft.canvas);
     let mut text = format!(
-        "Canvas revision {}. Working mode: {}; switch with set_mode if another fits better. You may {}. The person sees world [{x},{y},{w},{h}].",
+        "Canvas revision {}. Working mode: {}; switch with canvas.set_mode({{mode}}) in a script if another fits better. You may {}. The person sees world [{x},{y},{w},{h}].",
         draft.revision,
         draft.mode.name(),
         draft.scope.describe()
@@ -930,12 +930,12 @@ fn context(draft: &Draft, follow_up: bool) -> String {
     }
     if !draft.selection.is_empty() {
         text.push_str(&format!(
-            " {} elements are selected; get_state lists them first.",
+            " {} elements are selected; canvas.state() lists them first.",
             draft.selection.len()
         ));
     }
     if follow_up {
-        text.push_str(" This continues the same drawing on the canvas as it is now; what you drew before may have been edited. Call get_state first.");
+        text.push_str(" This continues the same drawing on the canvas as it is now; what you drew before may have been edited. Call canvas.state() first.");
     }
     if let Some(snapshot) = draft.snapshot {
         text.push_str(&format!(
@@ -950,7 +950,7 @@ fn context(draft: &Draft, follow_up: bool) -> String {
         }
     }
     if !draft.vision {
-        text.push_str(" You cannot see pictures in this run; work from get_state and measured bounds, and skip look.");
+        text.push_str(" You cannot see pictures in this run; work from canvas.state() and measured bounds, and skip canvas.look.");
     }
     text
 }
@@ -1095,14 +1095,13 @@ fn finish_archive(
     }
 }
 
+/// The editor agent may call one tool of Crtalo: `script`. Every drawing action is a function inside
+/// it, so no other tool, legacy or direct, is allowed.
 fn permissions() -> Value {
-    let mut rules = vec![json!({"action":"*","resource":"*","effect":"deny"})];
-    for name in canvas_api::editor_tools()
-        .into_iter()
-        .chain(canvas_api::registry::legacy_names())
-    {
-        rules.push(json!({"action":format!("crtalo_{name}"),"resource":"*","effect":"allow"}));
-    }
+    let rules = vec![
+        json!({"action":"*","resource":"*","effect":"deny"}),
+        json!({"action":format!("crtalo_{}", canvas_api::registry::SCRIPT_TOOL),"resource":"*","effect":"allow"}),
+    ];
     json!(rules)
 }
 
@@ -1927,7 +1926,7 @@ mod tests {
     }
 
     #[test]
-    fn one_editor_agent_is_allowed_every_editing_tool_and_nothing_else() {
+    fn one_editor_agent_is_allowed_script_and_nothing_else() {
         let rules = permissions();
         let rules = rules.as_array().unwrap();
         assert_eq!(rules[0]["effect"], "deny");
@@ -1936,27 +1935,18 @@ mod tests {
             .filter(|r| r["effect"] == "allow")
             .map(|r| r["action"].as_str().unwrap())
             .collect();
-        for name in canvas_api::editor_tools() {
-            assert!(
-                allowed.contains(&format!("crtalo_{name}").as_str()),
-                "{name} is not allowed"
-            );
-        }
-        for name in [
-            "canvas_get_state",
-            "canvas_layout_align",
-            "canvas_apply_patch",
-        ] {
-            assert!(allowed.contains(&format!("crtalo_{name}").as_str()));
-        }
-        for name in ["canvas_open", "export", "list", "wait", "get_drawing"] {
+        assert_eq!(allowed, ["crtalo_script"], "{rules:?}");
+        // Every drawing tool, legacy tool and session tool is refused by the agent's permissions too.
+        for name in canvas_api::editor_tools()
+            .into_iter()
+            .chain(canvas_api::registry::legacy_names())
+            .filter(|name| *name != "script")
+        {
             assert!(
                 !allowed.contains(&format!("crtalo_{name}").as_str()),
-                "{name}"
+                "{name} is allowed"
             );
         }
-        assert!(allowed.contains(&"crtalo_read_skill"));
-        assert!(allowed.contains(&"crtalo_set_mode"));
     }
 
     #[test]
@@ -1994,7 +1984,7 @@ mod tests {
         let frozen = draft(&request, Mode::Annotate, &Scope::default());
         let text = context(&frozen, false);
         assert!(
-            text.contains("Working mode: annotate; switch with set_mode"),
+            text.contains("Working mode: annotate; switch with canvas.set_mode"),
             "{text}"
         );
     }

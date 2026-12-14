@@ -48,6 +48,8 @@ export type RunInput = {
   max_session_bytes?: number
   tools?: string[]
   script_api?: number
+  scope?: "drawing" | "service"
+  services?: string[]
 }
 
 let serial = 0
@@ -68,6 +70,8 @@ export function runLine(id: string, input: RunInput): string {
     ...(input.max_session_bytes === undefined ? {} : { max_session_bytes: input.max_session_bytes }),
     ...(input.tools !== undefined ? { tools: input.tools } : {}),
     ...(input.script_api !== undefined ? { script_api: input.script_api } : {}),
+    ...(input.scope !== undefined ? { scope: input.scope } : {}),
+    ...(input.services !== undefined ? { services: input.services } : {}),
   })
 }
 

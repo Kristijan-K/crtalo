@@ -26518,7 +26518,25 @@ var TOOLS = [
   "look",
   "inspect",
   "stamps",
+  "finish",
+  "set_mode",
+  "generate_image",
   "erase"
+];
+var SERVICES = [
+  "open",
+  "list",
+  "import_copy",
+  "create_drawing",
+  "job",
+  "wait",
+  "export",
+  "open_in_editor",
+  "preview.apply",
+  "preview.discard",
+  "stamps",
+  "stamp_add",
+  "skill"
 ];
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
 var DEFAULT_TIMEOUT_MS = 20000;
@@ -26618,6 +26636,18 @@ function parseRun(raw) {
       return bad("script_api must be a positive integer");
     scriptApi = raw.script_api;
   }
+  let scope;
+  if (raw.scope !== undefined) {
+    if (raw.scope !== "drawing" && raw.scope !== "service")
+      return bad("scope must be drawing or service");
+    scope = raw.scope;
+  }
+  let services;
+  if (raw.services !== undefined) {
+    if (!Array.isArray(raw.services) || !raw.services.every((t) => typeof t === "string" && t !== ""))
+      return bad("services must be a list of names");
+    services = raw.services;
+  }
   return {
     ok: true,
     message: {
@@ -26634,7 +26664,9 @@ function parseRun(raw) {
       max_output_bytes: maxOutput,
       max_session_bytes: maxSession,
       ...tools !== undefined ? { tools } : {},
-      ...scriptApi !== undefined ? { script_api: scriptApi } : {}
+      ...scriptApi !== undefined ? { script_api: scriptApi } : {},
+      ...scope !== undefined ? { scope } : {},
+      ...services !== undefined ? { services } : {}
     }
   };
 }
@@ -26837,9 +26869,15 @@ function createEngine(io, log = () => {}) {
     }
   }
   let sentTools = null;
+  let sentServices = null;
+  let sentScope = "drawing";
   function globals() {
+    const crtalo = serviceGlobals(call, sentServices ?? SERVICES);
+    if (sentScope === "service")
+      return { crtalo, layout: layoutGlobals(call) };
     return {
       canvas: canvasGlobals(call, sentTools ?? TOOLS),
+      crtalo,
       layout: layoutGlobals(call),
       memory: memoryGlobal(() => {
         if (active === null)
@@ -26849,7 +26887,7 @@ function createEngine(io, log = () => {}) {
     };
   }
   function runtimeFor(timeoutMs, maxOutputBytes) {
-    const limits = timeoutMs + ":" + maxOutputBytes + ":" + (sentTools ?? TOOLS).join(",");
+    const limits = timeoutMs + ":" + maxOutputBytes + ":" + (sentTools ?? TOOLS).join(",") + ":" + (sentServices ?? SERVICES).join(",") + ":" + sentScope;
     let runtime = runtimes.get(limits);
     if (runtime === undefined) {
       if (runtimes.size >= MAX_RUNTIMES)
@@ -26887,6 +26925,9 @@ function createEngine(io, log = () => {}) {
   async function execute(request) {
     if (request.tools !== undefined)
       sentTools = request.tools;
+    if (request.services !== undefined)
+      sentServices = request.services;
+    sentScope = request.scope ?? "drawing";
     const run = { run: request.run, memory: new Map(Object.entries(request.memory)), calls: 0 };
     active = run;
     const logs = [];
@@ -27042,6 +27083,21 @@ function canvasGlobals(call, tools) {
   canvas.ids = fn(() => call("ids", {}));
   canvas.query = fn((args) => call("query", args[0] === undefined ? {} : args[0]));
   return canvas;
+}
+function serviceGlobals(call, names) {
+  const crtalo = {};
+  for (const name of names) {
+    const path = name.split(".");
+    const leaf = path.pop();
+    let group = crtalo;
+    for (const part of path) {
+      if (!isRecord4(group[part]))
+        group[part] = {};
+      group = group[part];
+    }
+    group[leaf] = fn((args) => call("service", { name, args: args[0] === undefined ? {} : args[0] }));
+  }
+  return crtalo;
 }
 function layoutGlobals(call) {
   const layout = {};

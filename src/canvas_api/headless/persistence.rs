@@ -166,7 +166,7 @@ impl std::fmt::Display for LoadError {
                 reason,
             } => write!(
                 f,
-                "Drawing conflict at recorded revision {revision}: {reason}. The editable file and record have not been overwritten. Preserve the job folder and review the current file. After the owner confirms that exact file, call canvas_open with id {id}, accept_external:true, revision:{revision}, and external_digest from this conflict ({}). This does not merge changes.",
+                "Drawing conflict at recorded revision {revision}: {reason}. The editable file and record have not been overwritten. Preserve the job folder and review the current file. After the owner confirms that exact file, run crtalo.open with id {id}, accept_external:true, revision:{revision}, and external_digest from this conflict ({}). This does not merge changes.",
                 digest
                     .as_deref()
                     .unwrap_or("unavailable; repair or save a copy first")
@@ -675,7 +675,7 @@ fn claim_for_writing(s: &Service, dir: &Path, label: &str) -> Result<(), String>
         && record.pid != std::process::id()
     {
         return Err(format!(
-            "This drawing is open in a Crtalo window ({}). Use canvas_open with live:true to draw in that window, or close it there first.",
+            "This drawing is open in a Crtalo window ({}). Use crtalo.open with live:true (in a script with no id) to draw in that window, or close it there first.",
             record.label
         ));
     }

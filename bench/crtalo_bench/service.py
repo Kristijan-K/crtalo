@@ -112,8 +112,11 @@ class Service:
         fakebin = self.root / "fakebin"
         fakebin.mkdir(parents=True, exist_ok=True)
         env["PATH"] = str(fakebin) + os.pathsep + env.get("PATH", "")
-        if self.script:
-            env["CRTALO_SCRIPT"] = "1"
+        # Scripting is on by default now, so the runs that mean "scripting off" say so explicitly.
+        env["CRTALO_SCRIPT"] = "1" if self.script else "0"
+        # The bench measures the direct tool surface, which the script-only default no longer lists:
+        # it opts into the full surface explicitly (CRTALO_MCP_PROFILE=full, an operator choice).
+        env["CRTALO_MCP_PROFILE"] = "full"
         if self.script_engine:
             env["CRTALO_SCRIPT_ENGINE"] = self.script_engine
         self.env = env

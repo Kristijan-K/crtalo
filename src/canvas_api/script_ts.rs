@@ -586,7 +586,7 @@ pub(super) fn run(
     let slot_guard = pool().acquire();
     let slot = &slot_guard.slot;
     let queue_ms = (key_wait + worker_started.elapsed()).as_millis() as u64;
-    let mut progress = Progress::default();
+    let mut progress = Progress::for_run(context.service, context.read_only);
     let (mut outcome, pid, peak_rss) = {
         let mut pid = None;
         let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
@@ -798,6 +798,8 @@ fn run_message(run: u64, code: &str, context: &Context, timing: &Timing) -> Valu
         "max_session_bytes": timing.max_session_bytes,
         "script_api": script::SCRIPT_API_VERSION,
         "tools": super::registry::engine_tool_names(),
+        "services": super::registry::service_names(),
+        "scope": if context.service { "service" } else { "drawing" },
     })
 }
 
@@ -829,6 +831,11 @@ fn answer_call(
         // Arguments go through untouched: `Progress::work` normalizes them (top-level
         // `id`/`revision` off, conflicting `element_id` refused) on the calling thread,
         // the same path the Rust engine's calls take.
+        // crtalo.<name>(args): the service function's name and its arguments, as the program wrote them.
+        "service" => Work::Service {
+            name: args["name"].as_str().unwrap_or_default().to_owned(),
+            args: args.get("args").cloned().unwrap_or_else(|| json!({})),
+        },
         name if super::registry::script_callable(name) => Work::Tool {
             name: name.to_owned(),
             args,

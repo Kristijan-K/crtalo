@@ -12,6 +12,7 @@ export const PROTOCOL_VERSION = 2
 export const TOOLS = [
   "draw", "fill", "letter", "shapes", "revise", "place", "pins", "scenes", "callouts", "layout_align",
   "tidy", "auto_layout", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "components", "get_state", "look", "inspect", "stamps",
+  "finish", "set_mode", "generate_image",
   // Answered by Crtalo through revise: deletes by ids or by a rectangle.
   "erase",
   // Not tools: the canvas.state, canvas.element, canvas.ids and canvas.query shorthands travel
@@ -19,6 +20,16 @@ export const TOOLS = [
   // beyond row/column/grid/center travel as "layout" calls ({name, args}) and Crtalo computes
   // them in Rust (script_layout::compute), so both engines answer identically.
 ] as const
+
+// The service functions a program may call as crtalo.<name>(args) (dotted names nest: "preview.apply" is
+// crtalo.preview.apply). Crtalo sends the registry's list with every run; a Rust test holds this fallback to it.
+export const SERVICES = [
+  "open", "list", "import_copy", "create_drawing", "job", "wait", "export", "open_in_editor",
+  "preview.apply", "preview.discard", "stamps", "stamp_add", "skill",
+] as const
+
+/** Which globals a run gets: a drawing run has canvas, and a service run (no drawing) has crtalo and layout only. */
+export type Scope = "drawing" | "service"
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
@@ -41,6 +52,10 @@ export type RunRequest = {
   tools?: string[]
   /** The PsychoScript API version the tools list belongs to. */
   script_api?: number
+  /** `drawing` (the default: canvas, memory and crtalo) or `service` (no drawing: crtalo and layout only). */
+  scope?: Scope
+  /** The registry's service function names (dotted for nested ones), sent by Crtalo; the bundled list applies when absent. */
+  services?: string[]
 }
 
 export type ReplyMessage = {
@@ -169,6 +184,16 @@ function parseRun(raw: Record_): Parsed {
     if (typeof raw.script_api !== "number" || !Number.isInteger(raw.script_api) || raw.script_api <= 0) return bad("script_api must be a positive integer")
     scriptApi = raw.script_api
   }
+  let scope: Scope | undefined
+  if (raw.scope !== undefined) {
+    if (raw.scope !== "drawing" && raw.scope !== "service") return bad("scope must be drawing or service")
+    scope = raw.scope
+  }
+  let services: string[] | undefined
+  if (raw.services !== undefined) {
+    if (!Array.isArray(raw.services) || !raw.services.every((t) => typeof t === "string" && t !== "")) return bad("services must be a list of names")
+    services = raw.services as string[]
+  }
   return {
     ok: true,
     message: {
@@ -186,6 +211,8 @@ function parseRun(raw: Record_): Parsed {
       max_session_bytes: maxSession,
       ...(tools !== undefined ? { tools } : {}),
       ...(scriptApi !== undefined ? { script_api: scriptApi } : {}),
+      ...(scope !== undefined ? { scope } : {}),
+      ...(services !== undefined ? { services } : {}),
     },
   }
 }

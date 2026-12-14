@@ -36,6 +36,9 @@ fn replay(example: &str) -> (Document, Vec<String>) {
 
 #[test]
 fn the_sales_chart_example_replays_and_its_ids_stay_apart_from_its_groups() {
+    // The examples are replayed through the direct dispatcher, so they run under the explicit full surface.
+    let _surface =
+        crate::canvas_api::registry::pin_surface(crate::canvas_api::registry::Surface::Full);
     let (document, ran) = replay(include_str!(
         "../../skills/crtalo/examples/sales-chart.json"
     ));
