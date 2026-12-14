@@ -351,6 +351,8 @@ impl ScopedScriptSession {
             clear_declarations: parsed.clear.iter().any(|c| c == "declarations"),
             key: self.context.key.clone(),
             keep: parsed.keep,
+            // A scoped run keeps its checklist on the draft for the job, not in a sidecar.
+            spec: None,
         };
         let mut scoped = ScopedHost {
             inner: host,
@@ -640,6 +642,15 @@ impl Host for ScopedHost<'_> {
         _request: &super::GenerateImageRequest,
     ) -> Result<Vec<u8>, String> {
         Err("Image generation is not available inside a scoped script".into())
+    }
+
+    fn mark(&self) -> (usize, usize) {
+        (self.changes.len(), self.looks.len())
+    }
+
+    fn rewind(&mut self, mark: (usize, usize)) {
+        self.changes.truncate(mark.0);
+        self.looks.truncate(mark.1);
     }
 }
 
@@ -1392,6 +1403,148 @@ mod tests {
         assert_eq!(result.value["value"]["stamps"], json!(0));
         assert_eq!(result.value["value"]["masters"], json!(0));
         assert_eq!(draft.document, before, "read-only tools changed the draft");
+        off();
+    }
+}
+
+/// The validation toolkit inside a scoped run: savepoints must rewind what the host was told, fixes
+/// must respect the claim, and the functions must work where the agent's drafts are (docs/next/
+/// script-workspaces.md section 5, "editor and live").
+#[cfg(test)]
+mod checks_tests {
+    use super::*;
+    use crate::canvas_api::testing::Recorder;
+    use crate::scene::{Document, Element};
+
+    fn boxed(id: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new("rect", x, y);
+        e.id = id.into();
+        (e.x, e.y, e.w, e.h) = (x, y, 100.0, 100.0);
+        e
+    }
+
+    /// Editor draft: `a` selected (so editable), `b` present but not selected.
+    fn editor() -> Draft {
+        let mut doc = Document::default();
+        doc.elements.push(boxed("a", 0.0, 0.0));
+        doc.elements.push(boxed("b", 400.0, 0.0));
+        let selection = vec!["a".to_string()];
+        let mut draft = scoped_draft(
+            doc,
+            7,
+            &selection,
+            &[],
+            Some([-100.0, -100.0, 700.0, 300.0]),
+        );
+        draft.brief = "test".into();
+        draft
+    }
+
+    fn on() -> ScopedScriptSession {
+        script::force_enabled(Some(true));
+        force_scoped_on(Some(true));
+        ScopedScriptSession::new("checks-job")
+    }
+
+    fn off() {
+        script::force_enabled(None);
+        force_scoped_on(None);
+    }
+
+    fn value_of(result: &ToolResult) -> Value {
+        assert!(!result.error, "{}", result.value);
+        result.value["value"].clone()
+    }
+
+    #[test]
+    fn a_restore_in_a_scoped_run_rewinds_the_draft_and_what_the_host_was_told() {
+        let _guard = test_lock();
+        let mut draft = editor();
+        let mut host = Recorder::default();
+        let mut session = on();
+        let result = session.run_code(
+            &mut draft,
+            "const sp = canvas.savepoint();
+             canvas.shapes({shapes:[{id:'tryit', kind:'rect', at:[20,20], box:[60,40]}]});
+             canvas.restore(sp);
+             return canvas.ids();",
+            &mut host,
+        );
+        assert_eq!(value_of(&result), json!(["a", "b"]), "{}", result.value);
+        assert!(draft.element("tryit").is_none(), "the undone shape is gone");
+        assert!(
+            host.changes.is_empty(),
+            "an announcement for an undone change must not reach the canvas: {:?}",
+            host.changes.len()
+        );
+        // The same run without the restore does announce its change, so the test is not vacuous.
+        let mut kept_host = Recorder::default();
+        let mut kept = editor();
+        let kept_result = on().run_code(
+            &mut kept,
+            "canvas.shapes({shapes:[{id:'tryit', kind:'rect', at:[20,20], box:[60,40]}]}); return 1;",
+            &mut kept_host,
+        );
+        assert!(!kept_result.error, "{}", kept_result.value);
+        assert!(!kept_host.changes.is_empty(), "a kept change is announced");
+        off();
+    }
+
+    #[test]
+    fn apply_fixes_in_a_scoped_run_skips_what_the_claim_excludes() {
+        let _guard = test_lock();
+        let mut draft = editor();
+        let mut host = Recorder::default();
+        let result = on().run_code(
+            &mut draft,
+            "return canvas.applyFixes([
+               { code: 'overlap', ids: ['b'], fix: { tool: 'revise', move: [{ ids: ['b'], by: [5, 5] }] } }
+             ], {});",
+            &mut host,
+        );
+        let out = value_of(&result);
+        assert_eq!(out["applied"], 0, "{out}");
+        assert!(
+            out["skipped"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("outside this run's claim"),
+            "{out}"
+        );
+        let b = draft.element("b").unwrap();
+        assert_eq!(
+            (b.x, b.y),
+            (400.0, 0.0),
+            "the element outside the claim did not move"
+        );
+        off();
+    }
+
+    #[test]
+    fn help_validate_and_the_checklist_work_in_a_scoped_run_and_a_dry_run_changes_nothing() {
+        let _guard = test_lock();
+        let mut draft = editor();
+        let before = draft.document.clone();
+        let mut host = Recorder::default();
+        let result = on().run_code(
+            &mut draft,
+            "const help = canvas.help('shapes');
+             const check = canvas.validate('shapes', { shapes: [{ id: 'x', kind: 'rect', at: [0, 0], box: [9, 9] }] });
+             canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['a'] }] });
+             return [help.kind, check.ok, canvas.spec.check().passed];",
+            &mut host,
+        );
+        assert_eq!(
+            value_of(&result),
+            json!(["tool", true, true]),
+            "{}",
+            result.value
+        );
+        assert_eq!(draft.document, before, "validate changed nothing");
+        assert!(
+            draft.spec.is_some(),
+            "the checklist rides on the scoped draft"
+        );
         off();
     }
 }

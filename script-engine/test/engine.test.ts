@@ -303,4 +303,30 @@ describe("canvas tool arguments", () => {
     expect(calls[0].args).toEqual({})
     expect(calls[1].args).toEqual([1])
   })
+
+  test("the validation toolkit's positional helpers and checklist travel as the objects the Rust engine reads", async () => {
+    const h = harness()
+    const done = await run(h, {
+      code: "canvas.validate('shapes', { shapes: [1] }); canvas.validate('shapes'); canvas.applyFixes([{ code: 'x' }], { codes: ['x'] }); canvas.applyFixes([]); canvas.spec.set({ checks: [] }); canvas.spec.get(); canvas.spec.check(); return 1",
+    })
+    expect(done.ok).toBe(true)
+    const calls = callsOf(h)
+    expect(calls.map((c) => c.tool)).toEqual(["validate", "validate", "applyFixes", "applyFixes", "spec.set", "spec.get", "spec.check"])
+    expect(calls[0].args).toEqual({ tool: "shapes", args: { shapes: [1] } })
+    expect(calls[1].args).toEqual({ tool: "shapes", args: {} })
+    expect(calls[2].args).toEqual({ findings: [{ code: "x" }], options: { codes: ["x"] } })
+    expect(calls[3].args).toEqual({ findings: [], options: {} })
+    expect(calls[4].args).toEqual({ spec: { checks: [] } })
+    expect(calls[5].args).toEqual({})
+  })
+
+  test("the flat toolkit functions are bound like tools, and restore takes its savepoint id as it is", async () => {
+    const h = harness((tool) => ({ ok: true, value: tool === "savepoint" ? "sp1-1" : null }))
+    const done = await run(h, { code: "const sp = canvas.savepoint(); canvas.restore(sp); return typeof canvas.handoff" })
+    expect(done.ok).toBe(true)
+    expect(done.value).toBe("function")
+    const calls = callsOf(h)
+    expect(calls.map((c) => c.tool)).toEqual(["savepoint", "restore"])
+    expect(calls[1].args).toEqual("sp1-1")
+  })
 })

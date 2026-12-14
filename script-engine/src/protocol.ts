@@ -14,6 +14,10 @@ export const TOOLS = [
   "tidy", "auto_layout", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "components", "get_state", "look", "inspect", "stamps",
   // Answered by Crtalo through revise: deletes by ids or by a rectangle.
   "erase",
+  // The validation toolkit (script_checks.rs). validate and applyFixes take two arguments and spec.* is a
+  // nested namespace; engine.ts binds those by hand, so only the flat functions are listed.
+  "savepoint", "restore", "diff", "score", "expect", "graph", "texts", "pixels", "handoff", "help",
+  "validate", "applyFixes",
   // Not tools: the canvas.state, canvas.element, canvas.ids and canvas.query shorthands travel
   // as "get_state", "element", "ids" and "query" calls (see engine.ts). The layout helpers
   // beyond row/column/grid/center travel as "layout" calls ({name, args}) and Crtalo computes

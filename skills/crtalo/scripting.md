@@ -47,6 +47,8 @@ Each drawing tool is a function on `canvas`. Its arguments are the same as the M
 
 Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy auto_layout diagram picture edit_content timeline_edit chart_edit components get_state look inspect stamps erase`. `auto_layout` is a counted tool call that edits the draft (its `preview: true` plans without changing anything or spending a revision); scope and locks apply exactly as for a direct call. `inspect` is read-only and spends no revision: it checks the drawing as the calls before it in the program left it and returns the same paged findings (with suggested `fix` calls it never applies for you) as the direct tool. It re-inspects the whole drawing on every call, so call it once per stage, not in a loop over an unchanged drawing.
 
+Self-checking functions (`savepoint`, `restore`, `diff`, `applyFixes`, `score`, `expect`, `spec`, `graph`, `texts`, `pixels`, `validate`, `help`, `handoff`) are described in "Check, correct and hand off" below.
+
 Not in a program: `canvas_open finish export wait list import_copy open_in_editor create_drawing get_drawing apply_preview tool_reference` (applying a preview token through the script tool's own `apply_preview` argument is separate, and runs no code).
 
 Shorthands:
@@ -123,6 +125,110 @@ Failures keep their warnings, tagged `when`: `"current"` when the warning still 
 4. **Correct, do not redraw.** Fix what the look shows with small edits in the next call: `canvas.erase({ ids: ['bucket', 'arm2'] })` or `canvas.erase({ in: [x, y, w, h] })` to rub something out, then draw just that part again; `canvas.revise({ move, scale, rotate, replace, style })` to adjust in place. Erase answers the ids it removed. Colour areas from `fill` are their own elements in the outline's group: erase the **group** (`canvas.erase({ ids: ['dust'] })`) to remove outlines and their colour together; erasing only an outline leaves its colour behind.
 5. **If a call fails half way,** read `error.location`, fix that line, and run only what had not run yet.
 6. Repeat 2–5 until it looks right, then `finish` and `export` with the normal tools.
+
+## Check, correct and hand off
+
+A program can check its own drawing, try a layout and undo it, repair what the inspector flags, and ask the model only when it cannot decide. These functions are `canvas.<name>` calls inside a `script` program. They run the same way on the headless service and in an editor or live run; in those, a fix outside the run's claim is skipped, not forced.
+
+| Call | Gives back |
+|---|---|
+| `canvas.savepoint()` | an id for this point of the run. Cheap. It lives only in this run; at most 64 per run. |
+| `canvas.restore(sp)` | puts the draft back to `sp`. The run's warnings and previews are rewound too. Later savepoints are dropped; `sp` stays. |
+| `canvas.diff(sp)` | `{added, modified, deleted}`: the element ids changed since `sp` |
+| `canvas.applyFixes(findings, {codes})` | applies the `fix` each finding carries: `{applied, skipped, errors}`. `codes` limits it. A failing fix goes to `errors` and the rest still run. |
+| `canvas.score({weights})` | `{score, findings, by_severity, by_code, weights}`. Lower is better. Default weights: blocking 10, warning 3, info 1; a finding code in `weights` overrides its severity. |
+| `canvas.expect({checks})` | `{passed, checks: [{check, ok, detail}]}` |
+| `canvas.spec.set({checks})`, `canvas.spec.get()`, `canvas.spec.check()` | the checklist saved with the drawing. `null` clears it. `finish` refuses while it fails. |
+| `canvas.graph()` | `{nodes, edges, open, broken, orphans, cycles, components}` from the shapes and their bound arrows |
+| `canvas.texts()` | every label with its element `id`, `kind` and `box` |
+| `canvas.pixels({crop, max_px?})` | `{coverage, ink_bounds, colours, blank, contrast, min_contrast, ...}`: statistics of a render, no picture |
+| `canvas.validate(tool, args)` | `{ok, problems, warnings}` for one tool call's arguments. Changes nothing. |
+| `canvas.help()` / `canvas.help(tool)` | the functions, or one tool's arguments and an example |
+| `return canvas.handoff({question, crops, findings, tried})` | ends the run as `needs_decision` (below) |
+
+The checks `expect` and a checklist understand: `ids_exist {ids}`; `arrow {from, to}` (bound at both ends); `no_codes {codes, min_severity?}`; `inside {ids, region: [x, y, w, h]}`; `colours_used {colours}`; `label_contains {id, text}` (case ignored). Each may carry a `name`. An unknown `check` is an error, not a pass.
+
+Savepoints belong to one run. An id from another run, or one a `restore` dropped, is refused with `no savepoint <id> in this run`. A restore does not refund calls: the budget counts every call the run made, and tool errors caught on the way stay in `caught_errors`.
+
+### Try a layout, fall back when it does not fit
+
+```js-example=checks-try-fallback
+const sp = canvas.savepoint();
+canvas.shapes({ shapes: [{ id: 'title', kind: 'rect', at: [40, 40], box: [300, 60], label: 'A long heading that will not fit in one line', font_size: 36 }] });
+let fits = canvas.inspect({ min_severity: 'blocking' }).findings.length === 0;
+if (!fits) {
+  canvas.restore(sp);
+  canvas.shapes({ shapes: [{ id: 'title', kind: 'rect', at: [40, 40], box: [300, 150], label: 'A long heading that will not fit in one line', font_size: 36 }] });
+  fits = canvas.inspect({ min_severity: 'blocking' }).findings.length === 0;
+}
+return { fits, ids: canvas.ids(), changed: canvas.diff(sp) };
+```
+
+### Repair a drawing in a bounded loop
+
+Each pass inspects once, takes a savepoint, applies the fixes and scores the result. A pass that made the score worse is undone and the loop stops; so does a pass that changed nothing, and a score that comes back, which means the fixes are undoing each other.
+
+```js-example=checks-repair-loop
+canvas.shapes({ shapes: [
+  { id: 'tiny', kind: 'rect', at: [40, 40], box: [160, 30], label: 'Quarterly results', font_size: 40 },
+  { id: 'note', kind: 'rect', at: [40, 140], box: [160, 30], label: 'Figures are provisional', font_size: 40 },
+] });
+let best = canvas.score({}).score;
+const seen = [best];
+let passes = 0;
+for (let pass = 0; pass < 5; pass++) {
+  const report = canvas.inspect({ min_severity: 'blocking' });
+  if (report.findings.length === 0) break;
+  const before = canvas.savepoint();
+  canvas.applyFixes(report.findings, {});
+  const now = canvas.score({}).score;
+  passes++;
+  if (now > best) { canvas.restore(before); break; }
+  if (now === best || seen.includes(now)) break;
+  seen.push(now);
+  best = now;
+}
+const left = canvas.inspect({ min_severity: 'blocking' });
+return { passes, score: best, blocking_left: left.summary.blocking, crops: left.findings.filter(f => f.rect).slice(0, 4).map(f => f.rect) };
+```
+
+### Give a checklist that gates finish
+
+```js-example=checks-checklist
+canvas.spec.set({ checks: [
+  { check: 'ids_exist', ids: ['title', 'legend'], name: 'title and legend exist' },
+  { check: 'no_codes', codes: ['text_clipped', 'shapes_overlap'], name: 'no clipped or overlapping labels' },
+  { check: 'label_contains', id: 'title', text: 'quarterly', name: 'the title says what it is' },
+] });
+return canvas.spec.check();
+```
+
+The checklist is saved with the drawing in the same transaction as the run. `finish` then answers `finished: false` with a blocking `spec_failed` warning that names each failed check, until they pass. Fix the drawing, or name `spec_failed` in `accept` to keep it on purpose.
+
+### Ask the model when the program cannot decide
+
+A returned `canvas.handoff(...)` ends the run as `needs_decision`. The edits before it are kept. The answer carries `question`, `findings`, `tried`, the number of `crops`, and a picture of each crop only. Call `script` again with the choice.
+
+```js-example=checks-handoff
+const report = canvas.inspect({ min_severity: 'blocking' });
+if (report.findings.length === 0) return { clean: true };
+return canvas.handoff({
+  question: 'These labels do not fit. Shrink the text, or make the boxes wider?',
+  crops: report.findings.filter(f => f.rect).slice(0, 4).map(f => f.rect),
+  findings: report.findings.slice(0, 4).map(f => ({ code: f.code, ids: f.ids, say: f.say })),
+  tried: ['applyFixes was not enough: score ' + canvas.score({}).score],
+});
+```
+
+### Read the drawing's structure without a picture
+
+```js-example=checks-reads
+const g = canvas.graph();
+const v = canvas.validate('shapes', { shapes: [{ id: 'probe', kind: 'rect', at: [0, 0], box: [80, 40] }] });
+return { orphans: g.orphans, cycles: g.cycles, labels: canvas.texts().map(t => t.text), dry_run_ok: v.ok, help: canvas.help('restore').summary };
+```
+
+`canvas.help()` lists every function and tool with a line each. `canvas.help('shapes')` gives its arguments as JSON Schema and an example, so a call can be checked before it is made.
 
 ## Effort: minimal, standard, polished
 

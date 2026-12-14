@@ -620,6 +620,7 @@ mod tests {
                             clear_memory: has_clear("memory"),
                             clear_library: has_clear("library"),
                             clear_declarations: has_clear("declarations"),
+                            spec: None,
                             key: name.to_owned(),
                             keep,
                         };

@@ -123,6 +123,9 @@ pub struct Context {
     /// Drop the saved top-level declarations, as `reset` does. Kept separate so a caller can
     /// ask for it by name (`clear: ["declarations"]`) distinctly from a plain reset.
     pub clear_declarations: bool,
+    /// The checklist saved with a headless drawing (`canvas.spec.set`), as the sidecar holds it.
+    /// The run's own checklist is `Draft::spec`; this is what the transaction compares and saves.
+    pub spec: Option<Value>,
 }
 
 /// What one run did.
@@ -177,6 +180,11 @@ pub struct ScriptOutcome {
     pub worker_pid: Option<u32>,
     /// The highest RSS observed for the TS worker during the run, when measured.
     pub peak_rss_bytes: Option<u64>,
+    /// The value a program returned from `canvas.handoff(...)`, when the run ended with one. The
+    /// answer then says `status: "needs_decision"` and carries `handoff_pictures`.
+    pub handoff: Option<Value>,
+    /// The crop pictures of the handoff, which the answer shows instead of the run's looks.
+    pub handoff_pictures: Vec<Picture>,
 }
 
 /// The limits of a run, docs/next/script-tool.md section 5.
@@ -418,6 +426,11 @@ pub(super) fn conclude(
     let caught_errors = progress.caught_errors.clone();
     let caught_count = progress.caught_count;
     let pictures_dropped = progress.pictures_dropped;
+    // A program that returns `canvas.handoff(...)` ends its run as needs_decision (the run is kept).
+    let handoff = result
+        .as_ref()
+        .ok()
+        .and_then(|done| super::script_checks::handoff_of(&done.value));
     match result {
         Ok(done) => ScriptOutcome {
             ok: true,
@@ -429,7 +442,17 @@ pub(super) fn conclude(
             caught_errors,
             caught_count,
             pictures_dropped,
-            pictures: progress.pictures,
+            pictures: if handoff.is_some() {
+                Vec::new()
+            } else {
+                progress.pictures
+            },
+            handoff_pictures: if handoff.is_some() {
+                progress.checks.handoff_pictures()
+            } else {
+                Vec::new()
+            },
+            handoff,
             memory: done.memory,
             session: done.session,
             engine,
@@ -566,11 +589,35 @@ pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
     if !outcome.caught_errors.is_empty() {
         body["caught_errors"] = json!(outcome.caught_errors);
     }
+    if let Some(handoff) = &outcome.handoff {
+        body["status"] = json!("needs_decision");
+        for key in [
+            "question",
+            "findings",
+            "tried",
+            "crops",
+            "crops_omitted",
+            "crop_errors",
+        ] {
+            if let Some(value) = handoff.get(key).filter(|v| !v.is_null()) {
+                body[key] = value.clone();
+            }
+        }
+        body["say"] = json!(
+            "The run stopped to ask for a decision. Its edits are saved; answer the question from the pictures and the findings, then run again with the choice."
+        );
+    }
     body["engine_info"] = engine_info(outcome);
-    let start = outcome.pictures.len().saturating_sub(MAX_PICTURES);
+    // A handoff's answer shows its crop pictures only; any other run shows its latest looks.
+    let pictures = if outcome.handoff.is_some() {
+        outcome.handoff_pictures.clone()
+    } else {
+        let start = outcome.pictures.len().saturating_sub(MAX_PICTURES);
+        outcome.pictures[start..].to_vec()
+    };
     ToolResult {
         value: body,
-        pictures: outcome.pictures[start..].to_vec(),
+        pictures,
         error: !outcome.ok,
     }
 }
@@ -703,16 +750,20 @@ pub(super) struct Progress {
     /// The last tool error, as (call, tool, message the program throws, the tool's problem list);
     /// cleared by a later success.
     last_error: Option<(usize, String, String, Option<Value>)>,
-    warnings: Vec<Value>,
-    pictures: Vec<Picture>,
+    /// Warnings of the run's calls, in order. A restored savepoint cuts them back.
+    pub(super) warnings: Vec<Value>,
+    /// Previews of the run's looks, the latest `MAX_PICTURES`. A restored savepoint cuts them back.
+    pub(super) pictures: Vec<Picture>,
     /// Previews dropped to hold the latest `MAX_PICTURES` during the run.
-    pictures_dropped: usize,
+    pub(super) pictures_dropped: usize,
     /// Tool errors thrown to the program (kept bounded to the latest `MAX_CAUGHT_ERRORS`).
     caught_errors: Vec<Value>,
     /// Every tool error thrown, including ones since dropped from `caught_errors`.
     caught_count: usize,
     /// The call number of the latest successful look.
-    last_look: Option<usize>,
+    pub(super) last_look: Option<usize>,
+    /// Savepoints, restores and handoffs of this run (docs/next/script-workspaces.md section 4).
+    pub(super) checks: super::script_checks::RunChecks,
 }
 
 /// One inner tool call's arguments, as every script engine hands them to a handler:
@@ -740,7 +791,7 @@ pub(super) fn normalize_script_tool_args(_tool: &str, args: &Value) -> Value {
 
 impl Progress {
     /// Counts one call, or refuses it past the limit.
-    fn start(&mut self) -> Result<usize, String> {
+    pub(super) fn start(&mut self) -> Result<usize, String> {
         if self.calls >= MAX_CALLS {
             return Err(format!("script: more than {MAX_CALLS} tool calls"));
         }
@@ -762,11 +813,7 @@ impl Progress {
             // is the element name inside a script in every profile.
             Work::Tool { name, args } => {
                 let args = normalize_script_tool_args(&name, &args);
-                if name == "erase" {
-                    self.erase(draft, host, &args)
-                } else {
-                    self.tool(draft, host, &name, &args)
-                }
+                self.run_tool(draft, host, &name, &args)
             }
             Work::Element { id } => self.start().map(|_| {
                 self.last_error = None;
@@ -811,6 +858,24 @@ impl Progress {
                 self.last_error = None;
                 json!(ids)
             }),
+        }
+    }
+
+    /// One call a program made, its arguments already normalized: `erase`, a validation-toolkit
+    /// function (script_checks) or a drawing tool.
+    pub(super) fn run_tool(
+        &mut self,
+        draft: &mut Draft,
+        host: &mut dyn Host,
+        name: &str,
+        args: &Value,
+    ) -> Reply {
+        if name == "erase" {
+            self.erase(draft, host, args)
+        } else if super::registry::is_script_function(name) {
+            super::script_checks::call(self, draft, host, name, args)
+        } else {
+            self.tool(draft, host, name, args)
         }
     }
 
@@ -918,7 +983,13 @@ impl Progress {
     }
 
     /// Runs one tool call and records its warnings, pictures or error.
-    fn tool(&mut self, draft: &mut Draft, host: &mut dyn Host, name: &str, args: &Value) -> Reply {
+    pub(super) fn tool(
+        &mut self,
+        draft: &mut Draft,
+        host: &mut dyn Host,
+        name: &str,
+        args: &Value,
+    ) -> Reply {
         let call = self.start()?;
         let result = super::call(draft, name, args, host);
         if result.error {
@@ -1070,8 +1141,32 @@ fn execute(
 fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
     let mut canvas: Vec<(&str, HostValue)> = super::registry::engine_tool_names()
         .into_iter()
-        .map(|name| (name, HostValue::from(tool_function(tx.clone(), name))))
+        .map(|name| {
+            let function = match super::script_checks::positional(name) {
+                Some(params) => positional_function(tx.clone(), name, params),
+                None => tool_function(tx.clone(), name),
+            };
+            (name, HostValue::from(function))
+        })
         .collect();
+    // canvas.spec.set(spec), canvas.spec.get(), canvas.spec.check(): the checklist namespace.
+    canvas.push((
+        "spec",
+        HostValue::object([
+            (
+                "set",
+                HostValue::from(positional_function(tx.clone(), "spec.set", &["spec"])),
+            ),
+            (
+                "get",
+                HostValue::from(tool_function(tx.clone(), "spec.get")),
+            ),
+            (
+                "check",
+                HostValue::from(tool_function(tx.clone(), "spec.check")),
+            ),
+        ]),
+    ));
     canvas.push((
         "state",
         HostValue::from(tool_function(tx.clone(), "get_state")),
@@ -1201,6 +1296,38 @@ fn tool_function(tx: Sender<Request>, name: &'static str) -> HostFunction {
             work: Work::Tool {
                 name: name.to_owned(),
                 args: arguments,
+            },
+            reply,
+        })?;
+        Ok(HostValue::from_json(&value))
+    })
+}
+
+/// A function whose JavaScript arguments are positional, as `canvas.validate(tool, args)` is: the
+/// arguments travel as one object keyed by the parameter names, as the TypeScript engine sends them.
+fn positional_function(
+    tx: Sender<Request>,
+    name: &'static str,
+    params: &'static [&'static str],
+) -> HostFunction {
+    HostFunction::new(move |args: Vec<HostValue>, _call: &Call| -> HostResult {
+        let mut map = Map::new();
+        for (index, key) in params.iter().enumerate() {
+            let value = match args.get(index) {
+                None | Some(HostValue::Undefined) => Value::Null,
+                Some(arg) => arg.to_json().ok_or_else(|| {
+                    HostError::located(
+                        "TypeError",
+                        format!("canvas.{name}: the arguments must be plain data"),
+                    )
+                })?,
+            };
+            map.insert((*key).to_owned(), value);
+        }
+        let value = ask(&tx, |reply| Request {
+            work: Work::Tool {
+                name: name.to_owned(),
+                args: Value::Object(map),
             },
             reply,
         })?;

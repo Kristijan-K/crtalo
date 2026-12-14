@@ -186,6 +186,10 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err(failure("The drawing is busy; wait for its job to finish"));
     }
+    // finish checks the checklist the drawing saved with canvas.spec.set.
+    if name == "finish" {
+        draft.spec = super::script_tx::read_spec(&dir).map_err(failure)?;
+    }
     let revision = draft.revision;
     let mut host = drawing_host(&dir, &draft.assets);
     host.files = true;

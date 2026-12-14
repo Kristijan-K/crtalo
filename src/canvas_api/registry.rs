@@ -692,6 +692,107 @@ pub const ENTRIES: &[Entry] = &[
 /// dispatch. `erase` deletes through `revise`; the rest read the draft.
 pub const SCRIPT_EXTRAS: &[&str] = &["erase", "state", "element", "ids", "query"];
 
+/// One function of the validation toolkit a program calls as `canvas.<name>` beside the tools
+/// (docs/next/script-workspaces.md sections 4 and 5). Not an MCP tool: `script_checks` answers it
+/// inside a run, for both engines and for editor and live runs.
+pub struct ScriptFunction {
+    /// The name a program calls. A dotted name is nested: `spec.set` is `canvas.spec.set`.
+    pub name: &'static str,
+    /// One line for `canvas.help()`.
+    pub summary: &'static str,
+    /// A short JavaScript example, as a program would write it.
+    pub example: &'static str,
+}
+
+/// The validation toolkit's functions, in the order `canvas.help()` lists them.
+pub const SCRIPT_FUNCTIONS: &[ScriptFunction] = &[
+    ScriptFunction {
+        name: "savepoint",
+        summary: "Marks the run's draft; returns an id for restore and diff. Lives only in this run.",
+        example: "const sp = canvas.savepoint(); canvas.revise({ delete: ['old'] }); canvas.restore(sp);",
+    },
+    ScriptFunction {
+        name: "restore",
+        summary: "Puts the draft back to a savepoint of this run (later savepoints are dropped); the run goes on.",
+        example: "canvas.restore(sp)",
+    },
+    ScriptFunction {
+        name: "diff",
+        summary: "Element ids added, modified and deleted since a savepoint: { added, modified, deleted }.",
+        example: "const changed = canvas.diff(sp); return changed.added.length",
+    },
+    ScriptFunction {
+        name: "applyFixes",
+        summary: "Applies the fix each inspect finding carries; options.codes limits it. A failing fix does not stop the rest.",
+        example: "const r = canvas.inspect({ min_severity: 'blocking' }); return canvas.applyFixes(r.findings, { codes: ['text_clipped'] })",
+    },
+    ScriptFunction {
+        name: "score",
+        summary: "One number for the drawing's findings (lower is better), with counts by code and severity.",
+        example: "return canvas.score({ weights: { blocking: 10, warning: 2 } }).score",
+    },
+    ScriptFunction {
+        name: "expect",
+        summary: "Declarative checks: ids_exist, arrow, no_codes, inside, colours_used, label_contains. Returns { passed, checks }.",
+        example: "return canvas.expect({ checks: [{ check: 'arrow', from: 'a', to: 'b' }, { check: 'no_codes', codes: ['text_clipped'] }] }).passed",
+    },
+    ScriptFunction {
+        name: "spec.set",
+        summary: "Saves a checklist (the expect format) with the drawing. finish refuses until it passes; null clears it.",
+        example: "canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['title'] }] })",
+    },
+    ScriptFunction {
+        name: "spec.get",
+        summary: "The saved checklist, or null.",
+        example: "return canvas.spec.get()",
+    },
+    ScriptFunction {
+        name: "spec.check",
+        summary: "Runs the saved checklist now: { passed, checks }.",
+        example: "return canvas.spec.check().passed",
+    },
+    ScriptFunction {
+        name: "graph",
+        summary: "The diagram as nodes, edges, open and broken connectors, orphans, cycles and components.",
+        example: "const g = canvas.graph(); return { orphans: g.orphans, cycles: g.cycles }",
+    },
+    ScriptFunction {
+        name: "texts",
+        summary: "Every label and text with its element id and box, for completeness and spelling checks.",
+        example: "return canvas.texts().map(t => t.text)",
+    },
+    ScriptFunction {
+        name: "pixels",
+        summary: "Image statistics of a crop, without a picture: ink coverage and bounds, colours, blank areas, contrast.",
+        example: "return canvas.pixels({ crop: 'drawing' }).coverage",
+    },
+    ScriptFunction {
+        name: "handoff",
+        summary: "Return it from the program to end the run as needs_decision, with a question, findings, what was tried and crop pictures.",
+        example: "return canvas.handoff({ question: 'Shrink the labels or widen the page?', findings: [], tried: ['wrap at 3 lines'] })",
+    },
+    ScriptFunction {
+        name: "validate",
+        summary: "Dry-runs one tool call's arguments on a copy of the draft: { ok, problems, warnings }. Changes nothing.",
+        example: "return canvas.validate('shapes', { shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [80, 40] }] }).ok",
+    },
+    ScriptFunction {
+        name: "help",
+        summary: "help() lists the functions; help('name') gives a tool's arguments and an example.",
+        example: "return canvas.help('shapes').example",
+    },
+];
+
+/// The validation toolkit's function names, in table order.
+pub fn function_names() -> Vec<&'static str> {
+    SCRIPT_FUNCTIONS.iter().map(|f| f.name).collect()
+}
+
+/// Whether `name` is one of the validation toolkit's functions (`spec.set` included).
+pub fn is_script_function(name: &str) -> bool {
+    SCRIPT_FUNCTIONS.iter().any(|f| f.name == name)
+}
+
 /// The entry for a tool name, if one is registered.
 pub fn find(name: &str) -> Option<&'static Entry> {
     ENTRIES.iter().find(|e| e.name == name)
@@ -751,12 +852,20 @@ pub fn script_names() -> Vec<&'static str> {
 pub fn engine_tool_names() -> Vec<&'static str> {
     let mut names = script_names();
     names.push("erase");
+    // The validation toolkit's flat functions. A dotted name (`spec.set`) is a member of a
+    // namespace object the engines build themselves, so it is not a flat binding.
+    names.extend(
+        SCRIPT_FUNCTIONS
+            .iter()
+            .map(|f| f.name)
+            .filter(|name| !name.contains('.')),
+    );
     names
 }
 
 /// Whether `name` is a script-callable tool or one of the script extras.
 pub fn script_callable(name: &str) -> bool {
-    script_names().contains(&name) || SCRIPT_EXTRAS.contains(&name)
+    script_names().contains(&name) || SCRIPT_EXTRAS.contains(&name) || is_script_function(name)
 }
 
 /// The environment value that asks for the compact MCP profile.
@@ -1071,6 +1180,12 @@ pub fn script_allowed_tools(profile: Profile, mode: Mode) -> Vec<&'static str> {
     engine_tool_names()
         .into_iter()
         .filter(|name| {
+            // The validation toolkit reads or checks the run's own draft, and what it changes goes
+            // through the ordinary tool calls (which keep their mode gates), so it is offered in
+            // every profile and mode.
+            if is_script_function(name) {
+                return true;
+            }
             if *name == "erase" {
                 return match profile {
                     Profile::Headless => true,
@@ -1205,6 +1320,7 @@ pub fn capabilities(profile: Profile, mode: Mode) -> Value {
             "bound_tools": engine_tool_names(),
             "allowed_tools": script_allowed_tools(profile, mode),
             "extras": SCRIPT_EXTRAS,
+            "functions": function_names(),
         },
         "persistence": {
             "kind": match profile {
@@ -1393,6 +1509,7 @@ pub fn reference(names: &[&str], markdown: bool) -> Result<Value, String> {
             "api_version": super::script::SCRIPT_API_VERSION,
             "tools": script_names(),
             "extras": SCRIPT_EXTRAS,
+            "functions": function_names(),
         },
     });
     if markdown {
@@ -1746,8 +1863,9 @@ mod tests {
                 listed.push(token.to_owned());
             }
         }
-        let mut wanted = script_names();
-        wanted.push("erase");
+        // The fallback is the list a run carries: the tools, erase and the validation toolkit's
+        // flat functions (engine_tool_names is what Crtalo sends with every run).
+        let mut wanted = engine_tool_names();
         listed.sort();
         wanted.sort();
         assert_eq!(

@@ -26518,7 +26518,19 @@ var TOOLS = [
   "look",
   "inspect",
   "stamps",
-  "erase"
+  "erase",
+  "savepoint",
+  "restore",
+  "diff",
+  "score",
+  "expect",
+  "graph",
+  "texts",
+  "pixels",
+  "handoff",
+  "help",
+  "validate",
+  "applyFixes"
 ];
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
 var DEFAULT_TIMEOUT_MS = 20000;
@@ -27041,6 +27053,13 @@ function canvasGlobals(call, tools) {
   });
   canvas.ids = fn(() => call("ids", {}));
   canvas.query = fn((args) => call("query", args[0] === undefined ? {} : args[0]));
+  canvas.validate = fn((args) => call("validate", { tool: args[0] ?? null, args: args[1] ?? {} }));
+  canvas.applyFixes = fn((args) => call("applyFixes", { findings: args[0] ?? null, options: args[1] ?? {} }));
+  canvas.spec = {
+    set: fn((args) => call("spec.set", { spec: args[0] ?? null })),
+    get: fn(() => call("spec.get", {})),
+    check: fn(() => call("spec.check", {}))
+  };
   return canvas;
 }
 function layoutGlobals(call) {

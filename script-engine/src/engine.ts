@@ -320,6 +320,20 @@ function canvasGlobals(call: (tool: string, args: Json) => Json, tools: readonly
   // canvas.query(filters): Crtalo matches it against the draft itself and pages internally, so
   // a program gets every match in one call. Undefined filters are {} (every element).
   canvas.query = Host.fn((args) => call("query", args[0] === undefined ? {} : args[0]))
+  // The validation toolkit's two-argument helpers, sent as the object the Rust engine sends too:
+  // canvas.validate(tool, args) and canvas.applyFixes(findings, options) (script_checks.rs).
+  canvas.validate = Host.fn((args) =>
+    call("validate", { tool: (args[0] ?? null) as Json, args: (args[1] ?? {}) as Json }),
+  )
+  canvas.applyFixes = Host.fn((args) =>
+    call("applyFixes", { findings: (args[0] ?? null) as Json, options: (args[1] ?? {}) as Json }),
+  )
+  // canvas.spec.set(spec), canvas.spec.get(), canvas.spec.check(): the checklist namespace.
+  canvas.spec = {
+    set: Host.fn((args) => call("spec.set", { spec: (args[0] ?? null) as Json })),
+    get: Host.fn(() => call("spec.get", {})),
+    check: Host.fn(() => call("spec.check", {})),
+  }
   return canvas
 }
 
