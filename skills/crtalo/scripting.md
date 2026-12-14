@@ -60,7 +60,7 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 | `crtalo.import_copy({path})` | outside | Copy an export of a drawing from the import folder. |
 | `crtalo.create_drawing({plan})` | outside | Make a drawing from a structured plan; answers a job. |
 | `crtalo.job({job_id})` | read | A job's status. |
-| `crtalo.wait({id, seconds, preview})` | read | Wait up to 60 s for a job to finish. |
+| `crtalo.wait({id, seconds, preview})` | read | Wait up to 60 s for a **drawing's** background job to finish. A workspace's job is polled with `crtalo.workspace.status` instead. |
 | `crtalo.export({id, format, ...})` | outside | Export png, svg, pdf, mp4 or gif. Images and documents answer with the file; a video or GIF is a job for `crtalo.wait`. |
 | `crtalo.open_in_editor({id})` | outside | Show the drawing in the Crtalo app. |
 | `crtalo.preview.apply({id, preview_token})` | outside | Apply a preview once. |
@@ -72,15 +72,15 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 | `crtalo.workspace.commit(ws)` | outside | Applies the workspace's changes as one revision, if the drawing still allows them and the checklist passes. |
 | `crtalo.workspace.discard(ws)` | outside | Drops the workspace and everything in it. The drawing does not change. |
 | `crtalo.workspace.list({id?})` | read | The open workspaces, of one drawing or of all. |
-| `crtalo.workspace.status(ws)` | read | One workspace: its area, time left, changed elements, any conflict, and its background job. |
-| `crtalo.jobs.script({id, revision, code, ...})` | outside | Start a background script run of a drawing, answering `{job, status}` (see "Background jobs from a script"). |
-| `crtalo.jobs.cancel(job)` | outside | Stop a background script run. |
-| `crtalo.jobs.list({id?})` | read | The script jobs, newest first (at most 20). |
+| `crtalo.workspace.status(ws)` | read | One workspace: its area, time left, changed elements, any conflict, and its background job (`job`, polled here). |
+| `crtalo.jobs.script({id, revision \| workspace, code, ...})` | outside | Start a background script run of a drawing, or of a workspace on it, answering `{job, status}` (see "Background jobs from a script"). |
+| `crtalo.jobs.cancel(job)` | outside | Stop a background script run: a drawing's job (its id) or a workspace's (the workspace id). |
+| `crtalo.jobs.list({id?})` | read | The background script runs, newest first (at most 20): drawings' jobs and workspaces' runs. |
 | `crtalo.recipes.save({name, code, params, description, test, replace})` | outside | Keep a validated script recipe (see "Recipes"). |
 | `crtalo.recipes.list()` | read | The saved script recipes, by name. |
 | `crtalo.recipes.get(name)` | read | One saved recipe: its parameters and its program. |
 | `crtalo.recipes.delete(name)` | outside | Delete one saved recipe. |
-| `crtalo.recipes.run({id, revision, name, params})` | outside | Start a saved recipe as a background job on a drawing. |
+| `crtalo.recipes.run({id, revision \| workspace, name, params})` | outside | Start a saved recipe as a background job on a drawing, or on a workspace on it. |
 
 A **service-level run** is a `script` call with `code` and no `id` (it takes `timeout_ms` too, with the same 1 to 120000 limit; a `background` job needs a drawing id). It has no drawing, so it has no revision and no drawing transaction. Its program has `crtalo` and `layout` only: there is no `canvas` and no `memory`. Its answer is the program's `value`, `logs`, `calls`, `warnings` and `engine_info`. Each service-level run starts fresh; nothing it declares is kept.
 
@@ -178,7 +178,7 @@ Editor and live runs (Ask AI, and chats in an open window) keep the 20-second de
 {"id": "<drawing>", "revision": 4, "background": true, "max_seconds": 180, "on_error": "keep", "code": "const parts = ['head', 'body', 'legs']; const made = []; for (const name of parts) { canvas.shapes({shapes: [{id: name, kind: 'rect', at: [made.length * 200, 0], box: [160, 90], label: name}]}); made.push(name); } return {made, shapes: canvas.ids().length};"}
 ```
 
-The call answers at once with `{"status": "running", "job": "<drawing>", ...}`. The job id is the drawing's id. Poll it from a service-level run, with no `id`, using `crtalo.wait` (or `crtalo.job({job_id})` for its status alone):
+The call answers at once with `{"status": "running", "job": "<drawing>", ...}`. The job id is the drawing's id. Poll it from a service-level run, with no `id`, using `crtalo.wait` (or `crtalo.job({job_id})` for its status alone). A run in a workspace is the other kind of job: its id is the workspace's, it is polled with `crtalo.workspace.status`, and it is described under *Workspaces*:
 
 ```js
 // Service-level run: wait up to 60 s for the job; call again while the record still says running.
@@ -191,7 +191,7 @@ return crtalo.wait({id: '<drawing>', seconds: 60})
 - `preview: true` is refused with a background run: a preview saves nothing to wait for.
 - **While it runs**, the drawing takes reads: `get_state`, `look` and `inspect` answer from the last saved revision, which does not include the run's edits yet. Every write is refused at once, with an error that names the job (`background script job <drawing> is running`). Do not retry the write in a loop: wait for the job, or cancel it, and then write from the revision the job left.
 - A background run uses one script worker like any run; when all workers are busy it is refused, and nothing changes. A drawing open in a window cannot run one.
-- **Cancel:** `{"cancel": "<drawing>"}` (the job id, with no other field) stops the run. The program stops at its next canvas call, which answers with a "cancelled" error, so the program ends as a failure, and `on_error` decides what is kept, exactly as for any other error: `keep` saves what ran before the cancel, `rollback` restores the drawing. A program that makes no canvas call at all cannot reach its next call, so it is stopped 5 seconds after the cancel and rolled back (on the TypeScript engine; the Rust fallback runs such a program to its limit). Cancelling a job that has already finished is refused.
+- **Cancel:** `{"cancel": "<drawing>"}` (the job id, with no other field) stops the run; a workspace's run is stopped by `{"cancel": "<workspace>"}` the same way. The program stops at its next canvas call, which answers with a "cancelled" error, so the program ends as a failure, and `on_error` decides what is kept, exactly as for any other error: `keep` saves what ran before the cancel, `rollback` restores the drawing. A program that makes no canvas call at all cannot reach its next call, so it is stopped 5 seconds after the cancel and rolled back (on the TypeScript engine; the Rust fallback runs such a program to its limit). Cancelling a job that has already finished is refused.
 - A run is saved once, at its end, as one revision, through the same path as any other run. If the service restarts while the run goes, the job is marked failed and nothing from it is saved; run the script again.
 
 ### When something fails
@@ -374,7 +374,7 @@ If another part of the drawing needs work, begin a smaller workspace there. Seve
 - **Limits.** A drawing holds at most eight open workspaces. A workspace's record may hold 64 MiB (its base drawing, its changes, its session and memory); a drawing over 48 MiB as JSON cannot be the base of one.
 - **Its own script state.** A workspace starts with copies of the drawing's library and memory, and with no declarations. Its library, memory, declarations and checklist stay with it: they are not the drawing's after the commit, and they are gone when the workspace is discarded or expires.
 - **Direct runs.** A `script` call on the drawing that would change a leased area is refused, naming the workspace, and nothing it did is saved. A shared definition (a master, token or named style) cannot change while any area is leased. `get_state` lists the leases under `other_claims`.
-- **Background runs.** `script {id, workspace, code, background: true, max_seconds}` runs the program as a job that holds only that workspace. The drawing and the other workspaces stay open. Poll it with `crtalo.workspace.status(ws)`, which shows `job.status` (`running`, `succeeded` or `failed`) and, when it ends, the job's answer. Cancel with `script {cancel: ws}`. A commit or discard of a busy workspace is refused until the job ends.
+- **Background runs.** `script {id, workspace, code, background: true, max_seconds}` runs the program as a job that holds only that workspace. The drawing and the other workspaces stay open. Poll it with `crtalo.workspace.status(ws)`, which shows `job.status` (`running`, `succeeded` or `failed`) and, when it ends, the job's answer. Cancel with `script {cancel: ws}` or `crtalo.jobs.cancel(ws)`, which are the same. `crtalo.jobs.list` lists it while it runs and until the workspace ends. A commit or discard of a busy workspace is refused until the job ends.
 - **Restarts.** A restart keeps every open workspace, its lease and its script state. A background run the restart interrupted is marked `failed`, and nothing from it is saved.
 - **Previews.** `preview: true` does not combine with a workspace: a workspace is already unsaved until it is committed.
 
@@ -485,12 +485,12 @@ If it says `rolled_back: true`, the third call saved nothing: correct the failed
 
 ## Background jobs from a script
 
-A service-level run (a `script` call with no `id`) can start, poll and stop the background job of a drawing. It is the same job that `script` with `"background": true` starts, so `crtalo.wait` polls it and the drawing's rules apply: while it runs the drawing takes reads and refuses writes, and it is saved once, at its end.
+A service-level run (a `script` call with no `id`) can start, poll and stop a background job. A drawing's job is the one `script` with `"background": true` starts, so `crtalo.wait` polls it and the drawing's rules apply: while it runs the drawing takes reads and refuses writes, and it is saved once, at its end. A workspace's job is the one `script` with `workspace` and `background: true` starts: it holds only that workspace, and its status is polled with `crtalo.workspace.status`.
 
-- `crtalo.jobs.script({id, revision, code, ...})` starts the run and answers `{job, status: "running"}`. The job id is the drawing's id. Every argument goes to `script` unchanged, so `max_seconds`, `on_error`, `clear` and any argument a later version reads reach the job as written. `background` is always true here, and a `timeout_ms` is refused by the background rule (use `max_seconds`).
+- `crtalo.jobs.script({id, revision, code, ...})` starts the run and answers `{job, status: "running"}`. The job id is the drawing's id. With `workspace` (an id from `crtalo.workspace.begin`) in place of `revision`, it starts a workspace's run instead, and the job id is the workspace's id. Every argument goes to `script` unchanged, so `max_seconds`, `on_error`, `clear` and any argument a later version reads reach the job as written. `background` is always true here, and a `timeout_ms` is refused by the background rule (use `max_seconds`).
 - `crtalo.wait({id: job, seconds})` polls it, as above, until it is no longer `running`.
-- `crtalo.jobs.cancel(job)` stops it, exactly as `{"cancel": job}` does for `script`.
-- `crtalo.jobs.list({id?})` answers `{jobs: [{job, status, stage, error?, ok?}]}`, newest first. A job stays listed with its answer until the drawing is saved again, when `wait` no longer shows that answer either. With `id`, the list holds just that drawing's job, if it ran a script.
+- `crtalo.jobs.cancel(job)` stops it, exactly as `{"cancel": job}` does for `script`, for a drawing's job or a workspace's.
+- `crtalo.jobs.list({id?})` answers `{jobs: [{job, status, stage, error?, ok?}]}`, newest first. A drawing's job stays listed with its answer until the drawing is saved again, when `wait` no longer shows that answer either. A workspace's run is listed as `{job, workspace, id, status, ok?, error?}` (no `stage`): it stays listed until the workspace is committed or discarded. With `id`, the list holds that drawing's job and its workspaces' runs.
 
 Starting and cancelling change the state of the service, so a drawing run refuses them by name. Listing is a read, and a drawing run may call it.
 
@@ -500,7 +500,7 @@ const started = crtalo.jobs.script({id: '<drawing>', revision: 4, max_seconds: 1
 return crtalo.wait({id: started.job, seconds: 60})
 ```
 
-To stop it, run `crtalo.jobs.cancel('<drawing>')` in a service-level run, then poll with `crtalo.wait` once more for the final answer.
+To stop it, run `crtalo.jobs.cancel('<drawing>')` in a service-level run, then poll with `crtalo.wait` once more for the final answer. For a workspace's run, cancel with `crtalo.jobs.cancel('<workspace>')` and poll with `crtalo.workspace.status('<workspace>')`.
 
 ## Recipes
 
@@ -510,7 +510,7 @@ A **recipe** is a validated program the person keeps, with a small parameter sch
 
 - `params` maps each parameter name to `{type, default, description, options, min, max}`. `type` is `string`, `textarea`, `number`, `integer`, `boolean`, `select` (with `options`, a list of text) or `color` (`#rrggbb`). `default` is required; `min` and `max` apply to `number` and `integer`. A key or type it does not know is refused by name.
 - The program must parse and compile on the engine that will run it. That is checked without running anything, and a refusal names the engine and the problem.
-- With `test: '<drawing>'`, the program also runs once on that drawing as a preview with its defaults. It must succeed, and it changes nothing: the test drawing is as it was. A failing test refuses the save.
+- With `test: '<drawing>'`, the program also runs once on that drawing as a preview with its defaults. It must succeed, and it changes nothing: the test drawing is as it was. A failing test refuses the save. A test is a preview, so it runs even where the drawing has a workspace's lease; the lease is checked when a preview is applied, and a test never applies one.
 - A name that is already taken is refused unless `replace: true`. A recipe made in the Automation panel is never replaced by a script, and a built-in recipe's name is refused.
 - The answer is `{name, id, params, saved, replaced, engine, tested}`.
 
@@ -524,7 +524,13 @@ A **recipe** is a validated program the person keeps, with a small parameter sch
 
 The program reads its parameters from the global `params`. Parameters left out take their defaults. A value that is unknown, or of the wrong type or out of range, is refused by name before anything runs (`count: must be at most 5`). The run's answer is the program's normal answer; `on_error`, `timeout_ms`, `background` and `reset` apply as they do to `code`. A recipe with `code`, or `params` without a recipe, is refused.
 
-From a service-level run, `crtalo.recipes.run({id, revision, name, params})` starts the recipe as a background job and answers `{job, status}`. Poll it with `crtalo.wait`, as for any job.
+From a service-level run, `crtalo.recipes.run({id, revision, name, params})` starts the recipe as a background job and answers `{job, status}`. Poll it with `crtalo.wait`, as for any drawing job. With `workspace` in place of `revision`, the recipe runs on that workspace's copy instead, and its job is polled with `crtalo.workspace.status`.
+
+On a workspace, a foreground run is the same call with `workspace`, and no `revision` is needed:
+
+```json
+{"id": "<drawing>", "workspace": "<workspace>", "recipe": "Row of boxes", "params": {"count": 3}}
+```
 
 ```js
 // Service-level run: save a recipe, and test it on a drawing before it is kept.
