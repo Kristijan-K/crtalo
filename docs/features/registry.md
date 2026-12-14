@@ -107,6 +107,7 @@ Known remaining simplification: the `create_drawing` plan schema is a deliberate
 | `components` | headless, editor, live | id + revision | canvas tool | - |
 | `finish` | headless, editor, live | id, revision optional | canvas tool | yes |
 | `export` | headless | own | - | yes |
+| `workspace` | headless | own | - | - |
 | `wait` | headless | own | - | yes |
 | `list` | headless | own | - | yes |
 | `open_in_editor` | headless | own | - | yes |
