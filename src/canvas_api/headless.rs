@@ -43,12 +43,12 @@ mod script_jobs;
 mod script_tx;
 #[path = "headless/service_calls.rs"]
 mod service_calls;
-#[path = "headless/workspace.rs"]
-mod workspace;
 #[path = "headless/service_jobs.rs"]
 mod service_jobs;
 #[path = "headless/service_recipes.rs"]
 mod service_recipes;
+#[path = "headless/workspace.rs"]
+mod workspace;
 
 #[cfg(test)]
 #[path = "headless/components_tests.rs"]
