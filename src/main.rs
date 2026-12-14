@@ -20,6 +20,7 @@ mod compat_tests;
 pub mod components;
 mod connect;
 mod content;
+mod display;
 mod export;
 mod file_lease;
 mod geometry;
@@ -189,8 +190,14 @@ fn main() {
     let mut app = rune::App::new(spec)
         .on_close_request(app::close_request)
         .on_close(app::close)
-        .on_window(|window| tablet::attach(window))
-        .on_window_released(|_| tablet::detach());
+        .on_window(|window| {
+            tablet::attach(window);
+            display::track_window(window);
+        })
+        .on_window_released(|_| {
+            tablet::detach();
+            display::release_window();
+        });
     if transparent {
         app = app.window_options(rune::WindowOptions {
             transparent: true,

@@ -10,14 +10,22 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Changed
+
+- **Updates are checked again while the window stays open.** The launch check still runs once per launch, and an open window now also checks every six hours. The check is quiet: a newer version opens the Updates dialog when the window is free and shows the top-bar pill when it is busy. Nothing is checked while an update runs, a check is already running, a dialog is open, or the launch check is switched off.
+- **Windows builds record their version in rollback folders.** A launcher without an `install.json` manifest is now asked for its version with `--version` on Windows and macOS too, so a kept build is named `versions\0.12.0-e094d0c` instead of `versions\unknown-20261213`. The probe runs with no console window.
+
 ### Fixed
 
+- **In-app updates on Windows no longer fail with "Could not flush ...crtalo.new.exe: Access is denied".** The flush after copying a program opened the file read-only, which Windows refuses; it now opens the file for writing and retries briefly, as the file swaps already do. Installs, updates and rollbacks on Windows are affected.
+- **New drawings get the monitor's size on Windows, macOS and the headless service.** The default was only read from X11, so Windows and macOS always used 1200×800, and a headless service with no display did too. The open window now records its monitor's size in physical pixels in `display.json` in the state folder, and every process reads that record before it asks the platform. On Linux the primary monitor is preferred over the whole X root window, which spans every monitor. `crtalo doctor` shows the size and where it came from, for example `Default canvas: 2560x1440 (recorded display)`.
 - **Menu shortcuts stay inside their menus.** The Insert, More tools and brush menus grow with the Interface size setting like their text, so "Components & library" and its Ctrl+Alt+Shift+L keycap no longer run past the card at 125–200%. Long labels truncate with an ellipsis before a keycap is ever cut.
 - **Update errors wrap inside the Updates dialog.** The failure and check messages show a short sentence, with the raw error (long Windows paths included) in a bordered box that scrolls and wraps anywhere, so nothing runs past the dialog.
 
 ### Upgrade notes
 
-- None.
+- None: nothing is migrated. Existing rollback folders named `unknown-…` stay as they are, and new builds are named by version.
+- `display.json` appears in the state folder once a window has opened; it is safe to delete, and the next window writes it again. Untouched new drawings use the recorded size at once; drawings already saved keep their content.
 
 ## [0.12.0] - 2026-12-13
 
