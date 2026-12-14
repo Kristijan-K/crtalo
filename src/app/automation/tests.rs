@@ -631,3 +631,66 @@ fn thumb_colours_come_from_the_svg_fills_in_order() {
     );
     assert_eq!(colors, vec!["#aabbcc".to_string(), "#112233".to_string()]);
 }
+
+#[test]
+fn a_script_recipe_saved_for_the_service_loads_in_the_panel_and_runs_there_with_its_defaults() {
+    // The service keeps script recipes in the panel's folder, in the same format: the panel must list one with its
+    // parameters, load its program, and run it with the defaults. The panel runs it without the scripting opt-in.
+    let _guard = scoped_script::test_lock();
+    scripting_on();
+    let dir = std::env::temp_dir().join(format!(
+        "crtalo-panel-script-recipe-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let mut s = whole_state();
+    s.automation.recipes_dir = Some(dir.clone());
+    let def = crate::recipes::program::definition(
+        "Panel row",
+        "for (let i = 0; i < params.count; i++) { canvas.shapes({shapes: [{id: 'pr' + i, kind: 'rect', at: [i * 100, 0], box: [80, 50]}]}); } return params.count",
+        "Boxes in a row",
+        &serde_json::json!({"count": {"type": "integer", "default": 2, "min": 1, "max": 5}}),
+    )
+    .unwrap();
+    crate::recipes::save_user_recipe(&dir, &def).unwrap();
+
+    s.refresh_recipes();
+    let listed = s
+        .automation
+        .recipes
+        .iter()
+        .find(|d| d.id == "panel-row")
+        .unwrap_or_else(|| panic!("listed: {:?}", s.automation.recipe_warnings));
+    assert!(listed.program);
+    assert_eq!(listed.params.len(), 1);
+
+    s.select_recipe("panel-row");
+    s.load_selected_recipe_into_editor();
+    assert!(
+        s.automation
+            .script
+            .text
+            .starts_with("var params = {\"count\":2}; for"),
+        "the loaded program declares its defaults: {}",
+        s.automation.script.text
+    );
+
+    assert!(
+        s.run_automation_recipe_blocking_for_test(),
+        "console: {:?}",
+        s.automation.console
+    );
+    let proposal = s.automation.proposal.as_ref().unwrap();
+    for id in ["pr0", "pr1"] {
+        assert!(
+            proposal.preview.elements.iter().any(|e| e.id == id),
+            "the default count of 2 draws {id}"
+        );
+    }
+    assert!(!proposal.preview.elements.iter().any(|e| e.id == "pr2"));
+    scripting_off();
+    let _ = std::fs::remove_dir_all(&dir);
+}

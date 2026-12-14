@@ -25,6 +25,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 mod cli;
+pub mod program;
 #[cfg(test)]
 pub(super) mod tests;
 
@@ -173,6 +174,8 @@ impl RecipeSource {
 
 /// A recipe ready to list, preview and resolve. The template is PsychoScript
 /// (JavaScript) body code that reads P; it is never run until insert_recipe.
+/// A script recipe (`program`, see program.rs) is instead a whole program that
+/// reads its parameters from the global `params`, and has no placeholders.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecipeDefinition {
@@ -188,6 +191,13 @@ pub struct RecipeDefinition {
     pub template: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thumbnail_svg: Option<String>,
+    /// True for a script recipe saved by crtalo.recipes.save: the template is the program itself.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub program: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl RecipeDefinition {
@@ -479,6 +489,7 @@ fn builtin(
         params,
         template: template.into(),
         thumbnail_svg: Some(thumbnail.into()),
+        program: false,
     }
 }
 
@@ -1972,6 +1983,10 @@ pub fn resolve(
     params: &Value,
     placement: Placement,
 ) -> Result<String, RecipeError> {
+    // A script recipe is its program with the parameters declared as `params`; placement does not apply.
+    if def.program {
+        return program::program_code(def, params);
+    }
     let normalized = validate_params(def, params)?;
     let mut errors = Vec::new();
     if !placement
@@ -2056,7 +2071,8 @@ pub fn validate_definition(def: &RecipeDefinition) -> Result<(), RecipeError> {
     if def.description.chars().count() > MAX_DESCRIPTION {
         errors.push(format!("description: at most {MAX_DESCRIPTION} characters"));
     }
-    if def.params.is_empty() || def.params.len() > MAX_PARAMS {
+    // A panel recipe needs a parameter (its form); a script recipe may take none.
+    if (def.params.is_empty() && !def.program) || def.params.len() > MAX_PARAMS {
         errors.push(format!("params: needs 1 to {MAX_PARAMS} parameters"));
     }
     let mut names = HashSet::new();
@@ -2125,17 +2141,20 @@ pub fn validate_definition(def: &RecipeDefinition) -> Result<(), RecipeError> {
             "template: needs 1 to {MAX_TEMPLATE_CHARS} characters"
         ));
     }
-    match placeholders(&def.template) {
-        Ok(used) => {
-            for name in used {
-                if name != "_at" && name != "_prefix" && !names.contains(&name) {
-                    errors.push(format!(
-                        "template: {{{{{name}}}}} is not a declared parameter"
-                    ));
+    // A script recipe's template is a program: its text is never substituted, so braces are only code.
+    if !def.program {
+        match placeholders(&def.template) {
+            Ok(used) => {
+                for name in used {
+                    if name != "_at" && name != "_prefix" && !names.contains(&name) {
+                        errors.push(format!(
+                            "template: {{{{{name}}}}} is not a declared parameter"
+                        ));
+                    }
                 }
             }
+            Err(e) => errors.push(e.to_string()),
         }
-        Err(e) => errors.push(e.to_string()),
     }
     if let Some(svg) = &def.thumbnail_svg {
         if svg.len() > MAX_THUMBNAIL_BYTES {
@@ -2397,6 +2416,8 @@ struct UserRecipeFile {
     template: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     thumbnail_svg: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    program: bool,
 }
 
 impl From<&RecipeDefinition> for UserRecipeFile {
@@ -2410,6 +2431,7 @@ impl From<&RecipeDefinition> for UserRecipeFile {
             params: def.params.clone(),
             template: def.template.clone(),
             thumbnail_svg: def.thumbnail_svg.clone(),
+            program: def.program,
         }
     }
 }
@@ -2467,6 +2489,7 @@ fn file_to_definition(file: UserRecipeFile, path: &Path) -> Result<RecipeDefinit
         params: file.params,
         template: file.template,
         thumbnail_svg: file.thumbnail_svg,
+        program: file.program,
     };
     validate_definition(&def)?;
     Ok(def)

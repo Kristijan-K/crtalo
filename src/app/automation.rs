@@ -1389,6 +1389,7 @@ impl AppState {
             }],
             template,
             thumbnail_svg: None,
+            program: false,
         };
         let dir = self.automation_recipes_dir();
         match recipes::save_user_recipe(&dir, &def) {
