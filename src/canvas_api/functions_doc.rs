@@ -541,6 +541,9 @@ fn works_for_tool(entry: &Entry) -> String {
 
 /// Where a service function works: an outside effect only in a service-level run.
 fn works_for_service(function: &ServiceFn) -> &'static str {
+    if function.js == "ask" {
+        return "drawing, workspace and background runs on the TypeScript engine; a service-level run and the Rust engine refuse it";
+    }
     match function.effect {
         Effect::Outside => "service-level runs only: a drawing run refuses it",
         Effect::ReadOnly => "service-level runs and drawing runs",
@@ -698,6 +701,7 @@ pub(crate) fn operations() -> Vec<Operation> {
             None => "none".to_owned(),
         };
         let effect = match function.effect {
+            _ if function.js == "ask" => "pauses the run; nothing saved",
             Effect::ReadOnly => "read",
             Effect::Outside => "outside",
         };
@@ -797,19 +801,37 @@ fn parity_rows() -> Vec<String> {
                 let def = (entry.schema)(Profile::Headless);
                 (
                     works_for_tool(entry),
-                    if def.read_only { "read" } else { "edit" },
+                    if def.read_only { "read" } else { "edit" }.to_owned(),
                 )
             }
             _ => {
-                let function = registry::SERVICE_FUNCTIONS
+                // Several functions can answer through one tool (the script tool answers jobs, recipes, ask and
+                // runs): the row names their effects when they agree, and otherwise says each one is in its section.
+                let functions: Vec<&ServiceFn> = registry::SERVICE_FUNCTIONS
                     .iter()
-                    .find(|f| f.tool == entry.name)
-                    .expect("a bound non-tool is a service function");
-                let effect = match function.effect {
-                    Effect::ReadOnly => "read",
-                    Effect::Outside => "outside",
+                    .filter(|f| f.tool == entry.name)
+                    .collect();
+                let effect_of = |f: &ServiceFn| match f.js {
+                    "ask" => "pauses the run; nothing saved",
+                    _ => match f.effect {
+                        Effect::ReadOnly => "read",
+                        Effect::Outside => "outside",
+                    },
                 };
-                (works_for_service(function).to_owned(), effect)
+                let works: Vec<&str> = functions.iter().map(|f| works_for_service(f)).collect();
+                let effects: Vec<&str> = functions.iter().map(|f| effect_of(f)).collect();
+                let same = |list: &[&str]| list.iter().all(|item| *item == list[0]);
+                let works = if same(&works) {
+                    works[0].to_owned()
+                } else {
+                    "see each function's section".to_owned()
+                };
+                let effect = if same(&effects) {
+                    effects[0].to_owned()
+                } else {
+                    "see each function's section".to_owned()
+                };
+                (works, effect)
             }
         };
         rows.push(format!(

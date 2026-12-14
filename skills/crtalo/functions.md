@@ -38,7 +38,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `components` | tool | `canvas.components` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
 | `finish` | tool | `canvas.finish` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
 | `export` | service | `crtalo.export` | service-level runs only: a drawing run refuses it | outside |
-| `workspace` | service | `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status` | service-level runs only: a drawing run refuses it | outside |
+| `workspace` | service | `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status` | see each function's section | see each function's section |
 | `wait` | service | `crtalo.wait` | service-level runs and drawing runs | read |
 | `list` | service | `crtalo.list` | service-level runs and drawing runs | read |
 | `open_in_editor` | service | `crtalo.open_in_editor` | service-level runs only: a drawing run refuses it | outside |
@@ -52,7 +52,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
-| `script` | service | `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list` | service-level runs only: a drawing run refuses it | outside |
+| `script` | service | `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list` | see each function's section | see each function's section |
 | `tool_reference` | not bound | not bound: Its reference is canvas.help(), which reads the same schemas from inside a program. Replaced by `canvas.help`. | - | - |
 
 ## canvas: drawing tools
@@ -932,8 +932,8 @@ const d = crtalo.open({ title: 'Recipe', size: [800, 600] }); crtalo.recipes.sav
 Pauses a drawing, workspace or background run until a model answers: the answer is what the await returns. The waiting answer carries the question and the crop pictures, and nothing is saved.
 
 - Arguments: `question` (string, required), `crops` (as canvas.handoff takes them), `findings`, `options`, `ttl_minutes` (1 to 1440; default 30)
-- Works in: service-level runs and drawing runs
-- Effect: read
+- Works in: drawing, workspace and background runs on the TypeScript engine; a service-level run and the Rust engine refuse it
+- Effect: pauses the run; nothing saved
 
 ```js
 canvas.shapes({ shapes: [{ id: 'maybe', kind: 'rect', at: [300, 40], box: [120, 80], label: 'Maybe' }] }); const answer = await crtalo.ask({ question: 'Keep the Maybe box?', options: ['keep', 'drop'] }); if (answer.action === 'drop') canvas.erase({ ids: ['maybe'] }); return answer
