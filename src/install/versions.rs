@@ -31,10 +31,10 @@ pub struct PreviousBuild {
 /// "unknown" and the commit is the file's modification date as YYYYMMDD, so the folder name still
 /// tells builds apart.
 ///
-/// A launcher without a manifest may be a build from before `--version` existed, and such a build
-/// ignores the flag and opens its window. So the probe runs only on Linux, with no display and a
-/// throwaway home: an old build then fails to open a window and exits, and it cannot touch the
-/// person's files. macOS and Windows never had a build without a manifest, so they skip the probe.
+/// A launcher without a manifest may be a Linux build from before `--version` existed, and such a build
+/// ignores the flag and opens its window. So the probe runs with no display and a throwaway home: an old
+/// build then fails to open a window and exits, and it cannot touch the person's files. Windows and macOS
+/// builds have always had `--version`, so they are probed too; the Windows probe runs with no console window.
 pub fn describe(launcher: &Path) -> (String, String) {
     if let Some(found) = probe(launcher) {
         return found;
@@ -50,12 +50,7 @@ pub fn describe(launcher: &Path) -> (String, String) {
     ("unknown".to_string(), date)
 }
 
-#[cfg(not(target_os = "linux"))]
-fn probe(_launcher: &Path) -> Option<(String, String)> {
-    None
-}
-
-#[cfg(target_os = "linux")]
+/// Runs the probe in a new scratch folder, which is removed afterwards.
 fn probe(launcher: &Path) -> Option<(String, String)> {
     let scratch =
         std::env::temp_dir().join(format!("crtalo-probe-{}", uuid::Uuid::new_v4().simple()));
@@ -65,13 +60,14 @@ fn probe(launcher: &Path) -> Option<(String, String)> {
     found
 }
 
-#[cfg(target_os = "linux")]
+/// Runs `launcher --version` with its home in `scratch`, and reads the line it prints.
 fn probe_in(launcher: &Path, scratch: &Path) -> Option<(String, String)> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     use std::time::Duration;
     use wait_timeout::ChildExt;
-    let mut child = Command::new(launcher)
+    let mut command = Command::new(launcher);
+    command
         .arg("--version")
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
@@ -84,9 +80,15 @@ fn probe_in(launcher: &Path, scratch: &Path) -> Option<(String, String)> {
         .env("XDG_RUNTIME_DIR", scratch.join("runtime"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: the probe must not flash a console window while the Updates check reads the build.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn().ok()?;
     let status = match child.wait_timeout(Duration::from_secs(5)) {
         Ok(Some(status)) => status,
         _ => {
@@ -216,4 +218,44 @@ fn folder_name(version: &str, commit: &str) -> String {
 /// The current time as an RFC 3339 string with nanoseconds. The fixed width makes text order match time order.
 fn now_stamp() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_line_gives_the_version_and_commit() {
+        assert_eq!(
+            parse_version_line("crtalo 0.12.0 (e094d0c, windows-x86_64)\n"),
+            Some(("0.12.0".into(), "e094d0c".into()))
+        );
+        assert_eq!(parse_version_line("error: unknown flag"), None);
+    }
+
+    #[test]
+    fn a_missing_launcher_is_described_as_unknown_with_no_date_to_read() {
+        let (version, commit) = describe(Path::new("/nonexistent/crtalo-no-such-build"));
+        assert_eq!(version, "unknown");
+        assert_eq!(commit, "unknown");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_reads_the_version_a_program_prints() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("crtalo-versions-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let launcher = dir.join("crtalo");
+        fs::write(
+            &launcher,
+            "#!/bin/sh\necho 'crtalo 0.3.0 (abc1234, linux-x86_64)'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+        let found = describe(&launcher);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(found, ("0.3.0".into(), "abc1234".into()));
+    }
 }
