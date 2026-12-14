@@ -167,11 +167,12 @@ pub fn auto_check_due(enabled: bool, last_check_secs: u64, now_secs: u64) -> boo
         || now_secs - last_check_secs >= AUTO_CHECK_EVERY.as_secs()
 }
 
-/// Whether an open window starts a quiet check again. It is never due when switched off. Otherwise it is due
-/// when `RECHECK_EVERY` has passed since the later of the last completed check and the last automatic check
-/// that started. The start counts too, so a check that fails offline is not tried again every 30 seconds.
-/// A time of 0 means nothing has run yet, which the launch check covers. A time in the future is due, as in
-/// `auto_check_due`.
+/// Whether an open window starts a quiet check again. It is never due when switched off. An automatic check
+/// that started less than `RECHECK_EVERY` ago is never due, even when the last completed check lies in the
+/// future, so a check that fails offline is not tried again every 30 seconds. Otherwise it is due when
+/// `RECHECK_EVERY` has passed since the later of the last completed check and the last automatic check that
+/// started. A time of 0 means nothing has run yet, which the launch check covers. A last check in the future,
+/// from a clock that was set back, is due once no automatic check has started recently.
 pub fn recheck_due(
     enabled: bool,
     last_check_secs: u64,
@@ -181,8 +182,12 @@ pub fn recheck_due(
     if !enabled {
         return false;
     }
+    let every = RECHECK_EVERY.as_secs();
+    if last_start_secs != 0 && now_secs >= last_start_secs && now_secs - last_start_secs < every {
+        return false;
+    }
     let last = last_check_secs.max(last_start_secs);
-    last != 0 && (now_secs < last || now_secs - last >= RECHECK_EVERY.as_secs())
+    last != 0 && (now_secs < last || now_secs - last >= every)
 }
 
 /// The build this program is, as "version commit". The launch check records it with the time of each
@@ -204,8 +209,9 @@ pub fn launch_check_due(
     enabled && (last_build != build || auto_check_due(true, last_check_secs, now_secs))
 }
 
-/// Decides what a launch check's result does. Only a newer version that the person has not skipped is
-/// shown: in the dialog when the window is free, and in the pill otherwise. Everything else is quiet.
+/// Decides what an automatic check's result does. Only a newer version that the person has not skipped is
+/// shown: in the dialog when the window is free, and in the pill otherwise. Everything else is quiet. A
+/// re-check passes `free = false`, so it never opens the dialog over the person's drawing.
 pub fn auto_outcome(check: &Check, skipped: &str, free: bool) -> AutoOutcome {
     match check {
         Check::Available(a) if a.version != skipped => {
@@ -404,6 +410,9 @@ pub struct UpdateState {
     relaunch: Option<(PathBuf, Vec<String>)>,
     /// The current or last check was started by the launch check, not by the person.
     pub auto: bool,
+    /// The automatic check is a re-check, started while the window was open. Its result only ever sets the
+    /// pill, never the dialog. Meaningful only while `auto` is set; the launch check clears it.
+    pub recheck: bool,
     /// A newer version the launch check found while the window was busy. The top-bar pill shows it
     /// until the person opens it.
     pub offer: Option<String>,
@@ -452,6 +461,7 @@ impl UpdateState {
             last_look: None,
             relaunch: None,
             auto: false,
+            recheck: false,
             offer: None,
             installing: None,
             auto_started: false,
@@ -667,6 +677,7 @@ impl AppState {
         self.updates.reload_manifest();
         self.modal = Modal::Updates;
         self.updates.auto = false;
+        self.updates.recheck = false;
         self.updates.offer = None;
         if matches!(self.updates.check, Check::Checking)
             || matches!(self.updates.run, Run::Starting | Run::Running { .. })
@@ -740,6 +751,7 @@ impl AppState {
         // The time is recorded only when the check completes, in `check_finished`.
         self.updates.last_auto_start = secs;
         self.updates.auto = true;
+        self.updates.recheck = false;
         self.updates.start_check();
     }
 
@@ -766,6 +778,7 @@ impl AppState {
         }
         self.updates.last_auto_start = secs;
         self.updates.auto = true;
+        self.updates.recheck = true;
         self.updates.start_check();
     }
 
@@ -785,10 +798,11 @@ impl AppState {
         }
     }
 
-    /// Applies the result of the launch check. The dialog opens when the window is free, the pill is set
-    /// when it is busy, and a failed check or a skipped version is dropped without a word.
+    /// Applies the result of an automatic check. The dialog opens only for the launch check, and only when the
+    /// window is free. A re-check, or a busy window, sets the pill instead. A failed check or a skipped version
+    /// is dropped without a word.
     fn apply_auto_check(&mut self) {
-        let free = self.modal == Modal::None && self.slideshow.is_none();
+        let free = !self.updates.recheck && self.modal == Modal::None && self.slideshow.is_none();
         match auto_outcome(&self.updates.check, &self.settings.skipped_update, free) {
             AutoOutcome::Open => self.modal = Modal::Updates,
             AutoOutcome::Pill => {
@@ -1259,6 +1273,104 @@ mod tests {
             recheck_due(true, now + hour, 0, now),
             "a last check in the future, from a clock that was set back"
         );
+        assert!(
+            !recheck_due(true, now + hour, now - hour, now),
+            "a check started an hour ago is not due, even when the last check is in the future"
+        );
+        assert!(
+            recheck_due(true, now + hour, now - 7 * hour, now),
+            "the last automatic start is 7 hours old, so the check is due again"
+        );
+    }
+
+    #[test]
+    fn a_recent_automatic_start_is_never_due_whatever_the_last_check_says() {
+        let now = 2_000_000_000;
+        assert!(!recheck_due(true, now + 3600, now, now), "started now");
+        assert!(!recheck_due(true, 0, now - 60, now), "started a minute ago");
+        assert!(
+            !recheck_due(true, now + 365 * 24 * 3600, now - 5 * 3600, now),
+            "a year-ahead clock and a start five hours ago"
+        );
+    }
+
+    #[test]
+    fn a_failing_recheck_is_not_started_again_on_the_next_poll_after_a_clock_set_back() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut state = app_with_launcher(OFFLINE);
+        // The last completed check lies an hour in the future, from a clock that was set back.
+        state.settings.last_update_check = 1_000_000 + 3600;
+        state.settings.last_update_check_build = this_build();
+        state.recheck(now);
+        assert_eq!(
+            state.updates.check,
+            Check::Checking,
+            "the first re-check starts"
+        );
+        assert_eq!(state.updates.last_auto_start, 1_000_000);
+
+        // The check fails offline and the next poll is 30 seconds later.
+        state.updates.check = Check::Idle;
+        state.recheck(now + Duration::from_secs(30));
+        assert_eq!(
+            state.updates.check,
+            Check::Idle,
+            "a re-check started a moment ago is not due again"
+        );
+    }
+
+    #[test]
+    fn a_recheck_that_finds_an_update_shows_the_pill_and_never_opens_the_dialog() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut state = app_with_launcher(AVAILABLE);
+        state.settings.last_update_check = 1_000_000 - 7 * 3600;
+        state.settings.last_update_check_build = this_build();
+        state.recheck(now);
+        assert!(state.updates.recheck, "this check is a re-check");
+
+        // The check finishes with a newer version while the window is free.
+        let output = check_output(&state.updates.spawn, Path::new("/opt/od/crtalo"));
+        state.updates.apply(Event::Check(output));
+        state.check_finished(now);
+        assert_eq!(
+            state.modal,
+            Modal::None,
+            "a re-check never opens the dialog over the drawing"
+        );
+        assert_eq!(state.updates.offer.as_deref(), Some("0.5.0"));
+        assert!(matches!(state.updates.check, Check::Available(_)));
+
+        // The pill opens the dialog when the person clicks it.
+        state.open_offer();
+        assert_eq!(state.modal, Modal::Updates);
+    }
+
+    #[test]
+    fn a_recheck_that_finds_a_skipped_version_or_nothing_stays_quiet() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut skipped = app_with_launcher(AVAILABLE);
+        skipped.settings.last_update_check = 1_000_000 - 7 * 3600;
+        skipped.settings.last_update_check_build = this_build();
+        skipped.settings.skipped_update = "0.5.0".into();
+        skipped.recheck(now);
+        let output = check_output(&skipped.updates.spawn, Path::new("/opt/od/crtalo"));
+        skipped.updates.apply(Event::Check(output));
+        skipped.check_finished(now);
+        assert_eq!(skipped.modal, Modal::None);
+        assert_eq!(skipped.updates.offer, None);
+        assert_eq!(skipped.updates.check, Check::Idle);
+    }
+
+    #[test]
+    fn the_launch_check_that_finds_an_update_opens_the_dialog_when_the_window_is_free() {
+        let mut state = app_with_launcher(AVAILABLE);
+        finish_auto_check(&mut state);
+        assert_eq!(
+            state.modal,
+            Modal::Updates,
+            "the launch check may open the dialog"
+        );
+        assert_eq!(state.updates.offer, None);
     }
 
     #[test]
