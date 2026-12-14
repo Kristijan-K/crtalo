@@ -117,6 +117,11 @@ fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, 
         }
         "stamps" => result(session(s, SessionKind::Stamps, args, client)),
         "stamp_add" => result(drawing_call(s, "stamp_add", args)),
+        "workspace.begin" => result(super::workspace::call(s, "begin", args)),
+        "workspace.commit" => result(super::workspace::call(s, "commit", args)),
+        "workspace.discard" => result(super::workspace::call(s, "discard", args)),
+        "workspace.list" => result(super::workspace::call(s, "list", args)),
+        "workspace.status" => result(super::workspace::call(s, "status", args)),
         "skill" => return script_service::skill(args),
         other => return Err(format!("crtalo.{other} is not a Crtalo function")),
     };

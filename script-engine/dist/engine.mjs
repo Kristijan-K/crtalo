@@ -26548,7 +26548,12 @@ var SERVICES = [
   "preview.discard",
   "stamps",
   "stamp_add",
-  "skill"
+  "skill",
+  "workspace.begin",
+  "workspace.commit",
+  "workspace.discard",
+  "workspace.list",
+  "workspace.status"
 ];
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
 var DEFAULT_TIMEOUT_MS = 20000;

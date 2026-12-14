@@ -649,6 +649,8 @@ fn owner_running_with(
 }
 
 fn recover_interrupted(s: &Service) {
+    // Expired workspaces go, and a background run the restart lost is marked failed (workspace.rs).
+    staged::sweep_workspaces(s.root.as_ref());
     let Ok(entries) = fs::read_dir(s.root.as_ref()) else {
         return;
     };

@@ -265,6 +265,11 @@ fn finish(
             "the drawing changed while the script ran, so nothing was saved; run the script again",
         );
     }
+    // A leased area is not written by a background run either (docs/next/script-workspaces.md section 3.2).
+    if let Some(message) = super::workspace::direct_refusal(&dir, &current.document, &run.document)
+    {
+        return fail(s, id, &message);
+    }
     let attempt = Attempt {
         id,
         dir: &dir,

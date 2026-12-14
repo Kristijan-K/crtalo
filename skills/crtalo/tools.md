@@ -671,6 +671,10 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 
 Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `scope`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). For a project drawing it also gives `relative_path`, such as `.crtalo/drawings/export/fox-drawing-001.png`, counted from `folder`. Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.
 
+### `workspace`
+
+An uncommitted copy of part of a headless drawing that scripts build up over many calls and that one commit applies as one revision. Scripts reach it as `crtalo.workspace.<op>(args)` in a service-level run; this tool takes the same arguments with the operation named in `op`. `begin` answers the workspace's id (`workspace`), its `base_revision`, its `region` as `[x, y, width, height]` (null for the whole drawing) and `expires_at`. Its area is one of `region` (a rectangle `[x, y, width, height]`, or `"whole"` for the whole drawing), `scene` (a scene element's id) or `elements` (a list of ids, with the padded box around them). `lock` (default true) holds the area against other locked workspaces and direct edits; `ttl_minutes` (default 30, at most 1440) is how long the workspace lasts without a call. `commit` takes `workspace` and applies its changes as one revision, refusing and leaving the workspace open when the drawing changed what it changed or the checklist fails; `accept` (for example `["spec_failed"]`) keeps a failing checklist on purpose. `discard` drops the workspace. `status` reports one workspace (its area, `job` and `conflict`), and `list` the open workspaces of one drawing, given as `id`, or of all. A script in a workspace is `script` with `id` and `workspace`; the guide's "Workspaces" section has the workflow. Example: {"op":"begin","id":"<drawing>","region":[0,0,800,600]}
+
 ### `wait`
 
 Waits for a job (an export, or a `create_drawing` plan) and returns it.

@@ -543,6 +543,8 @@ pub(super) fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8
         draft.looks = review.looks;
         draft.strokes_since_look = review.strokes_since_look;
     }
+    // Expired workspaces go, and the locked ones show in get_state (workspace.rs).
+    super::workspace::attach(&dir, &mut draft);
     Ok((draft, job, dir, bytes))
 }
 

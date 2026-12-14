@@ -68,6 +68,11 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 | `crtalo.stamps()` | read | The saved stamps. |
 | `crtalo.stamp_add({id, ...})` | outside | Save a stamp from the drawing. |
 | `crtalo.skill(file)` | read | One reference file of the skill, such as `'hand-drawing.md'` (or `{file}`). |
+| `crtalo.workspace.begin({id, region \| scene \| elements \| region: "whole", ttl_minutes, lock})` | outside | Opens an uncommitted copy of an area of the drawing. Answers the workspace id. See *Workspaces*. |
+| `crtalo.workspace.commit(ws)` | outside | Applies the workspace's changes as one revision, if the drawing still allows them and the checklist passes. |
+| `crtalo.workspace.discard(ws)` | outside | Drops the workspace and everything in it. The drawing does not change. |
+| `crtalo.workspace.list({id?})` | read | The open workspaces, of one drawing or of all. |
+| `crtalo.workspace.status(ws)` | read | One workspace: its area, time left, changed elements, any conflict, and its background job. |
 
 A **service-level run** is a `script` call with `code` and no `id` (it takes `timeout_ms` too, with the same 1 to 120000 limit; a `background` job needs a drawing id). It has no drawing, so it has no revision and no drawing transaction. Its program has `crtalo` and `layout` only: there is no `canvas` and no `memory`. Its answer is the program's `value`, `logs`, `calls`, `warnings` and `engine_info`. Each service-level run starts fresh; nothing it declares is kept.
 
@@ -301,6 +306,69 @@ return { orphans: g.orphans, cycles: g.cycles, labels: canvas.texts().map(t => t
 ```
 
 `canvas.help()` lists every function and tool with a line each. `canvas.help('shapes')` gives its arguments as JSON Schema and an example, so a call can be checked before it is made.
+
+## Workspaces: an uncommitted slice of the drawing
+
+A workspace is a copy of part of a drawing that you build up over as many `script` calls as you need. Its changes stay in the workspace until `crtalo.workspace.commit` applies them all as one revision. Until then the drawing file does not change, and other people's direct edits and other workspaces cannot write into the area you hold.
+
+Use one when the work is large or risky: a diagram you will check before it lands, a repair that might not fit, or a part of the drawing several agents share. A single edit does not need one.
+
+**The workflow.** Each block below is one `script` call, in order. The first and last are service-level runs (no `id`); the middle ones run on the drawing with the workspace named. In the blocks, `<drawing>` is the drawing's id and `<workspace>` is the id `begin` answered.
+
+1. Begin a workspace on a slice. Its area is locked for as long as it is open, so a direct edit into it is refused by name.
+
+```js-workspace=begin
+return crtalo.workspace.begin({id: '<drawing>', region: [0, 0, 600, 400], ttl_minutes: 30, lock: true})
+```
+
+2. Build, check and correct over several calls. Send each call as `script {id: '<drawing>', workspace: '<workspace>', code}`; no `revision` is needed. A call sees the whole drawing with the workspace on top, and can only change what its area allows.
+
+```js-workspace=run
+const made = [];
+for (let i = 0; i < 3; i++) {
+  canvas.shapes({shapes: [{id: 'step' + i, kind: 'rect', at: [40 + i * 180, 120], box: [150, 80], label: 'Step ' + (i + 1)}]});
+  made.push('step' + i);
+}
+canvas.shapes({arrows: [{id: 'go1', from: 'step0', to: 'step1'}, {id: 'go2', from: 'step1', to: 'step2'}]});
+return {made, blocking: canvas.inspect({min_severity: 'blocking'}).findings.length};
+```
+
+Savepoints, `inspect`, `canvas.look` and every other drawing function work as they do on the drawing. A failed call with the default `on_error: "keep"` keeps what it did before the error, in the workspace only; `on_error: "rollback"` undoes the whole call.
+
+3. Say what must be true, then check it. The checklist is the workspace's; its commit checks it on the drawing as it will be.
+
+```js-workspace=check
+canvas.spec.set({checks: [
+  {check: 'ids_exist', ids: ['step0', 'step1', 'step2'], name: 'all three steps exist'},
+  {check: 'arrow', from: 'step0', to: 'step1', name: 'step 1 leads to step 2'},
+]});
+return canvas.spec.check();
+```
+
+Look at the workspace before committing it. `status` shows its area, the time left, how many elements it changed, any conflict with the drawing, and its background job.
+
+```js-workspace=status
+return crtalo.workspace.status('<workspace>')
+```
+
+4. Commit when the checks pass. The commit refuses, and leaves the workspace open, when the drawing changed what the workspace changed (or something in its area) since it began, or when the checklist fails. The refusal names what failed. A checklist you mean to keep failing is accepted by name: `{workspace: '<workspace>', accept: ['spec_failed']}`.
+
+```js-workspace=commit
+return crtalo.workspace.commit('<workspace>')
+```
+
+If another part of the drawing needs work, begin a smaller workspace there. Several agents can each hold a different region of one drawing at the same time; the commits are independent.
+
+**Rules that hold for every workspace**
+
+- **Areas.** `region: [x, y, width, height]` is a rectangle; `scene: 'id'` is a scene element's rectangle; `elements: ['a', 'b']` is the selection and the padded box around it, and a workspace may change only the elements it owns; `region: 'whole'` is the whole drawing, and the only area that may change masters, tokens or named styles. Two locked workspaces cannot overlap: the second begin is refused, and the refusal names the first. `lock: false` shares the area with others; its commit still checks for conflicts.
+- **Time.** `ttl_minutes` (default 30, at most 1440) is how long the workspace lasts without a call. Every call on it renews the time. When it runs out the workspace and its lock go, and a later call on it says so.
+- **Limits.** A drawing holds at most eight open workspaces. A workspace's record may hold 64 MiB (its base drawing, its changes, its session and memory); a drawing over 48 MiB as JSON cannot be the base of one.
+- **Its own script state.** A workspace starts with copies of the drawing's library and memory, and with no declarations. Its library, memory, declarations and checklist stay with it: they are not the drawing's after the commit, and they are gone when the workspace is discarded or expires.
+- **Direct runs.** A `script` call on the drawing that would change a leased area is refused, naming the workspace, and nothing it did is saved. A shared definition (a master, token or named style) cannot change while any area is leased. `get_state` lists the leases under `other_claims`.
+- **Background runs.** `script {id, workspace, code, background: true, max_seconds}` runs the program as a job that holds only that workspace. The drawing and the other workspaces stay open. Poll it with `crtalo.workspace.status(ws)`, which shows `job.status` (`running`, `succeeded` or `failed`) and, when it ends, the job's answer. Cancel with `script {cancel: ws}`. A commit or discard of a busy workspace is refused until the job ends.
+- **Restarts.** A restart keeps every open workspace, its lease and its script state. A background run the restart interrupted is marked `failed`, and nothing from it is saved.
+- **Previews.** `preview: true` does not combine with a workspace: a workspace is already unsaved until it is committed.
 
 ## Effort: minimal, standard, polished
 

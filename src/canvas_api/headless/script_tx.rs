@@ -21,7 +21,18 @@ use std::{fs, path::Path};
 pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Value, Value> {
     // `script {cancel: job}` stops a background run; it names no drawing and runs no program.
     if args.get("cancel").is_some_and(|value| !value.is_null()) {
+        if args
+            .get("cancel")
+            .and_then(Value::as_str)
+            .is_some_and(super::workspace::is_workspace)
+        {
+            return super::workspace::cancel(args);
+        }
         return super::script_jobs::cancel(args);
+    }
+    // A run in a workspace (docs/next/script-workspaces.md section 3): its own draft, never the drawing's file.
+    if args.get("workspace").is_some_and(|value| !value.is_null()) {
+        return super::workspace::script_call(s, args, client);
     }
     // No drawing id: a service-level run, with no drawing transaction. Its timeout_ms applies too.
     if args.get("id").is_none_or(Value::is_null) {
@@ -316,6 +327,10 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
             before_render,
             &clear,
         );
+    }
+    // A leased area (or a shared definition, while any area is leased) is not written by a direct run.
+    if let Some(message) = super::workspace::direct_refusal(&dir, &before_doc, &draft.document) {
+        return Err(failure(message));
     }
     let attempt = Attempt {
         id: &id,

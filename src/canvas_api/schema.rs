@@ -943,6 +943,30 @@ pub(crate) fn wait_tool(_profile: Profile) -> Tool {
     }
 }
 
+pub(crate) fn workspace_tool(_profile: Profile) -> Tool {
+    Tool {
+        name: "workspace",
+        title: "Workspaces",
+        read_only: false,
+        destructive: false,
+        description: r##"An uncommitted, region-locked copy of part of a drawing: begin, commit, discard, list or status. Scripts call crtalo.workspace.<op>(args). Example: {"op":"begin","id":"<drawing>","region":[0,0,800,600]}"##,
+        schema: object(
+            &["op"],
+            json!({
+                "op": {"type": "string", "enum": ["begin", "commit", "discard", "list", "status"]},
+                "id": text("Drawing id (begin, list)"),
+                "workspace": text("Workspace id (commit, discard, status)"),
+                "region": {"description": "[x, y, width, height] in world units, or \"whole\""},
+                "scene": text("A scene element's id"),
+                "elements": {"type": "array", "items": {"type": "string"}},
+                "ttl_minutes": {"type": "integer", "minimum": 1, "maximum": 1440},
+                "lock": {"type": "boolean"},
+                "accept": {"type": "array", "items": {"type": "string"}}
+            }),
+        ),
+    }
+}
+
 pub(crate) fn list_tool(_profile: Profile) -> Tool {
     Tool {
         name: "list",
@@ -1926,6 +1950,9 @@ mod tests {
                         | "get_drawing"
                         // A program, not a JSON call; the scoped runner is tested at its own boundaries.
                         | "script"
+                        // A session action of the service (crtalo.workspace.<op>): its examples are the guide's
+                        // workspace blocks, replayed by workspace_tests.rs, not draft calls.
+                        | "workspace"
                         // Needs existing Markdown, code or table elements, which this setup does not draw.
                         | "edit_content"
                 ) {
