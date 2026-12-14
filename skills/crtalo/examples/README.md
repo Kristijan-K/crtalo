@@ -16,8 +16,9 @@ Each file is one complete call sequence for a finished picture, and every call i
 ```
 
 - `note` is for you. Leave it out of the call.
-- `tool` is always `script`. `arguments` holds the script tool's own fields: `code`, and `id` with `revision` for a drawing run, or neither for a service-level run. The `code` value is one JavaScript program; in these files it is written as a list of lines, which you send joined with newlines.
+- `tool` is always `script`. `arguments` holds the script tool's own fields: `code`, and `id` with `revision` for a drawing run, or neither for a service-level run. The `code` value is one JavaScript program, written as a string or, in these files, as a list of lines that you send joined with newlines. A resume or cancel call carries no `code`.
 - A drawing run names `id` and the latest `revision`. A workspace run (see the workspace examples) names `id` and `workspace` instead: it takes no revision.
+- A resume call has no program: `{"resume": "$run", "answer": {...}}` continues the paused run whose waiting answer gave `$run` (see `paused-run.json`). It names nothing else.
 
 ## Placeholders
 
@@ -32,6 +33,7 @@ Replace these as you go. They are not literal values. They can appear in an argu
 | `$image` | the absolute path of the picture the person gave you (not in a hidden folder). In the bench replay, `screenshot-pins-callouts` declares `"image": "app-screenshot.png"` in `bench/expectations.json` and gets the committed app-window fixture; other picture examples get a generated tiny block picture |
 | `$workspace` | the workspace the most recent `crtalo.workspace.begin` answered (its `value.workspace`) |
 | `$workspace_1`, `$workspace_2` | the first and the second workspace the example begins, when it has two open at once |
+| `$run` | the run id (`r_...`) of the most recent answer with `status` `waiting`: a paused `crtalo.ask`. Only a resume or cancel call uses it |
 
 ## The examples
 
@@ -79,10 +81,11 @@ The examples are grouped by what they show. The first group is the drawing work;
 | `checklist-finish.json` | A checklist saved with `canvas.spec.set`: the first `canvas.finish` refuses (`spec_failed`), the title is corrected, and the second finish marks the drawing finished |
 | `handoff-decision.json` | `canvas.handoff` when the script cannot decide: the run ends `needs_decision` with the question and the crops, and a follow-up call carries the model's choice as data |
 | `background-loop-job.json` | A sixty-card loop started with `crtalo.jobs.script`, polled with `crtalo.wait` until its result is in, and the revision the job left, which the next calls use |
+| `paused-run.json` | A drawing run that calls `await crtalo.ask`: the answer is `waiting` with `$run`, nothing is saved, then `script {resume, answer}` continues the same program at the await, the answer steers the branch, and the run is saved as one revision. TypeScript engine only: the bench replays it on `ts` (the Rust engine refuses `crtalo.ask` by name) |
 
 ## Running them locally (repeatably)
 
-`bench/run.py examples` (see `bench/README.md`) replays these files against a real, isolated headless service on the default, script-only surface, once per engine (`engines` in `bench/expectations.json`): it supplies `$drawing`, `$revision`, `$job`, `$workspace`, `$image` and `$folder` (a fresh project folder per example under a scratch root), then checks `bench/expectations.json` (calls succeed, the declared failures fail with their text, assertions over the answers, element counts, labels, and the reference picture). It never uses your running service, your token, or a model. Video exports are rendered unless `--skip-video` is given.
+`bench/run.py examples` (see `bench/README.md`) replays these files against a real, isolated headless service on the default, script-only surface, once per engine (`engines` in `bench/expectations.json`; `paused-run` runs on `ts` only, as its `engines_note` says): it supplies `$drawing`, `$revision`, `$job`, `$workspace`, `$image` and `$folder` (a fresh project folder per example under a scratch root), then checks `bench/expectations.json` (calls succeed, the declared failures fail with their text, assertions over the answers, element counts, labels, and the reference picture). It never uses your running service, your token, or a model. Video exports are rendered unless `--skip-video` is given.
 
 Every example also ships a rendered reference PNG in `bench/references/<name>.png` (a compact thumbnail: each example caps its PNG export width so the file stays under 600000 bytes). `bench/run.py validate` fails when one is missing or oversized. After an intended render change, review the new picture, then regenerate with `python3 bench/run.py examples --update-references` (add `--only <name>` for one example).
 
@@ -94,7 +97,7 @@ The Rust test `every_shipped_example_replays_through_the_script_only_service_on_
 
 New examples are added after the API they show exists and is documented in `scripting.md`. One file per example, in this folder:
 
-1. JSON with exactly `title`, `about` and `calls`; every call has `tool` set to `script` and `arguments` holding only script-tool fields (`code`, `id`, `revision`, `workspace`, `background`, `max_seconds`, `timeout_ms`, `on_error`, `library`, `clear`, `reset`, `preview`, `recipe`, `params`, `cancel`). `cargo test` (`every_example_is_a_script_only_call_sequence`) rejects anything else.
+1. JSON with exactly `title`, `about` and `calls`; every call has `tool` set to `script` and `arguments` holding only script-tool fields (`code`, `id`, `revision`, `workspace`, `background`, `max_seconds`, `timeout_ms`, `on_error`, `library`, `clear`, `reset`, `preview`, `recipe`, `params`, `cancel`; or `resume` with `answer` and no code). `cargo test` (`every_example_is_a_script_only_call_sequence`) rejects anything else.
 2. The creating program passes `folder: '$folder'`. No other call does.
 3. Every placeholder is one of the table above. Do not invent new ones; if a value must come from an earlier answer, say so in the `note`.
 4. Register the file in `FILES` in `src/canvas_api/skill.rs` (the skill tests fail while a file on disk is unlisted, and `SKILL.md` must point to every reference file but not to individual examples). Add a row to the table above.

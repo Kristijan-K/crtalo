@@ -1,17 +1,24 @@
 # Script-only agents, workspaces and self-correcting scripts: design
 
-**Status: built, except pause and resume (section 7), which is in progress.** 2026-12-14. Builds on [script-tool.md](script-tool.md),
+**Status: built on `feat/script-next` (2026-12-14), with the exceptions listed below.** Builds on [script-tool.md](script-tool.md),
 [script-ts-engine.md](script-ts-engine.md) and the earlier pause investigation in [script-pause.md](script-pause.md).
 
 What is built (section numbers refer to this design):
 
-- **Section 2, script-only surface.** `script` is the only tool listed and callable; other names are refused by name, including from cached lists. The `crtalo.*` service functions (open, list, export, wait, job, create_drawing, import_copy, preview, stamps, stamp_add, skill, workspace, jobs, recipes) and `canvas.finish`, `canvas.set_mode`, `canvas.generate_image` are script functions.
-- **Section 2.3, documentation and parity.** The skill's references show only `script` programs. `skills/crtalo/functions.md` is generated from the registry, with a parity test that runs every example through the script tool on both engines.
-- **Section 3, workspaces.** Begin, edit over many calls, commit as one rebased revision, discard, list and status, with region leases, TTL and a journal beside the drawing.
-- **Sections 4 and 5, self-correction and the validation toolkit.** Savepoints, restore, diff, applyFixes, score, expect, the checklist that gates finish and commit, graph, texts, pixels, validate, help and handoff.
-- **Section 8, time limits and background jobs.** A per-call `timeout_ms`, background script runs, and saved recipes with parameters.
+- **Section 2, script-only surface.** `script` is the only tool listed by default, and the headless service refuses every other Crtalo tool name by name, including from cached lists. `CRTALO_MCP_PROFILE=full` or `compact` are the operator's opt-ins for direct tools (bench and tests). The `crtalo.*` service functions (open, list, export, wait, job, create_drawing, import_copy, preview, stamps, stamp_add, skill, workspace, jobs, recipes, ask, runs) and `canvas.finish`, `canvas.set_mode`, `canvas.generate_image` are script functions. `crtalo selftest` runs a `script` program.
+- **Section 2.3, documentation and parity.** Every skill reference, `guide.md`, the examples and the feature docs show `script` programs only. `skills/crtalo/functions.md` is generated from the registry (`CRTALO_REGEN_DOCS=1 cargo test --locked functions_md`); the parity test in `headless/functions_tests.rs` checks every registry operation is bound or exempt with a reason, has a section and an example, and runs every example through the script tool on both engines. The 21 shipped examples and the seven advanced ones (`examples/`) are replayed by `bench/run.py examples` and by `example_replay_tests.rs`.
+- **Section 3, workspaces.** Begin, edit over many calls, commit as one rebased revision, discard, list and status, with region leases (shown in `get_state`), a TTL renewed by each call, and a journal beside the drawing. A workspace has its own session, library and memory.
+- **Sections 4 and 5, self-correction and the validation toolkit.** Savepoints, restore, diff, applyFixes, score, expect, the checklist (`spec.set`) that gates finish and commit, graph, texts, pixels, validate, help and handoff. `examples/` has the savepoint search, the auto-repair loop, the checklist finish and the handoff.
+- **Section 6, lifetimes.** Each workspace has its own session; a drawing keeps its own. Lifetime is by TTL, not by chat.
+- **Section 7, pause and resume (TypeScript engine only).** `await crtalo.ask(...)` pauses a drawing run, a workspace run or a background run; `script {resume, answer}` continues it at the await; `script {cancel: run}` drops it; `crtalo.runs.list` lists the waiting runs. A waiting run is saved to bytes beside the drawing (`paused/`), with its draft in an implicit workspace (a drawing run) or the workspace (a workspace run), so the drawing file does not change until the run ends. The snapshot is pinned to the engine build: after an update the run is refused by name and removed. A refused final save (a conflict, a failing checklist, a changed script state) leaves the run waiting. Each run lasts `ttl_minutes` (default 30, at most 1440) from its last pause, at most 8 wait on one drawing, and the time limit is summed across resumes (`engine_info.active_ms`, `resumes`). The design's "interrupted calls run again" rule is not needed in practice: only `crtalo.ask` is asynchronous, so a suspend never interrupts another call, and no call before the pause runs again. `examples/paused-run.json` replays it; `functions.md` has its section.
+- **Section 8, time limits and background jobs.** A per-call `timeout_ms` (up to 120 s), background script runs (`background: true`, up to 300 s), and saved recipes with parameters (`program: true` recipe files; older builds skip them).
 
-Not yet built: **section 7, pause and resume** (`await crtalo.ask`, `crtalo.runs.list`). It is in progress, and section 7 still describes the intended behaviour.
+Deviations and not built:
+
+- **Not built: pause on the Rust engine.** The Rust fallback refuses `crtalo.ask` by name (its test and the parity test assert the refusal). Only the TypeScript engine pauses, so `paused-run.json` runs on `ts` alone (`engines_note` in `bench/expectations.json`).
+- **Not built: window-visible leases.** A lease shows in `get_state`, but an open window does not show a workspace's lease, and a window opened after a workspace began does not honour it. Commit still refuses any conflict inside the region, so the rule holds at commit, not at the window's edit.
+- **Not built, outside the repository:** the global `~/.config/opencode/AGENTS.md` and the `crtalo-dev` skill still describe direct tool calls; they were not edited here.
+- **Not measured:** the small-model evaluation in section 9 (call count, refused calls, tokens) before and after. The bench replays the examples; it does not evaluate a model.
 
 Three goals:
 

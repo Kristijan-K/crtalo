@@ -47,7 +47,7 @@ Each drawing tool is a function on `canvas`. Its arguments are the same as the M
 
 Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy auto_layout diagram picture edit_content timeline_edit chart_edit components get_state look inspect finish stamps erase`. `finish` checks the drawing and reports what is still wrong; in the editor and live runs it is the last call and ends the run as one undo step. `set_mode` and `generate_image` are functions of the editor agent's run only. `auto_layout` is a counted tool call that edits the draft (its `preview: true` plans without changing anything or spending a revision); scope and locks apply exactly as for a direct call. `inspect` is read-only and spends no revision: it checks the drawing as the calls before it in the program left it and returns the same paged findings (with suggested `fix` calls it never applies for you) as the direct tool. It re-inspects the whole drawing on every call, so call it once per stage, not in a loop over an unchanged drawing.
 
-Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`, `crtalo.import_copy`, `crtalo.create_drawing`, `crtalo.open_in_editor`, `crtalo.stamp_add`, `crtalo.preview.apply` and `crtalo.preview.discard` change something outside the drawing, so a drawing run refuses them. Run them in their own service-level `script` call, which has no id (see *The crtalo namespace*). The read-only functions (`crtalo.list`, `crtalo.job`, `crtalo.wait`, `crtalo.stamps`, `crtalo.skill`) work in both kinds of run.
+Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`, `crtalo.import_copy`, `crtalo.create_drawing`, `crtalo.open_in_editor`, `crtalo.stamp_add`, `crtalo.preview.apply` and `crtalo.preview.discard` change something outside the drawing, so a drawing run refuses them. Run them in their own service-level `script` call, which has no id (see *The crtalo namespace*). The read-only functions (`crtalo.list`, `crtalo.job`, `crtalo.wait`, `crtalo.stamps`, `crtalo.skill`, `crtalo.runs.list`) work in both kinds of run. `crtalo.ask` pauses a drawing, workspace or background run (see *Pause and ask*).
 
 ## The crtalo namespace and service-level runs
 
@@ -80,6 +80,8 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 | `crtalo.recipes.list()` | read | The saved script recipes, by name. |
 | `crtalo.recipes.get(name)` | read | One saved recipe: its parameters and its program. |
 | `crtalo.recipes.delete(name)` | outside | Delete one saved recipe. |
+| `crtalo.ask({question, crops, findings, options, ttl_minutes})` | pauses | In a drawing, workspace or background run, pauses the program until a model answers; the answer is what the `await` returns. Refused by name in a service-level run and on the Rust engine. See *Pause and ask*. |
+| `crtalo.runs.list({id?})` | read | The paused runs still waiting, all of them or one drawing's. Continue one with `script {resume}`, drop it with `script {cancel}`. |
 | `crtalo.recipes.run({id, revision \| workspace, name, params})` | outside | Start a saved recipe as a background job on a drawing, or on a workspace on it. |
 | `crtalo.ask({question, crops?, findings?, options?, ttl_minutes?})` | outside | In a drawing run, a workspace run or a background run only: pauses the run until an answer comes back. The answer is `{status: "waiting", run, ...}` with the crop pictures. See *Pause and ask*. |
 | `crtalo.runs.list({id?})` | read | The waiting runs, of one drawing or of all: each with its question, expiry and resume count. |
@@ -549,6 +551,8 @@ while (!(answer = await crtalo.ask({question: 'Add another note?', options: ['ad
 }
 return {made};
 ```
+
+`examples/paused-run.json` runs this flow as four calls: open the drawing, the drawing run that asks, the `resume` with the model's answer, and the export of the saved drawing. It runs on the TypeScript engine only.
 
 How it works over MCP:
 

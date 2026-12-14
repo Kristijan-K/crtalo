@@ -36,6 +36,7 @@ Read only what the task needs.
 | A scene-tracked replay (feature tour) or full-screen presentation | `export-and-replay.md`, then `examples/feature-tour-scenes.json` |
 | Slide decks and presenting: one message per slide, framing scenes, timing, rehearsal | `presentations.md` |
 | Several edits in one program, workspaces, savepoints and self-correction | `automation.md`, then `scripting.md` |
+| Pausing a program to ask the model, then continuing from its answer (TypeScript engine only) | `scripting.md`, "Pause and ask", then `examples/paused-run.json` |
 | Checking the work before `finish`: inspect, look, correct and recheck | `quality-review.md`, `examples/inspector-repair.json` |
 | Drawing in an open window: editor agent scope, live chats, claims | `live-editing.md` |
 | Keeping a drawing cheap: stroke/element budgets, batching, fill/export costs | `performance.md` |

@@ -34,7 +34,7 @@ Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a perso
 - One stroke is one pull of the pen. An outline is several strokes that meet end to start, not one endless loop.
 - A stroke has `d` or `points`, never both.
 - Vary `size`: 4–6 for the silhouette, 2–3 for inner lines, 1–1.5 for texture.
-- Brushes: `ink` (lines, bold outlines), `pencil`, `marker`, `highlighter`. Retired `brush` values load as ink from old files but are not offered — never send them.
+- Brushes: `ink` (lines, bold outlines), `pencil`, `marker`, `highlighter`. Never send retired `brush` values.
 - Skill references: `composition.md`, `typography.md`, `layout.md`, `presentations.md`, `automation.md`, `quality-review.md`, `live-editing.md`, `performance.md`.
 - Stamps: `canvas.place({stamp: 'name', box: 300, at: [x, y]})` puts a saved stamp down whole, only when asked; `canvas.stamps({})` lists them.
 - Markdown: `canvas.place({markdown, at, box})` makes a card; `canvas.edit_content({edits: [...]})` changes existing cards and ordinary tables in place. ERD tables use `canvas.diagram`.
@@ -54,7 +54,7 @@ Choose the look with `fill_style`:
 
 Fills lie under the ink, so earlier outlines stay visible.
 
-To fill a shape made of several strokes, pass its group name (`region: ['head']`) or all its stroke ids. The strokes must meet end to start: a gap over 40 units means nothing is filled, and the warning names the strokes and the gap. Fix that by extending one stroke, or pass one closed path or an SVG path that traces the region. A path takes the group whose strokes it lies inside or matches; with none, it gets a new group, named in the result.
+To fill a shape made of several strokes, pass its group name (`region: ['head']`) or all its stroke ids. The strokes must meet end to start: a gap over 40 units means nothing is filled, and the warning names the strokes and the gap. Fix that by extending one stroke, or pass one closed path or an SVG path that traces the region. A path takes the group whose strokes it lies inside or matches, else a new named group.
 
 ## Words
 
@@ -66,10 +66,11 @@ Write only what was asked for, and do not name parts nobody asked to have named.
 - `canvas.revise` also duplicates, groups, flips and matches objects; locked ones accept only `unlock`.
 - Results carry measured bounds, coverage and warnings. Act on them; `canvas.finish` repeats every one still true.
 - Coverage is the larger of the drawing's share of the page width and of its height. Under 55%, scale it about its centre: `canvas.revise({scale: [{ids: ['…'], by: 1.3}]})`. The centre of the ids is the default.
+- `await crtalo.ask({question, crops})` pauses a run (TypeScript engine); `script {resume: run, answer}` continues it. See `crtalo://skill/scripting.md`.
 - A program that fails changes nothing for that function, and the error lists every problem at once with its path. Earlier functions in the same program may have been kept: check `kept` or `rolled_back` in the answer.
 - Change what is wrong with `canvas.revise`; do not draw over it. `style` sets `font`, `font_size`, `align`, `text_color`, `corner_radius`, `route`, `dash` and `fill_angle`.
 - Every `canvas.look` returns a picture or an error. `crop` is `[x, y, w, h]`, `'drawing'`, `"page"`, `'all'`, an id or a group. Content crops include painted ink, rotated objects and labels.
-- `crtalo.export` with `format: 'png'`, `'svg'` or `'pdf'` crops to the drawing with a margin. For a tour, number the chapters with `canvas.scenes` and export with `camera: 'scenes'`. Use `crop: "page"` for the whole page. It returns the file's path. Video with `show_tip` uses a wider crop for the moving pen and shadow. Video replays the drawing (not a screen recording); `chrome` frames it, `ui_script` scripts it.
+- `crtalo.export` with `format: 'png'`, `'svg'` or `'pdf'` crops to the drawing with a margin. For a tour, number the chapters with `canvas.scenes` and export with `camera: 'scenes'`. Use `crop: "page"` for the whole page. It returns the file's path. Video replays the drawing, not a screen recording; `show_tip` widens the crop for the pen.
 
 ## Annotating
 

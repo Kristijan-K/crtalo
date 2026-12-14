@@ -420,8 +420,9 @@ mod tests {
     }
 
     /// Placeholder tokens a program or argument may name: $drawing, $revision, $job, $folder, $image,
-    /// $workspace, $workspace_N and $run (the waiting run's id, from the answer of a paused run). A token that uses one of those stems but is not one of them (a typo such as
-    /// $drawings) is a problem; any other $name is JavaScript or a token reference (the component API's $brand).
+    /// $workspace, $workspace_N and $run (the waiting run's id, from the answer of a paused run). A token that
+    /// uses one of those stems but is not one of them (a typo such as $drawings) is a problem; any other $name is
+    /// JavaScript or a token reference (the component API's $brand).
     fn placeholder_problems(text: &str) -> Vec<String> {
         let mut problems = Vec::new();
         for (at, _) in text.match_indices('$') {
