@@ -65,6 +65,21 @@ fn picture(example: &str) -> Vec<u8> {
     }
 }
 
+/// The engines an example runs on, as bench/expectations.json declares them (both when none is declared).
+fn engines_of(example: &str) -> Vec<String> {
+    let all: Value = serde_json::from_str(EXPECTATIONS).expect("bench/expectations.json");
+    match all[example]["engines"].as_array() {
+        Some(list) => list.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+        None => vec!["rust".to_owned(), "ts".to_owned()],
+    }
+}
+
+/// Why an example runs on fewer engines than the others (its `engines_note` in bench/expectations.json).
+fn engines_note(example: &str) -> String {
+    let all: Value = serde_json::from_str(EXPECTATIONS).expect("bench/expectations.json");
+    all[example]["engines_note"].as_str().unwrap_or("no reason given").to_owned()
+}
+
 /// A service rooted in its own folder, as the tests of this module use them.
 fn service_in(root: &Path) -> Service {
     Service {
@@ -162,6 +177,12 @@ impl Ctx {
         if let Some(revision) = answer["revision"].as_u64() {
             self.set_revision(revision);
         }
+        // A paused run's answer names the run a later resume call sends back ($run).
+        if answer["status"] == "waiting"
+            && let Some(run) = answer["run"].as_str()
+        {
+            self.values.insert("run".to_owned(), run.to_owned());
+        }
         let Some(value) = answer.get("value").filter(|v| v.is_object()) else {
             return;
         };
@@ -247,7 +268,10 @@ fn replay(
         // The program goes to the service as one string, with its placeholders filled in. canvas.look
         // becomes a call that returns null: its picture is rendered by the bench, not here.
         let mut arguments = ctx.fill_value(&call["arguments"]);
-        if let Some(map) = arguments.as_object_mut() {
+        // A resume or cancel call has no program: its arguments are sent as they are.
+        if let Some(map) = arguments.as_object_mut()
+            && call["arguments"].get("code").is_some()
+        {
             map.insert(
                 "code".to_owned(),
                 json!(ctx.fill(&program.replace("canvas.look(", "(() => null)("))),
@@ -344,6 +368,11 @@ fn every_shipped_example_replays_through_the_script_only_service_on_each_engine(
             let name = path
                 .trim_start_matches("examples/")
                 .trim_end_matches(".json");
+            // An example the bench runs on one engine only (its expectations say which, and why) is replayed there.
+            if !engines_of(name).iter().any(|e| e == engine) {
+                eprintln!("{engine} {name}: skipped here, {}", engines_note(name));
+                continue;
+            }
             // Under the crate's own target folder: a service refuses project folders with a hidden name part, and
             // some machines put TMPDIR in one.
             let scratch =

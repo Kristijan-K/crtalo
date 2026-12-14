@@ -86,7 +86,7 @@ class ExamplesValidationTest(unittest.TestCase):
         "dashboard-linked-charts", "feature-tour-scenes", "fox-sleeping", "handoff-decision",
         "import-diagrams", "inspector-repair", "large-document-bulk-edit", "login-sequence",
         "login-wireframe", "orders-erd", "presentation-five-slides", "sales-chart",
-        "savepoint-search", "screenshot-pins-callouts", "script-restyle-existing",
+        "paused-run", "savepoint-search", "screenshot-pins-callouts", "script-restyle-existing",
         "script-rollback-recovery", "teapot-still-life", "timeline-milestones", "two-workspaces",
         "workspace-commit",
     }

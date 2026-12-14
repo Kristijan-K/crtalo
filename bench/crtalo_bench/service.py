@@ -311,8 +311,9 @@ def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep
         tool = call.get("tool")
         note = call.get("note")
         raw_args = call.get("arguments") or {}
-        code = script_code(raw_args) if tool == "script" else None
-        if tool == "script":
+        code = (script_code(raw_args) or "") if tool == "script" else None
+        # A resume or cancel call has no program: its arguments go as they are, without a code field.
+        if tool == "script" and "code" in raw_args:
             raw_args = dict(raw_args, code=code)
         rec = {"index": index, "tool": tool, "note": note, "ok": True,
                "seconds": 0.0, "result": None, "error": None, "skipped": False,
@@ -353,6 +354,9 @@ def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep
                     rec["export"] = _record_export(exports, fmt, parsed.get("export") or {},
                                                    parsed.get("status"))
                 if tool == "script" and isinstance(parsed, dict):
+                    # A paused run answers waiting, with the run id that a later resume call sends back ($run).
+                    if parsed.get("status") == "waiting" and isinstance(parsed.get("run"), str):
+                        ctx["run"] = parsed["run"]
                     value = parsed.get("value")
                     _script_value_update(ctx, code, value)
                     if isinstance(value, dict) and isinstance(value.get("export"), dict):

@@ -199,6 +199,10 @@ pub const FILES: &[File] = &[
         text: include_str!("../../skills/crtalo/examples/handoff-decision.json"),
     },
     File {
+        path: "examples/paused-run.json",
+        text: include_str!("../../skills/crtalo/examples/paused-run.json"),
+    },
+    File {
         path: "examples/background-loop-job.json",
         text: include_str!("../../skills/crtalo/examples/background-loop-job.json"),
     },
@@ -416,7 +420,7 @@ mod tests {
     }
 
     /// Placeholder tokens a program or argument may name: $drawing, $revision, $job, $folder, $image,
-    /// $workspace and $workspace_N. A token that uses one of those stems but is not one of them (a typo such as
+    /// $workspace, $workspace_N and $run (the waiting run's id, from the answer of a paused run). A token that uses one of those stems but is not one of them (a typo such as
     /// $drawings) is a problem; any other $name is JavaScript or a token reference (the component API's $brand).
     fn placeholder_problems(text: &str) -> Vec<String> {
         let mut problems = Vec::new();
@@ -425,10 +429,10 @@ mod tests {
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
                 .collect();
-            let stem_known = ["drawing", "revision", "job", "folder", "image", "workspace"]
+            let stem_known = ["drawing", "revision", "job", "folder", "image", "workspace", "run"]
                 .iter()
                 .any(|stem| name.starts_with(stem));
-            let known = ["drawing", "revision", "job", "folder", "image", "workspace"]
+            let known = ["drawing", "revision", "job", "folder", "image", "workspace", "run"]
                 .contains(&name.as_str())
                 || name
                     .strip_prefix("workspace_")
@@ -533,9 +537,20 @@ mod tests {
                 );
                 let mut arguments = call["arguments"].clone();
                 let program = program_of(&arguments);
-                assert!(!program.trim().is_empty(), "{name} call {i}: empty code");
+                let control = arguments.get("resume").is_some() || arguments.get("cancel").is_some();
+                if control {
+                    // A resume or cancel call carries no program: it names its run and, for a resume, the answer.
+                    for key in arguments.as_object().into_iter().flat_map(|map| map.keys()) {
+                        assert!(
+                            matches!(key.as_str(), "resume" | "cancel" | "answer"),
+                            "{name} call {i}: a resume or cancel call names only resume, answer or cancel, not {key}"
+                        );
+                    }
+                } else {
+                    assert!(!program.trim().is_empty(), "{name} call {i}: empty code");
+                }
                 let mut problems = Vec::new();
-                if let Some(map) = arguments.as_object_mut() {
+                if !control && let Some(map) = arguments.as_object_mut() {
                     map.insert("code".into(), json!(program));
                 }
                 check(

@@ -927,6 +927,59 @@
       "ts"
     ]
   },
+  "paused-run": {
+    "requires_script": true,
+    "min_elements": 2,
+    "min_looks": 0,
+    "must_export": [
+      "png"
+    ],
+    "labels_present": [
+      "Draft: keep or drop?",
+      "Other part"
+    ],
+    "reference": {
+      "png": "paused-run.png",
+      "pixel_tolerance": 12,
+      "max_differing_share": 0.03
+    },
+    "assertions": [
+      {
+        "op": "eq",
+        "path": "meta.failed_calls",
+        "value": 0
+      },
+      {
+        "op": "eq",
+        "path": "meta.model_called",
+        "value": false
+      },
+      {
+        "path": "results[1].result.status",
+        "op": "eq",
+        "value": "waiting"
+      },
+      {
+        "path": "results[1].result.question",
+        "op": "contains",
+        "value": "Keep the draft"
+      },
+      {
+        "path": "results[2].result.value.action",
+        "op": "eq",
+        "value": "keep"
+      },
+      {
+        "path": "results[2].result.revision",
+        "op": "eq",
+        "value": 1
+      }
+    ],
+    "engines": [
+      "ts"
+    ],
+    "engines_note": "the Rust engine cannot pause a run: its crtalo.ask is refused by name (the functions parity test and pause_tests assert that refusal), so this example is replayed on the TypeScript engine only"
+  },
   "presentation-five-slides": {
     "labels_present": [
       "Faster quotes",

@@ -63,12 +63,12 @@ def load_json_dir(directory, suffix=".json"):
     return out
 
 
-PLACEHOLDERS = ("$drawing", "$revision", "$job", "$folder", "$image", "$workspace", "$workspace_1", "$workspace_2")
+PLACEHOLDERS = ("$drawing", "$revision", "$job", "$folder", "$image", "$workspace", "$workspace_1", "$workspace_2", "$run")
 _PLACEHOLDER_TOKEN = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")
 
 
 def _known_placeholder(token):
-    """$drawing, $revision, $job, $folder, $image, $workspace and $workspace_N (the Nth workspace begun)."""
+    """$drawing, $revision, $job, $folder, $image, $workspace, $workspace_N (the Nth workspace begun) and $run (a paused run's id)."""
     return token in PLACEHOLDERS or bool(re.fullmatch(r"\$workspace_[0-9]+", token))
 
 
@@ -108,7 +108,7 @@ def placeholder_problems(spec, name):
             # A token that names a placeholder stem but is not one (a typo such as $drawings) is refused.
             # Other $names are JavaScript or the component API's token references ($brand) and are left alone.
             for token in _PLACEHOLDER_TOKEN.findall(value):
-                if not _known_placeholder(token) and re.match(r"\$(drawing|revision|job|folder|image|workspace)", token):
+                if not _known_placeholder(token) and re.match(r"\$(drawing|revision|job|folder|image|workspace|run)", token):
                     problems.append(f"{name}: unknown placeholder {token!r}")
         elif isinstance(value, list):
             for v in value:
@@ -199,7 +199,14 @@ def validate_examples(examples, expectations, references_dir=None):
             if call.get("tool") != "script":
                 problems.append(f"{name} call {i}: {call.get('tool')!r} is not a script call "
                                 "(shipped examples are script-only)")
-            elif not isinstance(call.get("arguments"), dict) or not script_code_text(call["arguments"]).strip():
+            elif not isinstance(call.get("arguments"), dict):
+                problems.append(f"{name} call {i}: a script call needs arguments")
+            elif "resume" in call["arguments"] or "cancel" in call["arguments"]:
+                # A resume or cancel call names its paused run (and, for a resume, the answer) and carries no program.
+                extra = set(call["arguments"]) - {"resume", "cancel", "answer"}
+                if extra:
+                    problems.append(f"{name} call {i}: a resume or cancel call takes no {sorted(extra)}")
+            elif not script_code_text(call["arguments"]).strip():
                 problems.append(f"{name} call {i}: a script call needs a non-empty code")
         problems += placeholder_problems(spec, name)
         if name not in (expectations or {}):
