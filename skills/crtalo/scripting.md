@@ -73,6 +73,14 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 | `crtalo.workspace.discard(ws)` | outside | Drops the workspace and everything in it. The drawing does not change. |
 | `crtalo.workspace.list({id?})` | read | The open workspaces, of one drawing or of all. |
 | `crtalo.workspace.status(ws)` | read | One workspace: its area, time left, changed elements, any conflict, and its background job. |
+| `crtalo.jobs.script({id, revision, code, ...})` | outside | Start a background script run of a drawing, answering `{job, status}` (see "Background jobs from a script"). |
+| `crtalo.jobs.cancel(job)` | outside | Stop a background script run. |
+| `crtalo.jobs.list({id?})` | read | The script jobs, newest first (at most 20). |
+| `crtalo.recipes.save({name, code, params, description, test, replace})` | outside | Keep a validated script recipe (see "Recipes"). |
+| `crtalo.recipes.list()` | read | The saved script recipes, by name. |
+| `crtalo.recipes.get(name)` | read | One saved recipe: its parameters and its program. |
+| `crtalo.recipes.delete(name)` | outside | Delete one saved recipe. |
+| `crtalo.recipes.run({id, revision, name, params})` | outside | Start a saved recipe as a background job on a drawing. |
 
 A **service-level run** is a `script` call with `code` and no `id` (it takes `timeout_ms` too, with the same 1 to 120000 limit; a `background` job needs a drawing id). It has no drawing, so it has no revision and no drawing transaction. Its program has `crtalo` and `layout` only: there is no `canvas` and no `memory`. Its answer is the program's `value`, `logs`, `calls`, `warnings` and `engine_info`. Each service-level run starts fresh; nothing it declares is kept.
 
@@ -474,6 +482,62 @@ return {palette, ids:canvas.ids()};
 ```
 
 If it says `rolled_back: true`, the third call saved nothing: correct the failed operation and rerun the necessary work with the unchanged revision. (Each successful `card` shapes call above is one mutating inner call, so each moves the revision by exactly one.) In this example `three` and `four` intentionally overlap the first two cards so the recovery is easy to see in `ids`; move them to different positions for a finished layout. Finish with `canvas.finish({summary})` in a program, and export with `crtalo.export` in a service-level run.
+
+## Background jobs from a script
+
+A service-level run (a `script` call with no `id`) can start, poll and stop the background job of a drawing. It is the same job that `script` with `"background": true` starts, so `crtalo.wait` polls it and the drawing's rules apply: while it runs the drawing takes reads and refuses writes, and it is saved once, at its end.
+
+- `crtalo.jobs.script({id, revision, code, ...})` starts the run and answers `{job, status: "running"}`. The job id is the drawing's id. Every argument goes to `script` unchanged, so `max_seconds`, `on_error`, `clear` and any argument a later version reads reach the job as written. `background` is always true here, and a `timeout_ms` is refused by the background rule (use `max_seconds`).
+- `crtalo.wait({id: job, seconds})` polls it, as above, until it is no longer `running`.
+- `crtalo.jobs.cancel(job)` stops it, exactly as `{"cancel": job}` does for `script`.
+- `crtalo.jobs.list({id?})` answers `{jobs: [{job, status, stage, error?, ok?}]}`, newest first. A job stays listed with its answer until the drawing is saved again, when `wait` no longer shows that answer either. With `id`, the list holds just that drawing's job, if it ran a script.
+
+Starting and cancelling change the state of the service, so a drawing run refuses them by name. Listing is a read, and a drawing run may call it.
+
+```js
+// Service-level run: start a long job, then poll it for up to 60 seconds.
+const started = crtalo.jobs.script({id: '<drawing>', revision: 4, max_seconds: 180, code: "for (let i = 0; i < 40; i++) { canvas.shapes({shapes: [{id: 'p' + i, kind: 'rect', at: [i * 40, 0], box: [30, 20]}]}); } return 40"});
+return crtalo.wait({id: started.job, seconds: 60})
+```
+
+To stop it, run `crtalo.jobs.cancel('<drawing>')` in a service-level run, then poll with `crtalo.wait` once more for the final answer.
+
+## Recipes
+
+A **recipe** is a validated program the person keeps, with a small parameter schema, to run on any drawing. Recipes are kept in the Automation panel's recipes folder, so the panel lists them beside its own. A recipe is validated before it is kept; a run of one is a normal drawing run.
+
+**Save** with `crtalo.recipes.save({name, description, params, code, test, replace})`, in a service-level run:
+
+- `params` maps each parameter name to `{type, default, description, options, min, max}`. `type` is `string`, `textarea`, `number`, `integer`, `boolean`, `select` (with `options`, a list of text) or `color` (`#rrggbb`). `default` is required; `min` and `max` apply to `number` and `integer`. A key or type it does not know is refused by name.
+- The program must parse and compile on the engine that will run it. That is checked without running anything, and a refusal names the engine and the problem.
+- With `test: '<drawing>'`, the program also runs once on that drawing as a preview with its defaults. It must succeed, and it changes nothing: the test drawing is as it was. A failing test refuses the save.
+- A name that is already taken is refused unless `replace: true`. A recipe made in the Automation panel is never replaced by a script, and a built-in recipe's name is refused.
+- The answer is `{name, id, params, saved, replaced, engine, tested}`.
+
+**Read and delete** with `crtalo.recipes.list()` (`{recipes: [{name, description, params}], warnings}`), `crtalo.recipes.get(name)` (the parameters in schema form, and `code`) and `crtalo.recipes.delete(name)`.
+
+**Run** on a drawing with a `script` call that names the recipe instead of giving `code`:
+
+```json
+{"id": "<drawing>", "revision": 4, "recipe": "Row of boxes", "params": {"count": 3}}
+```
+
+The program reads its parameters from the global `params`. Parameters left out take their defaults. A value that is unknown, or of the wrong type or out of range, is refused by name before anything runs (`count: must be at most 5`). The run's answer is the program's normal answer; `on_error`, `timeout_ms`, `background` and `reset` apply as they do to `code`. A recipe with `code`, or `params` without a recipe, is refused.
+
+From a service-level run, `crtalo.recipes.run({id, revision, name, params})` starts the recipe as a background job and answers `{job, status}`. Poll it with `crtalo.wait`, as for any job.
+
+```js
+// Service-level run: save a recipe, and test it on a drawing before it is kept.
+return crtalo.recipes.save({
+  name: 'Row of boxes',
+  description: 'Boxes in a row',
+  params: {count: {type: 'integer', default: 2, description: 'How many', min: 1, max: 5}, prefix: {type: 'string', default: 'box'}},
+  code: "for (let i = 0; i < params.count; i++) { canvas.shapes({shapes: [{id: params.prefix + i, kind: 'rect', at: [i * 100, 0], box: [80, 50], label: params.prefix + i}]}); } return params.count",
+  test: '<drawing>',
+})
+```
+
+A recipe with no parameters is a program too: give `params` as `{}` or leave it out. The program then reads `params` as an empty object.
 
 ## Worked examples
 

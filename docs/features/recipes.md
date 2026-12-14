@@ -198,6 +198,16 @@ may use the shared helpers listed under "Layout contract" above (__pre,
 __csv, __num, __tw, __wrap, __lines, __hgap, __vgap, __text). thumbnail_svg
 is optional and must parse as an SVG document.
 
+### Script recipes (`"program": true`)
+
+A script recipe saved with `crtalo.recipes.save` (see scripting.md, "Recipes")
+is a user recipe in the same folder with `"program": true`. Its `template` is
+the whole program, not PsychoScript body code: it reads its parameters from the
+global `params` and has no `{{placeholders}}`, so its text is never substituted.
+Its `params` may be empty. Running it declares the validated parameters as
+`params` on the program's first line, so the program's line numbers are its
+own. A build from before this field skips such a file with a warning.
+
 ## Using a recipe in the editor
 
 Choose a recipe in [Automation](automation.md), change its parameters and

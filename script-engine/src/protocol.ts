@@ -31,6 +31,7 @@ export const SERVICES = [
   "open", "list", "import_copy", "create_drawing", "job", "wait", "export", "open_in_editor",
   "preview.apply", "preview.discard", "stamps", "stamp_add", "skill",
   "workspace.begin", "workspace.commit", "workspace.discard", "workspace.list", "workspace.status",
+  "jobs.script", "jobs.cancel", "jobs.list", "recipes.save", "recipes.list", "recipes.get", "recipes.delete", "recipes.run",
 ] as const
 
 /** Which globals a run gets: a drawing run has canvas, and a service run (no drawing) has crtalo and layout only. */
@@ -72,7 +73,17 @@ export type ReplyMessage = {
   error?: string
 }
 
-export type Incoming = RunRequest | ReplyMessage
+/**
+ * Crtalo asks whether a program parses and compiles on this engine, as its run would, without running it. The
+ * answer is `checked` with the same id. Only Crtalo sends it, before it saves a recipe (script_ts.rs `check`).
+ */
+export type CheckRequest = {
+  type: "check"
+  check: RunId
+  code: string
+}
+
+export type Incoming = RunRequest | ReplyMessage | CheckRequest
 
 export type Diagnostic = {
   kind: string
@@ -83,6 +94,8 @@ export type Diagnostic = {
 
 export type Outgoing =
   | { type: "ready"; engine: string; version: string; api: number }
+  | { type: "checked"; check: RunId; ok: true }
+  | { type: "checked"; check: RunId; ok: false; error: Diagnostic }
   | { type: "call"; run: RunId; call: number; tool: string; args: Json }
   | { type: "done"; run: RunId; ok: true; value: Json; logs: string[]; memory: { [key: string]: Json }; session: string }
   | {
@@ -130,7 +143,15 @@ export function parseLine(line: string): Parsed {
   if (!isRecord(raw)) return { ok: false, reason: "not a JSON object" }
   if (raw.type === "reply") return parseReply(raw)
   if (raw.type === "run") return parseRun(raw)
+  if (raw.type === "check") return parseCheck(raw)
   return { ok: false, reason: "unknown message type" }
+}
+
+// A check with its id and its code as text; anything else is a bad line, like any other.
+function parseCheck(raw: Record_): Parsed {
+  if (!isRunId(raw.check)) return { ok: false, reason: "check needs an id" }
+  if (typeof raw.code !== "string") return { ok: false, reason: "check needs its code as text" }
+  return { ok: true, message: { type: "check", check: raw.check, code: raw.code } }
 }
 
 function parseReply(raw: Record_): Parsed {

@@ -552,10 +552,31 @@ fn listing() -> Vec<Value> {
             "name": format!("crtalo.{}", function.js),
             "kind": "service",
             "effect": service_effect(function),
-            "summary": tool_summary(function.tool),
+            "summary": service_summary(function),
         }));
     }
     out
+}
+
+/// One line for a service function. The functions that answer through the `script` tool (background jobs and
+/// recipes) have their own line: the tool's first sentence would describe the whole script tool instead.
+fn service_summary(function: &registry::ServiceFn) -> String {
+    let own = match function.js {
+        "jobs.script" => {
+            "Starts a background script run of a drawing and answers {job, status}; the arguments go to script unchanged."
+        }
+        "jobs.cancel" => "Stops a background script run, as script {cancel} does.",
+        "jobs.list" => "The script jobs, newest first; {id} for one drawing.",
+        "recipes.save" => {
+            "Keeps a validated script recipe: its program, its parameters, and a test drawing it must pass."
+        }
+        "recipes.list" => "The saved script recipes, by name.",
+        "recipes.get" => "One saved script recipe: its parameters and its program.",
+        "recipes.delete" => "Deletes one saved script recipe.",
+        "recipes.run" => "Starts a saved script recipe as a background job on a drawing.",
+        _ => return tool_summary(function.tool),
+    };
+    own.to_owned()
 }
 
 /// `read` or `outside`: what a service function does beyond the drawing (see registry::Effect).
@@ -607,7 +628,7 @@ fn describe(name: &str) -> Result<Value, String> {
             "name": name,
             "kind": "service",
             "effect": service_effect(function),
-            "summary": clip(description.split(". ").next().unwrap_or(description), DETAIL_CHARS),
+            "summary": service_summary(function),
             "description": description,
             "arguments": arguments,
             "example": example_for_callee(name, &arguments),

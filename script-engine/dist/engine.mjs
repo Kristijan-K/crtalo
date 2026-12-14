@@ -26553,7 +26553,15 @@ var SERVICES = [
   "workspace.commit",
   "workspace.discard",
   "workspace.list",
-  "workspace.status"
+  "workspace.status",
+  "jobs.script",
+  "jobs.cancel",
+  "jobs.list",
+  "recipes.save",
+  "recipes.list",
+  "recipes.get",
+  "recipes.delete",
+  "recipes.run"
 ];
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
 var DEFAULT_TIMEOUT_MS = 20000;
@@ -26580,7 +26588,16 @@ function parseLine(line) {
     return parseReply(raw);
   if (raw.type === "run")
     return parseRun(raw);
+  if (raw.type === "check")
+    return parseCheck(raw);
   return { ok: false, reason: "unknown message type" };
+}
+function parseCheck(raw) {
+  if (!isRunId(raw.check))
+    return { ok: false, reason: "check needs an id" };
+  if (typeof raw.code !== "string")
+    return { ok: false, reason: "check needs its code as text" };
+  return { ok: true, message: { type: "check", check: raw.check, code: raw.code } };
 }
 function parseReply(raw) {
   if (!isRunId(raw.run))
@@ -26935,6 +26952,14 @@ function createEngine(io, log = () => {}) {
       keep(key, kept);
     return kept;
   }
+  let checker;
+  function checkAnswer(request) {
+    checker ??= make();
+    const compiled = checker.compile(request.code);
+    if (compiled.ok)
+      return { type: "checked", check: request.check, ok: true };
+    return { type: "checked", check: request.check, ok: false, error: { ...compiled.error } };
+  }
   function failed(request, error, logs) {
     sessions.delete(request.key);
     io.send({ type: "done", run: request.run, ok: false, error, logs });
@@ -27034,6 +27059,10 @@ function createEngine(io, log = () => {}) {
     }
     if (parsed.message.type === "reply") {
       log("ignored a reply for run " + parsed.message.run + ": no call is waiting");
+      return;
+    }
+    if (parsed.message.type === "check") {
+      io.send(checkAnswer(parsed.message));
       return;
     }
     await execute(parsed.message);
