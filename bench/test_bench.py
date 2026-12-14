@@ -81,33 +81,92 @@ class ImagesTest(unittest.TestCase):
 
 class ExamplesValidationTest(unittest.TestCase):
     EXPECTED = {
-        "annotate-screenshot", "auto-layout-diagram", "checkout-plan", "cloud-architecture",
-        "component-library", "dashboard-linked-charts", "feature-tour-scenes", "fox-sleeping",
+        "annotate-screenshot", "auto-layout-diagram", "auto-repair-loop", "background-loop-job",
+        "checkout-plan", "checklist-finish", "cloud-architecture", "component-library",
+        "dashboard-linked-charts", "feature-tour-scenes", "fox-sleeping", "handoff-decision",
         "import-diagrams", "inspector-repair", "large-document-bulk-edit", "login-sequence",
-        "login-wireframe", "orders-erd", "presentation-five-slides",
-        "sales-chart", "screenshot-pins-callouts", "script-restyle-existing",
-        "script-rollback-recovery", "teapot-still-life", "timeline-milestones",
+        "login-wireframe", "orders-erd", "presentation-five-slides", "sales-chart",
+        "savepoint-search", "screenshot-pins-callouts", "script-restyle-existing",
+        "script-rollback-recovery", "teapot-still-life", "timeline-milestones", "two-workspaces",
+        "workspace-commit",
     }
 
-    def test_all_shipped_examples_supply_folder(self):
+    def test_all_shipped_examples_are_script_only_and_supply_folder(self):
         examples = runner.load_json_dir(ROOT / "skills/crtalo/examples")
         self.assertEqual(set(examples), self.EXPECTED)
         expectations = json.loads((HERE / "expectations.json").read_text())
         self.assertEqual(runner.validate_examples(examples, expectations, references_dir=HERE / "references"), [])
         for name, spec in examples.items():
-            creating = [c for c in spec["calls"] if c["tool"] in ("canvas_open", "create_drawing")
-                        and "id" not in c.get("arguments", {})]
+            self.assertTrue(all(c["tool"] == "script" for c in spec["calls"]), name)
+            creating = [c for c in spec["calls"] if runner._is_creating(c)]
             self.assertTrue(creating, name)
-            self.assertEqual(creating[0]["arguments"].get("folder"), "$folder", name)
-            # folder must never ride along on a continuing call
+            self.assertIn("$folder", runner.script_code_text(creating[0]["arguments"]), name)
+            # the folder rides only on the creating program: later calls continue the drawing by id
             for call in spec["calls"][1:]:
-                self.assertNotIn("folder", call.get("arguments", {}), (name, call["tool"]))
+                if call is creating[0]:
+                    continue
+                self.assertNotIn("$folder", runner.script_code_text(call.get("arguments", {})), (name, call))
 
     def test_missing_folder_is_reported(self):
         spec = {"title": "t", "about": "a", "calls": [
             {"note": "n", "tool": "canvas_open", "arguments": {"title": "x"}}]}
         problems = runner.placeholder_problems(spec, "demo")
         self.assertTrue(any("$folder" in p for p in problems), problems)
+
+
+class ScriptOnlyExamplesTest(unittest.TestCase):
+    def test_a_direct_tool_call_in_an_example_is_reported(self):
+        spec = {"title": "t", "about": "a", "calls": [
+            {"note": "n", "tool": "shapes", "arguments": {"id": "$drawing", "revision": "$revision", "shapes": []}}]}
+        problems = runner.validate_examples({"demo": spec}, {"demo": {"reference": {"png": "x.png"}}})
+        self.assertTrue(any("is not a script call" in p for p in problems), problems)
+
+    def test_code_as_lines_is_joined_like_a_string(self):
+        self.assertEqual(runner.script_code_text({"code": ["a();", "return 1;"]}), "a();\nreturn 1;")
+        self.assertEqual(runner.script_code_text({"code": "x"}), "x")
+
+    def test_placeholders_are_substituted_longest_token_first(self):
+        ctx = {"workspace": "w0", "workspace_1": "w1", "workspace_2": "w2", "drawing": "d", "revision": 9}
+        out = substitute({"code": "crtalo.commit('$workspace_2'); $workspace; $drawing", "revision": "$revision"}, ctx)
+        self.assertEqual(out, {"code": "crtalo.commit('w2'); w0; d", "revision": 9})
+        self.assertEqual(substitute("$brand stays", ctx), "$brand stays")
+
+    def test_a_misspelt_placeholder_is_refused_but_a_token_reference_is_not(self):
+        self.assertEqual(runner.placeholder_problems({"title": "t", "about": "a", "calls": [
+            {"tool": "script", "arguments": {"code": ["return crtalo.open({folder: '$folder'});"]}},
+            {"tool": "script", "arguments": {"id": "$drawing", "revision": "$revision",
+                                             "code": ["canvas.draw({fill: '$brand'});"]}}]}, "ok"), [])
+        problems = runner.placeholder_problems({"title": "t", "about": "a", "calls": [
+            {"tool": "script", "arguments": {"code": ["return crtalo.open({folder: '$folder'});", "$drawings"]}}]}, "typo")
+        self.assertTrue(any("$drawings" in p for p in problems), problems)
+
+    def test_the_creating_program_must_pass_the_folder(self):
+        spec = {"title": "t", "about": "a", "calls": [
+            {"note": "n", "tool": "script", "arguments": {"code": ["return crtalo.open({title: 'x'});"]}}]}
+        problems = runner.placeholder_problems(spec, "demo")
+        self.assertTrue(any("folder: '$folder'" in p for p in problems), problems)
+
+    def test_a_script_answer_hands_on_its_drawing_workspace_and_job_revision(self):
+        from crtalo_bench import service as svc
+        ctx = {"revision": 0}
+        svc._script_value_update(ctx, "return crtalo.open({folder: '$folder'});",
+                                 {"id": "d1", "revision": 0, "document_path": "/x/d1.json"})
+        self.assertEqual((ctx["drawing"], ctx["revision"]), ("d1", 0))
+        svc._script_value_update(ctx, "return crtalo.workspace.begin({id: '$drawing'});", {"workspace": "ws-a"})
+        svc._script_value_update(ctx, "return crtalo.workspace.begin({id: '$drawing'});", {"workspace": "ws-b"})
+        self.assertEqual((ctx["workspace"], ctx["workspace_1"], ctx["workspace_2"]), ("ws-b", "ws-a", "ws-b"))
+        svc._script_value_update(ctx, "return crtalo.wait({id: '$drawing'});",
+                                 {"status": "succeeded", "result": {"revision": 7}})
+        self.assertEqual(ctx["revision"], 7)
+        svc._script_value_update(ctx, "return crtalo.wait({id: '$drawing'});",
+                                 {"status": "running", "result": {"revision": 99}})
+        self.assertEqual(ctx["revision"], 7)
+
+    def test_a_video_export_is_recognised_in_either_quote_style(self):
+        from crtalo_bench import service as svc
+        self.assertTrue(svc.VIDEO_EXPORT.search("return crtalo.export({id: 'd', format: 'mp4'});"))
+        self.assertTrue(svc.VIDEO_EXPORT.search('return crtalo.export({format: "gif"});'))
+        self.assertFalse(svc.VIDEO_EXPORT.search("return crtalo.export({format: 'png'});"))
 
 
 class ExampleReferencesTest(unittest.TestCase):
@@ -151,7 +210,7 @@ class DualEngineExamplesTest(unittest.TestCase):
         expectations = json.loads((HERE / "expectations.json").read_text())
         seen = {"engines": [], "expects": [], "updates": []}
 
-        def fake_run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=None):
+        def fake_run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=None, profile=None):
             seen["engines"].append(engine)
             seen["expects"].append(dict(expect))
             return self._record(), []

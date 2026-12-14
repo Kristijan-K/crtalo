@@ -1,0 +1,92 @@
+{
+  "title": "Handoff: ask the model when the script cannot decide",
+  "about": "A label that does not fit even after the inspector's fix (the box would leave the page) is not something the script should decide. The run ends with canvas.handoff: a needs_decision answer with the question, the crops of the problem and what was tried. The model answers with a follow-up call, and that call carries its choice as data. Needs CRTALO_SCRIPT=1 (the default).",
+  "calls": [
+    {
+      "note": "Open a diagram canvas.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: \"Handoff\",",
+          "  brief: \"two steps, one label that cannot fit on the page\",",
+          "  mode: 'diagram',",
+          "  size: [800, 500],",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Run the checks and try the inspector's fixes. The label that cannot fit is left, so the run ends as a handoff: the answer's status is needs_decision, with the question, the crops and what was tried. The two steps above it are kept.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.shapes({ shapes: [",
+          "  { id: 'approve', kind: 'rect', at: [60, 120], box: [260, 150], label: 'Approve the purchase order with the regional finance lead and legal', font_size: 24 },",
+          "  { id: 'send', kind: 'rect', at: [340, 120], box: [200, 90], label: 'Send to the supplier', font_size: 24 },",
+          "  { id: 'paid', kind: 'rect', at: [60, 700], box: [200, 60], label: 'Pay the invoice in full before the goods leave the warehouse', font_size: 24 }",
+          "] });",
+          "const report = canvas.inspect({ min_severity: 'blocking' });",
+          "if (report.findings.length === 0) return { clean: true };",
+          "const sp = canvas.savepoint();",
+          "canvas.applyFixes(report.findings, {});",
+          "const left = canvas.inspect({ min_severity: 'blocking' });",
+          "if (left.findings.length === 0) return { clean: true, fixed_by: 'applyFixes' };",
+          "canvas.restore(sp);",
+          "return canvas.handoff({",
+          "  question: 'The label on paid still does not fit: growing its box leaves the page. Shorten the label, or move the box up?',",
+          "  crops: report.findings.filter(f => f.rect).slice(0, 4).map(f => f.rect),",
+          "  findings: report.findings.slice(0, 4).map(f => ({ code: f.code, ids: f.ids, say: f.say })),",
+          "  tried: ['applyFixes (grow the box): ' + left.summary.blocking + ' blocking left']",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "The follow-up call: the model's answer is the decision, written as data in the program. It shortens the label and looks at the result.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "const decision = { action: 'shorten', id: 'paid', label: 'Pay before dispatch' };",
+          "canvas.erase({ ids: [decision.id] });",
+          "canvas.shapes({ shapes: [{ id: decision.id, kind: 'rect', at: [60, 310], box: [220, 90], label: decision.label, font_size: 24 }] });",
+          "canvas.look({ crop: 'page', theme: 'light' });",
+          "return { applied: decision, blocking: canvas.inspect({ min_severity: 'blocking' }).summary.blocking };"
+        ]
+      }
+    },
+    {
+      "note": "Finish: the checks run, and the drawing is saved as finished when nothing blocks it.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "return canvas.finish({",
+          "  summary: \"Order steps, with the long label shortened after a handoff\"",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Export a still picture of the finished drawing.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    }
+  ]
+}

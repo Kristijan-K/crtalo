@@ -10,6 +10,7 @@ and visible; see quality.py).
 import json
 import os
 import pathlib
+import re
 import socket
 import subprocess
 import time
@@ -19,6 +20,8 @@ import urllib.request
 from . import images
 
 VIDEO_FORMATS = {"mp4", "gif"}
+# A script that makes a video or GIF export (the bench skips those with --skip-video).
+VIDEO_EXPORT = re.compile(r"format\s*:\s*['\"](mp4|gif)['\"]")
 EDIT_TOOLS = {"draw", "fill", "letter", "shapes", "diagram", "revise", "place",
               "edit_content", "picture", "layout_align", "tidy", "pins", "callouts",
               "chart_edit", "timeline_edit"}
@@ -44,19 +47,23 @@ def default_binary(explicit=None):
     return "./target/debug/crtalo"
 
 
+_TOKEN = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")
+
+
 def substitute(value, ctx):
-    """Replace $placeholders in strings; $revision becomes the live integer."""
+    """Replace $placeholders in strings (in arguments and in script programs); a string that is only
+    $revision becomes the live integer. Each token is looked up whole, so $workspace_1 is never
+    read as $workspace followed by _1. A token the context does not know is left as written."""
     if isinstance(value, str):
         if value == "$revision":
             return ctx.get("revision", 0)
-        out = value
-        for token in ("$drawing", "$job", "$folder", "$image"):
-            key = token[1:]
-            if key in ctx and ctx[key] is not None:
-                out = out.replace(token, str(ctx[key]))
-        if "$revision" in out:
-            out = out.replace("$revision", str(ctx.get("revision", 0)))
-        return out
+
+        def known(match):
+            name = match.group(0)[1:]
+            found = ctx.get(name)
+            return match.group(0) if found is None else str(found)
+
+        return _TOKEN.sub(known, value)
     if isinstance(value, list):
         return [substitute(v, ctx) for v in value]
     if isinstance(value, dict):
@@ -80,9 +87,13 @@ def _collect_warnings(value, out):
 class Service:
     """One isolated `crtalo --serve` process and its MCP client."""
 
-    def __init__(self, binary, root, script_engine=None, script=True):
+    def __init__(self, binary, root, script_engine=None, script=True, profile="full"):
         self.binary = binary
         self.root = pathlib.Path(root)
+        # The MCP surface this service lists: "full" (every direct tool, the operator's choice that
+        # the fixtures and the perf and quality runs measure) or None for the default, script-only
+        # surface that the shipped examples are replayed against.
+        self.profile = profile
         self.root.mkdir(parents=True, exist_ok=True)
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}/mcp"
@@ -114,9 +125,12 @@ class Service:
         env["PATH"] = str(fakebin) + os.pathsep + env.get("PATH", "")
         # Scripting is on by default now, so the runs that mean "scripting off" say so explicitly.
         env["CRTALO_SCRIPT"] = "1" if self.script else "0"
-        # The bench measures the direct tool surface, which the script-only default no longer lists:
-        # it opts into the full surface explicitly (CRTALO_MCP_PROFILE=full, an operator choice).
-        env["CRTALO_MCP_PROFILE"] = "full"
+        # The direct tool surface is an explicit operator choice (CRTALO_MCP_PROFILE=full); the default
+        # lists only `script`, and the examples are replayed through exactly that default.
+        if self.profile:
+            env["CRTALO_MCP_PROFILE"] = self.profile
+        else:
+            env.pop("CRTALO_MCP_PROFILE", None)
         if self.script_engine:
             env["CRTALO_SCRIPT_ENGINE"] = self.script_engine
         self.env = env
@@ -232,13 +246,61 @@ def _update_ctx(ctx, tool, parsed):
         ctx["document_path"] = ctx.get("document_path")
 
 
+def script_code(arguments):
+    """The program of a script call as one string. Shipped examples write `code` as a list of
+    lines (joined with newlines here, as an agent sends a string); a string is sent as it is."""
+    code = arguments.get("code")
+    if isinstance(code, list):
+        return "\n".join(str(line) for line in code)
+    return code
+
+
+def _record_export(exports, fmt, export, status):
+    """One export entry from an export answer's `export` object (path, format, status)."""
+    path = export.get("path")
+    entry = {"format": fmt or export.get("format"), "path": path,
+             "status": status, "exists": False, "size": 0}
+    if path and pathlib.Path(path).exists():
+        entry["exists"] = True
+        entry["size"] = pathlib.Path(path).stat().st_size
+        if entry["format"] == "png":
+            entry["is_png"] = images.is_png(pathlib.Path(path))
+    exports.append(entry)
+    return entry
+
+
+def _script_value_update(ctx, code, value):
+    """What a service-level script answer hands on to later calls: the id and revision of a drawing it
+    opened or created, the revision a finished background job left (`value.result.revision`), the
+    revision a workspace commit left, and the id of a workspace it began (`$workspace`, and
+    `$workspace_N` for the Nth one begun in the example)."""
+    if not isinstance(value, dict):
+        return
+    if ("crtalo.open(" in code or "crtalo.create_drawing(" in code) and isinstance(value.get("id"), str):
+        ctx["drawing"] = value["id"]
+        if "crtalo.create_drawing(" in code:
+            ctx["job"] = value["id"]
+    if isinstance(value.get("revision"), int) and isinstance(value.get("id"), str):
+        ctx["revision"] = value["revision"]
+    result = value.get("result")
+    if value.get("status") == "succeeded" and isinstance(result, dict) and isinstance(result.get("revision"), int):
+        ctx["revision"] = result["revision"]
+    if "crtalo.workspace.begin(" in code and isinstance(value.get("workspace"), str):
+        ctx["workspace"] = value["workspace"]
+        ctx["workspaces_begun"] = ctx.get("workspaces_begun", 0) + 1
+        ctx["workspace_%d" % ctx["workspaces_begun"]] = value["workspace"]
+    if isinstance(value.get("document_path"), str):
+        ctx["document_path"] = value["document_path"]
+
+
 def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep_images=False, expected_failures=None):
     """Replay example/fixture calls, substituting placeholders from ctx.
 
     Returns a record: {calls:[{index,tool,note,ok,seconds,result,error,skipped,
     has_image}], meta:{...}, document, document_path, exports:[...]}.
     Image content from `look` is summarised, not stored (unless keep_images).
-    A `wait` that reports "running" is polled until it settles or times out.
+    A running job (a video export, `wait` on a job, create_drawing) is polled until it settles or times
+    out: a direct `wait` tool call, or a service-level `crtalo.wait` for a script answer.
     """
     records = []
     warnings = []
@@ -249,20 +311,28 @@ def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep
         tool = call.get("tool")
         note = call.get("note")
         raw_args = call.get("arguments") or {}
+        code = script_code(raw_args) if tool == "script" else None
+        if tool == "script":
+            raw_args = dict(raw_args, code=code)
         rec = {"index": index, "tool": tool, "note": note, "ok": True,
                "seconds": 0.0, "result": None, "error": None, "skipped": False,
-               "has_image": False}
+               "has_image": False, "images": 0}
         fmt = raw_args.get("format") if tool == "export" else None
-        if skip_video and fmt in VIDEO_FORMATS:
+        video = tool == "script" and bool(VIDEO_EXPORT.search(code or ""))
+        after_video = tool == "script" and bool(ctx.get("video_skipped")) and "crtalo.wait(" in (code or "")
+        if skip_video and (fmt in VIDEO_FORMATS or video or after_video):
+            if video:
+                ctx["video_skipped"] = True
             rec["skipped"] = True
-            rec["result"] = {"skipped": f"{fmt} export skipped by --skip-video"}
+            rec["result"] = {"skipped": "video export skipped by --skip-video"}
             records.append(rec)
             continue
         args = substitute(raw_args, ctx)
         try:
-            parsed, _raw, is_error, seconds, has_image, image_bytes = service.tool(tool, args)
+            parsed, raw, is_error, seconds, has_image, image_bytes = service.tool(tool, args)
             rec["seconds"] = round(seconds, 4)
             rec["has_image"] = has_image
+            rec["images"] = sum(1 for b in (raw.get("content") or []) if b.get("type") == "image")
             if keep_images:
                 rec["image_bytes"] = image_bytes
             if is_error:
@@ -280,50 +350,79 @@ def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep
                 _update_ctx(ctx, tool, parsed)
                 _collect_warnings(parsed, warnings)
                 if tool == "export" and isinstance(parsed, dict):
-                    exp = parsed.get("export") or {}
-                    path = exp.get("path")
-                    entry = {"format": fmt or exp.get("format"), "path": path,
-                             "status": parsed.get("status"), "exists": False, "size": 0}
-                    if path and pathlib.Path(path).exists():
-                        entry["exists"] = True
-                        entry["size"] = pathlib.Path(path).stat().st_size
-                        if entry["format"] == "png":
-                            entry["is_png"] = images.is_png(pathlib.Path(path))
-                    exports.append(entry)
-                    rec["export"] = entry
-            # Poll a running job (video export, create_drawing) to settling.
-            if tool in ("wait", "export") and isinstance(parsed, dict) and parsed.get("status") == "running":
-                job_id = args.get("id") or ctx.get("drawing") or ctx.get("job")
-                deadline = time.time() + wait_timeout
-                polls = 0
-                last = parsed
-                while time.time() < deadline and last.get("status") == "running":
-                    p2, _r, e2, s2, _h, _b = service.tool("wait", {"id": job_id, "seconds": 20})
-                    rec["seconds"] += round(s2, 4)
-                    polls += 1
-                    if e2 or not isinstance(p2, dict):
-                        break
-                    last = p2
-                    _collect_warnings(p2, warnings)
-                rec["result"] = last
-                rec["wait_polls"] = polls
-                if last.get("status") == "failed":
+                    rec["export"] = _record_export(exports, fmt, parsed.get("export") or {},
+                                                   parsed.get("status"))
+                if tool == "script" and isinstance(parsed, dict):
+                    value = parsed.get("value")
+                    _script_value_update(ctx, code, value)
+                    if isinstance(value, dict) and isinstance(value.get("export"), dict):
+                        rec["export"] = _record_export(exports, value["export"].get("format"),
+                                                       value["export"], value.get("status"))
+                    if "crtalo.wait(" in code and isinstance(value, dict) and value.get("status") == "running":
+                        # A program that waits for a job is sent again, as its own call, until the job settles.
+                        deadline = time.time() + wait_timeout
+                        polls = 0
+                        while time.time() < deadline and isinstance(value, dict) and value.get("status") == "running":
+                            parsed, raw, is_error, seconds, _h, _b = service.tool("script", args)
+                            rec["seconds"] += round(seconds, 4)
+                            polls += 1
+                            if is_error:
+                                rec["ok"] = False
+                                rec["error"] = parsed
+                                break
+                            if not isinstance(parsed, dict):
+                                break
+                            value = parsed.get("value")
+                        rec["wait_polls"] = polls
+                        rec["result"] = parsed
+                        if isinstance(value, dict) and value.get("status") == "failed":
+                            rec["ok"] = False
+                            rec["error"] = value.get("error") or value
+                        if isinstance(value, dict) and isinstance(value.get("result"), dict) and isinstance(value["result"].get("export"), dict):
+                            final = value["result"]["export"]
+                            pending = [e for e in exports if e.get("path") is None]
+                            if pending:
+                                entry = pending[-1]
+                                entry["path"] = final.get("path")
+                                entry["status"] = value.get("status")
+                                entry["exists"] = bool(final.get("path") and pathlib.Path(final["path"]).exists())
+                                if entry["exists"]:
+                                    entry["size"] = pathlib.Path(final["path"]).stat().st_size
+                                    if entry["format"] == "png":
+                                        entry["is_png"] = images.is_png(pathlib.Path(final["path"]))
+                # Poll a running job (video export, create_drawing) to settling.
+                if tool in ("wait", "export") and isinstance(parsed, dict) and parsed.get("status") == "running":
+                    job_id = args.get("id") or ctx.get("drawing") or ctx.get("job")
+                    deadline = time.time() + wait_timeout
+                    polls = 0
+                    last = parsed
+                    while time.time() < deadline and last.get("status") == "running":
+                        p2, _r, e2, s2, _h, _b = service.tool("wait", {"id": job_id, "seconds": 20})
+                        rec["seconds"] += round(s2, 4)
+                        polls += 1
+                        if e2 or not isinstance(p2, dict):
+                            break
+                        last = p2
+                        _collect_warnings(p2, warnings)
+                    rec["result"] = last
+                    rec["wait_polls"] = polls
+                    if last.get("status") == "failed":
+                        rec["ok"] = False
+                        rec["error"] = last.get("error") or last
+                    if tool == "export" and isinstance(last.get("export"), dict):
+                        path = last["export"].get("path")
+                        for entry in exports:
+                            if entry["path"] in (None, path):
+                                entry["path"] = path
+                                entry["status"] = last.get("status")
+                                if path and pathlib.Path(path).exists():
+                                    entry["exists"] = True
+                                    entry["size"] = pathlib.Path(path).stat().st_size
+                                    if entry["format"] == "png":
+                                        entry["is_png"] = images.is_png(pathlib.Path(path))
+                if tool == "wait" and isinstance(parsed, dict) and parsed.get("status") == "failed":
                     rec["ok"] = False
-                    rec["error"] = last.get("error") or last
-                if tool == "export" and isinstance(last.get("export"), dict):
-                    path = last["export"].get("path")
-                    for entry in exports:
-                        if entry["path"] in (None, path):
-                            entry["path"] = path
-                            entry["status"] = last.get("status")
-                            if path and pathlib.Path(path).exists():
-                                entry["exists"] = True
-                                entry["size"] = pathlib.Path(path).stat().st_size
-                                if entry["format"] == "png":
-                                    entry["is_png"] = images.is_png(pathlib.Path(path))
-            if tool == "wait" and isinstance(parsed, dict) and parsed.get("status") == "failed":
-                rec["ok"] = False
-                rec["error"] = parsed.get("error") or parsed
+                    rec["error"] = parsed.get("error") or parsed
         except Exception as exc:
             rec["ok"] = False
             rec["error"] = str(exc)
@@ -338,16 +437,14 @@ def run_sequence(service, calls, ctx, skip_video=False, wait_timeout=180.0, keep
     for r in records:
         if not r.get("skipped"):
             tool_counts[r["tool"]] = tool_counts.get(r["tool"], 0) + 1
-    scripts = [r for r in records if r["tool"] == "script"]
-    script_looks = 0
+    scripts = [r for r in records if r["tool"] == "script" and not r.get("skipped")]
+    # Looks inside a script: each canvas.look answers one picture in the call's content.
+    script_looks = sum(r.get("images", 0) for r in scripts)
     script_calls = 0
     for r in scripts:
         res = r.get("result") or {}
-        if isinstance(res, dict):
-            script_calls += int(res.get("calls") or 0) if isinstance(res.get("calls"), int) else 0
-            content = res.get("content")
-            if isinstance(content, list):
-                script_looks += sum(1 for b in content if isinstance(b, dict) and b.get("type") == "image")
+        if isinstance(res, dict) and isinstance(res.get("calls"), int):
+            script_calls += res["calls"]
     document_bytes = 0
     if ctx.get("document_path") and pathlib.Path(ctx["document_path"]).exists():
         document_bytes = pathlib.Path(ctx["document_path"]).stat().st_size

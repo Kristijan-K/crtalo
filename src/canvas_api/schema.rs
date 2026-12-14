@@ -1158,6 +1158,7 @@ pub(crate) fn script_tool_entry(profile: Profile) -> Tool {
                     "cancel": {"type":"string","description":"A background job or workspace id to stop, or a waiting run's id (r_...) to drop (the only argument then)"},
                     "resume": {"type":"string","description":"A waiting run's id (r_...), as its waiting answer gave it: continues that program with answer (no code, library, id or time limit)"},
                     "answer": {"description":"With resume: the JSON the run's waiting crtalo.ask call returns"},
+                    "workspace": {"type":"string","description":"With id: an open workspace (crtalo.workspace.begin) to run on instead of the drawing; no revision is needed, edits go to that copy"},
                     "reset": {"type":"boolean","description":"start a fresh session: drop the top-level declarations kept from earlier calls"},
                     "preview": {"type":"boolean","description":"dry-run: save nothing; reply carries added/modified/deleted ids, warnings, before/after pictures and a preview_token to apply with crtalo.preview.apply (requires on_error rollback)"},
                     "clear": {"type":"array","items":{"type":"string","enum":["memory","library","declarations"]},"description":"Granular clears saved with this run's checkpoint (drawing runs only). A rolled-back run clears nothing; code may be omitted for a clear-only call"},
