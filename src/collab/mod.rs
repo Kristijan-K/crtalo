@@ -820,4 +820,159 @@ mod tests {
         let _ = std::fs::remove_dir_all(&g1_dir);
         let _ = std::fs::remove_dir_all(&g2_dir);
     }
+
+    /// A long freehand stroke, large enough that its frame arrives in many QUIC packets.
+    fn long_stroke(id: &str) -> Element {
+        let mut e = Element::new("freehand", 0.0, 0.0);
+        e.id = id.into();
+        e.points = (0..6000)
+            .map(|i| [i as f32 * 0.137, (i as f32 * 0.071).sin() * 40.0])
+            .collect();
+        e.w = 830.0;
+        e.h = 80.0;
+        e
+    }
+
+    /// Guest strokes reach the host, and host strokes reach the guest, while the other side keeps
+    /// sending presence. A read cancelled by an outgoing message must not lose part of a frame.
+    #[test]
+    fn large_edits_arrive_in_both_directions_while_cursors_move() {
+        use client::{ClientEvent, GuestSession};
+        use host::{HostEvent, HostSession};
+        use protocol::ControlMsg;
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        let host_dir = std::env::temp_dir().join(format!(
+            "crtalo-collab-big-host-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let guest_dir = std::env::temp_dir().join(format!(
+            "crtalo-collab-big-guest-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = std::fs::create_dir_all(&host_dir);
+        let _ = std::fs::create_dir_all(&guest_dir);
+
+        let base = Document::default();
+        let waker = Arc::new(Mutex::new(None));
+        let mut host = HostSession::start_with_online_wait(
+            base.clone(),
+            "Host".into(),
+            vec![host_dir.clone()],
+            host_dir.clone(),
+            Arc::clone(&waker),
+            Duration::from_millis(50),
+        )
+        .expect("host starts");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut link = String::new();
+        while link.is_empty() && Instant::now() < deadline {
+            while let Some(ev) = host.try_recv() {
+                if let HostEvent::Ready { link: l } = ev {
+                    link = l;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!link.is_empty(), "host is ready");
+
+        let ticket = ShareTicket::decode(&link).expect("ticket decodes");
+        let mut guest =
+            GuestSession::connect(ticket, "Ana".into(), guest_dir.clone(), Arc::clone(&waker))
+                .expect("guest connects");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut guest_id = String::new();
+        while guest_id.is_empty() && Instant::now() < deadline {
+            while let Some(ev) = guest.try_recv() {
+                if let ClientEvent::Connected { peer_id, .. } = ev {
+                    guest_id = peer_id;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!guest_id.is_empty(), "guest joined");
+
+        const OPS: usize = 6;
+        let mut guest_doc = base.clone();
+        for i in 0..OPS {
+            let before = guest_doc.clone();
+            guest_doc.elements.push(long_stroke(&format!("guest_{i}")));
+            guest.send(ControlMsg::OpSubmit {
+                op_id: format!("guest_op_{i}"),
+                base_seq: 0,
+                delta: SyncDelta::between(&before, &guest_doc),
+            });
+        }
+
+        let mut host_got: HashSet<String> = HashSet::new();
+        let mut guest_got: HashSet<String> = HashSet::new();
+        let mut host_sent = 0usize;
+        let mut guest_dropped = false;
+        let mut tick = 0u32;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            // Both cursors keep moving, so each side always has something to send.
+            for _ in 0..8 {
+                tick += 1;
+                let at = [tick as f32, (tick % 97) as f32];
+                host.update_local_presence(Some(at), Vec::new(), false);
+                guest.send(ControlMsg::PeerPresence {
+                    peer_id: guest_id.clone(),
+                    cursor: Some(at),
+                    selected: Vec::new(),
+                    editing_text: false,
+                });
+            }
+            if host_sent < OPS {
+                let id = format!("host_{host_sent}");
+                let delta = SyncDelta {
+                    upserts: vec![long_stroke(&id)],
+                    ..SyncDelta::default()
+                };
+                host.submit_local_edit(host.seq(), delta)
+                    .expect("host edit commits");
+                host_sent += 1;
+            }
+            while let Some(ev) = host.try_recv() {
+                if let HostEvent::RemoteOp(op) = ev {
+                    host_got.insert(op.op_id);
+                }
+            }
+            while let Some(ev) = guest.try_recv() {
+                match ev {
+                    ClientEvent::OpCommit(op) => {
+                        for e in &op.delta.upserts {
+                            guest_got.insert(e.id.clone());
+                        }
+                    }
+                    ClientEvent::Reconnecting { .. } | ClientEvent::SessionEnded { .. } => {
+                        guest_dropped = true;
+                    }
+                    _ => {}
+                }
+            }
+            if host_got.len() == OPS && (0..OPS).all(|i| guest_got.contains(&format!("host_{i}"))) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        guest.disconnect();
+        host.stop();
+        let _ = std::fs::remove_dir_all(&host_dir);
+        let _ = std::fs::remove_dir_all(&guest_dir);
+
+        assert!(!guest_dropped, "the link stayed up");
+        let mut got: Vec<_> = host_got.into_iter().collect();
+        got.sort();
+        assert_eq!(got.len(), OPS, "host received every guest edit: {got:?}");
+        for i in 0..OPS {
+            assert!(
+                guest_got.contains(&format!("host_{i}")),
+                "guest received host edit {i}"
+            );
+        }
+    }
 }

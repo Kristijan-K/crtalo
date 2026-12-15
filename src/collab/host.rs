@@ -628,6 +628,9 @@ async fn handle_connection(
     }
 
     let (out_tx, mut out_rx) = tokio_mpsc::unbounded_channel::<ControlMsg>();
+    // A guest that reconnects reuses its peer id, so the map can already hold the new
+    // connection's sender when this one ends; cleanup only removes the sender it registered.
+    let own_tx = out_tx.downgrade();
     {
         if let Ok(mut map) = peers_tx.lock() {
             // Notify existing peers of the newcomer and register this peer's sender.
@@ -677,6 +680,7 @@ async fn handle_connection(
 
     let mut path_tick = tokio::time::interval(Duration::from_secs(3));
     path_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let (mut inbound_rx, reader_task) = super::protocol::spawn_control_reader(recv);
 
     loop {
         tokio::select! {
@@ -693,8 +697,8 @@ async fn handle_connection(
                     break;
                 }
             }
-            inbound = read_json::<ControlMsg>(&mut recv, MAX_CONTROL_BYTES) => {
-                let Ok(msg) = inbound else {
+            inbound = inbound_rx.recv() => {
+                let Some(Ok(msg)) = inbound else {
                     break;
                 };
                 handle_peer_message(
@@ -730,13 +734,25 @@ async fn handle_connection(
     }
 
     asset_task.abort();
+    reader_task.abort();
     let removed = {
-        if let Ok(mut map) = peers_tx.lock() {
-            map.remove(&peer.id);
-        }
-        room.lock()
-            .ok()
-            .and_then(|mut r| r.disconnect_peer(&peer.id))
+        let was_current = peers_tx.lock().is_ok_and(|mut map| {
+            let current = map
+                .get(&peer.id)
+                .is_some_and(|tx| own_tx.upgrade().is_some_and(|own| own.same_channel(tx)));
+            if current {
+                map.remove(&peer.id);
+            }
+            current
+        });
+        // A newer connection for this peer is live: it keeps the peer, its jobs and claims.
+        was_current
+            .then(|| {
+                room.lock()
+                    .ok()
+                    .and_then(|mut r| r.disconnect_peer(&peer.id))
+            })
+            .flatten()
     };
     if let Some(outcome) = removed {
         notify_peer_disconnected(outcome, &room, &peers_tx, &events_tx, &waker);
