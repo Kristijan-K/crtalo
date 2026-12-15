@@ -13,21 +13,23 @@ Checked against the code on branch `feat/next-docs`, based on `main` at `b06fa7a
 - Editor (plan §4): style panel and palettes, selection with handles and rotation, snapping, groups, layers, clipboard, stamps, and history.
 - Paste anything (plan §5): paste with a chooser for Mermaid, SQL, docker-compose, OpenAPI, Excalidraw, SVG, images, tables and code cards. Image annotation: crop, redact, trace, steps, callout and spotlight. `crtalo annotate -`.
 - Document version 2 (plan §7): version 1 opens and upgrades on the first edit. Images sat beside the document in `name.assets/`; version 3 embeds every image in the file instead (see the CHANGELOG).
+- Every new editor drawing and every service save embeds its images in the document (plan §7, version 3). A legacy version 2 sidecar folder is copied into the embedded cache on open when every image copies cleanly.
 - Presentation, named versions, recovery, and MP4 replay export (plan §6).
+- Since then: stylus pressure and tilt, stroke smoothing, hold-to-shape, stamps and their palettes, SVG recolour, workspaces with leases, background script jobs, recipes, and the script-only MCP surface. See the [CHANGELOG](CHANGELOG.md) "Unreleased" section and the [limitations](docs/limitations.md).
 
 **Changed from the plan.**
 
-- Pressure is not read from the Rune drag. It is an opt-in XInput2 path (`CRTALO_PRESSURE=1`, through XWayland) that also reads tilt and the eraser end. None of it has been tested on hardware.
+- Pressure is not read from the Rune drag. It is an XInput2 path on XWayland or X11 that is on by default: a device is used only when it verifies (its own absolute X/Y and pressure axes, under a pen name), `CRTALO_PRESSURE=0` turns it off, and Settings > Drawing & input has a **Pen pressure** switch. It also reads tilt and the eraser end. Hardware behaviour is listed under "Left or not verified".
 - Redaction destroys pixels on export, as planned, for raster and SVG pictures alike (an edited SVG picture is exported as pixels). The source picture file and the drawing's undo history are not changed, so Reset brings the area back; a redaction is export protection, not secure deletion. Trace locks the picture at 35% opacity.
 - Live drawing from OpenCode chats is an opt-in switch per window, as decision 2 recommended.
 
 **Left or not verified.**
 
-- Every drawing embeds its images in the document (plan §7, version 3). This is not a save option or an export. Excalidraw export was removed; exports are PNG, SVG and PDF, with MP4 and GIF replays.
+- Excalidraw export was removed; exports are PNG, SVG and PDF, with MP4 and GIF replays. Excalidraw files can still be pasted in.
 - No magnifier annotation (plan §5) and no voice-over or narration (plan §6). I did not find code for either.
 - No screen or workflow recording. MP4/GIF are reconstructed replays; the window chrome is a drawn frame and `ui_script` is scripted playback, not a capture. A real workflow recording would need an external capture tool and explicit consent.
 - Pressure, tilt and the eraser end on real hardware.
-- Mermaid types other than flowcharts and ER diagrams, and the "Diagram this" route for other formats. These were not checked in this pass.
+- Mermaid types other than flowchart, sequence, state, class and ER diagrams, and the "Diagram this" route for other formats. These were not checked in this pass.
 - The acceptance matrix in plan §9: golden images for every brush, hand and theme are in `tests/golden_render.rs` (opt-in, GPU). The fixed prompt set on three models is not done.
 
 ## 1. Canvas and interaction

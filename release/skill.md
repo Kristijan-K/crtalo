@@ -102,7 +102,7 @@ If selftest fails, it prints one next step. Do that step, then run selftest agai
 
 ## 5. Draw
 
-The Crtalo drawing tools appear in a new chat. In OpenCode, run /reload instead. Chats that were already open keep their old tool list, so tell the person this plainly.
+The Crtalo drawing tool, `script`, appears in a new chat (it is the only tool the service lists). In OpenCode, run /reload instead. Chats that were already open keep their old tool list, so tell the person this plainly.
 
 After that, the crtalo skill loads by itself for requests to draw, sketch, make a flowchart, swimlane or architecture diagram, an ERD, a chart, a timeline, an annotated screenshot, or a replay video.
 

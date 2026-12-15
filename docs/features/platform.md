@@ -17,12 +17,12 @@ three parts plus this document:
 Download the assets once (any OS), then validate the folder offline:
 
 ```sh
-mkdir -p /tmp/crtalo-assets-v0.9.0
-gh release download v0.9.0 --repo Kristijan-K/crtalo --dir /tmp/crtalo-assets-v0.9.0
-python3 release/validate-assets.py --dir /tmp/crtalo-assets-v0.9.0 --version 0.9.0
+mkdir -p /tmp/crtalo-assets-v0.12.0
+gh release download v0.12.0 --repo Kristijan-K/crtalo --dir /tmp/crtalo-assets-v0.12.0
+python3 release/validate-assets.py --dir /tmp/crtalo-assets-v0.12.0 --version 0.12.0
 ```
 
-On Windows, `py release\validate-assets.py --dir C:\path\to\assets --version 0.9.0`
+On Windows, `py release\validate-assets.py --dir C:\path\to\assets --version 0.12.0`
 (Python from python.org or `winget install Python.Python.3.13`). `--version`
 may be omitted: it is inferred from the asset file names. Exit code is 1 on
 any FAIL. The validator never downloads anything itself.
@@ -53,7 +53,7 @@ Authenticode certificate table, so they are unsigned and Windows SmartScreen
 may warn. Linux has no signature scheme in this kit: `SHA256SUMS.txt` proves
 the download is intact, not who built it. Release *tags* are SSH-signed
 (`release/allowed_signers`); check those separately, for example with
-`git -c gpg.ssh.allowedSignersFile=release/allowed_signers verify-tag v0.9.0`
+`git -c gpg.ssh.allowedSignersFile=release/allowed_signers verify-tag v0.12.0`
 (see [Releasing Crtalo](../releasing.md)). The macOS app is ad-hoc signed at
 build time (`codesign --sign -`) and is not notarised; on a Mac the
 validator runs `codesign -dv` and notes an ad-hoc signature as such.
@@ -65,7 +65,7 @@ Linux/macOS:
 ```sh
 ./release/platform-smoke.sh
 ./release/platform-smoke.sh --binary /path/to/crtalo --keep
-CRTALO_EXPECT_VERSION=0.9.0 ./release/platform-smoke.sh
+CRTALO_EXPECT_VERSION=0.12.0 ./release/platform-smoke.sh
 ```
 
 Windows (PowerShell):
@@ -73,7 +73,7 @@ Windows (PowerShell):
 ```powershell
 powershell -ExecutionPolicy Bypass -File release\platform-smoke.ps1
 powershell -ExecutionPolicy Bypass -File release\platform-smoke.ps1 -Binary C:\path\to\crtalo.exe -Keep
-$env:CRTALO_EXPECT_VERSION = '0.9.0'; .\release\platform-smoke.ps1
+$env:CRTALO_EXPECT_VERSION = '0.12.0'; .\release\platform-smoke.ps1
 ```
 
 Binary discovery: `crtalo` on PATH, then the per-user install location
