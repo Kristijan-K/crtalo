@@ -111,7 +111,7 @@ share/
   "drawing": "/home/me/proj/.crtalo/drawings/arch.rune-canvas.json",
   "secret": "<base64>",
   "owner_secret": "<base64>",
-  "access": "read_only",
+  "access": "read_write",
   "state": "active",
   "created_unix_ms": 0,
   "expires_unix_ms": 0,
@@ -234,8 +234,8 @@ with **Merge drawing…**.
 
 - **Quick link** — as today: this window, this session, a new link each time, gone when you stop
   sharing or close the window.
-- **Persistent link…** — label (defaults to the drawing title), access (*View only* by
-  default for persistent links), lifetime (**1 day / 7 days / 30 days** (default)), max guests.
+- **Persistent link…** — label (defaults to the drawing title), access (*Can edit* by
+  default, as for quick links), lifetime (**1 day / 7 days / 30 days** (default)), max guests.
   **Create** copies the link. There is no "never expires": a link expires unless the owner renews
   it (§6, Expiry).
 
@@ -262,7 +262,8 @@ Above the list:
 
 - **Allow persistent links** switch. Off pauses every link and unbinds the endpoint; it deletes
   nothing.
-- **Stop all**: pauses every link and drops every connection at once. The kill switch.
+- **Stop all**: pauses every link and drops every connection at once. The kill switch. Also in the
+  Command Palette ("Stop all live links"); not in a tray.
 - One line saying what it means: "Anyone with one of these links can reach this computer while the
   Crtalo service runs."
 - A **Joined** section: the links this computer has joined as a guest, to reconnect or forget them
@@ -311,12 +312,13 @@ count; no secrets and no link). Nothing that creates or widens a link (decision 
 - **What a link exposes:** the drawing, its pictures and, with *Can edit*, the right to change the
   drawing and add pictures to its folder. Only that drawing: asset requests stay limited to its
   asset folders, as today. Not other drawings, the MCP service or the file system.
-- **Smaller defaults:** persistent links start *View only* with a 30-day expiry.
+- **Defaults:** persistent links start *Can edit*, like quick links, and expire after 30 days
+  unless renewed. *View only* is one switch away when creating the link or later.
 - **No IP in the link** (§4). Guests still learn the owner's address while connected, as today.
 - **Failed handshakes** are rate-limited per remote endpoint id (5 a minute, then refused for 10
   minutes) and logged.
-- **Join log** per link in Live connections; optional desktop notification "Ana joined Architecture review"
-  when no window of that drawing is open.
+- **Join log** per link in Live connections. No desktop notification when someone joins; the log and
+  the "Now" column show who came and when.
 - **Picture uploads** keep the hash and size checks and gain a per-link quota (default 256 MiB a
   day), so a guest cannot fill the owner's disk.
 - **Revocation** deletes the record; a running service drops the room's connections at once, a
@@ -358,7 +360,7 @@ count; no secrets and no link). Nothing that creates or widens a link (decision 
    leases, owner participant in the window, "Create persistent link" in the Share popover,
    File → Live connections (copy, pause, resume, revoke, stop all, allow switch), loopback API,
    CLI, docs.
-2. **Operations.** Expiry and renew, rotate, join log and notifications, rate limits, upload
+2. **Operations.** Expiry and renew, rotate, join log, rate limits, upload
    quota, agent edits through the room, `crtalo.share.list`.
 3. **Comfort.** The window hosts the link while the service is down; guests keep joined links in
    **Open → External → Recent**; stable guest peer ids so a returning guest keeps their colour.
@@ -382,13 +384,15 @@ count; no secrets and no link). Nothing that creates or widens a link (decision 
 - A v1 link still works in an ephemeral window room; a 0.13 guest given a v2 link gets the version
   message.
 
-## 14. Open questions
+## 14. Decisions
 
-Decided: a link expires unless renewed (default lifetime 30 days, no "never").
+Decided (2026-12-15):
 
-1. Default access: *View only* (proposed) or *Can edit* like ephemeral rooms?
-2. Should **Stop all** also be in the tray, beside the dialog and the command palette?
-3. Is the owner window's extra hop (window → service over local QUIC) acceptable, or should the
-   window talk to the room through the loopback HTTP API instead?
-4. Should the owner be notified (desktop notification, or email) when someone joins while no
-   window is open?
+- A link expires unless renewed (default lifetime 30 days, no "never").
+- New persistent links start *Can edit*.
+- **Stop all** is in File → Live connections and the Command Palette; there is no tray entry.
+- The owner's window joins the service's room as the owner participant (the extra local hop is
+  fine).
+- No notification when someone joins; the join log in Live connections is enough.
+
+No open questions.
