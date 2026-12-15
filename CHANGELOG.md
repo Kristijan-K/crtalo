@@ -47,7 +47,6 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **`revise` takes `recolor` for stamp colours.** The `recolor` key was an alias of `style` and is now the stamp-colour key (`{ids, colors}`); a `style` change of colour still uses `color`, `fill` and `text_color` as before. A call that used `recolor` as an alias of `style` must use `style` instead.
 - **Updates are checked again while the window stays open.** The launch check still runs once per launch, and an open window now also checks every six hours. The re-check is quiet: a newer version only shows the top-bar pill and never opens the Updates dialog over a drawing. Nothing is checked while an update runs, a check is already running, a dialog is open, or the launch check is switched off.
 - **Windows builds record their version in rollback folders.** A launcher without an `install.json` manifest is now asked for its version with `--version` on Windows and macOS too, so a kept build is named `versions\0.12.0-e094d0c` instead of `versions\unknown-20261213`. The probe runs with no console window.
-- **The Automation panel is hidden in this build.** Its editor entry points (the Scripts button, Ctrl+Alt+A, the palette's Automation actions, the Settings scripting block and the help row) are off behind `SHOW_AUTOMATION_UI`, so Ctrl+Alt+A does nothing. The engine, recipes, Ask AI's script tool and the headless `script` tool are unchanged.
 
 ### Fixed
 
