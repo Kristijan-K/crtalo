@@ -123,8 +123,7 @@ arguments, or as a whole value), and `$workspace` / `$workspace_N` (the
 workspace the Nth `crtalo.workspace.begin` answered). A service-level answer
 hands on its drawing id, revision and workspace (and a finished background
 job's revision). Video exports, and the waits on them, are skipped under
-`--skip-video`. The fixtures keep the full direct-tool surface
-(`CRTALO_MCP_PROFILE=full`), as `perf` and `quality` do.
+`--skip-video`. The fixtures, `perf` and `quality` send their calls as `script` programs too: `Service.tool` in `crtalo_bench/service.py` maps a direct-style call to `canvas.<tool>(args)` or `crtalo.<fn>(args)`, so every run goes through the one tool the server lists.
 
 ## Fixture format
 

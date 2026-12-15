@@ -7,6 +7,7 @@ put first on PATH: if anything tries to call a model it touches a marker
 file and exits 1, and the runner reports that (model spend must be opt-in
 and visible; see quality.py).
 """
+import base64
 import json
 import os
 import pathlib
@@ -84,16 +85,70 @@ def _collect_warnings(value, out):
             _collect_warnings(item, out)
 
 
+# Every drawing change is a `script` program, the one tool the server lists: a drawing tool is
+# canvas.<tool>(args) in a drawing run (its id and revision on the call), and a service action is
+# crtalo.<fn>(args) in a service-level run. Tool.tool() sends a direct-style call that way and answers in
+# the shape a direct call had, so the fixtures, perf and quality runs read the same results.
+SCRIPT_FUNCTIONS = {
+    "canvas_open": "open", "import_copy": "import_copy", "list": "list", "export": "export",
+    "wait": "wait", "stamps": "stamps", "stamp_add": "stamp_add", "open_in_editor": "open_in_editor",
+    "create_drawing": "create_drawing", "get_drawing": "job", "apply_preview": "preview.apply",
+}
+# A read names the revision its drawing last answered with; an edit names its own, so a call that
+# leaves it out is still refused (the way a direct call was).
+READ_ONLY = {"get_state", "look", "inspect", "finish"}
+
+
+def script_params(name, arguments, revisions):
+    """The `script` arguments for one direct-style call."""
+    arguments = dict(arguments)
+    if name in SCRIPT_FUNCTIONS:
+        return {"code": f"return crtalo.{SCRIPT_FUNCTIONS[name]}({json.dumps(arguments)})"}
+    params = {}
+    for key in ("id", "revision"):
+        if key in arguments:
+            params[key] = arguments.pop(key)
+    if "id" in params and "revision" not in params and name in READ_ONLY:
+        params["revision"] = revisions.get(params["id"], 0)
+    params["code"] = f"return canvas.{name}({json.dumps(arguments)})"
+    return params
+
+
+def script_answer(raw, params, revisions):
+    """A direct-style answer from a script answer: the value, or the refusal a direct call would give."""
+    reply = json.loads(((raw.get("content") or [{}])[0].get("text")) or "{}")
+    pictures = [block for block in (raw.get("content") or [])[1:] if block.get("type") == "image"]
+    if "ok" not in reply:
+        # The service refused the call before its program ran: its own answer passes through.
+        return reply, raw
+    if reply.get("ok") is True:
+        value = reply.get("value")
+        png_path = value.get("png_path") if isinstance(value, dict) else None
+        if not pictures and png_path and os.path.exists(png_path):
+            with open(png_path, "rb") as handle:
+                pictures.append({"type": "image", "mimeType": "image/png",
+                                 "data": base64.b64encode(handle.read()).decode()})
+        if isinstance(value, dict) and "id" in value and "revision" in value:
+            revisions[value["id"]] = value["revision"]
+        if "id" in params and "revision" in reply:
+            revisions[params["id"]] = reply["revision"]
+        return value, {"content": [{"type": "text", "text": json.dumps(value)}] + pictures}
+    message = reply.get("error")
+    if isinstance(message, dict):
+        message = message.get("message")
+    if not message:
+        message = next((item.get("error") for item in reply.get("caught_errors", []) if item.get("error")), None)
+    return ({"error": message} if message else reply), {
+        "isError": True, "content": [{"type": "text", "text": json.dumps({"error": message} if message else reply)}]}
+
+
 class Service:
     """One isolated `crtalo --serve` process and its MCP client."""
 
-    def __init__(self, binary, root, script_engine=None, script=True, profile="full"):
+    def __init__(self, binary, root, script_engine=None, script=True):
         self.binary = binary
         self.root = pathlib.Path(root)
-        # The MCP surface this service lists: "full" (every direct tool, the operator's choice that
-        # the fixtures and the perf and quality runs measure) or None for the default, script-only
-        # surface that the shipped examples are replayed against.
-        self.profile = profile
+        self._revisions = {}
         self.root.mkdir(parents=True, exist_ok=True)
         self.port = free_port()
         self.url = f"http://127.0.0.1:{self.port}/mcp"
@@ -125,12 +180,8 @@ class Service:
         env["PATH"] = str(fakebin) + os.pathsep + env.get("PATH", "")
         # Scripting is on by default now, so the runs that mean "scripting off" say so explicitly.
         env["CRTALO_SCRIPT"] = "1" if self.script else "0"
-        # The direct tool surface is an explicit operator choice (CRTALO_MCP_PROFILE=full); the default
-        # lists only `script`, and the examples are replayed through exactly that default.
-        if self.profile:
-            env["CRTALO_MCP_PROFILE"] = self.profile
-        else:
-            env.pop("CRTALO_MCP_PROFILE", None)
+        # The server lists only `script`; the retired CRTALO_MCP_PROFILE choice is not passed on.
+        env.pop("CRTALO_MCP_PROFILE", None)
         if self.script_engine:
             env["CRTALO_SCRIPT_ENGINE"] = self.script_engine
         self.env = env
@@ -199,9 +250,15 @@ class Service:
         return value.get("result") or {}
 
     def tool(self, name, arguments):
-        """One tools/call. Returns (parsed, raw_result, is_error, seconds)."""
+        """One direct-style call, sent as a script program. Returns (parsed, raw_result, is_error, seconds,
+        has_image, image_bytes), the shape a direct call had. A call to `script` itself is sent as it is."""
         started = time.time()
-        result = self.rpc("tools/call", {"name": name, "arguments": arguments})
+        if name == "script":
+            result = self.rpc("tools/call", {"name": name, "arguments": arguments})
+        else:
+            params = script_params(name, arguments, self._revisions)
+            raw = self.rpc("tools/call", {"name": "script", "arguments": params})
+            _value, result = script_answer(raw, params, self._revisions)
         seconds = time.time() - started
         is_error = bool(result.get("isError"))
         text = ""

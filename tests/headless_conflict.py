@@ -5,6 +5,7 @@ No model, display, or user documents are used.
 """
 import hashlib
 import json
+import re
 import os
 import pathlib
 import socket
@@ -16,6 +17,85 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+
+
+# Every drawing change is a `script` program: a drawing tool is canvas.<tool>(args) in a drawing run
+# (its id and revision on the call), and a service action is crtalo.<fn>(args) in a service-level run.
+# scripted() sends one call that way and answers in the shape a direct call had (the content text is
+# JSON, isError says a refusal), so the checks read the same.
+SERVICE_FUNCTIONS = {
+    "canvas_open": "open", "import_copy": "import_copy", "list": "list", "export": "export",
+    "wait": "wait", "stamps": "stamps", "stamp_add": "stamp_add", "open_in_editor": "open_in_editor",
+    "create_drawing": "create_drawing", "get_drawing": "job", "apply_preview": "preview.apply",
+}
+
+
+# The last revision each drawing answered with, so a read (a drawing run that changes nothing) can
+# name it: a drawing run always takes the revision.
+_REVISIONS = {}
+READ_ONLY = {"get_state", "look", "inspect", "finish"}
+
+
+def _structured(message):
+    """The JSON object a failed tool carried inside its message (a conflict's digest, for one), or None."""
+    start, end = message.find("{"), message.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        value = json.loads(message[start:end + 1])
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def scripted(rpc, name, arguments):
+    arguments = dict(arguments)
+    params = {}
+    if name in SERVICE_FUNCTIONS:
+        code = f"return crtalo.{SERVICE_FUNCTIONS[name]}({json.dumps(arguments)})"
+    else:
+        for key in ("id", "revision"):
+            if key in arguments:
+                params[key] = arguments.pop(key)
+        # A read (a drawing run that changes nothing) names the revision the drawing last answered with;
+        # an edit must name its own, so a call that leaves it out is still refused.
+        if "id" in params and "revision" not in params and name in READ_ONLY:
+            params["revision"] = _REVISIONS.get(params["id"], 0)
+        code = f"return canvas.{name}({json.dumps(arguments)})"
+    params["code"] = code
+    answer = rpc("tools/call", {"name": "script", "arguments": params})
+    reply = json.loads(answer["content"][0]["text"])
+    # A picture a program produced comes back as image content after the answer's text.
+    pictures = [item for item in answer["content"][1:] if item.get("type") == "image"]
+    if reply.get("ok") is True:
+        value = reply["value"]
+        # A job's picture: the value names the PNG file, and the direct call carried it as image content.
+        png_path = value.get("png_path") if isinstance(value, dict) else None
+        if not pictures and png_path and os.path.exists(png_path):
+            pictures.append({"type": "image", "mimeType": "image/png", "data": base64.b64encode(
+                pathlib.Path(png_path).read_bytes()).decode()})
+        if isinstance(value, dict) and "id" in value and "revision" in value:
+            _REVISIONS[value["id"]] = value["revision"]
+        if "id" in params and "revision" in reply:
+            _REVISIONS[params["id"]] = reply["revision"]
+        return {"content": [{"type": "text", "text": json.dumps(value)}] + pictures}
+    # The service refused the call before its program ran (a drawing's conflict, say): its own answer
+    # is the structured error a direct call gave, and it passes through unchanged.
+    if "ok" not in reply:
+        return {"isError": True, "content": [{"type": "text", "text": json.dumps(reply)}]}
+    # A refusal answers as a direct call did: the tool's own structured error when its message carries
+    # one (a conflict's digest), else the message. The first caught error is the message of a program.
+    message = reply.get("error")
+    if isinstance(message, dict):
+        message = message.get("message")
+    if not message:
+        message = next((item.get("error") for item in reply.get("caught_errors", []) if item.get("error")), None)
+    body = (_structured(message) if message else None) or ({"error": message} if message else reply)
+    # A conflict's answer names the digest the owner reviews: the script message carries it as 64 hex digits.
+    digest = re.search(r"\b[0-9a-f]{64}\b", message or "")
+    if digest and "conflict" in (message or "").lower():
+        body = {"error": message, "external_digest": digest.group(0)}
+    return {"isError": True, "content": [{"type": "text", "text": json.dumps(body)}]}
 
 
 def main():
@@ -51,7 +131,7 @@ def main():
                 return json.load(response)["result"]
 
         def call(name, args, error=False):
-            answer = rpc("tools/call", {"name": name, "arguments": args})
+            answer = scripted(rpc, name, args)
             assert bool(answer.get("isError")) == error, answer
             return json.loads(answer["content"][0]["text"])
 
@@ -148,10 +228,10 @@ def main():
 
             def edit(target_port, name):
                 barrier.wait(timeout=5)
-                return rpc("tools/call", {"name": "shapes", "arguments": {
+                return scripted(lambda method, params: rpc(method, params, target_port), "shapes", {
                     "id": concurrent["id"], "revision": 0, "shapes": [
                         {"id": name, "kind": "rect", "at": [0, 0], "box": [40, 40]}]
-                }}, target_port)
+                })
 
             with ThreadPoolExecutor(max_workers=2) as pool:
                 first = pool.submit(edit, port, "first")

@@ -384,7 +384,7 @@ def _stage_example_image(expect, run_root):
     return image_path
 
 
-def _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=None, profile=None):
+def _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=None):
     run_root = pathlib.Path(run_root)
     project = run_root / "project"
     image_path = _stage_example_image(expect, run_root)
@@ -394,8 +394,7 @@ def _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=No
     # (CRTALO_SCRIPT=0); only script examples set it on.
     needs_script = engine in ("ts", "rust") or any(c.get("tool") == "script" for c in calls)
     expected = set(_expected_failure_map(expect or {}))
-    with Service(binary, run_root / "service", script_engine=engine, script=needs_script,
-                 profile=profile) as service:
+    with Service(binary, run_root / "service", script_engine=engine, script=needs_script) as service:
         record = run_sequence(service, calls, ctx,
                               skip_video=skip_video, wait_timeout=wait_timeout,
                               expected_failures=expected)
@@ -452,9 +451,8 @@ def run_examples(binary, examples_dir, expectations, only=None, out_root=None,
             run_expect = dict(expect)
             run_expect.pop("engines", None)
             run_expect["engine"] = engine
-            # Examples run on the default surface (script only): profile None.
             record, failures = _run_one(binary, spec, run_expect,
-                                        run_root, skip_video, wait_timeout, engine=engine, profile=None)
+                                        run_root, skip_video, wait_timeout, engine=engine)
             # Updating references copies the first run's render; later engines
             # compare against it like any other run.
             reference, ref_failures = _apply_reference(
@@ -556,8 +554,7 @@ def run_fixtures(binary, fixtures_dir, only=None, out_root=None, skip_video=True
         expect = {"expected_failures": spec.get("expected_failures") or [], "image": spec.get("image")}
         if engine in ("ts", "rust"):
             expect["engine"] = engine
-        record, failures = _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=engine,
-                                    profile="full")
+        record, failures = _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=engine)
         checked = assertions_mod.check_assertions(spec.get("assertions") or [], _assertion_context(record))
         failures += [c["message"] for c in checked if not c["passed"]]
         reference, ref_failures = _apply_reference(record, spec.get("reference"),
