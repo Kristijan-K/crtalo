@@ -1195,7 +1195,7 @@ fn script_tool_scoped() -> Tool {
                 "revision": {"type":"integer","description":"The draft revision from get_state or the last call; when given it must match, or nothing runs"},
                 "timeout_ms": {"type":"integer","minimum":1,"maximum":20000,"description":"Run time limit in milliseconds (default 20000; an editor or live run may only shorten it)"},
                 "code": {"type":"string","maxLength":200000,"description":"JavaScript program, at most 200000 characters; required unless library or clear is given"},
-                "library": {"type":"string","maxLength":100000,"description":"Helper functions kept for this job only and run when a session is built; empty string clears them for this job"},
+                "library": {"type":"string","maxLength":100000,"description":"Helper functions kept for this job only and run when a session is built; clear: [\"library\"] drops them for this job"},
                 "reset": {"type":"boolean","description":"Start a fresh session for this job: drop declarations kept from earlier calls in this job"},
                 "on_error": {"type":"string","enum":["keep","rollback"],"description":"rollback (default for scoped runs): a failed program changes nothing; keep: preserve what ran before the error, in this draft and this job's memory"},
                 "clear": {"type":"array","items":{"type":"string","enum":["memory","library","declarations"]},"description":"Granular clears kept with this run's checkpoint in this job only: memory empties the job memory, library drops the job library, declarations starts a fresh session. A rolled-back run clears nothing; code may be omitted for a clear-only call"},

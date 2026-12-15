@@ -34,7 +34,9 @@
 
 use super::args::{Problems, closest};
 use super::geometry::Rect;
-use super::{Change, Draft, Host, ImageSource, Mode, Profile, ToolResult, script, script_limits};
+use super::{
+    Change, Draft, Host, ImageSource, Mode, Profile, ToolResult, script, script_args, script_limits,
+};
 use serde_json::{Map, Value, json};
 #[cfg(test)]
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -455,6 +457,8 @@ struct Parsed {
 /// caller's), no finish/export/canvas_open of its own, and on_error defaults to rollback:
 /// an unsuccessful scoped program changes nothing unless it asks to keep its checkpoint.
 fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
+    // A placeholder for an optional field is absent, as on the headless gate (script_args.rs).
+    let arguments = &script_args::normalise(arguments);
     let known = [
         "code",
         "library",
@@ -1077,6 +1081,35 @@ mod tests {
         );
         assert_eq!(draft.document, before);
         off();
+    }
+
+    #[test]
+    fn placeholder_optional_fields_are_absent_and_the_run_proceeds() {
+        let _guard = test_lock();
+        let mut session = on();
+        let mut draft = editor();
+        let result = session.run(
+            &mut draft,
+            &json!({
+                "code": "canvas.shapes({shapes:[{id:'p1',kind:'rect',at:[10,10],box:[20,20]}]}); return canvas.ids()",
+                "id": "",
+                "revision": 0,
+                "library": "",
+                "clear": [],
+                "on_error": "",
+                "reset": false,
+                "timeout_ms": null
+            }),
+            &mut Recorder::default(),
+        );
+        assert!(!result.error, "{}", result.value);
+        assert!(
+            result.value["value"]
+                .as_array()
+                .is_some_and(|ids| ids.contains(&json!("p1"))),
+            "{}",
+            result.value
+        );
     }
 
     #[test]
