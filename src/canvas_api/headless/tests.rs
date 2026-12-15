@@ -3,7 +3,8 @@ use super::export_orch::{ServiceHost, export_file, export_label, long_replay_not
 use super::lifecycle::stamps;
 use super::persistence::*;
 use super::script_tx::{
-    SCRIPT_JOURNAL, SCRIPT_MEMORY, SCRIPT_SESSION, ScriptCheckpoint, ScriptJournal, script_context,
+    SCRIPT_GENERATION, SCRIPT_JOURNAL, SCRIPT_MEMORY, SCRIPT_SESSION, ScriptCheckpoint,
+    ScriptJournal, script_context,
 };
 use super::*;
 use crate::canvas_api::script_ts;
@@ -231,14 +232,9 @@ fn an_imported_legacy_sidecar_copy_is_written_embedded() {
     fs::remove_dir_all(&base).unwrap();
 }
 
-/// The temp folder, or /tmp when TMPDIR is inside a hidden folder: project folders there are
-/// refused, and the merge queue points TMPDIR at ~/dev/.mq-tmp.
+/// The first visible test base: project folders with a hidden name part are refused.
 fn visible_temp() -> PathBuf {
-    let base = std::env::temp_dir();
-    let hidden = base.components().any(
-        |c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().starts_with('.')),
-    );
-    if hidden { PathBuf::from("/tmp") } else { base }
+    crate::test_folders::visible_base()
 }
 
 /// A service rooted in `root`, with no import folder.
@@ -416,7 +412,7 @@ fn a_legacy_project_drawing_keeps_its_sidecar_and_embeds_on_its_next_edit() {
 
 /// A service whose chat windows register in their own folder, so a test can stand in for one.
 /// Returns the service, the window folder and the data root, which the caller removes.
-fn live_service() -> (Service, PathBuf, PathBuf) {
+pub(super) fn live_service() -> (Service, PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!("crtalo-live-svc-{}", Uuid::new_v4().simple()));
     private_dir(&root).unwrap();
     let root = fs::canonicalize(root).unwrap();
@@ -439,7 +435,7 @@ fn live_service() -> (Service, PathBuf, PathBuf) {
 }
 
 /// The JSON a tool reply carries in its first text item.
-fn reply_json(reply: &Value) -> Value {
+pub(super) fn reply_json(reply: &Value) -> Value {
     serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
 }
 
@@ -2443,17 +2439,8 @@ fn stamps_lists_the_library_and_takes_no_drawing_id() {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    // Hidden folders are refused, so the scratch folder must not be under one even when
-    // TMPDIR points into ~/.cache.
-    let base = std::env::temp_dir();
-    let base = if base.components().any(
-        |c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().starts_with('.')),
-    ) {
-        PathBuf::from("/tmp")
-    } else {
-        base
-    };
-    let root = base.join(format!("crtalo-export-{}-{name}", std::process::id()));
+    // Hidden folders are refused, so the scratch folder must not be under one.
+    let root = visible_temp().join(format!("crtalo-export-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     root
@@ -2790,22 +2777,42 @@ fn script_is_listed_and_routed_only_when_enabled() {
     let code = json!({"id": f.id, "revision": 0, "code": "return 1"});
 
     assert!(entry(false).is_empty());
+    // Off, the script tool still routes and fails closed with the reason (never a direct tool instead).
     script::force_enabled(Some(false));
-    assert!(tool(&f.service, "script", &code).is_none());
-    assert!(!crate::canvas_api::instructions(Profile::Headless).contains("script tool"));
+    let refused = tool(&f.service, "script", &code).expect("the script tool routes while off");
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(
+        refused.to_string().contains("turned off"),
+        "the refusal names the cause: {refused}"
+    );
+    assert!(crate::canvas_api::instructions(Profile::Headless).contains("script"));
 
     let listed = entry(true);
     assert_eq!(listed.len(), 1, "the script tool is listed once");
-    let required = listed[0]["inputSchema"]["required"].as_array().unwrap();
-    assert_eq!(required.len(), 2, "{required:?}");
-    for name in ["id", "revision"] {
-        assert!(required.contains(&json!(name)), "{name} is not required");
+    // The id and revision are optional: a service-level run (no drawing) takes code alone.
+    let required = listed[0]["inputSchema"]
+        .get("required")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for name in ["id", "revision", "code"] {
+        assert!(
+            !required.contains(&json!(name)),
+            "{name} is required: {required:?}"
+        );
     }
+    // No field is required: `script {cancel: job}` names a background job, not a drawing, and needs
+    // no id or revision (headless/script_jobs.rs).
+    assert!(
+        listed[0]["inputSchema"].get("required").is_none(),
+        "{}",
+        listed[0]
+    );
     assert_eq!(
         listed[0]["inputSchema"]["properties"]["code"]["maxLength"],
         200_000
     );
-    assert!(crate::canvas_api::instructions(Profile::Headless).contains("script tool"));
+    assert!(crate::canvas_api::instructions(Profile::Headless).contains("script"));
     script::force_enabled(None);
 }
 
@@ -2824,12 +2831,14 @@ fn script_refuses_bad_arguments_before_it_runs_anything() {
         .to_string();
     assert!(missing.contains("revision is required"), "{missing}");
 
+    // A stale revision runs the program read-only: its write is refused and nothing is saved.
     let stale = f
         .call("script", json!({"revision": revision + 7, "code": code}))
-        .unwrap_err()
-        .to_string();
+        .unwrap_or_else(|refusal| refusal);
+    assert_eq!(stale["ok"], false, "{stale}");
+    assert_eq!(stale["read_only"], true, "{stale}");
     assert!(
-        stale.contains("it changed since you last saw it"),
+        stale.to_string().contains("only reads the drawing"),
         "{stale}"
     );
 
@@ -2959,14 +2968,15 @@ fn interrupted_script_sidecars_follow_the_checked_drawing_revision() {
         library: format!("function {label}() {{}}"),
         memory: serde_json::from_value(json!({"which": label})).unwrap(),
         session: Some(STANDARD.encode(label.as_bytes())),
+        spec: None,
     };
     let put = |before_revision, after_revision| {
-        let journal = ScriptJournal {
+        let journal = ScriptJournal::document(
             before_revision,
             after_revision,
-            before: checkpoint("old"),
-            after: checkpoint("new"),
-        };
+            checkpoint("old"),
+            checkpoint("new"),
+        );
         fs::write(
             dir.join(SCRIPT_JOURNAL),
             serde_json::to_vec(&journal).unwrap(),
@@ -3003,6 +3013,108 @@ fn interrupted_script_sidecars_follow_the_checked_drawing_revision() {
     put(rev + 1, rev + 2);
     assert!(f.call("get_state", json!({})).is_err());
     assert!(dir.join(SCRIPT_JOURNAL).exists());
+}
+
+#[test]
+fn interrupted_sidecar_only_scripts_follow_the_sidecar_generation() {
+    let f = JobFixture::new();
+    let dir = f.path.parent().unwrap();
+    let rev = f.call("get_state", json!({})).unwrap()["revision"]
+        .as_u64()
+        .unwrap();
+    let checkpoint = |label: &str| ScriptCheckpoint {
+        library: format!("function {label}() {{}}"),
+        memory: serde_json::from_value(json!({"which": label})).unwrap(),
+        session: Some(STANDARD.encode(label.as_bytes())),
+        spec: None,
+    };
+    // A run that changed no element journals its sidecar generations at one drawing revision.
+    let put = |revision: u64, before_generation, after_generation| {
+        let journal = ScriptJournal {
+            before_revision: revision,
+            after_revision: revision,
+            before_generation,
+            after_generation,
+            before: checkpoint("old"),
+            after: checkpoint("new"),
+        };
+        fs::write(
+            dir.join(SCRIPT_JOURNAL),
+            serde_json::to_vec(&journal).unwrap(),
+        )
+        .unwrap();
+    };
+    let generation = |value: Option<&str>| match value {
+        Some(text) => fs::write(dir.join(SCRIPT_GENERATION), text).unwrap(),
+        None => {
+            let _ = fs::remove_file(dir.join(SCRIPT_GENERATION));
+        }
+    };
+    // The commit point (the generation file) was never written: the old checkpoint, even when
+    // partly written new files are there.
+    put(rev, 0, 1);
+    generation(None);
+    fs::write(dir.join(SCRIPT_MEMORY), b"corrupt partial state").unwrap();
+    f.call("get_state", json!({})).unwrap();
+    let state = script_context(dir).unwrap();
+    assert_eq!(state.memory["which"], "old");
+    assert_eq!(state.session.as_deref(), Some(&b"old"[..]));
+    assert!(!dir.join(SCRIPT_JOURNAL).exists());
+    assert!(!dir.join(SCRIPT_GENERATION).exists(), "nothing committed");
+
+    // The generation was committed: the new checkpoint completes, whatever the files hold.
+    put(rev, 0, 1);
+    generation(Some("1"));
+    fs::write(dir.join(SCRIPT_MEMORY), b"corrupt partial state").unwrap();
+    f.call("get_state", json!({})).unwrap();
+    let state = script_context(dir).unwrap();
+    assert_eq!(state.memory["which"], "new");
+    assert_eq!(state.session.as_deref(), Some(&b"new"[..]));
+    assert!(state.library.contains("function new"));
+    assert!(!dir.join(SCRIPT_JOURNAL).exists());
+    assert_eq!(
+        fs::read_to_string(dir.join(SCRIPT_GENERATION)).unwrap(),
+        "1"
+    );
+
+    // The generation was committed and a sidecar file cannot be written during recovery: the open
+    // refuses and keeps the journal; once the file can be written, the new checkpoint completes.
+    put(rev, 1, 2);
+    generation(Some("2"));
+    fs::remove_file(dir.join(SCRIPT_MEMORY)).unwrap();
+    fs::create_dir(dir.join(SCRIPT_MEMORY)).unwrap();
+    assert!(f.call("get_state", json!({})).is_err());
+    assert!(
+        dir.join(SCRIPT_JOURNAL).exists(),
+        "a failed recovery lost its journal"
+    );
+    fs::remove_dir(dir.join(SCRIPT_MEMORY)).unwrap();
+    f.call("get_state", json!({})).unwrap();
+    let state = script_context(dir).unwrap();
+    assert_eq!(state.memory["which"], "new");
+    assert!(!dir.join(SCRIPT_JOURNAL).exists());
+
+    // A generation the journal names neither way: refuse, and keep the evidence.
+    put(rev, 1, 2);
+    generation(Some("7"));
+    assert!(f.call("get_state", json!({})).is_err());
+    assert!(dir.join(SCRIPT_JOURNAL).exists());
+
+    // A corrupt generation file: refuse, and keep the journal.
+    generation(Some("not a number"));
+    assert!(f.call("get_state", json!({})).is_err());
+    assert!(dir.join(SCRIPT_JOURNAL).exists());
+
+    // The drawing is not where the sidecar-only run started: refuse rather than apply it.
+    put(rev + 1, 1, 2);
+    generation(Some("2"));
+    assert!(f.call("get_state", json!({})).is_err());
+    assert!(dir.join(SCRIPT_JOURNAL).exists());
+
+    // Once the evidence is cleared by hand, the drawing opens again, on the generation it names.
+    fs::remove_file(dir.join(SCRIPT_JOURNAL)).unwrap();
+    generation(Some("1"));
+    f.call("get_state", json!({})).unwrap();
 }
 
 #[test]
@@ -3396,14 +3508,16 @@ fn a_live_get_state_reports_both_scripting_gates_and_the_gateway_advertisement()
         caps["script"]["engine"], "rust",
         "executor facts survive: {caps}"
     );
+    let refused = tool(
+        &service,
+        "script",
+        &json!({"id": id, "revision": 0, "code": "return 1"}),
+    )
+    .expect("the script tool routes while the gateway is off");
+    assert_eq!(refused["isError"], true, "{refused}");
     assert!(
-        tool(
-            &service,
-            "script",
-            &json!({"id": id, "revision": 0, "code": "return 1"})
-        )
-        .is_none(),
-        "with the gateway gate off the script tool does not route at all"
+        refused.to_string().contains("turned off"),
+        "the refusal names the gateway's gate: {refused}"
     );
 
     // Both off: the gateway is the reported blocker.
@@ -3439,4 +3553,288 @@ fn a_live_get_state_reports_both_scripting_gates_and_the_gateway_advertisement()
     crate::canvas_api::scoped_script::force_scoped_on(None);
     bridge.disable();
     let _ = fs::remove_dir_all(root);
+}
+
+// --- the validation toolkit through the service's `script` tool (docs/next/script-workspaces.md
+// sections 4 and 5). Each test runs on both engines: the Rust engine always, the TypeScript engine
+// where a JavaScript runtime is installed (the committed bundle is what it runs).
+
+/// The image items a raw tool reply carries after its text.
+fn picture_count(reply: &Value) -> usize {
+    reply["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["type"] == "image")
+        .count()
+}
+
+/// Runs `each` once per engine that can run here, with scripting on, then restores the defaults.
+fn on_each_engine(mut each: impl FnMut(&str)) {
+    script::force_enabled(Some(true));
+    for engine in ["rust", "ts"] {
+        if engine == "ts" && script_ts::testing::fake().is_none() {
+            eprintln!("skipped the ts engine: no bun or node here");
+            continue;
+        }
+        script::force_engine(Some(engine));
+        each(engine);
+    }
+    script::force_engine(None);
+    script::force_enabled(None);
+}
+
+#[test]
+fn a_try_then_restore_then_fallback_program_saves_only_the_fallback_on_both_engines() {
+    on_each_engine(|engine| {
+        let f = JobFixture::new();
+        let rev = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let answer = f
+            .call(
+                "script",
+                json!({"revision": rev, "code": "const sp = canvas.savepoint();
+                    canvas.shapes({shapes:[{id:'a1', kind:'rect', at:[0,0], box:[100,60]},
+                                           {id:'a2', kind:'rect', at:[200,0], box:[100,60]}]});
+                    canvas.restore(sp);
+                    canvas.shapes({shapes:[{id:'b1', kind:'rect', at:[0,0], box:[300,60], label:'Plan B'}]});
+                    return canvas.ids();"}),
+            )
+            .unwrap();
+        assert_eq!(answer["engine"], engine, "{answer}");
+        assert_eq!(answer["ok"], true, "{engine}: {answer}");
+        assert_eq!(answer["value"], json!(["b1"]), "{engine}: {answer}");
+        // One run, one revision: the savepoint's work never reached the file.
+        assert_eq!(answer["revision"].as_u64(), Some(rev + 1), "{engine}");
+        let saved = fs::read_to_string(&f.path).unwrap();
+        assert!(saved.contains("\"b1\""), "{engine}");
+        assert!(
+            !saved.contains("\"a1\"") && !saved.contains("\"a2\""),
+            "{engine}: the tried layout leaked"
+        );
+    });
+}
+
+#[test]
+fn an_apply_fixes_loop_lowers_the_score_before_the_run_saves_on_both_engines() {
+    on_each_engine(|engine| {
+        let f = JobFixture::new();
+        let rev = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let answer = f
+            .call(
+                "script",
+                json!({"revision": rev, "code": "canvas.shapes({shapes:[{id:'tiny', kind:'rect', at:[40,40], box:[160,30], label:'Quarterly results', font_size:40}]});
+                    const before = canvas.score({}).score;
+                    for (let pass = 0; pass < 3; pass++) {
+                      const report = canvas.inspect({min_severity:'blocking'});
+                      if (report.findings.length === 0) break;
+                      canvas.applyFixes(report.findings, {});
+                    }
+                    return { before, after: canvas.score({}).score };"}),
+            )
+            .unwrap();
+        assert_eq!(answer["engine"], engine, "{answer}");
+        assert_eq!(answer["ok"], true, "{engine}: {answer}");
+        let before = answer["value"]["before"].as_f64().unwrap();
+        let after = answer["value"]["after"].as_f64().unwrap();
+        assert!(
+            after < before,
+            "{engine}: the loop did not lower the score: {answer}"
+        );
+    });
+}
+
+#[test]
+fn a_failing_checklist_refuses_finish_until_it_passes_on_both_engines() {
+    on_each_engine(|engine| {
+        let f = JobFixture::new();
+        let rev = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let answer = f
+            .call(
+                "script",
+                json!({"revision": rev, "code": "canvas.shapes({shapes:[{id:'box1', kind:'rect', at:[0,0], box:[120,60], label:'Start'}]});
+                    canvas.spec.set({checks:[{check:'ids_exist', ids:['box1','box2'], name:'both boxes'}]});
+                    return canvas.spec.check().passed;"}),
+            )
+            .unwrap();
+        assert_eq!(answer["engine"], engine, "{answer}");
+        assert_eq!(answer["value"], false, "{engine}: {answer}");
+        // The checklist is saved beside the drawing, in the script transaction.
+        let dir = f.path.parent().unwrap();
+        assert!(
+            dir.join(super::script_tx::SCRIPT_SPEC).exists(),
+            "{engine}: no saved checklist"
+        );
+        let refused = f.call("finish", json!({})).unwrap();
+        assert_eq!(refused["finished"], false, "{engine}: {refused}");
+        let text = refused.to_string();
+        assert!(
+            text.contains("spec_failed") && text.contains("both boxes"),
+            "{engine}: {text}"
+        );
+        // Adding the missing box lets the gate pass.
+        let rev = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        f.call(
+            "script",
+            json!({"revision": rev, "code": "canvas.shapes({shapes:[{id:'box2', kind:'rect', at:[300,0], box:[120,60], label:'End'}]});"}),
+        )
+        .unwrap();
+        let passed = f.call("finish", json!({})).unwrap();
+        assert!(
+            !passed.to_string().contains("spec_failed"),
+            "{engine}: {passed}"
+        );
+    });
+}
+
+#[test]
+fn a_returned_handoff_answers_needs_decision_on_both_engines() {
+    on_each_engine(|engine| {
+        let f = JobFixture::new();
+        let rev = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        // The answer's shape. Crop pictures need the renderer's child process, which the test binary
+        // cannot be, so a crop is reported as crop_errors here; its pictures are unit-tested.
+        let raw = tool(
+            &f.service,
+            "script",
+            &json!({"id": f.id, "revision": rev, "code": "canvas.shapes({shapes:[{id:'box1', kind:'rect', at:[0,0], box:[120,60], label:'Start'}]});
+                    return canvas.handoff({ question: 'Shrink the label or widen the page?',
+                      crops: [[0, 0, 160, 90], [0, 0, 60, 40]], findings: [{ code: 'text_clipped', ids: ['box1'] }],
+                      tried: ['wrap to two lines'] });"}),
+        )
+        .unwrap();
+        let body: Value =
+            serde_json::from_str(raw["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(body["engine"], engine, "{body}");
+        assert_eq!(body["ok"], true, "{engine}: {body}");
+        assert_eq!(body["status"], "needs_decision", "{engine}: {body}");
+        assert_eq!(
+            body["question"], "Shrink the label or widen the page?",
+            "{engine}"
+        );
+        assert_eq!(body["tried"][0], "wrap to two lines", "{engine}");
+        assert_eq!(body["findings"][0]["code"], "text_clipped", "{engine}");
+        let rendered = body["crops"].as_u64().unwrap() as usize;
+        let failed = body["crop_errors"].as_array().map_or(0, Vec::len);
+        assert_eq!(
+            rendered + failed,
+            2,
+            "{engine}: each crop is rendered or reported: {body}"
+        );
+        assert_eq!(
+            picture_count(&raw),
+            rendered,
+            "{engine}: the answer shows the rendered crops only"
+        );
+        // The run ended well, so its edit is saved.
+        assert!(
+            fs::read_to_string(&f.path).unwrap().contains("\"box1\""),
+            "{engine}"
+        );
+
+        // With no crops at all, the decision still comes back, with no pictures.
+        let plain = f
+            .call(
+                "script",
+                json!({"revision": body["revision"], "code": "return canvas.handoff({ question: 'Which font?' });"}),
+            )
+            .unwrap();
+        assert_eq!(plain["status"], "needs_decision", "{engine}: {plain}");
+        assert_eq!(plain["crops"], 0, "{engine}: {plain}");
+    });
+}
+
+#[test]
+fn validate_changes_no_element_and_writes_no_element_on_both_engines() {
+    on_each_engine(|engine| {
+        let f = JobFixture::new();
+        let rev = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let answer = f
+            .call(
+                "script",
+                json!({"revision": rev, "code": "const before = canvas.ids();
+                    const ok = canvas.validate('shapes', { shapes: [{ id: 'dry', kind: 'rect', at: [0, 0], box: [80, 40] }] });
+                    const bad = canvas.validate('shapes', { shapes: [{ id: 'dry', kind: 'rect', at: 'nowhere' }] });
+                    return { before, after: canvas.ids(), results: [ok.ok, bad.ok] };"}),
+            )
+            .unwrap();
+        assert_eq!(answer["engine"], engine, "{answer}");
+        assert_eq!(
+            answer["value"]["results"],
+            json!([true, false]),
+            "{engine}: {answer}"
+        );
+        assert_eq!(
+            answer["value"]["before"], answer["value"]["after"],
+            "{engine}: a dry run changed the drawing"
+        );
+        assert_eq!(answer["value"]["after"], json!([]), "{engine}");
+        // A dry check changes no element, so the revision holds on both engines. A TypeScript run still
+        // re-saves its session, but that is a sidecar, saved at the same revision (script_tx.rs `save_sidecars`).
+        assert_eq!(
+            answer["revision"],
+            json!(rev),
+            "{engine}: a dry check moved the revision"
+        );
+        assert!(
+            !fs::read_to_string(&f.path).unwrap().contains("\"dry\""),
+            "{engine}: a dry run wrote an element"
+        );
+    });
+}
+
+#[test]
+fn the_toolkit_is_listed_by_capabilities() {
+    let f = JobFixture::new();
+    let caps = f.call("get_state", json!({})).unwrap();
+    let functions = caps["capabilities"]["script"]["functions"].to_string();
+    assert!(
+        functions.contains("applyFixes") && functions.contains("spec.set"),
+        "{functions}"
+    );
+}
+
+#[test]
+fn a_checklist_set_in_a_preview_is_saved_only_when_the_preview_is_applied() {
+    let f = JobFixture::new();
+    script::force_enabled(Some(true));
+    script::force_engine(Some("rust"));
+    let rev = f.call("get_state", json!({})).unwrap()["revision"]
+        .as_u64()
+        .unwrap();
+    let preview = f
+        .call(
+            "script",
+            json!({"revision": rev, "preview": true, "on_error": "rollback",
+                "code": "canvas.spec.set({checks:[{check:'ids_exist', ids:['nope'], name:'the box'}]});"}),
+        )
+        .unwrap();
+    let token = preview["preview_token"].as_str().unwrap().to_owned();
+    let dir = f.path.parent().unwrap().to_path_buf();
+    assert!(
+        !dir.join(super::script_tx::SCRIPT_SPEC).exists(),
+        "a preview saves nothing"
+    );
+    f.call("apply_preview", json!({"preview_token": token}))
+        .unwrap();
+    assert!(
+        dir.join(super::script_tx::SCRIPT_SPEC).exists(),
+        "applying the preview saves the checklist"
+    );
+    let refused = f.call("finish", json!({})).unwrap();
+    assert_eq!(refused["finished"], false, "{refused}");
+    assert!(refused.to_string().contains("the box"), "{refused}");
+    script::force_engine(None);
+    script::force_enabled(None);
 }

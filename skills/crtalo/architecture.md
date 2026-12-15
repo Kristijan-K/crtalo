@@ -1,77 +1,106 @@
 # Architecture, databases and ERD diagrams
 
-Use this reference for swimlanes, the database cylinder, ERD tables with fields and cardinalities, the `diagram` tool for editing them, `layout_align` for siblings, `tidy` for the app's deterministic region tidy, and importing Mermaid, SQL, SVG or tables. Copy from `examples/cloud-architecture.json` (lanes and databases), `examples/orders-erd.json` (four tables, cardinalities, and a field edit) and `examples/import-diagrams.json` (imports).
+Use this reference for swimlanes, the database cylinder, ERD tables with fields and cardinalities, the `canvas.diagram` function for editing them, `canvas.layout_align` for siblings, `canvas.tidy` for the app's deterministic region tidy, and importing Mermaid, SQL, SVG or tables. Copy from `examples/cloud-architecture.json` (lanes and databases), `examples/orders-erd.json` (four tables, cardinalities, and a field edit) and `examples/import-diagrams.json` (imports).
 
 ## Swimlanes
 
 - One `lane` per group: a tier, a team, a stage. `orientation` `horizontal` gives rows that flow left to right; `vertical` gives columns that flow top to bottom. Give each lane a `label` and a `box` (its width and height).
 - Put the lanes first in the `shapes` list, so they sit behind their contents.
-- Make each child of a lane a shape with `"parent": "<lane id>"`. A child moves with its lane.
+- Make each child of a lane a shape with `parent: '<lane id>'`. A child moves with its lane.
 - A horizontal lane's label sits in a header stripe at its left (about 150 units wide). Start its children to the right of it: a lane at `x` 40 takes children from `x` 260.
 - Connect shapes across lanes with arrows whose `from` and `to` are the shape ids. Never make an arrow a child of a lane.
 - Choose positions so each cross-lane arrow runs straight: put connected shapes in the same column (or row). An elbow route from a shape that sits beside another box can run back through that box.
-- To move a child into another lane, or out of one, call `diagram` with `parents`: `[{"id": "node", "lane": "lane_id"}]`. `"lane": null` detaches it.
-- To move a lane, `revise` its id with `move`. Its children move with it. Do not lay out a lane and its children in the same `layout_align` call; use `layout_align` for siblings in one lane, as the cloud example does for three stores.
+- To move a child into another lane, or out of one, call `canvas.diagram` with `parents`: `canvas.diagram({parents: [{id: 'node', lane: 'lane_id'}]})`. `lane: null` detaches it.
+- To move a lane, `canvas.revise` its id with `move`. Its children move with it. Do not lay out a lane and its children in the same `canvas.layout_align` call; use `layout_align` for siblings in one lane, as the cloud example does for three stores.
+
+```js
+// Lanes first, so they sit behind their children.
+canvas.shapes({ shapes: [
+  { id: 'lane_web', kind: 'lane', orientation: 'horizontal', at: [40, 40], box: [1200, 190], label: 'Web' },
+  { id: 'lane_data', kind: 'lane', orientation: 'horizontal', at: [40, 480], box: [1200, 190], label: 'Data' },
+  { id: 'browser', kind: 'rect', at: [260, 100], box: [180, 80], label: 'Browser', parent: 'lane_web' },
+  { id: 'orders_db', kind: 'database', at: [260, 500], box: [170, 90], label: 'Orders DB', parent: 'lane_data' },
+], arrows: [{ id: 'write', from: 'browser', to: 'orders_db', label: 'writes' }] });
+```
 
 ## Database
 
-`kind` `database` draws a cylinder. It takes `label`, `box`, `color`, `fill` and `parent` like any other shape, and arrows bind to it the same way:
+`kind: 'database'` draws a cylinder. It takes `label`, `box`, `color`, `fill` and `parent` like any other shape, and arrows bind to it the same way:
 
-`{"id": "orders_db", "kind": "database", "at": [260, 600], "box": [170, 90], "label": "Orders DB", "parent": "lane_data"}`
+```js
+canvas.shapes({ shapes: [{ id: 'orders_db', kind: 'database', at: [260, 600], box: [170, 90], label: 'Orders DB', parent: 'lane_data' }] });
+```
 
 ## ERD tables
 
-- `kind` `erd_table`. `label` is the table title. `box` `[w, h]` sets the width (the height follows the number of fields).
+- `kind: 'erd_table'`. `label` is the table title. `box` `[w, h]` sets the width (the height follows the number of fields).
 - `fields` is a list of `{id, name, type, key}`. `id` is stable: it keeps the relationships attached when you edit the table. Give every field one. `key` is `PK`, `FK`, `PK/FK`, or blank.
-- A relationship arrow has `from` and `to` as `{"id": "table", "field": "field_id"}`. `tail` is the cardinality at the `from` end, `head` at the `to` end.
-- Cardinalities are strings: `"0..1"` (zero or one), `"1"` (exactly one), `"0..*"` (zero or many), `"1..*"` (one or many). The older `"one"` and `"many"` still draw their old marks; use the four new values.
-- Convention: at the table that owns the key, the "one" side is the `tail` with `"1"`, and the "many" side is the `head` at the table with the foreign key. In the example, `customers.id` to `orders.customer_id` has `"tail": "1"` and `"head": "0..*"`.
-- A relationship's cardinality can be changed without detaching it: `revise` `style` with `head` and/or `tail`.
+- A relationship arrow has `from` and `to` as `{id: 'table', field: 'field_id'}`. `tail` is the cardinality at the `from` end, `head` at the `to` end.
+- Cardinalities are strings: `'0..1'` (zero or one), `'1'` (exactly one), `'0..*'` (zero or many), `'1..*'` (one or many). The older `'one'` and `'many'` still draw their old marks; use the four new values.
+- Convention: at the table that owns the key, the "one" side is the `tail` with `'1'`, and the "many" side is the `head` at the table with the foreign key. In the example, `customers.id` to `orders.customer_id` has `tail: '1'` and `head: '0..*'`.
+- A relationship's cardinality can be changed without detaching it: `canvas.revise` `style` with `head` and/or `tail`.
 
-A complete table:
+A complete table, with a relationship to a customers table:
 
-`{"id": "orders", "kind": "erd_table", "at": [420, 120], "box": [250, 100], "label": "Orders", "fields": [{"id": "id", "name": "id", "type": "uuid", "key": "PK"}, {"id": "customer_id", "name": "customer_id", "type": "uuid", "key": "FK"}, {"id": "total", "name": "total", "type": "numeric"}]}`
+```js
+canvas.shapes({
+  shapes: [{ id: 'orders', kind: 'erd_table', at: [420, 120], box: [250, 100], label: 'Orders', fields: [
+    { id: 'id', name: 'id', type: 'uuid', key: 'PK' },
+    { id: 'customer_id', name: 'customer_id', type: 'uuid', key: 'FK' },
+    { id: 'total', name: 'total', type: 'numeric' },
+  ] }],
+  arrows: [{ id: 'places', from: { id: 'customers', field: 'id' }, to: { id: 'orders', field: 'customer_id' }, tail: '1', head: '0..*' }],
+});
+```
 
 ## Reading and editing fields: diagram
 
-`get_state` with `detail` `full` and the table's ids shows an ERD table with kind `table`. Its `table.rows` has the title in `rows[0][0]`, and each later row is `[name, type, key]`. `table.row_ids` gives the field id for each row (the title's is `__title`). Read the ids from there before you edit.
+`canvas.state({detail: 'full'})` shows an ERD table with kind `table`. Its `table.rows` has the title in `rows[0][0]`, and each later row is `[name, type, key]`. `table.row_ids` gives the field id for each row (the title's is `__title`). Read the ids from there before you edit.
 
-`diagram` edits fields and lane membership in one call:
+`canvas.diagram` edits fields and lane membership in one call:
 
-- `tables`: each entry is `{id, title, fields}` and replaces that table's fields. Send the whole list. A field that keeps its id keeps its relationships, however you reorder or rename it. A new field can leave out its id; get full state afterwards to read the id it was given.
-- Deleting a field that a relationship uses is refused with `Field customer_id is used by relationship c_o; detach or delete the relationship first`. Delete the arrow first (`revise` `delete`), then edit the table.
+- `tables`: each entry is `{id, title, fields}` and replaces that table's fields. Send the whole list. A field that keeps its id keeps its relationships, however you reorder or rename it. A new field can leave out its id; read the state afterwards to get the id it was given.
+- Deleting a field that a relationship uses is refused with `Field customer_id is used by relationship c_o; detach or delete the relationship first`. Delete the arrow first (`canvas.revise` `delete`), then edit the table.
 - `parents`: lane membership, as above.
+
+```js
+canvas.diagram({ tables: [{ id: 'orders', title: 'Orders', fields: [
+  { id: 'id', name: 'id', type: 'uuid', key: 'PK' },
+  { id: 'customer_id', name: 'customer_id', type: 'uuid', key: 'FK' },
+  { name: 'status', type: 'text' },
+] }] });
+```
 
 ## Layout for ERDs
 
 - Put tables that share a relationship on one row or column, with 120–160 units between them. The relationship label goes in that gap.
-- When a straight relationship would run along a table's edge, use `route` `elbow` (the `contains` relationship in the example).
-- Use a page of 1280 by 800 or larger for four or more tables: `size` in `canvas_open`.
-- For many tables or components, `auto_layout` with `kind` `erd` (entity layering: left-to-right ranks, hubs first, lone children aligned to their parent) places them deterministically; `kind` `swimlane` lays out each lane's members in rank order inside their lane. Preview first (`"preview": true` changes nothing and spends no revision), then apply the identical call. See `examples/auto-layout-diagram.json` for the same preview-then-apply pattern on a 29-component architecture.
+- When a straight relationship would run along a table's edge, use `route: 'elbow'` (the `contains` relationship in the example).
+- Use a page of 1280 by 800 or larger for four or more tables: `size` in `crtalo.open`.
+- For many tables or components, `canvas.auto_layout` with `kind: 'erd'` (entity layering: left-to-right ranks, hubs first, lone children aligned to their parent) places them deterministically; `kind: 'swimlane'` lays out each lane's members in rank order inside their lane. Preview first (`preview: true` changes nothing and spends no revision), then apply the identical call. See `examples/auto-layout-diagram.json` for the same preview-then-apply pattern on a 29-component architecture.
 
 ## Mermaid, SQL, SVG and table import
 
-- `place` with `mermaid` takes Mermaid source. Flowcharts, sequence, state and class diagrams become editable shapes and bound arrows, and a subgraph becomes a labelled box. An ER diagram (such as `CUSTOMER ||--o{ ORDER : places`) becomes tables with their fields, and its relationships become bound arrows with the cardinalities. Mermaid `pie` and `xychart-beta` diagrams become native chart elements (see `charts.md`). Other Mermaid kinds (such as Gantt) are refused.
+- `canvas.place` with `mermaid` takes Mermaid source. Flowcharts, sequence, state and class diagrams become editable shapes and bound arrows, and a subgraph becomes a labelled box. An ER diagram (such as `CUSTOMER ||--o{ ORDER : places`) becomes tables with their fields, and its relationships become bound arrows with the cardinalities. Mermaid `pie` and `xychart-beta` diagrams become native chart elements (see `charts.md`). Other Mermaid kinds (such as Gantt) are refused.
 - `sql` takes CREATE TABLE statements and places one ERD table per statement, with its keys (PK, FK, UQ). Each REFERENCES or FOREIGN KEY becomes a bound arrow. A source with no CREATE TABLE is refused.
 - `svg` places rectangles, ellipses, lines and paths as editable elements, and text as text. `table` takes CSV or Markdown and places an editable table.
 - Give `at` for the top-left corner and `box` for the width. See `examples/import-diagrams.json`.
-- The layout of an import is the importer's, not yours. Check it with `look`, then move things with `revise`, `layout_align`, or an `auto_layout` preview (engines include `erd` for imported schemas and `flow`/`graph` for imported flowcharts; preview changes nothing until you apply it).
-- Imported tables may not have stable field ids (the README lists this as a limitation). Read full state, then use `diagram` to give the fields ids before you rely on editing them.
+- The layout of an import is the importer's, not yours. Check it with `canvas.look`, then move things with `canvas.revise`, `canvas.layout_align`, or an `auto_layout` preview (engines include `erd` for imported schemas and `flow`/`graph` for imported flowcharts; preview changes nothing until you apply it).
+- Imported tables may not have stable field ids (the README lists this as a limitation). Read the full state, then use `canvas.diagram` to give the fields ids before you rely on editing them.
 
 ## Tidying an existing architecture drawing
 
 When asked to clean up what is already there, without changing what it says:
 
-- Use `tidy` for the same deterministic pass as the app's Region Tidy: exact `ids`, or a `region` `[x, y, w, h]`. It only grids, levels, spaces and straightens; it skips locked and rotated elements, never moves a lane on its own, and leaves parents, field ids, labels and bound endpoints alone. An empty region changes nothing.
-- `tidy` is not the AI Tidy. If the request needs a sketch redrawn, wording or colours changed, or a judgement about what the drawing should mean, that is an AI Tidy mode, not this tool.
+- Use `canvas.tidy` for the same deterministic pass as the app's Region Tidy: exact `ids`, or a `region` `[x, y, w, h]`. It only grids, levels, spaces and straightens; it skips locked and rotated elements, never moves a lane on its own, and leaves parents, field ids, labels and bound endpoints alone. An empty region changes nothing.
+- `canvas.tidy` is not the AI Tidy. If the request needs a sketch redrawn, wording or colours changed, or a judgement about what the drawing should mean, that is an AI Tidy mode, not this function.
 - Keep every label, lane parent, connection and field id. Relationship endpoints must stay bound.
-- For a layout you choose yourself, use `layout_align` for even spacing of siblings and `revise` for nudges. Move lanes, not their contents one by one.
-- For a tangled graph, import or hand-built diagram, use `auto_layout` instead: preview a `flow`, `graph`, `tree` or `erd` layout, read its `positions`/`routes`, then apply the identical call so bound connectors reroute around the boxes in the same step. Locked elements stay put as obstacles.
-- Read the elements with `get_state` `detail` `full` before changing them, then `look` after. Run `inspect` for machine-checked faults (`text_clipped` in a table cell counts squeezed rows too, `connector_crosses_shape`, `shapes_overlap`, `broken_binding` for a lost field end) and apply its ready `fix` calls; see `quality-review.md`.
+- For a layout you choose yourself, use `canvas.layout_align` for even spacing of siblings and `canvas.revise` for nudges. Move lanes, not their contents one by one.
+- For a tangled graph, import or hand-built diagram, use `canvas.auto_layout` instead: preview a `flow`, `graph`, `tree` or `erd` layout, read its `positions`/`routes`, then apply the identical call so bound connectors reroute around the boxes in the same step. Locked elements stay put as obstacles.
+- Read the elements with `canvas.state({detail: 'full'})` before changing them, then `canvas.look` after. Run `canvas.inspect` for machine-checked faults (`text_clipped` in a table cell counts squeezed rows too, `connector_crosses_shape`, `shapes_overlap`, `broken_binding` for a lost field end) and apply its ready `fix` calls; see `quality-review.md`.
 - Keep changes small. Change nothing that is already fine.
 
 ## Checks before you finish
 
-- `look` the whole diagram, with `grid` when you need exact positions.
+- `canvas.look` the whole diagram, with `grid` when you need exact positions.
 - Look for crossing arrows, labels that run into boxes, databases or tables that overlap, and anything `off_canvas`.
-- Confirm each relationship is bound to the intended field (`get_state` `full` shows the arrow ends).
+- Confirm each relationship is bound to the intended field (`canvas.state({detail: 'full'})` shows the arrow ends).

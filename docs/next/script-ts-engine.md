@@ -49,6 +49,9 @@ Crtalo to engine:
 |---|---|
 | `{"type":"run","run":R,"key":DRAWING_ID,"code":S,"library":S|null,"reset":bool,"keep":bool,"session":B64|null,"memory":{...},"timeout_ms":20000,"max_output_bytes":65536}` | run one program. Only one run at a time. |
 | `{"type":"reply","run":R,"call":N,"ok":true,"value":V}` / `{"type":"reply","run":R,"call":N,"ok":false,"error":M}` | the answer to call N; on `ok:false` the program gets a thrown `Error(M)` (M already reads `"<tool>: ..."`) |
+| `{"type":"check","check":N,"code":S}` | parse and compile S as a run would, without running it (psychoscript's `Runtime.compile`). Used before a script recipe is saved; it touches no session and no drawing. |
+
+Engine to Crtalo, for a check: `{"type":"checked","check":N,"ok":true}` or `{"type":"checked","check":N,"ok":false,"error":D}`, where D is the diagnostic a run of S would fail with first. The worker is the one a run would use; a check takes no session, so it changes nothing that a later run sees.
 
 ## 4. Engine semantics
 
@@ -89,7 +92,8 @@ Crtalo to engine:
   kind `TimeoutExceeded`, rollback. Pipe writes are also watched so a child that stops reading cannot block the host.
 - **Job folder:** `script-session.bin` (raw bytes) next to `script-library.js` and `script-memory.json`. Updated on
   success or a kept checkpoint; `reset` with success replaces it. A write-ahead `script-transaction.json` reconciles
-  all sidecars against the checked drawing revision after an interrupted save.
+  all sidecars after an interrupted save: against the checked drawing revision when the run changed an element, and
+  against `script-generation` when it changed only sidecars (the revision does not move then).
 - **Tool:** new optional argument `reset` (boolean). The answer adds `engine` (`"ts"` or `"rust"`) and, with ts,
   `session: true`.
 - **Fallback compatibility:** the Rust engine has no persistent session; a saved Rust run invalidates the previous

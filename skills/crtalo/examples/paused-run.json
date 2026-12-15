@@ -1,0 +1,70 @@
+{
+  "title": "Paused run: a script asks the model, then continues from its answer",
+  "about": "A drawing run draws two boxes, then `await crtalo.ask` pauses it on that line. The waiting answer is {status: \"waiting\", run, question, crops}, and nothing is saved: the draft waits in an uncommitted workspace. `script {resume, answer}` continues the same program at the await, with the answer as the value the await returns, so the answer steers the branch. The resumed run ends as one saved revision. Both script engines pause the same way, and the bench replays this on each. Needs CRTALO_SCRIPT=1 (the default).",
+  "calls": [
+    {
+      "note": "Open a drawing. A service-level run: no id.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: 'Paused run',",
+          "  brief: 'two boxes, one of them kept or dropped by the model',",
+          "  size: [800, 500],",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Draw the two boxes, then ask. The await pauses the run: the answer is status waiting, with the run id ($run), the question and the crop picture of the draft. The program's code after the await does not run yet.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.shapes({ shapes: [",
+          "  { id: 'draft', kind: 'rect', at: [60, 60], box: [360, 140], label: 'Draft: keep or drop?', font_size: 24 },",
+          "  { id: 'other', kind: 'rect', at: [480, 60], box: [260, 140], label: 'Other part', font_size: 24 }",
+          "] });",
+          "const answer = await crtalo.ask({",
+          "  question: 'Keep the draft box, or drop it?',",
+          "  options: ['keep', 'drop'],",
+          "  crops: [[40, 40, 400, 200]]",
+          "});",
+          "if (answer.action === 'drop') {",
+          "  canvas.erase({ ids: ['draft'] });",
+          "} else {",
+          "  canvas.revise({ style: [{ ids: ['draft'], color: '#2f9e44' }] });",
+          "}",
+          "return { action: answer.action };"
+        ]
+      }
+    },
+    {
+      "note": "The model's answer: keep. script {resume, answer} continues the paused program at the await, with this answer as its value, so the keep branch runs. The run ends and is saved; the answer carries the revision it ended at. An element change moves the revision by one, while a run that changed only memory, the library or the checklist keeps it.",
+      "tool": "script",
+      "arguments": {
+        "resume": "$run",
+        "answer": {
+          "action": "keep"
+        }
+      }
+    },
+    {
+      "note": "Export a still picture of the drawing the resumed run saved.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    }
+  ]
+}

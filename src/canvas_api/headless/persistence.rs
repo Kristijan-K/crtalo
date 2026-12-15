@@ -166,7 +166,7 @@ impl std::fmt::Display for LoadError {
                 reason,
             } => write!(
                 f,
-                "Drawing conflict at recorded revision {revision}: {reason}. The editable file and record have not been overwritten. Preserve the job folder and review the current file. After the owner confirms that exact file, call canvas_open with id {id}, accept_external:true, revision:{revision}, and external_digest from this conflict ({}). This does not merge changes.",
+                "Drawing conflict at recorded revision {revision}: {reason}. The editable file and record have not been overwritten. Preserve the job folder and review the current file. After the owner confirms that exact file, run crtalo.open with id {id}, accept_external:true, revision:{revision}, and external_digest from this conflict ({}). This does not merge changes.",
                 digest
                     .as_deref()
                     .unwrap_or("unavailable; repair or save a copy first")
@@ -543,6 +543,8 @@ pub(super) fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8
         draft.looks = review.looks;
         draft.strokes_since_look = review.strokes_since_look;
     }
+    // Expired workspaces go, and the locked ones show in get_state (workspace.rs).
+    super::workspace::attach(&dir, &mut draft);
     Ok((draft, job, dir, bytes))
 }
 
@@ -668,14 +670,14 @@ fn remove_old_baseline(dir: &Path, previous: &Stored, new_revision: u64) {
 }
 /// Before a write: refused while a Crtalo window holds the drawing; otherwise this service leaves
 /// its own record, so the window can see that an AI chat has been editing it. See file_lease.rs.
-fn claim_for_writing(s: &Service, dir: &Path, label: &str) -> Result<(), String> {
+pub(super) fn claim_for_writing(s: &Service, dir: &Path, label: &str) -> Result<(), String> {
     let path = document_path(dir);
     if let Some(record) = s.leases.current(&path)
         && record.holder == crate::file_lease::Holder::Window
         && record.pid != std::process::id()
     {
         return Err(format!(
-            "This drawing is open in a Crtalo window ({}). Use canvas_open with live:true to draw in that window, or close it there first.",
+            "This drawing is open in a Crtalo window ({}). Use crtalo.open with live:true (in a script with no id) to draw in that window, or close it there first.",
             record.label
         ));
     }
@@ -869,8 +871,14 @@ pub(super) fn commit(
     job.mp4_path = None;
     job.gif = None;
     job.gif_path = None;
-    job.status = "succeeded".into();
-    job.stage = "ready".into();
+    // A background script's answer describes the run that made it; a new save retires it.
+    job.result = None;
+    // A background run saves under its own running record: its answer is written once the save is
+    // done, so `wait` never sees it succeed without its result (script_jobs.rs `finish`).
+    if job.stage != "script" {
+        job.status = "succeeded".into();
+        job.stage = "ready".into();
+    }
     job.error = None;
     write_job(s, job).map_err(failure)?;
     save(draft, dir, Some(before)).map_err(failure)?;

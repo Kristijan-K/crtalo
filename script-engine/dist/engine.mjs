@@ -26518,12 +26518,58 @@ var TOOLS = [
   "look",
   "inspect",
   "stamps",
-  "erase"
+  "finish",
+  "set_mode",
+  "generate_image",
+  "erase",
+  "savepoint",
+  "restore",
+  "diff",
+  "score",
+  "expect",
+  "graph",
+  "texts",
+  "pixels",
+  "handoff",
+  "help",
+  "validate",
+  "applyFixes"
+];
+var SERVICES = [
+  "open",
+  "list",
+  "import_copy",
+  "create_drawing",
+  "job",
+  "wait",
+  "export",
+  "open_in_editor",
+  "preview.apply",
+  "preview.discard",
+  "stamps",
+  "stamp_add",
+  "skill",
+  "workspace.begin",
+  "workspace.commit",
+  "workspace.discard",
+  "workspace.list",
+  "workspace.status",
+  "jobs.script",
+  "jobs.cancel",
+  "jobs.list",
+  "recipes.save",
+  "recipes.list",
+  "recipes.get",
+  "recipes.delete",
+  "recipes.run",
+  "ask",
+  "runs.list"
 ];
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
 var DEFAULT_TIMEOUT_MS = 20000;
 var DEFAULT_MAX_OUTPUT_BYTES = 65536;
 var DEFAULT_MAX_SESSION_BYTES = 64 * 1024 * 1024;
+var DEFAULT_MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -26545,7 +26591,16 @@ function parseLine(line) {
     return parseReply(raw);
   if (raw.type === "run")
     return parseRun(raw);
+  if (raw.type === "check")
+    return parseCheck(raw);
   return { ok: false, reason: "unknown message type" };
+}
+function parseCheck(raw) {
+  if (!isRunId(raw.check))
+    return { ok: false, reason: "check needs an id" };
+  if (typeof raw.code !== "string")
+    return { ok: false, reason: "check needs its code as text" };
+  return { ok: true, message: { type: "check", check: raw.check, code: raw.code } };
 }
 function parseReply(raw) {
   if (!isRunId(raw.run))
@@ -26575,6 +26630,7 @@ function parseRun(raw) {
     return bad("key must be a string");
   if (typeof raw.code !== "string")
     return bad("code must be a string");
+  const code = raw.code;
   let library = null;
   if (raw.library !== undefined && raw.library !== null) {
     if (typeof raw.library !== "string")
@@ -26618,6 +26674,33 @@ function parseRun(raw) {
       return bad("script_api must be a positive integer");
     scriptApi = raw.script_api;
   }
+  let scope;
+  if (raw.scope !== undefined) {
+    if (raw.scope !== "drawing" && raw.scope !== "service")
+      return bad("scope must be drawing or service");
+    scope = raw.scope;
+  }
+  const maxSnapshot = positive(raw.max_snapshot_bytes, DEFAULT_MAX_SNAPSHOT_BYTES);
+  if (maxSnapshot === undefined)
+    return bad("max_snapshot_bytes must be a positive number");
+  let resume = null;
+  if (raw.resume !== undefined && raw.resume !== null) {
+    if (!isRecord2(raw.resume))
+      return bad("resume must be an object with state, key and answer");
+    if (typeof raw.resume.state !== "string")
+      return bad("resume.state must be the saved state as base64 text");
+    if (typeof raw.resume.key !== "string")
+      return bad("resume.key must be the paused call's key");
+    if (code !== "")
+      return bad("a resumed run takes no code");
+    resume = { state: raw.resume.state, key: raw.resume.key, answer: raw.resume.answer ?? null };
+  }
+  let services;
+  if (raw.services !== undefined) {
+    if (!Array.isArray(raw.services) || !raw.services.every((t) => typeof t === "string" && t !== ""))
+      return bad("services must be a list of names");
+    services = raw.services;
+  }
   return {
     ok: true,
     message: {
@@ -26633,8 +26716,12 @@ function parseRun(raw) {
       timeout_ms: timeout,
       max_output_bytes: maxOutput,
       max_session_bytes: maxSession,
+      max_snapshot_bytes: maxSnapshot,
+      resume,
       ...tools !== undefined ? { tools } : {},
-      ...scriptApi !== undefined ? { script_api: scriptApi } : {}
+      ...scriptApi !== undefined ? { script_api: scriptApi } : {},
+      ...scope !== undefined ? { scope } : {},
+      ...services !== undefined ? { services } : {}
     }
   };
 }
@@ -26806,13 +26893,15 @@ function createEngine(io, log = () => {}) {
   const deferred = [];
   const runtimes = new Map;
   const sessions = new Map;
-  function call(tool, args) {
+  let pauseRequest = null;
+  let resumeAnswer = null;
+  function call(tool, args, kind = "call") {
     const run = active;
     if (run === null)
       throw new Error("script: the drawing is not reachable from here");
     run.calls += 1;
     const number = run.calls;
-    io.send({ type: "call", run: run.run, call: number, tool, args });
+    io.send(kind === "ask" ? { type: "ask", run: run.run, call: number, args } : { type: "call", run: run.run, call: number, tool, args });
     for (;; ) {
       const line = io.read();
       if (line === null)
@@ -26837,9 +26926,29 @@ function createEngine(io, log = () => {}) {
     }
   }
   let sentTools = null;
+  let sentServices = null;
+  let sentScope = "drawing";
+  const ask = fn((args, host) => {
+    const key = host.key;
+    if (resumeAnswer !== null && resumeAnswer.key === key) {
+      const { answer } = resumeAnswer;
+      resumeAnswer = null;
+      return answer;
+    }
+    if (pauseRequest === null)
+      throw new Error("crtalo.ask pauses a program, so it cannot be called from a library or a check");
+    const request = args[0] === undefined ? {} : args[0];
+    call("ask", request, "ask");
+    pauseRequest(key);
+    return new Promise(() => {});
+  }, { type: "async", idempotent: true });
   function globals() {
+    const crtalo = serviceGlobals(call, sentServices ?? SERVICES, ask);
+    if (sentScope === "service")
+      return { crtalo, layout: layoutGlobals(call) };
     return {
       canvas: canvasGlobals(call, sentTools ?? TOOLS),
+      crtalo,
       layout: layoutGlobals(call),
       memory: memoryGlobal(() => {
         if (active === null)
@@ -26849,7 +26958,7 @@ function createEngine(io, log = () => {}) {
     };
   }
   function runtimeFor(timeoutMs, maxOutputBytes) {
-    const limits = timeoutMs + ":" + maxOutputBytes + ":" + (sentTools ?? TOOLS).join(",");
+    const limits = timeoutMs + ":" + maxOutputBytes + ":" + (sentTools ?? TOOLS).join(",") + ":" + (sentServices ?? SERVICES).join(",") + ":" + sentScope;
     let runtime = runtimes.get(limits);
     if (runtime === undefined) {
       if (runtimes.size >= MAX_RUNTIMES)
@@ -26870,6 +26979,13 @@ function createEngine(io, log = () => {}) {
       sessions.delete(oldest);
     }
   }
+  function underLimits(bytes, timeoutMs, maxOutputBytes) {
+    const state = fromBytes(bytes);
+    const limits = state.header.limits;
+    limits.timeoutMs = timeoutMs;
+    limits.maxOutputBytes = maxOutputBytes;
+    return state;
+  }
   function saveBounded(session, maxBytes) {
     const bytes = toBytes(session.save());
     return bytes.length <= maxBytes ? bytes : null;
@@ -26880,41 +26996,105 @@ function createEngine(io, log = () => {}) {
       keep(key, kept);
     return kept;
   }
+  let checker;
+  function checkAnswer(request) {
+    checker ??= make();
+    const compiled = checker.compile(request.code);
+    if (compiled.ok)
+      return { type: "checked", check: request.check, ok: true };
+    return { type: "checked", check: request.check, ok: false, error: { ...compiled.error } };
+  }
   function failed(request, error, logs) {
     sessions.delete(request.key);
     io.send({ type: "done", run: request.run, ok: false, error, logs });
   }
+  async function drive(program, maxBytes) {
+    const started = performance.now();
+    const controller = new AbortController;
+    const requested = new Promise((resolve) => {
+      pauseRequest = resolve;
+    });
+    const pending = program.run({ signal: controller.signal });
+    let first;
+    try {
+      first = await Promise.race([pending, requested]);
+    } finally {
+      pauseRequest = null;
+    }
+    if (typeof first === "string") {
+      let suspended;
+      try {
+        suspended = await program.suspend({ maxBytes });
+      } catch (error) {
+        controller.abort();
+        pending.catch(() => {});
+        throw error;
+      }
+      await pending.catch(() => {});
+      if (suspended.ok !== "suspended")
+        throw new Error("the program did not pause");
+      return { suspended: true, key: first, state: suspended.state, segmentMs: performance.now() - started };
+    }
+    return { suspended: false, result: first };
+  }
   async function execute(request) {
     if (request.tools !== undefined)
       sentTools = request.tools;
+    if (request.services !== undefined)
+      sentServices = request.services;
+    sentScope = request.scope ?? "drawing";
     const run = { run: request.run, memory: new Map(Object.entries(request.memory)), calls: 0 };
     active = run;
     const logs = [];
     try {
       const { runtime, limits } = runtimeFor(request.timeout_ms, request.max_output_bytes);
-      const fresh = request.reset || request.library !== null;
       let session;
-      if (fresh) {
-        session = runtime.experimental.session();
-      } else if (request.session !== null) {
-        const bytes = new Uint8Array(Buffer2.from(request.session, "base64"));
-        const digest = sha256(bytes);
-        const kept = touch(request.key);
-        session = kept !== undefined && kept.limits === limits && kept.digest === digest ? kept.session : runtime.experimental.restore(bytes);
+      let program = null;
+      if (request.resume !== null) {
+        const saved = new Uint8Array(Buffer2.from(request.resume.state, "base64"));
+        const resumed = runtime.experimental.resume(underLimits(saved, request.timeout_ms, request.max_output_bytes));
+        session = resumed.session;
+        program = resumed.program;
+        resumeAnswer = { key: request.resume.key, answer: request.resume.answer };
       } else {
-        session = runtime.experimental.session();
-      }
-      if (fresh && request.library !== null && request.library.trim() !== "") {
-        const result = await session.eval(request.library);
-        logs.push(...result.logs ?? []);
-        if (!result.ok) {
-          failed(request, libraryDiagnostic(result.error), logs);
-          return;
+        const fresh = request.reset || request.library !== null;
+        if (fresh) {
+          session = runtime.experimental.session();
+        } else if (request.session !== null) {
+          const bytes = new Uint8Array(Buffer2.from(request.session, "base64"));
+          const digest = sha256(bytes);
+          const kept = touch(request.key);
+          session = kept !== undefined && kept.limits === limits && kept.digest === digest ? kept.session : runtime.experimental.restore(underLimits(bytes, request.timeout_ms, request.max_output_bytes));
+        } else {
+          session = runtime.experimental.session();
         }
+        if (fresh && request.library !== null && request.library.trim() !== "") {
+          const result = await session.eval(request.library);
+          logs.push(...result.logs ?? []);
+          if (!result.ok) {
+            failed(request, libraryDiagnostic(result.error), logs);
+            return;
+          }
+        }
+        if (request.code.trim() !== "")
+          program = session.program(request.code);
       }
       let value = null;
-      if (request.code.trim() !== "") {
-        const result = await session.eval(request.code);
+      if (program !== null) {
+        const driven = await drive(program, request.max_snapshot_bytes);
+        if (driven.suspended) {
+          sessions.delete(request.key);
+          io.send({
+            type: "suspended",
+            run: request.run,
+            call: driven.key,
+            state: Buffer2.from(toBytes(driven.state)).toString("base64"),
+            memory: Object.fromEntries(run.memory),
+            segment_ms: Math.round(driven.segmentMs)
+          });
+          return;
+        }
+        const result = driven.result;
         logs.push(...result.logs ?? []);
         if (!result.ok) {
           if (request.keep) {
@@ -26963,6 +27143,8 @@ function createEngine(io, log = () => {}) {
       io.send({ type: "done", run: request.run, ok: false, error: internalDiagnostic(error), logs });
     } finally {
       active = null;
+      pauseRequest = null;
+      resumeAnswer = null;
     }
   }
   async function handle(line) {
@@ -26976,6 +27158,10 @@ function createEngine(io, log = () => {}) {
     }
     if (parsed.message.type === "reply") {
       log("ignored a reply for run " + parsed.message.run + ": no call is waiting");
+      return;
+    }
+    if (parsed.message.type === "check") {
+      io.send(checkAnswer(parsed.message));
       return;
     }
     await execute(parsed.message);
@@ -27041,7 +27227,33 @@ function canvasGlobals(call, tools) {
   });
   canvas.ids = fn(() => call("ids", {}));
   canvas.query = fn((args) => call("query", args[0] === undefined ? {} : args[0]));
+  canvas.validate = fn((args) => call("validate", { tool: args[0] ?? null, args: args[1] ?? {} }));
+  canvas.applyFixes = fn((args) => call("applyFixes", { findings: args[0] ?? null, options: args[1] ?? {} }));
+  canvas.spec = {
+    set: fn((args) => call("spec.set", { spec: args[0] ?? null })),
+    get: fn(() => call("spec.get", {})),
+    check: fn(() => call("spec.check", {}))
+  };
   return canvas;
+}
+function serviceGlobals(call, names, ask) {
+  const crtalo = {};
+  for (const name of names) {
+    if (name === "ask") {
+      crtalo.ask = ask;
+      continue;
+    }
+    const path = name.split(".");
+    const leaf = path.pop();
+    let group = crtalo;
+    for (const part of path) {
+      if (!isRecord4(group[part]))
+        group[part] = {};
+      group = group[part];
+    }
+    group[leaf] = fn((args) => call("service", { name, args: args[0] === undefined ? {} : args[0] }));
+  }
+  return crtalo;
 }
 function layoutGlobals(call) {
   const layout = {};

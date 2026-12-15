@@ -39,6 +39,7 @@ script tool is not listed when a script call needs it.
 import collections
 import json
 import pathlib
+import re
 import shutil
 
 from . import assertions as assertions_mod
@@ -62,22 +63,52 @@ def load_json_dir(directory, suffix=".json"):
     return out
 
 
+PLACEHOLDERS = ("$drawing", "$revision", "$job", "$folder", "$image", "$workspace", "$workspace_1", "$workspace_2", "$run")
+_PLACEHOLDER_TOKEN = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _known_placeholder(token):
+    """$drawing, $revision, $job, $folder, $image, $workspace, $workspace_N (the Nth workspace begun) and $run (a paused run's id)."""
+    return token in PLACEHOLDERS or bool(re.fullmatch(r"\$workspace_[0-9]+", token))
+
+
+def script_code_text(arguments):
+    """A script call's program as one string (examples write `code` as a list of lines)."""
+    code = (arguments or {}).get("code")
+    if isinstance(code, list):
+        return "\n".join(str(line) for line in code)
+    return code if isinstance(code, str) else ""
+
+
+def _is_creating(call):
+    """A call that opens or creates a drawing: a canvas_open or create_drawing call without an id, or a
+    service-level script whose program calls crtalo.open or crtalo.create_drawing (no id)."""
+    args = call.get("arguments") or {}
+    if call.get("tool") in ("canvas_open", "create_drawing"):
+        return "id" not in args
+    if call.get("tool") == "script" and "id" not in args:
+        code = script_code_text(args)
+        return "crtalo.open(" in code or "crtalo.create_drawing(" in code
+    return False
+
+
 def placeholder_problems(spec, name):
     problems = []
     calls = spec.get("calls") or []
-    creating = [c for c in calls if c.get("tool") in ("canvas_open", "create_drawing")
-                and "id" not in (c.get("arguments") or {})]
+    creating = [c for c in calls if _is_creating(c)]
     if not creating:
-        problems.append(f"{name}: no creating call (canvas_open without id, or create_drawing)")
+        problems.append(f"{name}: no creating call (canvas_open without id, crtalo.open or crtalo.create_drawing)")
+    elif creating[0]["tool"] == "script":
+        if "$folder" not in script_code_text(creating[0]["arguments"]):
+            problems.append(f"{name}: creating program must pass folder: '$folder' to crtalo.open or crtalo.create_drawing")
     elif creating[0].get("arguments", {}).get("folder") != "$folder":
         problems.append(f"{name}: creating call must supply \"folder\": \"$folder\"")
-    known = {"$drawing", "$revision", "$job", "$folder", "$image"}
     def walk(value):
-        if isinstance(value, str) and value.startswith("$") and value in known | {"$revision"}:
-            return
-        if isinstance(value, str) and "$" in value:
-            for token in value.replace("[", " ").replace("]", " ").split():
-                if token.startswith("$") and token not in known:
+        if isinstance(value, str):
+            # A token that names a placeholder stem but is not one (a typo such as $drawings) is refused.
+            # Other $names are JavaScript or the component API's token references ($brand) and are left alone.
+            for token in _PLACEHOLDER_TOKEN.findall(value):
+                if not _known_placeholder(token) and re.match(r"\$(drawing|revision|job|folder|image|workspace|run)", token):
                     problems.append(f"{name}: unknown placeholder {token!r}")
         elif isinstance(value, list):
             for v in value:
@@ -164,6 +195,19 @@ def validate_examples(examples, expectations, references_dir=None):
         for field in ("title", "about", "calls"):
             if field not in spec:
                 problems.append(f"{name}: missing {field}")
+        for i, call in enumerate(spec.get("calls") or []):
+            if call.get("tool") != "script":
+                problems.append(f"{name} call {i}: {call.get('tool')!r} is not a script call "
+                                "(shipped examples are script-only)")
+            elif not isinstance(call.get("arguments"), dict):
+                problems.append(f"{name} call {i}: a script call needs arguments")
+            elif "resume" in call["arguments"] or "cancel" in call["arguments"]:
+                # A resume or cancel call names its paused run (and, for a resume, the answer) and carries no program.
+                extra = set(call["arguments"]) - {"resume", "cancel", "answer"}
+                if extra:
+                    problems.append(f"{name} call {i}: a resume or cancel call takes no {sorted(extra)}")
+            elif not script_code_text(call["arguments"]).strip():
+                problems.append(f"{name} call {i}: a script call needs a non-empty code")
         problems += placeholder_problems(spec, name)
         if name not in (expectations or {}):
             problems.append(f"{name}: no entry in bench/expectations.json")
@@ -184,6 +228,21 @@ def _assertion_context(record):
         "meta": record["meta"],
         "exports": record.get("exports") or [],
     }
+
+
+def _finish_answer(record):
+    """A finish call's answer: the `finish` tool's own, or the value a script program returned."""
+    result = record.get("result")
+    if record["tool"] == "script" and isinstance(result, dict):
+        return result.get("value")
+    return result
+
+
+def _is_finish(record):
+    if record["tool"] == "finish":
+        return True
+    value = _finish_answer(record)
+    return record["tool"] == "script" and isinstance(value, dict) and "finished" in value
 
 
 def _check_expectations(name, expect, record):
@@ -229,7 +288,7 @@ def _check_expectations(name, expect, record):
         failures.append(f"looks {looks} < min_looks {expect.get('min_looks')}")
     if expect.get("must_finish"):
         finishes = [r for r in record["calls"]
-                    if r["tool"] == "finish" and r["ok"] and not r.get("skipped")]
+                    if _is_finish(r) and r["ok"] and not r.get("skipped")]
         if not finishes:
             failures.append("must_finish: no successful finish call")
         else:
@@ -238,7 +297,7 @@ def _check_expectations(name, expect, record):
             # the example meant to fix). must_finish therefore requires the
             # LAST successful finish to have actually finished; an earlier
             # unfinished attempt corrected by a retried finish passes.
-            result = finishes[-1].get("result")
+            result = _finish_answer(finishes[-1])
             finished = result.get("finished") if isinstance(result, dict) else None
             if finished is not True:
                 failures.append("must_finish: last finish call did not finish "
@@ -324,7 +383,7 @@ def _stage_example_image(expect, run_root):
     return image_path
 
 
-def _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=None):
+def _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=None, profile=None):
     run_root = pathlib.Path(run_root)
     project = run_root / "project"
     image_path = _stage_example_image(expect, run_root)
@@ -334,7 +393,8 @@ def _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=No
     # default service behaves; only script examples opt in explicitly.
     needs_script = engine in ("ts", "rust") or any(c.get("tool") == "script" for c in calls)
     expected = set(_expected_failure_map(expect or {}))
-    with Service(binary, run_root / "service", script_engine=engine, script=needs_script) as service:
+    with Service(binary, run_root / "service", script_engine=engine, script=needs_script,
+                 profile=profile) as service:
         record = run_sequence(service, calls, ctx,
                               skip_video=skip_video, wait_timeout=wait_timeout,
                               expected_failures=expected)
@@ -391,8 +451,9 @@ def run_examples(binary, examples_dir, expectations, only=None, out_root=None,
             run_expect = dict(expect)
             run_expect.pop("engines", None)
             run_expect["engine"] = engine
+            # Examples run on the default surface (script only): profile None.
             record, failures = _run_one(binary, spec, run_expect,
-                                        run_root, skip_video, wait_timeout, engine=engine)
+                                        run_root, skip_video, wait_timeout, engine=engine, profile=None)
             # Updating references copies the first run's render; later engines
             # compare against it like any other run.
             reference, ref_failures = _apply_reference(
@@ -494,7 +555,8 @@ def run_fixtures(binary, fixtures_dir, only=None, out_root=None, skip_video=True
         expect = {"expected_failures": spec.get("expected_failures") or [], "image": spec.get("image")}
         if engine in ("ts", "rust"):
             expect["engine"] = engine
-        record, failures = _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=engine)
+        record, failures = _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=engine,
+                                    profile="full")
         checked = assertions_mod.check_assertions(spec.get("assertions") or [], _assertion_context(record))
         failures += [c["message"] for c in checked if not c["passed"]]
         reference, ref_failures = _apply_reference(record, spec.get("reference"),

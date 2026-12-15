@@ -27,10 +27,10 @@ Two gates, because the two kinds of scoped session are not the same surface:
 - **Agent sessions — on by default.** The in-app Ask AI run and live window chats
   are agent sessions (`ScopedScriptSession::for_agent`): `scoped_script::agent_enabled()`
   is true unless CRTALO_SCRIPT is set to an explicit off value (`0`, `false`, `off`,
-  `no`) in the editor/window process. The editor agent's tool list is script-first:
-  it offers only `get_state`/`look`/`inspect` (read between stages), `generate_image`,
-  `read_skill`, `set_mode`, `finish` and the scoped `script` tool — every edit goes
-  through `canvas.<tool>(args)` inside a program, one program per stage. The editor
+  `no`) in the editor/window process. The editor agent lists only the
+  scoped `script` tool: its functions are `canvas.<tool>(args)` for every edit and read
+  (`canvas.look`, `canvas.inspect`, `canvas.state`), `canvas.generate_image`,
+  `canvas.set_mode`, `canvas.finish` and `crtalo.skill(file)`, one program per stage. The editor
   agent's permission list names every `crtalo_*` tool (Rust's EDITOR_TOOLS force),
   which is what authorizes those inner calls and hard-coded direct calls alike;
   dispatch accepts direct calls by name, but they are no longer advertised. The
@@ -86,12 +86,12 @@ inspect/stamps, plus canvas.state/element/query/ids, canvas.erase, the layout he
 (row/column/grid/center/stack/wrap/flow/tree/graph/radial/fit/distribute/measureText/
 avoidCollisions/routeOrthogonal, docs/features/jshelpers.md), canvas.auto_layout,
 memory and console.log. That is the whole editor editing surface: every EDITOR_TOOLS
-name is either listed directly for the editor agent (get_state, look, inspect,
-generate_image, read_skill, set_mode, finish) or callable here — a schema test
+name is callable here — a schema test
 pins that parity, and the Rust and TypeScript engine tool lists must both match it.
 There is no canvas.script (no recursion: it is simply not defined),
-no canvas.finish/canvas_open/export, and no canvas.generate_image (generate with
-the direct tool, then place the returned asset from a script).
+no crtalo.open or crtalo.export (service functions are refused in a window run), and
+canvas.generate_image is the editor agent's own function: generate with it, then place
+the returned asset from a program.
 
 ## Safety contract
 

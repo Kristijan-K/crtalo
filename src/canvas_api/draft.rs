@@ -443,6 +443,10 @@ pub struct Draft {
     pub receipt_source: Option<serde_json::Value>,
     /// Live drawings only: the claim the window granted, for get_state.
     pub claims: Option<super::live::ClaimView>,
+    /// The checklist saved with the drawing (`canvas.spec.set`), which `finish` checks. Headless
+    /// drawings load it from their sidecar and save it in the script transaction; scoped runs
+    /// keep it for the job. None when no checklist is saved.
+    pub spec: Option<serde_json::Value>,
     next: u32,
     /// The document from before the first accepted change of the current tool call:
     /// `accept` moves the old document here instead of `call` cloning the whole draft
@@ -545,6 +549,7 @@ impl Draft {
             receipt: None,
             receipt_source: None,
             claims: None,
+            spec: None,
             next: 0,
             undo_document: None,
             validated: false,

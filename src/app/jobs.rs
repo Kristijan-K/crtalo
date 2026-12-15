@@ -783,32 +783,37 @@ impl AppState {
         self.rebuild_preview();
     }
 
-    /// Whether an edit would change or add something an AI job owns or is working on. Returns the
-    /// message to show, or None when the edit may go ahead. A whole-drawing claim refuses any
-    /// change; a region claim refuses elements it owns and anything that lands inside its rect.
+    /// Whether an edit would change or add something an AI job owns or is working on, or a workspace lease
+    /// holds (workspace_leases.rs). Returns the message to show, or None when the edit may go ahead. A
+    /// whole-drawing claim refuses any change; a region claim refuses elements it owns and anything that lands
+    /// inside its rect.
     pub(crate) fn claim_refusal(&self, before: &Document, after: &Document) -> Option<String> {
         self.claims.iter().next()?;
         let changed = changed_ids(before, after);
-        let whole = self.claims.iter().any(|c| c.area.rect().is_none());
+        let whole = self.claims.iter().find(|c| c.area.rect().is_none());
         let meta_changed = before.meta != after.meta;
-        if whole && (meta_changed || !changed.is_empty()) {
-            return Some(GUARD_MESSAGE.to_owned());
+        if let Some(claim) = whole
+            && (meta_changed || !changed.is_empty())
+        {
+            return Some(super::workspace_leases::message_for(claim));
         }
-        if self.claims.blocking_ids(&changed).is_some() {
-            return Some(GUARD_MESSAGE.to_owned());
+        if let Some(claim) = self.claims.blocking_ids(&changed) {
+            return Some(super::workspace_leases::message_for(claim));
         }
         for e in after.elements.iter().filter(|e| changed.contains(&e.id)) {
             let [x, y, w, h] = element_bounds(after, e);
-            if self.claims.blocking_rect([x, y, x + w, y + h]).is_some() {
-                return Some(GUARD_MESSAGE.to_owned());
+            if let Some(claim) = self.claims.blocking_rect([x, y, x + w, y + h]) {
+                return Some(super::workspace_leases::message_for(claim));
             }
         }
         None
     }
 
-    /// Whether a gesture that would edit, starting at `point`, lands inside a claim.
-    pub(crate) fn claimed_at(&self, point: crate::geometry::Point) -> bool {
-        self.claims.blocking_point(point).is_some()
+    /// The message for a gesture that would edit, starting at `point` inside a claim; None when nothing claims it.
+    pub(crate) fn claim_message_at(&self, point: crate::geometry::Point) -> Option<String> {
+        self.claims
+            .blocking_point(point)
+            .map(super::workspace_leases::message_for)
     }
 
     /// Takes what an AI job owns out of the selection: the person may not select it.
@@ -917,9 +922,15 @@ impl AppState {
         let result = match self.library_claim_refusal(pending.claim, &pending.patch, &pending.base)
         {
             Some(message) => Err(message),
-            None => pending
-                .scope
-                .commit_rebased(&mut self.store, &pending.base, &pending.patch),
+            None => match self.lease_refusal(&pending.patch) {
+                // A workspace lease granted after this job began holds part of its result's area.
+                Some(message) => Err(message),
+                None => {
+                    pending
+                        .scope
+                        .commit_rebased(&mut self.store, &pending.base, &pending.patch)
+                }
+            },
         };
         match result {
             Ok(changed) => {

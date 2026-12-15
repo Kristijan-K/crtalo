@@ -778,7 +778,7 @@ Give a chat tools for drawing, diagrams, layout, and export.
 3. Use revise to move or group, and layout_align to snap or distribute.
 4. Read get_state first and pass the latest revision every time.
 
-**Keywords:** MCP, tools, canvas_open, draw, fill, look, shapes, diagram, revise, tidy, export, skill
+**Keywords:** MCP, script, crtalo.open, canvas.draw, canvas.fill, canvas.look, canvas.shapes, canvas.diagram, canvas.revise, canvas.tidy, crtalo.export, skill
 
 ### Resolve a conflict
 
@@ -789,7 +789,7 @@ Keep both versions and adopt the one you choose, by digest.
 1. Headless drawings and editor windows do not sync automatically.
 2. If the editor saved first, headless refuses to overwrite either file.
 3. Save the chosen file and its assets somewhere safe.
-4. Adopt it with canvas_open, the revision, and the exact digest.
+4. Adopt it with `crtalo.open` (`id`, `accept_external`, the revision, and the exact digest).
 
 **Keywords:** conflict, headless, editor, accept_external, digest, revision, merge, backup, baseline
 

@@ -1,5 +1,5 @@
 //! `crtalo selftest [--json] [--port N]`: proves that the drawing service works. It opens an MCP session with
-//! the running service, draws a small three-box diagram with `create_drawing`, waits for the job and
+//! the running service, draws a small three-box diagram with `crtalo.create_drawing`, waits for the job and
 //! prints the PNG path and the time. It uses the same port, token file and HTTP forwarder as `crtalo mcp`,
 //! so it needs no display and no agent. The token is never printed.
 
@@ -137,6 +137,19 @@ impl Session<'_> {
         Ok(value.get("result").cloned().unwrap_or(Value::Null))
     }
 
+    /// Runs a service-level script (the `script` tool with no drawing id) and returns the value its
+    /// program returned. The check drives the service only through JavaScript, as every client does.
+    fn script(&mut self, code: &str) -> Result<Value, Problem> {
+        let answer = self.tool("script", json!({"code": code}))?;
+        if answer.get("ok") != Some(&json!(true)) {
+            return Err(Problem {
+                error: format!("The service refused the check script: {answer}"),
+                hint: DOCTOR.into(),
+            });
+        }
+        Ok(answer.get("value").cloned().unwrap_or(Value::Null))
+    }
+
     /// Calls a tool and returns the JSON job or record in its first text block.
     fn tool(&mut self, name: &str, arguments: Value) -> Result<Value, Problem> {
         let result = self.call("tools/call", json!({"name":name,"arguments":arguments}))?;
@@ -185,7 +198,10 @@ pub fn check(forward: &dyn Forward, url: &str, timeout: Duration) -> Result<Repo
         .to_owned();
 
     let started = Instant::now();
-    let job = session.tool("create_drawing", json!({"plan": plan()}))?;
+    let job = session.script(&format!(
+        "return crtalo.create_drawing({})",
+        json!({"plan": plan()})
+    ))?;
     let id = job
         .get("id")
         .and_then(Value::as_str)
@@ -207,10 +223,10 @@ pub fn check(forward: &dyn Forward, url: &str, timeout: Duration) -> Result<Repo
             });
         }
         let slice = left.as_secs_f64().min(WAIT_SLICE);
-        let job = session.tool(
-            "wait",
-            json!({"id": id, "seconds": slice, "preview": false}),
-        )?;
+        let job = session.script(&format!(
+            "return crtalo.wait({})",
+            json!({"id": id, "seconds": slice, "preview": false})
+        ))?;
         match job.get("status").and_then(Value::as_str) {
             Some("succeeded") => {
                 let png = job.get("png_path").and_then(Value::as_str);
@@ -363,6 +379,11 @@ mod tests {
         rpc(json!({"content":[{"type":"text","text":record.to_string()}]}))
     }
 
+    /// The `script` tool's answer to a service-level run: its program's value as `value`.
+    fn script_reply(value: Value) -> Result<Option<String>, Failure> {
+        tool_reply(json!({"ok":true,"value":value}))
+    }
+
     fn initialized() -> Result<Option<String>, Failure> {
         rpc(json!({"serverInfo":{"name":SERVER_NAME,"version":"0.6.0"}}))
     }
@@ -456,9 +477,9 @@ mod tests {
     fn a_working_service_gives_a_report_and_the_requests_are_right() {
         let fake = Fake::new(vec![
             initialized(),
-            tool_reply(queued()),
-            tool_reply(job("running", "rendering")),
-            tool_reply(job("succeeded", "complete")),
+            script_reply(queued()),
+            script_reply(job("running", "rendering")),
+            script_reply(job("succeeded", "complete")),
         ]);
         let report = check(&fake, URL, JOB_TIMEOUT).expect("a report");
 
@@ -472,22 +493,33 @@ mod tests {
         assert_eq!(sent.len(), 4);
         assert_eq!(sent[0]["method"], "initialize");
         assert_eq!(sent[0]["params"]["clientInfo"]["name"], CLIENT_NAME);
+        // The check is a service-level script: the only tool it calls is script, with no drawing id.
         assert_eq!(sent[1]["method"], "tools/call");
-        assert_eq!(sent[1]["params"]["name"], "create_drawing");
-        let elements = sent[1]["params"]["arguments"]["plan"]["elements"]
-            .as_array()
-            .unwrap();
+        assert_eq!(sent[1]["params"]["name"], "script");
+        let arguments = &sent[1]["params"]["arguments"];
+        assert!(arguments.get("id").is_none(), "{arguments}");
+        let code = arguments["code"].as_str().unwrap();
+        let plan_json = code
+            .strip_prefix("return crtalo.create_drawing(")
+            .and_then(|rest| rest.strip_suffix(')'))
+            .expect("create_drawing call");
+        let plan: Value = serde_json::from_str(plan_json).unwrap();
+        let elements = plan["plan"]["elements"].as_array().unwrap();
         assert_eq!(elements.iter().filter(|e| e["kind"] == "rect").count(), 3);
         assert_eq!(elements.iter().filter(|e| e["kind"] == "arrow").count(), 2);
-        assert!(
-            sent[1]["params"]["arguments"]["plan"]
-                .get("video")
-                .is_none()
-        );
-        assert_eq!(sent[2]["params"]["name"], "wait");
-        assert_eq!(sent[2]["params"]["arguments"]["id"], "job1");
-        assert_eq!(sent[2]["params"]["arguments"]["preview"], false);
-        assert!(sent[2]["params"]["arguments"]["seconds"].as_f64().unwrap() <= WAIT_SLICE);
+        assert!(plan["plan"].get("video").is_none());
+        assert_eq!(sent[2]["params"]["name"], "script");
+        let waiting = sent[2]["params"]["arguments"]["code"].as_str().unwrap();
+        let wait: Value = serde_json::from_str(
+            waiting
+                .strip_prefix("return crtalo.wait(")
+                .and_then(|rest| rest.strip_suffix(')'))
+                .expect("wait call"),
+        )
+        .unwrap();
+        assert_eq!(wait["id"], "job1");
+        assert_eq!(wait["preview"], false);
+        assert!(wait["seconds"].as_f64().unwrap() <= WAIT_SLICE);
     }
 
     #[test]
@@ -496,8 +528,8 @@ mod tests {
         failed["error"] = json!("disk is full");
         let fake = Fake::new(vec![
             initialized(),
-            tool_reply(queued()),
-            tool_reply(failed),
+            script_reply(queued()),
+            script_reply(failed),
         ]);
         let problem = check(&fake, URL, JOB_TIMEOUT).unwrap_err();
         assert_eq!(problem.error, "The drawing failed: disk is full");
@@ -506,7 +538,7 @@ mod tests {
 
     #[test]
     fn a_job_that_does_not_finish_in_time_is_a_timeout_with_the_job_id() {
-        let fake = Fake::new(vec![initialized(), tool_reply(queued())]);
+        let fake = Fake::new(vec![initialized(), script_reply(queued())]);
         let problem = check(&fake, URL, Duration::ZERO).unwrap_err();
         assert!(
             problem.error.contains("did not finish within 0 s"),

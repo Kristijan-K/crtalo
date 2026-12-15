@@ -54,6 +54,8 @@ mod spatial;
 mod stamps;
 mod svg_colors;
 mod tablet;
+#[cfg(test)]
+mod test_folders;
 mod themes;
 mod timeline;
 mod timeline_source;

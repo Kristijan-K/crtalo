@@ -4,159 +4,131 @@
   "calls": [
     {
       "note": "Open a diagram canvas for the timeline and its notes",
-      "tool": "canvas_open",
+      "tool": "script",
       "arguments": {
-        "folder": "$folder",
-        "title": "Ana and Ivo timeline",
-        "brief": "timeline with milestones: first job, team lead, first book, with linked callouts and a pin",
-        "mode": "diagram",
-        "size": [
-          1440,
-          900
-        ],
-        "theme": "light"
-      }
-    },
-    {
-      "note": "Title above the timeline",
-      "tool": "shapes",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "shapes": [
-          {
-            "id": "tl_title",
-            "kind": "text",
-            "at": [
-              80,
-              60
-            ],
-            "box": [
-              900,
-              50
-            ],
-            "label": "Two careers, three milestones",
-            "font_size": 32
-          }
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: 'Ana and Ivo timeline',",
+          "  brief: 'timeline with milestones: first job, team lead, first book, with linked callouts and a pin',",
+          "  mode: 'diagram',",
+          "  size: [1440, 900],",
+          "  theme: 'light'",
+          "});"
         ]
       }
     },
     {
-      "note": "Place the timeline with named on-track milestones (@job, @lead). @lead deliberately has no label in the source: the bound pin below carries its label as its note, so the pin sits on the diamond alone and covers no timeline text. The 2027 first book is still a plain event here; the timeline_edit below promotes it to the third milestone.",
-      "tool": "place",
+      "note": "Title above the timeline Place the timeline with named on-track milestones (@job, @lead). @lead deliberately has no label in the source: the bound pin below carries its label as its note, so the pin sits on the diamond alone and covers no timeline text. The 2027 first book is still a plain event here; the timeline_edit below promotes it to the third milestone. A callout starting on the first-job milestone: its arrow meets the diamond exactly, and the note lands below the timeline where nothing else sits A numbered pin bound to the team-lead milestone, with its note. The milestone is unlabelled in the source, so the note ('Team lead', beside the pin) is the label and no timeline label is covered. There is no competing event label near 2016 either. The pin colour is a darker red (#c92a2a) so its note text passes the 4.5:1 contrast check, where the default pin red is only about 4.3:1. Look: the callout arrow should start on the milestone diamond, and the pin should sit on its diamond with its note clear of every timeline label",
+      "tool": "script",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
-        "element_id": "life",
-        "at": [
-          60,
-          140
-        ],
-        "box": [
-          920,
-          560
-        ],
-        "timeline": "timeline\nlane home Home\nlane work Work\nlane club Club\ntrack ana #e03131 Ana\ntrack ivo #1971c2 Ivo\n1990 start ana home Born\n1994 start ivo home Born\n2008 move ana work\n2008 milestone ana @job First job\n2012 move ivo work Joins the team\n2016 milestone ana @lead\n2019 move ana club Weekend club\n2027 event ana First book\n2025 event ana Today"
-      }
-    },
-    {
-      "note": "A callout starting on the first-job milestone: its arrow meets the diamond exactly, and the note lands below the timeline where nothing else sits",
-      "tool": "callouts",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "callouts": [
-          {
-            "on": "life",
-            "mark": "job",
-            "note": "First job at 18"
-          }
+        "code": [
+          "canvas.shapes({",
+          "  shapes: [",
+          "    {",
+          "      id: 'tl_title',",
+          "      kind: 'text',",
+          "      at: [80, 60],",
+          "      box: [900, 50],",
+          "      label: 'Two careers, three milestones',",
+          "      font_size: 32",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.place({",
+          "  element_id: 'life',",
+          "  at: [60, 140],",
+          "  box: [920, 560],",
+          "  timeline: 'timeline\\nlane home Home\\nlane work Work\\nlane club Club\\ntrack ana #e03131 Ana\\ntrack ivo #1971c2 Ivo\\n1990 start ana home Born\\n1994 start ivo home Born\\n2008 move ana work\\n2008 milestone ana @job First job\\n2012 move ivo work Joins the team\\n2016 milestone ana @lead\\n2019 move ana club Weekend club\\n2027 event ana First book\\n2025 event ana Today'",
+          "});",
+          "canvas.callouts({",
+          "  callouts: [",
+          "    {",
+          "      on: 'life',",
+          "      mark: 'job',",
+          "      note: 'First job at 18'",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.pins({",
+          "  pins: [",
+          "    {",
+          "      on: 'life',",
+          "      mark: 'lead',",
+          "      note: 'Team lead',",
+          "      color: '#c92a2a'",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.look({",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
         ]
       }
     },
     {
-      "note": "A numbered pin bound to the team-lead milestone, with its note. The milestone is unlabelled in the source, so the note ('Team lead', beside the pin) is the label and no timeline label is covered. There is no competing event label near 2016 either. The pin colour is a darker red (#c92a2a) so its note text passes the 4.5:1 contrast check, where the default pin red is only about 4.3:1.",
-      "tool": "pins",
+      "note": "Promote the 2027 first-book event (source line 14) into a third milestone in place with timeline_edit; the callout and pin attachments keep working. Ana's Club-lane diamond labels to its left, so the callout arrow to its right crosses no label. Call out the new third milestone, bound to its diamond the same way Look again after the in-place edit and the new callout",
+      "tool": "script",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
-        "pins": [
-          {
-            "on": "life",
-            "mark": "lead",
-            "note": "Team lead",
-            "color": "#c92a2a"
-          }
+        "code": [
+          "const edited = canvas.timeline_edit({",
+          "  element_id: 'life',",
+          "  ops: [",
+          "    {",
+          "      op: 'set_event',",
+          "      line: 14,",
+          "      statement: '2027 milestone ana @book First book'",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.callouts({",
+          "  callouts: [",
+          "    {",
+          "      on: 'life',",
+          "      mark: 'book',",
+          "      note: 'Third milestone, added in place'",
+          "    }",
+          "  ]",
+          "});",
+          "canvas.look({",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});",
+          "return { source: edited.timeline.source };"
         ]
-      }
-    },
-    {
-      "note": "Look: the callout arrow should start on the milestone diamond, and the pin should sit on its diamond with its note clear of every timeline label",
-      "tool": "look",
-      "arguments": {
-        "id": "$drawing",
-        "crop": "page",
-        "theme": "light"
-      }
-    },
-    {
-      "note": "Promote the 2027 first-book event (source line 14) into a third milestone in place with timeline_edit; the callout and pin attachments keep working. Ana's Club-lane diamond labels to its left, so the callout arrow to its right crosses no label.",
-      "tool": "timeline_edit",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "element_id": "life",
-        "ops": [
-          {
-            "op": "set_event",
-            "line": 14,
-            "statement": "2027 milestone ana @book First book"
-          }
-        ]
-      }
-    },
-    {
-      "note": "Call out the new third milestone, bound to its diamond the same way",
-      "tool": "callouts",
-      "arguments": {
-        "id": "$drawing",
-        "revision": "$revision",
-        "callouts": [
-          {
-            "on": "life",
-            "mark": "book",
-            "note": "Third milestone, added in place"
-          }
-        ]
-      }
-    },
-    {
-      "note": "Look again after the in-place edit and the new callout",
-      "tool": "look",
-      "arguments": {
-        "id": "$drawing",
-        "crop": "page",
-        "theme": "light"
       }
     },
     {
       "note": "Finish",
-      "tool": "finish",
+      "tool": "script",
       "arguments": {
         "id": "$drawing",
         "revision": "$revision",
-        "summary": "Timeline with milestone callouts, a bound pin and an in-place third milestone"
+        "code": [
+          "return canvas.finish({",
+          "  summary: 'Timeline with milestone callouts, a bound pin and an in-place third milestone'",
+          "});"
+        ]
       }
     },
     {
       "note": "Export the page",
-      "tool": "export",
+      "tool": "script",
       "arguments": {
-        "id": "$drawing",
-        "format": "png",
-        "crop": "page",
-        "width": 1440,
-        "theme": "light"
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  width: 1440,",
+          "  theme: 'light'",
+          "});"
+        ]
       }
     }
   ]

@@ -1,0 +1,207 @@
+//! The `crtalo.<name>(args)` functions of the headless service, and the service-level run.
+//!
+//! A service-level run is a `script` call with no drawing id: one program, with `crtalo` and `layout`
+//! only, no drawing transaction and no drawing lock. Its answer is the program's value, logs and
+//! engine_info, with no revision. Each service-level run starts fresh: nothing it declares is kept.
+//!
+//! A drawing run wraps its host in [`WithServices`], which answers the same functions through the
+//! service. Refusals by effect (an outside change inside a drawing run) are decided before a function
+//! reaches this module (`script::Progress::service`), so the handlers here only do the work.
+use super::super::Service;
+use super::dispatch::{drawing_call, session};
+use super::persistence::{failure, result};
+use super::{service_jobs, service_recipes};
+use crate::canvas_api::registry::SessionKind;
+use crate::canvas_api::script_service;
+use crate::canvas_api::{
+    Change, Draft, ExportRequest, GenerateImageRequest, Host, ImageSource, LookRequest, Mode,
+    Profile, geometry::Rect, script,
+};
+use crate::scene::Document;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+/// The key a service-level run's engine session is kept under. It holds no drawing.
+const SERVICE_KEY: &str = "service";
+
+/// A host with no drawing: a service-level run has no canvas to draw on.
+pub(super) struct NoDrawing;
+
+const NO_DRAWING: &str = "There is no drawing in a service-level run: give the drawing id to draw, or call crtalo.* functions";
+
+impl Host for NoDrawing {
+    fn look(&mut self, _request: &LookRequest) -> Result<Vec<u8>, String> {
+        Err(NO_DRAWING.into())
+    }
+    fn read_image(&mut self, _source: &ImageSource) -> Result<Vec<u8>, String> {
+        Err(NO_DRAWING.into())
+    }
+    fn place_image(&mut self, _bytes: &[u8], _extension: &str) -> Result<String, String> {
+        Err(NO_DRAWING.into())
+    }
+    fn strokes_added(&mut self, _change: &Change) {}
+}
+
+/// A host that answers the service functions through the headless service, in front of the host a
+/// run already has. Drawing calls go to `inner` unchanged.
+pub(super) struct WithServices<'a, H: Host> {
+    inner: &'a mut H,
+    service: &'a Service,
+    client: &'a str,
+}
+
+impl<'a, H: Host> WithServices<'a, H> {
+    pub(super) fn new(inner: &'a mut H, service: &'a Service, client: &'a str) -> Self {
+        Self {
+            inner,
+            service,
+            client,
+        }
+    }
+}
+
+impl<H: Host> Host for WithServices<'_, H> {
+    fn look(&mut self, request: &LookRequest) -> Result<Vec<u8>, String> {
+        self.inner.look(request)
+    }
+    fn export(&mut self, document: &Document, request: &ExportRequest) -> Result<Value, String> {
+        self.inner.export(document, request)
+    }
+    fn read_image(&mut self, source: &ImageSource) -> Result<Vec<u8>, String> {
+        self.inner.read_image(source)
+    }
+    fn place_image(&mut self, bytes: &[u8], extension: &str) -> Result<String, String> {
+        self.inner.place_image(bytes, extension)
+    }
+    fn strokes_added(&mut self, change: &Change) {
+        self.inner.strokes_added(change);
+    }
+    fn looked(&mut self, world: Rect) {
+        self.inner.looked(world);
+    }
+    fn stamp_folder(&self) -> Option<PathBuf> {
+        self.inner.stamp_folder()
+    }
+    fn generate_image(&mut self, request: &GenerateImageRequest) -> Result<Vec<u8>, String> {
+        self.inner.generate_image(request)
+    }
+    fn service(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        answer(self.service, name, args, self.client)
+    }
+}
+
+/// One `crtalo.<name>` call, answered by the service: the tool's own handler, its MCP answer turned
+/// into the value the program gets (script_service::payload).
+fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, String> {
+    let reply = match name {
+        "open" => result(session(s, SessionKind::Open, args, client)),
+        "list" => result(session(s, SessionKind::List, args, client)),
+        "import_copy" => result(session(s, SessionKind::ImportCopy, args, client)),
+        "create_drawing" => crate::service::create_drawing(s, args),
+        "job" => crate::service::job_status(s, args),
+        "wait" => result(session(s, SessionKind::Wait, args, client)),
+        "export" => result(session(s, SessionKind::Export, args, client)),
+        "open_in_editor" => result(session(s, SessionKind::OpenInEditor, args, client)),
+        "preview.apply" => result(session(s, SessionKind::ApplyPreview, args, client)),
+        "preview.discard" => {
+            let Some(map) = args.as_object() else {
+                return Err("crtalo.preview.discard takes {id, preview_token}".into());
+            };
+            let mut discard = map.clone();
+            discard.insert("discard".into(), json!(true));
+            result(session(
+                s,
+                SessionKind::ApplyPreview,
+                &Value::Object(discard),
+                client,
+            ))
+        }
+        "stamps" => result(session(s, SessionKind::Stamps, args, client)),
+        "stamp_add" => result(drawing_call(s, "stamp_add", args)),
+        "workspace.begin" => result(super::workspace::call(s, "begin", args)),
+        "workspace.commit" => result(super::workspace::call(s, "commit", args)),
+        "workspace.discard" => result(super::workspace::call(s, "discard", args)),
+        "workspace.list" => result(super::workspace::call(s, "list", args)),
+        "workspace.status" => result(super::workspace::call(s, "status", args)),
+        "skill" => return script_service::skill(args),
+        "jobs.script" => return service_jobs::script(s, args, client),
+        "jobs.cancel" => return service_jobs::cancel(s, args, client),
+        "jobs.list" => return service_jobs::list(s, args),
+        "recipes.save" => return service_recipes::save(s, args, client),
+        "recipes.list" => return service_recipes::list(args),
+        "recipes.get" => return service_recipes::get(args),
+        "recipes.delete" => return service_recipes::delete(args),
+        "recipes.run" => return service_recipes::run(s, args, client),
+        "runs.list" => return super::pause::list(s, args),
+        // Both engines answer `ask` in the run itself (script_ts.rs, script_rust_pause.rs): nothing sends it here.
+        "ask" => {
+            return Err(
+                "crtalo.ask is answered by the script run that calls it, not by a service call."
+                    .into(),
+            );
+        }
+        other => return Err(format!("crtalo.{other} is not a Crtalo function")),
+    };
+    script_service::payload(reply)
+}
+
+/// A service-level run: the `script` tool with no drawing id. It takes `code` and `timeout_ms` only; a
+/// program that needs a drawing gives its id, or reaches the drawing through crtalo.* functions. A
+/// background job is a drawing's (its record is the drawing's), so it is refused here.
+pub(super) fn run(s: &Service, args: &Value, client: &str) -> Result<Value, Value> {
+    let Some(map) = args.as_object() else {
+        return Err(failure("arguments must be an object"));
+    };
+    for key in map.keys() {
+        match key.as_str() {
+            "code" | "timeout_ms" => {}
+            "background" | "max_seconds" => {
+                return Err(failure(format!(
+                    "{key} needs a drawing id: a background job is the drawing's job, so it is started with id. A service-level run answers when its program ends; poll a job you started with crtalo.wait({{id}}) from here."
+                )));
+            }
+            _ => {
+                return Err(failure(format!(
+                    "{key} needs a drawing: a script without id is a service-level run, which takes code and timeout_ms only. Give the drawing id to run against a drawing; inside the program, crtalo.* functions reach the service."
+                )));
+            }
+        }
+    }
+    // The same limit an interactive drawing run gets (script_limits::timeout_ms), checked before the run.
+    let timeout_ms =
+        crate::canvas_api::script_limits::timeout_ms(map.get("timeout_ms")).map_err(failure)?;
+    let code = match map.get("code") {
+        Some(Value::String(code)) => code.as_str(),
+        _ => {
+            return Err(failure(
+                "code is required: the JavaScript program to run, as a string",
+            ));
+        }
+    };
+    if code.chars().count() > script::MAX_SOURCE {
+        return Err(failure(format!(
+            "code is longer than {} characters",
+            script::MAX_SOURCE
+        )));
+    }
+    let context = script::Context {
+        key: SERVICE_KEY.into(),
+        reset: true,
+        service: true,
+        ..script::Context::default()
+    };
+    // A placeholder draft: a service-level program has no canvas, so nothing can change it.
+    let mut draft = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+    let mut none = NoDrawing;
+    let mut host = WithServices::new(&mut none, s, client);
+    let budget = script::Budget {
+        timeout_ms,
+        cancel: None,
+    };
+    let outcome = script::run_budgeted(&mut draft, code, &context, &mut host, &budget, None);
+    let mut answer = script::tool_result(&outcome, 0);
+    if let Some(map) = answer.value.as_object_mut() {
+        map.remove("revision");
+    }
+    Ok(answer.to_mcp())
+}

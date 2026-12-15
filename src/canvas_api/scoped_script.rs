@@ -34,8 +34,7 @@
 
 use super::args::{Problems, closest};
 use super::geometry::Rect;
-use super::script;
-use super::{Change, Draft, Host, ImageSource, Mode, Profile, ToolResult};
+use super::{Change, Draft, Host, ImageSource, Mode, Profile, ToolResult, script, script_limits};
 use serde_json::{Map, Value, json};
 #[cfg(test)]
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -351,13 +350,28 @@ impl ScopedScriptSession {
             clear_declarations: parsed.clear.iter().any(|c| c == "declarations"),
             key: self.context.key.clone(),
             keep: parsed.keep,
+            service: false,
+            read_only: false,
+            busy_job: None,
+            // A scoped run keeps its checklist on the draft for the job, not in a sidecar.
+            spec: None,
+            // An editor or live run is never paused: the editor's own model answers its questions.
+            pausable: false,
+            resume: None,
         };
         let mut scoped = ScopedHost {
             inner: host,
             changes: Vec::new(),
             looks: Vec::new(),
+            // Only the editor agent's own run may generate images, as the editor's direct tool could.
+            generation: self.agent && draft.profile == Profile::Editor,
         };
-        let outcome = script::run_in(draft, &parsed.code, &context, &mut scoped);
+        let budget = script::Budget {
+            timeout_ms: parsed.timeout_ms,
+            cancel: None,
+        };
+        let outcome =
+            script::run_budgeted(draft, &parsed.code, &context, &mut scoped, &budget, None);
         let (ok, kept, logs) = (outcome.ok, outcome.kept, outcome.logs.clone());
         if ok || kept {
             if let Some(part) = oversized(&outcome.memory, outcome.session.as_ref()) {
@@ -433,13 +447,23 @@ struct Parsed {
     keep: bool,
     revision: Option<u64>,
     clear: Vec<String>,
+    /// The run's time limit in milliseconds: at most script_limits::SCOPED_MAX_MS (the default).
+    timeout_ms: u64,
 }
 
 /// The scoped call's arguments. Unlike the headless tool there is no id (the draft is the
 /// caller's), no finish/export/canvas_open of its own, and on_error defaults to rollback:
 /// an unsuccessful scoped program changes nothing unless it asks to keep its checkpoint.
 fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
-    let known = ["code", "library", "reset", "on_error", "revision", "clear"];
+    let known = [
+        "code",
+        "library",
+        "reset",
+        "on_error",
+        "revision",
+        "clear",
+        "timeout_ms",
+    ];
     let mut problems = Problems::default();
     let Some(map) = arguments.as_object() else {
         problems.add("", "arguments must be an object");
@@ -553,6 +577,14 @@ fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
             "library and clear: [\"library\"] conflict: give one or the other",
         );
     }
+    // Editor and live runs keep the default unless they ask for less (script_limits.rs explains why).
+    let timeout_ms = match script_limits::scoped_timeout_ms(map.get("timeout_ms")) {
+        Ok(ms) => ms,
+        Err(message) => {
+            problems.add("timeout_ms", message);
+            script::MAX_TIMEOUT_MS
+        }
+    };
     problems.check()?;
     Ok(Parsed {
         code,
@@ -561,6 +593,7 @@ fn parse_arguments(arguments: &Value) -> Result<Parsed, Problems> {
         keep,
         revision,
         clear,
+        timeout_ms,
     })
 }
 
@@ -582,6 +615,9 @@ struct ScopedHost<'a> {
     inner: &'a mut dyn Host,
     changes: Vec<Change>,
     looks: Vec<Rect>,
+    /// Whether this run may call `canvas.generate_image`: the editor agent's run only (live
+    /// windows and the Automation panel's scripts may not).
+    generation: bool,
 }
 
 impl ScopedHost<'_> {
@@ -635,11 +671,31 @@ impl Host for ScopedHost<'_> {
         self.inner.stamp_folder()
     }
 
-    fn generate_image(
-        &mut self,
-        _request: &super::GenerateImageRequest,
-    ) -> Result<Vec<u8>, String> {
+    fn generate_image(&mut self, request: &super::GenerateImageRequest) -> Result<Vec<u8>, String> {
+        if self.generation {
+            return self.inner.generate_image(request);
+        }
         Err("Image generation is not available inside a scoped script".into())
+    }
+
+    /// Only `crtalo.skill` (a reference file of the skill) is answered in a scoped run; every other
+    /// service function changes outside the draft or reads the drawing service, so it is refused.
+    fn service(&mut self, name: &str, args: &Value) -> Result<Value, String> {
+        match name {
+            "skill" => super::script_service::skill(args),
+            other => Err(format!(
+                "crtalo.{other} is not available inside a scoped script; crtalo.skill reads a reference file, and everything else is refused in this run"
+            )),
+        }
+    }
+
+    fn mark(&self) -> (usize, usize) {
+        (self.changes.len(), self.looks.len())
+    }
+
+    fn rewind(&mut self, mark: (usize, usize)) {
+        self.changes.truncate(mark.0);
+        self.looks.truncate(mark.1);
     }
 }
 
@@ -956,12 +1012,13 @@ mod tests {
     }
 
     #[test]
-    fn a_script_cannot_recurse_finish_generate_or_read_files() {
+    fn a_script_cannot_recurse_generate_or_read_files() {
         let _guard = test_lock();
         let mut session = on();
+        // canvas.finish is no longer refused: it is the editor and live run's terminal step (see
+        // the_editor_agent_finishes_and_generates_in_its_own_script).
         for code in [
             "canvas.script({code: '1'})",
-            "canvas.finish({})",
             "canvas.generate_image({prompt: 'a cat'})",
             "canvas.export({format: 'png'})",
             "canvas.canvas_open({title: 'x'})",
@@ -994,6 +1051,7 @@ mod tests {
             inner: &mut recorder,
             changes: Vec::new(),
             looks: Vec::new(),
+            generation: false,
         };
         let path_error = wrapper
             .read_image(&ImageSource::Path(std::path::PathBuf::from(
@@ -1270,12 +1328,16 @@ mod tests {
         assert!(!drawn.error, "{}", drawn.value);
         assert!(draft.element("n1").is_some());
 
+        // The plain gate is the CRTALO_SCRIPT opt-in, which an off value now turns off (scripting is on
+        // by default for agents, and the plain gate follows script::enabled).
+        script::force_enabled(Some(false));
         let mut plain = ScopedScriptSession::new("plain-job");
         let refused = plain.run_code(
             &mut draft,
             "canvas.shapes({shapes:[{id:'n2',kind:'rect',at:[10,10],box:[20,20]}]})",
             &mut Recorder::default(),
         );
+        script::force_enabled(None);
         assert!(refused.error, "{}", refused.value);
         assert!(
             refused.value.to_string().contains("not enabled"),
@@ -1301,6 +1363,59 @@ mod tests {
         );
         assert!(draft.element("n3").is_none());
         off();
+    }
+
+    #[test]
+    fn the_editor_agent_finishes_and_generates_in_its_own_script() {
+        // The editor agent's run may generate an image from a script, exactly where its direct
+        // generate_image tool was allowed (Profile::Editor, any mode), and its finish is the terminal
+        // step. A live chat's run and a plain session may not generate.
+        let _guard = test_lock();
+        let mut agent = on_agent();
+        let mut draft = editor();
+        let generated = agent.run_code(
+            &mut draft,
+            "return canvas.generate_image({prompt: 'a cat'}).warnings",
+            &mut Recorder::default(),
+        );
+        assert!(!generated.error, "{}", generated.value);
+        let finished = agent.run_code(
+            &mut draft,
+            "canvas.shapes({shapes:[{id:'f1',kind:'rect',at:[10,10],box:[20,20]}]}); return canvas.finish({summary:'one box'})",
+            &mut Recorder::default(),
+        );
+        assert!(!finished.error, "{}", finished.value);
+        assert!(draft.element("f1").is_some());
+
+        let mut live = Draft::new((*editor().document).clone(), 7, Profile::Live, Mode::Draw);
+        let refused = agent.run_code(
+            &mut live,
+            "canvas.generate_image({prompt: 'a cat'})",
+            &mut Recorder::default(),
+        );
+        assert!(refused.error, "{}", refused.value);
+        assert!(
+            refused
+                .value
+                .to_string()
+                .contains("not available inside a scoped script"),
+            "{}",
+            refused.value
+        );
+        let mut plain = ScopedScriptSession::new("plain-job");
+        let refused = plain.run_code(
+            &mut draft,
+            "canvas.generate_image({prompt: 'a cat'})",
+            &mut Recorder::default(),
+        );
+        assert!(refused.error, "{}", refused.value);
+        off();
+    }
+
+    fn on_agent() -> ScopedScriptSession {
+        script::force_enabled(Some(true));
+        force_scoped_on(Some(true));
+        ScopedScriptSession::new("agent-job").for_agent()
     }
 
     #[test]
@@ -1392,6 +1507,176 @@ mod tests {
         assert_eq!(result.value["value"]["stamps"], json!(0));
         assert_eq!(result.value["value"]["masters"], json!(0));
         assert_eq!(draft.document, before, "read-only tools changed the draft");
+        off();
+    }
+
+    /// An editor or live run may shorten its time limit, never lengthen it: the window holds its turn
+    /// while a run goes, so a longer one would tie it up (script_limits.rs explains the cap).
+    #[test]
+    fn an_editor_run_may_shorten_its_limit_but_not_lengthen_it() {
+        let _guard = test_lock();
+        let mut session = on();
+        let mut draft = editor();
+        let longer = session.run(
+            &mut draft,
+            &json!({"code": "return 1", "timeout_ms": 30000}),
+            &mut Recorder::default(),
+        );
+        assert!(longer.error, "{:?}", longer.value);
+        assert!(
+            longer.value.to_string().contains("from 1 to 20000"),
+            "{}",
+            longer.value
+        );
+        let shorter = session.run(
+            &mut draft,
+            &json!({"code": "return 1", "timeout_ms": 5000}),
+            &mut Recorder::default(),
+        );
+        assert!(!shorter.error, "{:?}", shorter.value);
+        assert_eq!(shorter.value["value"], json!(1), "{}", shorter.value);
+        off();
+    }
+}
+
+/// The validation toolkit inside a scoped run: savepoints must rewind what the host was told, fixes
+/// must respect the claim, and the functions must work where the agent's drafts are (docs/next/
+/// script-workspaces.md section 5, "editor and live").
+#[cfg(test)]
+mod checks_tests {
+    use super::*;
+    use crate::canvas_api::testing::Recorder;
+    use crate::scene::{Document, Element};
+
+    fn boxed(id: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new("rect", x, y);
+        e.id = id.into();
+        (e.x, e.y, e.w, e.h) = (x, y, 100.0, 100.0);
+        e
+    }
+
+    /// Editor draft: `a` selected (so editable), `b` present but not selected.
+    fn editor() -> Draft {
+        let mut doc = Document::default();
+        doc.elements.push(boxed("a", 0.0, 0.0));
+        doc.elements.push(boxed("b", 400.0, 0.0));
+        let selection = vec!["a".to_string()];
+        let mut draft = scoped_draft(
+            doc,
+            7,
+            &selection,
+            &[],
+            Some([-100.0, -100.0, 700.0, 300.0]),
+        );
+        draft.brief = "test".into();
+        draft
+    }
+
+    fn on() -> ScopedScriptSession {
+        script::force_enabled(Some(true));
+        force_scoped_on(Some(true));
+        ScopedScriptSession::new("checks-job")
+    }
+
+    fn off() {
+        script::force_enabled(None);
+        force_scoped_on(None);
+    }
+
+    fn value_of(result: &ToolResult) -> Value {
+        assert!(!result.error, "{}", result.value);
+        result.value["value"].clone()
+    }
+
+    #[test]
+    fn a_restore_in_a_scoped_run_rewinds_the_draft_and_what_the_host_was_told() {
+        let _guard = test_lock();
+        let mut draft = editor();
+        let mut host = Recorder::default();
+        let mut session = on();
+        let result = session.run_code(
+            &mut draft,
+            "const sp = canvas.savepoint();
+             canvas.shapes({shapes:[{id:'tryit', kind:'rect', at:[20,20], box:[60,40]}]});
+             canvas.restore(sp);
+             return canvas.ids();",
+            &mut host,
+        );
+        assert_eq!(value_of(&result), json!(["a", "b"]), "{}", result.value);
+        assert!(draft.element("tryit").is_none(), "the undone shape is gone");
+        assert!(
+            host.changes.is_empty(),
+            "an announcement for an undone change must not reach the canvas: {:?}",
+            host.changes.len()
+        );
+        // The same run without the restore does announce its change, so the test is not vacuous.
+        let mut kept_host = Recorder::default();
+        let mut kept = editor();
+        let kept_result = on().run_code(
+            &mut kept,
+            "canvas.shapes({shapes:[{id:'tryit', kind:'rect', at:[20,20], box:[60,40]}]}); return 1;",
+            &mut kept_host,
+        );
+        assert!(!kept_result.error, "{}", kept_result.value);
+        assert!(!kept_host.changes.is_empty(), "a kept change is announced");
+        off();
+    }
+
+    #[test]
+    fn apply_fixes_in_a_scoped_run_skips_what_the_claim_excludes() {
+        let _guard = test_lock();
+        let mut draft = editor();
+        let mut host = Recorder::default();
+        let result = on().run_code(
+            &mut draft,
+            "return canvas.applyFixes([
+               { code: 'overlap', ids: ['b'], fix: { tool: 'revise', move: [{ ids: ['b'], by: [5, 5] }] } }
+             ], {});",
+            &mut host,
+        );
+        let out = value_of(&result);
+        assert_eq!(out["applied"], 0, "{out}");
+        assert!(
+            out["skipped"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("outside this run's claim"),
+            "{out}"
+        );
+        let b = draft.element("b").unwrap();
+        assert_eq!(
+            (b.x, b.y),
+            (400.0, 0.0),
+            "the element outside the claim did not move"
+        );
+        off();
+    }
+
+    #[test]
+    fn help_validate_and_the_checklist_work_in_a_scoped_run_and_a_dry_run_changes_nothing() {
+        let _guard = test_lock();
+        let mut draft = editor();
+        let before = draft.document.clone();
+        let mut host = Recorder::default();
+        let result = on().run_code(
+            &mut draft,
+            "const help = canvas.help('shapes');
+             const check = canvas.validate('shapes', { shapes: [{ id: 'x', kind: 'rect', at: [0, 0], box: [9, 9] }] });
+             canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['a'] }] });
+             return [help.kind, check.ok, canvas.spec.check().passed];",
+            &mut host,
+        );
+        assert_eq!(
+            value_of(&result),
+            json!(["tool", true, true]),
+            "{}",
+            result.value
+        );
+        assert_eq!(draft.document, before, "validate changed nothing");
+        assert!(
+            draft.spec.is_some(),
+            "the checklist rides on the scoped draft"
+        );
         off();
     }
 }

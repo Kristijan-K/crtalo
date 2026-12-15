@@ -1,0 +1,129 @@
+{
+  "title": "Workspace: build a slice, check it, commit once",
+  "about": "A workspace is an uncommitted copy of one region of a drawing. The first calls open the drawing and begin a workspace over the top band; the next runs build a three-step flow in it and check it with a saved checklist. Its status shows the changed elements, and the commit applies all of them as one revision. The drawing file changes only at the commit, and the lock keeps other edits out of the band until then. Every call is a script: service-level runs (no id) begin, read and commit the workspace, drawing runs edit it. Needs CRTALO_SCRIPT=1 (the default).",
+  "calls": [
+    {
+      "note": "Open a diagram canvas for the flow. Its id is in the answer.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: \"Workspace commit\",",
+          "  brief: \"a three-step order flow built in a workspace, checked and committed once\",",
+          "  mode: 'diagram',",
+          "  size: [1200, 800],",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Begin a workspace over the top band of the page. The band is locked for as long as the workspace is open: a direct edit into it is refused by name. The answer carries the workspace id, which the next calls use as $workspace.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.workspace.begin({",
+          "  id: '$drawing',",
+          "  region: [40, 40, 1120, 360],",
+          "  ttl_minutes: 30,",
+          "  lock: true",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Build the flow inside the workspace: no revision, the workspace takes the edits. The drawing file does not change. Look at the whole page, which shows the workspace on top of the drawing.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "workspace": "$workspace",
+        "code": [
+          "const steps = ['Collect the order', 'Check stock', 'Confirm the payment'];",
+          "const slots = layout.row({ count: steps.length, at: [100, 120], size: [260, 120], gap: 70 });",
+          "canvas.shapes({",
+          "  shapes: steps.map((label, i) => ({ id: 'step' + i, kind: 'rect', at: slots[i].at, box: slots[i].box, label: label, font_size: 24 })),",
+          "  arrows: [{ id: 'go0', from: 'step0', to: 'step1' }, { id: 'go1', from: 'step1', to: 'step2' }]",
+          "});",
+          "canvas.look({ crop: 'page', theme: 'light' });",
+          "return { ids: canvas.ids(), blocking: canvas.inspect({ min_severity: 'blocking' }).summary.blocking };"
+        ]
+      }
+    },
+    {
+      "note": "Say what must be true before the commit: the checklist is saved with the workspace, and the commit refuses while it fails.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "workspace": "$workspace",
+        "code": [
+          "canvas.spec.set({ checks: [",
+          "  { check: 'ids_exist', ids: ['step0', 'step1', 'step2'], name: 'all three steps exist' },",
+          "  { check: 'arrow', from: 'step0', to: 'step1', name: 'step 1 leads to step 2' },",
+          "  { check: 'arrow', from: 'step1', to: 'step2', name: 'step 2 leads to step 3' }",
+          "] });",
+          "return canvas.spec.check();"
+        ]
+      }
+    },
+    {
+      "note": "Read the workspace before committing: its area, the time left, how many elements it changed, any conflict with the drawing and its background job.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.workspace.status('$workspace');"
+        ]
+      }
+    },
+    {
+      "note": "Commit: every change lands as one revision, rebased on the drawing as it is now. The answer names the revision and what was added. The workspace is closed.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.workspace.commit('$workspace');"
+        ]
+      }
+    },
+    {
+      "note": "Look at the committed drawing: the flow is now part of the file.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.look({",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Finish: the checks run, and the drawing is saved as finished when nothing blocks it.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "return canvas.finish({",
+          "  summary: \"Order flow: built in a workspace, checked, committed as one revision\"",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Export a still picture of the committed drawing.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    }
+  ]
+}

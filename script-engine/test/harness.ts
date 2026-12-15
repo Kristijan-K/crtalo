@@ -14,7 +14,13 @@ export type Harness = {
   feed: (line: string) => void
 }
 
-export function harness(answer: Answer = (tool, args) => ({ ok: true, value: { tool, args } })): Harness {
+// How Crtalo answers `crtalo.ask`: by default it lets the run pause.
+export type AskAnswer = (args: unknown, call: number) => Reply
+
+export function harness(
+  answer: Answer = (tool, args) => ({ ok: true, value: { tool, args } }),
+  ask: AskAnswer = () => ({ ok: true, value: { pause: true } }),
+): Harness {
   const out: Msg[] = []
   const logs: string[] = []
   const inbox: string[] = []
@@ -22,8 +28,8 @@ export function harness(answer: Answer = (tool, args) => ({ ok: true, value: { t
     {
       send: (message: Msg) => {
         out.push(message)
-        if (message.type !== "call") return
-        const reply = answer(message.tool, message.args, message.call)
+        if (message.type !== "call" && message.type !== "ask") return
+        const reply = message.type === "ask" ? ask(message.args, message.call) : answer(message.tool, message.args, message.call)
         if (reply === undefined) return
         inbox.push(JSON.stringify({ type: "reply", run: message.run, call: message.call, ...reply }))
       },
@@ -48,6 +54,10 @@ export type RunInput = {
   max_session_bytes?: number
   tools?: string[]
   script_api?: number
+  scope?: "drawing" | "service"
+  services?: string[]
+  max_snapshot_bytes?: number
+  resume?: { state: string; key: string; answer: unknown }
 }
 
 let serial = 0
@@ -68,6 +78,10 @@ export function runLine(id: string, input: RunInput): string {
     ...(input.max_session_bytes === undefined ? {} : { max_session_bytes: input.max_session_bytes }),
     ...(input.tools !== undefined ? { tools: input.tools } : {}),
     ...(input.script_api !== undefined ? { script_api: input.script_api } : {}),
+    ...(input.scope !== undefined ? { scope: input.scope } : {}),
+    ...(input.services !== undefined ? { services: input.services } : {}),
+    ...(input.max_snapshot_bytes !== undefined ? { max_snapshot_bytes: input.max_snapshot_bytes } : {}),
+    ...(input.resume !== undefined ? { resume: input.resume } : {}),
   })
 }
 
@@ -82,3 +96,7 @@ export async function run(h: Harness, input: RunInput): Promise<Msg> {
 }
 
 export const callsOf = (h: Harness): Msg[] => h.out.filter((m) => m.type === "call")
+
+// The last message of one run: its suspended or done line.
+export const endOf = (h: Harness, run: string): Msg | undefined =>
+  [...h.out].reverse().find((m) => m.run === run && (m.type === "suspended" || m.type === "done"))

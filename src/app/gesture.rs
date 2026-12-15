@@ -861,9 +861,13 @@ impl AppState {
         }
         // A change may not start on what an AI job owns or is working on (design §4). Panning, the
         // hand, the laser, selecting and the eyedropper change nothing, so they still start there.
-        if drag_edits(self.tool, crate::tablet::eraser_down()) && self.claimed_at(point) {
-            self.error = Some(super::jobs::GUARD_MESSAGE.to_owned());
-            return;
+        if drag_edits(self.tool, crate::tablet::eraser_down()) {
+            // A workspace may have taken a lease since the last read: look before a change starts on its area.
+            self.refresh_workspace_leases();
+            if let Some(message) = self.claim_message_at(point) {
+                self.error = Some(message);
+                return;
+            }
         }
         // The eraser end of a pen erases whatever tool is selected. The tool is not changed, so it is
         // the selected tool again once the eraser end lifts. Without a pen's eraser this is never true.

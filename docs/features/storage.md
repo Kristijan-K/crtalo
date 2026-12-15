@@ -13,7 +13,7 @@ is now only the routing root. Each concern is one file under src/canvas_api/head
 | File | Owns |
 |---|---|
 | persistence.rs | The on-disk record (Stored), baseline snapshots, load with conflict detection, save/commit, owner-approved conflict recovery (accept_external), file leases (claim_for_writing), preview invalidation. |
-| lifecycle.rs | canvas_open (create, adopt, reopen), project-name claims, import_copy, and the read-side tools list, wait, stamps, open_in_editor. |
+| lifecycle.rs | crtalo.open, i.e. canvas_open (create, adopt, reopen), project-name claims, import_copy, and the read-side tools list, wait, stamps, open_in_editor. |
 | script_tx.rs | The script tool as a transaction: journal file tying script sidecars to a revision, and crash recovery of that journal. |
 | export_orch.rs | Still and video exports of one drawing at one revision. |
 | dispatch.rs | The tool_as routing table the service calls, and the shared one-drawing call path for edit tools. New tools are added by routing here to a function in a sibling module. |
@@ -67,9 +67,8 @@ of accepted mutating calls: a direct edit call is one revision, while a
 script program advances once per mutating inner tool call (read-only calls
 and pure `layout.*` helpers advance by zero), so a program's revision can
 jump by more than one even though it saves once. A script run that changes
-only its sidecars (library, memory or TS session checkpoint) still advances
-by one, binding those sidecars to a revision the journal can recover
-against. Reopening with size, paper or mode is a metadata
+only its sidecars (library, memory, TS session or checklist) keeps the revision. Its journal names
+the sidecar generation instead, and the generation file is its commit point (see Script transactions). Reopening with size, paper or mode is a metadata
 change and follows the same rule:
 
 - It requires the drawing's current revision. Without it, or with a stale one, the
@@ -78,8 +77,8 @@ change and follows the same rule:
 - A mode-only or paper-only change keeps the current page size; only an explicit
   size resizes.
 
-    {"name":"canvas_open","arguments":{"id":"<id>","size":[800,600],"revision":3}}
-    {"name":"canvas_open","arguments":{"id":"<id>","mode":"diagram","revision":4}}
+    return crtalo.open({id: '<id>', size: [800, 600], revision: 3})
+    return crtalo.open({id: '<id>', mode: 'diagram', revision: 4})
 
 The reply's revision is the new revision; use it for the next edit. Reopening with
 the values the drawing already has is not a change and does not bump the revision
@@ -100,23 +99,30 @@ load never silently reconciles a file that differs from its record; it reports a
 conflict with the recorded revision and the exact digest of the current file. After
 the owner approves that exact file:
 
-    {"name":"canvas_open","arguments":{"id":"<id>","accept_external":true,"revision":<recorded_revision>,"external_digest":"<digest from the conflict>"}}
+    return crtalo.open({id: '<id>', accept_external: true, revision: <recorded_revision>, external_digest: '<digest from the conflict>'})
 
 Recovery bumps the revision, preserves backups of the old record and document, and
 invalidates the preview as above.
 
-## Script transactions (unchanged contract)
+## Script transactions
 
-A script run journal (script-transaction.json) is written before the drawing and
-its sidecars are saved, binding old and new sidecar checkpoints to their revisions.
-The sidecars themselves (script-library.js, script-memory.json,
-script-session.bin) live in this private job folder, never inside the
-drawing file: copying or moving the .rune-canvas.json alone does not carry
-library, memory or session with it, and a fresh job for the same file starts
-with empty script state. Scoped (editor/live) runs write no sidecars at all.
-Recovery on load picks the checkpoint matching the recorded revision, so a crash
-cannot mix the old drawing with the new sidecars. The script engine itself is out
-of scope here; only its storage transaction moved.
+A run that changes an element writes a journal (script-transaction.json) before the drawing and
+its sidecars are saved. The journal names the drawing revision before and after, and recovery on
+load picks the checkpoint matching the revision the drawing file shows, so a crash cannot mix the
+old drawing with the new sidecars.
+
+A run that changes no element but saves sidecars writes the same journal, with the sidecar
+generation before and after instead. script-generation holds the committed generation (absent
+means 0). The generation file, written after the journal, is the commit point: if it names the
+"after" generation the new sidecars win, otherwise the old ones do, and the drawing revision does
+not move.
+
+The sidecars themselves (script-library.js, script-memory.json, script-session.bin,
+script-spec.json) live in this private job folder, never inside the drawing file: copying or
+moving the .rune-canvas.json alone does not carry library, memory, session or checklist with it,
+and a fresh job for the same file starts with empty script state. Scoped (editor/live) runs write
+no sidecars at all. The script engine itself is out of scope here; only its storage transaction
+moved.
 
 ## Limitations
 
@@ -126,7 +132,7 @@ of scope here; only its storage transaction moved.
   the loser fails loudly rather than corrupting a file.
 - A creation that fails after its location is published leaves that job folder (and
   its reserved name) behind. The file, if written, stays adoptable with
-  canvas_open + folder + file; the name is skipped by later claims.
+  crtalo.open + folder + file; the name is skipped by later claims.
 - Reads of one drawing serialize with its writers by design; there is no snapshot
   read that observes a drawing mid-script.
 - list entries for drawings being written by another process wait on the document

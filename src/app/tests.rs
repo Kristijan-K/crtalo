@@ -165,6 +165,12 @@ pub(crate) fn state() -> AppState {
         lease_notice: None,
         lease_checked: None,
         lease_path_checked: None,
+        workspace_leases: crate::app::workspace_leases::WorkspaceLeases::in_root(
+            std::env::temp_dir().join(format!(
+                "crtalo-test-leases-{}",
+                uuid::Uuid::new_v4().simple()
+            )),
+        ),
         persistence: None,
         tx,
         rx,
@@ -9255,4 +9261,329 @@ fn ai_changes_start_hidden_and_toggle_on_demand_with_alt_d() {
             .iter()
             .any(|e| e.key.as_deref() == Some("ai-changes"))
     );
+}
+
+// ---- Workspace leases in the window (workspace_leases.rs, docs/next/script-workspaces.md section 3.2) ----
+
+/// The workspace the lease fixtures use: a drawing's id, then twelve hex digits. Its short name is `00aa11bb`.
+pub(crate) const LEASED_WORKSPACE: &str = "0123456789abcdef0123456789abcdef-00aa11bb22cc";
+
+/// A drawing folder under `root`, with its file and one lease record in `workspaces/`, written the way the service
+/// writes them. `rect` is the leased region as left, top, right, bottom. Returns the drawing file.
+pub(crate) fn lease_on_disk(root: &std::path::Path, rect: [f32; 4], expires_at: u64) -> PathBuf {
+    let folder = root.join("0123456789abcdef0123456789abcdef");
+    std::fs::create_dir_all(folder.join("workspaces")).unwrap();
+    let document = folder.join("drawing.rune-canvas.json");
+    std::fs::write(&document, b"{}").unwrap();
+    let lease = serde_json::json!({
+        "workspace": LEASED_WORKSPACE,
+        "base_revision": 1,
+        "area": {"kind": "region", "rect": rect},
+        "locks": true,
+        "ttl_minutes": 30,
+        "created_at": 0,
+        "expires_at": expires_at,
+        "running": false,
+    });
+    std::fs::write(
+        folder
+            .join("workspaces")
+            .join(format!("{LEASED_WORKSPACE}.lease.json")),
+        lease.to_string(),
+    )
+    .unwrap();
+    document
+}
+
+/// The lease record `lease_on_disk` wrote, read back as JSON.
+pub(crate) fn lease_record(document: &std::path::Path) -> serde_json::Value {
+    let path = document
+        .parent()
+        .unwrap()
+        .join("workspaces")
+        .join(format!("{LEASED_WORKSPACE}.lease.json"));
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// A window on a drawing file with a lease in `root`, its leases read once.
+pub(crate) fn window_with_lease(root: &std::path::Path, rect: [f32; 4]) -> (AppState, PathBuf) {
+    let far = crate::service::window_leases::unix_now() + 1800;
+    let document = lease_on_disk(root, rect, far);
+    let mut s = state();
+    s.workspace_leases = crate::app::workspace_leases::WorkspaceLeases::in_root(root.to_path_buf());
+    s.file = Some(document.clone());
+    s.tick_workspace_leases(Instant::now());
+    (s, document)
+}
+
+pub(crate) fn lease_test_root(name: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "crtalo-leases-{name}-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+#[test]
+fn a_lease_the_window_reads_refuses_the_persons_edit_inside_its_area_and_names_the_workspace() {
+    let root = lease_test_root("refuse");
+    let (s, _) = window_with_lease(&root, [-10.0, -10.0, 300.0, 300.0]);
+    assert_eq!(s.workspace_leases.shown.len(), 1);
+    assert_eq!(s.workspace_leases.shown[0].workspace, LEASED_WORKSPACE);
+    assert_eq!(
+        s.claims
+            .by_holder(&crate::claims::Holder::Headless {
+                job: LEASED_WORKSPACE.into()
+            })
+            .len(),
+        1,
+        "the lease is a claim, the same one an AI job takes"
+    );
+    let before = s.store.document.clone();
+
+    let mut inside = before.clone();
+    inside.elements.push(rect_at("mine", 40.0, 40.0));
+    let refusal = s
+        .claim_refusal(&before, &inside)
+        .expect("an edit in the area is refused");
+    assert!(refusal.contains("Workspace 00aa11bb"), "{refusal}");
+    assert!(!refusal.contains("AI is working"), "{refusal}");
+    assert!(
+        s.claim_message_at([50.0, 50.0]).is_some(),
+        "a gesture cannot start there"
+    );
+    assert!(s.claim_message_at([900.0, 50.0]).is_none());
+
+    let mut outside = before.clone();
+    outside.elements.push(rect_at("far", 700.0, 0.0));
+    assert!(
+        s.claim_refusal(&before, &outside).is_none(),
+        "edits elsewhere work"
+    );
+
+    // A rectangle is not the only thing: an AI result that adds a shape there is refused at commit too.
+    let patch = crate::scene::Patch {
+        base_revision: 0,
+        operation_id: "ai".into(),
+        summary: "ai".into(),
+        delete_ids: vec![],
+        upsert_elements: vec![rect_at("ai-made", 40.0, 40.0)],
+        components: None,
+        tokens: None,
+        named_styles: None,
+    };
+    let refusal = s
+        .lease_refusal(&patch)
+        .expect("the result would land in the area");
+    assert!(refusal.contains("Workspace 00aa11bb"), "{refusal}");
+    let elsewhere = crate::scene::Patch {
+        upsert_elements: vec![rect_at("ai-far", 700.0, 0.0)],
+        ..patch
+    };
+    assert!(s.lease_refusal(&elsewhere).is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_ai_result_into_a_leased_area_is_not_added_and_the_job_says_why() {
+    let root = lease_test_root("ai");
+    let (mut s, _) = window_with_lease(&root, [-10.0, -10.0, 300.0, 300.0]);
+    let before = s.store.document.clone();
+    let patch = crate::scene::Patch {
+        base_revision: 0,
+        operation_id: "ai".into(),
+        summary: "ai".into(),
+        delete_ids: vec![],
+        upsert_elements: vec![rect_at("ai-made", 40.0, 40.0)],
+        components: None,
+        tokens: None,
+        named_styles: None,
+    };
+    s.apply_run_commit(super::assist::PendingCommit {
+        claim: 0,
+        scope: crate::canvas_api::Scope::everything(),
+        base: before.clone(),
+        patch,
+    });
+    assert_eq!(s.store.document, before, "nothing was added");
+    let error = s.error.clone().unwrap_or_default();
+    assert!(error.contains("Workspace 00aa11bb"), "{error}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_lease_that_expired_is_neither_shown_nor_honoured_and_a_file_change_drops_it() {
+    let root = lease_test_root("expired");
+    let past = crate::service::window_leases::unix_now() - 10;
+    let document = lease_on_disk(&root, [-10.0, -10.0, 300.0, 300.0], past);
+    let mut s = state();
+    s.workspace_leases = crate::app::workspace_leases::WorkspaceLeases::in_root(root.clone());
+    s.file = Some(document);
+    s.tick_workspace_leases(Instant::now());
+    assert!(s.workspace_leases.shown.is_empty());
+    let before = s.store.document.clone();
+    let mut inside = before.clone();
+    inside.elements.push(rect_at("mine", 40.0, 40.0));
+    assert!(
+        s.claim_refusal(&before, &inside).is_none(),
+        "an expired lease holds nothing"
+    );
+
+    // A live lease, then the window opens another file: the claim belongs to the file it was read for.
+    let (mut s, _) = window_with_lease(&root, [-10.0, -10.0, 300.0, 300.0]);
+    assert_eq!(s.claims.iter().count(), 1);
+    s.file = Some(root.join("other.rune-canvas.json"));
+    s.tick_workspace_leases(Instant::now());
+    assert!(s.workspace_leases.shown.is_empty());
+    assert_eq!(s.claims.iter().count(), 0, "the old file's claims go");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_paused_drawing_runs_implicit_workspace_is_no_lease_in_the_window_and_blocks_no_edit() {
+    let root = lease_test_root("implicit");
+    let far = crate::service::window_leases::unix_now() + 1800;
+    let document = lease_on_disk(&root, [-10.0, -10.0, 300.0, 300.0], far);
+    // What the service writes for a drawing run's implicit workspace: the whole drawing, unlocked, held by its run.
+    let implicit = serde_json::json!({
+        "workspace": LEASED_WORKSPACE,
+        "base_revision": 1,
+        "area": {"kind": "whole"},
+        "locks": false,
+        "ttl_minutes": 30,
+        "created_at": 0,
+        "expires_at": far,
+        "running": false,
+        "run": "r_0123456789abcdef",
+    });
+    std::fs::write(
+        document
+            .parent()
+            .unwrap()
+            .join("workspaces")
+            .join(format!("{LEASED_WORKSPACE}.lease.json")),
+        implicit.to_string(),
+    )
+    .unwrap();
+    let mut s = state();
+    s.workspace_leases = crate::app::workspace_leases::WorkspaceLeases::in_root(root.clone());
+    s.file = Some(document);
+    s.tick_workspace_leases(Instant::now());
+    assert!(
+        s.workspace_leases.shown.is_empty(),
+        "no row in the AI panel and no frame on the canvas"
+    );
+    assert!(s.claims.iter().next().is_none(), "no claim is made");
+    let before = s.store.document.clone();
+    let mut inside = before.clone();
+    inside.elements.push(rect_at("mine", 40.0, 40.0));
+    assert!(
+        s.claim_refusal(&before, &inside).is_none(),
+        "an edit where the run's draft would land is not refused"
+    );
+    assert!(s.claim_message_at([50.0, 50.0]).is_none());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_person_release_in_the_window_drops_the_hold_and_the_record_says_so() {
+    let root = lease_test_root("release");
+    let (mut s, document) = window_with_lease(&root, [-10.0, -10.0, 300.0, 300.0]);
+    let before = s.store.document.clone();
+    let mut inside = before.clone();
+    inside.elements.push(rect_at("mine", 40.0, 40.0));
+    assert!(s.claim_refusal(&before, &inside).is_some());
+
+    s.release_workspace_lease(LEASED_WORKSPACE);
+
+    assert!(
+        s.workspace_leases.shown.is_empty(),
+        "the window stops showing it"
+    );
+    assert_eq!(s.claims.iter().count(), 0, "and stops honouring it");
+    assert!(
+        s.claim_refusal(&before, &inside).is_none(),
+        "the area is the person's again"
+    );
+    assert!(s.error.is_none(), "{:?}", s.error);
+    assert!(s.status.contains("Released"), "{}", s.status);
+    assert_eq!(
+        lease_record(&document)["released"],
+        true,
+        "the service sees the release"
+    );
+    // The next read keeps it released: the record holds nothing, so nothing comes back.
+    s.tick_workspace_leases(Instant::now());
+    assert!(s.workspace_leases.shown.is_empty());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_live_chat_cannot_claim_a_leased_area_and_is_told_which_workspace_holds_it() {
+    let root = lease_test_root("chat");
+    let (mut s, _) = window_with_lease(&root, [-10.0, -10.0, 300.0, 300.0]);
+    // A chat asks for a region inside the lease: the same request a chat's open makes (assist.rs), not queued.
+    let refused = s
+        .claims
+        .request(
+            &s.store.document,
+            crate::claims::Holder::Chat {
+                draft: "d1".into(),
+                client: "Claude Code".into(),
+            },
+            crate::claims::Area::Region([0.0, 0.0, 100.0, 100.0]),
+            "chat",
+            false,
+        )
+        .unwrap_err();
+    let labels: Vec<String> = refused
+        .blocking
+        .iter()
+        .filter_map(|id| s.claims.get(*id))
+        .map(|claim| claim.label.clone())
+        .collect();
+    assert_eq!(labels.len(), 1, "{labels:?}");
+    assert!(labels[0].starts_with("workspace 00aa11bb"), "{labels:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_chat_drawing_into_a_leased_area_is_refused_at_commit_and_nothing_is_added() {
+    let root = lease_test_root("chat-commit");
+    let (mut s, _) = window_with_lease(&root, [-10.0, -10.0, 300.0, 300.0]);
+    let dir = test_directory("chat-commit-live");
+    s.set_live(true, |waker| {
+        crate::canvas_api::live::LiveBridge::in_directory(dir.clone(), waker)
+    });
+    // A chat that opened before the lease was read: its claim is the whole drawing's, and it is running.
+    let before = s.store.document.clone();
+    let claim = start_job_in(&mut s, "chat-draft", crate::claims::Area::Whole);
+    s.jobs.last_mut().unwrap().holder = super::jobs::JobHolder::Chat;
+    s.jobs.last_mut().unwrap().base = Some(before.clone());
+    let patch = crate::scene::Patch {
+        base_revision: 0,
+        operation_id: "chat".into(),
+        summary: "chat".into(),
+        delete_ids: vec![],
+        upsert_elements: vec![rect_at("chat-made", 40.0, 40.0)],
+        components: None,
+        tokens: None,
+        named_styles: None,
+    };
+    let refused = s
+        .commit_live(
+            "chat-draft",
+            &patch,
+            &crate::canvas_api::Scope::everything(),
+            &[],
+        )
+        .unwrap_err();
+    assert!(refused.contains("Workspace 00aa11bb"), "{refused}");
+    assert_eq!(s.store.document, before, "nothing was added");
+    assert!(
+        s.jobs.iter().any(|j| j.claim == claim),
+        "the chat's job is still there"
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

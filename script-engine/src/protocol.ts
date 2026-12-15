@@ -12,13 +12,31 @@ export const PROTOCOL_VERSION = 2
 export const TOOLS = [
   "draw", "fill", "letter", "shapes", "revise", "place", "pins", "scenes", "callouts", "layout_align",
   "tidy", "auto_layout", "diagram", "picture", "edit_content", "timeline_edit", "chart_edit", "components", "get_state", "look", "inspect", "stamps",
+  "finish", "set_mode", "generate_image",
   // Answered by Crtalo through revise: deletes by ids or by a rectangle.
   "erase",
+  // The validation toolkit (script_checks.rs). validate and applyFixes take two arguments and spec.* is a
+  // nested namespace; engine.ts binds those by hand, so only the flat functions are listed.
+  "savepoint", "restore", "diff", "score", "expect", "graph", "texts", "pixels", "handoff", "help",
+  "validate", "applyFixes",
   // Not tools: the canvas.state, canvas.element, canvas.ids and canvas.query shorthands travel
   // as "get_state", "element", "ids" and "query" calls (see engine.ts). The layout helpers
   // beyond row/column/grid/center travel as "layout" calls ({name, args}) and Crtalo computes
   // them in Rust (script_layout::compute), so both engines answer identically.
 ] as const
+
+// The service functions a program may call as crtalo.<name>(args) (dotted names nest: "preview.apply" is
+// crtalo.preview.apply). Crtalo sends the registry's list with every run; a Rust test holds this fallback to it.
+export const SERVICES = [
+  "open", "list", "import_copy", "create_drawing", "job", "wait", "export", "open_in_editor",
+  "preview.apply", "preview.discard", "stamps", "stamp_add", "skill",
+  "workspace.begin", "workspace.commit", "workspace.discard", "workspace.list", "workspace.status",
+  "jobs.script", "jobs.cancel", "jobs.list", "recipes.save", "recipes.list", "recipes.get", "recipes.delete", "recipes.run",
+  "ask", "runs.list",
+] as const
+
+/** Which globals a run gets: a drawing run has canvas, and a service run (no drawing) has crtalo and layout only. */
+export type Scope = "drawing" | "service"
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json }
 
@@ -41,6 +59,17 @@ export type RunRequest = {
   tools?: string[]
   /** The PsychoScript API version the tools list belongs to. */
   script_api?: number
+  /** `drawing` (the default: canvas, memory and crtalo) or `service` (no drawing: crtalo and layout only). */
+  scope?: Scope
+  /** The registry's service function names (dotted for nested ones), sent by Crtalo; the bundled list applies when absent. */
+  services?: string[]
+  /** The most bytes a suspended run's saved state may hold; a larger one fails the suspend. */
+  max_snapshot_bytes: number
+  /**
+   * Continue a paused run from its saved state (base64 of the snapshot bytes) instead of running `code`, which must then
+   * be empty. `key` is the call that paused it, and `answer` is what that call returns now.
+   */
+  resume: { state: string; key: string; answer: Json } | null
 }
 
 export type ReplyMessage = {
@@ -52,7 +81,17 @@ export type ReplyMessage = {
   error?: string
 }
 
-export type Incoming = RunRequest | ReplyMessage
+/**
+ * Crtalo asks whether a program parses and compiles on this engine, as its run would, without running it. The
+ * answer is `checked` with the same id. Only Crtalo sends it, before it saves a recipe (script_ts.rs `check`).
+ */
+export type CheckRequest = {
+  type: "check"
+  check: RunId
+  code: string
+}
+
+export type Incoming = RunRequest | ReplyMessage | CheckRequest
 
 export type Diagnostic = {
   kind: string
@@ -63,7 +102,16 @@ export type Diagnostic = {
 
 export type Outgoing =
   | { type: "ready"; engine: string; version: string; api: number }
+  | { type: "checked"; check: RunId; ok: true }
+  | { type: "checked"; check: RunId; ok: false; error: Diagnostic }
   | { type: "call"; run: RunId; call: number; tool: string; args: Json }
+  /** `crtalo.ask(args)`: asks Crtalo whether this run may pause; the reply is `{pause: true}` or an error. */
+  | { type: "ask"; run: RunId; call: number; args: Json }
+  /**
+   * The run paused at `call` (its call key). `state` is the saved snapshot, base64 of its bytes; `memory` is the run's
+   * memory at the pause. Its logs stay in the snapshot and come back with the final answer.
+   */
+  | { type: "suspended"; run: RunId; call: string; state: string; memory: { [key: string]: Json }; segment_ms: number }
   | { type: "done"; run: RunId; ok: true; value: Json; logs: string[]; memory: { [key: string]: Json }; session: string }
   | {
       type: "done"
@@ -86,6 +134,7 @@ export type Parsed = { ok: true; message: Incoming } | { ok: false; reason: stri
 const DEFAULT_TIMEOUT_MS = 20000
 const DEFAULT_MAX_OUTPUT_BYTES = 65536
 const DEFAULT_MAX_SESSION_BYTES = 64 * 1024 * 1024
+const DEFAULT_MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 
 type Record_ = { [key: string]: unknown }
 
@@ -110,7 +159,15 @@ export function parseLine(line: string): Parsed {
   if (!isRecord(raw)) return { ok: false, reason: "not a JSON object" }
   if (raw.type === "reply") return parseReply(raw)
   if (raw.type === "run") return parseRun(raw)
+  if (raw.type === "check") return parseCheck(raw)
   return { ok: false, reason: "unknown message type" }
+}
+
+// A check with its id and its code as text; anything else is a bad line, like any other.
+function parseCheck(raw: Record_): Parsed {
+  if (!isRunId(raw.check)) return { ok: false, reason: "check needs an id" }
+  if (typeof raw.code !== "string") return { ok: false, reason: "check needs its code as text" }
+  return { ok: true, message: { type: "check", check: raw.check, code: raw.code } }
 }
 
 function parseReply(raw: Record_): Parsed {
@@ -136,6 +193,7 @@ function parseRun(raw: Record_): Parsed {
   const bad = (reason: string): Parsed => ({ ok: false, reason, run })
   if (typeof raw.key !== "string") return bad("key must be a string")
   if (typeof raw.code !== "string") return bad("code must be a string")
+  const code = raw.code
   let library: string | null = null
   if (raw.library !== undefined && raw.library !== null) {
     if (typeof raw.library !== "string") return bad("library must be a string or null")
@@ -169,6 +227,26 @@ function parseRun(raw: Record_): Parsed {
     if (typeof raw.script_api !== "number" || !Number.isInteger(raw.script_api) || raw.script_api <= 0) return bad("script_api must be a positive integer")
     scriptApi = raw.script_api
   }
+  let scope: Scope | undefined
+  if (raw.scope !== undefined) {
+    if (raw.scope !== "drawing" && raw.scope !== "service") return bad("scope must be drawing or service")
+    scope = raw.scope
+  }
+  const maxSnapshot = positive(raw.max_snapshot_bytes, DEFAULT_MAX_SNAPSHOT_BYTES)
+  if (maxSnapshot === undefined) return bad("max_snapshot_bytes must be a positive number")
+  let resume: RunRequest["resume"] = null
+  if (raw.resume !== undefined && raw.resume !== null) {
+    if (!isRecord(raw.resume)) return bad("resume must be an object with state, key and answer")
+    if (typeof raw.resume.state !== "string") return bad("resume.state must be the saved state as base64 text")
+    if (typeof raw.resume.key !== "string") return bad("resume.key must be the paused call's key")
+    if (code !== "") return bad("a resumed run takes no code")
+    resume = { state: raw.resume.state, key: raw.resume.key, answer: (raw.resume.answer ?? null) as Json }
+  }
+  let services: string[] | undefined
+  if (raw.services !== undefined) {
+    if (!Array.isArray(raw.services) || !raw.services.every((t) => typeof t === "string" && t !== "")) return bad("services must be a list of names")
+    services = raw.services as string[]
+  }
   return {
     ok: true,
     message: {
@@ -184,8 +262,12 @@ function parseRun(raw: Record_): Parsed {
       timeout_ms: timeout,
       max_output_bytes: maxOutput,
       max_session_bytes: maxSession,
+      max_snapshot_bytes: maxSnapshot,
+      resume,
       ...(tools !== undefined ? { tools } : {}),
       ...(scriptApi !== undefined ? { script_api: scriptApi } : {}),
+      ...(scope !== undefined ? { scope } : {}),
+      ...(services !== undefined ? { services } : {}),
     },
   }
 }

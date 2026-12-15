@@ -1,0 +1,104 @@
+{
+  "title": "Background loop job",
+  "about": "A loop of sixty shapes is too long for one call, so it starts as a background job: crtalo.jobs.script returns at once, crtalo.wait polls it until it settles, and the job's result carries the revision the drawing is at now. A look and a finish follow. The drawing takes reads while the job runs and refuses writes, so the program waits before it edits again. Needs CRTALO_SCRIPT=1 (the default).",
+  "calls": [
+    {
+      "note": "Open a diagram canvas.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: \"Background loop job\",",
+          "  brief: \"sixty task cards placed by a background job\",",
+          "  mode: 'diagram',",
+          "  size: [1200, 800],",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Seed the title in the foreground; the job adds the cards.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.shapes({ shapes: [{ id: 'title', kind: 'text', at: [60, 60], box: [900, 60], label: 'Task board', font_size: 36 }] });"
+        ]
+      }
+    },
+    {
+      "note": "Start the loop as a background job. The answer is at once: the job id is the drawing's id, and status is running.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.jobs.script({",
+          "  id: '$drawing',",
+          "  revision: $revision,",
+          "  max_seconds: 120,",
+          "  code: [",
+          "  'const made = [];',",
+          "  'for (let i = 0; i < 60; i++) {',",
+          "  '  const col = i % 10;',",
+          "  '  const row = Math.floor(i / 10);',",
+          "  '  canvas.shapes({ shapes: [{ id: \\'cell\\' + i, kind: \\'rect\\', at: [60 + col * 110, 160 + row * 90], box: [96, 62], label: \\'Task \\' + (i + 1), font_size: 16 }] });',",
+          "  '  made.push(i);',",
+          "  '}',",
+          "  'return { made: made.length };'",
+          "].join('\\n')",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Wait for the job (at most 60 seconds per call; a call that still says running is sent again). The job record carries its result: the program's own answer, and the revision the job left the drawing at.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.wait({ id: '$drawing', seconds: 60 });"
+        ]
+      }
+    },
+    {
+      "note": "Read the result: sixty cards, and the drawing is at the revision the job reported (the bench takes it from the wait answer).",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.look({ crop: 'page', theme: 'light' });",
+          "return { cards: canvas.query({ kind: 'rect', label_prefix: 'Task ', projection: 'ids' }).length };"
+        ]
+      }
+    },
+    {
+      "note": "Finish: the checks run, and the drawing is saved as finished when nothing blocks it.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "return canvas.finish({",
+          "  summary: \"Task board filled by a background job\"",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Export a still picture of the board.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    }
+  ]
+}

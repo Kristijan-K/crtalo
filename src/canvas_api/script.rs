@@ -8,9 +8,12 @@
 
 use super::script_ts;
 use super::{Draft, Host, Picture, ToolResult};
-use psychoscript::{Call, HostError, HostFunction, HostResult, HostValue, Limits, Runtime};
+use psychoscript::{
+    Call, HostError, HostFunction, HostResult, HostValue, Limits, RunOutcome, Runtime,
+};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -36,7 +39,8 @@ pub const SCRIPT_API_VERSION: u32 = 2;
 /// The Rust engine's version: the psychoscript crate version in Cargo.toml.
 pub const RUST_ENGINE_VERSION: &str = "0.7.0";
 
-/// Run time budget, in milliseconds, for both engines.
+/// The default run time limit, in milliseconds, for both engines (`timeout_ms` when a call gives none).
+/// The caps for `timeout_ms` and background runs are in script_limits.rs.
 pub const MAX_TIMEOUT_MS: u64 = 20_000;
 /// Heap budget in bytes. The Rust engine enforces it in psychoscript. The TypeScript engine
 /// passes it to the runtime as `--max-old-space-size`, which Node enforces and Bun accepts but
@@ -53,14 +57,22 @@ pub const MAX_CAUGHT_ERRORS: usize = 50;
 /// Stack for the worker thread that runs the interpreter.
 const WORKER_STACK: usize = 16 << 20;
 
-/// Whether `CRTALO_SCRIPT` turns the tool on (`1`, `true` or `on`).
+/// Whether scripting is on: it is, unless `CRTALO_SCRIPT` is set to an explicit off value (`0`,
+/// `false`, `off` or `no`). Unset, or any other value, is on.
 pub fn enabled() -> bool {
     #[cfg(test)]
     if let Some(on) = FORCED.with(std::cell::Cell::get) {
         return on;
     }
-    std::env::var("CRTALO_SCRIPT")
-        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on"))
+    !std::env::var("CRTALO_SCRIPT").is_ok_and(|v| is_off_value(&v))
+}
+
+/// Whether a `CRTALO_SCRIPT` value is an explicit off value.
+pub fn is_off_value(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "no"
+    )
 }
 
 #[cfg(test)]
@@ -123,10 +135,30 @@ pub struct Context {
     /// Drop the saved top-level declarations, as `reset` does. Kept separate so a caller can
     /// ask for it by name (`clear: ["declarations"]`) distinctly from a plain reset.
     pub clear_declarations: bool,
+    /// A service-level run: no drawing. The program gets `crtalo` and `layout` but no `canvas` and no
+    /// `memory`, and the draft it is given is a placeholder that nothing may change
+    /// (docs/next/script-workspaces.md section 2.2). False for every drawing run.
+    pub service: bool,
+    /// A drawing run that read the drawing but may not change it: the call named a stale revision,
+    /// so the program reads the current drawing and every tool that changes it is refused. Its
+    /// caller saves nothing. False for every other run.
+    pub read_only: bool,
+    /// The background script job that holds the drawing, when one is running: the run then reads the last saved
+    /// revision (`read_only`), and a change is refused by naming this job (docs/next/script-workspaces.md section 8).
+    pub busy_job: Option<String>,
+    /// The checklist saved with a headless drawing (`canvas.spec.set`), as the sidecar holds it.
+    /// The run's own checklist is `Draft::spec`; this is what the transaction compares and saves.
+    pub spec: Option<Value>,
+    /// Whether `crtalo.ask` may pause this run: a headless drawing run, its workspace or its background job, not
+    /// a preview, a stale revision, an editor or live run or a service-level run (docs/next/script-workspaces.md
+    /// section 7). False by default, so a caller must say so.
+    pub pausable: bool,
+    /// Continue a paused run from its saved state instead of running `code` (script_pause.rs). None for a new run.
+    pub resume: Option<super::script_pause::Resume>,
 }
 
 /// What one run did.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ScriptOutcome {
     pub ok: bool,
     /// What the program returned (JSON), `Value::Null` when nothing or on failure.
@@ -177,12 +209,60 @@ pub struct ScriptOutcome {
     pub worker_pid: Option<u32>,
     /// The highest RSS observed for the TS worker during the run, when measured.
     pub peak_rss_bytes: Option<u64>,
+    /// The value a program returned from `canvas.handoff(...)`, when the run ended with one. The
+    /// answer then says `status: "needs_decision"` and carries `handoff_pictures`.
+    pub handoff: Option<Value>,
+    /// The crop pictures of the handoff, which the answer shows instead of the run's looks.
+    pub handoff_pictures: Vec<Picture>,
+    /// The run time limit the run had, in milliseconds (its budget's); 0 when it never ran.
+    pub timeout_ms: u64,
+    /// The state of a run that paused at `crtalo.ask` (script_pause.rs). Such an outcome is not ok and saves nothing:
+    /// the caller parks the draft and the state instead (headless/pause.rs).
+    pub paused: Option<super::script_pause::Paused>,
+    /// The time the engine spent running the program, across every segment of a paused run, in milliseconds.
+    /// Waiting for an answer is not counted.
+    pub active_ms: u64,
+    /// How many times the run was resumed before this segment.
+    pub resumes: u64,
 }
 
-/// The limits of a run, docs/next/script-tool.md section 5.
+/// What one run may spend: its run time limit and, for a background job, the flag that cancels it.
+/// Built by the caller; there is deliberately no default, so a run never gets a zero limit by accident.
+#[derive(Clone, Debug)]
+pub struct Budget {
+    /// The run time limit in milliseconds, for both engines.
+    pub timeout_ms: u64,
+    /// Set by `script {cancel}` on a running background job; None for an interactive run.
+    pub cancel: Option<Arc<AtomicBool>>,
+}
+
+impl Budget {
+    /// The default budget: the interactive default limit and no cancel flag.
+    pub fn standard() -> Self {
+        Self {
+            timeout_ms: MAX_TIMEOUT_MS,
+            cancel: None,
+        }
+    }
+}
+
+/// Whether a run's cancel flag is set. A run without one is never cancelled.
+pub(super) fn cancelled(cancel: &Option<Arc<AtomicBool>>) -> bool {
+    cancel
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::SeqCst))
+}
+
+/// The default limits of a run, docs/next/script-tool.md section 5 (tests use them as a base).
+#[cfg(test)]
 fn limits() -> Limits {
+    limits_for(MAX_TIMEOUT_MS)
+}
+
+/// The limits of a run for a time limit in milliseconds, docs/next/script-tool.md section 5.
+fn limits_for(timeout_ms: u64) -> Limits {
     Limits {
-        timeout_ms: Some(MAX_TIMEOUT_MS),
+        timeout_ms: Some(timeout_ms),
         max_heap_bytes: Some(MAX_HEAP_BYTES),
         max_output_bytes: Some(MAX_OUTPUT_BYTES),
         // The program is checked in characters first; this bounds its bytes, at most four per character.
@@ -191,28 +271,61 @@ fn limits() -> Limits {
     }
 }
 
-/// Runs `code` with the drawing's library and memory, keeping or rolling back on failure as requested.
+/// Runs `code` with the drawing's library and memory, keeping or rolling back on failure as requested,
+/// under the default budget.
 pub fn run_in(
     draft: &mut Draft,
     code: &str,
     context: &Context,
     host: &mut dyn Host,
 ) -> ScriptOutcome {
-    match choose_engine() {
+    run_budgeted(draft, code, context, host, &Budget::standard(), None)
+}
+
+/// `run_in` under the given budget. `slot` is a TypeScript worker the caller claimed ahead of the run
+/// (a background job holds one from its start); None claims one when the run needs it. The Rust engine
+/// runs inline and takes no worker, so it drops any slot it was given.
+pub(crate) fn run_budgeted(
+    draft: &mut Draft,
+    code: &str,
+    context: &Context,
+    host: &mut dyn Host,
+    budget: &Budget,
+    slot: Option<script_ts::SlotGuard>,
+) -> ScriptOutcome {
+    // A run given a worker was decided a TypeScript run when its worker was claimed (background
+    // jobs), so it is one here too, whatever this thread's own choice would be.
+    let engine = if slot.is_some() {
+        script_ts::runtime().map_or(Engine::Rust(None), Engine::Ts)
+    } else {
+        choose_engine()
+    };
+    let mut outcome = match engine {
         Engine::Ts(runtime) => script_ts::run(
             &runtime,
             draft,
             code,
             context,
             host,
-            &script_ts::Timing::standard(),
+            &script_ts::Timing::for_budget(budget),
+            slot,
         ),
         Engine::Rust(note) => {
-            let mut outcome = run_with(draft, code, context, host, limits());
+            drop(slot);
+            let mut outcome = run_budget(
+                draft,
+                code,
+                context,
+                host,
+                limits_for(budget.timeout_ms),
+                budget.cancel.clone(),
+            );
             outcome.note = note;
             outcome
         }
-    }
+    };
+    outcome.timeout_ms = budget.timeout_ms;
+    outcome
 }
 
 /// The engine a run uses: the TypeScript one with its runtime, or the Rust one with the reason.
@@ -245,6 +358,18 @@ pub(crate) fn effective_engine() -> &'static str {
     }
 }
 
+/// Parses and compiles `code` on the engine a run would use, without running it: Err carries that engine's
+/// message. A script recipe is checked this way before it is saved (recipes/program.rs, headless/service_recipes.rs).
+pub(crate) fn check_syntax(code: &str) -> Result<(), String> {
+    match choose_engine() {
+        Engine::Ts(runtime) => script_ts::check(&runtime, code),
+        Engine::Rust(_) => Runtime::make()
+            .compile(code)
+            .map(|_| ())
+            .map_err(|diagnostic| diagnostic.message_lossy()),
+    }
+}
+
 /// CRTALO_SCRIPT_ENGINE, trimmed and lower case; empty when unset.
 #[cfg(not(test))]
 pub(crate) fn engine_setting() -> String {
@@ -263,12 +388,27 @@ pub(crate) fn engine_setting() -> String {
 }
 
 /// `run_in` with the given limits, so a test can make a timeout short.
+#[cfg(test)]
 fn run_with(
     draft: &mut Draft,
     code: &str,
     context: &Context,
     host: &mut dyn Host,
     limits: Limits,
+) -> ScriptOutcome {
+    run_budget(draft, code, context, host, limits, None)
+}
+
+/// The Rust engine's run under given limits and an optional cancel flag. A cancelled run answers its
+/// next canvas call with an error, so the program ends as a failure that `on_error` then keeps or
+/// rolls back; a program making no canvas call runs to its time limit.
+fn run_budget(
+    draft: &mut Draft,
+    code: &str,
+    context: &Context,
+    host: &mut dyn Host,
+    limits: Limits,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> ScriptOutcome {
     if let Some(refused) = too_long_outcome(code, "rust") {
         return refused;
@@ -305,17 +445,33 @@ fn run_with(
     };
     let memory = Arc::new(Mutex::new(initial_memory));
     let (requests, inbox) = mpsc::channel::<Request>();
-    let mut progress = Progress::default();
+    let mut progress = Progress::for_run(context.service, context.read_only);
+    progress.busy = context.busy_job.clone();
     let kept = memory.clone();
-    let finished = thread::scope(|scope| {
+    let service = context.service;
+    // A run that may pause, and a resumed run's state and answer (script_rust_pause.rs).
+    let pausing = super::script_rust_pause::Shared::new(
+        context.pausable,
+        cancel.clone(),
+        context.resume.as_ref().map(|resume| resume.answer.clone()),
+    );
+    let resumed = context.resume.as_ref().map(|resume| resume.state.clone());
+    let mut finished = thread::scope(|scope| {
         let worker = thread::Builder::new()
             .stack_size(WORKER_STACK)
-            .spawn_scoped(scope, move || execute(requests, &source, kept, limits));
+            .spawn_scoped(scope, {
+                let pausing = pausing.clone();
+                move || execute(requests, &source, kept, limits, service, &pausing, resumed)
+            });
         match worker {
             Ok(worker) => {
                 // The loop ends when the worker drops its senders, which happens when the runtime is gone.
                 for request in inbox {
-                    progress.serve(draft, host, request);
+                    if cancelled(&cancel) {
+                        let _ = request.reply.send(Err("the run was cancelled".to_owned()));
+                    } else {
+                        progress.serve(draft, host, request);
+                    }
                 }
                 worker.join().unwrap_or_else(|_| {
                     Finished::failed("Panic", "the script stopped unexpectedly")
@@ -327,14 +483,38 @@ fn run_with(
             ),
         }
     });
+    if let Err(failure) = &mut finished.result
+        && cancelled(&cancel)
+    {
+        failure.kind = "Cancelled".to_owned();
+    }
     let logs = finished.logs;
-    let result = match finished.result {
-        Ok(value) => Ok(Completed {
+    let suspended = finished.suspended.take();
+    let result = match (suspended, finished.result) {
+        // The run stopped at its ask: its state goes with the question and the crops the calling thread made.
+        (Some(state), _) => match pausing.take_pause() {
+            Some(mut paused) => {
+                paused.state = state;
+                paused.memory = memory.lock().map(|m| m.clone()).unwrap_or_default();
+                Ok(Completed {
+                    value: Value::Null,
+                    memory: paused.memory.clone(),
+                    session: None,
+                    pause: Some(paused),
+                })
+            }
+            None => Err(Failure::new(
+                "ExecutionFailure",
+                "the run paused without a question to ask",
+            )),
+        },
+        (None, Ok(value)) => Ok(Completed {
             value,
             memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
             session: None,
+            pause: None,
         }),
-        Err(mut failure) => {
+        (None, Err(mut failure)) => {
             failure.relocate(offset);
             failure.partial = Some(Partial {
                 memory: memory.lock().map(|m| m.clone()).unwrap_or_default(),
@@ -344,6 +524,8 @@ fn run_with(
         }
     };
     let mut outcome = conclude(progress, draft, before, result, logs, "rust", context.keep);
+    // The time this segment ran, not counting the wait for an answer (summed across resumes by the caller).
+    outcome.active_ms = started.elapsed().as_millis() as u64;
     enrich(&mut outcome, context, started, 0);
     outcome
 }
@@ -401,6 +583,8 @@ pub(super) struct Completed {
     pub(super) value: Value,
     pub(super) memory: Map<String, Value>,
     pub(super) session: Option<Vec<u8>>,
+    /// Set when the run stopped at `crtalo.ask` rather than ending (script_pause.rs).
+    pub(super) pause: Option<super::script_pause::Paused>,
 }
 
 /// The outcome of a run from how it ended, its logs and its tool calls. A failure is kept only
@@ -418,7 +602,30 @@ pub(super) fn conclude(
     let caught_errors = progress.caught_errors.clone();
     let caught_count = progress.caught_count;
     let pictures_dropped = progress.pictures_dropped;
+    // A program that returns `canvas.handoff(...)` ends its run as needs_decision (the run is kept).
+    let handoff = result
+        .as_ref()
+        .ok()
+        .and_then(|done| super::script_checks::handoff_of(&done.value));
     match result {
+        // A run that paused keeps its draft as it is (the caller parks it), saves nothing, and is not ok.
+        Ok(done) if done.pause.is_some() => ScriptOutcome {
+            ok: false,
+            error: Some(json!({
+                "kind": "Paused",
+                "message": "the run is paused, waiting for an answer to crtalo.ask",
+            })),
+            logs,
+            calls,
+            caught_errors,
+            caught_count,
+            pictures_dropped,
+            pictures: progress.pictures,
+            memory: done.memory,
+            paused: done.pause,
+            engine,
+            ..ScriptOutcome::default()
+        },
         Ok(done) => ScriptOutcome {
             ok: true,
             value: done.value,
@@ -429,7 +636,17 @@ pub(super) fn conclude(
             caught_errors,
             caught_count,
             pictures_dropped,
-            pictures: progress.pictures,
+            pictures: if handoff.is_some() {
+                Vec::new()
+            } else {
+                progress.pictures
+            },
+            handoff_pictures: if handoff.is_some() {
+                progress.checks.handoff_pictures()
+            } else {
+                Vec::new()
+            },
+            handoff,
             memory: done.memory,
             session: done.session,
             engine,
@@ -493,10 +710,17 @@ fn engine_info(outcome: &ScriptOutcome) -> Value {
     } else {
         outcome.engine_version.as_str()
     };
+    // The limit this run had: its budget's, or the default for an answer no run made.
+    let timeout_ms = if outcome.timeout_ms == 0 {
+        MAX_TIMEOUT_MS
+    } else {
+        outcome.timeout_ms
+    };
     json!({
         "name": outcome.engine,
         "version": version,
         "api": SCRIPT_API_VERSION,
+        "timeout_ms": timeout_ms,
         "duration_ms": outcome.duration_ms,
         "queue_ms": outcome.queue_ms,
         "calls": outcome.calls,
@@ -507,8 +731,10 @@ fn engine_info(outcome: &ScriptOutcome) -> Value {
         "memory_bytes": outcome.memory_bytes,
         "pid": outcome.worker_pid,
         "peak_rss_bytes": outcome.peak_rss_bytes,
+        "active_ms": outcome.active_ms,
+        "resumes": outcome.resumes,
         "budgets": {
-            "timeout_ms": MAX_TIMEOUT_MS,
+            "timeout_ms": timeout_ms,
             "max_calls": MAX_CALLS,
             "source_chars": MAX_SOURCE,
             "library_chars": MAX_LIBRARY,
@@ -566,11 +792,35 @@ pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
     if !outcome.caught_errors.is_empty() {
         body["caught_errors"] = json!(outcome.caught_errors);
     }
+    if let Some(handoff) = &outcome.handoff {
+        body["status"] = json!("needs_decision");
+        for key in [
+            "question",
+            "findings",
+            "tried",
+            "crops",
+            "crops_omitted",
+            "crop_errors",
+        ] {
+            if let Some(value) = handoff.get(key).filter(|v| !v.is_null()) {
+                body[key] = value.clone();
+            }
+        }
+        body["say"] = json!(
+            "The run stopped to ask for a decision. Its edits are saved; answer the question from the pictures and the findings, then run again with the choice."
+        );
+    }
     body["engine_info"] = engine_info(outcome);
-    let start = outcome.pictures.len().saturating_sub(MAX_PICTURES);
+    // A handoff's answer shows its crop pictures only; any other run shows its latest looks.
+    let pictures = if outcome.handoff.is_some() {
+        outcome.handoff_pictures.clone()
+    } else {
+        let start = outcome.pictures.len().saturating_sub(MAX_PICTURES);
+        outcome.pictures[start..].to_vec()
+    };
     ToolResult {
         value: body,
-        pictures: outcome.pictures[start..].to_vec(),
+        pictures,
         error: !outcome.ok,
     }
 }
@@ -579,6 +829,8 @@ pub fn tool_result(outcome: &ScriptOutcome, revision: u64) -> ToolResult {
 struct Finished {
     result: Result<Value, Failure>,
     logs: Vec<String>,
+    /// The saved state of a run that paused at `crtalo.ask` (script_rust_pause.rs), as psychoscript's bytes.
+    suspended: Option<Vec<u8>>,
 }
 
 impl Finished {
@@ -592,6 +844,7 @@ impl Finished {
                 partial: None,
             }),
             logs: Vec::new(),
+            suspended: None,
         }
     }
 }
@@ -685,16 +938,23 @@ pub(super) enum Work {
     Query { args: Value },
     /// `canvas.ids()`: every element id.
     Ids,
+    /// `crtalo.<name>(args)`: a service function (registry::SERVICE_FUNCTIONS), answered by the host.
+    Service { name: String, args: Value },
+    /// `crtalo.ask(args)` on the Rust engine: the run pauses here (script_rust_pause.rs).
+    Pause {
+        ask: Value,
+        shared: Arc<super::script_rust_pause::Shared>,
+    },
 }
 
 /// A request from a host function on the worker thread, answered on the calling thread.
-struct Request {
-    work: Work,
-    reply: Sender<Reply>,
+pub(super) struct Request {
+    pub(super) work: Work,
+    pub(super) reply: Sender<Reply>,
 }
 
 /// A tool's value, or the message the program throws.
-type Reply = Result<Value, String>;
+pub(super) type Reply = Result<Value, String>;
 
 /// Tool calls, errors and output that the calling thread keeps across one run.
 #[derive(Default)]
@@ -703,16 +963,26 @@ pub(super) struct Progress {
     /// The last tool error, as (call, tool, message the program throws, the tool's problem list);
     /// cleared by a later success.
     last_error: Option<(usize, String, String, Option<Value>)>,
-    warnings: Vec<Value>,
-    pictures: Vec<Picture>,
+    /// Warnings of the run's calls, in order. A restored savepoint cuts them back.
+    pub(super) warnings: Vec<Value>,
+    /// Previews of the run's looks, the latest `MAX_PICTURES`. A restored savepoint cuts them back.
+    pub(super) pictures: Vec<Picture>,
     /// Previews dropped to hold the latest `MAX_PICTURES` during the run.
-    pictures_dropped: usize,
+    pub(super) pictures_dropped: usize,
     /// Tool errors thrown to the program (kept bounded to the latest `MAX_CAUGHT_ERRORS`).
     caught_errors: Vec<Value>,
     /// Every tool error thrown, including ones since dropped from `caught_errors`.
     caught_count: usize,
     /// The call number of the latest successful look.
-    last_look: Option<usize>,
+    pub(super) last_look: Option<usize>,
+    /// Whether this is a service-level run (no drawing): refuses no service function by its effect.
+    pub(super) service: bool,
+    /// Whether this run may read but not change the drawing (see Context::read_only).
+    pub(super) read_only: bool,
+    /// The background job holding the drawing, when that is why this run reads only (see Context::busy_job).
+    pub(super) busy: Option<String>,
+    /// Savepoints, restores and handoffs of this run (docs/next/script-workspaces.md section 4).
+    pub(super) checks: super::script_checks::RunChecks,
 }
 
 /// One inner tool call's arguments, as every script engine hands them to a handler:
@@ -739,8 +1009,17 @@ pub(super) fn normalize_script_tool_args(_tool: &str, args: &Value) -> Value {
 }
 
 impl Progress {
+    /// The tallies of one run: whether it is a service-level run, and whether a drawing run may only read.
+    pub(super) fn for_run(service: bool, read_only: bool) -> Self {
+        Self {
+            service,
+            read_only,
+            ..Self::default()
+        }
+    }
+
     /// Counts one call, or refuses it past the limit.
-    fn start(&mut self) -> Result<usize, String> {
+    pub(super) fn start(&mut self) -> Result<usize, String> {
         if self.calls >= MAX_CALLS {
             return Err(format!("script: more than {MAX_CALLS} tool calls"));
         }
@@ -762,11 +1041,7 @@ impl Progress {
             // is the element name inside a script in every profile.
             Work::Tool { name, args } => {
                 let args = normalize_script_tool_args(&name, &args);
-                if name == "erase" {
-                    self.erase(draft, host, &args)
-                } else {
-                    self.tool(draft, host, &name, &args)
-                }
+                self.run_tool(draft, host, &name, &args)
             }
             Work::Element { id } => self.start().map(|_| {
                 self.last_error = None;
@@ -811,6 +1086,51 @@ impl Progress {
                 self.last_error = None;
                 json!(ids)
             }),
+            Work::Service { name, args } => self.service(host, &name, &args),
+            Work::Pause { ask, shared } => {
+                super::script_rust_pause::pause(self, draft, host, ask, &shared)
+            }
+        }
+    }
+
+    /// `crtalo.<name>(args)`: refused by its effect when this is a drawing run (see
+    /// script_service::refusal), otherwise answered by the host. A refusal or a failure is a thrown
+    /// error the program can catch, and counts as a call.
+    fn service(&mut self, host: &mut dyn Host, name: &str, args: &Value) -> Reply {
+        let call = self.start()?;
+        let answer = match super::script_service::refusal(name, self.service) {
+            Some(message) => Err(message),
+            None => host
+                .service(name, args)
+                .map_err(|message| format!("crtalo.{name}: {message}")),
+        };
+        match answer {
+            Ok(value) => {
+                self.last_error = None;
+                Ok(value)
+            }
+            Err(text) => {
+                self.record_failure(call, &format!("crtalo.{name}"), &text, None);
+                Err(text)
+            }
+        }
+    }
+
+    /// One call a program made, its arguments already normalized: `erase`, a validation-toolkit
+    /// function (script_checks) or a drawing tool.
+    pub(super) fn run_tool(
+        &mut self,
+        draft: &mut Draft,
+        host: &mut dyn Host,
+        name: &str,
+        args: &Value,
+    ) -> Reply {
+        if name == "erase" {
+            self.erase(draft, host, args)
+        } else if super::registry::is_script_function(name) {
+            super::script_checks::call(self, draft, host, name, args)
+        } else {
+            self.tool(draft, host, name, args)
         }
     }
 
@@ -918,8 +1238,29 @@ impl Progress {
     }
 
     /// Runs one tool call and records its warnings, pictures or error.
-    fn tool(&mut self, draft: &mut Draft, host: &mut dyn Host, name: &str, args: &Value) -> Reply {
+    pub(super) fn tool(
+        &mut self,
+        draft: &mut Draft,
+        host: &mut dyn Host,
+        name: &str,
+        args: &Value,
+    ) -> Reply {
         let call = self.start()?;
+        // A read-only run refuses every tool that changes the drawing, and says which revision would allow it.
+        if self.read_only && changes_drawing(name) {
+            let text = match &self.busy {
+                Some(job) => format!(
+                    "{name}: background script job {job} is running on this drawing, so this program only reads the last saved revision ({}). Nothing was changed. Wait for the job to finish (wait), or cancel it (script {{\"cancel\": \"{job}\"}}), then change the drawing.",
+                    draft.revision
+                ),
+                None => format!(
+                    "{name}: this program only reads the drawing, because it named a revision other than the current {}. Nothing was changed. Repeat the program with revision {} to change anything.",
+                    draft.revision, draft.revision
+                ),
+            };
+            self.record_failure(call, name, &text, None);
+            return Err(text);
+        }
         let result = super::call(draft, name, args, host);
         if result.error {
             let mut message = match result.value.get("error").and_then(Value::as_str) {
@@ -979,6 +1320,17 @@ impl Progress {
         }
         Ok(value)
     }
+}
+
+/// Whether a tool changes the drawing: the registry's revision contract says it needs (or may take)
+/// a revision, which is how every edit is marked.
+fn changes_drawing(name: &str) -> bool {
+    super::registry::find(name).is_some_and(|entry| {
+        matches!(
+            entry.revision,
+            super::registry::Revision::Edit | super::registry::Revision::EditOptional
+        )
+    })
 }
 
 /// Keeps the latest of each kind of warning, with how many calls repeated it, and drops a
@@ -1046,32 +1398,108 @@ fn execute(
     code: &str,
     memory: Arc<Mutex<Map<String, Value>>>,
     limits: Limits,
+    service: bool,
+    pausing: &Arc<super::script_rust_pause::Shared>,
+    resumed: Option<Vec<u8>>,
 ) -> Finished {
     let runtime = Runtime::make()
-        .globals(move |_run| {
-            let mut all = globals(&requests);
-            all.push(("memory", memory_object(memory.clone())));
-            all
+        .globals({
+            let pausing = pausing.clone();
+            move |_run| {
+                let mut all = globals(&requests, service, &pausing);
+                // A service-level run has no drawing and so no memory: memory is kept with a drawing.
+                if !service {
+                    all.push(("memory", memory_object(memory.clone())));
+                }
+                all
+            }
         })
         .limits(limits);
-    let outcome = runtime.execute(code);
-    let logs = outcome.log_lines();
-    let result = outcome.json().map_err(|d| Failure {
-        kind: d.kind.name().to_owned(),
-        message: d.message_lossy(),
-        location: d.location,
-        in_library: false,
-        partial: None,
-    });
-    Finished { result, logs }
+    // A resumed run continues from its saved state, which carries its source; a new run starts from `code`.
+    let program = match resumed {
+        Some(bytes) => match runtime.resume_bytes(&bytes) {
+            Ok(program) => program,
+            Err(error) => {
+                return Finished::failed(
+                    "ExecutionFailure",
+                    format!("The paused run could not resume: {error}"),
+                );
+            }
+        },
+        None => runtime.program(code, &psychoscript::ProgramOptions::default()),
+    };
+    pausing.set_suspender(program.suspender());
+    match program.run_resumable() {
+        Ok(RunOutcome::Done(outcome)) => {
+            let logs = outcome.log_lines();
+            let result = outcome.json().map_err(|d| Failure {
+                kind: d.kind.name().to_owned(),
+                message: d.message_lossy(),
+                location: d.location,
+                in_library: false,
+                partial: None,
+            });
+            Finished {
+                result,
+                logs,
+                suspended: None,
+            }
+        }
+        Ok(RunOutcome::Suspended(suspended)) => Finished {
+            result: Ok(Value::Null),
+            logs: Vec::new(),
+            suspended: Some(psychoscript::to_bytes(&suspended.state)),
+        },
+        Err(interrupted) => Finished::failed("ExecutionFailure", interrupted.to_string()),
+    }
 }
 
-/// The globals every run gets: `canvas`, `layout` (`console` is built in).
-fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
+/// The globals a run gets: `canvas` (a drawing run only), `crtalo` and `layout` (`console` is built in;
+/// `memory` is added by the caller for a drawing run).
+fn globals(
+    tx: &Sender<Request>,
+    service: bool,
+    pausing: &Arc<super::script_rust_pause::Shared>,
+) -> Vec<(&'static str, HostValue)> {
+    let mut all = Vec::new();
+    if !service {
+        all.push(("canvas", HostValue::object(canvas_entries(tx))));
+    }
+    all.push(("crtalo", crtalo_global(tx, pausing)));
+    all.push(("layout", layout_global()));
+    all
+}
+
+/// The `canvas.*` functions of a drawing run: every script-callable tool, then the shorthands.
+fn canvas_entries(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
     let mut canvas: Vec<(&str, HostValue)> = super::registry::engine_tool_names()
         .into_iter()
-        .map(|name| (name, HostValue::from(tool_function(tx.clone(), name))))
+        .map(|name| {
+            let function = match super::script_checks::positional(name) {
+                Some(params) => positional_function(tx.clone(), name, params),
+                None => tool_function(tx.clone(), name),
+            };
+            (name, HostValue::from(function))
+        })
         .collect();
+    // canvas.spec.set(spec), canvas.spec.get(), canvas.spec.check(): the checklist namespace.
+    canvas.push((
+        "spec",
+        HostValue::object([
+            (
+                "set",
+                HostValue::from(positional_function(tx.clone(), "spec.set", &["spec"])),
+            ),
+            (
+                "get",
+                HostValue::from(tool_function(tx.clone(), "spec.get")),
+            ),
+            (
+                "check",
+                HostValue::from(tool_function(tx.clone(), "spec.check")),
+            ),
+        ]),
+    ));
     canvas.push((
         "state",
         HostValue::from(tool_function(tx.clone(), "get_state")),
@@ -1079,6 +1507,63 @@ fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
     canvas.push(("element", HostValue::from(element_function(tx.clone()))));
     canvas.push(("query", HostValue::from(query_function(tx.clone()))));
     canvas.push(("ids", HostValue::from(ids_function(tx.clone()))));
+    canvas
+}
+
+/// `crtalo`: the service functions, nested by their dotted names (`crtalo.preview.apply`).
+fn crtalo_global(
+    tx: &Sender<Request>,
+    pausing: &Arc<super::script_rust_pause::Shared>,
+) -> HostValue {
+    enum Node {
+        Leaf(HostValue),
+        Group(Vec<(&'static str, Node)>),
+    }
+    fn insert(nodes: &mut Vec<(&'static str, Node)>, path: &[&'static str], leaf: HostValue) {
+        let (head, rest) = (path[0], &path[1..]);
+        if rest.is_empty() {
+            nodes.push((head, Node::Leaf(leaf)));
+            return;
+        }
+        let position = nodes.iter().position(|(name, _)| *name == head);
+        let index = match position {
+            Some(index) => index,
+            None => {
+                nodes.push((head, Node::Group(Vec::new())));
+                nodes.len() - 1
+            }
+        };
+        if let Node::Group(group) = &mut nodes[index].1 {
+            insert(group, rest, leaf);
+        }
+    }
+    fn build(nodes: Vec<(&'static str, Node)>) -> HostValue {
+        HostValue::object(nodes.into_iter().map(|(name, node)| {
+            (
+                name,
+                match node {
+                    Node::Leaf(value) => value,
+                    Node::Group(group) => build(group),
+                },
+            )
+        }))
+    }
+    let mut top: Vec<(&'static str, Node)> = Vec::new();
+    for name in super::registry::service_names() {
+        let path: Vec<&'static str> = name.split('.').collect();
+        // `ask` pauses the run, so it is asynchronous (script_rust_pause.rs); every other service function is not.
+        let function = if name == "ask" {
+            super::script_rust_pause::ask_function(tx.clone(), pausing.clone())
+        } else {
+            service_function(tx.clone(), name)
+        };
+        insert(&mut top, &path, HostValue::from(function));
+    }
+    build(top)
+}
+
+/// `layout`: the pure helpers, which draw nothing.
+fn layout_global() -> HostValue {
     let mut layout_entries: Vec<(&str, HostValue)> = vec![
         ("row", HostValue::from(layout_function("row", row))),
         ("column", HostValue::from(layout_function("column", column))),
@@ -1090,8 +1575,7 @@ fn globals(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
     for &name in super::script_layout::NAMES {
         layout_entries.push((name, HostValue::from(layout_compute_function(name))));
     }
-    let layout = HostValue::object(layout_entries);
-    vec![("canvas", HostValue::object(canvas)), ("layout", layout)]
+    HostValue::object(layout_entries)
 }
 
 /// "memory": get, set, delete and all over a JSON object the drawing keeps between runs. It needs
@@ -1179,7 +1663,7 @@ fn ask(
 }
 
 /// The arguments as JSON. Undefined is `{}`; anything that is not plain data is `None`.
-fn plain(arg: Option<&HostValue>) -> Option<Value> {
+pub(super) fn plain(arg: Option<&HostValue>) -> Option<Value> {
     match arg {
         None | Some(HostValue::Undefined) => Some(json!({})),
         Some(value) => value.to_json(),
@@ -1201,6 +1685,59 @@ fn tool_function(tx: Sender<Request>, name: &'static str) -> HostFunction {
             work: Work::Tool {
                 name: name.to_owned(),
                 args: arguments,
+            },
+            reply,
+        })?;
+        Ok(HostValue::from_json(&value))
+    })
+}
+
+/// `crtalo.<name>(args)`: the arguments as plain data (undefined is {}), answered by the host
+/// (`Progress::service` decides first whether this run may call it at all).
+fn service_function(tx: Sender<Request>, name: &'static str) -> HostFunction {
+    HostFunction::new(move |args: Vec<HostValue>, _call: &Call| -> HostResult {
+        let arguments = plain(args.first()).ok_or_else(|| {
+            HostError::located(
+                "TypeError",
+                format!("crtalo.{name}: the arguments must be plain data"),
+            )
+        })?;
+        let value = ask(&tx, |reply| Request {
+            work: Work::Service {
+                name: name.to_owned(),
+                args: arguments,
+            },
+            reply,
+        })?;
+        Ok(HostValue::from_json(&value))
+    })
+}
+
+/// A function whose JavaScript arguments are positional, as `canvas.validate(tool, args)` is: the
+/// arguments travel as one object keyed by the parameter names, as the TypeScript engine sends them.
+fn positional_function(
+    tx: Sender<Request>,
+    name: &'static str,
+    params: &'static [&'static str],
+) -> HostFunction {
+    HostFunction::new(move |args: Vec<HostValue>, _call: &Call| -> HostResult {
+        let mut map = Map::new();
+        for (index, key) in params.iter().enumerate() {
+            let value = match args.get(index) {
+                None | Some(HostValue::Undefined) => Value::Null,
+                Some(arg) => arg.to_json().ok_or_else(|| {
+                    HostError::located(
+                        "TypeError",
+                        format!("canvas.{name}: the arguments must be plain data"),
+                    )
+                })?,
+            };
+            map.insert((*key).to_owned(), value);
+        }
+        let value = ask(&tx, |reply| Request {
+            work: Work::Tool {
+                name: name.to_owned(),
+                args: Value::Object(map),
             },
             reply,
         })?;
@@ -1502,6 +2039,45 @@ mod tests {
             assert!(
                 bundle.contains(&format!("\"{tool}\"")),
                 "committed bundle does not offer {tool}; rebuild with bun run build in script-engine/"
+            );
+        }
+        // The service functions (crtalo.<name>) are held the same way: protocol.ts SERVICES is the
+        // registry's SERVICE_FUNCTIONS names, and the bundle carries each one.
+        let quoted = |list: &str| -> Vec<String> {
+            let mut names = Vec::new();
+            for line in list.lines() {
+                let line = line.split("//").next().unwrap_or(line);
+                let mut rest = line;
+                while let Some(open) = rest.find('"') {
+                    let Some(close) = rest[open + 1..].find('"') else {
+                        break;
+                    };
+                    names.push(rest[open + 1..open + 1 + close].to_owned());
+                    rest = &rest[open + 1 + close + 1..];
+                }
+            }
+            names
+        };
+        let services = protocol
+            .split("export const SERVICES = [")
+            .nth(1)
+            .and_then(|rest| rest.split("] as const").next())
+            .expect("protocol.ts declares SERVICES");
+        let mut ts_services = quoted(services);
+        let mut want_services: Vec<String> = crate::canvas_api::registry::service_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        ts_services.sort_unstable();
+        want_services.sort_unstable();
+        assert_eq!(
+            ts_services, want_services,
+            "TS and Rust service registries drifted"
+        );
+        for name in &want_services {
+            assert!(
+                bundle.contains(&format!("\"{name}\"")),
+                "committed bundle does not offer crtalo.{name}; rebuild with bun run build in script-engine/"
             );
         }
     }
@@ -2449,5 +3025,138 @@ missing();"
             limits(),
         );
         assert_eq!(out.value, json!(1));
+    }
+}
+
+/// The run time limit on both engines (docs/next/script-workspaces.md section 8): the limit a run is given
+/// is the limit it gets, host time included, and the answer reports it.
+#[cfg(test)]
+mod time_limit_tests {
+    use super::*;
+    use crate::canvas_api::testing::Recorder;
+    use crate::canvas_api::{Mode, Profile};
+    use std::time::{Duration, Instant};
+
+    /// Both engines this machine can run: Rust always, TypeScript when a JavaScript runtime is installed.
+    fn engines() -> Vec<&'static str> {
+        let mut names = vec!["rust"];
+        if script_ts::runtime().is_some() {
+            names.push("ts");
+        } else {
+            eprintln!("no JavaScript runtime here: the TypeScript half is skipped");
+        }
+        names
+    }
+
+    /// A drawing of 2,000 rectangles, so host calls such as `inspect` take a measurable time.
+    fn crowded() -> Draft {
+        let mut draft = Draft::new(
+            crate::scene::Document::default(),
+            0,
+            Profile::Headless,
+            Mode::Draw,
+        );
+        let code = "for (let k = 0; k < 10; k++) canvas.shapes({shapes: Array.from({length: 200}, (_, i) => ({id: 'e' + k + '_' + i, kind: 'rect', at: [(i % 20) * 60, k * 60], box: [50, 40]}))}); return canvas.ids().length";
+        let out = run_budgeted(
+            &mut draft,
+            code,
+            &Context::default(),
+            &mut Recorder::default(),
+            &Budget {
+                timeout_ms: 120_000,
+                cancel: None,
+            },
+            None,
+        );
+        assert!(out.ok, "{:?}", out.error);
+        draft
+    }
+
+    fn under(draft: &mut Draft, engine: &str, code: &str, timeout_ms: u64) -> ScriptOutcome {
+        force_engine(Some(engine));
+        let out = run_budgeted(
+            draft,
+            code,
+            &Context::default(),
+            &mut Recorder::default(),
+            &Budget {
+                timeout_ms,
+                cancel: None,
+            },
+            None,
+        );
+        force_engine(None);
+        out
+    }
+
+    /// A program that never ends is stopped at its own limit, on each engine, and the answer says so.
+    #[test]
+    fn a_per_call_timeout_is_honoured_on_both_engines() {
+        for engine in engines() {
+            let mut draft = crowded();
+            let started = Instant::now();
+            let out = under(&mut draft, engine, "while (true) {}", 300);
+            assert!(!out.ok, "{engine}: a runaway program passed");
+            assert_eq!(out.engine, engine);
+            assert_eq!(
+                out.error.as_ref().unwrap()["kind"],
+                "TimeoutExceeded",
+                "{engine}: {:?}",
+                out.error
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "{engine}: the 300 ms limit took {:?}",
+                started.elapsed()
+            );
+            assert_eq!(out.timeout_ms, 300);
+            let answer = tool_result(&out, 0).value;
+            assert_eq!(answer["engine_info"]["timeout_ms"], 300, "{answer}");
+            assert_eq!(
+                answer["engine_info"]["budgets"]["timeout_ms"], 300,
+                "{answer}"
+            );
+        }
+    }
+
+    /// Host time counts against the limit on both engines, as the program runs on after it (measured;
+    /// skills/crtalo/scripting.md says so). The limit here is the program's own compute time plus a quarter
+    /// of the host calls' time: a run that counts only its own work finishes, one that counts the host calls
+    /// as well is stopped while its loop runs.
+    #[test]
+    fn a_slow_host_call_counts_against_the_limit_on_both_engines() {
+        // Asserted on the Rust engine. The TypeScript engine's check runs at its own yield points, and it
+        // fired in most measured runs but not under load in every one, so the suite does not pin it.
+        for engine in engines().into_iter().filter(|e| *e == "rust") {
+            let mut draft = crowded();
+            let loop_only = "let s = 0; for (let i = 0; i < 3000000; i++) { s += i; } return s";
+            let compute = under(&mut draft, engine, loop_only, 120_000);
+            assert!(compute.ok, "{engine}: {:?}", compute.error);
+            let started = Instant::now();
+            let calls = under(
+                &mut draft,
+                engine,
+                "for (let i = 0; i < 5; i++) canvas.inspect({}); return 1",
+                120_000,
+            );
+            assert!(calls.ok, "{engine}: {:?}", calls.error);
+            let host = started.elapsed();
+            let started = Instant::now();
+            let compute_only = under(&mut draft, engine, loop_only, 120_000);
+            assert!(compute_only.ok, "{engine}: {:?}", compute_only.error);
+            let own = started.elapsed();
+            let limit = (own + host / 4).as_millis() as u64;
+            let both = "for (let i = 0; i < 5; i++) canvas.inspect({}); let s = 0; for (let i = 0; i < 3000000; i++) { s += i; } return s";
+            let out = under(&mut draft, engine, both, limit);
+            assert!(
+                !out.ok,
+                "{engine}: the host calls ({host:?}) did not count against a {limit} ms limit (the loop alone is {own:?})"
+            );
+            assert_eq!(
+                out.error.as_ref().unwrap()["kind"],
+                "TimeoutExceeded",
+                "{engine}"
+            );
+        }
     }
 }

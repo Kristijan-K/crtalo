@@ -1,0 +1,1137 @@
+# Script functions
+
+<!-- Generated from the registry by src/canvas_api/functions_doc.rs. Do not edit by hand: run CRTALO_REGEN_DOCS=1 cargo test --locked functions_md. -->
+
+Every drawing action is a JavaScript function inside a `script` call. `canvas.<name>(args)` takes the arguments of the tool it names (without `id` and `revision`); `crtalo.<name>(args)` opens, exports, lists and reads things outside a drawing; `layout.<name>(...)` does geometry and draws nothing. Each example runs as written on both script engines, except where its section says the test suite runs it another way. Three placeholders stand for values a reader supplies: `<drawing>` is a drawing id, `<preview_token>` is the token of a preview made on that drawing (see scripting.md), and `<import file>` is the path of a drawing file in the import folder.
+
+The sections are grouped as in the program: a drawing run (`canvas.*`) and a service-level run (`crtalo.*`) differ in what they may change, and the **Works in** line of each section says which. Read tools.md for each tool's arguments in full.
+
+## Registry parity
+
+Each row is one registry operation and the function or functions that call it. A row marked `not bound` names the reason, and the test fails for any operation missing from this table.
+
+| Registry operation | Kind | JavaScript | Works in | Effect |
+|---|---|---|---|---|
+| `canvas_open` | service | `crtalo.open` | service-level runs only: a drawing run refuses it | outside |
+| `import_copy` | service | `crtalo.import_copy` | service-level runs only: a drawing run refuses it | outside |
+| `get_state` | tool | `canvas.get_state` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
+| `draw` | tool | `canvas.draw` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
+| `fill` | tool | `canvas.fill` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
+| `letter` | tool | `canvas.letter` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
+| `shapes` | tool | `canvas.shapes` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
+| `diagram` | tool | `canvas.diagram` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
+| `look` | tool | `canvas.look` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
+| `revise` | tool | `canvas.revise` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
+| `edit_content` | tool | `canvas.edit_content` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
+| `place` | tool | `canvas.place` | headless drawing runs; editor agent runs; live window runs (draw, diagram) | edit |
+| `pins` | tool | `canvas.pins` | headless drawing runs; editor agent runs; live window runs (draw, annotate, diagram) | edit |
+| `scenes` | tool | `canvas.scenes` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
+| `picture` | tool | `canvas.picture` | headless drawing runs; editor agent runs; live window runs (draw) | edit |
+| `callouts` | tool | `canvas.callouts` | headless drawing runs; editor agent runs; live window runs (draw, annotate, diagram) | edit |
+| `stamps` | tool | `canvas.stamps`, `crtalo.stamps` | headless drawing runs; editor agent runs; live window runs (draw, diagram) | read |
+| `stamp_add` | service | `crtalo.stamp_add` | service-level runs only: a drawing run refuses it | outside |
+| `layout_align` | tool | `canvas.layout_align` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
+| `tidy` | tool | `canvas.tidy` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
+| `inspect` | tool | `canvas.inspect` | headless drawing runs; editor agent runs; live window runs (every mode) | read |
+| `timeline_edit` | tool | `canvas.timeline_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
+| `chart_edit` | tool | `canvas.chart_edit` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
+| `components` | tool | `canvas.components` | headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy) | edit |
+| `finish` | tool | `canvas.finish` | headless drawing runs; editor agent runs; live window runs (every mode) | edit |
+| `export` | service | `crtalo.export` | service-level runs only: a drawing run refuses it | outside |
+| `workspace` | service | `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status` | see each function's section | see each function's section |
+| `wait` | service | `crtalo.wait` | service-level runs and drawing runs | read |
+| `list` | service | `crtalo.list` | service-level runs and drawing runs | read |
+| `open_in_editor` | service | `crtalo.open_in_editor` | service-level runs only: a drawing run refuses it | outside |
+| `apply_preview` | service | `crtalo.preview.apply`, `crtalo.preview.discard` | service-level runs only: a drawing run refuses it | outside |
+| `create_drawing` | service | `crtalo.create_drawing` | service-level runs only: a drawing run refuses it | outside |
+| `get_drawing` | service | `crtalo.job` | service-level runs and drawing runs | read |
+| `generate_image` | tool | `canvas.generate_image` | editor agent runs | edit |
+| `read_skill` | service | `crtalo.skill` | service-level runs and drawing runs | read |
+| `set_mode` | tool | `canvas.set_mode` | editor agent runs | read |
+| `canvas_get_state` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.get_state`. | - | - |
+| `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
+| `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
+| `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
+| `script` | service | `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list` | see each function's section | see each function's section |
+| `tool_reference` | not bound | not bound: Its reference is canvas.help(), which reads the same schemas from inside a program. Replaced by `canvas.help`. | - | - |
+
+## canvas: drawing tools
+
+### `canvas.get_state`
+
+Read the frozen canvas: what you may change, what the person sees, selection, pointer, groups, slide preferences and elements.
+
+- Arguments: `detail` (string), `ids` (array), `limit` (integer), `offset` (integer), `pictures` (boolean), `projection` (string), `query` (object), `region` (array)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: read
+
+```js
+return canvas.state().canvas.total
+```
+
+### `canvas.draw`
+
+Draw pen strokes in order, in world coordinates.
+
+- Arguments: `behind` (string), `brush` (string), `color` (string), `group` (string), `hand` (string), `on` (string), `size` (number), `stage` (string), `strokes` (array, required)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: edit
+
+```js
+canvas.draw({ strokes: [{ group: 'tail', points: [[120, 300], [240, 180], [360, 300]], size: 3 }] }); return canvas.ids()
+```
+
+### `canvas.fill`
+
+Colour a drawn region: a group, stroke ids (open strokes must meet within 40 units) or an SVG path.
+
+- Arguments: `angle` (number), `color` (string), `d` (string), `element_id` (string), `fills` (array), `group` (string), `hand` (string), `opacity` (number), `points` (array), `region` (value), `size` (number), `stage` (string), `style` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: edit
+
+```js
+canvas.draw({ strokes: [{ group: 'box', points: [[100, 200], [220, 200], [220, 300], [100, 300]], closed: true }] }); canvas.fill({ region: ['box'], color: '#ffe08a' }); return canvas.ids()
+```
+
+### `canvas.letter`
+
+Editable handwritten text (font hand only; for typeset text use shapes kind text).
+
+- Arguments: `align` (string), `at` (array, required), `color` (string), `font` (string), `group` (string), `hand` (string), `on` (string), `size` (number), `stage` (string), `text` (string, required), `width` (number)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: edit
+
+```js
+canvas.letter({ text: 'Hello', at: [60, 260], size: 40, element_id: 'hello' }); return canvas.ids()
+```
+
+### `canvas.shapes`
+
+Editable shapes and bound arrows.
+
+- Arguments: `arrows` (array), `on` (string), `shapes` (array)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: edit
+
+```js
+canvas.shapes({ shapes: [{ id: 'box', kind: 'rect', at: [60, 260], box: [160, 80], label: 'Box' }], arrows: [{ id: 'go', from: 'left', to: 'box' }] }); return canvas.ids()
+```
+
+### `canvas.diagram`
+
+Edit ERD fields, lane membership and swimlane order atomically.
+
+- Arguments: `lanes` (array), `parents` (array), `tables` (array)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: edit
+
+```js
+canvas.shapes({ shapes: [{ id: 'users', kind: 'erd_table', at: [40, 200], label: 'Users', fields: [{ id: 'pk', name: 'id', type: 'uuid', key: 'PK' }] }] }); canvas.diagram({ tables: [{ id: 'users', title: 'Users', fields: [{ id: 'pk', name: 'id', type: 'uuid', key: 'PK' }, { name: 'email', type: 'text' }] }] }); return canvas.ids()
+```
+
+### `canvas.look`
+
+See the drawing after the contour, before finishing.
+
+- Arguments: `before` (value), `beside` (string), `columns` (integer), `compare` (string), `contact_sheet` (boolean), `crop` (value), `crops` (array), `grid` (boolean), `highlight` (value), `highlight_changed` (boolean), `highlight_color` (string), `highlight_width` (integer), `ids` (array), `max_bytes` (integer), `max_px` (integer), `problems` (value), `scale` (number), `scenes` (array), `size` (array), `theme` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: read
+
+```js
+canvas.look({ crop: 'drawing' }); return canvas.ids()
+```
+
+_Run on a drawing draft by the test suite: Its picture is rendered by the renderer child, so the suite runs it on a draft with the test host's picture._
+
+### `canvas.revise`
+
+Change parts without resending the rest.
+
+- Arguments: `back` (array), `backward` (array), `boolean` (array), `delete` (array), `duplicate` (array), `flip` (array), `forward` (array), `front` (array), `group` (array), `hide` (array), `lock` (array), `match` (array), `move` (array), `recolor` (array), `replace` (array), `rotate` (array), `scale` (array), `show` (array), `style` (array), `ungroup` (array), `unlock` (array)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: edit
+
+```js
+canvas.revise({ move: [{ ids: ['left'], by: [20, 0] }] }); return canvas.ids()
+```
+
+### `canvas.edit_content`
+
+Edit the text of Markdown cards, code cards and ordinary tables in place.
+
+- Arguments: `edits` (array, required), `summary` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)
+- Effect: edit
+
+```js
+canvas.place({ markdown: '# Title', at: [40, 200], box: [300, 160], element_id: 'note' }); canvas.edit_content({ edits: [{ id: 'note', markdown: '# New title' }] }); return canvas.ids()
+```
+
+### `canvas.place`
+
+Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy) or import on the canvas.
+
+- Arguments: `alt` (string), `at` (array), `box` (value), `chart` (value), `code` (string), `colors` (object), `compose` (string), `element_id` (string), `excalidraw` (string), `group` (string), `hand` (string), `highlight` (array), `image` (value), `lang` (string), `markdown` (string), `mermaid` (string), `openapi` (string), `plain` (boolean), `sql` (string), `stamp` (string), `svg` (string), `table` (string), `timeline` (string), `title` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram)
+- Effect: edit
+
+```js
+canvas.place({ markdown: '# Notes', at: [40, 200], box: [300, 160] }); return canvas.ids()
+```
+
+### `canvas.pins`
+
+Numbered pins on anything: a picture, code card, table, shape or the canvas.
+
+- Arguments: `pins` (array), `renumber` (array)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, annotate, diagram)
+- Effect: edit
+
+```js
+canvas.pins({ pins: [{ at: [200, 200], note: 'Check this' }] }); return canvas.ids()
+```
+
+### `canvas.scenes`
+
+Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported.
+
+- Arguments: `aspect` (number), `delete` (array), `order` (array), `set` (array), `slides` (object), `suggest` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)
+- Effect: edit
+
+```js
+canvas.scenes({ set: [{ id: 'overview', at: [0, 0], box: [600, 400], label: 'Overview' }] }); return canvas.ids()
+```
+
+### `canvas.picture`
+
+Picture tool actions on one picture, in draw mode only.
+
+- Arguments: `action` (string, required), `on` (boolean), `picture` (string, required), `rect` (array)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw)
+- Effect: edit
+
+```js
+const p = canvas.place({ image: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', at: [40, 200], box: [120, 120] }); canvas.picture({ picture: p.ids[0], action: 'spotlight', rect: [40, 200, 60, 60] }); return canvas.ids()
+```
+
+### `canvas.callouts`
+
+Callouts on anything: an arrow from a spot on a picture, code line, table row, shape or the canvas to a note box placed beside it automatically, or to another element such as a screenshot.
+
+- Arguments: `callouts` (array, required)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, annotate, diagram)
+- Effect: edit
+
+```js
+canvas.callouts({ callouts: [{ on: 'left', at: [1, 0.5], note: 'Start here' }] }); return canvas.ids()
+```
+
+### `canvas.stamps`
+
+List the saved stamps by name, size, kind (image, shape or drawing), detail and palette, to place with place {"stamp":"name"}.
+
+- Arguments: none
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram)
+- Effect: read
+
+```js
+return canvas.stamps({})
+```
+
+### `canvas.layout_align`
+
+Line elements up exactly: snap to the grid, place them in a row or column with equal gaps, align their edges or centres, or distribute them evenly.
+
+- Arguments: `gap` (number), `ids` (array, required), `mode` (string, required)
+- Works in: headless drawing runs; editor agent runs; live window runs (diagram, tidy)
+- Effect: edit
+
+```js
+canvas.layout_align({ ids: ['left', 'right'], mode: 'top' }); return canvas.ids()
+```
+
+### `canvas.tidy`
+
+Deterministic Tidy (the app's Region Tidy, not AI Tidy): snap to the grid, level nearly aligned boxes, space rows/columns of three or more, and straighten nearly straight loose connectors.
+
+- Arguments: `ids` (array), `region` (array)
+- Works in: headless drawing runs; editor agent runs; live window runs (diagram, tidy)
+- Effect: edit
+
+```js
+canvas.tidy({ ids: ['left', 'right'] }); return canvas.ids()
+```
+
+### `canvas.inspect`
+
+Deterministic quality check of the whole drawing: clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, connector crossings, tight or uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail that vanishes at export size.
+
+- Arguments: `codes` (array), `export_height` (integer), `export_width` (integer), `ids` (array), `limit` (integer), `min_severity` (string), `offset` (integer), `region` (array), `theme` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: read
+
+```js
+return canvas.inspect({ min_severity: 'blocking' }).summary
+```
+
+### `canvas.timeline_edit`
+
+Edit a timeline's lanes, tracks and events in place; keeps its id, box and arrows.
+
+- Arguments: `element_id` (string, required), `ops` (array), `source` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)
+- Effect: edit
+
+```js
+const p = canvas.place({ timeline: 'timeline\nlane work Work\ntrack ana #e03131 Ana\n2008 start ana work First job', at: [40, 200] }); canvas.timeline_edit({ element_id: p.ids[0], ops: [{ op: 'add_event', statement: '2012 event ana Promotion' }] }); return canvas.ids()
+```
+
+### `canvas.chart_edit`
+
+Edit a chart's type, data, series and options in place; keeps its id, box and arrows.
+
+- Arguments: `element_id` (string, required), `ops` (array), `source` (value)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)
+- Effect: edit
+
+```js
+canvas.place({ chart: { type: 'bar', categories: ['A', 'B'], series: [{ name: 'Sales', values: [3, 5] }] }, at: [40, 200], box: [400, 300], element_id: 'chart' }); canvas.chart_edit({ element_id: 'chart', ops: [{ op: 'set_value', series: 'Sales', category: 'A', value: 4 }] }); return canvas.ids()
+```
+
+### `canvas.components`
+
+Reusable masters, linked instances, parameters, ports, tokens, named styles and the shared library.
+
+- Arguments: `align` (string), `at` (array), `conflict` (string), `corner_radius` (number), `dash` (string), `element_id` (string), `end` (string), `fill` (string), `fill_style` (string), `font` (string), `font_size` (number), `ids` (array), `kind` (string), `library` (object), `master` (string), `masters` (array), `name` (string), `new_name` (string), `old` (string), `op` (string, required), `opacity` (number), `parameters` (array), `params` (object), `port` (string), `preview` (boolean), `replace` (boolean), `stroke` (string), `stroke_width` (number), `style` (string), `target` (string), `template_id` (string), `text` (string), `text_color` (string), `value` (value)
+- Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram, tidy)
+- Effect: edit
+
+```js
+return canvas.components({ op: 'list' })
+```
+
+### `canvas.finish`
+
+Final check: colours asked for, size, off-page strokes, whether you looked, and the quality inspector's blocking findings (clipped text, meaningful overlaps, blank result).
+
+- Arguments: `accept` (array), `summary` (string)
+- Works in: headless drawing runs; editor agent runs; live window runs (every mode)
+- Effect: edit
+
+```js
+canvas.shapes({ shapes: [{ id: 'title', kind: 'text', at: [40, 40], box: [300, 60], label: 'Title' }] }); return canvas.finish({ summary: 'Title added' })
+```
+
+### `canvas.generate_image`
+
+Generate or edit a raster image with an image model (e.g.
+
+- Arguments: `alt` (string), `aspect` (string), `at` (array), `box` (value), `group` (string), `images` (array), `model` (string), `place` (boolean), `prompt` (string, required), `resolution` (string)
+- Works in: editor agent runs
+- Effect: edit
+
+```js
+return canvas.generate_image({ prompt: 'a cat' })
+```
+
+_Not run by the test suite: Only the editor agent's run may generate an image, and a headless drawing refuses it. The test environment has no image model. The editor's scoped runner tests (`scoped_script.rs`) run it with a test picture._
+
+### `canvas.set_mode`
+
+Switch the working mode: draw for pen strokes and picture crop or redact, diagram for shapes and arrows, annotate for marks over pictures, tidy to clean up.
+
+- Arguments: `mode` (string, required)
+- Works in: editor agent runs
+- Effect: read
+
+```js
+return canvas.set_mode({ mode: 'diagram' })
+```
+
+_Not run by the test suite: Only the editor agent's run and live runs may change the working mode, and a headless drawing refuses it. No test runs it yet: the scoped runner's tests cover its gates, not this function._
+
+### `canvas.auto_layout`
+
+Deterministic layout engines: flow, graph (LR dependency, cycles ok), tree/mindmap, radial, swimlane, erd, sequence, grid or masonry.
+
+- Arguments: `at` (array), `columns` (integer), `direction` (string), `gap` (number), `h_gap` (number), `ids` (array), `kind` (string), `preview` (boolean), `region` (array), `root` (string), `route_connectors` (boolean), `scope` (string), `v_gap` (number), `width` (number)
+- Works in: headless drawing runs; editor agent runs; live window runs (diagram, tidy)
+- Effect: edit
+
+```js
+canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [0, 0], box: [120, 60] }, { id: 'b', kind: 'rect', at: [300, 200], box: [120, 60] }], arrows: [{ id: 'ab', from: 'a', to: 'b' }] }); return canvas.auto_layout({ preview: true, kind: 'graph' })
+```
+
+## canvas: shorthands
+
+### `canvas.erase`
+
+Deletes elements by id, by group, or every element inside a rectangle.
+
+- Arguments: as the tool it names, or none
+- Works in: drawing runs (headless, editor and live)
+- Effect: edit
+
+```js
+canvas.erase({ ids: ['left'] }); return canvas.ids()
+```
+
+### `canvas.state`
+
+The drawing's state, as canvas.get_state gives it (the summary unless asked).
+
+- Arguments: as the tool it names, or none
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+return canvas.state().canvas.total
+```
+
+### `canvas.element`
+
+One element by id, or null.
+
+- Arguments: as the tool it names, or none
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+return canvas.element('left') !== null
+```
+
+### `canvas.ids`
+
+Every element id.
+
+- Arguments: as the tool it names, or none
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+return canvas.ids()
+```
+
+### `canvas.query`
+
+Elements matching filters such as kind, group, text or region.
+
+- Arguments: as the tool it names, or none
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+return canvas.query({ kind: 'rect', projection: 'ids' })
+```
+
+## canvas: checks, corrections and handoff
+
+### `canvas.savepoint`
+
+Marks the run's draft; returns an id for restore and diff. Lives only in this run.
+
+- Arguments: a savepoint id from canvas.savepoint
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+const sp = canvas.savepoint(); canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.restore(sp); return canvas.diff(sp)
+```
+
+### `canvas.restore`
+
+Puts the draft back to a savepoint of this run (later savepoints are dropped); the run goes on.
+
+- Arguments: a savepoint id from canvas.savepoint
+- Works in: drawing runs (headless, editor and live)
+- Effect: edit
+
+```js
+const sp = canvas.savepoint(); canvas.erase({ ids: ['right'] }); canvas.restore(sp); return canvas.ids()
+```
+
+### `canvas.diff`
+
+Element ids added, modified and deleted since a savepoint: { added, modified, deleted }.
+
+- Arguments: a savepoint id from canvas.savepoint
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+const sp = canvas.savepoint(); canvas.shapes({ shapes: [{ id: 'extra', kind: 'rect', at: [40, 200], box: [120, 60] }] }); return canvas.diff(sp)
+```
+
+### `canvas.applyFixes`
+
+Applies the fix each inspect finding carries; options.codes limits it. A failing fix does not stop the rest.
+
+- Arguments: the findings of canvas.inspect, and options `{codes}`
+- Works in: drawing runs (headless, editor and live)
+- Effect: edit
+
+```js
+canvas.shapes({ shapes: [{ id: 'tiny', kind: 'rect', at: [40, 200], box: [160, 30], label: 'Quarterly results', font_size: 40 }] }); const r = canvas.inspect({ min_severity: 'blocking' }); return canvas.applyFixes(r.findings, { codes: ['text_clipped'] })
+```
+
+### `canvas.score`
+
+One number for the drawing's findings (lower is better), with counts by code and severity.
+
+- Arguments: options `{weights}`
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+return canvas.score({ weights: { blocking: 10, warning: 2 } }).score
+```
+
+### `canvas.expect`
+
+Declarative checks: ids_exist, arrow, no_codes, inside, colours_used, label_contains. Returns { passed, checks }.
+
+- Arguments: `checks`, a list of checks
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+return canvas.expect({ checks: [{ check: 'ids_exist', ids: ['left', 'right'] }] }).passed
+```
+
+### `canvas.spec.set`
+
+Saves a checklist (the expect format) with the drawing. finish refuses until it passes; null clears it.
+
+- Arguments: `checks`, a list of checks
+- Works in: drawing runs (headless, editor and live)
+- Effect: edit
+
+```js
+canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['left'] }] }); return canvas.spec.check().passed
+```
+
+### `canvas.spec.get`
+
+The saved checklist, or null.
+
+- Arguments: none
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['left'] }] }); return canvas.spec.get()
+```
+
+### `canvas.spec.check`
+
+Runs the saved checklist now: { passed, checks }.
+
+- Arguments: none
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+canvas.spec.set({ checks: [{ check: 'ids_exist', ids: ['left'] }] }); return canvas.spec.check().passed
+```
+
+### `canvas.graph`
+
+The diagram as nodes, edges, open and broken connectors, orphans, cycles and components.
+
+- Arguments: none
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+const g = canvas.graph(); return { orphans: g.orphans, cycles: g.cycles }
+```
+
+### `canvas.texts`
+
+Every label and text with its element id and box, for completeness and spelling checks.
+
+- Arguments: none
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+return canvas.texts().map(t => t.text)
+```
+
+### `canvas.pixels`
+
+Image statistics of a crop, without a picture: ink coverage and bounds, colours, blank areas, contrast.
+
+- Arguments: `crop` (and optional `max_px`)
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+return canvas.pixels({ crop: 'drawing' }).coverage
+```
+
+_Run on a drawing draft by the test suite: It measures a rendered picture, so the suite runs it on a draft with the test host's picture._
+
+### `canvas.handoff`
+
+Return it from the program to end the run as needs_decision, with a question, findings, what was tried and crop pictures.
+
+- Arguments: `question`, and optionally `crops`, `findings` and `tried`
+- Works in: drawing runs (headless, editor and live)
+- Effect: ends run
+
+```js
+return canvas.handoff({ question: 'Shrink the labels, or widen the page?', findings: [], tried: ['wrap at three lines'] })
+```
+
+### `canvas.validate`
+
+Dry-runs one tool call's arguments on a copy of the draft: { ok, problems, warnings }. Changes nothing.
+
+- Arguments: a tool name and its arguments
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+return canvas.validate('shapes', { shapes: [{ id: 'probe', kind: 'rect', at: [0, 0], box: [80, 40] }] }).ok
+```
+
+### `canvas.help`
+
+help() lists the functions; help('name') gives a tool's arguments and an example.
+
+- Arguments: an optional tool or function name
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+return canvas.help('shapes').name
+```
+
+## crtalo: services
+
+### `crtalo.open`
+
+Start a drawing, or continue one by id (size then resizes its page).
+
+- Arguments: `accept_external` (boolean), `brief` (string), `external_digest` (string), `file` (string), `folder` (string), `id` (string), `live` (boolean), `mode` (string), `paper` (string), `revision` (integer), `scope` (value), `size` (array), `theme` (string), `title` (string), `wait` (boolean), `window` (string)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.open({ title: 'Fox', brief: 'an orange fox with brown socks', size: [800, 600] })
+```
+
+### `crtalo.list`
+
+Earlier drawings, newest first, and live windows that allow drawing.
+
+- Arguments: `folder` (string), `limit` (integer), `query` (string)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.list({ limit: 5 })
+```
+
+### `crtalo.import_copy`
+
+Make a new drawing from a COPY of a .rune-canvas.json file in the operator's --import-root folder.
+
+- Arguments: `path` (string, required)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.import_copy({ path: '<import file>' })
+```
+
+### `crtalo.create_drawing`
+
+Simple diagrams.
+
+- Arguments: `folder` (string), `plan` (object, required), `video` (object)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.create_drawing({ plan: { title: 'Box', elements: [{ id: 'box', kind: 'rect', x: 40, y: 40, w: 160, h: 90, label: 'Box' }] } })
+```
+
+### `crtalo.job`
+
+Read job status and artifact URLs, optionally with the preview image.
+
+- Arguments: `include_preview` (boolean), `job_id` (string, required)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+const made = crtalo.create_drawing({ plan: { title: 'Job', elements: [{ id: 'a', kind: 'rect', x: 40, y: 40, w: 160, h: 90, label: 'A' }] } }); return crtalo.job({ job_id: made.id })
+```
+
+### `crtalo.wait`
+
+Wait until a drawing or export is ready (up to seconds, default 20), then get its status and preview.
+
+- Arguments: `id` (string, required), `preview` (boolean), `seconds` (number)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+const d = crtalo.open({ title: 'Wait' }); return crtalo.wait({ id: d.id, seconds: 1 })
+```
+
+### `crtalo.export`
+
+Export png, svg, pdf, mp4 or gif.
+
+- Arguments: `camera` (string), `captions` (boolean), `chrome` (boolean), `crop` (string), `format` (string, required), `height` (integer), `id` (string, required), `pages` (string), `paper` (string), `rest` (string), `scale` (number), `scene_hold` (number), `scope` (string), `seconds` (number), `show_tip` (boolean), `speed` (number), `style` (string), `theme` (string), `ui_script` (array), `width` (integer)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Export', size: [800, 600] }); return crtalo.export({ id: d.id, format: 'png', width: 400 })
+```
+
+_Not run by the test suite: The picture is written by a child of the running binary (`--export`), and this test binary cannot be that child. tests/script_surface.rs runs the export end to end, through the script tool._
+
+### `crtalo.open_in_editor`
+
+Open a drawing in the Crtalo app when the person asks to see or edit it.
+
+- Arguments: `id` (string, required)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Editor' }); return crtalo.open_in_editor({ id: d.id })
+```
+
+_Not run by the test suite: It opens the drawing in the Crtalo app's window, and the test environment has no window to open._
+
+### `crtalo.preview.apply`
+
+Commit exactly the edit a preview returned, without running it again.
+
+- Arguments: `commit_id` (string), `id` (string, required), `preview_token` (string, required), `token` (string)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.preview.apply({ id: '<drawing>', preview_token: '<preview_token>' })
+```
+
+### `crtalo.preview.discard`
+
+Commit exactly the edit a preview returned, without running it again.
+
+- Arguments: `commit_id` (string), `id` (string, required), `preview_token` (string, required), `token` (string)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.preview.discard({ id: '<drawing>', preview_token: '<preview_token>' })
+```
+
+### `crtalo.stamps`
+
+List the saved stamps by name, size, kind (image, shape or drawing), detail and palette, to place with place {"stamp":"name"}.
+
+- Arguments: none
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.stamps()
+```
+
+### `crtalo.stamp_add`
+
+Save elements of a drawing as a reusable stamp, only when the person asks for one.
+
+- Arguments: `ids` (array, required), `name` (string, required), `palette` (array)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.stamp_add({ id: '<drawing>', ids: ['left'], name: 'Box' })
+```
+
+### `crtalo.skill`
+
+Read one reference file of the Crtalo skill, such as hand-drawing.md, diagrams.md or examples/fox-sleeping.json.
+
+- Arguments: `file` (string, required)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.skill('hand-drawing.md')
+```
+
+### `crtalo.workspace.begin`
+
+An uncommitted, region-locked copy of part of a drawing: begin, commit, discard, list or status.
+
+- Arguments: `accept` (array), `elements` (array), `id` (string), `lock` (boolean), `region` (value), `scene` (string), `ttl_minutes` (integer), `workspace` (string)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Workspace', size: [800, 600] }); return crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] })
+```
+
+### `crtalo.workspace.commit`
+
+An uncommitted, region-locked copy of part of a drawing: begin, commit, discard, list or status.
+
+- Arguments: `accept` (array), `elements` (array), `id` (string), `lock` (boolean), `region` (value), `scene` (string), `ttl_minutes` (integer), `workspace` (string)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Commit', size: [800, 600] }); const ws = crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.commit(ws.workspace)
+```
+
+### `crtalo.workspace.discard`
+
+An uncommitted, region-locked copy of part of a drawing: begin, commit, discard, list or status.
+
+- Arguments: `accept` (array), `elements` (array), `id` (string), `lock` (boolean), `region` (value), `scene` (string), `ttl_minutes` (integer), `workspace` (string)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Discard', size: [800, 600] }); const ws = crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.discard(ws.workspace)
+```
+
+### `crtalo.workspace.list`
+
+An uncommitted, region-locked copy of part of a drawing: begin, commit, discard, list or status.
+
+- Arguments: `accept` (array), `elements` (array), `id` (string), `lock` (boolean), `region` (value), `scene` (string), `ttl_minutes` (integer), `workspace` (string)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+const d = crtalo.open({ title: 'List', size: [800, 600] }); crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.list({ id: d.id })
+```
+
+### `crtalo.workspace.status`
+
+An uncommitted, region-locked copy of part of a drawing: begin, commit, discard, list or status.
+
+- Arguments: `accept` (array), `elements` (array), `id` (string), `lock` (boolean), `region` (value), `scene` (string), `ttl_minutes` (integer), `workspace` (string)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+const d = crtalo.open({ title: 'Status', size: [800, 600] }); const ws = crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] }); return crtalo.workspace.status(ws.workspace)
+```
+
+### `crtalo.jobs.script`
+
+Starts a background script run of a drawing and answers {job, status}; the arguments go to script unchanged.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Job', size: [800, 600] }); const job = crtalo.jobs.script({ id: d.id, revision: d.revision, code: "canvas.shapes({ shapes: [{ id: 'a', kind: 'rect', at: [40, 40], box: [120, 60] }] }); return canvas.ids()" }); return crtalo.wait({ id: job.job, seconds: 10 })
+```
+
+### `crtalo.jobs.cancel`
+
+Stops a background script run, as script {cancel} does.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Cancel', size: [800, 600] }); const job = crtalo.jobs.script({ id: d.id, revision: d.revision, max_seconds: 60, code: "for (let i = 0; i < 100000; i++) canvas.ids()" }); return crtalo.jobs.cancel(job.job)
+```
+
+### `crtalo.jobs.list`
+
+The script jobs, newest first; {id} for one drawing.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+const d = crtalo.open({ title: 'Jobs', size: [800, 600] }); return crtalo.jobs.list({ id: d.id })
+```
+
+### `crtalo.recipes.save`
+
+Keeps a validated script recipe: its program, its parameters, and a test drawing it must pass.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.recipes.save({ name: 'Row of boxes', description: 'Boxes in a row', replace: true, params: { count: { type: 'integer', default: 2, min: 1, max: 5 } }, code: "for (let i = 0; i < params.count; i++) canvas.shapes({ shapes: [{ id: 'box' + i, kind: 'rect', at: [i * 100, 0], box: [80, 50] }] }); return params.count" })
+```
+
+### `crtalo.recipes.list`
+
+The saved script recipes, by name.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replace: true }); return crtalo.recipes.list()
+```
+
+### `crtalo.recipes.get`
+
+One saved script recipe: its parameters and its program.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replace: true }); return crtalo.recipes.get('Row of boxes')
+```
+
+### `crtalo.recipes.delete`
+
+Deletes one saved script recipe.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replace: true }); return crtalo.recipes.delete('Row of boxes')
+```
+
+### `crtalo.recipes.run`
+
+Starts a saved script recipe as a background job on a drawing.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const d = crtalo.open({ title: 'Recipe', size: [800, 600] }); crtalo.recipes.save({ name: 'Row of boxes', replace: true, params: { count: { type: 'integer', default: 2, min: 1, max: 5 } }, code: "for (let i = 0; i < params.count; i++) canvas.shapes({ shapes: [{ id: 'box' + i, kind: 'rect', at: [i * 100, 0], box: [80, 50] }] }); return params.count" }); return crtalo.recipes.run({ id: d.id, revision: d.revision, name: 'Row of boxes', params: { count: 3 } })
+```
+
+### `crtalo.ask`
+
+Pauses a drawing, workspace or background run until a model answers: the answer is what the await returns, and nothing is saved. The waiting answer carries the question and the crop pictures; continue it with script {resume: run, answer}, or drop it with script {cancel: run}.
+
+- Arguments: `question` (string, required), `crops` (as canvas.handoff takes them), `findings`, `options`, `ttl_minutes` (1 to 1440; default 30)
+- Works in: drawing, workspace and background runs on either engine; an editor or window run, a service-level run, a preview and a stale-revision run refuse it
+- Effect: pauses the run; nothing saved
+
+```js
+canvas.shapes({ shapes: [{ id: 'maybe', kind: 'rect', at: [300, 40], box: [120, 80], label: 'Maybe' }] }); const answer = await crtalo.ask({ question: 'Keep the Maybe box?', options: ['keep', 'drop'] }); if (answer.action === 'drop') canvas.erase({ ids: ['maybe'] }); return answer
+```
+
+_Run by the test suite with a pause: The example waits, and the test suite resumes it with {action: 'keep'}._
+
+### `crtalo.runs.list`
+
+The paused runs still waiting, all of them or one drawing's with {id}.
+
+- Arguments: `id` (a drawing id, or all drawings)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.runs.list({})
+```
+
+## layout: geometry
+
+### `layout.row`
+
+Slots for count boxes in a row, left to right.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.row({ count: 3, at: [40, 40], size: [120, 60], gap: 20 })
+```
+
+### `layout.column`
+
+Slots for count boxes in a column, top to bottom.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.column({ count: 3, at: [40, 40], size: [120, 60], gap: 20 })
+```
+
+### `layout.grid`
+
+Slots for count boxes in a grid, row by row.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.grid({ count: 6, cols: 3, at: [40, 40], size: [120, 60], gap: [20, 20] })
+```
+
+### `layout.center`
+
+One slot centred in a rectangle.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.center({ box: [120, 60], in: [0, 0, 800, 600] })
+```
+
+### `layout.stack`
+
+One slot per size, laid one after another.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.stack({ sizes: [[120, 60], [120, 80]], at: [40, 40], gap: 16 })
+```
+
+### `layout.wrap`
+
+Slots packed into rows no wider than a width.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.wrap({ sizes: [[120, 60], [120, 60], [120, 60]], at: [0, 0], gap: 16, width: 300 })
+```
+
+### `layout.flow`
+
+Positions for a flow of nodes and edges, left to right or top to bottom.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.flow({ nodes: ['a', 'b', 'c'], edges: [['a', 'b'], ['b', 'c']], at: [0, 0], gap: 40, direction: 'lr' })
+```
+
+### `layout.tree`
+
+Positions for a tree from a root.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.tree({ nodes: ['root', 'a', 'b'], edges: [['root', 'a'], ['root', 'b']], root: 'root' })
+```
+
+### `layout.graph`
+
+Positions for a layered graph of nodes and edges.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.graph({ nodes: ['a', 'b'], edges: [['a', 'b']] })
+```
+
+### `layout.radial`
+
+Positions for nodes around a root.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.radial({ nodes: ['hub', 'a', 'b', 'c'], edges: [['hub', 'a'], ['hub', 'b'], ['hub', 'c']], root: 'hub' })
+```
+
+### `layout.fit`
+
+One slot: a box scaled into a rectangle and centred.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.fit({ box: [200, 100], in: [0, 0, 400, 400], mode: 'contain' })
+```
+
+### `layout.distribute`
+
+Slots spread first to last with equal gaps inside a rectangle.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.distribute({ sizes: [[100, 50], [100, 50], [100, 50]], in: [0, 0, 600, 50], gap: 10 })
+```
+
+### `layout.measureText`
+
+The renderer's own width and height for a label.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.measureText({ text: 'Node a label', size: 14, width: 60 })
+```
+
+### `layout.avoidCollisions`
+
+Rectangles pushed straight down past whatever they overlap.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.avoidCollisions({ rects: [{ at: [0, 0], box: [100, 50] }, { at: [20, 20], box: [100, 50] }], obstacles: [{ at: [0, 0], box: [100, 50] }], gap: 8 })
+```
+
+### `layout.routeOrthogonal`
+
+An axis-aligned route between two points around obstacles.
+
+- Arguments: one options object (see scripting.md)
+- Works in: any run: pure geometry, no revision
+- Effect: pure
+
+```js
+return layout.routeOrthogonal({ from: [0, 0], to: [300, 200], obstacles: [{ at: [100, 0], box: [80, 80] }], clearance: 10 })
+```
+

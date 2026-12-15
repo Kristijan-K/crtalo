@@ -11,11 +11,12 @@ for every run: if anything tried to call a model, the run is marked failed.
 ## Quick start
 
 ```sh
-# Offline checks (no service): prompts, examples carry $folder, fixtures valid
+# Offline checks (no service): prompts, examples are script-only and carry $folder, fixtures valid
 python3 bench/run.py validate
 python3 -m unittest discover -s bench -p 'test_*.py'
 
-# Replay the 18 shipped skill examples on a real isolated service
+# Replay the 29 shipped skill examples on a real isolated service, on both script engines (`paused-run` included)
+# (every call is a script call on the default, script-only surface; see skills/crtalo/examples/README.md)
 python3 bench/run.py examples --skip-video            # add --only fox-sleeping,login-sequence
 python3 bench/run.py examples --update-references --only sales-chart   # regenerate one reference PNG
 
@@ -56,7 +57,7 @@ output. Exit codes: 0 pass, 1 check/regression failure, 2 refused opt-in run.
 | `crtalo_bench/perf.py` | N shapes + N-1 connectors workloads (N=100/500/1000/5000), build/read/render timings, baselines (binary recorded by base name only) |
 | `crtalo_bench/quality.py` | Prompt catalogue handling, opt-in transport runs, transcript scoring |
 | `prompts.json` | Fixed representative prompts (10) with deterministic expectations + human rubrics |
-| `expectations.json` | Per-example invariants for the 18 skill examples: counts, labels, assertions, expected failures, engine, reference |
+| `expectations.json` | Per-example invariants for the 29 skill examples (each runs once per engine its `engines` lists, which for the script examples is both `rust` and `ts`): counts, labels, assertions, expected failures, engine, reference |
 | `references/*.png` | Compact rendered reference PNG for every skill example (regenerate with `examples --update-references`) |
 | `fixtures/*.json` + `fixtures/references/*.png` | Offline deterministic scenarios (ordinary diagram/hand/chart; script on TS and Rust engines) |
 | `fixtures/app-screenshot.png` + `fixtures/stage-app-screenshot.py` | Real Crtalo app-window PNG staged offscreen from a scratch drawing (isolated service + `--snap`, no user files); supplied as `$image` to examples declaring `image` in expectations. Re-stage after UI changes and re-measure the screenshot example's fractions |
@@ -110,9 +111,20 @@ examples resolve under `bench/references/`, fixtures under
 `bench/fixtures/references/`). Every example declares a reference;
 `validate` fails on a missing or >600000-byte reference PNG, and
 `examples`/`fixtures` compare renders unless `--skip-reference` is given
-(recorded as skipped, never silent). Script examples are recognised by
-their calls and opt the isolated service into `CRTALO_SCRIPT=1`; ordinary
-examples run with scripting off.
+(recorded as skipped, never silent). The shipped examples are script-only:
+every call is a `script` call, so the isolated service runs on the default
+surface (only `script` listed) with `CRTALO_SCRIPT=1`. Their assertions read
+the script answers (`results[i].result.value...`, `results[i].result.status`
+for a needs_decision handoff, `results[i].error` for a declared failure), and
+`meta.script_looks` counts the pictures `canvas.look` returned. `code` may be
+written as a list of lines (joined with newlines before sending). Placeholders
+the replay fills: `$folder`, `$image`, `$drawing`, `$job`, `$revision` (in
+arguments, or as a whole value), and `$workspace` / `$workspace_N` (the
+workspace the Nth `crtalo.workspace.begin` answered). A service-level answer
+hands on its drawing id, revision and workspace (and a finished background
+job's revision). Video exports, and the waits on them, are skipped under
+`--skip-video`. The fixtures keep the full direct-tool surface
+(`CRTALO_MCP_PROFILE=full`), as `perf` and `quality` do.
 
 ## Fixture format
 
@@ -134,5 +146,6 @@ Same call format as `skills/crtalo/examples/*.json` (title/about/calls,
 - `corrections` is a heuristic over the transcript tool sequence.
 - TS-engine examples/fixtures are reported as explicit SKIPs (counted in
   the summary, with the reason) when neither bun nor node is on PATH;
-  they are never silently passed. Ordinary examples run with scripting
-  off; script examples opt the isolated service into CRTALO_SCRIPT=1.
+  they are never silently passed. The examples run with scripting on
+  (CRTALO_SCRIPT=1) on the default surface; the fixtures run the full
+  direct-tool surface.

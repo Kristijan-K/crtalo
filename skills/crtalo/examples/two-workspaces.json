@@ -1,0 +1,157 @@
+{
+  "title": "Two workspaces on separate regions",
+  "about": "Two locked workspaces cover the left and the right half of one drawing. Each is built and committed on its own, and the second commit is rebased over the first, so both land. A third workspace that overlaps the first is refused by name while the two are open (its expected failure). Needs CRTALO_SCRIPT=1 (the default).",
+  "calls": [
+    {
+      "note": "Open a diagram canvas.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: \"Two workspaces\",",
+          "  brief: \"an intake flow on the left and a publish flow on the right, built in two workspaces\",",
+          "  mode: 'diagram',",
+          "  size: [1200, 800],",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Begin the left workspace. Its id is $workspace_1 for the calls that follow.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.workspace.begin({",
+          "  id: '$drawing',",
+          "  region: [40, 40, 540, 720],",
+          "  ttl_minutes: 30,",
+          "  lock: true",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Begin the right workspace. The regions do not overlap, so both stay open; its id is $workspace_2.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.workspace.begin({",
+          "  id: '$drawing',",
+          "  region: [620, 40, 540, 720],",
+          "  ttl_minutes: 30,",
+          "  lock: true",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "EXPECTED FAILURE: a third workspace over the middle of the left one is refused at once, and the refusal names the workspace that holds that area. Nothing is begun.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.workspace.begin({",
+          "  id: '$drawing',",
+          "  region: [300, 300, 400, 300],",
+          "  ttl_minutes: 30,",
+          "  lock: true",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Build the left flow in the first workspace.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "workspace": "$workspace_1",
+        "code": [
+          "const steps = ['Intake', 'Review', 'Decision'];",
+          "const slots = layout.column({ count: steps.length, at: [100, 140], size: [260, 110], gap: 70 });",
+          "canvas.shapes({",
+          "  shapes: steps.map((label, i) => ({ id: 'left' + i, kind: 'rect', at: slots[i].at, box: slots[i].box, label: label, font_size: 24 })),",
+          "  arrows: [{ id: 'l01', from: 'left0', to: 'left1' }, { id: 'l12', from: 'left1', to: 'left2' }]",
+          "});",
+          "return { ids: canvas.ids() };"
+        ]
+      }
+    },
+    {
+      "note": "Build the right flow in the second workspace, at the same time as the first is open.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "workspace": "$workspace_2",
+        "code": [
+          "const steps = ['Publish', 'Archive'];",
+          "const slots = layout.column({ count: steps.length, at: [700, 140], size: [260, 110], gap: 90 });",
+          "canvas.shapes({",
+          "  shapes: steps.map((label, i) => ({ id: 'right' + i, kind: 'rect', at: slots[i].at, box: slots[i].box, label: label, font_size: 24 })),",
+          "  arrows: [{ id: 'r01', from: 'right0', to: 'right1' }]",
+          "});",
+          "return { ids: canvas.ids() };"
+        ]
+      }
+    },
+    {
+      "note": "Commit the left workspace: one revision, and its lock is released.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.workspace.commit('$workspace_1');"
+        ]
+      }
+    },
+    {
+      "note": "Commit the right workspace over the first commit: it was begun at an earlier revision, so the commit is rebased, and both flows are in the drawing.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.workspace.commit('$workspace_2');"
+        ]
+      }
+    },
+    {
+      "note": "Look at the drawing with both flows.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.look({",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Finish: the checks run, and the drawing is saved as finished when nothing blocks it.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "return canvas.finish({",
+          "  summary: \"Intake and publish flows built in two workspaces\"",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Export a still picture of the drawing.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    }
+  ]
+}

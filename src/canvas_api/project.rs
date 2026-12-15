@@ -272,19 +272,11 @@ pub fn valid_file(file: &str) -> bool {
         && file.len() <= 255
 }
 
-/// Where test folders go: the temporary folder, or /tmp when its path has a hidden component. A
-/// project folder may not have one, so a TMPDIR under a dot-folder would refuse every test folder.
+/// Where test folders go: the first visible base (see test_folders). A project folder may not have a hidden
+/// name part, so a hidden manifest dir or TMPDIR would refuse every test folder.
 #[cfg(test)]
 pub(crate) fn test_base() -> PathBuf {
-    let temp = std::env::temp_dir();
-    let hidden = temp
-        .components()
-        .any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.')));
-    if hidden && cfg!(unix) {
-        PathBuf::from("/tmp")
-    } else {
-        temp
-    }
+    crate::test_folders::visible_base()
 }
 
 #[cfg(test)]

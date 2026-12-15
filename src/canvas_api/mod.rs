@@ -15,6 +15,8 @@ mod crop_check;
 mod diagram;
 mod draft;
 mod draw;
+#[cfg(test)]
+pub(crate) mod functions_doc;
 mod generate;
 pub mod geometry;
 pub mod inspect;
@@ -39,7 +41,15 @@ pub mod scenes;
 mod schema;
 pub mod scoped_script;
 pub mod script;
+mod script_checks;
+mod script_graph;
 pub(crate) mod script_layout;
+pub(crate) mod script_limits;
+pub(crate) mod script_pause;
+mod script_pixels;
+mod script_rust_pause;
+pub(crate) mod script_service;
+mod script_spec;
 pub(crate) mod script_ts;
 pub mod segments;
 mod shapes;
@@ -74,6 +84,7 @@ pub enum Profile {
 /// Every editing tool of the editor agent, whatever its working mode. Session tools (canvas_open,
 /// list, export and so on) are not here: the editor works on the drawing already open in the window.
 /// `read_skill` and `set_mode` belong to the agent itself. Derived from the registry.
+#[cfg(test)]
 pub fn editor_tools() -> Vec<&'static str> {
     registry::editor_names()
 }
@@ -396,6 +407,20 @@ pub trait Host {
     fn generate_image(&mut self, _request: &GenerateImageRequest) -> Result<Vec<u8>, String> {
         Err("Image generation is not available here".into())
     }
+    /// `crtalo.<name>(args)`, a service function of the run (registry::SERVICE_FUNCTIONS), answered
+    /// with its value or the message the program throws. Only the hosts that a run's scope allows
+    /// answer; the default answers none.
+    fn service(&mut self, name: &str, _args: &Value) -> Result<Value, String> {
+        Err(format!("crtalo.{name} is not available in this run"))
+    }
+    /// What the host has buffered for the run so far (its change and look announcements).
+    /// A savepoint takes a mark, and `rewind` drops what came after it.
+    fn mark(&self) -> (usize, usize) {
+        (0, 0)
+    }
+    /// Drops what the host buffered after `mark`: an announcement for a change a restore undid
+    /// must not reach the canvas.
+    fn rewind(&mut self, _mark: (usize, usize)) {}
 }
 
 /// Runs one tool against a draft. The draft changes only when the result is not an error.

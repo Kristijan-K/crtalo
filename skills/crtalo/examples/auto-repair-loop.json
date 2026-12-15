@@ -1,0 +1,96 @@
+{
+  "title": "Auto-repair loop with loop safety",
+  "about": "Three labels are too big for their boxes. One script inspects, applies the fixes that inspect suggests, and scores the result, up to five passes. A pass that made the score worse is undone from its savepoint and the loop stops; so does a pass that changed nothing, or a score seen before (the fixes undo each other). The score and the passes are returned, and a look shows the result. Needs CRTALO_SCRIPT=1 (the default).",
+  "calls": [
+    {
+      "note": "Open a diagram canvas.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: \"Auto-repair loop\",",
+          "  brief: \"three labels that do not fit their boxes, repaired by a bounded loop\",",
+          "  mode: 'diagram',",
+          "  size: [900, 600],",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Draw the broken version: two boxes are shorter than their labels, and one label is too big for its box. Read the score before the repair.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.shapes({ shapes: [",
+          "  { id: 'tiny', kind: 'rect', at: [40, 40], box: [160, 30], label: 'Quarterly results', font_size: 40 },",
+          "  { id: 'note', kind: 'rect', at: [40, 260], box: [160, 30], label: 'Figures are provisional', font_size: 40 },",
+          "  { id: 'wide', kind: 'rect', at: [460, 40], box: [360, 90], label: 'Forecast for the next quarter', font_size: 22 }",
+          "] });",
+          "return { score: canvas.score({}).score, blocking: canvas.inspect({ min_severity: 'blocking' }).summary.blocking };"
+        ]
+      }
+    },
+    {
+      "note": "The loop: inspect once per pass, take a savepoint, apply the suggested fixes, score the result. A worse pass is undone and stops the loop; an unchanged score stops it too. Then look at the result.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "const start = canvas.score({}).score;",
+          "let best = start;",
+          "const seen = [best];",
+          "const history = [];",
+          "let passes = 0;",
+          "for (let pass = 0; pass < 5; pass++) {",
+          "  const report = canvas.inspect({ min_severity: 'warning' });",
+          "  if (report.findings.length === 0) break;",
+          "  const before = canvas.savepoint();",
+          "  canvas.applyFixes(report.findings, {});",
+          "  const now = canvas.score({}).score;",
+          "  passes++;",
+          "  history.push(now);",
+          "  if (now > best) { canvas.restore(before); break; }",
+          "  if (now === best || seen.indexOf(now) >= 0) break;",
+          "  seen.push(now);",
+          "  best = now;",
+          "}",
+          "canvas.look({ crop: 'page', theme: 'light' });",
+          "const left = canvas.inspect({ min_severity: 'blocking' });",
+          "return { start: start, score: best, passes: passes, history: history, blocking_left: left.summary.blocking, crops: left.findings.filter(f => f.rect).slice(0, 4).map(f => f.rect) };"
+        ]
+      }
+    },
+    {
+      "note": "Finish: the checks run, and the drawing is saved as finished when nothing blocks it.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "return canvas.finish({",
+          "  summary: \"Labels repaired by a bounded loop\"",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Export a still picture of the repaired drawing.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    }
+  ]
+}

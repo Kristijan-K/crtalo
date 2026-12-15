@@ -1,21 +1,64 @@
 //! Script transactions: one program, one save. The journal written before a save ties
-//! a script's sidecars (library, memory, session) to the drawing revision they belong
-//! to, so recovery after a crash never mixes the old drawing with the new sidecars.
+//! a script's sidecars (library, memory, session, checklist) to the drawing revision they
+//! belong to, or, for a run that changed no element, to the sidecar generation it commits
+//! (`save_sidecars`), so recovery after a crash never mixes the old drawing with the new
+//! sidecars and a sidecar-only run never moves the revision.
 //! The caller holds the drawing lock for the whole run.
 
-use super::super::Service;
+use super::super::{Job, Service};
 use super::dispatch::split_id;
 use super::persistence::{
-    checksum, commit, dir, document_path, drawing_host, failure, load, write_preview, write_review,
+    checksum, claim_for_writing, commit, dir, document_path, drawing_host, failure, load,
+    write_preview, write_review,
 };
-use crate::canvas_api::{Draft, Host, Picture, live, script};
+use super::service_calls;
+use crate::canvas_api::{Draft, Host, Picture, ToolResult, live, script, script_limits};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-/// The `script` tool: one program, one transaction, one save. Off unless CRTALO_SCRIPT is on (docs/next/script-tool.md).
-pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
-    let (id, mut rest) = split_id(args)?;
+/// The `script` tool. Its arguments route it: `cancel` stops a background run; no drawing `id` is a
+/// service-level run (service_calls.rs); an `id` is a drawing run, which is one program, one transaction
+/// and one save, or with `background: true` a background job (script_jobs.rs). Off unless CRTALO_SCRIPT is
+/// on (docs/next/script-tool.md).
+pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Value, Value> {
+    // `script {resume: run, answer}` continues a run that paused at crtalo.ask; it names no drawing and no program
+    // (pause.rs).
+    if args.get("resume").is_some_and(|value| !value.is_null()) {
+        return super::pause::resume_call(s, args, client);
+    }
+    // `script {cancel: job}` stops a background run; it names no drawing and runs no program.
+    if args.get("cancel").is_some_and(|value| !value.is_null()) {
+        if args
+            .get("cancel")
+            .and_then(Value::as_str)
+            .is_some_and(crate::canvas_api::script_pause::is_run)
+        {
+            return super::pause::cancel(s, args);
+        }
+        if args
+            .get("cancel")
+            .and_then(Value::as_str)
+            .is_some_and(super::workspace::is_workspace)
+        {
+            return super::workspace::cancel(args);
+        }
+        return super::script_jobs::cancel(args);
+    }
+    // A run in a workspace (docs/next/script-workspaces.md section 3): its own draft, never the drawing's file.
+    // A saved recipe expands here as it does for a drawing run below, so recipe and workspace combine.
+    if args.get("workspace").is_some_and(|value| !value.is_null()) {
+        let args = super::service_recipes::expand(args.clone())?;
+        return super::workspace::script_call(s, &args, client);
+    }
+    // No drawing id: a service-level run, with no drawing transaction. Its timeout_ms applies too.
+    if args.get("id").is_none_or(Value::is_null) {
+        return super::service_calls::run(s, args, client);
+    }
+    let (id, rest) = split_id(args)?;
+    // A saved script recipe runs as its program, with its parameters declared (service_recipes.rs).
+    let mut rest = super::service_recipes::expand(rest)?;
+    let background = super::script_jobs::requested(&rest)?;
     let window = s
         .live
         .lock()
@@ -23,6 +66,16 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         .get(&id)
         .cloned();
     if let Some(window) = window {
+        if background.is_some() {
+            return Err(failure(
+                "background runs need a headless drawing; this one is open in a window, so run it there or close the window",
+            ));
+        }
+        // The window's own limit rules apply to its runs (script_limits::scoped_timeout_ms), and are
+        // checked here too, so a refused limit never reaches the window.
+        if let Err(message) = script_limits::scoped_timeout_ms(rest.get("timeout_ms")) {
+            return Err(failure(message));
+        }
         // Scoped live script (docs/features/scoped.md): a drawing open in a window runs
         // through the window's own scoped runner, which rechecks that scripting is
         // enabled in its process, the revision, claim scope and locks, and refuses file
@@ -69,6 +122,11 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         .or_else(|| rest.get("preview_token"))
         .and_then(Value::as_str)
     {
+        if background.is_some() {
+            return Err(failure(
+                "apply_preview runs no code, so it cannot be a background job; apply the token alone",
+            ));
+        }
         let has_program = matches!(rest.get("code"), Some(Value::String(text)) if !text.trim().is_empty())
             || matches!(rest.get("library"), Some(Value::String(text)) if !text.is_empty())
             || matches!(rest.get("clear"), Some(Value::Array(items)) if !items.is_empty());
@@ -87,9 +145,14 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         Ok(on) => on,
         Err(e) => return Err(failure(e)),
     };
+    if preview && background.is_some() {
+        return Err(failure(
+            "preview:true is not a background job: a preview saves nothing to wait for. Run it without background, or background the real run",
+        ));
+    }
     if rest.get("revision").is_none_or(Value::is_null) {
         return Err(failure(
-            "revision is required for edits; use the revision returned by canvas_open or the last edit",
+            "revision is required for edits; use the revision returned by crtalo.open or the last edit",
         ));
     }
     // A fresh session drops the top-level declarations kept from earlier runs.
@@ -108,6 +171,8 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         ));
     }
     let keep = keep && !preview;
+    // A background run takes its limit from max_seconds (requested above); an interactive one from timeout_ms.
+    let timeout_ms = script_limits::timeout_ms(rest.get("timeout_ms")).map_err(failure)?;
     let reset = match rest.get("reset") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(on)) => *on,
@@ -139,9 +204,7 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         }
         Some(_) => return Err(failure("clear must be a list such as [\"memory\"]")),
     }
-    let clear_memory = clear.iter().any(|c| c == "memory");
     let clear_library = clear.iter().any(|c| c == "library");
-    let clear_declarations = clear.iter().any(|c| c == "declarations");
     // A library given here replaces the drawing's; "" clears it. With a library, code may be left out.
     let library = match rest.get("library") {
         None | Some(Value::Null) => None,
@@ -183,21 +246,55 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
     let dir = dir(s, &id).map_err(failure)?;
     let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
     let (mut draft, mut job, dir, before) = load(s, &id).map_err(|e| e.to_mcp())?;
-    if matches!(job.status.as_str(), "queued" | "running") {
+    // A background script run holds the drawing while it runs: a program on it reads the last saved revision
+    // (read-only, as a stale revision reads), and any change, preview or new background run is refused by naming
+    // the job. Any other queued or running job still refuses every program.
+    let busy_job = super::script_jobs::is_script_run(&job).then(|| id.clone());
+    if matches!(job.status.as_str(), "queued" | "running") && busy_job.is_none() {
         return Err(failure("The drawing is busy; wait for its job to finish"));
     }
     let expected = rest["revision"].clone();
-    if expected
-        .as_u64()
-        .or_else(|| expected.as_str().and_then(|v| v.parse::<u64>().ok()))
-        != Some(draft.revision)
-    {
+    // A stale revision does not stop reading: the program runs read-only, so its reads (canvas.state,
+    // look, inspect, query) answer from the current drawing, and any change it makes is refused. Nothing
+    // it runs is saved. A preview is a change, so it is refused.
+    let read_only = busy_job.is_some()
+        || expected
+            .as_u64()
+            .or_else(|| expected.as_str().and_then(|v| v.parse::<u64>().ok()))
+            != Some(draft.revision);
+    if preview && let Some(job) = &busy_job {
+        return Err(failure(super::script_jobs::busy_message(job)));
+    }
+    if read_only && preview {
         return Err(failure(format!(
-            "The drawing is at revision {}, not {expected}: it changed since you last saw it. Look again, then repeat the call with the new revision.",
+            "The drawing is at revision {}, not {expected}: it changed since you last saw it, and a preview is a change. Read it again with script (no change), then repeat the call with the new revision.",
             draft.revision
         )));
     }
     let revision = draft.revision;
+    // A background run leaves the drawing unlocked while it runs, and saves through the same path below.
+    if let Some(seconds) = background {
+        if let Some(job) = &busy_job {
+            return Err(failure(super::script_jobs::busy_message(job)));
+        }
+        // A stale revision reads only; a background run changes the drawing, so it needs the current one.
+        if read_only {
+            return Err(failure(format!(
+                "The drawing is at revision {}, not {expected}: a background run changes the drawing, so it needs the current revision. Read it again, then start the job with that revision.",
+                draft.revision
+            )));
+        }
+        let launch = super::script_jobs::Launch {
+            code: code.to_owned(),
+            library: library.clone(),
+            clear: clear.clone(),
+            reset,
+            keep,
+            seconds,
+            base: revision,
+        };
+        return super::script_jobs::start(s, &id, launch, draft, job, dir, client);
+    }
     // The pre-run snapshot is shared, not copied: tools stage a fresh document on
     // accept, so this Arc keeps naming the exact pre-run document (and pointer
     // equality against it later is exactly "nothing changed").
@@ -205,6 +302,8 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
     let mut host = drawing_host(&dir, &draft.assets);
     host.files = true;
     let saved = script_context(&dir).map_err(failure)?;
+    // The run starts from the drawing's saved checklist; what it leaves is saved with the run.
+    draft.spec = saved.spec.clone();
     // A preview stages the images it places privately and runs the TS engine under a
     // preview-scoped session key, so neither the drawing's asset cache nor its live
     // engine session is touched; the saved session bytes still seed the run.
@@ -213,23 +312,63 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         host.assets = begun.staging.clone();
     }
     let before_render = preview.then(|| super::preview::try_render(&draft, &mut host));
-    let context = script::Context {
-        library: library.clone().unwrap_or_else(|| saved.library.clone()),
-        memory: saved.memory.clone(),
-        session: saved.session.clone(),
-        reset,
-        library_given: library.is_some() || clear_library,
-        clear_memory,
-        clear_library,
-        clear_declarations,
-        key: begun.as_ref().map_or_else(
-            || id.clone(),
-            |begun| format!("{id}:preview:{}", begun.hash),
-        ),
-        keep,
-    };
+    let mut context = run_context(&id, &saved, &library, reset, &clear, keep);
+    context.key = begun.as_ref().map_or_else(
+        || id.clone(),
+        |begun| format!("{id}:preview:{}", begun.hash),
+    );
+    context.read_only = read_only;
+    context.busy_job = busy_job.clone();
+    // crtalo.ask may pause a saved run that can be resumed: not a preview, a stale revision, or a drawing that
+    // already holds the most paused runs (pause.rs).
+    context.pausable = !preview && !read_only && super::pause::has_room(&dir);
     // A failed run has put the draft back, unless it kept what it did (on_error "keep"); then that is saved.
-    let outcome = script::run_in(&mut draft, code, &context, &mut host);
+    // The service functions answer through the same host (their drawing-run refusals apply here).
+    let budget = script::Budget {
+        timeout_ms,
+        cancel: None,
+    };
+    let outcome = {
+        let mut calls = service_calls::WithServices::new(&mut host, s, client);
+        script::run_budgeted(&mut draft, code, &context, &mut calls, &budget, None)
+    };
+    // A run that asked the model waits: its draft is held (uncommitted) until it is resumed, and nothing is saved.
+    if outcome.paused.is_some() {
+        let pause = super::pause::DrawingPause {
+            base: before_doc.clone(),
+            revision,
+            draft: &draft,
+            saved: &saved,
+            library: &library,
+            clear: &clear,
+            keep,
+            timeout_ms,
+        };
+        return super::pause::park_drawing(s, &id, &dir, pause, &outcome)
+            .map(|answer| answer.to_mcp());
+    }
+    if read_only {
+        // A read-only run (a stale revision) saves nothing: no sidecars, no journal, no revision. Its
+        // answer names the current revision, so the program can be repeated with it to change anything.
+        let mut answer = script::tool_result(&outcome, draft.revision);
+        answer.value["read_only"] = json!(true);
+        match &busy_job {
+            Some(job) => {
+                answer.value["busy_job"] = json!(job);
+                answer.value["say"] = json!(format!(
+                    "Background script job {job} is running on this drawing, so this program only read the last saved revision ({}): nothing was saved. Poll it with wait, cancel it with script {{\"cancel\": \"{job}\"}}, or make the change after it finishes.",
+                    draft.revision
+                ));
+            }
+            None => {
+                answer.value["say"] = json!(format!(
+                    "The drawing is at revision {}, not {expected}, so this program only read it: nothing was saved. Repeat it with revision {} to change anything.",
+                    draft.revision, draft.revision
+                ));
+            }
+        }
+        return Ok(answer.to_mcp());
+    }
     if preview {
         return preview_outcome(
             &dir,
@@ -247,6 +386,59 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             &clear,
         );
     }
+    // A leased area (or a shared definition, while any area is leased) is not written by a direct run.
+    if let Some(message) = super::workspace::direct_refusal(&dir, &before_doc, &draft.document) {
+        return Err(failure(message));
+    }
+    let attempt = Attempt {
+        id: &id,
+        dir: &dir,
+        before: &before,
+        saved: &saved,
+        library: &library,
+        clear: &clear,
+        revision,
+    };
+    let answer = save_run(s, &attempt, &mut job, &mut draft, &outcome)?;
+    Ok(answer.to_mcp())
+}
+
+/// What a run was made against, for the one save it ends with.
+pub(super) struct Attempt<'a> {
+    pub(super) id: &'a str,
+    pub(super) dir: &'a Path,
+    /// The drawing file's bytes before the run, the baseline the commit preserves.
+    pub(super) before: &'a [u8],
+    /// The library, memory and session the run started from.
+    pub(super) saved: &'a script::Context,
+    /// A library the call gave (replacing the saved one), if any.
+    pub(super) library: &'a Option<String>,
+    /// The granular clears the call asked for.
+    pub(super) clear: &'a [String],
+    /// The drawing revision the run started at.
+    pub(super) revision: u64,
+}
+
+/// The one save of a finished run, interactive or background: the drawing, its sidecars and the
+/// journal that ties them together, the review and preview picture, and the answer. A failed run that
+/// kept nothing saves nothing. The caller holds the drawing and document locks.
+pub(super) fn save_run(
+    s: &Service,
+    at: &Attempt,
+    job: &mut Job,
+    draft: &mut Draft,
+    outcome: &script::ScriptOutcome,
+) -> Result<ToolResult, Value> {
+    let (id, dir, before, saved, library, clear, revision) = (
+        at.id,
+        at.dir,
+        at.before,
+        at.saved,
+        at.library,
+        at.clear,
+        at.revision,
+    );
+    let clear_library = clear.iter().any(|c| c == "library");
     if outcome.ok || outcome.kept {
         // Write the intent before changing either the drawing or its sidecars.
         // Recovery uses the checked drawing revision to choose the old or new
@@ -261,6 +453,7 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             // A Rust run cannot update a TS session: discard it rather than
             // later restoring declarations from before the Rust run.
             session: outcome.session.clone(),
+            spec: draft.spec.clone(),
             ..script::Context::default()
         };
         if next
@@ -272,39 +465,40 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
                 "The script session exceeds the 64 MiB limit; nothing was saved",
             ));
         }
-        let before_checkpoint = ScriptCheckpoint::from_context(&saved);
+        let before_checkpoint = ScriptCheckpoint::from_context(saved);
         let after_checkpoint = ScriptCheckpoint::from_context(&next);
-        // A run that changed only the sidecars (library, memory or session) still moves
-        // the revision, so an edit based on the old revision is stale rather than
-        // silently applying over the new script state.
-        if draft.revision == revision
-            && super::preview::checkpoint_hash(&before_checkpoint)
-                != super::preview::checkpoint_hash(&after_checkpoint)
+        // The draft's revision moves only when an accepted change altered an element, a scene, a page, the
+        // library or an asset (draft.rs `accept`). Such a run saves its drawing as one revision, with its
+        // sidecars in the same journal. A run that changed only sidecars (library, memory, session, checklist)
+        // keeps the revision: its sidecars go through their own generation (`save_sidecars`), so a read
+        // (which always re-saves the TypeScript session) does not make another agent's revision stale.
+        if draft.revision != revision {
+            let journal = ScriptJournal::document(
+                revision,
+                draft.revision,
+                before_checkpoint,
+                after_checkpoint,
+            );
+            let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
+            crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes).map_err(failure)?;
+            commit(s, dir, job, draft, before)?;
+            recover_script_journal(dir, draft.revision).map_err(failure)?;
+        } else if super::preview::checkpoint_hash(&before_checkpoint)
+            != super::preview::checkpoint_hash(&after_checkpoint)
         {
-            draft.revision += 1;
+            claim_for_writing(s, dir, &draft.document.meta.title).map_err(failure)?;
+            save_sidecars(dir, revision, before_checkpoint, after_checkpoint).map_err(failure)?;
         }
-        let journal = ScriptJournal {
-            before_revision: revision,
-            after_revision: draft.revision,
-            before: before_checkpoint,
-            after: after_checkpoint,
-        };
-        let bytes = serde_json::to_vec(&journal).map_err(|e| failure(e.to_string()))?;
-        crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes).map_err(failure)?;
-        if revision != draft.revision {
-            commit(s, &dir, &mut job, &draft, &before)?;
-        }
-        recover_script_journal(&dir, draft.revision).map_err(failure)?;
         if !outcome.pictures.is_empty() {
-            write_review(&dir, &draft)?;
+            write_review(dir, draft)?;
         }
         if let Some(picture) = outcome.pictures.last()
             && picture.mime == "image/png"
         {
-            write_preview(s, &dir, &id, &mut job, picture)?;
+            write_preview(s, dir, id, job, picture)?;
         }
     }
-    let mut answer = script::tool_result(&outcome, draft.revision);
+    let mut answer = script::tool_result(outcome, draft.revision);
     answer.value["engine"] = json!(outcome.engine);
     if let Some(note) = &outcome.note {
         answer.value["note"] = json!(note);
@@ -320,7 +514,7 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
         let kept = if clear_library {
             String::new()
         } else {
-            library.unwrap_or(saved.library)
+            library.clone().unwrap_or_else(|| saved.library.clone())
         };
         if !kept.is_empty() {
             answer.value["library_lines"] = json!(kept.lines().count());
@@ -330,7 +524,39 @@ pub(super) fn script_call(s: &Service, args: &Value) -> Result<Value, Value> {
             answer.value["memory_keys"] = json!(keys);
         }
     }
-    Ok(answer.to_mcp())
+    Ok(answer)
+}
+
+/// The context a run gets: the drawing's saved library, memory and session, with the call's library,
+/// reset and clears applied. The key names the session; the preview path changes it.
+pub(super) fn run_context(
+    id: &str,
+    saved: &script::Context,
+    library: &Option<String>,
+    reset: bool,
+    clear: &[String],
+    keep: bool,
+) -> script::Context {
+    let clear_library = clear.iter().any(|c| c == "library");
+    script::Context {
+        library: library.clone().unwrap_or_else(|| saved.library.clone()),
+        memory: saved.memory.clone(),
+        session: saved.session.clone(),
+        reset,
+        library_given: library.is_some() || clear_library,
+        clear_memory: clear.iter().any(|c| c == "memory"),
+        clear_library,
+        clear_declarations: clear.iter().any(|c| c == "declarations"),
+        key: id.to_owned(),
+        keep,
+        // The checklist the drawing saved; the run replaces it through draft.spec, and save_run keeps it.
+        spec: saved.spec.clone(),
+        service: false,
+        read_only: false,
+        busy_job: None,
+        pausable: false,
+        resume: None,
+    }
 }
 
 /// The preview half of a script run: the outcome is reported and stored under a token,
@@ -393,6 +619,7 @@ fn preview_outcome(
         },
         memory: outcome.memory.clone(),
         session: outcome.session.clone(),
+        spec: draft.spec.clone(),
         ..script::Context::default()
     };
     if next
@@ -407,13 +634,18 @@ fn preview_outcome(
     }
     let before_checkpoint = ScriptCheckpoint::from_context(saved);
     let after_checkpoint = ScriptCheckpoint::from_context(&next);
+    let before_generation = match read_generation(dir) {
+        Ok(generation) => generation,
+        Err(e) => {
+            super::preview::cleanup_staging(dir, &begun.hash);
+            return Err(failure(e));
+        }
+    };
     let sidecar_changed = super::preview::checkpoint_hash(&before_checkpoint)
         != super::preview::checkpoint_hash(&after_checkpoint);
     let document_changed = !std::sync::Arc::ptr_eq(&draft.document, before_doc);
-    let mut after_revision = draft.revision;
-    if after_revision == revision && sidecar_changed {
-        after_revision += 1;
-    }
+    // Only a document change moves the revision (see save_run); a sidecar-only preview applies at the same one.
+    let after_revision = draft.revision;
     let (added, modified, deleted) = super::preview::diff_ids(before_doc, &draft.document);
     // A script's components calls may change only the library (masters, tokens,
     // named styles): name that too, or the preview reads as an empty diff.
@@ -433,6 +665,7 @@ fn preview_outcome(
             last_picture: outcome.pictures.last().cloned(),
             before: before_checkpoint,
             after: after_checkpoint,
+            before_generation,
             staging: Some(begun.hash.clone()),
         };
         let record = super::preview::build(draft, before_doc, id, &begun.hash, pending);
@@ -515,6 +748,8 @@ pub(super) const SCRIPT_LIBRARY: &str = "script-library.js";
 pub(super) const SCRIPT_MEMORY: &str = "script-memory.json";
 /// The TypeScript engine's session, raw bytes; written on success or a kept checkpoint.
 pub(super) const SCRIPT_SESSION: &str = "script-session.bin";
+/// The checklist `canvas.spec.set` saved, as JSON; absent when there is none.
+pub(super) const SCRIPT_SPEC: &str = "script-spec.json";
 pub(super) const SCRIPT_JOURNAL: &str = "script-transaction.json";
 /// The most a session may be when it is read back.
 const SESSION_LIMIT: u64 = 64 << 20;
@@ -524,6 +759,9 @@ pub(super) struct ScriptCheckpoint {
     pub(super) library: String,
     pub(super) memory: serde_json::Map<String, Value>,
     pub(super) session: Option<String>,
+    /// The saved checklist. Absent (and so not in older records or hashes) when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) spec: Option<Value>,
 }
 
 impl ScriptCheckpoint {
@@ -532,6 +770,7 @@ impl ScriptCheckpoint {
             library: context.library.clone(),
             memory: context.memory.clone(),
             session: context.session.as_ref().map(|bytes| STANDARD.encode(bytes)),
+            spec: context.spec.clone(),
         }
     }
 }
@@ -540,8 +779,83 @@ impl ScriptCheckpoint {
 pub(super) struct ScriptJournal {
     pub(super) before_revision: u64,
     pub(super) after_revision: u64,
+    /// The sidecar generation before and after the run. Only a run that changed no element uses them
+    /// (`before_revision == after_revision`); then the generation file is the commit point. Zero and
+    /// unused for a document change, and absent (zero) in journals older builds wrote.
+    #[serde(default)]
+    pub(super) before_generation: u64,
+    #[serde(default)]
+    pub(super) after_generation: u64,
     pub(super) before: ScriptCheckpoint,
     pub(super) after: ScriptCheckpoint,
+}
+
+impl ScriptJournal {
+    /// The journal of a run that changed the document: the drawing file commits `before_revision` to
+    /// `after_revision`, and recovery picks the checkpoint that matches the revision it finds.
+    pub(super) fn document(
+        before_revision: u64,
+        after_revision: u64,
+        before: ScriptCheckpoint,
+        after: ScriptCheckpoint,
+    ) -> Self {
+        Self {
+            before_revision,
+            after_revision,
+            before_generation: 0,
+            after_generation: 0,
+            before,
+            after,
+        }
+    }
+}
+
+/// The sidecar generation: a decimal counter that a run changing only sidecars moves (`save_sidecars`).
+/// Absent means generation zero, so drawings saved before it existed need no migration.
+pub(super) const SCRIPT_GENERATION: &str = "script-generation";
+
+/// The sidecar generation a drawing's script state was last committed at.
+pub(super) fn read_generation(dir: &Path) -> Result<u64, String> {
+    let path = dir.join(SCRIPT_GENERATION);
+    match crate::persistence::read_regular_bounded(&path, 32)? {
+        None => Ok(0),
+        Some(bytes) => std::str::from_utf8(&bytes)
+            .ok()
+            .and_then(|text| text.trim().parse::<u64>().ok())
+            .ok_or_else(|| format!("Invalid script generation in {}", path.display())),
+    }
+}
+
+/// Saves the sidecars of a run that changed no element, at the drawing revision it ran against. The
+/// journal names the sidecar generation before and after; the generation file, written after the
+/// journal, is the commit point; the sidecars follow it. A crash at any step is finished or undone by
+/// `recover_script_journal`, exactly as a document change's sidecars are. The caller holds the drawing
+/// and document locks and has claimed the drawing for writing.
+pub(super) fn save_sidecars(
+    dir: &Path,
+    revision: u64,
+    before: ScriptCheckpoint,
+    after: ScriptCheckpoint,
+) -> Result<(), String> {
+    let before_generation = read_generation(dir)?;
+    let after_generation = before_generation
+        .checked_add(1)
+        .ok_or("The script generation is exhausted; nothing was saved")?;
+    let journal = ScriptJournal {
+        before_revision: revision,
+        after_revision: revision,
+        before_generation,
+        after_generation,
+        before,
+        after,
+    };
+    let bytes = serde_json::to_vec(&journal).map_err(|e| e.to_string())?;
+    crate::persistence::atomic_write(&dir.join(SCRIPT_JOURNAL), &bytes)?;
+    crate::persistence::atomic_write(
+        &dir.join(SCRIPT_GENERATION),
+        after_generation.to_string().as_bytes(),
+    )?;
+    recover_script_journal(dir, revision)
 }
 
 /// Recover a transaction idempotently; keep the journal if any write fails.
@@ -556,15 +870,38 @@ pub(super) fn recover_script_journal(dir: &Path, revision: u64) -> Result<(), St
             path.display()
         )
     })?;
-    let chosen = if revision == journal.after_revision {
-        &journal.after
-    } else if revision == journal.before_revision {
-        &journal.before
+    let chosen = if journal.before_revision != journal.after_revision {
+        // A document change: the drawing file's revision says whether it committed.
+        if revision == journal.after_revision {
+            &journal.after
+        } else if revision == journal.before_revision {
+            &journal.before
+        } else {
+            return Err(format!(
+                "Script transaction does not match drawing revision {revision}; preserve {} for recovery",
+                path.display()
+            ));
+        }
     } else {
-        return Err(format!(
-            "Script transaction does not match drawing revision {revision}; preserve {} for recovery",
-            path.display()
-        ));
+        // A sidecar-only change: the drawing is still at its revision, and the generation file says
+        // whether the run's generation was committed.
+        if revision != journal.before_revision {
+            return Err(format!(
+                "Script transaction does not match drawing revision {revision}; preserve {} for recovery",
+                path.display()
+            ));
+        }
+        let generation = read_generation(dir)?;
+        if generation == journal.after_generation {
+            &journal.after
+        } else if generation == journal.before_generation {
+            &journal.before
+        } else {
+            return Err(format!(
+                "Script transaction does not match script generation {generation}; preserve {} for recovery",
+                path.display()
+            ));
+        }
     };
     let session = chosen
         .session
@@ -582,6 +919,11 @@ pub(super) fn recover_script_journal(dir: &Path, revision: u64) -> Result<(), St
         return Err("Script session in transaction exceeds the limit".into());
     }
     let memory = serde_json::to_vec(&chosen.memory).map_err(|e| e.to_string())?;
+    let spec = chosen
+        .spec
+        .as_ref()
+        .map(|spec| serde_json::to_vec(spec).map_err(|e| e.to_string()))
+        .transpose()?;
     fn write_or_remove(path: &Path, value: Option<&[u8]>) -> Result<(), String> {
         match value {
             Some(bytes) => crate::persistence::atomic_write(path, bytes),
@@ -598,10 +940,21 @@ pub(super) fn recover_script_journal(dir: &Path, revision: u64) -> Result<(), St
     )?;
     write_or_remove(&dir.join(SCRIPT_MEMORY), Some(&memory))?;
     write_or_remove(&dir.join(SCRIPT_SESSION), session.as_deref())?;
+    write_or_remove(&dir.join(SCRIPT_SPEC), spec.as_deref())?;
     fs::remove_file(&path)
         .map_err(|e| format!("Cannot clear script transaction {}: {e}", path.display()))?;
     crate::persistence::sync_recovery_directory(dir)?;
     Ok(())
+}
+
+/// The checklist a drawing saved with `canvas.spec.set`, or None when it has none.
+pub(super) fn read_spec(dir: &Path) -> Result<Option<Value>, String> {
+    match crate::persistence::read_regular_bounded(&dir.join(SCRIPT_SPEC), 1 << 20)? {
+        None => Ok(None),
+        Some(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| format!("Invalid script checklist: {e}")),
+    }
 }
 
 /// The library and memory a drawing kept from earlier scripts; empty when none.
@@ -622,6 +975,7 @@ pub(super) fn script_context(dir: &Path) -> Result<script::Context, String> {
             &dir.join(SCRIPT_SESSION),
             SESSION_LIMIT,
         )?,
+        spec: read_spec(dir)?,
         ..script::Context::default()
     })
 }

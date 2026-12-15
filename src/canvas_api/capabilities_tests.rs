@@ -173,12 +173,12 @@ fn advertised_fingerprint_changes_for_compact_but_the_full_one_stays_stable() {
         "{compact}"
     );
     assert!(
-        compact["mcp"]["tools"]
+        !compact["mcp"]["tools"]
             .as_array()
             .unwrap()
             .iter()
             .any(|t| t == "tool_reference"),
-        "{compact}"
+        "tool_reference is no longer advertised: {compact}"
     );
     assert_ne!(
         compact["mcp"]["fingerprint"],

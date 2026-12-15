@@ -215,7 +215,7 @@ fn conflicts(a: &Claim, b: &Claim) -> bool {
     }
 }
 
-fn touches(a: Rect, b: Rect) -> bool {
+pub(crate) fn touches(a: Rect, b: Rect) -> bool {
     a[0] <= b[2] + SLACK && b[0] <= a[2] + SLACK && a[1] <= b[3] + SLACK && b[1] <= a[3] + SLACK
 }
 

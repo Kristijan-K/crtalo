@@ -441,3 +441,32 @@ fn before_save_backups_never_appear_beside_a_project_drawing() {
             .all(|n| !n.starts_with("drawing-before-save-"))
     );
 }
+
+#[test]
+fn a_project_drawings_lease_is_found_from_the_projects_file_by_scanning_the_job_folders() {
+    use super::window_leases::{folders_of, held_in, unix_now};
+    crate::canvas_api::script::force_enabled(Some(true));
+    crate::canvas_api::script::force_engine(Some("rust"));
+    let (service, root) = service();
+    let guard = Tree(scratch("fox-lease"));
+    let project = guard.0.clone();
+    let opened = open_in(&service, &project, "Fox");
+    let id = id_of(&opened);
+    // The file is in the project, not in the job folder, so a window finds the job folder by looking at every one.
+    let document = project.join(".crtalo/drawings/fox.rune-canvas.json");
+    let job = root.0.join(&id);
+    assert_eq!(folders_of(&root.0, &document), vec![job.clone()]);
+    assert!(folders_of(&root.0, &project.join("other.rune-canvas.json")).is_empty());
+    let begun = run(
+        &service,
+        "script",
+        json!({"code": format!("return crtalo.workspace.begin({{id: '{id}', region: [0, 0, 300, 300]}})")}),
+    )
+    .unwrap();
+    let workspace = begun["value"]["workspace"].as_str().unwrap().to_owned();
+    let held = held_in(&folders_of(&root.0, &document), unix_now());
+    assert_eq!(held.len(), 1, "{held:?}");
+    assert_eq!(held[0].workspace, workspace);
+    crate::canvas_api::script::force_enabled(None);
+    crate::canvas_api::script::force_engine(None);
+}

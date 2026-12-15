@@ -2,6 +2,7 @@
 use super::{Palette, button, panel, small, title};
 use crate::app::{AppState, Job, JobHolder, JobState};
 use crate::scene::Stage;
+use crate::service::window_leases::WindowLease;
 use rune::{El, Key, col, row, text, text_input};
 
 pub(super) const PANEL_W: f32 = 300.0;
@@ -317,11 +318,12 @@ pub(super) fn stage_rows(run: &crate::app::RunView, active: bool) -> Vec<StageRo
 /// The Jobs section: how many AI jobs are working, and one row per job with its controls. None
 /// when no job has been started in this window.
 fn jobs_section(s: &AppState, p: &Palette) -> Option<El> {
-    if s.jobs.is_empty() {
+    if s.jobs.is_empty() && s.workspace_leases.shown.is_empty() {
         return None;
     }
     let working = s.working_jobs();
     let heading = match working {
+        _ if s.jobs.is_empty() => "WORKSPACES".to_owned(),
         0 => "AI JOBS".to_owned(),
         1 => "1 AI job working".to_owned(),
         n => format!("{n} AI jobs working"),
@@ -329,6 +331,10 @@ fn jobs_section(s: &AppState, p: &Palette) -> Option<El> {
     let mut list = col().key("ai-jobs").gap(p.sp(10.0).max(6.0)).w_full();
     for job in &s.jobs {
         list = list.child(job_row(s, job, p));
+    }
+    let now = crate::service::window_leases::unix_now();
+    for lease in &s.workspace_leases.shown {
+        list = list.child(lease_row(lease, now, p));
     }
     Some(
         col()
@@ -424,6 +430,49 @@ fn job_row(s: &AppState, job: &Job, p: &Palette) -> El {
         card = card.child(small(p, message.clone()).w_full().wrap());
     }
     card.child(controls)
+}
+
+/// One workspace lease this drawing holds: the area it covers, how long the lease has, and the Release the person
+/// may press. Releasing it lets the workspace's next call and its commit be refused (workspace_leases.rs).
+fn lease_row(lease: &WindowLease, now: u64, p: &Palette) -> El {
+    let colour = rune::color::hex(crate::app::workspace_leases::LEASE_COLOUR).unwrap_or(p.accent);
+    let workspace = lease.workspace.clone();
+    let key = format!("lease-{}", lease.workspace);
+    let controls = row().gap(p.sp(6.0).max(4.0)).w_full().flex_wrap().child(
+        button(p, "Release", false)
+            .key(format!("{key}-release"))
+            .on_press(move |s: &mut AppState| s.release_workspace_lease(&workspace)),
+    );
+    col()
+        .key(key)
+        .gap(p.sp(6.0).max(4.0))
+        .w_full()
+        .child(
+            row()
+                .gap(p.sp(8.0).max(4.0))
+                .w_full()
+                .items_center()
+                .child(rune::el().w(10.0).h(10.0).radius(5.0).fill(colour))
+                .child(
+                    text(lease.label())
+                        .font(p.font_body())
+                        .color(p.ink)
+                        .truncate()
+                        .grow(1.0),
+                ),
+        )
+        .child(
+            small(
+                p,
+                format!(
+                    "Held by a script · {}",
+                    crate::app::workspace_leases::expiry_text(lease.expires_at, now)
+                ),
+            )
+            .w_full()
+            .wrap(),
+        )
+        .child(controls)
 }
 
 const ASK_MAX_DROPDOWN_MODELS: usize = 60;
@@ -706,11 +755,7 @@ fn close_on_escape(s: &mut AppState, ev: &rune::KeyEvent, _tx: &mut rune::Tx) ->
 
 /// Escape in the model filter closes the picker, not the whole panel; the field
 /// would otherwise only drop its focus while the dropdown stays open.
-fn close_ask_picker_on_escape(
-    s: &mut AppState,
-    ev: &rune::KeyEvent,
-    _tx: &mut rune::Tx,
-) -> bool {
+fn close_ask_picker_on_escape(s: &mut AppState, ev: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
     if !matches!(ev.key, Key::Escape) {
         return false;
     }

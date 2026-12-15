@@ -47,7 +47,7 @@ Returns the page, export scale, element count, tallies by severity and code, and
 of findings (default 50, at most 200) with next_offset when more follow. Findings sort
 deterministically: severity, code, then position. Each finding carries code, severity,
 ids, at, rect, say, fix and details. A fix is either a ready tool call
-({"tool": "revise", ...} with ordinary tool arguments minus id and revision, or a scenes /
+({a `canvas.revise(...)` call with the function's ordinary arguments, minus id and revision, or a scenes /
 layout_align call) or {"action": "..."} in words when no tool call expresses it.
 
 Inside a program inspect is a normal read-only tool call: `canvas.inspect({codes: ["text_clipped"]})` returns the same report the direct tool returns, for the drawing as the calls before it left it. It never changes the drawing and spends no revision; applying a finding's `fix` is a separate, explicit `revise` (or other) call, in or out of a program.

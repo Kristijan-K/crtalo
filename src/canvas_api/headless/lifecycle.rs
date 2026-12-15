@@ -165,6 +165,7 @@ fn adopt(s: &Service, folder: &str, file: &str) -> Result<String, String> {
         document_path: Some(document.to_string_lossy().into_owned()),
         png_path: None,
         mp4_path: None,
+        result: None,
     };
     write_job(s, &job)?;
     Ok(id)
@@ -478,6 +479,7 @@ pub(super) fn open(s: &Service, args: &Value, client: &str) -> Result<Value, Val
         document_path: Some(path.to_string_lossy().into_owned()),
         png_path: None,
         mp4_path: None,
+        result: None,
     };
     write_job(s, &job).map_err(failure)?;
     let mut reply = json!({"id":id,"revision":0,"title":draft.document.meta.title,"canvas":draft.canvas,"document_path":path});
@@ -557,6 +559,7 @@ fn write_copy(
         document_path: Some(path.to_string_lossy().into_owned()),
         png_path: None,
         mp4_path: None,
+        result: None,
     };
     write_job(s, &job)?;
     Ok(
@@ -696,7 +699,7 @@ fn unopened_files(folder: &Path, recorded: &std::collections::HashSet<String>) -
             continue;
         }
         files.push(
-            json!({"file":file,"status":"not opened","hint":"canvas_open with folder and file"}),
+            json!({"file":file,"status":"not opened","hint":"crtalo.open with folder and file"}),
         );
         if files.len() == 1000 {
             break;
@@ -796,7 +799,8 @@ pub(super) fn open_editor(s: &Service, args: &Value) -> Result<Value, Value> {
     // A matching old drawing gains its baseline before an editor is launched. A conflict is
     // deliberately still openable, so its owner can inspect it and save a separate copy.
     let _ = load(s, &id);
-    let mut open = Command::new(crate::process::this_program().map_err(|e| failure(e.to_string()))?);
+    let mut open =
+        Command::new(crate::process::this_program().map_err(|e| failure(e.to_string()))?);
     open.arg("--file")
         .arg(&path)
         .stdin(Stdio::null())
@@ -806,5 +810,12 @@ pub(super) fn open_editor(s: &Service, args: &Value) -> Result<Value, Value> {
     let child = open
         .spawn()
         .map_err(|e| failure(format!("Cannot open editor: {e}")))?;
-    Ok(ToolResult::ok(json!({"opened":true,"pid":child.id(),"path":path})).to_mcp())
+    let mut answer = ToolResult::ok(json!({"opened":true,"pid":child.id(),"path":path.clone()}));
+    // The window shows the drawing's workspace leases and refuses edits in them (window_leases.rs). Say so here too,
+    // so the caller knows before it looks at the window.
+    if let Some(notice) = super::window_leases::editor_notice(s.root.as_ref(), &path) {
+        answer.value["workspaces"] = notice["workspaces"].clone();
+        answer.value["warnings"] = notice["warnings"].clone();
+    }
+    Ok(answer.to_mcp())
 }
