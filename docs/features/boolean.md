@@ -64,8 +64,9 @@ For the command palette and future tool surfaces. In Rust:
     BooleanOp::parse("xor");  // "union" | "intersect" | "subtract" | "xor"
 
 Command::Boolean(op) through AppState::run/can is the same entry point the menus
-and shortcuts use. There is no MCP tool yet; a later surface can call apply_boolean
-(or the pure boolean_ops::apply inside a patch) without new geometry code.
+and shortcuts use. Over MCP the same operations are the `boolean` field of
+`canvas.revise({boolean: [{op, ids}]})` in a script (see [projectapi.md](projectapi.md));
+the first id is the subject, as in the editor.
 
 ## Limitations
 

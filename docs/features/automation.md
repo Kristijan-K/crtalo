@@ -1,6 +1,6 @@
 # Automation panel: PsychoScript and recipes in the editor
 
-Status: implemented. The optional Automation panel (top-right Scripts button or
+Status: implemented, and hidden in this build. The Automation panel (top-right Scripts button or
 Ctrl+Alt+A) brings scripting into the editor window itself: a script editor,
 Run / Run-selection, a recipe gallery, console and session variables, and a
 canvas preview that is applied unchanged or discarded. It runs on the same
@@ -32,8 +32,8 @@ editor process was launched with `CRTALO_SCRIPT` set to an off value (`0`,
   headless service: Preview on canvas is itself the explicit action for that
   one resolved program. Ask AI agent scripts and the headless service's
   `script` tool follow the same `CRTALO_SCRIPT` setting; see
-  docs/features/scoped.md. Settings → Scripting & Automation shows the
-  copyable instructions, which never change anything by being copied.
+  docs/features/scoped.md. The Settings scripting block that shows the
+  copyable instructions is hidden in this build along with the panel; the instructions never change anything by being copied.
 
 ## Scopes: selection, region, whole
 

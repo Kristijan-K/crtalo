@@ -1,9 +1,9 @@
 # look: crops, contact sheets, comparisons and highlights
 
-The existing look tool now returns several pictures per call. The plain
+The look tool (`canvas.look` in a script) now returns several pictures per call. The plain
 single-crop call is unchanged: top-level shows (world, pixels, scale), note,
 and layout for beside, one picture. Everything below is additive, and every
-field is optional. Agent calls and script canvas.look calls share the same
+field is optional. Agent calls and `canvas.look` calls in scripts share the same
 dispatcher, so the same arguments work in both.
 
 ## Multiple crops

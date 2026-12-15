@@ -84,8 +84,8 @@ evicts the oldest.
 - Previews are a headless-service feature. On a drawing open in a live window,
   and in the editor, `preview: true` is refused explicitly; editor previews are
   a separate feature. Applying never runs a script, so it works whether or not
-  `CRTALO_SCRIPT` is on — but creating a script preview still needs the script
-  tool, which needs that flag.
+  `CRTALO_SCRIPT` is on — but creating a script preview needs the script
+  tool, which refuses while `CRTALO_SCRIPT` holds an off value.
 - A script run that changes only its sidecars (library, memory, session or checklist) keeps
   the drawing revision, previewed or not. Its sidecars are saved through the sidecar generation
   (see storage.md), and a preview made against the old library, memory or checklist is refused

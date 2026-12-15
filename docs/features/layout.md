@@ -1,7 +1,7 @@
 # Auto-layout (layout wave)
 
 Deterministic, native layout engines in Rust (`src/canvas_api/auto_layout.rs`) plus the
-`auto_layout` MCP tool. The same nodes, edges and options always produce the same
+`canvas.auto_layout` script function (the tool behind the auto-layout panel). The same nodes, edges and options always produce the same
 positions: no model, no randomness, ties break by document order. Elements stay exactly
 the editable kinds they were; nothing is flattened into a picture.
 
@@ -31,11 +31,11 @@ remaining node in document order is placed next). Edges that then run against th
 ranks, including self-loops, are reported in `back_edges` / `layout_warnings` and
 drawn as back edges; the layout never loops.
 
-## MCP API: `auto_layout`
+## Tool API: `canvas.auto_layout`
 
-Available in the headless, editor and live servers (in the editor it is offered in
-diagram and tidy modes). All fields are optional except the usual headless `id` and
-`revision`:
+Called as `canvas.auto_layout({...})` inside a script, in the headless, editor and live
+servers (in the editor it is offered in diagram and tidy modes). All fields are optional;
+the script call's `id` and `revision` are not part of the arguments:
 
 | field | type | default | meaning |
 |---|---|---|---|
@@ -107,7 +107,7 @@ restored unchanged and listed in `layout_warnings`; the rest of the layout appli
 - Hidden, scene, pin and freehand elements are not laid out as nodes. Pins and other
   parented marks follow their host by the carried-delta rule.
 
-## Rust interface (for the next UI/script wave)
+## Rust interface
 
 Module `crate::canvas_api::auto_layout` (public). Pure, document-free:
 
@@ -121,13 +121,13 @@ Module `crate::canvas_api::auto_layout` (public). Pure, document-free:
 - `NodeSpec::new(id,w,h)`, `NodeSpec::in_lane(id,w,h,lane)`,
   `NodeSpec::fixed_at(id,w,h,at)`; `EdgeSpec::new(from,to)`.
 - `layout_nodes(nodes, edges, opts) -> LayoutResult { placed: Vec<Placed{id,at,
-  rank}>, bounds, back_edges, warnings }` — the future `layout.graph/flow/tree/...`
-  entry point. `Auto` here uses the pure rules (lane fields, edges, grid).
+  rank}>, bounds, back_edges, warnings }` — the entry point behind the
+  `layout.graph/flow/tree/...` script helpers. `Auto` here uses the pure rules (lane fields, edges, grid).
 - `layered_ranks(nodes, edges) -> (Vec<Vec<usize>>, Vec<EdgeSpec>)`.
-- `avoid_collisions(rects, obstacles, push_gap) -> Vec<Rect>` — future
+- `avoid_collisions(rects, obstacles, push_gap) -> Vec<Rect>` — behind
   `layout.avoidCollisions`: in-order push-down until clear, clean input unchanged.
 - `route_orthogonal(start, end, obstacles:&[Rect], clearance) -> Vec<Point>` —
-  future `layout.routeOrthogonal` / `avoidCollisions` for connectors.
+  behind `layout.routeOrthogonal` for connectors.
 
 Document layer:
 
@@ -137,12 +137,11 @@ Document layer:
 - `is_layout_box(kind)`.
 - `auto_layout_tool(draft, arguments, host)` and `tool_value(profile)` (schema).
 
-Suggested later script surface (not wired in this wave): `canvas.auto_layout({...})`
-for the MCP tool, plus pure `layout.graph(nodes,edges,opts)`, `layout.flow`,
-`layout.tree`, `layout.radial`, `layout.grid`, `layout.masonry`,
+Script surface: `canvas.auto_layout({...})` runs this tool, and the pure helpers
+`layout.graph(nodes,edges,opts)`, `layout.flow`, `layout.tree`, `layout.radial`,
 `layout.avoidCollisions(rects, obstacles, gap)` and
-`layout.routeOrthogonal(a, b, obstacles, clearance)` returning the same
-`LayoutResult`/points shapes. UI buttons and palette entries can call
+`layout.routeOrthogonal(a, b, obstacles, clearance)` return the same
+`LayoutResult`/points shapes (see [jshelpers.md](jshelpers.md)). UI buttons and palette entries can call
 `layout_document` on the editor selection and accept the returned document as one
 undo step.
 

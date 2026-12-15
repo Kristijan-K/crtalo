@@ -3,7 +3,7 @@
 The headless service (the crtalo-headless MCP server) persists each drawing as an
 editable document plus a private job record. This page is the storage contract:
 where the code lives, what serializes what, and how callers use revisions. It is
-documentation for integrators; the shipped user docs link to it later.
+documentation for integrators; people using Crtalo do not need it.
 
 ## Module layout
 

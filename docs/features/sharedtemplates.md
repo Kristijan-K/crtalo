@@ -86,8 +86,8 @@ Reading a library is defensive, because a project folder may come from someone e
 ## References that must not be dropped (components and friends)
 
 Restoring old behaviour here matters most for files made with features this build
-does not have yet — components being the expected example. This build therefore
-refuses, rather than strips, anything it cannot carry:
+does not know yet. This build therefore refuses, rather than strips, anything it cannot
+carry:
 
 - A template file containing a field it does not understand (any key mentioning
   "component" at any depth, an unknown document or element field, or an unknown
@@ -134,9 +134,9 @@ finds shared templates by the same owner label.
 
 ## MCP and scripting
 
-There is deliberately no new MCP tool in this wave: the palette is an editor window
-feature, and its actions are already the registry entries a later list_actions-style
-tool would surface (shared templates included, with their owner labels). Until then,
+No MCP or script function lists or saves shared templates: the palette is an editor window
+feature, and its actions are the registry entries a later list_actions-style
+function could surface (shared templates included, with their owner labels). Meanwhile,
 an agent working in a project can put a template into the library directly by
 writing an ordinary document file plus its pictures folder under
 <project>/.crtalo/templates — the editor will list it on the next palette open,

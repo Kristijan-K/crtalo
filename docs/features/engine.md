@@ -133,7 +133,7 @@ together or not at all.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CRTALO_SCRIPT` | off | `1`/`true`/`on` enables the `script` tool |
+| `CRTALO_SCRIPT` | on | Scripting is on unless set to an off value (`0`, `false`, `off` or `no`); with an off value the `script` tool still lists and every call fails |
 | `CRTALO_SCRIPT_ENGINE` | `ts` when a runtime exists | `rust` forces the Rust engine |
 | `CRTALO_SCRIPT_RUNTIME` | discovered | Path to a Bun/Node binary |
 | `CRTALO_SCRIPT_WORKERS` | 4 (1-8) | TS worker pool bound |

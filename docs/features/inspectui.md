@@ -1,6 +1,6 @@
 # Quality inspector panel
 
-The native counterpart to the headless `inspect` tool: the same deterministic
+The native counterpart to the `canvas.inspect` function: the same deterministic
 engine (`crate::canvas_api::inspect`), shown in the editor as a panel people
 can read, filter, navigate and act on. Merged engine behaviour (finding codes,
 severities, paging caps, `finish` revalidation) is documented in
@@ -19,12 +19,12 @@ The panel is keyed `inspect-panel` in the chrome list, so fit, zoom and
 navigation keep their subjects clear of it exactly like the Layers, History and
 AI panels.
 
-### Command API for a future palette
+### Command API
 
 `AppState::run` accepts (see `src/app/command.rs`):
 
-- `Command::ToggleInspect` \u{2014} open/close, scanning on open when stale.
-- `Command::InspectNext` / `Command::InspectPrev` \u{2014} preview and focus the
+- `Command::ToggleInspect` — open/close, scanning on open when stale.
+- `Command::InspectNext` / `Command::InspectPrev` — preview and focus the
   next/previous finding in the panel's current filter (also **Alt+J / Alt+K**
   while the panel is open; they do nothing while it is closed).
 
@@ -60,7 +60,7 @@ The header summarises blocking/warning/note counts for the whole report.
 
 ### Filters
 
-- The severity button cycles *All severities \u{2192} Blocking only \u{2192} Blocking +
+- The severity button cycles *All severities → Blocking only → Blocking +
   warnings*.
 - The category button cycles *All categories* and each category present in the
   report.
@@ -85,10 +85,10 @@ cannot make the list unbounded.
 ## Applying a fix
 
 Concrete fixes (the engine's `revise` / `layout_align` / scene-delete
-suggestions) get an **Apply fix\u{2026}** button; advice-only findings show their
+suggestions) get an **Apply fix…** button; advice-only findings show their
 remedy in words and nothing to press.
 
-1. First press: previews \u{2014} the elements are selected and focused, the panel
+1. First press: previews — the elements are selected and focused, the panel
    names the exact change, and the button becomes **Confirm apply**. The
    drawing is untouched.
 2. Second press: the finding is revalidated against the drawing as it is now

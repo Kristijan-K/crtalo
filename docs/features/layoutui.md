@@ -16,8 +16,7 @@ src/view/layoutui.rs), previewing immediately:
 - **Auto-layout…** at the bottom of the diagram (Insert) menu
   (key diagram-auto-layout).
 - **Alt+Shift+L** — Command::ToggleAutoLayout / AppState::toggle_auto_layout.
-- The command palette (later UX wave) should call
-  AppState::open_auto_layout / toggle_auto_layout, or run
+- The command palette's "Auto-layout panel" entry runs
   Command::ToggleAutoLayout through AppState::run.
 
 Opening closes the Ask AI, Layers and History panels so the preview stays
@@ -65,7 +64,7 @@ A standalone command that redraws bound connectors orthogonally around
 boxes without moving any box, as one undo step:
 
 - **Alt+Shift+R**, Command::RerouteConnectors, or
-  AppState::reroute_connectors_only() (the palette entry should use this).
+  AppState::reroute_connectors_only() (the palette's "Reroute connectors around boxes" entry runs this).
 - Scope: the panel captured scope while the panel is open, else the marked
   region, else the selection, else the whole drawing.
 - A connector counts when it is unlocked, unrotated, and itself in scope or
@@ -77,7 +76,7 @@ boxes without moving any box, as one undo step:
 - The status line distinguishes nothing-to-reroute, already routed, and
   rerouted N connectors. Command greying uses AppState::can_reroute_connectors.
 
-## Exact AppState surface for the next UX builder
+## AppState surface
 
 Methods (src/app/layoutui.rs, all on AppState):
 
@@ -97,8 +96,7 @@ Commands (src/app/command.rs, through AppState::run / AppState::can):
 - Command::ToggleAutoLayout — Alt+Shift+L
 - Command::RerouteConnectors — Alt+Shift+R
 
-Palette entries can call either the methods above or run those commands;
-no other wiring is needed. Help (?) lists both shortcuts.
+Both commands have palette entries, and Help (?) lists both shortcuts.
 
 ## Performance
 

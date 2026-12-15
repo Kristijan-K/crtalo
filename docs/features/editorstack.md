@@ -47,12 +47,12 @@ exception; every other modal still blocks them.
 ## Inspector panel (Alt+I) and headless inspect
 
 The panel (src/view/inspect_panel.rs, src/app/inspect.rs) reads the
-same deterministic engine as the headless `inspect` tool
+same deterministic engine as the headless `canvas.inspect`
 (src/canvas_api/inspect.rs, the latest quality version with the
 truncated/advisory_truncated caps disclosed in its summary). Findings
 navigate with focus_world_rect clear of the panel; fixes are
 two-press preview-then-confirm, one undo step, refused for locked or
-AI-claimed elements. `finish` revalidates through the same engine:
+AI-claimed elements. `canvas.finish` revalidates through the same engine:
 a blank drawing or an unaccepted blocking finding (for example
 clipped text) finishes false.
 

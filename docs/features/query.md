@@ -1,13 +1,13 @@
 # Canvas query and get_state paging
 
-Filtered, paginated reads of a drawing, for the get_state tool and for scripts
-(canvas.query). They replace the old behaviour where a full listing silently
+Filtered, paginated reads of a drawing, for `canvas.get_state` and for scripts
+(`canvas.query`). They replace the old behaviour where a full listing silently
 stopped at 120 KB: every match is always reachable, and a page that cannot
 carry everything says so and names where the rest starts.
 
 ## Where they live
 
-- get_state (MCP, headless and editor): the query, offset, limit and
+- `canvas.get_state` (headless and editor scripts): the query, offset, limit and
   projection arguments, plus the slides object described below.
 - canvas.query(filters) in a script (both the TypeScript and Rust engines):
   the same filters, matched directly against the draft the script is editing,
@@ -100,9 +100,9 @@ offset. So this loop reaches every match, with no repeats:
 
     offset = 0
     loop:
-        state = get_state(query: {kind: "rect", label_prefix: "Pending",
-                                  projection: "ids"},
-                          offset: offset, limit: 250)
+        state = canvas.get_state({query: {kind: "rect", label_prefix: "Pending",
+                                         projection: "ids"},
+                                  offset: offset, limit: 250})
         take state.full_elements
         if state.page.next_offset is null: stop
         offset = state.page.next_offset
@@ -168,7 +168,7 @@ revision by six - budget revision arithmetic by inner call, not by program:
 
 ## Slide preferences in get_state
 
-Every get_state answer (and the legacy canvas_get_state) now carries a
+Every `canvas.get_state` answer now carries a
 slides object: the drawing presentation preferences with defaults filled
 in, the same shape the scenes tool answers with. show_for is the effective
 drawing default slide time in seconds (5 when the drawing sets none);

@@ -95,7 +95,7 @@ Kinds: flow hierarchical layered flow (default top-down), tree tidy rooted
 tree/forest, graph left-to-right dependency ranks, radial concentric rings
 around root (or the best-connected node). For mind maps, swimlanes, ERD,
 sequences, document-aware layout (lanes, locked/rotated elements, groups,
-bindings) use canvas.auto_layout below, which is the auto_layout MCP tool.
+bindings) use canvas.auto_layout below.
 
 ## Measuring text (the renderer's own metrics)
 
@@ -134,8 +134,8 @@ bindings) use canvas.auto_layout below, which is the auto_layout MCP tool.
 
 ## canvas.auto_layout
 
-canvas.auto_layout(args) is the auto_layout MCP tool inside a script, with the
-tool's own arguments minus id/revision (ids, region, scope, kind,
+canvas.auto_layout(args) runs the auto-layout tool inside a script, with its
+arguments minus id/revision (ids, region, scope, kind,
 direction, gap, at, preview, route_connectors, ...; see
 docs/features/layout.md). It spends one counted tool call, respects the run's
 scope and permissions exactly like a direct call, and preview: true plans

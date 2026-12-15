@@ -36,7 +36,7 @@ records the fixture staging and the per-example changes.
 - `timeline-milestones`: no drawing-wide milestone (its axis label,
   arrow label, callout and note box repeated one remote-work year).
   The pin sits on an unlabelled `@lead` milestone so its note carries
-  the label and covers no timeline text; `timeline_edit` promotes the
+  the label and covers no timeline text; `canvas.timeline_edit` promotes
   2027 first-book event to a meaningful third milestone, called out
   afterwards (its Club-lane label sits left of the diamond).
 - `script-restyle-existing`: Worker and Cache DB are connected
