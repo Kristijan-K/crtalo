@@ -92,8 +92,9 @@ Isolation guarantees, on both scripts:
 - The background service runs only as a child process (`crtalo --serve`) on
   an ephemeral loopback port with a scratch token file in the scratch
   folder. No service is installed, started or stopped on the real system.
-  Every service request is time-bounded (curl `--max-time 10` in bash,
-  a 10 s timeout in PowerShell), so a hung service cannot hang the kit.
+  Every service request is time-bounded (a 60 s timeout per request in the
+  bash kit's helper, a 10 s timeout in PowerShell), so a hung service cannot
+  hang the kit.
   The PowerShell script restores the caller's original `CRTALO_HOME` on
   exit, prefers the `crtalo.com` console shim for CLI commands (see
   below), quotes service arguments that contain spaces, and stops the
@@ -121,28 +122,35 @@ Checks, in order (PASS / FAIL / SKIP each; exit 1 if any FAIL):
    script; override with `--fixture`/`-Fixture`.
 7. The same drawing exports to PNG; the PNG signature and IHDR dimensions
    are verified (1200x800 at the default size).
-8. The isolated service answers MCP `tools/list` twice: with the script tool
-   explicitly off (`CRTALO_SCRIPT=0`, set by the kit itself so an ambient
-   `CRTALO_SCRIPT=1` in the launcher environment cannot turn the off
-   service on) and on (`CRTALO_SCRIPT=1` with `CRTALO_SCRIPT_ENGINE=rust`,
-   so no external JavaScript runtime is needed). The `script` tool must be
-   absent, then present; no other tool may appear or disappear; and every
-   common tool must keep a byte-identical `inputSchema`.
-9. While those same two services are up, a small real script evaluation
-   runs through the `script` tool (open a scratch drawing, add a rectangle
-   with `canvas.shapes`, read it back): on the Rust engine it returns
-   `['rect', 1]`; on the off service the identical call is refused as an
-   unknown tool. Checks 8-9 are the script-fallback and profile-schema
-   parity checks that can be exercised externally. The Editor and Live
-   profiles are not reachable from the CLI; their tool lists are covered
-   by the Rust tests (`each_server_lists_its_tools_compactly` in
+8. The isolated service is started three times, once per scripting mode:
+   off (`CRTALO_SCRIPT=0`, set by the kit so an ambient value cannot turn it
+   on), on (`CRTALO_SCRIPT=1` with `CRTALO_SCRIPT_ENGINE=rust`) and default
+   (both variables unset, which is the shipped default: scripting is on, with
+   the TypeScript engine when Bun 1.4+ or Node 24+ is found, else Rust). The
+   kit removes any ambient `CRTALO_SCRIPT` and `CRTALO_SCRIPT_ENGINE` before it
+   starts a service. In every mode `tools/list` offers exactly one tool,
+   `script`; a direct tool call such as `get_state` is refused with the
+   "Crtalo is script-only" message; and the `script` input schema is identical
+   across the three modes.
+9. In the same three runs, a service-level `script` call runs `crtalo.open` on
+   a scratch folder. Off, that call is refused with the scripting-off reason
+   and nothing runs. On and default, it opens a drawing; a second `script` run
+   against that drawing adds a rectangle with `canvas.shapes` and reads it back,
+   and must return `['rect', 1]`, on the Rust engine in the on mode and on the
+   engine the default selects in the default mode. The kit reports checks 8 and
+   9 as one check, `service script surface (off, on, default)`, and lists every
+   problem it finds on that line. Run with `CRTALO_MCP_PROFILE=full`, the direct
+   tools are listed and the check fails, which is the intended result.
+
+   The Editor and Live profiles are not reachable from the CLI; their tool lists
+   are covered by the Rust tests (`each_server_lists_its_tools_compactly` in
    `src/canvas_api/schema.rs`), and the headless list is pinned by the
    digest in check 2 (the digest reflects the current environment: with
    `CRTALO_SCRIPT=1` ambient it includes the `script` tool, so check 2
    verifies shape, not a fixed value).
 
-When a helper is missing (`python3`, `curl` on Unix) the affected check is
-SKIP, loudly. On a machine without a GPU/driver the PNG check may fail while
+When a helper is missing (`python3` for the bash kit) the affected check is
+SKIP, loudly. The PowerShell kit needs no helper. On a machine without a GPU/driver the PNG check may fail while
 SVG passes; treat that as a driver finding, not a drawing bug, and say so in
 the release notes.
 
@@ -210,7 +218,20 @@ Windows:
 
 ## Coverage actually exercised
 
-Recorded 2026-12-12 while building this kit, against the then-current
+Recorded 2026-12-15 after the script surface checks moved to three modes
+(off, on, default): `platform-smoke.sh` ran against a debug build of
+`crtalo 0.12.0 (5b3bb92, linux-x86_64)` built from this branch, with an
+ephemeral port and a scratch `CRTALO_HOME` for every service, and the
+user's own service on port 7332 was not touched. Result: **8 passed, 0
+failed, 0 skipped**, the script check reporting `off: refused with the
+scripting-off reason; on (rust) and default (ts): crtalo.open and script
+returned ['rect', 1]; only 'script' listed and direct names refused in all
+three`. The same kit run with `CRTALO_MCP_PROFILE=full` fails the script
+surface check with the direct tools listed, as intended. `platform-smoke.ps1`
+was not run that day (no PowerShell on this machine); it was reviewed against
+the bash kit line by line, and it still needs its first real run.
+
+Earlier record, from 2026-12-12 while building this kit, against the then-current
 installed build on the development Linux PC (`crtalo 0.8.0 (5af45ca,
 linux-x86_64)`, `~/.local/bin/crtalo`). No global configuration was changed;
 all runs used scratch `CRTALO_HOME` folders.
@@ -239,10 +260,10 @@ Not exercised here, and still owed at v0.9.0:
 
 - `platform-smoke.ps1` on Windows (no Windows or PowerShell on the build
   machine; the script is pure ASCII for Windows PowerShell 5.1 encoding
-  safety and mirrors the bash checks step for step, including the
-  explicit `CRTALO_SCRIPT=0`, the Rust-engine evaluation, `.com`-shim-first
-  CLI commands, quoted service arguments and process-tree stop). First
-  run is the proof.
+  safety and mirrors the bash checks step for step, including the three
+  scripting modes, the direct-tool refusal, the Rust-engine evaluation in the
+  on mode, `.com`-shim-first CLI commands, quoted service arguments and
+  process-tree stop). First run is the proof.
 - DMG mount, app bundle and codesign checks on a real Mac (validator SKIP
   off macOS by design).
 - The manual UI checklist above (by design: no GUI automation).
