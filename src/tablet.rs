@@ -30,8 +30,10 @@
 //!
 //! Integration contract for the gesture layer (the owner of `src/app/gesture.rs`):
 //!
-//! * Poll [`take_events`] on the UI thread (e.g. from `app::poll`). Events drain in source order;
-//!   `seq` is monotonic across drains and `time_ms` is the X server timestamp of the source event.
+//! * The gesture layer drains [`take_events`] on the UI thread: `drag_with` in `src/app/gesture.rs`
+//!   calls `drain_stylus_events` first, before Rune's emulated `Drag` is handled. Events drain in
+//!   source order; `seq` is monotonic across drains and `time_ms` is the X server timestamp of the
+//!   source event.
 //! * `x`/`y` are window-local **physical pixels**, exactly the `event_x`/`event_y` of the source
 //!   XI2 event. Divide by the window scale (the same conversion Rune applies to reach `Drag`
 //!   coordinates) and then through the camera, as the existing `Drag` path does.
@@ -44,12 +46,11 @@
 //! * `contact` is true when the tip is down in that event; for `Press`/`Release` of button 1 the
 //!   transition itself is authoritative (XI2 masks carry pre-event state), otherwise primary
 //!   button held or pressure above zero.
-//! * Current status: the backend queues coherent events and the eraser end works through
-//!   `eraser_down()`; `take_events` is not yet consumed by gestures, so strokes keep their
-//!   tool width for now. `pressure_for`/`tilt_for` below are the transitional shim for the
-//!   not-yet-rewired gesture code: they return nothing rather than resuming timestamp
-//!   guessing. Once the gesture layer consumes [`take_events`], delete them and their
-//!   call sites.
+//! * Current status: the gesture layer consumes the queued events in `drain_stylus_events`
+//!   (`src/app/gesture.rs`): a tip press starts a pen stroke, motion continues it and release ends
+//!   it, each point taking that event's own pressure and tilt when pen pressure is on
+//!   (`pen_pressure`). The eraser end works through `eraser_down()` and starts an erase. Nothing
+//!   guesses pressure or tilt from arrival times: the old timestamp-matching shim is gone.
 //!
 //! The queue is bounded (`QUEUE_CAPACITY`, oldest dropped and counted): an undrained backend
 //! never grows without bound; `dropped_events()` reports how many stale hover events were shed.
