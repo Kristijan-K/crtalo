@@ -761,11 +761,15 @@ impl Draft {
     pub fn patch(&self, summary: &str) -> Option<Patch> {
         let (delete_ids, upsert_elements) = diff(&self.base, &self.document);
         let (components, tokens, named_styles) = library_sections(&self.base, &self.document);
+        // Lineage (a pending merge, a merge recorded) travels as a patch section, so a run that changes only it is saved.
+        let lineage = (self.base.meta.lineage != self.document.meta.lineage)
+            .then(|| self.document.meta.lineage.clone().unwrap_or_default());
         if delete_ids.is_empty()
             && upsert_elements.is_empty()
             && components.is_none()
             && tokens.is_none()
             && named_styles.is_none()
+            && lineage.is_none()
         {
             return None;
         }
@@ -789,6 +793,7 @@ impl Draft {
             components,
             tokens,
             named_styles,
+            lineage,
         })
     }
 
@@ -1178,6 +1183,7 @@ impl Draft {
             components,
             tokens,
             named_styles,
+            lineage: None,
         };
         if let Err(e) = self.scope.check_current(&self.base, &self.document, &patch) {
             return refuse(e);
@@ -2087,6 +2093,7 @@ mod tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         };
         person(&mut store, |d| {
             let mut own = Element::new("ellipse", 10.0, 10.0);
@@ -2171,6 +2178,7 @@ mod tests {
                 value: "#112233".into(),
             }]),
             named_styles: None,
+            lineage: None,
         };
         let selected = editor(base.clone(), Mode::Tidy, &["a"]);
         let error = selected.scope.check(&base, &patch).unwrap_err();

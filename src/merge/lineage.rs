@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::hash;
 use crate::scene::Document;
@@ -29,6 +30,9 @@ pub struct Lineage {
     pub base_doc: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub merges: Vec<MergeRecord>,
+    /// A merge begun here and not yet applied or aborted (docs/next/merge-drawings.md section 10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<Pending>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,6 +83,62 @@ pub struct MergeRecord {
     pub unix_ms: u64,
     /// Conflict hunks the merge had.
     pub conflicts: u32,
+}
+
+/// A merge begun in a drawing and not yet applied or aborted. Ours is the drawing itself; this holds what
+/// theirs was, the base the merge used, the images theirs needs, and the choice made for each hunk so far.
+/// Choices are kept by hunk id: "ours", "theirs", "both", or {"elements": [...]}.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pending {
+    /// "auto", "separate" or "compare". A compare merge is only shown, never applied.
+    pub mode: String,
+    /// The path or the drawing id theirs was read from.
+    pub source: String,
+    /// The drawing id of theirs ("" when it had none).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
+    /// The hash of ours when the merge began. A change to the drawing since then ends the merge.
+    pub ours_hash: String,
+    /// Theirs as it was read, without a pending merge of its own.
+    pub theirs: Box<Document>,
+    /// The common base, when lineage gives one (see common_base).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Box<Document>>,
+    /// Images theirs uses, by asset name, as base64 of their bytes. Copied on apply when ours lacks them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub choices: BTreeMap<String, Value>,
+}
+
+/// The state two drawings were both copied from, when lineage says they share one: theirs was copied from
+/// ours (its base is ours at that time), or ours from theirs. None for unrelated drawings.
+pub fn common_base(ours: &Document, theirs: &Document) -> Option<Document> {
+    let ours_lineage = ours.meta.lineage.as_ref()?;
+    let theirs_lineage = theirs.meta.lineage.as_ref()?;
+    let copied_from = |child: &Lineage, parent: &Lineage| {
+        child
+            .fork
+            .as_ref()
+            .is_some_and(|f| !parent.drawing_id.is_empty() && f.from == parent.drawing_id)
+    };
+    if copied_from(theirs_lineage, ours_lineage) {
+        return base_snapshot(theirs_lineage);
+    }
+    if copied_from(ours_lineage, theirs_lineage) {
+        return base_snapshot(ours_lineage);
+    }
+    None
+}
+
+/// Clears a pending merge. A drawing whose lineage is then empty goes back to having none.
+pub fn clear_pending(doc: &mut Document) {
+    if let Some(lineage) = doc.meta.lineage.as_mut() {
+        lineage.pending = None;
+        if *lineage == Lineage::default() {
+            doc.meta.lineage = None;
+        }
+    }
 }
 
 pub fn now_ms() -> u64 {
@@ -178,6 +238,7 @@ pub fn fork(source: &mut Document, how: ForkHow, by: &str, unix_ms: u64) -> Docu
         base: Some(base),
         base_doc,
         merges,
+        pending: None,
     });
     copy
 }

@@ -636,6 +636,37 @@ return crtalo.recipes.save({
 
 A recipe with no parameters is a program too: give `params` as `{}` or leave it out. The program then reads `params` as an empty object.
 
+## Merge another drawing into this one
+
+A drawing run can bring another drawing's changes in. `canvas.merge.begin({from, mode})` reads a
+drawing from the import folder (`from: {path}`, by the same rules as `crtalo.import_copy`) or a drawing
+by id (`from: {drawing}`), and compares it with this one. It answers what applies on its own (`applied`)
+and the hunks that need a choice: `conflicts` (both sides changed the same thing) and `overlaps` (two
+additions in the same place, kept by default). Each hunk has its `area` and the base, ours and theirs
+elements it shows.
+
+- `canvas.merge.look({hunk})`: a picture of base, ours and theirs side by side, cropped to the hunk.
+- `canvas.merge.resolve({hunk, take})`: `take` is `"ours"`, `"theirs"` or `"both"`. Or
+  `{hunk, elements}` with the elements that replace the hunk. Elements must stay inside the hunk's
+  `area`: an agent changes only inside the box.
+- `canvas.merge.status()`: the unresolved hunks and the summary.
+- `canvas.merge.apply({unresolved})`: commits the merge as one revision and records it in the
+  drawing's lineage. It is refused while hunks are open unless `unresolved: "ours"` or `"theirs"` takes
+  one side for the rest. A `mode: "compare"` merge only shows the difference and cannot be applied.
+- `canvas.merge.abort()`: drops the pending merge; the drawing is left as it was.
+
+One merge is pending per drawing, and it is kept with the drawing across runs. A change to the drawing
+while a merge is pending ends it: abort, then begin again. `crtalo.merge.analyze({ours, theirs})` says
+what a merge would be (three-way, two-way, matched or unrelated) and how many changes apply and conflict,
+without starting one. To ask the person about a hunk, pause the run with `crtalo.ask` and resolve with
+the answer.
+
+```js
+const pick = await crtalo.ask({ question: 'Keep ours or take theirs for hunk 1?', options: ['ours', 'theirs'] })
+canvas.merge.resolve({ hunk: 1, take: pick.action === 'theirs' ? 'theirs' : 'ours' })
+return canvas.merge.status()
+```
+
 ## Worked examples
 
 Every example is a JavaScript program for the `script` tool. Each one starts from `return crtalo.open({...})` (a service-level run) at the size given, then runs as one drawing `script` call with the returned `id` and `revision`.

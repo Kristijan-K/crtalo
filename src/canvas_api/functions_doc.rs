@@ -181,6 +181,35 @@ const EXAMPLES: &[(&str, &str)] = &[
         "canvas.query",
         "return canvas.query({ kind: 'rect', projection: 'ids' })",
     ),
+    // Merges (docs/next/merge-drawings.md section 9).
+    (
+        "canvas.merge.begin",
+        "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); return canvas.merge.begin({ from: { path: '<import file>' } })",
+    ),
+    (
+        "canvas.merge.look",
+        "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.look({ hunk: 1 })",
+    ),
+    (
+        "canvas.merge.resolve",
+        "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); const pick = await crtalo.ask({ question: 'Keep ours or take theirs for hunk 1?', options: ['ours', 'theirs'] }); canvas.merge.resolve({ hunk: 1, take: pick.action === 'theirs' ? 'theirs' : 'ours' }); return pick",
+    ),
+    (
+        "canvas.merge.status",
+        "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.status()",
+    ),
+    (
+        "canvas.merge.apply",
+        "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.apply({ unresolved: 'ours' })",
+    ),
+    (
+        "canvas.merge.abort",
+        "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.abort()",
+    ),
+    (
+        "crtalo.merge.analyze",
+        "return crtalo.merge.analyze({ ours: '<drawing>', theirs: '<drawing>' })",
+    ),
     // Validation toolkit.
     (
         "canvas.savepoint",
@@ -404,6 +433,10 @@ const EXAMPLES: &[(&str, &str)] = &[
 /// is present and non-empty, so nothing is skipped without saying why.
 const UNTESTABLE: &[(&str, &str)] = &[
     (
+        "canvas.merge.look",
+        "It renders a picture of three drawings through the service's renderer process, which the test binary cannot be. The merge it looks at is run by the other merge examples; its picture is checked by merge_calls_tests.rs where the renderer is available.",
+    ),
+    (
         "canvas.generate_image",
         "Only the editor agent's run may generate an image, and a headless drawing refuses it. The test environment has no image model. The editor's scoped runner tests (`scoped_script.rs`) run it with a test picture.",
     ),
@@ -437,10 +470,16 @@ pub(crate) const DRAFT_RUN: &[(&str, &str)] = &[
 
 /// Functions whose example pauses the run. The test suite answers the pause on each engine: it expects the waiting
 /// answer, then resumes the run with a canned answer and asserts the resumed run ends ok with that answer.
-pub(crate) const PAUSES: &[(&str, &str)] = &[(
-    "crtalo.ask",
-    "The example waits, and the test suite resumes it with {action: 'keep'}.",
-)];
+pub(crate) const PAUSES: &[(&str, &str)] = &[
+    (
+        "crtalo.ask",
+        "The example waits, and the test suite resumes it with {action: 'keep'}.",
+    ),
+    (
+        "canvas.merge.resolve",
+        "The example waits for a choice, and the test suite resumes it with {action: 'keep'}.",
+    ),
+];
 
 /// The registry operations that are not bound to a script function, each with its reason and, when a
 /// function replaces it, that function. A registry operation absent from here must have a binding.
@@ -592,7 +631,8 @@ fn arguments_of(schema: &Value, skip: &[&str]) -> String {
 /// The effect of a validation toolkit function, as the sheet names it.
 fn check_effect(name: &str) -> &'static str {
     match name {
-        "restore" | "applyFixes" | "spec.set" => "edit",
+        "restore" | "applyFixes" | "spec.set" | "merge.begin" | "merge.resolve" | "merge.apply"
+        | "merge.abort" => "edit",
         "handoff" => "ends run",
         _ => "read",
     }
@@ -743,6 +783,10 @@ fn check_arguments(name: &str) -> &'static str {
         "score" => "options `{weights}`",
         "expect" | "spec.set" => "`checks`, a list of checks",
         "spec.get" | "spec.check" | "graph" | "texts" => "none",
+        "merge.begin" => "`from` ({path} or {drawing}) and `mode`",
+        "merge.look" | "merge.resolve" => "`hunk`, and for resolve `take` or `elements`",
+        "merge.apply" => "optional `unresolved`: ours or theirs",
+        "merge.status" | "merge.abort" => "none",
         "pixels" => "`crop` (and optional `max_px`)",
         "handoff" => "`question`, and optionally `crops`, `findings` and `tried`",
         "validate" => "a tool name and its arguments",

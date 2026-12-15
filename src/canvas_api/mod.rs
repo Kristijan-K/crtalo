@@ -25,6 +25,7 @@ pub mod live;
 pub mod look;
 pub mod look_views;
 mod marks;
+pub(crate) mod merge_calls;
 mod objects;
 mod picture;
 mod pins;
@@ -416,6 +417,15 @@ pub trait Host {
     fn service(&mut self, name: &str, _args: &Value) -> Result<Value, String> {
         Err(format!("crtalo.{name} is not available in this run"))
     }
+    /// The folder a merge may read a drawing file from: the service's import folder, when it has one.
+    fn import_root(&self) -> Option<PathBuf> {
+        None
+    }
+    /// A drawing of this service, read for a merge (`canvas.merge.begin({from: {drawing}})`): its document and
+    /// its pictures by asset name.
+    fn merge_source(&mut self, _id: &str) -> Result<merge_calls::MergeSource, String> {
+        Err("Merging a drawing by id is not available here: give a path".into())
+    }
     /// What the host has buffered for the run so far (its change and look announcements).
     /// A savepoint takes a mark, and `rewind` drops what came after it.
     fn mark(&self) -> (usize, usize) {
@@ -675,6 +685,7 @@ mod editor_scope_tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         }
     }
 

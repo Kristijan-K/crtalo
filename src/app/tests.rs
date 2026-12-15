@@ -1363,6 +1363,7 @@ fn switching_documents_invalidates_queued_ai_results() {
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     };
     s.tx.send(Event::Finished {
         session_id: "ses_old".into(),
@@ -1411,6 +1412,7 @@ fn ai_completion_during_a_gesture_lands_when_the_gesture_ends() {
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     };
     s.tx.send(Event::Finished {
         session_id: "ses_old".into(),
@@ -2097,6 +2099,7 @@ fn a_document_becomes_version_two_when_first_edited() {
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     };
     store.patch(&patch, &[], true).unwrap();
     assert_eq!(store.document.version, 2);
@@ -3922,6 +3925,7 @@ fn an_edit_elsewhere_during_a_run_keeps_the_run_and_both_changes_land() {
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     };
     s.tx.send(Event::Finished {
         session_id: "ses_run".into(),
@@ -4120,6 +4124,7 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         },
         scope: crate::ai::Scope::default(),
         images: vec![],
@@ -4171,6 +4176,7 @@ fn a_live_library_commit_lands_only_under_the_windows_whole_claim() {
                 value: "#112233".into(),
             }]),
             named_styles: None,
+            lineage: None,
         }
     }
 
@@ -7032,6 +7038,7 @@ fn patch_adding(id: &str, x: f32, y: f32) -> crate::scene::Patch {
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     }
 }
 
@@ -7198,6 +7205,7 @@ fn a_library_patch_commits_only_under_the_jobs_actual_whole_claim() {
             value: "#112233".into(),
         }]),
         named_styles: None,
+        lineage: None,
     };
 
     let mut s = state();
@@ -7263,6 +7271,7 @@ fn a_library_patch_commits_only_under_the_jobs_actual_whole_claim() {
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     };
     let region_scope =
         crate::canvas_api::editor_scope(&["a".to_string()], &[], Some([0.0, 0.0, 200.0, 150.0]));
@@ -9376,6 +9385,7 @@ fn a_lease_the_window_reads_refuses_the_persons_edit_inside_its_area_and_names_t
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     };
     let refusal = s
         .lease_refusal(&patch)
@@ -9403,6 +9413,7 @@ fn an_ai_result_into_a_leased_area_is_not_added_and_the_job_says_why() {
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     };
     s.apply_run_commit(super::assist::PendingCommit {
         claim: 0,
@@ -9574,6 +9585,7 @@ fn a_chat_drawing_into_a_leased_area_is_refused_at_commit_and_nothing_is_added()
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     };
     let refused = s
         .commit_live(
