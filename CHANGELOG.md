@@ -13,6 +13,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Added
 
 - **Live Share in the guided tour and the tutorial library.** The tour has a "Share live" step that points at the **Share** button, and the library (F1) has a "Share a drawing live" card in a new **Share & collaborate** category: how to host, send the link, join under **Open → External**, and choose **Can edit** or **View only**.
+
 ### Fixed
 
 - **Live Share: a guest's edits reach the host while cursors move.** The host and the guest each read the other's messages in a loop that also sent messages, and every send could cut a half-read message short. A large edit, such as a long pen stroke over a relayed link, was cut whenever a cursor moved, the link reset, and the host never got the edit while the guest still showed it. Each connection now reads on a task of its own. After a reconnect the guest sends again every edit the host has not confirmed, and a connection that ends late no longer removes the guest's newer connection on the host.
