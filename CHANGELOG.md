@@ -10,6 +10,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+## [0.13.1] - 2026-12-15
+
 ### Added
 
 - **Live Share in the guided tour and the tutorial library.** The tour has a "Share live" step that points at the **Share** button, and the library (F1) has a "Share a drawing live" card in a new **Share & collaborate** category: how to host, send the link, join under **Open → External**, and choose **Can edit** or **View only**.
@@ -17,6 +19,11 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Fixed
 
 - **Live Share: a guest's edits reach the host while cursors move.** The host and the guest each read the other's messages in a loop that also sent messages, and every send could cut a half-read message short. A large edit, such as a long pen stroke over a relayed link, was cut whenever a cursor moved, the link reset, and the host never got the edit while the guest still showed it. Each connection now reads on a task of its own. After a reconnect the guest sends again every edit the host has not confirmed, and a connection that ends late no longer removes the guest's newer connection on the host.
+
+### Upgrade notes
+
+- Live Share: update every computer in a room to 0.13.1. A guest on 0.13.0 still joins a 0.13.1 host (the protocol is unchanged), but its edits can still be lost on the way, because the reading fix is on both sides. Restart Crtalo after updating and share the drawing again.
+- Nothing else to do: no settings or drawings change.
 
 ## [0.13.0] - 2026-12-15
 
