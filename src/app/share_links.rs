@@ -6,8 +6,12 @@
 //! resumed, renewed, rotated, switched to view-only or revoked, but not created or joined. Jobs run
 //! on a worker thread, so the window never waits for the service; results come back through
 //! `share_links_poll`, which runs once per frame.
+use super::collab::CollabRole;
 use super::{AppState, Modal};
+use crate::assets::Assets;
 use crate::collab::AccessMode;
+use crate::collab::JoinTicket;
+use crate::collab::client::{Dial, GuestSession};
 use crate::collab::links::{
     Lifetime, LinkRecord, LinkState, LinkStore, ServiceApi, running_service,
 };
@@ -70,6 +74,18 @@ pub trait LinkBackend: Send + Sync {
     fn apply(&self, op: &LinkOp) -> Result<Option<String>, String>;
     /// The link's join log, oldest first.
     fn join_log(&self, id: &str) -> Vec<String>;
+    /// The active links of one drawing: not paused, not expired, and not missing.
+    fn active_for(&self, drawing: &Path) -> Result<Vec<LinkRow>, String> {
+        let key = canonical(drawing).to_string_lossy().into_owned();
+        Ok(self
+            .list()?
+            .iter()
+            .filter_map(LinkRow::from_json)
+            .filter(|row| row.drawing == key && row.status == "active")
+            .collect())
+    }
+    /// The dial an owner's window joins with: the link's ticket and the owner's proof.
+    fn owner_dial(&self, id: &str) -> Result<Dial, String>;
 }
 
 /// The Crtalo service's loopback API, behind its token.
@@ -149,6 +165,29 @@ impl LinkBackend for ServiceBackend {
         }
     }
 
+    fn active_for(&self, drawing: &Path) -> Result<Vec<LinkRow>, String> {
+        let path = percent_encode(&canonical(drawing).to_string_lossy());
+        let reply =
+            self.api
+                .expect("GET", &format!("/share/links/by-drawing?path={path}"), None)?;
+        Ok(reply["links"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(LinkRow::from_json)
+            .filter(|row| row.status == "active")
+            .collect())
+    }
+
+    fn owner_dial(&self, id: &str) -> Result<Dial, String> {
+        let JoinTicket::Persistent(ticket) = JoinTicket::decode(&self.ticket(id)?)? else {
+            return Err("The Crtalo service sent a link that is not persistent".into());
+        };
+        let mut dial = Dial::persistent(&ticket);
+        dial.owner_proof = Some(LinkStore::default_store().get(id)?.owner_secret);
+        Ok(dial)
+    }
+
     fn join_log(&self, id: &str) -> Vec<String> {
         LinkStore::default_store().join_log(id)
     }
@@ -197,6 +236,10 @@ impl LinkBackend for StoreBackend {
             }
             LinkOp::StopAll => self.store.stop_all().map(|_| None),
         }
+    }
+
+    fn owner_dial(&self, _id: &str) -> Result<Dial, String> {
+        Err(SERVICE_NEEDED.into())
     }
 
     fn join_log(&self, id: &str) -> Vec<String> {
@@ -328,6 +371,42 @@ impl LinkRow {
     }
 }
 
+/// What the service says about the open drawing.
+pub enum Linked {
+    /// No active link: the drawing is the window's to write.
+    None,
+    /// A link exists but the service does not answer: the window writes the drawing until it does.
+    Offline(String),
+    /// An active link on a running service: the window joins it as the owner.
+    Live { dial: Dial },
+}
+
+/// Where the open drawing stands with the service, and how this window holds it.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub enum Phase {
+    #[default]
+    Idle,
+    /// The drawing's links are being looked up: the window neither writes nor leases it yet.
+    Checking,
+    /// Not linked: an ordinary window with its writer lease.
+    Local,
+    /// Linked, and the service is not running: an ordinary window with a banner.
+    Offline(String),
+    /// Linked and joined as the owner: the service writes the drawing.
+    Live,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Watch {
+    /// The open drawing the phase is for.
+    pub path: Option<PathBuf>,
+    pub phase: Phase,
+    pub checked: Option<Instant>,
+}
+
+/// How often a window whose drawing is linked but unreachable looks for the service again.
+const OFFLINE_RECHECK: Duration = Duration::from_secs(2);
+
 /// The outcome of one background job, handed back to the window.
 pub enum Done {
     Listed {
@@ -340,6 +419,13 @@ pub enum Done {
     Link {
         link: String,
         message: String,
+        /// Whether the link was just created, so the window now joins it as the owner.
+        created: bool,
+    },
+    /// The link check of the drawing a window asked about.
+    Checked {
+        path: PathBuf,
+        result: Result<Linked, String>,
     },
     Applied(String),
     /// A persistent link was asked for while the service is not running: whether it is installed.
@@ -348,6 +434,9 @@ pub enum Done {
 }
 
 enum Job {
+    Check {
+        path: PathBuf,
+    },
     Refresh {
         drawing: Option<PathBuf>,
         logs: Vec<String>,
@@ -388,6 +477,8 @@ pub struct ShareLinks {
     pub view_only: bool,
     pub lifetime: Lifetime,
     pub max_guests: u32,
+    /// The open drawing's link state, followed by `AppState::follow_drawing`.
+    pub watch: Watch,
     pending: usize,
     refresh_now: bool,
     last_refresh: Option<Instant>,
@@ -437,12 +528,19 @@ impl ShareLinks {
             view_only: false,
             lifetime: Lifetime::default(),
             max_guests: DEFAULT_MAX_GUESTS,
+            watch: Watch::default(),
             pending: 0,
             refresh_now: false,
             last_refresh: None,
             tx,
             rx,
         }
+    }
+
+    /// Looks up the links of the open drawing.
+    fn check(&mut self, path: PathBuf) {
+        self.watch.checked = Some(Instant::now());
+        self.run(Job::Check { path });
     }
 
     fn run(&mut self, job: Job) {
@@ -488,11 +586,29 @@ fn execute(connect: &Connector, installed: fn() -> bool, job: Job) -> Done {
                 return Done::NeedService(installed());
             }
             let message = done_text(&op);
+            let created = matches!(op, LinkOp::Create { .. });
             match backend.apply(&op) {
-                Ok(Some(link)) => Done::Link { link, message },
+                Ok(Some(link)) => Done::Link {
+                    link,
+                    message,
+                    created,
+                },
                 Ok(None) => Done::Applied(message),
                 Err(e) => Done::Failed(e),
             }
+        }
+        Job::Check { path } => {
+            let backend = connect();
+            let result = backend
+                .active_for(&path)
+                .and_then(|rows| match rows.first() {
+                    None => Ok(Linked::None),
+                    Some(row) if backend.online() => backend
+                        .owner_dial(&row.id)
+                        .map(|dial| Linked::Live { dial }),
+                    Some(row) => Ok(Linked::Offline(row.label.clone())),
+                });
+            Done::Checked { path, result }
         }
         Job::InstallService => match service_command(&["install", "--create-token"]) {
             Ok(text) => Done::Applied(first_line(
@@ -555,6 +671,17 @@ fn service_command(args: &[&str]) -> Result<String, String> {
         let err = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         Err(if err.is_empty() { out } else { err })
     }
+}
+
+fn percent_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 fn canonical(path: &Path) -> PathBuf {
@@ -694,6 +821,7 @@ impl AppState {
     /// Drains finished jobs and refreshes the list on schedule. Returns whether anything changed.
     pub fn share_links_poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = self.share_links_drain(tx);
+        self.follow_drawing();
         self.share_links_refresh_if_due();
         if self.share_links.inline {
             changed |= self.share_links_drain(tx);
@@ -721,13 +849,28 @@ impl AppState {
                         self.share_links.logs.insert(id, lines);
                     }
                 }
-                Done::Link { link, message } => {
+                Done::Link {
+                    link,
+                    message,
+                    created,
+                } => {
                     tx.copy_rich(ClipboardContent::new(link));
                     self.status = message.clone();
                     self.share_links.message = Some(message);
                     self.share_links.refresh_now = true;
                     if self.modal == Modal::PersistentLink {
                         self.modal = Modal::LiveConnections;
+                    }
+                    if created {
+                        // The new link is the drawing's: the window joins it as the owner.
+                        self.share_links.watch = Watch {
+                            path: self.file.clone(),
+                            phase: Phase::Checking,
+                            checked: None,
+                        };
+                        if let Some(path) = self.file.clone() {
+                            self.share_links.check(path);
+                        }
                     }
                 }
                 Done::Applied(message) => {
@@ -738,6 +881,7 @@ impl AppState {
                 Done::NeedService(installed) => {
                     self.share_links.service_need = Some(installed);
                 }
+                Done::Checked { path, result } => self.share_links_checked(path, result),
                 Done::Failed(error) => {
                     self.share_links.error = Some(error);
                     self.share_links.refresh_now = true;
@@ -776,6 +920,124 @@ impl AppState {
             .collect();
         let drawing = self.file.clone();
         self.share_links.run(Job::Refresh { drawing, logs });
+    }
+
+    /// Follows the open drawing. When it changes, its links are looked up; a window that was the
+    /// owner of another drawing's room leaves that room. While the service is unreachable the
+    /// lookup is repeated, so the window hands over as soon as the service answers.
+    pub(super) fn follow_drawing(&mut self) {
+        let file = self.file.clone();
+        if self.share_links.watch.path == file {
+            let offline = matches!(self.share_links.watch.phase, Phase::Offline(_));
+            let due = self
+                .share_links
+                .watch
+                .checked
+                .is_none_or(|at| at.elapsed() >= OFFLINE_RECHECK);
+            if offline
+                && due
+                && self.share_links.pending == 0
+                && let Some(path) = file
+            {
+                self.share_links.check(path);
+            }
+            return;
+        }
+        if self.collab.is_owner() {
+            self.stop_collab();
+        }
+        let phase = if file.is_some() {
+            Phase::Checking
+        } else {
+            Phase::Idle
+        };
+        self.share_links.watch = Watch {
+            path: file.clone(),
+            phase,
+            checked: None,
+        };
+        if let Some(path) = file {
+            self.share_links.check(path);
+        }
+    }
+
+    fn share_links_checked(&mut self, path: PathBuf, result: Result<Linked, String>) {
+        let current = self.file.as_ref() == Some(&path)
+            && self.share_links.watch.path.as_ref() == Some(&path);
+        if !current {
+            return;
+        }
+        match result {
+            Ok(Linked::None) => {
+                self.share_links.watch.phase = Phase::Local;
+                self.tick_lease(Instant::now());
+            }
+            Ok(Linked::Offline(label)) => {
+                self.share_links.watch.phase = Phase::Offline(label);
+                self.tick_lease(Instant::now());
+            }
+            Ok(Linked::Live { dial }) => {
+                if self.share_links.watch.phase != Phase::Live {
+                    self.enter_owner(dial);
+                }
+            }
+            Err(error) => {
+                self.share_links.watch.phase = Phase::Local;
+                self.share_links.error = Some(error);
+                self.tick_lease(Instant::now());
+            }
+        }
+    }
+
+    /// Joins the service's room for the open drawing as its owner. The window first saves what
+    /// it holds, so the service loads it, then lets go of its lease and writes nothing more.
+    fn enter_owner(&mut self, dial: Dial) {
+        let Some(path) = self.file.clone() else {
+            return;
+        };
+        if let Some(p) = &self.persistence
+            && let Err(e) = p.flush()
+        {
+            self.share_links.watch.phase = Phase::Local;
+            self.error = Some(format!(
+                "Save the drawing before linking it to the Crtalo service: {e}"
+            ));
+            return;
+        }
+        self.persistence = None;
+        self.release_lease();
+        self.stop_collab();
+        let staging = Assets::for_document(&path, self.store.document.embed_assets)
+            .with_waker_of(&self.assets);
+        let folder = staging.folder().to_path_buf();
+        match GuestSession::connect_dial(
+            dial,
+            self.collab_display_name(),
+            folder,
+            self.waker.clone(),
+        ) {
+            Ok(guest) => {
+                self.collab.role = Some(CollabRole::Guest(guest));
+                self.collab.owner = true;
+                self.collab.connecting = true;
+                self.collab.staging_assets = Some(staging);
+                self.share_links.watch.phase = Phase::Live;
+                self.status = "Connecting to the Crtalo service…".into();
+            }
+            Err(e) => {
+                self.share_links.watch.phase = Phase::Local;
+                self.error = Some(e);
+            }
+        }
+    }
+
+    /// How soon the window must look again: while a check runs, or while a linked drawing waits
+    /// for the service.
+    pub fn share_links_wake(&self) -> Option<Duration> {
+        if self.share_links.pending > 0 || self.share_links.watch.phase == Phase::Checking {
+            return Some(Duration::from_millis(50));
+        }
+        matches!(self.share_links.watch.phase, Phase::Offline(_)).then_some(OFFLINE_RECHECK)
     }
 
     /// The link of the open drawing that ends within three days, for the Share button's notice.
@@ -934,6 +1196,10 @@ pub(crate) mod fake {
 
         fn join_log(&self, _id: &str) -> Vec<String> {
             vec!["1700000000000\tAna\tendpoint\tdirect".into()]
+        }
+
+        fn owner_dial(&self, _id: &str) -> Result<Dial, String> {
+            Err("The fake service has no room".into())
         }
     }
 
@@ -1104,5 +1370,517 @@ mod runtime_tests {
         });
         assert!(fake.ops().contains(&LinkOp::StopAll));
         assert_eq!(rt.state.share_links.rows[0].state_text(true), "Paused");
+    }
+}
+
+/// The owner window against a real in-process service. Every test has its own temporary folders,
+/// its own endpoints and its own lease registry, so none touches the real service or data folder.
+#[cfg(test)]
+mod owner_tests {
+    use super::*;
+    use crate::app::document::use_test_data;
+    use crate::app::tests::{rt_for, state};
+    use crate::collab::client::{ClientEvent, GuestSession};
+    use crate::collab::links::{LinkRecord, LinkStore};
+    use crate::collab::protocol::ControlMsg;
+    use crate::collab::service_host::{ServiceHost, Timing};
+    use crate::collab::{AccessMode, SyncDelta};
+    use crate::file_lease::Registry;
+    use crate::persistence::{self, Persistence};
+    use crate::scene::{Document, Element, Store};
+    use rune::Runtime;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    fn shape(id: &str) -> Element {
+        let mut e = Element::new("rect", 10.0, 10.0);
+        e.id = id.into();
+        e.w = 40.0;
+        e.h = 30.0;
+        e
+    }
+
+    /// One test's service and drawing. The switch says whether the service answers.
+    struct World {
+        root: PathBuf,
+        drawing: PathBuf,
+        store: LinkStore,
+        runtime: tokio::runtime::Runtime,
+        host: Arc<ServiceHost>,
+        up: Arc<AtomicBool>,
+    }
+
+    impl World {
+        fn new(name: &str, elements: &[Element]) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "crtalo-owner-{name}-{}",
+                uuid::Uuid::new_v4().simple()
+            ));
+            std::fs::create_dir_all(root.join("leases")).unwrap();
+            let drawing = root.join("arch.rune-canvas.json");
+            let doc = Document {
+                elements: elements.to_vec(),
+                ..Default::default()
+            };
+            persistence::write_private(&drawing, &doc).unwrap();
+            let store = LinkStore::at(root.join("data"));
+            let registry = Registry::at(root.join("leases"));
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap();
+            let host = ServiceHost::with_timing(
+                store.clone(),
+                registry.clone(),
+                Arc::default(),
+                Timing {
+                    unload_after: Duration::from_millis(300),
+                    tick: Duration::from_millis(50),
+                },
+            );
+            Self {
+                root,
+                drawing,
+                store,
+                runtime,
+                host,
+                up: Arc::new(AtomicBool::new(false)),
+            }
+        }
+
+        fn link(&self) -> LinkRecord {
+            self.store
+                .create(
+                    &self.drawing,
+                    "Review",
+                    AccessMode::ReadWrite,
+                    Lifetime::OneDay,
+                    8,
+                    now_ms(),
+                )
+                .unwrap()
+        }
+
+        /// The service starts answering: its endpoint is bound for the active links.
+        fn start(&self) {
+            self.up.store(true, Ordering::SeqCst);
+            self.runtime.block_on(self.host.start()).unwrap();
+        }
+
+        fn backend(&self) -> Arc<dyn LinkBackend> {
+            Arc::new(TestBackend {
+                handle: self.runtime.handle().clone(),
+                host: Arc::clone(&self.host),
+                store: self.store.clone(),
+                up: Arc::clone(&self.up),
+            })
+        }
+
+        /// A window with the drawing open, as an ordinary open would leave it.
+        fn window(&self) -> Runtime<AppState> {
+            // The window's leases go to the same folder the service uses, as in the real app data.
+            use_test_data(self.root.clone());
+            let mut s = state();
+            let backend = self.backend();
+            let connect: Connector = Arc::new(move || Arc::clone(&backend));
+            s.share_links = ShareLinks::with_connector(connect);
+            s.share_links.inline = true;
+            s.share_links.installed = || false;
+            let mut rt = rt_for(s);
+            rt.poll = Some(crate::app::poll);
+            rt.update(|s, _| {
+                let (doc, bytes) = persistence::load(&self.drawing).unwrap();
+                s.store = Store::new(doc).unwrap();
+                s.persistence = Some(Persistence::start(
+                    self.drawing.clone(),
+                    bytes,
+                    s.waker.clone(),
+                ));
+                s.file = Some(self.drawing.clone());
+            });
+            rt
+        }
+
+        fn guest(&self, record: &LinkRecord, name: &str) -> GuestSession {
+            let dial = Dial {
+                addr: self.host.endpoint_addr().expect("the endpoint is bound"),
+                secret: [0; 16],
+                link: Some(record.id.clone()),
+                secret32: Some(record.secret),
+                owner_proof: None,
+                persistent: true,
+            };
+            GuestSession::connect_dial(
+                dial,
+                name.into(),
+                std::env::temp_dir(),
+                Arc::new(std::sync::Mutex::new(None)),
+            )
+            .expect("the guest starts")
+        }
+
+        fn file_has(&self, id: &str) -> bool {
+            persistence::load(&self.drawing)
+                .map(|(doc, _)| doc.elements.iter().any(|e| e.id == id))
+                .unwrap_or(false)
+        }
+    }
+
+    impl Drop for World {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// The service as a window sees it, in this test's own runtime.
+    struct TestBackend {
+        handle: tokio::runtime::Handle,
+        host: Arc<ServiceHost>,
+        store: LinkStore,
+        up: Arc<AtomicBool>,
+    }
+
+    impl LinkBackend for TestBackend {
+        fn online(&self) -> bool {
+            self.up.load(Ordering::SeqCst)
+        }
+
+        fn list(&self) -> Result<Vec<Value>, String> {
+            let now = now_ms();
+            Ok(self
+                .store
+                .list()?
+                .links
+                .iter()
+                .map(|record| record_json(record, now))
+                .collect())
+        }
+
+        fn apply(&self, op: &LinkOp) -> Result<Option<String>, String> {
+            match op {
+                LinkOp::Create {
+                    drawing,
+                    label,
+                    view_only,
+                    lifetime,
+                    max_guests,
+                } => {
+                    let access = access_of(*view_only);
+                    let record = self.handle.block_on(self.host.create(
+                        drawing,
+                        label,
+                        access,
+                        *lifetime,
+                        *max_guests,
+                    ))?;
+                    self.host.ticket(&record).map(Some)
+                }
+                _ => Err("This test service only creates links".into()),
+            }
+        }
+
+        fn join_log(&self, _id: &str) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn owner_dial(&self, id: &str) -> Result<Dial, String> {
+            if !self.online() {
+                return Err(SERVICE_NEEDED.into());
+            }
+            let record = self.store.get(id)?;
+            let addr = self
+                .host
+                .endpoint_addr()
+                .ok_or("the endpoint is not bound")?;
+            Ok(Dial {
+                addr,
+                secret: [0; 16],
+                link: Some(record.id.clone()),
+                secret32: Some(record.secret),
+                owner_proof: Some(record.owner_secret),
+                persistent: true,
+            })
+        }
+    }
+
+    /// Frames the window until done holds, or fifteen seconds pass.
+    fn settle(rt: &mut Runtime<AppState>, done: impl Fn(&AppState) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            rt.frame(0.02);
+            if done(&rt.state) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Frames the window while reading the guest, until one of its events is wanted.
+    fn until(
+        rt: &mut Runtime<AppState>,
+        guest: &GuestSession,
+        mut want: impl FnMut(&ClientEvent) -> bool,
+    ) -> Option<ClientEvent> {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            rt.frame(0.02);
+            while let Some(event) = guest.try_recv() {
+                if want(&event) {
+                    return Some(event);
+                }
+            }
+            if Instant::now() >= deadline {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn owner_live(s: &AppState) -> bool {
+        s.collab.is_owner() && s.collab.confirmed_doc.is_some()
+    }
+
+    fn has_element(s: &AppState, id: &str) -> bool {
+        s.store.document.elements.iter().any(|e| e.id == id)
+    }
+
+    fn accepted(event: &ClientEvent, id: &str) -> bool {
+        matches!(event, ClientEvent::OpCommit(op) if op.delta.upserts.iter().any(|u| u.id == id))
+    }
+
+    fn one_element(id: &str) -> SyncDelta {
+        SyncDelta::between(
+            &Document::default(),
+            &Document {
+                elements: vec![shape(id)],
+                ..Default::default()
+            },
+        )
+    }
+
+    /// A window that owns the linked drawing, with one guest connected. Returns the guest's
+    /// sequence number too, for its next edit.
+    fn owner_with_guest(
+        world: &World,
+        record: &LinkRecord,
+    ) -> (Runtime<AppState>, GuestSession, u64) {
+        world.start();
+        let mut rt = world.window();
+        assert!(settle(&mut rt, owner_live), "the window joins as the owner");
+        let ana = world.guest(record, "Ana");
+        let Some(ClientEvent::Connected { seq, .. }) = until(&mut rt, &ana, |e| {
+            matches!(e, ClientEvent::Connected { .. })
+        }) else {
+            panic!("the guest joins the owner's room");
+        };
+        (rt, ana, seq)
+    }
+
+    #[test]
+    fn opening_a_linked_drawing_with_the_service_up_joins_as_the_owner() {
+        let world = World::new("owner", &[shape("saved")]);
+        let record = world.link();
+        world.start();
+        let mut rt = world.window();
+        assert!(settle(&mut rt, owner_live), "the window joins as the owner");
+        assert!(
+            rt.state.lease.is_none(),
+            "the owner window takes no writer lease"
+        );
+        assert!(
+            rt.state.persistence.is_none(),
+            "the owner window writes nothing itself"
+        );
+        assert!(
+            has_element(&rt.state, "saved"),
+            "the drawing arrives from the service"
+        );
+        assert_eq!(rt.state.status, "Live via the Crtalo service");
+
+        let ana = world.guest(&record, "Ana");
+        let Some(ClientEvent::Connected { seq, .. }) = until(&mut rt, &ana, |e| {
+            matches!(e, ClientEvent::Connected { .. })
+        }) else {
+            panic!("a guest joins the owner's room");
+        };
+
+        rt.update(|s, _| {
+            let mut doc = s.store.document.clone();
+            doc.elements.push(shape("owner-edit"));
+            assert!(s.commit(doc), "the owner's edit is accepted");
+        });
+        assert!(
+            until(&mut rt, &ana, |e| accepted(e, "owner-edit")).is_some(),
+            "the guest sees the owner's edit"
+        );
+
+        ana.send(ControlMsg::OpSubmit {
+            op_id: "ana-1".into(),
+            base_seq: seq,
+            delta: one_element("ana-edit"),
+        });
+        assert!(
+            settle(&mut rt, |s| has_element(s, "ana-edit")),
+            "the owner sees the guest's edit"
+        );
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !(world.file_has("owner-edit") && world.file_has("ana-edit")) {
+            assert!(Instant::now() < deadline, "the service saves both edits");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(rt.state.lease.is_none(), "still no writer lease");
+    }
+
+    #[test]
+    fn the_owner_sets_access_and_kicks_through_the_service() {
+        let world = World::new("control", &[shape("saved")]);
+        let record = world.link();
+        let (mut rt, ana, _) = owner_with_guest(&world, &record);
+        assert!(settle(&mut rt, |s| s
+            .collab
+            .peers
+            .iter()
+            .any(|p| p.name == "Ana")));
+
+        rt.update(|s, _| s.set_collab_access(AccessMode::ReadOnly));
+        assert!(
+            until(&mut rt, &ana, |e| matches!(
+                e,
+                ClientEvent::AccessChanged(AccessMode::ReadOnly)
+            ))
+            .is_some(),
+            "the guest learns the room is view-only"
+        );
+        rt.update(|s, _| s.set_collab_access(AccessMode::ReadWrite));
+
+        let peer = rt
+            .state
+            .collab
+            .peers
+            .iter()
+            .find(|p| p.name == "Ana")
+            .map(|p| p.id.clone())
+            .expect("Ana is listed");
+        rt.update(|s, _| s.kick_collab_peer(&peer));
+        assert!(
+            until(&mut rt, &ana, |e| matches!(
+                e,
+                ClientEvent::SessionEnded { .. }
+            ))
+            .is_some(),
+            "the kicked guest's session ends"
+        );
+    }
+
+    #[test]
+    fn a_linked_drawing_with_the_service_down_is_edited_locally_then_handed_over() {
+        let world = World::new("down", &[shape("saved")]);
+        let _record = world.link();
+        let mut rt = world.window();
+        assert!(
+            settle(&mut rt, |s| matches!(
+                s.share_links.watch.phase,
+                Phase::Offline(_)
+            )),
+            "a linked drawing waits for the service"
+        );
+        assert!(
+            rt.state.lease.is_some(),
+            "the window holds its lease while the service is away"
+        );
+        assert!(
+            rt.state.persistence.is_some(),
+            "the window saves its own edits"
+        );
+
+        rt.update(|s, _| {
+            let mut doc = s.store.document.clone();
+            doc.elements.push(shape("local-edit"));
+            assert!(s.commit(doc), "the window edits locally");
+        });
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !world.file_has("local-edit") {
+            assert!(Instant::now() < deadline, "the local edit is saved");
+            rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        world.start();
+        assert!(
+            settle(&mut rt, owner_live),
+            "the window hands over to the service"
+        );
+        assert!(
+            rt.state.lease.is_none(),
+            "the lease is released at the handover"
+        );
+        assert!(
+            rt.state.persistence.is_none(),
+            "the window stops writing the file"
+        );
+        assert!(
+            has_element(&rt.state, "local-edit"),
+            "the local edit survives the handover"
+        );
+    }
+
+    #[test]
+    fn creating_a_link_from_an_open_window_switches_it_to_the_owner() {
+        let world = World::new("create", &[shape("saved")]);
+        world.start();
+        let mut rt = world.window();
+        assert!(
+            settle(&mut rt, |s| s.share_links.watch.phase == Phase::Local),
+            "the unlinked drawing is the window's"
+        );
+        assert!(rt.state.lease.is_some());
+        rt.update(|s, _| {
+            s.open_persistent_form();
+            s.create_persistent_link();
+        });
+        assert!(
+            settle(&mut rt, owner_live),
+            "the window joins its new link as the owner"
+        );
+        assert!(rt.state.lease.is_none(), "and gives up its lease");
+    }
+
+    #[test]
+    fn closing_the_owner_window_leaves_the_room_and_the_guests_stay() {
+        let world = World::new("leave", &[shape("saved")]);
+        let record = world.link();
+        let (mut rt, ana, seq) = owner_with_guest(&world, &record);
+
+        rt.update(|s, _| s.stop_collab());
+        assert!(!rt.state.collab.is_owner(), "the window has left the room");
+        let quiet_until = Instant::now() + Duration::from_millis(800);
+        while Instant::now() < quiet_until {
+            assert!(
+                !matches!(ana.try_recv(), Some(ClientEvent::SessionEnded { .. })),
+                "the guest is not ended by the owner leaving"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        ana.send(ControlMsg::OpSubmit {
+            op_id: "after-close-1".into(),
+            base_seq: seq,
+            delta: one_element("after-close"),
+        });
+        assert!(
+            until(&mut rt, &ana, |e| accepted(e, "after-close")).is_some(),
+            "the room still commits the guest's edits"
+        );
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !world.file_has("after-close") {
+            assert!(
+                Instant::now() < deadline,
+                "the service saves the guest's edit"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }

@@ -84,7 +84,14 @@ fn persistent_form(s: &AppState, w: f32, p: &Palette) -> El {
                 .key("share-link-label")
                 .label("Name")
                 .single_line()
-                .on_edit(|s: &mut AppState| &mut s.share_links.label),
+                .on_edit(|s: &mut AppState| &mut s.share_links.label)
+                .caret(p.accent, p.wash)
+                .color(p.ink)
+                .w_full()
+                .h(36.0)
+                .padding(8.0)
+                .radius(6.0)
+                .fill(p.wash),
         );
     card = card.child(small(p, "Access")).child(
         row()
@@ -322,20 +329,23 @@ fn link_card(s: &AppState, r: &LinkRow, now: u64, online: bool, p: &Palette) -> 
                     .grow(1.0)
                     .min_w(0.0)
                     .child(
-                        button(
-                            p,
-                            if r.label.is_empty() {
-                                "Untitled link"
-                            } else {
-                                &r.label
-                            },
-                            false,
-                        )
-                        .key(format!("live-open-{id}"))
-                        .on_press(move |s: &mut AppState| {
-                            s.modal = Modal::None;
-                            s.files_open(drawing.clone());
-                        }),
+                        row()
+                            .key(format!("live-open-{id}"))
+                            .w_full()
+                            .on_press(move |s: &mut AppState| {
+                                s.modal = Modal::None;
+                                s.files_open(drawing.clone());
+                            })
+                            .child(
+                                text(if r.label.is_empty() {
+                                    "Untitled link".to_owned()
+                                } else {
+                                    r.label.clone()
+                                })
+                                .font(p.font_body())
+                                .color(p.ink)
+                                .truncate(),
+                            ),
                     )
                     .child(small(p, r.drawing_name.clone()).truncate()),
             )
@@ -534,4 +544,40 @@ fn format_log_line(line: &str) -> String {
     let name = fields.get(1).copied().unwrap_or("Guest");
     let transport = fields.get(3).copied().unwrap_or("");
     format!("{when} · {name} · {transport}")
+}
+
+/// The notice across the top of the window while a linked drawing waits for the Crtalo service.
+pub(super) fn banner(s: &AppState, w: f32, p: &Palette) -> Option<El> {
+    if !matches!(
+        s.share_links.watch.phase,
+        crate::app::share_links::Phase::Offline(_)
+    ) {
+        return None;
+    }
+    let width = 560.0_f32.min(w - 32.0).max(240.0);
+    Some(
+        panel(p)
+            .key("persistent-offline-banner")
+            .absolute(((w - width) / 2.0).max(8.0), 64.0)
+            .w(width)
+            .padding(10.0)
+            .child(
+                row()
+                    .w_full()
+                    .gap(10.0)
+                    .items_center()
+                    .child(
+                        text("Persistent link offline: the Crtalo service is not running")
+                            .font(p.font_label())
+                            .color(p.ink)
+                            .wrap()
+                            .grow(1.0),
+                    )
+                    .child(
+                        button(p, "Start service", true)
+                            .key("persistent-start-service")
+                            .on_press(|s: &mut AppState| s.share_links_service(false)),
+                    ),
+            ),
+    )
 }

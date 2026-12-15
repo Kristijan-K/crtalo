@@ -547,6 +547,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         }
         _ => {}
     }
+    if let Some(banner) = live_connections::banner(s, w, &p) {
+        root = root.child(banner);
+    }
     if let Some(point) = s.context_menu {
         root = root.child(
             el().key("context-menu-scrim")

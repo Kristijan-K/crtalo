@@ -1228,6 +1228,9 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     if let Some(wait) = clock.wake {
         tx.wake_after(wait);
     }
+    if let Some(wait) = s.share_links_wake() {
+        tx.wake_after(wait);
+    }
     let changed =
         s.poll(tx) || expired || presenting || theme_changed || previews || clock.changed || shares;
     // A laser trail fades over its lifetime, so it needs frames while any point remains; the

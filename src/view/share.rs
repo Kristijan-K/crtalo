@@ -13,12 +13,17 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         .gap(p.sp(10.0).max(6.0));
 
     let is_host = s.is_collab_host();
-    let heading = if is_host {
+    let owner = s.collab.is_owner();
+    let heading = if owner {
+        "LIVE VIA CRTALO SERVICE"
+    } else if is_host {
         "LIVE SHARE"
     } else {
         "LIVE SESSION"
     };
-    let subtitle = if is_host {
+    let subtitle = if owner {
+        "Synced with the Crtalo service · closing this window leaves the room; guests stay"
+    } else if is_host {
         if s.file.is_some() {
             "File stays saved on your PC · Zero-setup P2P"
         } else {
@@ -90,7 +95,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         card = card.child(small(p, "Starting P2P endpoint…"));
     }
 
-    if is_host {
+    if is_host || owner {
         let rw = s.collab.access == AccessMode::ReadWrite;
         card = card.child(
             row()
@@ -121,7 +126,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
 
     let mut peers_col = col().w_full().gap(6.0);
     for peer in &s.collab.peers {
-        peers_col = peers_col.child(peer_row(s, peer, is_host, p));
+        peers_col = peers_col.child(peer_row(s, peer, is_host || owner, p));
     }
     card = card.child(scroll_body("share-peers-scroll", peers_col).max_h((h * 0.32).max(110.0)));
 
@@ -142,7 +147,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                 .on_press_tx(|s: &mut AppState, tx| s.save_collab_copy(tx)),
         );
         // An ended session has nothing to disconnect from; its copy is the way on.
-        if !s.collab.is_ended() {
+        if !s.collab.is_ended() && !owner {
             footer = footer.child(
                 button(p, "Disconnect", false)
                     .key("share-disconnect")

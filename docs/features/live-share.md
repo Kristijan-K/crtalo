@@ -76,7 +76,7 @@ At the top, **Allow persistent links** turns the feature off: every link is paus
 
 A guest whose link is paused stays read-only and retries quietly; when the owner resumes the link, the guest's window becomes editable again. A guest whose link is revoked, expired or rotated stays read-only, and can save a local copy.
 
-**Known gap:** an open window does not yet hand a linked drawing over to the service. While a persistent link is active, the service may write that drawing when guests edit it, and the window may write it too. Until the owner-window handover ships, do not edit a linked drawing in its window while guests are connected: pause or stop the link first.
+**Owner window:** a drawing with an active persistent link is opened as the owner's participant, not written by the window. When the window opens it, Crtalo asks the service whether the drawing has a link. If it does and the service answers, the window joins the service's room as the owner: the drawing comes from the service, edits go through it, and the service writes the file. **Save** only confirms that the window is in step. The Share popover then shows **LIVE VIA CRTALO SERVICE**, the people in the room, and the access switch and **Kick** that the owner uses. Closing the window, or opening another drawing, leaves the room; guests stay connected. If the service is not running, the window opens the drawing as usual, saves it itself, and shows the banner **Persistent link offline: the Crtalo service is not running** with **Start service**; when the service starts, the window saves, lets go of the drawing and joins the room, with no edit lost. Creating a link from an open window joins it at once.
 
 ## Limits
 

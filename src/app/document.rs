@@ -10,7 +10,22 @@ use std::time::Instant;
 
 pub(super) type OpenedDocument = (PathBuf, Vec<u8>);
 
+#[cfg(test)]
+thread_local! {
+    static TEST_DATA: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Points this thread's app data at a test's own folder, so no test touches the real one.
+#[cfg(test)]
+pub(crate) fn use_test_data(dir: PathBuf) {
+    TEST_DATA.with(|d| *d.borrow_mut() = Some(dir));
+}
+
 pub(crate) fn app_data() -> PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = TEST_DATA.with(|d| d.borrow().clone()) {
+        return dir;
+    }
     crate::paths::data_dir()
 }
 
@@ -313,6 +328,11 @@ impl AppState {
     }
 
     pub fn save_drawing(&mut self) {
+        if self.collab.is_owner() {
+            // The service writes a linked drawing; saving only confirms that the window is in step.
+            self.status = "Synced with the Crtalo service".into();
+            return;
+        }
         self.settle_text();
         if self.gesture.is_some() || self.modal != Modal::None {
             return;

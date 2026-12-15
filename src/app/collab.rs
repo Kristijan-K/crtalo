@@ -66,6 +66,8 @@ pub struct CollabState {
     pub ended: Option<String>,
     /// A local copy a live guest just saved, waiting on the "Open the local copy" choice.
     pub copy_path: Option<PathBuf>,
+    /// This window owns a linked drawing: it joined the service's room, which writes the drawing.
+    pub owner: bool,
 }
 
 impl CollabState {
@@ -85,6 +87,10 @@ impl CollabState {
     /// to a new file are local copies, separate from the shared drawing.
     pub fn is_guest_window(&self) -> bool {
         self.is_guest() || self.ended.is_some()
+    }
+
+    pub fn is_owner(&self) -> bool {
+        self.owner
     }
 
     pub fn is_ended(&self) -> bool {
@@ -128,6 +134,13 @@ impl CollabState {
         if self.ended.is_some() {
             return Some(SESSION_ENDED_REFUSAL.into());
         }
+        if self.owner {
+            // The owner's window is live through the service: it refuses edits only until it is joined.
+            return self
+                .confirmed_doc
+                .is_none()
+                .then(|| "Connecting to the Crtalo service…".to_owned());
+        }
         if !self.is_guest() {
             return None;
         }
@@ -165,6 +178,7 @@ impl CollabState {
         self.staging_assets = None;
         self.ended = None;
         self.copy_path = None;
+        self.owner = false;
     }
 }
 
@@ -266,6 +280,18 @@ impl AppState {
     }
 
     pub fn set_collab_access(&mut self, access: AccessMode) {
+        if self.collab.owner {
+            if let Some(CollabRole::Guest(guest)) = &self.collab.role {
+                guest.send(ControlMsg::SetAccess { access });
+                self.collab.access = access;
+                self.status = if access == AccessMode::ReadWrite {
+                    "Guests can edit".into()
+                } else {
+                    "Guests are view-only".into()
+                };
+            }
+            return;
+        }
         if let Some(CollabRole::Host(host)) = &self.collab.role {
             host.set_access(access);
             self.collab.access = access;
@@ -277,6 +303,14 @@ impl AppState {
     }
 
     pub fn kick_collab_peer(&mut self, peer_id: &str) {
+        if self.collab.owner {
+            if let Some(CollabRole::Guest(guest)) = &self.collab.role {
+                guest.send(ControlMsg::Kick {
+                    peer_id: peer_id.to_owned(),
+                });
+            }
+            return;
+        }
         if let Some(CollabRole::Host(host)) = &self.collab.role {
             host.kick_peer(peer_id);
         }
@@ -870,7 +904,9 @@ impl AppState {
         self.cancel_ai();
         self.release_lease();
         self.persistence = None;
-        self.file = None;
+        if !self.collab.owner {
+            self.file = None;
+        }
         self.paste_choice = None;
         self.collab.history.clear();
         self.collab.pending_ops.clear();
@@ -901,7 +937,11 @@ impl AppState {
         self.versions.renaming = None;
         self.saving = false;
         self.error = None;
-        self.status = "Connected live".into();
+        self.status = if self.collab.owner {
+            "Live via the Crtalo service".into()
+        } else {
+            "Connected live".into()
+        };
     }
 
     fn handle_guest_op_commit(&mut self, op: CommittedOp) {
