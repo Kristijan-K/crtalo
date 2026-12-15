@@ -24,11 +24,14 @@ use uuid::Uuid;
 ///
 /// Saving and loading refuse to lose references. A selection whose parents,
 /// connectors or chart tables point outside the saved set is refused with the
-/// missing links named, and a template file carrying fields this build does not
-/// understand (for example a component reference from a newer build) is listed
-/// greyed and refused on insert, rather than inserted with those fields stripped.
-/// The fallback is to update Crtalo, or to save the same artwork from a build that
-/// understands it as ordinary elements.
+/// missing links named. Saving also makes the template self-contained, as a stamp
+/// is: component links, named-style references and connector ports are stripped
+/// from the copies (their resolved look, geometry, groups and anchors stay), so a
+/// saved template never points at masters or styles it does not carry. A file that
+/// still carries such links, or fields this build does not understand, is listed
+/// greyed and refused on insert, rather than inserted with that data stripped.
+/// Re-saving the artwork from a drawing makes a usable copy; a tag from a newer
+/// build still means updating Crtalo.
 const SUFFIX: &str = ".rune-canvas.json";
 /// Larger shared template files are not read.
 pub const MAX_SHARED_BYTES: u64 = 16 * 1024 * 1024;
@@ -280,15 +283,13 @@ pub fn template_exists(project: &Path, slug: &str) -> bool {
 }
 
 /// Why a raw template file must not be inserted as-is, or None when this build
-/// understands every field in it. A component reference is called out by name,
-/// because silently dropping it is exactly the failure this guards against.
+/// understands every field in it. A link a template cannot carry is named, because
+/// silently dropping it is exactly the failure this guards against.
 fn blocked_reason(bytes: &[u8]) -> Option<String> {
     let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
     let object = value.as_object()?;
-    if let Some(key) = component_key(&value, 0) {
-        return Some(format!(
-            "Uses a component reference (“{key}”) this build does not understand; update Crtalo to use it — inserting it here would drop that reference"
-        ));
+    if let Some(key) = link_key(&value) {
+        return Some(link_reason(&key));
     }
     for key in object.keys() {
         if !DOCUMENT_KEYS.contains(&key.as_str()) {
@@ -321,6 +322,47 @@ fn blocked_reason(bytes: &[u8]) -> Option<String> {
                     return Some(format!(
                         "{who} has a “{key}” field this build does not understand; update Crtalo to use it — inserting it here would drop that data"
                     ));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The reason for a file that carries links. Those files come from the older saves that
+/// kept them, or from another build; a re-save from a drawing in this version is usable,
+/// so the text never asks for an update.
+fn link_reason(key: &str) -> String {
+    format!(
+        "Carries component or style links (“{key}”) that templates cannot hold, so it cannot be used as it is. Re-saving the same artwork from a drawing in this version makes a usable copy"
+    )
+}
+
+/// The first key holding a link a template cannot carry: a component key at any depth,
+/// the document's own tokens or named styles, a named-style reference on an element, or a
+/// connector port. Empty lists count as absent.
+fn link_key(value: &serde_json::Value) -> Option<String> {
+    if let Some(key) = component_key(value, 0) {
+        return Some(key);
+    }
+    let object = value.as_object()?;
+    let present = |v: Option<&serde_json::Value>| {
+        v.is_some_and(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()))
+    };
+    for key in ["tokens", "named_styles"] {
+        if present(object.get(key)) {
+            return Some(key.to_owned());
+        }
+    }
+    let elements = object.get("elements").and_then(|v| v.as_array());
+    for fields in elements.into_iter().flatten().filter_map(|e| e.as_object()) {
+        if present(fields.get("style_ref")) {
+            return Some("style_ref".to_owned());
+        }
+        if let Some(bindings) = fields.get("bindings").and_then(|v| v.as_object()) {
+            for key in ["start_port", "end_port"] {
+                if present(bindings.get(key)) {
+                    return Some(key.to_owned());
                 }
             }
         }
@@ -637,7 +679,7 @@ fn save_to_dir(
     dir: &Path,
     slug: &str,
     title: &str,
-    elements: Vec<Element>,
+    mut elements: Vec<Element>,
     source: &Assets,
     overwrite: bool,
 ) -> Result<String, SaveFailure> {
@@ -647,6 +689,10 @@ fn save_to_dir(
             "Select something to save as a template".into(),
         ));
     }
+    // A template is self-contained, as a stamp is: no master link, named-style reference or
+    // connector port goes into the file, and the elements keep their resolved look. The
+    // caller's elements are copies, so the source drawing is never changed.
+    crate::stamps::make_independent(&mut elements);
     let missing = unresolved_references(&elements);
     if !missing.is_empty() {
         return Err(SaveFailure::Message(unresolved_message(
@@ -1125,6 +1171,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::{ComponentLink, ComponentMaster, DesignToken, NamedStyle, TokenKind};
     use crate::scene::{Bindings, ChartData, ImageData, TableData};
 
     fn project(name: &str) -> PathBuf {
@@ -1415,7 +1462,6 @@ mod tests {
         assert!(blocked("newer-feature").contains("future-components"));
 
         for (slug, needle) in [
-            ("component-one", "component_ref"),
             ("future-field", "future_widget"),
             ("newer-feature", "future-components"),
         ] {
@@ -1426,6 +1472,269 @@ mod tests {
                 "{slug}: refusal explains the fallback: {err}"
             );
         }
+        cleanup(&project);
+    }
+
+    /// Saves a plain template and rewrites its file with `edit`, as an older build left it.
+    fn legacy_template(project: &Path, slug: &str, edit: &dyn Fn(&mut serde_json::Value)) {
+        let source = Assets::untitled();
+        let mut child = boxed("b", 0.0, 200.0, "Child");
+        child.parent = Some("a".into());
+        save_shared(
+            project,
+            slug,
+            vec![boxed("a", 0.0, 0.0, "Box"), child],
+            &source,
+            false,
+        )
+        .expect("seed template");
+        let path = file_of(&templates_dir(project), slug);
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        edit(&mut value);
+        std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_legacy_file_with_links_is_refused_with_an_honest_reason() {
+        let project = project("legacy-links");
+        // Each file carries one kind of link an older save kept: a component link, a
+        // named-style reference, a connector port, document tokens, or the requires tag.
+        legacy_template(&project, "component-link", &|v| {
+            v["elements"][0]["component"] =
+                serde_json::json!({"master_id": "m1", "template_id": "t1", "root": true});
+            v["requires"] = serde_json::json!(["components"]);
+        });
+        legacy_template(&project, "style-link", &|v| {
+            v["elements"][0]["style_ref"] = serde_json::json!("style-1");
+            v["requires"] = serde_json::json!(["components"]);
+        });
+        legacy_template(&project, "port-link", &|v| {
+            v["elements"][1]["kind"] = serde_json::json!("arrow");
+            v["elements"][1]["points"] = serde_json::json!([[0.0, 0.0], [100.0, 0.0]]);
+            // Saved ids are fresh, so the connector points at the first element's saved id.
+            let start = v["elements"][0]["id"].clone();
+            v["elements"][1]["bindings"] =
+                serde_json::json!({"start_id": start, "start_port": "out"});
+        });
+        legacy_template(&project, "token-link", &|v| {
+            v["tokens"] =
+                serde_json::json!([{"name": "Brand", "kind": "color", "value": "#123456"}]);
+        });
+        // A requires tag alone names a feature this build knows, so the file is usable.
+        legacy_template(&project, "tag-only", &|v| {
+            v["requires"] = serde_json::json!(["components"]);
+        });
+
+        let found = library(&project).expect("lists");
+        let listed = |slug: &str| {
+            found
+                .templates
+                .iter()
+                .find(|t| t.slug == slug)
+                .expect("listed")
+                .blocked
+                .clone()
+        };
+        assert_eq!(listed("tag-only"), None, "a known tag blocks nothing");
+        for (slug, needle) in [
+            ("component-link", "component"),
+            ("style-link", "style_ref"),
+            ("port-link", "start_port"),
+            ("token-link", "tokens"),
+        ] {
+            let reason = listed(slug).unwrap_or_else(|| panic!("{slug} is blocked"));
+            assert!(reason.contains(needle), "{slug}: {reason}");
+            assert!(reason.contains("cannot hold"), "{slug}: {reason}");
+            assert!(
+                reason.contains("from a drawing in this version"),
+                "{slug}: {reason}"
+            );
+            assert!(
+                !reason.contains("update Crtalo") && !reason.contains("does not understand"),
+                "{slug} is not a build this one fails to understand: {reason}"
+            );
+            let err = load_shared(&project, slug).unwrap_err();
+            assert!(err.contains("cannot hold"), "{slug}: {err}");
+            assert!(!err.contains("update Crtalo"), "{slug}: {err}");
+        }
+        cleanup(&project);
+    }
+
+    #[test]
+    fn a_selection_with_components_and_styles_saves_as_a_usable_template() {
+        let project = project("linked-save");
+        let mut s = crate::app::tests::state();
+        s.file = Some(
+            project
+                .join(".crtalo")
+                .join("drawings")
+                .join("demo.rune-canvas.json"),
+        );
+        let user_dir = project.parent().unwrap().join("mine");
+        s.template_dir = Some(user_dir.clone());
+
+        let link = |master: &str, template: &str, root: bool| ComponentLink {
+            master_id: master.into(),
+            template_id: template.into(),
+            root,
+            params: Default::default(),
+            last_derived: None,
+            overrides: None,
+        };
+        let mut instance = boxed("inst", 100.0, 200.0, "Instance");
+        instance.style.stroke = "#123456".into();
+        instance.style.fill = "#abcdef".into();
+        instance.style_ref = Some("style-1".into());
+        instance.component = Some(link("master-1", "tpl-a", true));
+        instance.group = Some("pair".into());
+        let mut partner = boxed("partner", 300.0, 200.0, "Partner");
+        partner.style.stroke = "#123456".into();
+        partner.style.fill = "#abcdef".into();
+        partner.style_ref = Some("style-1".into());
+        partner.component = Some(link("master-1", "tpl-b", false));
+        partner.group = Some("pair".into());
+        partner.parent = Some("inst".into());
+        let mut wire = linked("wire", "inst", "partner");
+        if let Some(bindings) = wire.bindings.as_mut() {
+            bindings.start_port = Some("out".into());
+            bindings.end_port = Some("in".into());
+        }
+        let resolved = partner.style.clone();
+
+        s.store.document.components = vec![ComponentMaster {
+            id: "master-1".into(),
+            name: "Pair".into(),
+            description: String::new(),
+            revision: 1,
+            root_template_id: "tpl-a".into(),
+            size: [140.0, 50.0],
+            elements: vec![
+                boxed("tpl-a", 0.0, 0.0, "A"),
+                boxed("tpl-b", 100.0, 0.0, "B"),
+            ],
+            ports: vec![
+                crate::components::ConnectionPort {
+                    name: "out".into(),
+                    template_id: "tpl-a".into(),
+                    at: [1.0, 0.5],
+                },
+                crate::components::ConnectionPort {
+                    name: "in".into(),
+                    template_id: "tpl-b".into(),
+                    at: [0.0, 0.5],
+                },
+            ],
+            parameters: Vec::new(),
+        }];
+        s.store.document.tokens = vec![DesignToken {
+            name: "Brand".into(),
+            kind: TokenKind::Color,
+            value: "#123456".into(),
+        }];
+        s.store.document.named_styles = vec![NamedStyle {
+            id: "style-1".into(),
+            name: "Pair style".into(),
+            stroke: Some("$Brand".into()),
+            fill: Some("#abcdef".into()),
+            text_color: None,
+            stroke_width: None,
+            corner_radius: None,
+            opacity: None,
+            font_size: None,
+            dash: None,
+            fill_style: None,
+            font: None,
+            align: None,
+        }];
+        s.store.document.elements = vec![instance, partner, wire];
+        s.selected = vec!["inst".into(), "partner".into(), "wire".into()];
+        let before = s.store.document.clone();
+
+        let slug = s
+            .save_as_shared_template("Linked starter", false)
+            .expect("saves the selection with its links");
+        assert_eq!(
+            s.store.document, before,
+            "the source drawing is not changed"
+        );
+
+        // The file carries no link, no definition and no component tag.
+        let file = templates_dir(&project).join(format!("{slug}.rune-canvas.json"));
+        let text = std::fs::read_to_string(&file).unwrap();
+        for needle in [
+            "master-1",
+            "style_ref",
+            "start_port",
+            "end_port",
+            "\"component\"",
+        ] {
+            assert!(!text.contains(needle), "{needle} is not saved: {text}");
+        }
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert!(
+            value
+                .get("requires")
+                .is_none_or(|r| !r.to_string().contains("components")),
+            "no components tag: {text}"
+        );
+
+        let listed = library(&project).expect("lists");
+        assert_eq!(listed.templates[0].blocked, None, "lists as usable");
+        assert_eq!(listed.templates[0].elements, 3);
+        let loaded = load_shared(&project, &slug).expect("loads");
+        assert!(loaded.document.components.is_empty());
+        assert!(loaded.document.tokens.is_empty());
+        assert!(loaded.document.named_styles.is_empty());
+        for element in &loaded.document.elements {
+            assert!(element.component.is_none(), "{}", element.id);
+            assert!(element.style_ref.is_none(), "{}", element.id);
+        }
+        let inserted_partner = loaded
+            .document
+            .elements
+            .iter()
+            .find(|e| e.label.as_deref() == Some("Partner"))
+            .expect("partner saved");
+        assert_eq!(
+            inserted_partner.style, resolved,
+            "the resolved look is kept"
+        );
+
+        // It copies to My templates and comes back usable.
+        let mine_slug = s
+            .copy_shared_template_to_mine(&slug)
+            .expect("copies to My templates");
+        let mine = crate::app::templates::list_user(&user_dir);
+        let copied = mine
+            .iter()
+            .find(|t| t.slug == mine_slug)
+            .expect("listed in mine");
+        assert_eq!(copied.elements, 3, "My template keeps its elements");
+        crate::stamps::load(&user_dir, &mine_slug).expect("My template loads");
+
+        // Inserting it places plain elements with the resolved look, and remembers it.
+        s.selected.clear();
+        s.store.document.elements.clear();
+        s.store.document.components.clear();
+        s.store.document.tokens.clear();
+        s.store.document.named_styles.clear();
+        s.insert_shared_template(&slug);
+        assert!(s.error.is_none(), "{:?}", s.error);
+        assert_eq!(s.store.document.elements.len(), 3, "all three placed");
+        for element in &s.store.document.elements {
+            assert!(element.component.is_none(), "plain element {}", element.id);
+            assert!(element.style_ref.is_none(), "plain element {}", element.id);
+        }
+        let placed_instance = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.label.as_deref() == Some("Instance"))
+            .expect("instance placed");
+        assert_eq!(placed_instance.style.stroke, "#123456");
+        assert_eq!(placed_instance.style.fill, "#abcdef");
         cleanup(&project);
     }
 
