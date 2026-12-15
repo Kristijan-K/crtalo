@@ -6,7 +6,7 @@ One typed table, `src/canvas_api/registry.rs` (`ENTRIES`), is the canonical list
 - **Dispatch** — the draft dispatch in `canvas_api::call`, the headless routing in `headless/dispatch.rs`, and the `create_drawing`/`get_drawing` arms in `service.rs` — keys off the entry: its draft handler, its `HeadlessRoute`, and its revision contract (the service's "revision is required for edits" refusal reads the same field the schema injection uses).
 - **Permissions** — the editor agent's tool list, the legacy `canvas_*` grant, and each working mode's allowed list (`Mode::allowed`) are derived from the entries' profiles and mode bits.
 - **Script bindings** — `canvas.<tool>(args)` for both the Rust and TypeScript engines is the entries marked `ScriptBinding::Tool`; the TypeScript engine also receives the list with every run (`tools` in the run protocol, plus `script_api`). Its bundled fallback list in `script-engine/src/protocol.ts` is held to the registry by a test. The script-only extras (`canvas.erase`, `canvas.state`, `canvas.element`, `canvas.ids`, `canvas.query`) are `SCRIPT_EXTRAS` in the same module.
-- **Reference tables** — `registry::reference_markdown()` generates the table below; the `tool_reference` tool returns it (with `format: "markdown"`) together with the full nested schemas.
+- **Reference tables** — `registry::reference_markdown()` generates the table below. Inside a script, `canvas.help()` describes each function and its arguments; no tool returns the table.
 - **Capability discovery** — every `get_state` answer carries `capabilities` (see below), read from the registry.
 
 ## Adding a tool
