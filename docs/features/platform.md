@@ -139,8 +139,7 @@ Checks, in order (PASS / FAIL / SKIP each; exit 1 if any FAIL):
    and must return `['rect', 1]`, on the Rust engine in the on mode and on the
    engine the default selects in the default mode. The kit reports checks 8 and
    9 as one check, `service script surface (off, on, default)`, and lists every
-   problem it finds on that line. Run with `CRTALO_MCP_PROFILE=full`, the direct
-   tools are listed and the check fails, which is the intended result.
+   problem it finds on that line.
 
    The Editor and Live profiles are not reachable from the CLI; their tool lists
    are covered by the Rust tests (`each_server_lists_its_tools_compactly` in
@@ -226,8 +225,7 @@ user's own service on port 7332 was not touched. Result: **8 passed, 0
 failed, 0 skipped**, the script check reporting `off: refused with the
 scripting-off reason; on (rust) and default (ts): crtalo.open and script
 returned ['rect', 1]; only 'script' listed and direct names refused in all
-three`. The same kit run with `CRTALO_MCP_PROFILE=full` fails the script
-surface check with the direct tools listed, as intended. `platform-smoke.ps1`
+three`. The kit has no negative check for `CRTALO_MCP_PROFILE` any more: the variable is ignored, and the service-level test `the_retired_profile_variable_is_ignored_and_the_list_stays_one_tool` pins that. `platform-smoke.ps1`
 was not run that day (no PowerShell on this machine); it was reviewed against
 the bash kit line by line, and it still needs its first real run.
 

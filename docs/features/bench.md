@@ -41,7 +41,7 @@ transcript JSON (or writes `transcript.json` in its cwd):
 
 Ordinary MCP calls inside a driver use `$folder` only on the creating call,
 e.g. `crtalo.open({title: "…", folder: "<payload folder>", mode: "diagram"})`,
-then `canvas.shapes`/`canvas.draw` with the returned `id`+`revision`, `canvas.look`, `canvas.finish`, `crtalo.export`. The bench runs the full direct surface (`CRTALO_MCP_PROFILE=full`), so its recorded calls are the tool names above.
+then `canvas.shapes`/`canvas.draw` with the returned `id`+`revision`, `canvas.look`, `canvas.finish`, `crtalo.export`. The bench sends each of these calls as a `script` program (`canvas.<tool>(args)` or `crtalo.<fn>(args)`), so the names above are the functions its recorded calls run.
 Script-tool runs start the service with `CRTALO_SCRIPT=1` set explicitly (the harness does; a default service needs no setting) and
 the engine via `CRTALO_SCRIPT_ENGINE=ts|rust` (fixtures do this per fixture).
 
