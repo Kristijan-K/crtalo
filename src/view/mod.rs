@@ -17,6 +17,7 @@ mod inspect_panel;
 mod layers;
 mod layoutui;
 mod lease;
+mod live_connections;
 mod minimap;
 mod modal;
 #[cfg(test)]

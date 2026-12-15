@@ -192,7 +192,24 @@ impl AppState {
 
     /// Starts hosting a Live Share session on the open drawing and copies the `crtalo://join/...`
     /// link to the clipboard. If already hosting, opens the Share popover and re-copies the link.
+    /// The Share button. With no session yet it offers the chooser (quick or persistent link);
+    /// with a session it does what it always did. See share_links.rs.
     pub fn start_share(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() {
+            return;
+        }
+        if self.collab.is_guest_window()
+            || self.collab.is_host()
+            || self.collab.share_link().is_some()
+        {
+            self.start_quick_share(tx);
+            return;
+        }
+        self.open_share_chooser();
+    }
+
+    /// Starts a quick Live Share session on the open drawing: one window, one link, as in 0.13.
+    pub fn start_quick_share(&mut self, tx: &mut Tx) {
         if self.gesture.is_some() {
             return;
         }
@@ -649,6 +666,10 @@ impl AppState {
                 jobs,
                 transport,
             } => {
+                // The owner resumed a paused link: the window is live and editable again.
+                if self.collab.ended.as_deref() == Some(crate::collab::LINK_PAUSED) {
+                    self.collab.ended = None;
+                }
                 self.collab.connecting = false;
                 self.collab.disconnected_reason = None;
                 self.collab.external_error = None;
@@ -685,8 +706,19 @@ impl AppState {
                 self.rebuild_preview();
             }
             ClientEvent::Reconnecting { reason } => {
+                // A paused persistent link is read-only until the owner resumes it, while the client
+                // keeps retrying quietly. Any other retry keeps the window live. See persistent-share-links.md, section 7.
+                let paused =
+                    reason.starts_with(crate::collab::LINK_PAUSED) && self.collab.is_guest();
+                if paused {
+                    self.collab.ended = Some(crate::collab::LINK_PAUSED.to_owned());
+                }
                 self.collab.disconnected_reason = Some(reason.clone());
-                self.status = reason;
+                self.status = if paused {
+                    SESSION_ENDED_REFUSAL.into()
+                } else {
+                    reason
+                };
             }
             ClientEvent::Rejected { reason } => {
                 self.collab.connecting = false;
@@ -1356,7 +1388,7 @@ mod tests {
 
         let clipboard = rune::clipboard::memory();
         host_rt.use_clipboard(&clipboard);
-        host_rt.update(|s, tx| s.start_share(tx));
+        host_rt.update(|s, tx| s.start_quick_share(tx));
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline && host_rt.state.collab.share_link().is_none() {
             host_rt.frame(0.02);
@@ -1492,7 +1524,7 @@ mod tests {
         host_rt.poll = Some(crate::app::poll);
         let clipboard = rune::clipboard::memory();
         host_rt.use_clipboard(&clipboard);
-        host_rt.update(|s, tx| s.start_share(tx));
+        host_rt.update(|s, tx| s.start_quick_share(tx));
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline && host_rt.state.collab.share_link().is_none() {
             host_rt.frame(0.02);
@@ -1650,13 +1682,103 @@ mod tests {
         guest_rt.state.stop_collab();
     }
 
+    #[test]
+    fn a_paused_link_makes_the_guest_read_only_until_the_owner_resumes_it() {
+        use crate::collab::client::ClientEvent;
+
+        let (mut host_rt, mut guest_rt) = live_pair();
+        let peer = guest_rt.state.collab.my_peer_id.clone();
+        let seq = guest_rt.state.collab.seq;
+        guest_rt.update(|s, tx| {
+            s.handle_guest_event(
+                ClientEvent::Reconnecting {
+                    reason: format!("{} — retrying…", crate::collab::LINK_PAUSED),
+                },
+                tx,
+            )
+        });
+        assert!(
+            guest_rt.state.collab.is_ended(),
+            "a paused link ends editing"
+        );
+        let mut paused_edit = guest_rt.state.store.document.clone();
+        paused_edit
+            .elements
+            .push(rect("while_paused", 300.0, 120.0));
+        assert!(
+            !guest_rt.state.commit(paused_edit),
+            "edits are refused while paused"
+        );
+
+        guest_rt.update(|s, tx| {
+            s.handle_guest_event(
+                ClientEvent::Connected {
+                    peer_id: peer,
+                    color_index: 1,
+                    seq,
+                    access: crate::collab::AccessMode::ReadWrite,
+                    read_only_reason: None,
+                    snapshot: None,
+                    catchup: Vec::new(),
+                    peers: Vec::new(),
+                    jobs: Vec::new(),
+                    transport: crate::collab::LinkTransport::DirectP2p,
+                },
+                tx,
+            )
+        });
+        assert!(
+            !guest_rt.state.collab.is_ended(),
+            "a resumed link is live again"
+        );
+        let mut resumed_edit = guest_rt.state.store.document.clone();
+        resumed_edit
+            .elements
+            .push(rect("after_resume", 300.0, 120.0));
+        assert!(
+            guest_rt.state.commit(resumed_edit),
+            "editing returns after the resume"
+        );
+
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn a_revoked_link_ends_the_guest_for_good() {
+        use crate::collab::client::ClientEvent;
+
+        let (mut host_rt, mut guest_rt) = live_pair();
+        guest_rt.update(|s, tx| {
+            s.handle_guest_event(
+                ClientEvent::SessionEnded {
+                    reason: crate::collab::service_host::REASON_REVOKED.to_owned(),
+                },
+                tx,
+            )
+        });
+        assert_eq!(
+            guest_rt.state.collab.ended.as_deref(),
+            Some(crate::collab::service_host::REASON_REVOKED)
+        );
+        let mut next = guest_rt.state.store.document.clone();
+        next.elements.push(rect("after_revoke", 300.0, 120.0));
+        assert!(
+            !guest_rt.state.commit(next),
+            "a revoked guest stays read-only"
+        );
+
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+    }
+
     /// A host with a room, and a guest joined to it and connected.
     fn live_pair() -> (rune::Runtime<AppState>, rune::Runtime<AppState>) {
         let mut host_rt = rt_for(crate::app::tests::state());
         host_rt.poll = Some(crate::app::poll);
         let clipboard = rune::clipboard::memory();
         host_rt.use_clipboard(&clipboard);
-        host_rt.update(|s, tx| s.start_share(tx));
+        host_rt.update(|s, tx| s.start_quick_share(tx));
         let deadline = Instant::now() + Duration::from_secs(10);
         while Instant::now() < deadline && host_rt.state.collab.share_link().is_none() {
             host_rt.frame(0.02);

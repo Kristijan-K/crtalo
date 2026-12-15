@@ -128,6 +128,8 @@ pub enum UiAction {
     ExportCurrentScene,
     Share,
     OpenExternal,
+    LiveConnections,
+    StopAllLiveLinks,
 }
 
 /// Adds or replaces an action by id. The registration hook other features call when they build
@@ -167,6 +169,22 @@ pub fn extension_actions() -> Vec<Action> {
             "live share p2p collaborate link",
             None,
             ActionKind::Ui(UiAction::Share),
+        ),
+        Action::plain(
+            "collab.live_connections",
+            "Live connections",
+            "File",
+            "live connections share links persistent manage revoke pause renew",
+            None,
+            ActionKind::Ui(UiAction::LiveConnections),
+        ),
+        Action::plain(
+            "collab.stop_all_links",
+            "Stop all live links",
+            "File",
+            "stop all live links persistent pause kill switch",
+            None,
+            ActionKind::Ui(UiAction::StopAllLiveLinks),
         ),
         Action::plain(
             "collab.open_external",
@@ -1425,6 +1443,8 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
         | UiAction::Open
         | UiAction::OpenExternal
         | UiAction::Share
+        | UiAction::LiveConnections
+        | UiAction::StopAllLiveLinks
         | UiAction::Settings
         | UiAction::SettingsAppearance
         | UiAction::Help
@@ -1847,6 +1867,8 @@ fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::Open => s.open_file(tx),
         UiAction::OpenExternal => s.open_external_dialog(tx),
         UiAction::Share => s.start_share(tx),
+        UiAction::LiveConnections => s.open_live_connections(),
+        UiAction::StopAllLiveLinks => s.share_links_run(crate::app::share_links::LinkOp::StopAll),
         UiAction::Save => s.save_drawing(),
         UiAction::SaveAs => s.save_as(tx),
         UiAction::Export => s.open_export(crate::app::ExportFormat::Png),

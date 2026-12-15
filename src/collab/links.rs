@@ -459,6 +459,20 @@ impl LinkStore {
         Ok(self.links_dir().join(format!("{id}.json")))
     }
 
+    /// The link's join log, oldest first. Empty when nobody has joined or the log cannot be read.
+    pub fn join_log(&self, id: &str) -> Vec<String> {
+        let Ok(log) = self.log_path(id) else {
+            return Vec::new();
+        };
+        match persistence::read_regular_bounded(&log, MAX_FILE_BYTES) {
+            Ok(Some(bytes)) => String::from_utf8_lossy(&bytes)
+                .lines()
+                .map(str::to_owned)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
     fn log_path(&self, id: &str) -> Result<PathBuf, String> {
         check_id(id)?;
         Ok(self.links_dir().join(format!("{id}.log")))
@@ -798,12 +812,12 @@ fn execute(command: Command) -> Result<(), String> {
 }
 
 /// The Crtalo service, when its share API answers on the usual port with the usual token.
-struct ServiceApi {
-    port: u16,
-    token: String,
+pub(crate) struct ServiceApi {
+    pub(crate) port: u16,
+    pub(crate) token: String,
 }
 
-fn running_service() -> Option<ServiceApi> {
+pub(crate) fn running_service() -> Option<ServiceApi> {
     let target = crate::bridge::target(None, None).ok()?;
     let token = std::fs::read_to_string(&target.token_file)
         .ok()?
@@ -824,7 +838,7 @@ fn running_service() -> Option<ServiceApi> {
 
 impl ServiceApi {
     /// One request to the loopback API. Returns the status and the JSON reply (null when empty).
-    fn call(
+    pub(crate) fn call(
         &self,
         method: &str,
         path: &str,
@@ -868,7 +882,7 @@ impl ServiceApi {
     }
 
     /// The API's error text, or a plain status message.
-    fn expect(
+    pub(crate) fn expect(
         &self,
         method: &str,
         path: &str,

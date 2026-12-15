@@ -1309,6 +1309,12 @@ pub(super) fn file_menu(
             }),
         )
         .child(
+            item("menu-live-connections", "Live connections…", "").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.open_live_connections();
+            }),
+        )
+        .child(
             item(
                 "menu-show-scenes",
                 if scenes {

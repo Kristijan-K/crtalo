@@ -32,6 +32,11 @@ pub(super) fn chrome(
     };
     let share_label = if s.is_collab_active() {
         format!("Live · {}", s.collab.peer_count())
+    } else if let Some(link) = s.expiring_link() {
+        format!(
+            "{} · Renew",
+            link.expiry_text(crate::app::share_links::now_ms())
+        )
     } else {
         "Share".to_owned()
     };

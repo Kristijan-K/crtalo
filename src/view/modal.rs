@@ -21,6 +21,12 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     if s.modal == Modal::Updates {
         return super::updates::dialog(s, w, h, p);
     }
+    if matches!(
+        s.modal,
+        Modal::ShareChoice | Modal::PersistentLink | Modal::LiveConnections
+    ) {
+        return super::live_connections::dialog(s, w, h, p);
+    }
     let mut shade = el()
         .key("modal-shade")
         .absolute(0.0, 0.0)
@@ -407,6 +413,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     ),
             )
         }
+        Modal::ShareChoice | Modal::PersistentLink | Modal::LiveConnections => body,
         Modal::CopyChoice => body
             .child(small(p, "LOCAL COPY SAVED"))
             .child(title(p, "Open the local copy?"))

@@ -54,6 +54,30 @@ When a guest disconnects or leaves, the others see them leave the participant li
 
 A link is a credential. It contains the room's secret, and anyone who has it can join while the host is sharing. It also contains the host's network address, so the people who receive it can reach the host's computer. Send a link only to people you want in the drawing, and stop sharing when they no longer need it. A new **Share live…** after **Stop sharing** creates a new room and a new link.
 
+## Persistent links
+
+A persistent link is a `crtalo://join/…` link that keeps working while this computer's Crtalo service runs, even with no Crtalo window open. Choose **Share** (or **File → Share live…**, or **Share drawing live** in the Command Palette), then **Persistent link…**. Give it a name, choose **Can edit** (the default) or **View only**, and choose how long it lasts: 1, 7 or 30 days, 30 by default. **Create and copy link** copies it. The drawing must be saved first.
+
+Persistent links need the Crtalo service. If the service is not installed, the form offers **Install and start the Crtalo service**; if it is stopped, it offers **Start service**. Nothing is created until the service runs.
+
+A link expires unless you renew it. Three days before it ends, the Share button reads "Expires in N days · Renew". **Renew** restarts the lifetime from today with the same link, so guests notice nothing. There is no "never" option.
+
+## Live connections
+
+**File → Live connections…**, the Command Palette entry **Live connections**, and **Manage…** in the Share popover open the list of this computer's live links. The current window's quick session, if it has one, is at the top with **Stop sharing**. Each persistent link shows:
+
+- its state: Active, Paused, Expired, Drawing missing, or Service offline (the service is not running, so guests cannot join yet);
+- **Can edit** or **View only**, switchable at any time;
+- **Now**, the people connected (expand it to **Kick** one), **Join log** (who joined and when) and **Last used**;
+- its end date, with **Renew**;
+- **Copy link**, **Pause** or **Resume**, **Rotate** (a new secret: the old link stops working and connected guests are removed), and **Revoke**, which asks for a second press and deletes the link and its join log.
+
+At the top, **Allow persistent links** turns the feature off: every link is paused and none can be created. **Stop all** pauses every link and disconnects every guest at once; the Command Palette has **Stop all live links** too. The dialog refreshes every two seconds while it is open.
+
+A guest whose link is paused stays read-only and retries quietly; when the owner resumes the link, the guest's window becomes editable again. A guest whose link is revoked, expired or rotated stays read-only, and can save a local copy.
+
+**Known gap:** an open window does not yet hand a linked drawing over to the service. While a persistent link is active, the service may write that drawing when guests edit it, and the window may write it too. Until the owner-window handover ships, do not edit a linked drawing in its window while guests are connected: pause or stop the link first.
+
 ## Limits
 
 - Only open windows host and join. The headless service and agent chats do not take part.
