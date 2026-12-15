@@ -378,6 +378,7 @@ mod tests {
             "connect",
             "selftest",
             "share",
+            "merge",
         ];
 
         let lines: Vec<&str> = SKILL.lines().collect();

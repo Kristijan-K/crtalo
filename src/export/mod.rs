@@ -1706,6 +1706,7 @@ mod timeline_export_tests {
             requires: Default::default(),
             version: crate::scene::VERSION,
             meta: Meta {
+                lineage: None,
                 stamp: None,
                 title: "Lives".into(),
                 grid_size: 16.0,
@@ -1756,6 +1757,7 @@ mod chart_export_tests {
             requires: Default::default(),
             version: crate::scene::VERSION,
             meta: Meta {
+                lineage: None,
                 stamp: None,
                 title: "Sales".into(),
                 grid_size: 16.0,
