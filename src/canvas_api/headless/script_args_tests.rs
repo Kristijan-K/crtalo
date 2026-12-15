@@ -3,7 +3,6 @@
 //! for a field it does not mean: each placeholder shape below is absent, so the call runs as it would without
 //! the field. Real conflicts are still refused, and an id that names no drawing says how to open or find one.
 use super::super::Service;
-use crate::canvas_api::registry::{self, Surface};
 use crate::canvas_api::script;
 use serde_json::{Value, json};
 use std::fs;
@@ -106,13 +105,11 @@ fn runs_as_service_level(s: &Service, arguments: &Value) {
 
 /// `{"code": "return 42", field: placeholder}` runs as a service-level run.
 fn placeholder_runs_as_service_level(field: &str, placeholder: Value) {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch(field);
     let s = service_in(&root);
     let mut arguments = json!({"code": "return 42"});
     arguments[field] = placeholder;
     runs_as_service_level(&s, &arguments);
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -183,7 +180,6 @@ fn reset_false_is_absent() {
 
 #[test]
 fn the_observed_placeholder_call_opens_a_drawing_as_a_service_level_run() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("observed");
     let s = service_in(&root);
     // The call a model sent: a program that opens a drawing, with every optional field filled by a placeholder.
@@ -213,13 +209,11 @@ fn the_observed_placeholder_call_opens_a_drawing_as_a_service_level_run() {
         assert!(answer["value"]["id"].is_string(), "{engine}: {answer}");
         assert!(answer.get("revision").is_none(), "{engine}: {answer}");
     });
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn the_placeholder_fields_are_absent_in_a_drawing_run_and_it_still_edits() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("drawing-run");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -253,13 +247,11 @@ fn the_placeholder_fields_are_absent_in_a_drawing_run_and_it_still_edits() {
             "{engine}: {answer}"
         );
     });
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn an_id_that_names_no_drawing_is_refused_with_the_way_to_open_one() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("unknown");
     let s = service_in(&root);
     for (id, arguments) in [
@@ -284,13 +276,11 @@ fn an_id_that_names_no_drawing_is_refused_with_the_way_to_open_one() {
         assert!(text.contains("crtalo.open"), "{text}");
         assert!(text.contains("crtalo.list()"), "{text}");
     }
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn real_conflicts_are_still_refused() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("conflicts");
     let s = service_in(&root);
     let (id, revision) = open_drawing(&s);
@@ -354,6 +344,5 @@ fn real_conflicts_are_still_refused() {
             "{arguments} names '{expected}': {answer}"
         );
     }
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
