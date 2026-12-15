@@ -15,6 +15,13 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Persistent Live Share links, first part.** `crtalo share create|list|link|pause|resume|renew|rotate|revoke|stop-all` creates and manages links to a drawing, stored under the Crtalo data folder with owner-only permissions. Links expire unless renewed (1, 7 or 30 days; 30 by default). Nothing serves them yet: the service host and joins come in a later change. See `docs/cli.md`.
 - **Merging drawings: `crtalo merge OURS THEIRS`.** Merges another drawing into one. When the two share lineage, changes to different parts of an element combine and only the same part asks for a choice. Unrelated drawings are placed beside ours as one framed group, and drawings that match by content merge two-way. `--take ours` or `--take theirs` resolves every conflict, `--separate` forces the placement, `--base FILE` gives the base, `--out FILE` writes the result and `--json` prints the summary. Exit codes: 0 merged, 1 conflicts left (nothing written), 2 error. The merge window and the MCP functions come in later releases; see docs/next/merge-drawings.md.
 - **Lineage data in drawings.** `meta.lineage` (drawing id, fork record, base state, merge history) is part of the file format and is read and kept. Older files and older builds are unaffected; the app starts writing it with Save as in a later release.
+### Changed
+
+- **Live Share: a guest's window is read-only once its session ends.** When the host stops sharing or removes the guest, the window keeps its last synced drawing and refuses edits until a local copy is saved ("Session ended · Save a local copy to keep editing"). **Save local copy…** writes a separate file; while the session is live Crtalo asks whether to open that copy or stay in the session.
+
+### Fixed
+
+- **Live Share: guests receive "Host stopped sharing".** The host closed its connections before the notice had been sent, so a guest could miss it and stay on a dead session.
 
 ## [0.13.1] - 2026-12-15
 

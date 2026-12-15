@@ -317,6 +317,10 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        if self.collab.is_ended() {
+            self.status = super::collab::SESSION_ENDED_REFUSAL.into();
+            return;
+        }
         if self.is_collab_guest() {
             self.status = "Synced to host".into();
             return;
@@ -356,12 +360,12 @@ impl AppState {
         let written = self.file_form(&document)?;
         let bytes = persistence::create_new(&path, &written)?
             .ok_or("Choose a new file to avoid overwriting an existing drawing.")?;
-        if !self.store.document.embed_assets && !self.is_collab_guest() {
+        if !self.store.document.embed_assets && !self.collab.is_guest_window() {
             // Only a drawing that could not move its images out of its folder (see migrate_legacy)
             // gets here. The file holds them now, so the drawing takes the setting too.
             self.commit_without_save(document);
         }
-        if self.is_collab_guest() {
+        if self.collab.is_guest_window() {
             let _ = bytes;
             self.remember_recent(&path);
             self.error = None;

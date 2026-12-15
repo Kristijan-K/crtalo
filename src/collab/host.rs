@@ -38,6 +38,9 @@ pub enum HostEvent {
     AssetStored,
 }
 
+/// How long a host waits for a session-end notice to reach each guest before closing its endpoint.
+const SESSION_END_GRACE: Duration = Duration::from_secs(2);
+
 pub struct HostSession {
     room: Arc<Mutex<HostRoom>>,
     peers_tx: Arc<Mutex<HashMap<String, tokio_mpsc::UnboundedSender<ControlMsg>>>>,
@@ -368,18 +371,30 @@ impl HostSession {
         }
     }
 
+    /// Ends the session for every guest and returns at once: the UI thread never waits here. The
+    /// host's thread sends the notice, waits for it to reach each guest (see `run_host`), and
+    /// closes. Only the first call does anything.
     pub fn stop(&mut self) {
+        self.end(false);
+    }
+
+    fn end(&mut self, wait_for_close: bool) {
+        let Some(tx) = self.shutdown_tx.take() else {
+            return;
+        };
         self.broadcast_all(
             &ControlMsg::SessionEnded {
                 reason: "Host stopped sharing".into(),
             },
             None,
         );
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
-        }
-        if let Some(handle) = self.thread.take() {
-            let _ = handle.join();
+        let _ = tx.send(());
+        match self.thread.take() {
+            // Quit: bounded by run_host's grace. Dropping the handle otherwise detaches the thread.
+            Some(handle) if wait_for_close => {
+                let _ = handle.join();
+            }
+            _ => {}
         }
     }
 
@@ -410,7 +425,10 @@ impl HostSession {
 
 impl Drop for HostSession {
     fn drop(&mut self) {
-        self.stop();
+        // Dropping the session is how a clean quit ends it, so this is the one place that waits
+        // (for at most SESSION_END_GRACE) for the notice to reach the guests. An explicit stop
+        // has already signalled, so the drop returns at once.
+        self.end(true);
     }
 }
 
@@ -494,6 +512,13 @@ async fn run_host(
                 });
             }
         }
+    }
+    // Give each peer task time to send the session-end notice and close its connection; the
+    // peers leave the map when they do. The wait is bounded, and the UI thread never waits for it.
+    let deadline = tokio::time::Instant::now() + SESSION_END_GRACE;
+    while tokio::time::Instant::now() < deadline && peers_tx.lock().is_ok_and(|map| !map.is_empty())
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     endpoint.close().await;
 }
@@ -695,6 +720,9 @@ async fn handle_connection(
                 }
                 if closing {
                     let _ = send.finish();
+                    // Keep the connection open until the guest closes it, so the notice reaches it
+                    // before the endpoint shuts down (see `HostSession::stop`).
+                    let _ = tokio::time::timeout(SESSION_END_GRACE, conn.closed()).await;
                     break;
                 }
             }

@@ -407,6 +407,27 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     ),
             )
         }
+        Modal::CopyChoice => body
+            .child(small(p, "LOCAL COPY SAVED"))
+            .child(title(p, "Open the local copy?"))
+            .child(small(
+                p,
+                "Opening the copy leaves this live session. From then on the copy and the shared drawing are two different files.",
+            ))
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        button(p, "Stay in the live session", false)
+                            .key("copy-choice-stay")
+                            .on_press(|s: &mut AppState| s.stay_in_live_session()),
+                    )
+                    .child(
+                        button(p, "Open the local copy", true)
+                            .key("copy-choice-open")
+                            .on_press(|s: &mut AppState| s.open_copy_from_choice()),
+                    ),
+            ),
         Modal::ConfirmDiscard => {
             let mut body = body
                 .child(small(p, "UNSAVED DRAWING"))

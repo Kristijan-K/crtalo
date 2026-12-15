@@ -3721,6 +3721,41 @@ fn share_button_starts_live_session_copies_link_and_opens_popover() {
 }
 
 #[test]
+fn a_live_guest_copy_shows_the_open_or_stay_choice() {
+    let mut rt = rt_sized(state(), 1280.0, 800.0);
+    rt.update(|s, _| s.modal = Modal::CopyChoice);
+    rt.frame(0.02);
+    assert!(
+        has(&rt, "copy-choice-open"),
+        "the choice offers opening the copy"
+    );
+    assert!(
+        has(&rt, "copy-choice-stay"),
+        "the choice offers staying live"
+    );
+}
+
+#[test]
+fn an_ended_session_offers_a_local_copy_but_no_disconnect() {
+    let mut rt = rt_sized(state(), 1280.0, 800.0);
+    rt.update(|s, _| {
+        s.collab.ended = Some("Host stopped sharing".into());
+        s.collab.disconnected_reason = Some("Host stopped sharing".into());
+        s.popover = Some(crate::app::Popover::Share);
+    });
+    rt.frame(0.02);
+    assert!(has(&rt, "share-popover"));
+    assert!(
+        has(&rt, "share-save-copy"),
+        "an ended window can save a copy"
+    );
+    assert!(
+        !has(&rt, "share-disconnect"),
+        "there is no session to disconnect from"
+    );
+}
+
+#[test]
 fn open_dialog_external_section_pastes_link_and_shows_connect() {
     let mut rt = rt_sized(state(), 1280.0, 800.0);
     click(&mut rt, "file-menu-trigger");
