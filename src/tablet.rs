@@ -86,10 +86,8 @@ pub fn enabled() -> bool {
 
 /// The automatic rule, pure for testing: only an explicit opt-out disables.
 fn pressure_pref(value: Option<&str>) -> bool {
-    match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
-        Some("0" | "false" | "no" | "off") => false,
-        _ => true,
-    }
+    let value = value.map(str::trim).map(str::to_ascii_lowercase);
+    !matches!(value.as_deref(), Some("0" | "false" | "no" | "off"))
 }
 
 // ---------- the coherent event ----------------------------------------------
@@ -500,6 +498,7 @@ fn read_axes(
 #[cfg(any(target_os = "linux", test))]
 /// The event one source motion reports, whole. Pure: every field comes from this call's arguments,
 /// which the reader takes from a single XI2 event.
+#[allow(clippy::too_many_arguments)] // one argument per XI2 event field, kept explicit
 fn motion_event(
     device: &StylusDevice,
     seq: u64,
@@ -529,6 +528,7 @@ fn motion_event(
 
 #[cfg(any(target_os = "linux", test))]
 /// The event one source button transition reports, with the same event's own position and axes.
+#[allow(clippy::too_many_arguments)] // one argument per XI2 event field, kept explicit
 fn button_event(
     device: &StylusDevice,
     seq: u64,
@@ -564,6 +564,7 @@ fn button_event(
 
 #[cfg(any(target_os = "linux", test))]
 /// The event a tool entering/leaving the window reports. Leaving always ends contact.
+#[allow(clippy::too_many_arguments)] // one argument per XI2 event field, kept explicit
 fn boundary_event(
     device: &StylusDevice,
     seq: u64,
