@@ -811,6 +811,31 @@ fn replay_uses_the_same_curve_as_a_staged_svg_stroke() {
         assert!((a.x - b.x - e.x).abs() < 0.02 && (a.y - b.y - e.y).abs() < 0.02);
     }
 }
+#[test]
+fn a_pressured_pencil_stroke_replays_darker_when_pressed_harder() {
+    // The canvas and exports scale a recorded Pencil stroke's opacity by its pressure; the
+    // replay must too, or a replayed drawing differs from the one on the canvas.
+    let mut light = Element::new("freehand", 0.0, 0.0);
+    light.points = vec![[0.0, 0.0], [50.0, 0.0], [100.0, 0.0]];
+    light.time_ms = vec![0, 16, 32];
+    light.brush = Some(Brush::Pencil);
+    light.style.stroke_width = 8.0;
+    light.pressure = vec![0.1, 0.1, 0.1];
+    let mut heavy = light.clone();
+    heavy.pressure = vec![0.95, 0.95, 0.95];
+    let theme = Theme::on_paper(None, false);
+    let opacity_of = |e: Element| {
+        let mut doc = Document::default();
+        doc.elements.push(e);
+        plan(&doc, None, None, &theme)[0].opacity
+    };
+    let (soft, firm) = (opacity_of(light), opacity_of(heavy));
+    assert!(
+        firm > soft,
+        "a firm press replays darker than a light one ({soft} vs {firm})"
+    );
+}
+
 /// Pixel centres of a `w`x`h` grid with its corner at `origin` (one unit a pixel) that lie
 /// inside any of `polygons`, each painted nonzero.
 fn raster(polygons: &[Vec<Point>], origin: Point, w: usize, h: usize) -> Vec<bool> {
