@@ -3,6 +3,21 @@
 **Status: proposal (2026-12-15). Nothing built.** Builds on Live Share as shipped in 0.13.1
 ([features/live-share.md](../features/live-share.md), code in `src/collab/`).
 
+## 0. In short
+
+1. Click **Share**.
+2. Choose **Quick link** (today's Live Share, unchanged) or **Persistent link**.
+3. **File → Live connections…** lists every link (the quick one in this window and all persistent
+   ones) and who is connected, with Copy, Pause, Kick, Revoke and **Stop all**.
+4. A persistent link is served by the Crtalo service, the same background service that already
+   runs the MCP for agents and starts with the computer. Guests keep working with no Crtalo window
+   open, and the link survives restarts.
+5. The link names the computer by a fixed key, not by IP address, so it stays the same when the IP
+   changes and needs no port forwarding. No Tailscale Funnel is needed (§11).
+
+**Quick share does not change.** Its link, its protocol and its behaviour stay as they are; a
+0.13 guest can still join a quick link. Everything below is added beside it.
+
 ## 1. Goal
 
 Today a Live Share room lives inside one open window. The link dies when the host clicks **Stop
@@ -11,7 +26,7 @@ sharing**, closes the window or opens another drawing, and a new **Share live…
 A **persistent link** is a `crtalo://join/…` link the owner mints once for one drawing. Anyone who
 has it can join **whenever this computer's Crtalo service is running**, even with no Crtalo window
 open. The link keeps working across restarts and reboots until the owner pauses or revokes it, or
-it expires. The owner manages every such link in one place: **Settings → Shared links**.
+it expires. The owner manages every such link in one place: **File → Live connections**.
 
 Not goals: a cloud copy of the drawing, accounts, or reaching a computer that is asleep or off.
 The drawing stays on the owner's disk, as today.
@@ -47,11 +62,11 @@ already free of I/O.
    first participant (guest or owner window) loads the drawing and takes the `Headless` lease; the
    room saves, unloads and releases the lease 2 minutes after the last participant left.
 5. **The record on disk is the authority.** Every `Hello` re-reads the link's record, so revoking
-   or pausing works even if Settings wrote it while the service was down. When the service is
+   or pausing works even if the dialog wrote it while the service was down. When the service is
    running it is also told over its API and drops live connections at once.
 6. **Agents cannot mint, resume or widen links.** A link is a credential that opens the owner's
    computer to others. Scripts may list links (read-only) and see who is connected; creating,
-   resuming, rotating or switching to *Can edit* needs a person in the window, Settings or the CLI.
+   resuming, rotating or switching to *Can edit* needs a person in the app or the CLI.
 
 ## 4. The link
 
@@ -72,8 +87,9 @@ ShareTicket v2 {
   nothing changes for them. A 0.13.x guest refuses a v2 link with "Unsupported share link
   version 2", which tells them to update.
 - `ControlMsg::Hello` gains `link: Option<String>` and `owner_proof: Option<[u8;32]>`, both
-  `#[serde(default)]`. `PROTOCOL_VERSION` goes to 2 for the owner and link messages (§7); ephemeral
-  rooms keep accepting v1 guests.
+  `#[serde(default)]`, so a quick-share host reads an older guest's `Hello` as before. The new
+  messages (§7) are only sent in persistent rooms, so `PROTOCOL_VERSION` stays 1 and quick share is
+  untouched.
 - Secrets are compared in constant time.
 
 ## 5. Records on disk
@@ -131,7 +147,7 @@ share/
   unload, through the same persistence path as headless edits.
 - Unload 2 minutes after the last participant left: save, release the lease, drop the room.
 - Expiry: a timer per link. At expiry the room sends `SessionEnded { reason: "Link expired" }`; the
-  record stays so the owner can extend it.
+  record stays so the owner can extend it in Live connections.
 
 The connection handling in `host.rs` (per-connection tasks, asset streams, AI claims, presence)
 moves into a shared module that both `HostSession` (window, ephemeral) and the service host call
@@ -140,6 +156,13 @@ rules: one reader task per connection, resend after reconnect, a late-closing ol
 not remove the newer one.
 
 ### Owner window
+
+Why this is needed: while a persistent link is active, the service may have the drawing open for
+guests at any moment. If you then open the same drawing in the app and both programs saved it,
+they would overwrite each other's edits. So the app does not save that drawing itself: it connects
+to the service exactly as a guest's computer does, only with owner rights. Your edits reach the
+guests the same way theirs reach you, and the service alone writes the file. For you it looks like
+opening any drawing.
 
 - When a window opens a drawing it asks the service (loopback API, §9) whether a persistent link
   exists for that path. If yes, it opens the drawing as the **owner participant**: it joins the
@@ -188,19 +211,22 @@ reconnect loop ("Host offline — retrying…"); revoked and expired end the ret
 
 ### Share popover (window)
 
-The popover gets a second path next to today's:
+**Share** first asks which kind:
 
-- **Share live** — as today: this window, this session, a new link each time.
-- **Create persistent link…** — label (defaults to the drawing title), access (*View only* by
+- **Quick link** — as today: this window, this session, a new link each time, gone when you stop
+  sharing or close the window.
+- **Persistent link…** — label (defaults to the drawing title), access (*View only* by
   default for persistent links), expiry (**1 day / 7 days / 30 days** (default) / **No expiry**, the
   last with a warning line), max guests. **Create** copies the link.
 
 For a drawing that has persistent links the popover lists them with **Copy**, the participants,
 the access switch, **Pause** and **Revoke**.
 
-### Settings → Shared links
+### File → Live connections…
 
-A new Settings section (`src/view/modal.rs`), one row per link:
+A dialog opened from **File → Live connections…**, the Command Palette ("Live connections") and
+**Manage…** in the Share popover. It lists the quick session of this window (if any) at the top,
+then every persistent link, one row each:
 
 | Column | Content |
 |---|---|
@@ -219,8 +245,10 @@ Above the list:
 - **Stop all**: pauses every link and drops every connection at once. The kill switch.
 - One line saying what it means: "Anyone with one of these links can reach this computer while the
   Crtalo service runs."
+- A **Joined** section: the links this computer has joined as a guest, to reconnect or forget them
+  (phase 3).
 
-Settings works without the service: it reads and edits the records directly, and pause or revoke
+The dialog works without the service: it reads and edits the records directly, and pause or revoke
 take effect at the next `Hello` (decision 5). With the service running it also calls the API, so
 live connections drop at once.
 
@@ -266,7 +294,7 @@ count; no secrets and no link). Nothing that creates or widens a link (decision 
 - **No IP in the link** (§4). Guests still learn the owner's address while connected, as today.
 - **Failed handshakes** are rate-limited per remote endpoint id (5 a minute, then refused for 10
   minutes) and logged.
-- **Join log** per link in Settings; optional desktop notification "Ana joined Architecture review"
+- **Join log** per link in Live connections; optional desktop notification "Ana joined Architecture review"
   when no window of that drawing is open.
 - **Picture uploads** keep the hash and size checks and gain a per-link quota (default 256 MiB a
   day), so a guest cannot fill the owner's disk.
@@ -291,11 +319,23 @@ count; no secrets and no link). Nothing that creates or widens a link (decision 
 - **Keep only a hash of the secret:** safer at rest, but **Copy link** would work once. The records
   are already owner-only, like the service token.
 
+- **Tailscale Funnel or a fixed public URL.** Funnel gives a public HTTPS address on
+  `*.ts.net` that forwards to a port on this computer. It solves a problem we do not have: the
+  link already names the computer by its key, iroh's discovery finds its current address, and
+  connections go direct or through the relay with no open port. Funnel would add a Tailscale
+  install and account on the owner's side, HTTPS only (Live Share is QUIC), and a public endpoint
+  anyone can probe. It becomes useful only for a browser viewer for people without Crtalo, which
+  is a separate feature. Plain Tailscale (no Funnel) already works today for a team on one tailnet:
+  iroh uses the tailnet addresses directly.
+- **Our own relay instead of n0's.** Links depend on n0's public relay and DNS servers for
+  discovery and fallback. A self-hosted iroh relay can be set in the service config later without
+  changing links that carry no relay hint.
+
 ## 12. Phases
 
 1. **Service host.** Ticket v2, records, endpoint key, shared connection module, lazy rooms and
    leases, owner participant in the window, "Create persistent link" in the Share popover,
-   Settings → Shared links (copy, pause, resume, revoke, stop all, allow switch), loopback API,
+   File → Live connections (copy, pause, resume, revoke, stop all, allow switch), loopback API,
    CLI, docs.
 2. **Operations.** Expiry and extend, rotate, join log and notifications, rate limits, upload
    quota, agent edits through the room, `crtalo.share.list`.
@@ -324,7 +364,7 @@ count; no secrets and no link). Nothing that creates or widens a link (decision 
 
 1. Default expiry for a new persistent link: 30 days, or no expiry?
 2. Default access: *View only* (proposed) or *Can edit* like ephemeral rooms?
-3. Should **Stop all** also be in the command palette and the tray, not only in Settings?
+3. Should **Stop all** also be in the tray, beside the dialog and the command palette?
 4. Is the owner window's extra hop (window → service over local QUIC) acceptable, or should the
    window talk to the room through the loopback HTTP API instead?
 5. Should the owner be notified (desktop notification, or email) when someone joins while no
