@@ -7,8 +7,9 @@
 ## 0. In short
 
 Someone saves a copy of a drawing, edits it on their own, and later wants their work back in the
-original. Or two people each made a drawing and want them in one. **Merge drawing…** takes another
-drawing and puts it on top of the current one:
+original. Or two people each made a drawing and want them in one. **Merge drawing…** takes any other
+drawing and puts it on top of the current one. There is one command; Crtalo works out the
+difference itself:
 
 - **Different drawings:** their content is added as one group in free space beside yours.
 - **Versions of the same drawing:** both sides' changes are combined, like a git merge. What only
@@ -76,7 +77,9 @@ added to `requires`):
 ```
 
 - **`drawing_id`**: made once when a drawing is created; kept by **Save as**, a Live Share local
-  copy, a download and `crtalo.import_copy`. **Duplicate as new drawing** gets a new one.
+  copy, a download and `crtalo.import_copy`. **Duplicate as new drawing** gets a new one. Every
+  copy is a fork that can be merged back; any drawing at all can be merged in, with or without
+  lineage (§4).
 - **`fork`**: written when a copy is made: which drawing, which state (a content hash of the
   whole drawing), when, who, and how (`save-as`, `live-copy`, `download`, `import-copy`,
   `offline`).
@@ -170,7 +173,7 @@ Per element id, with B = base hash, O = ours, T = theirs:
   spot) is not a conflict by the rules above, but it is flagged as an **overlap hunk** so the person
   can keep both, move theirs aside or keep one.
 
-## 6. Compose (different drawings)
+## 6. Unrelated drawings
 
 - Their elements get fresh ids where they collide with ours, references rewritten.
 - They are placed as one group, inside a frame titled with their drawing's title, in the first free
@@ -231,8 +234,9 @@ and to say in one line what it did, shown under the choice.
 | **Two local files** | **Merge drawing…** in a window; the CLI (§10) without a window. |
 | **Quick Live Share room** | Anyone who can edit merges into the room's drawing. The review is local to that person; the room sees a claim frame "Merging Ana's copy" over the affected area so others avoid it; **Apply** sends the result as one op (`SyncDelta`), refused in a view-only room. |
 | **Persistent link** | The same as a room. The owner can also merge from **File → Live connections → Merge a copy into this link**. |
-| **Guest's local copy** | **Save local copy** in a room now writes a proper fork (`how: live-copy`, base = the room state at that moment). Later the copy can be merged back into the room or the host's file with three-way rules. |
-| **Long offline edits** | Today a reconnecting guest resends unconfirmed edits blindly. With lineage, if the guest was offline over 2 minutes or the room changed the same elements meanwhile, the window offers **Review my offline changes** and runs a merge (ours = room, theirs = the guest's offline state) instead of overwriting. |
+| **Guest's local copy** | **Save local copy** in a room writes a separate file: a fork (`how: live-copy`, base = the room state at that moment). While the session is still live, Crtalo asks **Open the local copy** (leave the room and edit the file) or **Stay in the live session** (the copy is saved and left alone). Either way they are two different files from then on; the copy can be merged back into the room or the host's file with three-way rules. |
+| **Session ended** | When a quick session or persistent link ends for a guest (host stopped, kicked, link paused, revoked or expired), the guest's window turns **read-only**, showing the last synced state with "Session ended · Save a local copy to keep editing". Editing again means saving a local copy, which can be merged back later. A paused link that is resumed makes the window live (and editable) again. A short drop while reconnecting is not an end: edits are kept and resent as today. |
+| **Edits during a reconnect** | Today a reconnecting guest resends unconfirmed edits blindly. With lineage, if the room changed the same elements meanwhile, the window offers **Review my changes** and runs a merge (ours = room, theirs = the guest's state) instead of overwriting. Ended sessions are read-only, so this only covers a drop that reconnects. |
 | **Agents (MCP)** | Script functions in §9, on a workspace, with `crtalo.ask` to hand a hunk to the person. |
 | **Open in a window from MCP** | `crtalo.open_in_editor` on a drawing with a pending merge opens the review mode on it, so an agent can prepare a merge and the person finishes it. |
 | **git** | An optional git merge driver (§10) so a `.rune-canvas.json` in a repo merges three-way on `git merge`. |
@@ -269,7 +273,7 @@ canvas.merge.abort()
 ## 10. CLI
 
 ```
-crtalo merge <ours> <theirs> [--base <base>] [--out <file>] [--take ours|theirs] [--compose] [--json]
+crtalo merge <ours> <theirs> [--base <base>] [--out <file>] [--take ours|theirs] [--separate] [--json]
     exit 0: merged cleanly; 1: conflicts left (written to <out> as a pending merge); 2: error
 crtalo merge --review <file>          open the window on a pending merge
 crtalo merge-driver %O %A %B          for .gitattributes: *.rune-canvas.json merge=crtalo
@@ -309,13 +313,19 @@ file starts the review. Older builds ignore the field and show ours.
 - CLI exit codes; the git driver on a real repo with a three-way change.
 - Undo after Apply restores the drawing exactly.
 
-## 13. Open questions
+## 13. Decisions and open questions
 
-1. Name in the menu: **Merge drawing…**, **Compose…**, or both (Compose for different drawings,
-   Merge for versions)?
-2. Should a plain **Save as** count as a fork (lineage kept), or only explicit copies (Save local
-   copy, Save copy for someone else, download)?
-3. Embed the base snapshot in copies by default (bigger file, better merges on another computer) or
+Decided (2026-12-15):
+
+- One command, **Merge drawing…**. Any drawing can be merged in; the merge works out the difference
+  (three-way, two-way, matched, or unrelated) on its own.
+- Every copy, including a plain **Save as**, keeps lineage and can be merged back.
+- Saving a local copy of a live session asks whether to open the copy or stay in the session; the
+  copy and the session's drawing are two different files.
+- A guest's window is read-only once its quick session or persistent link ends.
+
+Open:
+
+1. Embed the base snapshot in copies by default (bigger file, better merges on another computer) or
    only on **Save copy for someone else**?
-4. Offline-changes review on reconnect: always, or only when the room changed the same elements?
-5. Should AI merge be allowed to change elements outside the hunk (for layout), or strictly inside?
+2. Should AI merge be allowed to change elements outside the hunk (for layout), or strictly inside?

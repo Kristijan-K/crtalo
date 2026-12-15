@@ -191,8 +191,22 @@ today under the `Headless` lease. Phase 2.
 | `SessionEnded { reason }` (exists) | host → all | New reasons: "Link paused", "Link revoked", "Link expired", "Drawing missing". |
 | `Rejected { reason }` (exists) | host → guest | The same reasons at the door, plus "Room is full". |
 
-A guest dropped because the link was paused or the service stopped keeps retrying on the existing
-reconnect loop ("Host offline — retrying…"); revoked and expired end the retry.
+A guest dropped because the service stopped keeps retrying on the existing reconnect loop ("Host
+offline — retrying…") and keeps editing as today; its edits are resent when it reconnects.
+
+### Guests when a session ends (quick and persistent)
+
+When a session ends for a guest — the host stops a quick share, the guest is kicked, or a
+persistent link is paused, revoked or expired — the guest's window turns **read-only**: it keeps
+the last synced state, refuses edits, and shows "Session ended · Save a local copy to keep
+editing". A paused link keeps trying quietly and becomes live and editable again when the owner
+resumes it; revoked and expired stop trying.
+
+**Save local copy** (during or after a session) writes a separate file that records where it came
+from (see [merge-drawings.md](merge-drawings.md)). While the session is still live, Crtalo asks:
+**Open the local copy** (leave the session and edit the file) or **Stay in the live session**. The
+copy and the shared drawing are two different files from then on, and the copy can be merged back
+with **Merge drawing…**.
 
 ## 8. When the service is not running
 
