@@ -126,6 +126,8 @@ pub enum UiAction {
     PresentationSettings,
     SettingsAppearance,
     ExportCurrentScene,
+    Share,
+    OpenExternal,
 }
 
 /// Adds or replaces an action by id. The registration hook other features call when they build
@@ -157,6 +159,22 @@ pub fn extension_actions() -> Vec<Action> {
             "master reusable selection",
             Some("Ctrl+Alt+Shift+M"),
             C(Command::CreateComponent),
+        ),
+        Action::plain(
+            "collab.share",
+            "Share drawing live",
+            "File",
+            "live share p2p collaborate link",
+            None,
+            ActionKind::Ui(UiAction::Share),
+        ),
+        Action::plain(
+            "collab.open_external",
+            "Open external shared drawing",
+            "File",
+            "join remote live share link external",
+            None,
+            ActionKind::Ui(UiAction::OpenExternal),
         ),
         Action::plain(
             "components.insert",
@@ -1405,6 +1423,8 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
     match ui {
         UiAction::New
         | UiAction::Open
+        | UiAction::OpenExternal
+        | UiAction::Share
         | UiAction::Settings
         | UiAction::SettingsAppearance
         | UiAction::Help
@@ -1825,6 +1845,8 @@ fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
     match ui {
         UiAction::New => s.new_document(),
         UiAction::Open => s.open_file(tx),
+        UiAction::OpenExternal => s.open_external_dialog(tx),
+        UiAction::Share => s.start_share(tx),
         UiAction::Save => s.save_drawing(),
         UiAction::SaveAs => s.save_as(tx),
         UiAction::Export => s.open_export(crate::app::ExportFormat::Png),

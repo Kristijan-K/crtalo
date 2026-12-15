@@ -163,7 +163,8 @@ impl AppState {
             p.flush()
                 .map_err(|e| format!("Save the current drawing as a copy before switching: {e}"))?;
         }
-        // Revisions and AI requests are local to a document.
+        // Revisions, AI requests, and Live Share sessions belong to one open document.
+        self.stop_collab();
         self.cancel_ai();
         self.paste_choice = None;
         self.store = next;
@@ -252,6 +253,7 @@ impl AppState {
         // The images were copied to where the new file keeps them before it was written.
         self.assets = Assets::for_document(&path, self.store.document.embed_assets)
             .with_waker_of(&self.assets);
+        self.collab_refresh_asset_paths();
         self.file = Some(path.clone());
         self.tick_lease(Instant::now());
         self.remember_recent(&path);
@@ -315,6 +317,10 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        if self.is_collab_guest() {
+            self.status = "Synced to host".into();
+            return;
+        }
         if let Err(e) = self.save_current() {
             self.error = Some(e);
             self.saving = false;
@@ -350,10 +356,17 @@ impl AppState {
         let written = self.file_form(&document)?;
         let bytes = persistence::create_new(&path, &written)?
             .ok_or("Choose a new file to avoid overwriting an existing drawing.")?;
-        if !self.store.document.embed_assets {
+        if !self.store.document.embed_assets && !self.is_collab_guest() {
             // Only a drawing that could not move its images out of its folder (see migrate_legacy)
             // gets here. The file holds them now, so the drawing takes the setting too.
             self.commit_without_save(document);
+        }
+        if self.is_collab_guest() {
+            let _ = bytes;
+            self.remember_recent(&path);
+            self.error = None;
+            self.status = format!("Saved local copy: {}", path.display());
+            return Ok(());
         }
         self.adopt_saved_file(path, bytes);
         Ok(())
@@ -530,6 +543,7 @@ fn first_accepting<T>(
 /// Closing by a route that does not ask first (quitting, or a close the app asks for itself).
 /// Work the close request already kept is not copied again.
 pub fn close(s: &mut AppState, _: &mut Tx) {
+    s.stop_collab();
     s.release_lease();
     if !std::mem::take(&mut s.recovery.kept_for_close)
         && let Err(e) = keep_unsaved_work(s, &super::recovery::close_recovery_dirs())

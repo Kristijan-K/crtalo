@@ -6,12 +6,13 @@ pub mod automation;
 pub mod boolean;
 mod changes;
 pub mod chart;
-mod clipboard;
+pub mod clipboard;
+pub mod collab;
 mod command;
 pub mod command_palette;
 pub mod components;
 mod document;
-mod jobs;
+pub mod jobs;
 pub(crate) use document::app_data;
 #[cfg(test)]
 mod compat_tests;
@@ -106,6 +107,8 @@ pub enum Popover {
     Stamps,
     /// The Components library panel: masters, instances, tokens and styles.
     Components,
+    /// Live Share link, access control, connected peers, and disconnect.
+    Share,
 }
 
 const SPINNER_FRAME: Duration = Duration::from_millis(350);
@@ -448,6 +451,8 @@ pub struct AppState {
     lease_path_checked: Option<PathBuf>,
     /// The workspace leases of this drawing, as the service keeps them (workspace_leases.rs).
     pub workspace_leases: workspace_leases::WorkspaceLeases,
+    /// Zero-setup P2P Live Share session state (host or guest). See collab.rs.
+    pub collab: collab::CollabState,
     tx: Sender<Event>,
     rx: Receiver<Event>,
 }
@@ -772,6 +777,7 @@ impl AppState {
             lease_checked: None,
             lease_path_checked: None,
             workspace_leases: workspace_leases::WorkspaceLeases::new(),
+            collab: collab::CollabState::default(),
             persistence,
             tx,
             rx,
@@ -782,6 +788,16 @@ impl AppState {
         }
         // The camera's cached tiles must agree with the view the document opened at.
         state.camera.snap_tile_zoom(&state.store.document.viewport);
+        if !snapshot_only && !canvas_only {
+            let join_link = arg_value("--join").or_else(|| {
+                std::env::args()
+                    .skip(1)
+                    .find(|a| crate::collab::looks_like_share_link(a))
+            });
+            if let Some(link) = join_link {
+                state.join_external_link(&link, None);
+            }
+        }
         state
     }
 
@@ -952,6 +968,7 @@ impl AppState {
             && self.image_tool.draft.is_none()
             // An AI job's claim frame is drawn where its area lands on screen.
             && self.working_jobs() == 0
+            && !self.collab.has_screen_overlays()
             // A live frame is only possible once the tiles have a snapshot to shift.
             && self.tiles.visible_range().is_some()
     }
@@ -1076,6 +1093,10 @@ impl AppState {
             self.status = message;
             return false;
         }
+        if let Some(message) = self.collab.read_only_refusal() {
+            self.status = message;
+            return false;
+        }
         // A version being previewed is read-only until the preview is closed.
         if self.versions.preview.is_some() {
             self.status = "Close the version preview to edit".into();
@@ -1095,10 +1116,12 @@ impl AppState {
         self.paste_choice = None;
         // A crop waiting for Enter refers to the picture as it was.
         self.image_tool.draft = None;
+        let before = self.store.document.clone();
         let committed = match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;
                 self.changes = changes::ChangeSet::default();
+                self.collab_after_commit(&before, &self.store.document.clone(), true);
                 self.queue_save();
                 true
             }
@@ -1185,6 +1208,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     }
     let theme_changed = s.theme_tick(now, tx);
     let updates = s.poll_updates(now, tx);
+    let collab = s.collab_poll(tx);
     let previews = s.files_poll();
     // A presentation's auto-advance clock: wakes at its deadline rather than polling. See present.rs.
     let clock = s.tick_presentation(now);
@@ -1228,6 +1252,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         || stylus_changed
         || hold_changed
         || updates
+        || collab
         || settled
         || pan_settled
         || laser

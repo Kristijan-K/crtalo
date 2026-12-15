@@ -226,6 +226,11 @@ impl AppState {
         self.jobs.iter().filter(|j| j.working()).count()
     }
 
+    /// Total working AI jobs across the local window and any connected Live Share room.
+    pub fn room_working_jobs(&self) -> usize {
+        self.working_jobs() + self.collab.remote_working_jobs().len()
+    }
+
     pub fn job_by_claim(&self, claim: u64) -> Option<&Job> {
         self.jobs.iter().find(|j| j.claim == claim)
     }
@@ -350,6 +355,10 @@ impl AppState {
         model: String,
         inspect_fix: Option<InspectFix>,
     ) -> Option<u64> {
+        if let Some(message) = self.collab.read_only_refusal() {
+            self.error = Some(message);
+            return None;
+        }
         let claim = self
             .claims
             .request(
@@ -366,17 +375,40 @@ impl AppState {
             .claims
             .get(claim)
             .is_some_and(|c| c.state == ClaimState::Running);
-        let mut job = Job::new(claim, JobHolder::Run, mode, text, area);
+        let mut job = Job::new(claim, JobHolder::Run, mode, text, area.clone());
+        let label = job.label.clone();
         job.model = model;
         job.inspect_fix = inspect_fix;
         job.state = JobState::Queued;
         self.jobs.push(job);
-        if running {
+        self.begin_or_queue_job(claim, mode, label, area, running);
+        Some(claim)
+    }
+
+    fn begin_or_queue_job(
+        &mut self,
+        claim: u64,
+        mode: ai::Mode,
+        label: String,
+        area: Area,
+        running: bool,
+    ) {
+        if self.is_collab_active() {
+            self.collab_register_local_job(claim, mode, label, area);
+            if self.is_collab_host() && running {
+                self.start_job(claim);
+            } else {
+                self.status = if self.is_collab_guest() {
+                    "Requesting AI slot from host…".into()
+                } else {
+                    "Queued: it waits for the AI job its area overlaps".into()
+                };
+            }
+        } else if running {
             self.start_job(claim);
         } else {
             self.status = "Queued: it waits for the AI job its area overlaps".into();
         }
-        Some(claim)
     }
 
     /// Starts a queued or new job: a new session, or a follow-up of its earlier one, on a canvas
@@ -467,6 +499,9 @@ impl AppState {
     /// Ends a job's claim: the job keeps its listing in `state`, and the queued claims that no
     /// longer overlap a running one start.
     pub(super) fn end_job(&mut self, claim: u64, state: JobState) {
+        if matches!(state, JobState::Failed { .. }) {
+            self.collab_cancel_local_job(claim);
+        }
         let promoted = self.claims.release(claim);
         let inspect_fix = self
             .jobs
@@ -565,6 +600,10 @@ impl AppState {
         if self.gesture.is_some() {
             return;
         }
+        if let Some(message) = self.collab.read_only_refusal() {
+            self.error = Some(message);
+            return;
+        }
         let text = self.ai_panel.follow_up.text.trim().to_owned();
         if text.is_empty() {
             return;
@@ -606,12 +645,12 @@ impl AppState {
         let job = &mut self.jobs[index];
         job.claim = claim;
         job.mode = mode;
-        job.area = area;
+        job.area = area.clone();
         // A follow-up is a new, ordinary request reusing this job slot: it
         // does not inherit the inspector repair's identity or allowlist.
         job.inspect_fix = None;
         job.prompt = text;
-        job.label = label;
+        job.label = label.clone();
         job.holder = JobHolder::Run;
         job.state = JobState::Queued;
         job.base = None;
@@ -620,11 +659,7 @@ impl AppState {
         job.preview_patch = None;
         job.colour_index = claim as usize % PALETTE_SIZE;
         self.error = None;
-        if running {
-            self.start_job(claim);
-        } else {
-            self.status = "Queued: it waits for the AI job its area overlaps".into();
-        }
+        self.begin_or_queue_job(claim, mode, label, area, running);
         self.close_ai_panel();
         tx.wake_after(Duration::from_millis(100));
     }
@@ -688,6 +723,7 @@ impl AppState {
             }
         }
         let was_working = job.working();
+        self.collab_cancel_local_job(claim);
         self.remove_job(index);
         if was_working {
             self.status = "AI stopped".into();
@@ -747,10 +783,14 @@ impl AppState {
             .filter(|&i| self.jobs[i].running())
             .collect();
         running.sort_by_key(|&i| self.jobs[i].started);
+        let remote_jobs = self.collab.remote_working_jobs();
+        let has_remote_work = remote_jobs
+            .iter()
+            .any(|j| !j.preview_elements.is_empty() || !j.preview_removed.is_empty());
         let has_work = running.iter().any(|&i| {
             let job = &self.jobs[i];
             job.preview_patch.is_some() || !job.run.staged.is_empty() || !job.run.removed.is_empty()
-        });
+        }) || has_remote_work;
         if !has_work {
             self.preview = None;
             return;
@@ -770,6 +810,16 @@ impl AppState {
                     }
                 }
                 None => document = apply_run_view(&document, &job.run),
+            }
+        }
+        for remote in remote_jobs {
+            if !remote.preview_elements.is_empty() || !remote.preview_removed.is_empty() {
+                let run = RunView {
+                    staged: remote.preview_elements.clone(),
+                    removed: remote.preview_removed.clone(),
+                    ..RunView::default()
+                };
+                document = apply_run_view(&document, &run);
             }
         }
         self.preview = Some(document);
@@ -869,6 +919,8 @@ impl AppState {
         let now = Instant::now();
         let Some(patch) = patch else {
             self.status = "No changes".into();
+            let doc = self.store.document.clone();
+            self.collab_finish_local_job(claim, &doc, &doc, true);
             self.end_job(
                 claim,
                 JobState::Done {
@@ -882,6 +934,8 @@ impl AppState {
             self.status = "No changes".into();
             let message = "That request can no longer be applied; start a new one.".to_owned();
             self.error = Some(message.clone());
+            let doc = self.store.document.clone();
+            self.collab_finish_local_job(claim, &doc, &doc, false);
             self.end_job(claim, JobState::Failed { at: now, message });
             return;
         };
@@ -941,11 +995,18 @@ impl AppState {
                 } else {
                     self.status = "No changes".into();
                 }
+                self.collab_finish_local_job(
+                    pending.claim,
+                    &before,
+                    &self.store.document.clone(),
+                    true,
+                );
                 self.end_job(pending.claim, JobState::Done { at: now, changed });
             }
             Err(message) => {
                 self.status = "No changes".into();
                 self.error = Some(message.clone());
+                self.collab_finish_local_job(pending.claim, &before, &before, false);
                 self.end_job(pending.claim, JobState::Failed { at: now, message });
             }
         }
@@ -956,6 +1017,8 @@ impl AppState {
         let claim = self.jobs[index].claim;
         self.status = "AI unavailable".into();
         self.error = Some(message.clone());
+        let doc = self.store.document.clone();
+        self.collab_finish_local_job(claim, &doc, &doc, false);
         self.end_job(
             claim,
             JobState::Failed {

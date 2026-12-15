@@ -1,0 +1,198 @@
+//! The Share / Live session popover: link copying, access toggle, connected peers, and disconnect.
+use super::{Palette, button, panel, scroll_body, small};
+use crate::app::jobs::{PALETTE, PALETTE_SIZE};
+use crate::app::{AppState, Popover};
+use crate::collab::{AccessMode, PeerInfo, RemoteJobStatus};
+use rune::{Color, El, col, el, row, text};
+
+pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+    let pop_w = p.sp(336.0).max(280.0).min((w - 24.0).max(200.0));
+    let mut card = col()
+        .w_full()
+        .padding(p.sp(14.0).max(10.0))
+        .gap(p.sp(10.0).max(6.0));
+
+    let is_host = s.is_collab_host();
+    let heading = if is_host {
+        "LIVE SHARE"
+    } else {
+        "LIVE SESSION"
+    };
+    let subtitle = if is_host {
+        if s.file.is_some() {
+            "File stays saved on your PC · Zero-setup P2P"
+        } else {
+            "Hosted in your window · Zero-setup P2P"
+        }
+    } else if let Some(reason) = &s.collab.disconnected_reason {
+        reason.as_str()
+    } else {
+        s.collab.transport.label()
+    };
+
+    card = card.child(
+        col()
+            .gap(2.0)
+            .child(small(p, heading))
+            .child(text(subtitle).font(p.font_label()).color(p.ink).wrap()),
+    );
+
+    if let Some(link) = s.collab.share_link() {
+        let preview: String = if link.chars().count() > 34 {
+            let head: String = link.chars().take(30).collect();
+            format!("{head}…")
+        } else {
+            link.to_owned()
+        };
+        card = card.child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(
+                    row()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .px(8.0)
+                        .py(6.0)
+                        .radius(7.0)
+                        .fill(p.wash)
+                        .child(text(preview).font(p.font_label()).color(p.muted).truncate()),
+                )
+                .child(
+                    button(p, "Copy link", true)
+                        .key("share-copy-link")
+                        .on_press_tx(|s: &mut AppState, tx| s.copy_share_link(tx)),
+                ),
+        );
+    } else if is_host {
+        card = card.child(small(p, "Starting P2P endpoint…"));
+    }
+
+    if is_host {
+        let rw = s.collab.access == AccessMode::ReadWrite;
+        card = card.child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(small(p, "Access").grow(1.0))
+                .child(
+                    button(p, "Can edit", rw)
+                        .key("share-access-rw")
+                        .on_press(|s: &mut AppState| s.set_collab_access(AccessMode::ReadWrite)),
+                )
+                .child(
+                    button(p, "View only", !rw)
+                        .key("share-access-ro")
+                        .on_press(|s: &mut AppState| s.set_collab_access(AccessMode::ReadOnly)),
+                ),
+        );
+    } else if let Some(reason) = s.collab.read_only_refusal() {
+        card = card.child(small(p, reason).wrap());
+    }
+
+    card = card.child(el().w_full().h(1.0).fill(p.border));
+    card = card.child(small(
+        p,
+        format!("PARTICIPANTS ({})", s.collab.peer_count()),
+    ));
+
+    let mut peers_col = col().w_full().gap(6.0);
+    for peer in &s.collab.peers {
+        peers_col = peers_col.child(peer_row(s, peer, is_host, p));
+    }
+    card = card.child(scroll_body("share-peers-scroll", peers_col).max_h((h * 0.32).max(110.0)));
+
+    card = card.child(el().w_full().h(1.0).fill(p.border));
+    let mut footer = row().w_full().gap(8.0).items_center();
+    if is_host {
+        footer = footer.child(
+            button(p, "Stop sharing", false)
+                .key("share-stop")
+                .grow(1.0)
+                .on_press(|s: &mut AppState| s.stop_collab()),
+        );
+    } else {
+        footer = footer
+            .child(
+                button(p, "Save local copy…", false)
+                    .key("share-save-copy")
+                    .grow(1.0)
+                    .on_press_tx(|s: &mut AppState, tx| s.save_collab_copy(tx)),
+            )
+            .child(
+                button(p, "Disconnect", false)
+                    .key("share-disconnect")
+                    .on_press(|s: &mut AppState| s.stop_collab()),
+            );
+    }
+    footer = footer.child(button(p, "Close", false).key("share-close").on_press(
+        |s: &mut AppState| {
+            if s.popover == Some(Popover::Share) {
+                s.popover = None;
+            }
+        },
+    ));
+    card = card.child(footer);
+
+    panel(p)
+        .key("share-popover")
+        .pin(None, Some(72.0), Some(20.0), None)
+        .w(pop_w)
+        .max_h((h - 96.0).max(160.0))
+        .child(card)
+}
+
+fn peer_row(s: &AppState, peer: &PeerInfo, is_host_view: bool, p: &Palette) -> El {
+    let hex = PALETTE[peer.color_index % PALETTE_SIZE];
+    let colour = rune::color::hex(hex).unwrap_or(p.accent);
+    let is_me = peer.id == s.collab.my_peer_id;
+    let ai_running = s.collab.room_jobs.iter().any(|j| {
+        j.peer_id == peer.id
+            && matches!(j.status, RemoteJobStatus::Queued | RemoteJobStatus::Running)
+    });
+    let mut tags = Vec::new();
+    if peer.is_host {
+        tags.push("Host");
+    }
+    if is_me {
+        tags.push("You");
+    } else if !peer.is_host {
+        tags.push(peer.transport.label());
+    }
+    if ai_running {
+        tags.push("AI working");
+    }
+    let meta = tags.join(" · ");
+
+    let mut line = row()
+        .key(format!("share-peer-{}", peer.id))
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(el().w(9.0).h(9.0).radius(4.5).fill(colour))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .child(
+                    text(peer.name.clone())
+                        .font(p.font_body())
+                        .color(p.ink)
+                        .truncate(),
+                )
+                .child(small(p, meta).truncate()),
+        );
+
+    if is_host_view && !peer.is_host {
+        let pid = peer.id.clone();
+        line = line.child(
+            button(p, "Kick", false)
+                .key(format!("share-kick-{}", peer.id))
+                .on_press(move |s: &mut AppState| s.kick_collab_peer(&pid)),
+        );
+    }
+    let _ = Color::TRANSPARENT;
+    line
+}

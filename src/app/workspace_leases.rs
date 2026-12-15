@@ -73,15 +73,18 @@ pub(super) fn held_by(claim: &Claim) -> Option<&str> {
     }
 }
 
-/// What the person or an AI result is told when a claim refuses a change: a lease names its workspace; an AI job
-/// keeps its own words.
+/// What the person or an AI result is told when a claim refuses a change: a lease names its workspace,
+/// a remote AI names its peer, and a local AI job keeps its own words.
 pub(super) fn message_for(claim: &Claim) -> String {
-    match held_by(claim) {
-        Some(workspace) => format!(
+    match &claim.holder {
+        Holder::Headless { job } => format!(
             "Workspace {} holds this area: a headless script is working there. Wait for it to commit, be discarded or expire, or Release its lease in the AI panel.",
-            window_leases::short_id(workspace)
+            window_leases::short_id(job)
         ),
-        None => GUARD_MESSAGE.to_owned(),
+        Holder::RemoteAi { peer_name, .. } => {
+            format!("{peer_name}'s AI is working there — wait for it to finish.")
+        }
+        Holder::Run { .. } | Holder::Chat { .. } => GUARD_MESSAGE.to_owned(),
     }
 }
 

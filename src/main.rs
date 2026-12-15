@@ -15,6 +15,7 @@ mod chart;
 mod chart_source;
 #[allow(dead_code)]
 mod claims;
+mod collab;
 #[cfg(test)]
 mod compat_tests;
 pub mod components;

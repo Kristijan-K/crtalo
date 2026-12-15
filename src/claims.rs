@@ -5,6 +5,7 @@
 use crate::canvas_api::geometry::element_bounds;
 use crate::canvas_api::tidy::ids_in;
 use crate::scene::{Document, Element};
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 /// `[left, top, right, bottom]` in world units, as `Scope::region`.
@@ -17,7 +18,7 @@ const SLACK: f32 = 2.0;
 const MIN_PAD: f32 = 120.0;
 
 /// The part of the drawing a claim covers.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Area {
     /// The whole drawing, including its meta, paper and scene order.
     Whole,
@@ -51,12 +52,26 @@ impl Area {
 /// Who holds a claim.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Holder {
-    Run { session: String },
-    Chat { draft: String, client: String },
-    Headless { job: String },
+    Run {
+        session: String,
+    },
+    Chat {
+        draft: String,
+        client: String,
+    },
+    Headless {
+        job: String,
+    },
+    /// A long-running AI session started by a collaborator in a Live Share room.
+    RemoteAi {
+        peer_id: String,
+        peer_name: String,
+        job_id: String,
+        color_index: usize,
+    },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ClaimState {
     /// Waiting for the claims it overlaps to finish.
     Queued,
@@ -127,8 +142,14 @@ impl Claims {
     /// Gives up a claim. Queued claims that no longer overlap a running one start, in the order
     /// they were requested; their ids are returned.
     pub fn release(&mut self, id: u64) -> Vec<u64> {
+        self.release_matching(|c| c.id == id)
+    }
+
+    /// Gives up every claim matching `pred` and promotes queued claims that no longer overlap
+    /// any running claim, in request order.
+    pub fn release_matching(&mut self, pred: impl Fn(&Claim) -> bool) -> Vec<u64> {
         let before = self.claims.len();
-        self.claims.retain(|c| c.id != id);
+        self.claims.retain(|c| !pred(c));
         if self.claims.len() == before {
             return Vec::new();
         }

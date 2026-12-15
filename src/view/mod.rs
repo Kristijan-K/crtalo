@@ -31,6 +31,7 @@ mod replay_bar;
 mod scene_preview;
 mod scenes;
 mod setup_wizard;
+mod share;
 mod stamps;
 mod style_panel;
 mod table_editor;
@@ -297,6 +298,7 @@ const CHROME_KEYS: &[&str] = &[
     "palette-set-popover",
     "stamps",
     "components-panel",
+    "share-popover",
 ];
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -538,6 +540,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(Popover::Components) => root = root.child(components_panel::popover(s, &p, w, h)),
         Some(Popover::MoreTools) => {
             root = root.child(toolbar::more_flyout(s, &p, w, h));
+        }
+        Some(Popover::Share) => {
+            root = root.child(share::popover(s, &p, w, h));
         }
         _ => {}
     }

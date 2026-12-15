@@ -543,11 +543,10 @@ fn width_of(mode: ToolbarMode, btn: f32, gap: f32) -> f32 {
 
 pub(super) fn placement(w: f32) -> ToolbarLayout {
     // Brand pill sits at x=20 with max_w=166 (right edge <= 186) plus breathing room.
-    const LEFT_RESERVE: f32 = 194.0;
-    // Top-right pill holds Ask AI | inspector | ? | Settings (the Scripts entry
-    // is hidden while SHOW_AUTOMATION_UI is false, ~20 pt narrower); the toolbar
+    const LEFT_RESERVE: f32 = 192.0;
+    // Top-right pill holds AI | Share | Inspect | ? | Settings; the toolbar
     // centres in what is left so the two never overlap at 1200 pt in Wide mode.
-    const RIGHT_RESERVE: f32 = 224.0;
+    const RIGHT_RESERVE: f32 = 226.0;
     let btn = button_size_for(w);
     let gap = gap_for(w);
     let room = (w - LEFT_RESERVE - RIGHT_RESERVE).max(0.0);
@@ -1270,6 +1269,12 @@ pub(super) fn file_menu(
                 s.popover = None;
                 s.open_file(tx);
             }),
+        )
+        .child(
+            item("menu-open-external", "Open external…", "").on_press_tx(|s: &mut AppState, tx| {
+                s.popover = None;
+                s.open_external_dialog(tx);
+            }),
         );
     if !previews.is_empty() {
         body = body.child(
@@ -1297,6 +1302,12 @@ pub(super) fn file_menu(
                 s.save_as(tx);
             },
         ))
+        .child(
+            item("menu-share", "Share live…", "").on_press_tx(|s: &mut AppState, tx| {
+                s.popover = None;
+                s.start_share(tx);
+            }),
+        )
         .child(
             item(
                 "menu-show-scenes",

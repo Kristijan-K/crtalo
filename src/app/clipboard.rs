@@ -236,7 +236,21 @@ impl AppState {
     /// a plain Ctrl+V reaches here directly from Rune without going through \`on_key\` at all.
     pub fn handle_paste_content(&mut self, content: &ClipboardContent, tx: &mut Tx) {
         let intent = std::mem::replace(&mut self.paste_intent, PasteIntent::Normal);
-        if self.gesture.is_some() || self.modal != Modal::None {
+        if self.gesture.is_some() {
+            return;
+        }
+        if self.modal == Modal::Files
+            && let Some(dialog) = &mut self.files
+            && dialog.external_mode
+        {
+            let text = content.text().trim();
+            if !text.is_empty() {
+                dialog.external_link = rune::TextEdit::new(text);
+                dialog.error = None;
+            }
+            return;
+        }
+        if self.modal != Modal::None {
             return;
         }
         if let Ok(payload) = serde_json::from_str::<Payload>(content.text())

@@ -5,7 +5,8 @@
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::AppState;
 use crate::app::files::{
-    self, Entry, FILTER_KEY, FilesDialog, FilesMode, NAME_KEY, NEW_FOLDER_KEY, PATH_KEY, Preview,
+    self, EXTERNAL_LINK_KEY, EXTERNAL_NAME_KEY, Entry, FILTER_KEY, FilesDialog, FilesMode,
+    NAME_KEY, NEW_FOLDER_KEY, PATH_KEY, Preview,
 };
 use crate::assets::{Assets, Picture};
 use crate::shortcut_text::shortcut_label;
@@ -68,8 +69,10 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
     if !open {
         card = card.child(name_row(d, p));
     }
+    if !d.external_mode {
+        card = card.child(nav_row(d, p));
+    }
     card = card
-        .child(nav_row(d, p))
         .child(
             row()
                 .key("files-body")
@@ -78,9 +81,9 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                 .min_h(0.0)
                 .gap(12.0)
                 .child(sidebar(s, d, p))
-                .child(main(d, p)),
+                .child(main(s, d, p)),
         )
-        .child(footer(d, p));
+        .child(footer(s, d, p));
     root.child(shade).child(centred(w, h, card))
 }
 
@@ -129,6 +132,20 @@ fn folder_edit(s: &mut AppState) -> &mut TextEdit {
             ..
         }) => e,
         _ => &mut s.edit,
+    }
+}
+
+fn external_link_edit(s: &mut AppState) -> &mut TextEdit {
+    match &mut s.files {
+        Some(d) => &mut d.external_link,
+        None => &mut s.edit,
+    }
+}
+
+fn external_name_edit(s: &mut AppState) -> &mut TextEdit {
+    match &mut s.files {
+        Some(d) => &mut d.external_name,
+        None => &mut s.edit,
     }
 }
 
@@ -291,7 +308,34 @@ fn side_item(key: String, name: String, path: PathBuf, active: bool, p: &Palette
 }
 
 fn sidebar(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
-    let mut list = col().w_full().gap(1.0).child(small(p, "RECENT FOLDERS"));
+    let mut list = col().w_full().gap(1.0);
+    if d.mode == FilesMode::Open {
+        let active = d.external_mode;
+        list = list
+            .child(small(p, "REMOTE"))
+            .child(
+                row()
+                    .key("files-external")
+                    .w_full()
+                    .px(10.0)
+                    .py(6.0)
+                    .radius(6.0)
+                    .fill(if active { p.wash } else { Color::TRANSPARENT })
+                    .role("button")
+                    .label("Open external shared drawing")
+                    .help("Join a live drawing shared from another computer")
+                    .focusable(true)
+                    .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.files_select_external(tx))
+                    .child(
+                        text("External")
+                            .font(type_::BODY)
+                            .color(if active { p.accent } else { p.ink })
+                            .truncate(),
+                    ),
+            )
+            .child(el().h(8.0));
+    }
+    list = list.child(small(p, "RECENT FOLDERS"));
     let folders: Vec<_> = s
         .recents
         .folders
@@ -311,13 +355,13 @@ fn sidebar(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
             format!("files-recent-folder-{i}"),
             name,
             item.path.clone(),
-            d.folder == item.path,
+            !d.external_mode && d.folder == item.path,
             p,
         ));
     }
     list = list.child(el().h(8.0)).child(small(p, "PLACES"));
     for (i, (name, path)) in files::places().into_iter().enumerate() {
-        let active = d.folder == path;
+        let active = !d.external_mode && d.folder == path;
         list = list.child(side_item(format!("files-place-{i}"), name, path, active, p));
     }
     col()
@@ -361,7 +405,10 @@ fn preview_cards(
     cards
 }
 
-fn main(d: &FilesDialog, p: &Palette) -> El {
+fn main(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
+    if d.mode == FilesMode::Open && d.external_mode {
+        return external_pane(s, d, p);
+    }
     let now = files::now_secs();
     let open = d.mode == FilesMode::Open;
     let mut body = col().w_full().gap(8.0);
@@ -478,6 +525,89 @@ fn main(d: &FilesDialog, p: &Palette) -> El {
         .min_w(0.0)
         .min_h(0.0)
         .child(scroll_body(&scroll_key, body).grow(1.0))
+}
+
+fn external_pane(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
+    let mut pane = col()
+        .key("files-external-pane")
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .padding(16.0)
+        .gap(12.0)
+        .radius(10.0)
+        .fill(p.wash.alpha(0.35))
+        .child(small(p, "EXTERNAL LIVE DRAWING"))
+        .child(
+            text("Join a shared drawing")
+                .font(p.font_heading())
+                .color(p.ink),
+        )
+        .child(
+            small(
+                p,
+                "Paste a crtalo://join/... link from someone who clicked Share. Edits sync in real time over direct P2P while the file stays on the host's PC.",
+            )
+            .w_full()
+            .wrap(),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(small(p, "SHARE LINK"))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            field(&d.external_link, EXTERNAL_LINK_KEY, "Share link", p)
+                                .grow(1.0)
+                                .placeholder("crtalo://join/...", p.muted)
+                                .on_edit(external_link_edit)
+                                .on_submit(|s: &mut AppState, _| s.files_confirm()),
+                        )
+                        .child(
+                            button(p, "Paste", false)
+                                .key("files-external-paste")
+                                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| {
+                                    s.files_paste_external_link(tx)
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(small(p, "YOUR NAME"))
+                .child(
+                    field(&d.external_name, EXTERNAL_NAME_KEY, "Your display name", p)
+                        .w(260.0)
+                        .placeholder("Guest", p.muted)
+                        .on_edit(external_name_edit)
+                        .on_submit(|s: &mut AppState, _| s.files_confirm()),
+                ),
+        );
+
+    if s.collab.connecting {
+        pane = pane.child(
+            text("Connecting to host over peer-to-peer QUIC…")
+                .key("files-external-connecting")
+                .font(p.font_label())
+                .color(p.accent),
+        );
+    } else if let Some(err) = &s.collab.external_error {
+        pane = pane.child(
+            text(err.clone())
+                .key("files-external-error")
+                .wrap()
+                .font(p.font_label())
+                .color(error_color()),
+        );
+    }
+    pane
 }
 
 /// A drawing's preview picture in a box of `size`, with the given corner radius. While the picture is
@@ -652,7 +782,7 @@ fn entry_row(
         .child(small(p, size).w(140.0))
 }
 
-fn footer(d: &FilesDialog, p: &Palette) -> El {
+fn footer(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
     let open = d.mode == FilesMode::Open;
     let mut out = col().w_full().gap(6.0);
     if !open {
@@ -683,7 +813,9 @@ fn footer(d: &FilesDialog, p: &Palette) -> El {
                 .color(error_color()),
         );
     }
-    let hint = if open {
+    let hint = if open && d.external_mode {
+        "Paste a crtalo://join/... share link and press Connect".into()
+    } else if open {
         match &d.selected {
             Some(path) => files::display(path),
             None => "Double-click a drawing, or select it and press Enter".into(),
@@ -692,6 +824,17 @@ fn footer(d: &FilesDialog, p: &Palette) -> El {
         d.target()
             .map(|t| format!("Saves to {}", files::display(&t)))
             .unwrap_or_default()
+    };
+    let confirm_label = if open && d.external_mode {
+        if s.collab.connecting {
+            "Connecting…"
+        } else {
+            "Connect"
+        }
+    } else if open {
+        "Open"
+    } else {
+        "Save"
     };
     out.child(
         row()
@@ -705,7 +848,7 @@ fn footer(d: &FilesDialog, p: &Palette) -> El {
                     .on_press(|s: &mut AppState| s.close_files()),
             )
             .child(
-                button(p, if open { "Open" } else { "Save" }, true)
+                button(p, confirm_label, true)
                     .key("files-confirm")
                     .on_press(|s: &mut AppState| s.files_confirm()),
             ),

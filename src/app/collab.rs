@@ -1,0 +1,1352 @@
+//! Editor integration for Live Share (`src/collab/`): Share link creation, Open -> External
+//! joining, optimistic guest sync/rebasing, per-user undo, calm presence, and room-wide AI claims.
+use super::{AppState, Modal, Popover, Tool, UNSAVED_STATUS};
+use crate::assets::{self, Assets};
+use crate::claims::{Area, ClaimState, Holder};
+use crate::collab::client::{ClientEvent, GuestSession};
+use crate::collab::host::{HostEvent, HostSession};
+use crate::collab::protocol::ControlMsg;
+use crate::collab::{
+    AccessMode, CollabHistory, CommittedOp, HOST_PEER_ID, LinkTransport, PeerInfo, RemoteJobStatus,
+    RoomAiJob, ShareTicket, SyncDelta, default_display_name,
+};
+use crate::scene::{Document, Element, Store};
+use rune::{ClipboardContent, Tx};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
+
+const PRESENCE_INTERVAL: Duration = Duration::from_millis(60);
+const AI_PREVIEW_INTERVAL: Duration = Duration::from_millis(150);
+
+type SentPresence = (Option<[f32; 2]>, Vec<String>, bool, Instant);
+
+pub enum CollabRole {
+    Host(HostSession),
+    Guest(GuestSession),
+}
+
+#[derive(Default)]
+pub struct CollabState {
+    pub role: Option<CollabRole>,
+    pub link: Option<String>,
+    pub copy_on_ready: bool,
+    pub confirmed_doc: Option<Document>,
+    pub seq: u64,
+    pub my_peer_id: String,
+    pub my_color_index: usize,
+    pub access: AccessMode,
+    pub read_only_reason: Option<String>,
+    pub transport: LinkTransport,
+    pub peers: Vec<PeerInfo>,
+    pub room_jobs: Vec<RoomAiJob>,
+    /// Unacknowledged local edits sent by a guest (`(op_id, delta)`).
+    pub pending_ops: VecDeque<(String, SyncDelta)>,
+    /// Remote ops deferred until an active pointer gesture or inline text edit settles.
+    pub deferred_ops: Vec<CommittedOp>,
+    /// Per-user inverse undo/redo deltas while collaborating.
+    pub history: CollabHistory,
+    /// Maps local `Job.claim` ID -> room `job_id` for AI jobs coordinated through the room.
+    pub local_job_ids: HashMap<u64, String>,
+    pub last_presence: Option<SentPresence>,
+    pub last_ai_preview: HashMap<String, Instant>,
+    pub connecting: bool,
+    pub disconnected_reason: Option<String>,
+    pub external_error: Option<String>,
+    /// Cached link ticket for reconnecting a dropped guest session.
+    pub last_ticket: Option<String>,
+    /// Temporary assets folder prepared for an in-flight guest connection before `Connected` swaps it in.
+    pub staging_assets: Option<Assets>,
+}
+
+impl CollabState {
+    pub fn is_active(&self) -> bool {
+        self.role.is_some()
+    }
+
+    pub fn is_host(&self) -> bool {
+        matches!(self.role, Some(CollabRole::Host(_)))
+    }
+
+    pub fn is_guest(&self) -> bool {
+        matches!(self.role, Some(CollabRole::Guest(_)))
+    }
+
+    pub fn peer_count(&self) -> usize {
+        self.peers.len().max(usize::from(self.is_active()))
+    }
+
+    pub fn share_link(&self) -> Option<&str> {
+        self.link.as_deref()
+    }
+
+    pub fn remote_working_jobs(&self) -> Vec<&RoomAiJob> {
+        self.room_jobs
+            .iter()
+            .filter(|j| {
+                j.peer_id != self.my_peer_id
+                    && matches!(j.status, RemoteJobStatus::Queued | RemoteJobStatus::Running)
+            })
+            .collect()
+    }
+
+    pub fn remote_peers(&self) -> Vec<&PeerInfo> {
+        self.peers
+            .iter()
+            .filter(|p| p.id != self.my_peer_id && p.online)
+            .collect()
+    }
+
+    pub fn has_screen_overlays(&self) -> bool {
+        !self.remote_working_jobs().is_empty()
+            || self
+                .remote_peers()
+                .iter()
+                .any(|p| p.cursor.is_some() || !p.selected.is_empty())
+    }
+
+    pub fn read_only_refusal(&self) -> Option<String> {
+        if !self.is_guest() {
+            return None;
+        }
+        if let Some(reason) = &self.read_only_reason {
+            return Some(reason.clone());
+        }
+        if self.access == AccessMode::ReadOnly {
+            return Some("View-only live session: ask the host for edit access.".into());
+        }
+        None
+    }
+
+    fn reset(&mut self) {
+        self.role = None;
+        self.link = None;
+        self.copy_on_ready = false;
+        self.confirmed_doc = None;
+        self.seq = 0;
+        self.my_peer_id.clear();
+        self.my_color_index = 0;
+        self.access = AccessMode::ReadWrite;
+        self.read_only_reason = None;
+        self.transport = LinkTransport::Connecting;
+        self.peers.clear();
+        self.room_jobs.clear();
+        self.pending_ops.clear();
+        self.deferred_ops.clear();
+        self.history.clear();
+        self.local_job_ids.clear();
+        self.last_presence = None;
+        self.last_ai_preview.clear();
+        self.connecting = false;
+        self.disconnected_reason = None;
+        self.external_error = None;
+        self.staging_assets = None;
+    }
+}
+
+impl AppState {
+    pub fn is_collab_active(&self) -> bool {
+        self.collab.is_active()
+    }
+
+    pub fn is_collab_host(&self) -> bool {
+        self.collab.is_host()
+    }
+
+    pub fn is_collab_guest(&self) -> bool {
+        self.collab.is_guest()
+    }
+
+    pub fn collab_display_name(&self) -> String {
+        let trimmed = self.settings.display_name.trim();
+        if trimmed.is_empty() {
+            default_display_name()
+        } else {
+            trimmed.chars().take(32).collect()
+        }
+    }
+
+    /// Starts hosting a Live Share session on the open drawing and copies the `crtalo://join/...`
+    /// link to the clipboard. If already hosting, opens the Share popover and re-copies the link.
+    pub fn start_share(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() {
+            return;
+        }
+        if self.collab.is_guest() {
+            self.popover = Some(Popover::Share);
+            return;
+        }
+        if let Some(link) = self.collab.share_link().map(str::to_owned) {
+            tx.copy_rich(ClipboardContent::new(link));
+            self.status = "Share link copied".into();
+            self.popover = Some(Popover::Share);
+            return;
+        }
+        if self.collab.is_host() {
+            self.collab.copy_on_ready = true;
+            self.popover = Some(Popover::Share);
+            return;
+        }
+        let host_name = self.collab_display_name();
+        let doc = self.store.document.clone();
+        match HostSession::start(
+            doc.clone(),
+            host_name,
+            self.assets.folders(),
+            self.assets.folder().to_path_buf(),
+            self.waker.clone(),
+        ) {
+            Ok(host) => {
+                self.collab.reset();
+                self.collab.my_peer_id = HOST_PEER_ID.to_owned();
+                self.collab.my_color_index = 0;
+                self.collab.confirmed_doc = Some(doc);
+                self.collab.peers = host.peers();
+                self.collab.room_jobs = host.active_jobs();
+                self.collab.transport = LinkTransport::DirectP2p;
+                self.collab.copy_on_ready = true;
+                self.collab.role = Some(CollabRole::Host(host));
+                self.error = None;
+                self.status = "Starting Live Share…".into();
+                self.popover = Some(Popover::Share);
+            }
+            Err(e) => {
+                self.error = Some(e);
+            }
+        }
+    }
+
+    pub fn copy_share_link(&mut self, tx: &mut Tx) {
+        if let Some(link) = self.collab.share_link().map(str::to_owned) {
+            tx.copy_rich(ClipboardContent::new(link));
+            self.status = "Share link copied".into();
+        }
+    }
+
+    pub fn set_collab_access(&mut self, access: AccessMode) {
+        if let Some(CollabRole::Host(host)) = &self.collab.role {
+            host.set_access(access);
+            self.collab.access = access;
+            self.status = match access {
+                AccessMode::ReadWrite => "Guests can edit".into(),
+                AccessMode::ReadOnly => "Guests are view-only".into(),
+            };
+        }
+    }
+
+    pub fn kick_collab_peer(&mut self, peer_id: &str) {
+        if let Some(CollabRole::Host(host)) = &self.collab.role {
+            host.kick_peer(peer_id);
+        }
+    }
+
+    pub fn kick_or_release_room_job(&mut self, job_id: &str) {
+        if let Some(CollabRole::Host(host)) = &self.collab.role {
+            host.cancel_ai_job(job_id, true);
+        }
+    }
+
+    /// Stops hosting or disconnects from a Live Share session cleanly.
+    pub fn stop_collab(&mut self) {
+        let was_host = self.collab.is_host();
+        let was_guest = self.collab.is_guest();
+        match self.collab.role.take() {
+            Some(CollabRole::Host(mut host)) => host.stop(),
+            Some(CollabRole::Guest(mut guest)) => guest.disconnect(),
+            None => {}
+        }
+        self.release_remote_ai_claims();
+        self.collab.reset();
+        if self.popover == Some(Popover::Share) {
+            self.popover = None;
+        }
+        if was_host {
+            self.status = if self.file.is_some() {
+                "Stopped sharing · Saved locally".into()
+            } else {
+                "Stopped sharing".into()
+            };
+        } else if was_guest {
+            self.status = UNSAVED_STATUS.into();
+        }
+    }
+
+    /// Joins an external Live Share link from Open -> External, Ctrl+L, or CLI launch.
+    pub fn join_external_link(&mut self, raw_link: &str, display_name: Option<String>) {
+        let ticket = match ShareTicket::decode(raw_link) {
+            Ok(t) => t,
+            Err(e) => {
+                self.collab.external_error = Some(e.clone());
+                if let Some(d) = &mut self.files {
+                    d.error = Some(e);
+                } else {
+                    self.error = Some(e);
+                }
+                return;
+            }
+        };
+
+        let name = display_name
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| self.collab_display_name());
+        if !name.is_empty() && name != self.settings.display_name {
+            self.settings.display_name = name.clone();
+            let _ = self.settings.save();
+        }
+
+        // Flush any open local file before replacing the window with the remote room.
+        if let Some(p) = &self.persistence
+            && let Err(e) = p.flush()
+        {
+            let msg = format!("Save the current drawing before joining: {e}");
+            self.collab.external_error = Some(msg.clone());
+            if let Some(d) = &mut self.files {
+                d.error = Some(msg);
+            } else {
+                self.error = Some(msg);
+            }
+            return;
+        }
+
+        self.stop_collab();
+        self.collab.last_ticket = Some(raw_link.trim().to_owned());
+
+        let guest_assets = Assets::untitled().with_waker_of(&self.assets);
+        let primary_folder = guest_assets.folder().to_path_buf();
+        match GuestSession::connect(ticket, name, primary_folder, self.waker.clone()) {
+            Ok(guest) => {
+                self.collab.role = Some(CollabRole::Guest(guest));
+                self.collab.connecting = true;
+                self.collab.external_error = None;
+                self.collab.disconnected_reason = None;
+                self.collab.staging_assets = Some(guest_assets);
+            }
+            Err(e) => {
+                self.collab.connecting = false;
+                self.collab.external_error = Some(e.clone());
+                if let Some(d) = &mut self.files {
+                    d.error = Some(e);
+                } else {
+                    self.error = Some(e);
+                }
+            }
+        }
+    }
+
+    /// Reconnects a dropped Guest session using its last share link.
+    pub fn reconnect_collab(&mut self) {
+        if let Some(link) = self.collab.last_ticket.clone() {
+            self.join_external_link(&link, None);
+        }
+    }
+
+    /// Updates `self.assets` folder paths registered with the active Host or Guest worker.
+    pub(super) fn collab_refresh_asset_paths(&self) {
+        match &self.collab.role {
+            Some(CollabRole::Host(host)) => {
+                host.update_asset_paths(self.assets.folders(), self.assets.folder().to_path_buf());
+            }
+            Some(CollabRole::Guest(guest)) => {
+                guest.update_primary_asset_folder(self.assets.folder().to_path_buf());
+            }
+            None => {}
+        }
+    }
+
+    /// Notifies the active room of a committed local edit (from `AppState::commit` or AI commit).
+    pub(super) fn collab_after_commit(
+        &mut self,
+        before: &Document,
+        after: &Document,
+        record_history: bool,
+    ) {
+        if !self.collab.is_active() {
+            return;
+        }
+        let delta = SyncDelta::between(before, after);
+        if delta.is_empty() {
+            return;
+        }
+        if record_history {
+            self.collab.history.record(before, after);
+        }
+        match &self.collab.role {
+            Some(CollabRole::Host(host)) => {
+                self.collab_refresh_asset_paths();
+                let res = host.submit_local_edit(self.collab.seq, delta);
+                let room_doc = host.room_doc();
+                match res {
+                    Ok((new_seq, missed)) => {
+                        self.apply_host_commit_sync(new_seq, missed, room_doc);
+                    }
+                    Err(reason) => {
+                        self.error = Some(reason);
+                        if let Some(mut doc) = room_doc {
+                            doc.viewport = self.store.document.viewport.clone();
+                            self.commit_without_save(doc);
+                        }
+                    }
+                }
+            }
+            Some(CollabRole::Guest(guest)) => {
+                let op_id = format!("op_{}", uuid::Uuid::new_v4().simple());
+                let assets = self.collect_delta_assets(&delta);
+                self.collab
+                    .pending_ops
+                    .push_back((op_id.clone(), delta.clone()));
+                guest.send_with_assets(
+                    assets,
+                    ControlMsg::OpSubmit {
+                        op_id,
+                        base_seq: self.collab.seq,
+                        delta,
+                    },
+                );
+            }
+            None => {}
+        }
+    }
+
+    fn apply_host_commit_sync(
+        &mut self,
+        new_seq: u64,
+        missed: Vec<CommittedOp>,
+        room_doc: Option<Document>,
+    ) {
+        self.collab.seq = new_seq;
+        if !missed.is_empty() {
+            let mut merged = self.store.document.clone();
+            for op in missed {
+                if let Ok(next) = op.delta.apply(&merged, true) {
+                    merged = next;
+                }
+            }
+            self.commit_without_save(merged);
+        }
+        self.collab.confirmed_doc = room_doc;
+    }
+
+    /// Collects bytes for any content-addressed images referenced by `delta` so a guest can upload
+    /// them before its `OpSubmit` broadcasts to the room.
+    fn collect_delta_assets(&self, delta: &SyncDelta) -> Vec<(String, Vec<u8>)> {
+        let folders = self.assets.folders();
+        let mut out = Vec::new();
+        for name in delta.referenced_assets() {
+            if let Ok(bytes) = assets::load_from(&folders, &name) {
+                out.push((name, bytes));
+            }
+        }
+        out
+    }
+
+    /// Per-user undo/redo while in a Live Share room.
+    pub(super) fn collab_undo(&mut self, redo: bool) -> bool {
+        if !self.collab.is_active() {
+            return false;
+        }
+        if let Some(reason) = self.collab.read_only_refusal() {
+            self.status = reason;
+            return true;
+        }
+        let delta = if redo {
+            self.collab.history.pop_redo()
+        } else {
+            self.collab.history.pop_undo()
+        };
+        let Some(delta) = delta else {
+            return true;
+        };
+        let before = self.store.document.clone();
+        match delta.apply(&before, true) {
+            Ok(mut next) => {
+                next.viewport = before.viewport.clone();
+                if let Some(message) = self.claim_refusal(&before, &next) {
+                    self.error = Some(message);
+                    // Put the delta back on the opposite side since it wasn't applied.
+                    if redo {
+                        let _ = self.collab.history.pop_undo();
+                    } else {
+                        let _ = self.collab.history.pop_redo();
+                    }
+                    return true;
+                }
+                self.commit_without_save(next.clone());
+                self.selected.clear();
+                self.preview = None;
+                self.collab_after_commit(&before, &next, false);
+                if self.is_collab_host() {
+                    self.queue_save();
+                }
+            }
+            Err(e) => {
+                self.error = Some(e);
+            }
+        }
+        true
+    }
+
+    /// Drains Host or Guest network events, syncs room-wide AI claims, downloads missing assets,
+    /// and sends throttled presence and live AI stroke previews.
+    pub(super) fn collab_poll(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        if let Some(CollabRole::Host(host)) = &self.collab.role {
+            let mut events = Vec::new();
+            while let Some(ev) = host.try_recv() {
+                events.push(ev);
+            }
+            for ev in events {
+                changed = true;
+                match ev {
+                    HostEvent::Ready { link } => {
+                        self.collab.link = Some(link.clone());
+                        if std::mem::take(&mut self.collab.copy_on_ready) {
+                            tx.copy_rich(ClipboardContent::new(link));
+                            self.status = "Share link copied".into();
+                        }
+                    }
+                    HostEvent::Failed(reason) => {
+                        self.stop_collab();
+                        self.error = Some(reason);
+                    }
+                    HostEvent::RemoteOp(op) => {
+                        let op = *op;
+                        self.collab.seq = self.collab.seq.max(op.seq);
+                        if let Some(doc) = &self.collab.confirmed_doc
+                            && let Ok(next) = op.delta.apply(doc, true)
+                        {
+                            self.collab.confirmed_doc = Some(next);
+                        }
+                        self.queue_or_apply_remote_op(op);
+                    }
+                    HostEvent::PeersChanged(peers) => {
+                        self.collab.peers = peers;
+                    }
+                    HostEvent::RoomJobsChanged(jobs) => {
+                        self.collab.room_jobs = jobs;
+                        self.sync_remote_ai_claims();
+                        self.promote_waiting_local_jobs();
+                        self.rebuild_preview();
+                    }
+                    HostEvent::RoomJobPreview {
+                        job_id,
+                        peer_id,
+                        elements,
+                        removed_ids,
+                    } => {
+                        if let Some(job) = self
+                            .collab
+                            .room_jobs
+                            .iter_mut()
+                            .find(|j| j.job_id == job_id && j.peer_id == peer_id)
+                        {
+                            job.preview_elements = elements;
+                            job.preview_removed = removed_ids;
+                            if self.gesture.is_none() {
+                                self.rebuild_preview();
+                            }
+                        }
+                    }
+                    HostEvent::AssetStored => {
+                        self.preview_revision = None;
+                    }
+                }
+            }
+        } else if let Some(CollabRole::Guest(guest)) = &self.collab.role {
+            let mut events = Vec::new();
+            while let Some(ev) = guest.try_recv() {
+                events.push(ev);
+            }
+            for ev in events {
+                changed = true;
+                self.handle_guest_event(ev, tx);
+            }
+        }
+
+        if self.gesture.is_none()
+            && self.modal != Modal::Text
+            && !self.collab.deferred_ops.is_empty()
+        {
+            let ops = std::mem::take(&mut self.collab.deferred_ops);
+            for op in ops {
+                self.apply_remote_op_now(op);
+            }
+            changed = true;
+        }
+
+        if self.collab.is_active() {
+            self.collab_tick_presence();
+            self.collab_tick_ai_previews();
+            if self.collab.is_guest() {
+                self.collab_request_missing_assets();
+            }
+        }
+
+        changed
+    }
+
+    fn handle_guest_event(&mut self, ev: ClientEvent, _tx: &mut Tx) {
+        match ev {
+            ClientEvent::Connected {
+                peer_id,
+                color_index,
+                seq,
+                access,
+                read_only_reason,
+                snapshot,
+                catchup,
+                peers,
+                jobs,
+                transport,
+            } => {
+                self.collab.connecting = false;
+                self.collab.disconnected_reason = None;
+                self.collab.external_error = None;
+                self.collab.my_peer_id = peer_id;
+                self.collab.my_color_index = color_index;
+                self.collab.seq = seq;
+                self.collab.access = access;
+                self.collab.read_only_reason = read_only_reason;
+                self.collab.peers = peers;
+                self.collab.room_jobs = jobs;
+                self.collab.transport = transport;
+
+                let is_initial_join = self.collab.confirmed_doc.is_none();
+                if is_initial_join {
+                    self.adopt_external_document(snapshot.unwrap_or_default());
+                    self.close_files();
+                    self.popover = None;
+                } else {
+                    if let Some(doc) = snapshot {
+                        self.collab.confirmed_doc = Some(doc.clone());
+                        let mut live = doc;
+                        live.viewport = self.store.document.viewport.clone();
+                        self.commit_without_save(live);
+                    }
+                    for op in catchup {
+                        self.handle_guest_op_commit(op);
+                    }
+                    self.status = "Reconnected live".into();
+                }
+                self.sync_remote_ai_claims();
+                self.collab_request_missing_assets();
+                self.rebuild_preview();
+            }
+            ClientEvent::Reconnecting { reason } => {
+                self.collab.disconnected_reason = Some(reason.clone());
+                self.status = reason;
+            }
+            ClientEvent::Rejected { reason } => {
+                self.collab.connecting = false;
+                self.collab.external_error = Some(reason.clone());
+                self.collab.role = None;
+                if let Some(d) = &mut self.files {
+                    d.error = Some(reason);
+                } else {
+                    self.error = Some(reason);
+                }
+            }
+            ClientEvent::SessionEnded { reason } => {
+                self.collab.role = None;
+                self.collab.connecting = false;
+                self.collab.disconnected_reason = Some(reason.clone());
+                self.release_remote_ai_claims();
+                self.collab.room_jobs.clear();
+                self.collab.peers.clear();
+                self.status = reason;
+            }
+            ClientEvent::OpCommit(op) => {
+                self.collab.seq = self.collab.seq.max(op.seq);
+                self.handle_guest_op_commit(op);
+                self.collab_request_missing_assets();
+            }
+            ClientEvent::OpReject { op_id, reason } => {
+                self.collab.pending_ops.retain(|(id, _)| id != &op_id);
+                self.reconcile_guest_document();
+                self.error = Some(reason);
+            }
+            ClientEvent::AccessChanged(access) => {
+                self.collab.access = access;
+                self.status = match access {
+                    AccessMode::ReadWrite => "Host enabled editing".into(),
+                    AccessMode::ReadOnly => "Host switched room to view-only".into(),
+                };
+            }
+            ClientEvent::PeerJoined(peer) => {
+                if let Some(slot) = self.collab.peers.iter_mut().find(|p| p.id == peer.id) {
+                    *slot = peer;
+                } else {
+                    self.collab.peers.push(peer);
+                }
+            }
+            ClientEvent::PeerLeft { peer_id } => {
+                self.collab.peers.retain(|p| p.id != peer_id);
+                self.collab.room_jobs.retain(|j| j.peer_id != peer_id);
+                self.sync_remote_ai_claims();
+                self.rebuild_preview();
+            }
+            ClientEvent::PeerPresence {
+                peer_id,
+                cursor,
+                selected,
+                editing_text,
+            } => {
+                if let Some(peer) = self.collab.peers.iter_mut().find(|p| p.id == peer_id) {
+                    peer.cursor = cursor;
+                    peer.selected = selected;
+                    peer.editing_text = editing_text;
+                }
+            }
+            ClientEvent::TransportChanged(transport) => {
+                self.collab.transport = transport;
+            }
+            ClientEvent::AiClaimState { job_id, state } => {
+                self.handle_guest_ai_claim_state(&job_id, state);
+            }
+            ClientEvent::AiClaimRejected { job_id, reason } => {
+                self.handle_guest_ai_claim_rejected(&job_id, reason);
+            }
+            ClientEvent::RoomJobUpdate(job) => {
+                if let Some(slot) = self
+                    .collab
+                    .room_jobs
+                    .iter_mut()
+                    .find(|j| j.job_id == job.job_id)
+                {
+                    *slot = job;
+                } else {
+                    self.collab.room_jobs.push(job);
+                }
+                self.sync_remote_ai_claims();
+                self.rebuild_preview();
+            }
+            ClientEvent::RoomJobPreview {
+                job_id,
+                peer_id,
+                elements,
+                removed_ids,
+            } => {
+                if let Some(job) = self
+                    .collab
+                    .room_jobs
+                    .iter_mut()
+                    .find(|j| j.job_id == job_id && j.peer_id == peer_id)
+                {
+                    job.preview_elements = elements;
+                    job.preview_removed = removed_ids;
+                    if self.gesture.is_none() {
+                        self.rebuild_preview();
+                    }
+                }
+            }
+            ClientEvent::RoomJobSettled { job_id, .. } => {
+                self.collab.room_jobs.retain(|j| j.job_id != job_id);
+                self.sync_remote_ai_claims();
+                self.rebuild_preview();
+            }
+            ClientEvent::AssetReady { .. } => {
+                self.preview_revision = None;
+            }
+        }
+    }
+
+    fn adopt_external_document(&mut self, document: Document) {
+        self.forget_recovery();
+        self.cancel_ai();
+        self.release_lease();
+        self.persistence = None;
+        self.file = None;
+        self.paste_choice = None;
+        self.collab.history.clear();
+        self.collab.pending_ops.clear();
+        self.collab.deferred_ops.clear();
+        self.collab.confirmed_doc = Some(document.clone());
+
+        let file_viewport = document.viewport.clone();
+        if let Ok(next) = Store::new(document) {
+            self.store = next;
+            self.file_viewport = file_viewport;
+            self.camera.snap_tile_zoom(&self.store.document.viewport);
+            self.fit_pending = self.fits_opened_drawings;
+        }
+        self.assets = self
+            .collab
+            .staging_assets
+            .take()
+            .unwrap_or_else(|| Assets::untitled().with_waker_of(&self.assets));
+        if let Some(CollabRole::Guest(guest)) = &self.collab.role {
+            guest.update_primary_asset_folder(self.assets.folder().to_path_buf());
+        }
+        self.selected.clear();
+        self.region = None;
+        self.tool = Tool::Select;
+        self.cursor = None;
+        self.preview = None;
+        self.versions.preview = None;
+        self.versions.renaming = None;
+        self.saving = false;
+        self.error = None;
+        self.status = "Connected live".into();
+    }
+
+    fn handle_guest_op_commit(&mut self, op: CommittedOp) {
+        let Some(confirmed) = &self.collab.confirmed_doc else {
+            return;
+        };
+        let Ok(next_confirmed) = op.delta.apply(confirmed, true) else {
+            return;
+        };
+        self.collab.confirmed_doc = Some(next_confirmed);
+        if op.author_id == self.collab.my_peer_id
+            && self
+                .collab
+                .pending_ops
+                .front()
+                .is_some_and(|(id, _)| id == &op.op_id)
+        {
+            self.collab.pending_ops.pop_front();
+            if self.collab.pending_ops.is_empty()
+                && self.gesture.is_none()
+                && self.modal != Modal::Text
+            {
+                let mut synced = self.collab.confirmed_doc.clone().unwrap();
+                synced.viewport = self.store.document.viewport.clone();
+                self.commit_without_save(synced);
+            }
+            return;
+        }
+        if self.gesture.is_some() || self.modal == Modal::Text {
+            self.collab.deferred_ops.push(op);
+        } else {
+            self.reconcile_guest_document();
+        }
+    }
+
+    fn reconcile_guest_document(&mut self) {
+        let Some(mut doc) = self.collab.confirmed_doc.clone() else {
+            return;
+        };
+        for (_, delta) in &self.collab.pending_ops {
+            if let Ok(next) = delta.apply(&doc, true) {
+                doc = next;
+            }
+        }
+        doc.viewport = self.store.document.viewport.clone();
+        self.commit_without_save(doc);
+        let present: HashSet<&str> = self
+            .store
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        self.selected.retain(|id| present.contains(id.as_str()));
+        self.preview_revision = None;
+    }
+
+    fn queue_or_apply_remote_op(&mut self, op: CommittedOp) {
+        if self.gesture.is_some() || self.modal == Modal::Text {
+            self.collab.deferred_ops.push(op);
+        } else {
+            self.apply_remote_op_now(op);
+        }
+    }
+
+    fn apply_remote_op_now(&mut self, op: CommittedOp) {
+        if self.collab.is_guest() {
+            self.reconcile_guest_document();
+            return;
+        }
+        let mut base = self.store.document.clone();
+        if let Ok(mut next) = op.delta.apply(&base, true) {
+            next.viewport = base.viewport.clone();
+            base = next;
+            self.commit_without_save(base);
+            let present: HashSet<&str> = self
+                .store
+                .document
+                .elements
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect();
+            self.selected.retain(|id| present.contains(id.as_str()));
+            self.preview_revision = None;
+            if self.is_collab_host() {
+                self.queue_save();
+            }
+        }
+    }
+
+    fn collab_request_missing_assets(&self) {
+        let Some(CollabRole::Guest(guest)) = &self.collab.role else {
+            return;
+        };
+        for name in assets::missing_in(&self.store.document, &self.assets.folders()) {
+            guest.fetch_asset(name.to_owned());
+        }
+    }
+
+    fn collab_tick_presence(&mut self) {
+        let cursor = self.cursor.map(|[sx, sy]| self.screen_to_world(sx, sy));
+        let selected = self.selected.clone();
+        let editing_text = self.modal == Modal::Text;
+        let now = Instant::now();
+        if let Some((lc, ls, lt, at)) = &self.collab.last_presence
+            && *lc == cursor
+            && *ls == selected
+            && *lt == editing_text
+            && now.saturating_duration_since(*at) < PRESENCE_INTERVAL
+        {
+            return;
+        }
+        if let Some((_, _, _, at)) = &self.collab.last_presence
+            && now.saturating_duration_since(*at) < PRESENCE_INTERVAL
+        {
+            return;
+        }
+        self.collab.last_presence = Some((cursor, selected.clone(), editing_text, now));
+        match &self.collab.role {
+            Some(CollabRole::Host(host)) => {
+                host.update_local_presence(cursor, selected, editing_text);
+            }
+            Some(CollabRole::Guest(guest)) => {
+                guest.send(ControlMsg::PeerPresence {
+                    peer_id: self.collab.my_peer_id.clone(),
+                    cursor,
+                    selected,
+                    editing_text,
+                });
+            }
+            None => {}
+        }
+    }
+
+    fn collab_tick_ai_previews(&mut self) {
+        let now = Instant::now();
+        let updates: Vec<(String, Vec<Element>, Vec<String>)> =
+            self.jobs
+                .iter()
+                .filter(|j| j.running())
+                .filter_map(|j| {
+                    let job_id = self
+                        .collab
+                        .local_job_ids
+                        .get(&j.claim)
+                        .cloned()
+                        .or_else(|| j.session.clone())?;
+                    let due =
+                        self.collab.last_ai_preview.get(&job_id).is_none_or(|at| {
+                            now.saturating_duration_since(*at) >= AI_PREVIEW_INTERVAL
+                        });
+                    if !due {
+                        return None;
+                    }
+                    let elements = match &j.preview_patch {
+                        Some(p) => p.upsert_elements.clone(),
+                        None => j.run.staged.clone(),
+                    };
+                    let removed = match &j.preview_patch {
+                        Some(p) => p.delete_ids.clone(),
+                        None => j.run.removed.clone(),
+                    };
+                    if elements.is_empty() && removed.is_empty() {
+                        return None;
+                    }
+                    Some((job_id, elements, removed))
+                })
+                .collect();
+
+        for (job_id, elements, removed_ids) in updates {
+            self.collab.last_ai_preview.insert(job_id.clone(), now);
+            match &self.collab.role {
+                Some(CollabRole::Host(host)) => {
+                    host.send_local_ai_preview(&job_id, elements, removed_ids);
+                }
+                Some(CollabRole::Guest(guest)) => {
+                    guest.send(ControlMsg::AiJobPreview {
+                        job_id,
+                        elements,
+                        removed_ids,
+                    });
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// Keeps `self.claims` synchronized with active remote AI jobs in the room so `claim_refusal`
+    /// and `claim_message_at` enforce room-wide AI claims automatically.
+    pub(super) fn sync_remote_ai_claims(&mut self) {
+        let active_remote: Vec<RoomAiJob> = self
+            .collab
+            .room_jobs
+            .iter()
+            .filter(|j| {
+                j.peer_id != self.collab.my_peer_id
+                    && matches!(j.status, RemoteJobStatus::Queued | RemoteJobStatus::Running)
+            })
+            .cloned()
+            .collect();
+        let active_ids: HashSet<&str> = active_remote.iter().map(|j| j.job_id.as_str()).collect();
+        self.claims.release_matching(|c| {
+            matches!(&c.holder, Holder::RemoteAi { job_id, .. } if !active_ids.contains(job_id.as_str()))
+        });
+        for job in &active_remote {
+            let holder = Holder::RemoteAi {
+                peer_id: job.peer_id.clone(),
+                peer_name: job.peer_name.clone(),
+                job_id: job.job_id.clone(),
+                color_index: job.color_index,
+            };
+            if self.claims.by_holder(&holder).is_empty() {
+                let _ = self.claims.request(
+                    &self.store.document,
+                    holder,
+                    job.area.clone(),
+                    &job.label,
+                    true,
+                );
+            }
+        }
+        self.drop_claimed_selection();
+    }
+
+    fn promote_waiting_local_jobs(&mut self) {
+        let ready: Vec<u64> = self
+            .collab
+            .local_job_ids
+            .iter()
+            .filter_map(|(&claim, job_id)| {
+                let is_running = self
+                    .collab
+                    .room_jobs
+                    .iter()
+                    .any(|j| j.job_id == *job_id && j.status == RemoteJobStatus::Running);
+                let is_queued = self
+                    .job_by_claim(claim)
+                    .is_some_and(|j| j.state == super::jobs::JobState::Queued);
+                (is_running && is_queued).then_some(claim)
+            })
+            .collect();
+        for claim in ready {
+            self.start_job(claim);
+        }
+    }
+
+    fn release_remote_ai_claims(&mut self) {
+        self.claims
+            .release_matching(|c| matches!(c.holder, Holder::RemoteAi { .. }));
+    }
+
+    /// Registers a newly queued local AI job with the Host room (if collaborating).
+    /// Returns `Some(true)` if handled by a remote Host room (so caller waits for `AiClaimState`),
+    /// `Some(false)` if rejected, or `None` when not in a Guest session.
+    pub(super) fn collab_register_local_job(
+        &mut self,
+        claim: u64,
+        mode: crate::ai::Mode,
+        label: String,
+        area: Area,
+    ) {
+        let job_id = format!("ai_{}", uuid::Uuid::new_v4().simple());
+        self.collab.local_job_ids.insert(claim, job_id.clone());
+        match &self.collab.role {
+            Some(CollabRole::Host(host)) => {
+                let _ = host.request_local_ai_claim(job_id, mode, label, area);
+            }
+            Some(CollabRole::Guest(guest)) => {
+                guest.send(ControlMsg::AiClaimRequest {
+                    job_id,
+                    mode,
+                    label,
+                    area,
+                });
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn collab_finish_local_job(
+        &mut self,
+        claim: u64,
+        before: &Document,
+        after: &Document,
+        ok: bool,
+    ) {
+        let Some(job_id) = self.collab.local_job_ids.remove(&claim) else {
+            return;
+        };
+        self.collab.last_ai_preview.remove(&job_id);
+        let delta = SyncDelta::between(before, after);
+        let delta_opt = (!delta.is_empty()).then_some(delta);
+        if ok && let Some(ref d) = delta_opt {
+            self.collab.history.record(before, after);
+            let _ = d;
+        }
+        match &self.collab.role {
+            Some(CollabRole::Host(host)) => {
+                self.collab_refresh_asset_paths();
+                let res = host.finish_local_ai_job(self.collab.seq, &job_id, delta_opt, ok);
+                let room_doc = host.room_doc();
+                if let Ok((new_seq, missed)) = res {
+                    let seq = new_seq.unwrap_or(self.collab.seq);
+                    self.apply_host_commit_sync(seq, missed, room_doc);
+                }
+            }
+            Some(CollabRole::Guest(guest)) => {
+                let assets = delta_opt
+                    .as_ref()
+                    .map(|d| self.collect_delta_assets(d))
+                    .unwrap_or_default();
+                if let Some(ref d) = delta_opt {
+                    self.collab
+                        .pending_ops
+                        .push_back((format!("ai_{job_id}"), d.clone()));
+                }
+                guest.send_with_assets(
+                    assets,
+                    ControlMsg::AiJobFinish {
+                        job_id,
+                        base_seq: self.collab.seq,
+                        delta: delta_opt,
+                        ok,
+                        message: None,
+                    },
+                );
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn collab_cancel_local_job(&mut self, claim: u64) {
+        let Some(job_id) = self.collab.local_job_ids.remove(&claim) else {
+            return;
+        };
+        self.collab.last_ai_preview.remove(&job_id);
+        match &self.collab.role {
+            Some(CollabRole::Host(host)) => {
+                host.cancel_ai_job(&job_id, false);
+            }
+            Some(CollabRole::Guest(guest)) => {
+                guest.send(ControlMsg::AiJobCancel { job_id });
+            }
+            None => {}
+        }
+    }
+
+    fn handle_guest_ai_claim_state(&mut self, job_id: &str, state: ClaimState) {
+        let Some((&claim, _)) = self
+            .collab
+            .local_job_ids
+            .iter()
+            .find(|(_, jid)| jid.as_str() == job_id)
+        else {
+            return;
+        };
+        if state == ClaimState::Running
+            && let Some(job) = self.job_by_claim(claim)
+            && job.state == super::jobs::JobState::Queued
+        {
+            self.start_job(claim);
+        }
+    }
+
+    fn handle_guest_ai_claim_rejected(&mut self, job_id: &str, reason: String) {
+        let Some(claim) = self
+            .collab
+            .local_job_ids
+            .iter()
+            .find(|(_, jid)| jid.as_str() == job_id)
+            .map(|(&c, _)| c)
+        else {
+            return;
+        };
+        self.collab.local_job_ids.remove(&claim);
+        self.error = Some(reason.clone());
+        self.end_job(
+            claim,
+            super::jobs::JobState::Failed {
+                at: Instant::now(),
+                message: reason,
+            },
+        );
+    }
+
+    /// Saves a standalone local copy of the current live drawing without leaving the room.
+    pub fn save_collab_copy(&mut self, tx: &mut Tx) {
+        self.popover = None;
+        self.save_as(tx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::tests::rt_for;
+    use crate::persistence;
+    use crate::scene::Element;
+    use std::time::{Duration, Instant};
+
+    fn rect(id: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new("rect", x, y);
+        e.id = id.into();
+        e.x = x;
+        e.y = y;
+        e.w = 100.0;
+        e.h = 80.0;
+        e
+    }
+
+    #[test]
+    fn host_and_guest_app_states_sync_bidirectionally_and_keep_file_local() {
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-app-collab-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file_path = dir.join("shared.rune-canvas.json");
+
+        let mut initial = crate::app::document::new_drawing();
+        initial.meta.title = "Local Shared".into();
+        initial.elements.push(rect("host_box", 40.0, 40.0));
+        persistence::create_new(&file_path, &initial).unwrap();
+
+        let host_state = crate::app::tests::state();
+        let mut host_rt = rt_for(host_state);
+        host_rt.poll = Some(crate::app::poll);
+        host_rt.state.files_open(file_path.clone());
+        assert_eq!(host_rt.state.file.as_ref(), Some(&file_path));
+
+        // Ensure `persistence` is running for the opened file in test state too.
+        let (_, bytes) = persistence::load(&file_path).unwrap();
+        host_rt.state.persistence = Some(persistence::Persistence::start(
+            file_path.clone(),
+            bytes,
+            host_rt.state.waker.clone(),
+        ));
+
+        let clipboard = rune::clipboard::memory();
+        host_rt.use_clipboard(&clipboard);
+        host_rt.update(|s, tx| s.start_share(tx));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline && host_rt.state.collab.share_link().is_none() {
+            host_rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let link = clipboard.text().expect("share copied link");
+        assert!(host_rt.state.is_collab_host());
+
+        let mut guest_rt = rt_for(crate::app::tests::state());
+        guest_rt.poll = Some(crate::app::poll);
+        guest_rt.update(|s, _| s.join_external_link(&link, Some("Alex".into())));
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            host_rt.frame(0.02);
+            guest_rt.frame(0.02);
+            if guest_rt.state.is_collab_guest()
+                && !guest_rt.state.collab.connecting
+                && guest_rt.state.store.document.elements.len() == 1
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(guest_rt.state.is_collab_guest());
+        assert!(!guest_rt.state.collab.connecting);
+        assert_eq!(guest_rt.state.store.document.elements.len(), 1);
+        assert!(
+            guest_rt.state.file.is_none(),
+            "guest has no local file bound"
+        );
+
+        // Guest adds a box and commits -> Host sees it and autosaves to its local file!
+        let mut guest_next = guest_rt.state.store.document.clone();
+        guest_next.elements.push(rect("guest_box", 300.0, 120.0));
+        assert!(guest_rt.state.commit(guest_next));
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            host_rt.frame(0.02);
+            guest_rt.frame(0.02);
+            if host_rt
+                .state
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == "guest_box")
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            host_rt
+                .state
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == "guest_box")
+        );
+
+        // Flush host persistence and verify the local file on disk has Guest's box.
+        host_rt.state.persistence.as_ref().unwrap().flush().unwrap();
+        let (on_disk, _) = persistence::load(&file_path).unwrap();
+        assert!(on_disk.elements.iter().any(|e| e.id == "guest_box"));
+
+        // Host adds another box -> Guest receives it!
+        let mut host_next = host_rt.state.store.document.clone();
+        host_next.elements.push(rect("host_box_2", 520.0, 120.0));
+        assert!(host_rt.state.commit(host_next));
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            host_rt.frame(0.02);
+            guest_rt.frame(0.02);
+            if guest_rt
+                .state
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == "host_box_2")
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(guest_rt.state.store.document.elements.len(), 3);
+
+        // Guest presses Undo -> only Guest's box goes away, Host's two boxes remain!
+        guest_rt.state.undo(false);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            host_rt.frame(0.02);
+            guest_rt.frame(0.02);
+            if !host_rt
+                .state
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == "guest_box")
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let host_ids: Vec<&str> = host_rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(host_ids, vec!["host_box", "host_box_2"]);
+
+        guest_rt.state.stop_collab();
+        host_rt.state.stop_collab();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

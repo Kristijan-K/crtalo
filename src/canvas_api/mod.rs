@@ -90,7 +90,9 @@ pub fn editor_tools() -> Vec<&'static str> {
 }
 
 /// What a person asked for. Each mode has its own instructions, tools and scope.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Mode {
     /// Pen strokes in stages, as a person draws.
     #[default]

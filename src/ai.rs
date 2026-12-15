@@ -99,6 +99,9 @@ pub struct Settings {
     /// strokes keep raw recorded vertices without spline rounding.
     #[serde(default = "default_true")]
     pub stroke_smoothing: bool,
+    /// Display name shown to peers in Live Share sessions. Empty falls back to OS user name.
+    #[serde(default)]
+    pub display_name: String,
 }
 
 fn default_true() -> bool {
@@ -125,6 +128,7 @@ impl Default for Settings {
             pen_pressure: true,
             stroke_smoothing: true,
             interface_scale: 1.0,
+            display_name: String::new(),
         }
     }
 }
