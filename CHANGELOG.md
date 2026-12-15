@@ -10,6 +10,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+## [0.13.0] - 2026-12-15
+
 ### Added
 
 - **Live Share: host a drawing and let others join it directly, with a link.** **File → Share live…**, the **Share** button, or "Share drawing live" in the Command Palette starts a room in your open window and copies a `crtalo://join/…` link. Guests paste it under **Open → External** (or start Crtalo with `--join`) and see the drawing with each other's cursors and selections. The drawing file stays on the host's disk. In the Share popover the host chooses **Can edit** or **View only** for everyone, sees who is connected and whether each link is **Direct P2P** or **Relayed (E2EE)**, can **Kick** a participant, and stops sharing when done. An AI job run in the room takes a claim on its area for everyone and shows its live preview. Live Share works in open windows only, not in the headless service. See [Live Share](docs/features/live-share.md).
