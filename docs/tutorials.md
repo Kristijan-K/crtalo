@@ -34,6 +34,7 @@ Read these in order for a quick start:
 | Replay & presentation | 3 |
 | Export | 3 |
 | Files & recovery | 3 |
+| Share & collaborate | 1 |
 | Chats & service | 7 |
 | Stamps & reuse | 2 |
 
@@ -740,6 +741,24 @@ Autosave saved files and recover unsaved work after a crash.
 4. Discarded copies go to trash and are cleared after seven days.
 
 **Keywords:** recovery, autosave, crash, unsaved, restore, 30 seconds, recovery folder, trash
+
+## Share & collaborate
+
+### Share a drawing live
+
+**ID** `live-share` · **Shortcut** — · **Icon** `share`
+
+Draw together on one drawing, straight between computers, with a link.
+
+1. Click Share at the top right; the join link is copied.
+2. Send the link only to people you want in the drawing.
+3. They paste it under Open > External and choose Connect.
+4. Everyone sees each other's cursors; edits save to your file.
+5. In the Share popover, pick Can edit or View only, or Stop sharing.
+
+**Keywords:** share, live share, collaborate, together, link, join, guest, host, p2p, view only, cursor, external
+
+See [Live Share](features/live-share.md) for access, connections and privacy.
 
 ## Chats & service
 

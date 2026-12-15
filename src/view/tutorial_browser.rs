@@ -1048,6 +1048,8 @@ fn category_glyph(category: &str) -> &'static str {
         "rect"
     } else if c.contains("text") || c.contains("content") {
         "text"
+    } else if c.contains("share") {
+        "arrow"
     } else if c.contains("file") || c.contains("export") {
         "image"
     } else if c.contains("canvas") || c.contains("layout") {
