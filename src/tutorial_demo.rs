@@ -868,16 +868,19 @@ fn stylus_pressure(id: &str) -> Document {
         let y = 124.0 + i as f32 * 56.0;
         // Each stroke is pressed firmer than the one above it. The press builds from light at the
         // start to its peak in the middle and eases off, so the width changes along the stroke.
-        let peak = 0.35 + 0.2 * i as f32;
+        // The floor is light, so the swell is clearly visible; the peak rises from stroke to stroke.
+        let peak = 0.6 + 0.13 * i as f32;
         let mut points = Vec::new();
         let mut pressure = Vec::new();
+        let mut time_ms = Vec::new();
         for k in 0..=26 {
             let t = k as f32 / 26.0;
             points.push([
                 90.0 + 360.0 * t,
                 y + (t * std::f32::consts::TAU).sin() * 12.0,
             ]);
-            pressure.push(0.15 + (peak - 0.15) * (t * std::f32::consts::PI).sin());
+            pressure.push(0.08 + (peak - 0.08) * (t * std::f32::consts::PI).sin());
+            time_ms.push(k * 30);
         }
         stroke(
             &mut d,
@@ -885,16 +888,19 @@ fn stylus_pressure(id: &str) -> Document {
             &points,
             Brush::Ink,
             "#1971c2",
-            3.0 + i as f32 * 2.0,
+            4.0 + i as f32 * 2.0,
         );
+        // Recorded pressure and timing are what a tablet stroke carries. The timing also marks the
+        // stroke as recorded, so the renderer uses its pressure rather than a clean hand's width.
         if let Some(last) = d.elements.last_mut() {
             last.pressure = pressure;
+            last.time_ms = time_ms;
         }
     }
     text(
         &mut d,
         &id_of(id, "hint"),
-        90.0,
+        80.0,
         348.0,
         480.0,
         "Press harder for a wider line; tilt with a tablet.",
@@ -1701,11 +1707,11 @@ fn svg_colours(id: &str) -> Document {
             &mut d,
             &id_of(id, &format!("{key}-hills")),
             &[
-                [x + 46.0, 255.0],
-                [x + 104.0, 205.0],
-                [x + 144.0, 238.0],
-                [x + 176.0, 214.0],
-                [x + 214.0, 255.0],
+                [x + 48.0, 255.0],
+                [x + 98.0, 205.0],
+                [x + 136.0, 236.0],
+                [x + 166.0, 214.0],
+                [x + 192.0, 252.0],
             ],
             Brush::Ink,
             hills,
@@ -1722,7 +1728,7 @@ fn svg_colours(id: &str) -> Document {
     text(
         &mut d,
         &id_of(id, "hint"),
-        90.0,
+        80.0,
         348.0,
         480.0,
         "Pick a swatch, then a colour. Reset colours brings the file's own back.",
@@ -2728,7 +2734,7 @@ fn stamps(id: &str) -> Document {
     text(
         &mut d,
         &id_of(id, "hint"),
-        130.0,
+        80.0,
         286.0,
         480.0,
         "Save a selection as a stamp, place copies, and recolour each one.",
@@ -2787,20 +2793,32 @@ fn workspace_leases(id: &str) -> Document {
         "Your edit here is refused while it is leased.",
         13.0,
     );
-    ui_card(
+    // The panel reads as a list: its heading at the top, one lease row, and the Release button
+    // below the row, so no two labels share a place.
+    ui_card(&mut d, &id_of(id, "panel"), 390.0, 104.0, 200.0, 200.0, "");
+    text(
         &mut d,
-        &id_of(id, "panel"),
+        &id_of(id, "panel-title"),
         390.0,
-        104.0,
-        200.0,
+        116.0,
         200.0,
         "AI panel",
+        14.0,
+    );
+    text(
+        &mut d,
+        &id_of(id, "lease-row"),
+        390.0,
+        158.0,
+        200.0,
+        "Chat workspace · 24 min left",
+        12.0,
     );
     ui_button(
         &mut d,
         &id_of(id, "release"),
         410.0,
-        190.0,
+        196.0,
         160.0,
         36.0,
         "Release",
@@ -2808,7 +2826,7 @@ fn workspace_leases(id: &str) -> Document {
     text(
         &mut d,
         &id_of(id, "hint"),
-        90.0,
+        60.0,
         362.0,
         520.0,
         "Release frees the area; the workspace can still be discarded.",
