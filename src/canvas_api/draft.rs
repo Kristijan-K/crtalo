@@ -1225,18 +1225,18 @@ impl Draft {
     }
 }
 
+/// The masters, tokens and named styles a patch replaces, each `Some` only where it changed.
+type LibrarySections = (
+    Option<Vec<crate::components::ComponentMaster>>,
+    Option<Vec<crate::components::DesignToken>>,
+    Option<Vec<crate::components::NamedStyle>>,
+);
+
 /// The library sections of `next` that differ from `base`, each as `Some` of
 /// the whole section, or None where the two agree. This is the library half
 /// of a patch: an emptied section is Some of an empty list (a real change),
 /// an untouched one is None (applying the patch leaves it alone).
-fn library_sections(
-    base: &Document,
-    next: &Document,
-) -> (
-    Option<Vec<crate::components::ComponentMaster>>,
-    Option<Vec<crate::components::DesignToken>>,
-    Option<Vec<crate::components::NamedStyle>>,
-) {
+fn library_sections(base: &Document, next: &Document) -> LibrarySections {
     (
         (next.components != base.components).then(|| next.components.clone()),
         (next.tokens != base.tokens).then(|| next.tokens.clone()),

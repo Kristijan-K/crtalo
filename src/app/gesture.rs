@@ -3506,7 +3506,10 @@ mod stylus_gesture_tests {
     /// without the test having to wait in real time.
     fn backdate_pen(s: &mut AppState) {
         if let Some(Gesture::Stroke(pen)) = &mut s.gesture {
-            pen.started = Instant::now() - Duration::from_millis(1000);
+            // A full second after the last recorded point, not after the stroke's start: drawing
+            // the line on a loaded machine can itself take longer than the hold time.
+            let last = u64::from(pen.time_ms.last().copied().unwrap_or(0));
+            pen.started = Instant::now() - Duration::from_millis(last + 1000);
         }
     }
 

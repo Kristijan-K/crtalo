@@ -58,7 +58,20 @@ fn service_in(root: &Path, import: &Path) -> Service {
 
 /// One `script` call, as a client sees it: Ok for an answer, Err for an error answer.
 fn script_call(service: &Service, args: Value) -> Result<Value, Value> {
-    let response = tool(service, "script", &args).unwrap();
+    // A call refused only because every TypeScript worker is busy (other tests in this process hold the
+    // shared pool) changed nothing, so it is asked again, as the other service tests do.
+    let started = std::time::Instant::now();
+    let response = loop {
+        let response = tool(service, "script", &args).unwrap();
+        let busy = response["content"][0]["text"]
+            .as_str()
+            .is_some_and(|text| text.contains("script workers are busy"));
+        if busy && started.elapsed() < std::time::Duration::from_secs(60) {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            continue;
+        }
+        break response;
+    };
     let value = serde_json::from_str(response["content"][0]["text"].as_str().unwrap()).unwrap();
     if response["isError"] == true {
         Err(value)

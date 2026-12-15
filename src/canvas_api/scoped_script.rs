@@ -915,12 +915,14 @@ mod tests {
             });
             e
         };
-        let mut doc = Document::default();
-        doc.elements = vec![
-            chart("picked", 0.0, false),
-            chart("locked", 400.0, true),
-            chart("other", 800.0, false),
-        ];
+        let doc = Document {
+            elements: vec![
+                chart("picked", 0.0, false),
+                chart("locked", 400.0, true),
+                chart("other", 800.0, false),
+            ],
+            ..Document::default()
+        };
         let selection = vec!["picked".to_string(), "locked".to_string()];
         let mut draft = scoped_draft(
             doc,

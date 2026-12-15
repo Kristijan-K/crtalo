@@ -2700,6 +2700,9 @@ fn a_paced_export_that_runs_past_a_minute_says_so_in_its_answer() {
         notes.contains("At speed 0.25 this replay lasts") && notes.contains("pass seconds"),
         "{notes}"
     );
+    // The export runs on in the background and writes into the job folder; let it end before the
+    // fixture removes that folder, as the other video tests do.
+    let _ = f.call("wait", json!({"seconds":30}));
 }
 
 #[test]
