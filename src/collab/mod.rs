@@ -11,6 +11,8 @@ pub mod host;
 pub mod links;
 pub mod protocol;
 pub mod room;
+pub mod serve;
+pub mod service_host;
 
 use crate::ai::Mode as AiMode;
 use crate::claims::Area;
@@ -25,6 +27,10 @@ pub const ALPN: &[u8] = b"crtalo/sync/1";
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const LINK_PREFIX: &str = "crtalo://join/";
 pub const HOST_PEER_ID: &str = "host";
+/// Refusal a persistent link's guest keeps retrying on: the owner's window holds the drawing.
+pub const OWNER_EDITING_OFFLINE: &str = "The owner is editing offline — retrying";
+/// The end and refusal reason for a paused link. A guest keeps retrying until it is resumed.
+pub const LINK_PAUSED: &str = "Link paused";
 
 /// Whether guests in a room can edit or only watch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,7 +155,6 @@ impl PersistentTicket {
     }
 
     /// The address to dial: the endpoint id, with the relay hint when there is one.
-    #[allow(dead_code)] // The guest join path uses it in the service-host change.
     pub fn endpoint_addr(&self) -> iroh::EndpointAddr {
         let addr = iroh::EndpointAddr::new(self.endpoint);
         match &self.relay {

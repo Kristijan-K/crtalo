@@ -1,6 +1,6 @@
 # Persistent share links: design
 
-**Status: proposal (2026-12-15). Nothing built.** Builds on Live Share as shipped in 0.13.1
+**Status: phase 1, service side built (2026-12-15).** Built: the shared connection module (`src/collab/serve.rs`), the service host (`src/collab/service_host.rs`: one endpoint, lazy rooms under the `Headless` lease, admission against the record on disk, rate limits, expiry, join log), ticket v2 and the guest join path, owner `SetAccess`/`Kick`, the loopback API (§9) and the `crtalo share` CLI through it. Not yet: the owner window as a participant and the Live connections dialog (the next track), phase 2 and 3 items. Builds on Live Share as shipped in 0.13.1
 ([features/live-share.md](../features/live-share.md), code in `src/collab/`).
 
 ## 0. In short
@@ -67,6 +67,9 @@ already free of I/O.
 6. **Agents cannot mint, resume or widen links.** A link is a credential that opens the owner's
    computer to others. Scripts may list links (read-only) and see who is connected; creating,
    resuming, rotating or switching to *Can edit* needs a person in the app or the CLI.
+   The guard is the script surface: no script function creates, resumes, rotates or widens a link
+   (a test checks the function lists). The HTTP API is owner-local: it takes the service token, the
+   same file the owner's own tools use, so any process that can read that file is already the owner.
 
 ## 4. The link
 
@@ -126,6 +129,9 @@ share/
 - The secret itself is kept (not only a hash) so **Copy link** works at any time. The file is as
   sensitive as `~/.config/crtalo/service-token` and is protected the same way.
 - `owner_secret` never leaves the machine; the owner's window proves itself with it (§6).
+- The service serves links from the same `share/` folder as `LinkStore::default_store()` (the data
+  folder the CLI fallback and the windows read). Only an explicit `--data-dir`, for sandboxes and
+  tests, moves it, to that folder's `share/`. The jobs folder is never used for links.
 - `drawing` is the canonical path. If the file is missing or moved, the link shows **Drawing
   missing** and guests are refused with "The shared drawing is not available" until the owner
   re-points or revokes it.

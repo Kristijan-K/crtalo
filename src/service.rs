@@ -434,14 +434,22 @@ pub fn run() -> Result<(), String> {
     if port == 0 {
         return Err("Use a fixed nonzero --port".into());
     }
-    let root = argument("--data-dir")
-        .map(PathBuf::from)
-        .unwrap_or_else(data_dir);
+    let explicit_data_dir = argument("--data-dir").map(PathBuf::from);
+    let root = explicit_data_dir.clone().unwrap_or_else(data_dir);
     private_dir(&root)?;
     let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
     let import_root = argument("--import-root")
         .map(|p| canvas_api::copy_import::import_root(&p).map(Arc::new))
         .transpose()?;
+    let share = crate::collab::service_host::ServiceHost::new(
+        share_store(explicit_data_dir.as_deref()),
+        crate::file_lease::Registry::user(),
+        Arc::default(),
+    );
+    let share_api = ShareApi {
+        token: Arc::new(token.clone()),
+        share: Arc::clone(&share),
+    };
     let state = Service {
         token: Arc::new(token),
         root: Arc::new(root),
@@ -478,12 +486,59 @@ pub fn run() -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     rt.block_on(async move {
+        if let Err(e) = share.start().await {
+            eprintln!("Crtalo service: persistent share links are off: {e}");
+        }
         let listener = tokio::net::TcpListener::from_std(listener).map_err(|e| e.to_string())?;
-        axum::serve(listener, router(state))
+        let served = axum::serve(listener, router(state).merge(share_router(share_api)))
+            .with_graceful_shutdown(shutdown_signal())
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+        // Guests are told by the closed connection, not a message, and keep retrying; each room
+        // saves and releases its drawing before the process goes.
+        share.stop(SHARE_STOP_WITHIN).await;
+        served
     })
 }
+/// The store the service serves persistent links from. It is the folder the CLI fallback, the windows
+/// and `LinkStore::default_store()` all read. Only an explicit `--data-dir` (tests, sandboxes) moves
+/// it, and then it is that folder's `share` directory, not the jobs folder.
+fn share_store(explicit_data_dir: Option<&FsPath>) -> crate::collab::links::LinkStore {
+    match explicit_data_dir {
+        Some(dir) => crate::collab::links::LinkStore::at(dir),
+        None => crate::collab::links::LinkStore::default_store(),
+    }
+}
+
+/// How long the service gives its share rooms to save and release before it exits.
+const SHARE_STOP_WITHIN: Duration = Duration::from_secs(3);
+
+/// Resolves when the service is asked to stop: SIGTERM or SIGINT on unix, Ctrl+C elsewhere.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) {
+            (Ok(mut terminate), Ok(mut interrupt)) => {
+                tokio::select! {
+                    _ = terminate.recv() => {}
+                    _ = interrupt.recv() => {}
+                }
+            }
+            _ => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
 fn router(state: Service) -> Router {
     Router::new()
         .route("/mcp", post(mcp))
@@ -1222,6 +1277,309 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
+
+// ---- Persistent Live Share links: the loopback API (docs/next/persistent-share-links.md, section 9).
+// It takes the same bearer token as /mcp and refuses requests that carry an Origin header.
+
+/// The state of the share routes: the service token and the service's share host.
+#[derive(Clone)]
+struct ShareApi {
+    token: Arc<String>,
+    share: Arc<crate::collab::service_host::ServiceHost>,
+}
+
+/// The loopback API for persistent links. It has its own state, so the other routes are unchanged.
+fn share_router(api: ShareApi) -> Router {
+    Router::new()
+        .route("/share/links", get(share_list).post(share_create))
+        .route("/share/links/by-drawing", get(share_by_drawing))
+        .route(
+            "/share/links/{id}",
+            axum::routing::patch(share_patch).delete(share_revoke),
+        )
+        .route("/share/links/{id}/link", get(share_ticket))
+        .route("/share/links/{id}/renew", post(share_renew))
+        .route("/share/links/{id}/rotate", post(share_rotate))
+        .route("/share/links/{id}/kick/{peer}", post(share_kick))
+        .route("/share/stop-all", post(share_stop_all))
+        .with_state(api)
+}
+
+fn share_denied(token: &str, headers: &HeaderMap) -> Option<Response> {
+    let ok = !headers.contains_key("origin")
+        && headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| {
+                crate::mcp::constant_time_equal(v.as_bytes(), format!("Bearer {token}").as_bytes())
+            });
+    (!ok).then(|| StatusCode::UNAUTHORIZED.into_response())
+}
+
+fn share_failed(message: String) -> Response {
+    (StatusCode::BAD_REQUEST, Json(json!({ "error": message }))).into_response()
+}
+
+fn share_link_json(view: &crate::collab::service_host::LinkView) -> Value {
+    use crate::collab::links::LinkState;
+    use crate::collab::service_host::{access_name, transport_name};
+    let r = &view.record;
+    json!({
+        "id": r.id,
+        "label": r.label,
+        "drawing": r.drawing,
+        "state": match r.state { LinkState::Active => "active", LinkState::Paused => "paused" },
+        "access": access_name(r.access),
+        "status": view.status.label(),
+        "created_unix_ms": r.created_unix_ms,
+        "expires_unix_ms": r.expires_unix_ms,
+        "lifetime_days": r.lifetime_days,
+        "max_guests": r.max_guests,
+        "last_join_unix_ms": r.last_join_unix_ms,
+        "rotation": r.rotation,
+        "participants": view
+            .participants
+            .iter()
+            .map(|p| json!({
+                "id": p.id,
+                "name": p.name,
+                "transport": transport_name(p.transport),
+                "owner": p.owner,
+            }))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn share_view_reply(s: &ShareApi, id: &str) -> Response {
+    match s.share.view(id) {
+        Ok(view) => Json(share_link_json(&view)).into_response(),
+        Err(e) => share_failed(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct ShareCreate {
+    drawing: String,
+    label: Option<String>,
+    access: Option<String>,
+    lifetime: Option<String>,
+    max_guests: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct SharePatch {
+    state: Option<String>,
+    access: Option<String>,
+    label: Option<String>,
+    max_guests: Option<u32>,
+}
+
+async fn share_list(State(s): State<ShareApi>, headers: HeaderMap) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    match s.share.views() {
+        Ok(views) => Json(json!({
+            "links": views.iter().map(share_link_json).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_by_drawing(
+    State(s): State<ShareApi>,
+    headers: HeaderMap,
+    query: axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    let Some(path) = query.get("path") else {
+        return share_failed("Give the drawing as ?path=".into());
+    };
+    match s.share.views_for_drawing(FsPath::new(path)) {
+        Ok(views) => Json(json!({
+            "links": views.iter().map(share_link_json).collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_create(State(s): State<ShareApi>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    use crate::collab::links::{DEFAULT_MAX_GUESTS, Lifetime};
+    let req: ShareCreate = match serde_json::from_slice(&body) {
+        Ok(req) => req,
+        Err(e) => return share_failed(e.to_string()),
+    };
+    let access = match req.access.as_deref() {
+        None => crate::collab::AccessMode::ReadWrite,
+        Some(text) => match crate::collab::service_host::parse_access(text) {
+            Ok(access) => access,
+            Err(e) => return share_failed(e),
+        },
+    };
+    let lifetime = match req.lifetime.as_deref() {
+        None => Lifetime::default(),
+        Some(text) => match Lifetime::parse(text) {
+            Ok(lifetime) => lifetime,
+            Err(e) => return share_failed(e),
+        },
+    };
+    match s
+        .share
+        .create(
+            FsPath::new(&req.drawing),
+            req.label.as_deref().unwrap_or(""),
+            access,
+            lifetime,
+            req.max_guests.unwrap_or(DEFAULT_MAX_GUESTS),
+        )
+        .await
+    {
+        Ok(record) => match s.share.view(&record.id) {
+            Ok(view) => (StatusCode::CREATED, Json(share_link_json(&view))).into_response(),
+            Err(e) => share_failed(e),
+        },
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_ticket(
+    State(s): State<ShareApi>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    match s
+        .share
+        .store()
+        .get(&id)
+        .and_then(|record| s.share.ticket(&record))
+    {
+        Ok(link) => Json(json!({ "link": link })).into_response(),
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_patch(
+    State(s): State<ShareApi>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    let req: SharePatch = match serde_json::from_slice(&body) {
+        Ok(req) => req,
+        Err(e) => return share_failed(e.to_string()),
+    };
+    let step: Result<(), String> = async {
+        if let Some(label) = &req.label {
+            s.share.set_label(&id, label)?;
+        }
+        if let Some(max_guests) = req.max_guests {
+            s.share.set_max_guests(&id, max_guests)?;
+        }
+        if let Some(text) = &req.access {
+            let access = crate::collab::service_host::parse_access(text)?;
+            s.share.set_access(&id, access)?;
+        }
+        match req.state.as_deref() {
+            None => {}
+            Some("paused") => {
+                s.share.pause(&id).await?;
+            }
+            Some("active") => {
+                s.share.resume(&id).await?;
+            }
+            Some(other) => return Err(format!("state must be active or paused, not {other:?}")),
+        }
+        Ok(())
+    }
+    .await;
+    match step {
+        Ok(()) => share_view_reply(&s, &id),
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_renew(
+    State(s): State<ShareApi>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    match s.share.renew(&id) {
+        Ok(_) => share_view_reply(&s, &id),
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_rotate(
+    State(s): State<ShareApi>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    match s.share.rotate(&id).await {
+        Ok(_) => share_view_reply(&s, &id),
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_kick(
+    State(s): State<ShareApi>,
+    headers: HeaderMap,
+    Path((id, peer)): Path<(String, String)>,
+) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    match s.share.kick(&id, &peer) {
+        Ok(()) => Json(json!({ "kicked": peer })).into_response(),
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_revoke(
+    State(s): State<ShareApi>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    match s.share.revoke(&id).await {
+        Ok(()) => Json(json!({ "revoked": id })).into_response(),
+        Err(e) => share_failed(e),
+    }
+}
+
+async fn share_stop_all(State(s): State<ShareApi>, headers: HeaderMap) -> Response {
+    if let Some(denied) = share_denied(&s.token, &headers) {
+        return denied;
+    }
+    match s.share.stop_all().await {
+        Ok(paused) => Json(json!({ "paused": paused })).into_response(),
+        Err(e) => share_failed(e),
+    }
+}
+
+#[cfg(test)]
+#[path = "service_share_tests.rs"]
+mod share_api_tests;
 
 #[cfg(test)]
 #[path = "canvas_api/example_replay_tests.rs"]

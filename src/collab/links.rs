@@ -26,6 +26,8 @@ pub const DEFAULT_MAX_GUESTS: u32 = 8;
 const DAY_MS: u64 = 86_400_000;
 /// An expired link stays on disk this long, so **Renew** can bring the same link back.
 pub const RENEW_GRACE_MS: u64 = 30 * DAY_MS;
+/// Lines kept in a link's join log.
+pub const JOIN_LOG_LINES: usize = 200;
 
 /// How long a link lasts before it expires unless renewed. There is no "never".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -183,6 +185,11 @@ impl LinkStore {
         Self { root: root.into() }
     }
 
+    /// The folder this store keeps its `share` folder in.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// The store under the Crtalo data folder.
     pub fn default_store() -> Self {
         Self::at(crate::paths::data_dir())
@@ -316,6 +323,52 @@ impl LinkStore {
         })
     }
 
+    /// Notes one guest's join: the link's last join time, and a line in its join log (the newest
+    /// `JOIN_LOG_LINES` lines are kept). `transport` is a word such as "direct" or "relayed".
+    pub fn record_join(
+        &self,
+        id: &str,
+        name: &str,
+        endpoint: &str,
+        transport: &str,
+        now_ms: u64,
+    ) -> Result<(), String> {
+        self.update(id, |record| {
+            record.last_join_unix_ms = Some(now_ms);
+            Ok(())
+        })?;
+        let log = self.log_path(id)?;
+        let _lock = persistence::lock_document(&log)?;
+        let mut lines: Vec<String> = match persistence::read_regular_bounded(&log, MAX_FILE_BYTES)?
+        {
+            Some(bytes) => String::from_utf8_lossy(&bytes)
+                .lines()
+                .map(str::to_owned)
+                .collect(),
+            None => Vec::new(),
+        };
+        lines.push(format!(
+            "{now_ms}\t{}\t{endpoint}\t{transport}",
+            one_line(name)
+        ));
+        let keep = lines.len().saturating_sub(JOIN_LOG_LINES);
+        let text = format!("{}\n", lines[keep..].join("\n"));
+        persistence::atomic_write(&log, text.as_bytes())
+    }
+
+    /// Sets when the link expires. Tests use it to make a link expired without waiting.
+    #[cfg(test)]
+    pub fn set_expires_for_test(
+        &self,
+        id: &str,
+        expires_unix_ms: u64,
+    ) -> Result<LinkRecord, String> {
+        self.update(id, |record| {
+            record.expires_unix_ms = expires_unix_ms;
+            Ok(())
+        })
+    }
+
     /// Gives the link a new secret. The old link stops working; the owner's secret is kept.
     pub fn rotate(&self, id: &str) -> Result<LinkRecord, String> {
         self.update(id, |record| {
@@ -443,6 +496,15 @@ pub fn valid_id(id: &str) -> bool {
 #[allow(dead_code)] // The service host checks guests' secrets with it (next change).
 pub fn secrets_match(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// A name as one log field: no tabs or line breaks, and a short length.
+fn one_line(name: &str) -> String {
+    let clean: String = name
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    clean.trim().chars().take(80).collect()
 }
 
 fn check_id(id: &str) -> Result<(), String> {
@@ -734,6 +796,203 @@ fn one_id(rest: &[String]) -> Result<String, String> {
 }
 
 fn execute(command: Command) -> Result<(), String> {
+    match running_service() {
+        Some(api) => execute_on_service(&api, command),
+        None => execute_direct(command),
+    }
+}
+
+/// The Crtalo service, when its share API answers on the usual port with the usual token.
+struct ServiceApi {
+    port: u16,
+    token: String,
+}
+
+fn running_service() -> Option<ServiceApi> {
+    let target = crate::bridge::target(None, None).ok()?;
+    let token = std::fs::read_to_string(&target.token_file)
+        .ok()?
+        .trim()
+        .to_owned();
+    if token.is_empty() {
+        return None;
+    }
+    let api = ServiceApi {
+        port: target.port,
+        token,
+    };
+    match api.call("GET", "/share/links", None) {
+        Ok((200, _)) => Some(api),
+        _ => None,
+    }
+}
+
+impl ServiceApi {
+    /// One request to the loopback API. Returns the status and the JSON reply (null when empty).
+    fn call(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<(u16, serde_json::Value), String> {
+        use std::io::{Read, Write};
+        let address = std::net::SocketAddr::from(([127, 0, 0, 1], self.port));
+        let mut stream =
+            std::net::TcpStream::connect_timeout(&address, std::time::Duration::from_secs(2))
+                .map_err(|e| format!("Cannot reach the Crtalo service: {e}"))?;
+        let timeout = Some(std::time::Duration::from_secs(15));
+        let _ = stream.set_read_timeout(timeout);
+        let _ = stream.set_write_timeout(timeout);
+        let payload = body.map(serde_json::Value::to_string).unwrap_or_default();
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            self.port,
+            self.token,
+            payload.len()
+        );
+        stream
+            .write_all(request.as_bytes())
+            .map_err(|e| format!("Cannot send to the Crtalo service: {e}"))?;
+        let mut raw = Vec::new();
+        stream
+            .read_to_end(&mut raw)
+            .map_err(|e| format!("Cannot read the Crtalo service's reply: {e}"))?;
+        let text = String::from_utf8_lossy(&raw);
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head
+            .split_whitespace()
+            .nth(1)
+            .and_then(|code| code.parse::<u16>().ok())
+            .ok_or("The Crtalo service sent an unreadable reply")?;
+        let value = if body.trim().is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_str(body).unwrap_or(serde_json::Value::Null)
+        };
+        Ok((status, value))
+    }
+
+    /// The API's error text, or a plain status message.
+    fn expect(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        let (status, value) = self.call(method, path, body)?;
+        if (200..300).contains(&status) {
+            Ok(value)
+        } else {
+            Err(value
+                .get("error")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("The Crtalo service refused the request ({status})")))
+        }
+    }
+}
+
+/// Runs a share command through the running service, so live connections change at once.
+fn execute_on_service(api: &ServiceApi, command: Command) -> Result<(), String> {
+    let now = unix_now_ms();
+    match command {
+        Command::Create {
+            file,
+            label,
+            access,
+            lifetime,
+            max_guests,
+        } => {
+            let drawing =
+                std::fs::canonicalize(&file).map_err(|e| format!("Cannot open {file}: {e}"))?;
+            let body = serde_json::json!({
+                "drawing": drawing,
+                "label": label.unwrap_or_default(),
+                "access": if access == AccessMode::ReadOnly { "view_only" } else { "can_edit" },
+                "lifetime": format!("{}d", lifetime.days()),
+                "max_guests": max_guests,
+            });
+            let link = api.expect("POST", "/share/links", Some(&body))?;
+            let id = link["id"].as_str().unwrap_or_default().to_owned();
+            let expires = link["expires_unix_ms"].as_u64().unwrap_or(0);
+            println!(
+                "Created {id} ({}, expires in {}).",
+                access_word(access),
+                days_left(expires, now)
+            );
+            let ticket = api.expect("GET", &format!("/share/links/{id}/link"), None)?;
+            println!("{}", ticket["link"].as_str().unwrap_or_default());
+        }
+        Command::List { json } => {
+            let listing = api.expect("GET", "/share/links", None)?;
+            let links = listing["links"].as_array().cloned().unwrap_or_default();
+            if json {
+                println!("{}", serde_json::Value::Array(links));
+            } else if links.is_empty() {
+                println!("No persistent links. Create one with crtalo share create <file>.");
+            } else {
+                for r in &links {
+                    println!(
+                        "{}  {:<8}  {:<9}  {:<15}  {}  {}",
+                        r["id"].as_str().unwrap_or_default(),
+                        r["state"].as_str().unwrap_or_default(),
+                        r["access"].as_str().unwrap_or_default(),
+                        r["status"].as_str().unwrap_or_default(),
+                        r["drawing"].as_str().unwrap_or_default(),
+                        r["label"].as_str().unwrap_or_default()
+                    );
+                }
+            }
+        }
+        Command::Link { id } => {
+            let ticket = api.expect("GET", &format!("/share/links/{id}/link"), None)?;
+            println!("{}", ticket["link"].as_str().unwrap_or_default());
+        }
+        Command::Change { action, id } => {
+            let base = format!("/share/links/{id}");
+            match action {
+                Action::Pause => {
+                    api.expect(
+                        "PATCH",
+                        &base,
+                        Some(&serde_json::json!({"state": "paused"})),
+                    )?;
+                    println!("Paused {id}.");
+                }
+                Action::Resume => {
+                    api.expect(
+                        "PATCH",
+                        &base,
+                        Some(&serde_json::json!({"state": "active"})),
+                    )?;
+                    println!("Resumed {id}.");
+                }
+                Action::Renew => {
+                    let record = api.expect("POST", &format!("{base}/renew"), None)?;
+                    let expires = record["expires_unix_ms"].as_u64().unwrap_or(0);
+                    println!("Renewed {id}: expires in {}.", days_left(expires, now));
+                }
+                Action::Rotate => {
+                    api.expect("POST", &format!("{base}/rotate"), None)?;
+                    println!(
+                        "Rotated {id}. The old link no longer works; crtalo share link {id} prints the new one."
+                    );
+                }
+                Action::Revoke => {
+                    api.expect("DELETE", &base, None)?;
+                    println!("Revoked {id}. Its record and join log are deleted.");
+                }
+            }
+        }
+        Command::StopAll => {
+            let reply = api.expect("POST", "/share/stop-all", None)?;
+            println!("Paused {} link(s).", reply["paused"].as_u64().unwrap_or(0));
+        }
+    }
+    Ok(())
+}
+
+fn execute_direct(command: Command) -> Result<(), String> {
     let store = LinkStore::default_store();
     let now = unix_now_ms();
     match command {
