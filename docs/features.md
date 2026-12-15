@@ -162,6 +162,10 @@ Excalidraw drawings can still be pasted in; Crtalo no longer writes them.
 
 Save As and every export need a new path, so they never replace an unrelated file. Rendering goes to a hidden file beside the destination and then links it into place, so a file created after the dialog closed is never overwritten. Drawings saved in a general folder go into its `Drawings` folder, and exports of a saved drawing go into the `Exports` folder beside it.
 
+## Live Share
+
+**File → Share live…** (or the **Share** button, or "Share drawing live" in the Command Palette) lets other people work on your open drawing at the same time, directly between computers. Copy the `crtalo://join/…` link to a guest; they join from **Open → External** and see your edits, their cursors and selections as they happen. The drawing stays on your disk, and you choose **Can edit** or **View only** for the room. See [Live Share](features/live-share.md).
+
 ## AI in the app
 
 Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the AI panel. There is one prompt and one agent: it has every editing tool of the headless MCP service, reached through one `script` tool, and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. While runs are working the AI button counts them (`AI · 2`) and lights up. For components the same scope decides what is shared: a scoped run may change component instances inside its selection or region, but creating or adopting a master, changing a token or named style, or updating every instance needs the whole canvas — the run stops instead of silently widening a selection or region.
