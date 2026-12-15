@@ -404,6 +404,12 @@ pub struct Watch {
     pub checked: Option<Instant>,
 }
 
+/// How long a window waits for the service to answer a link check before it treats the service as unreachable.
+pub const CHECK_WITHIN: Duration = Duration::from_millis(1500);
+
+/// Reads the active links of one drawing from the records on disk.
+pub type LocalRows = Arc<dyn Fn(&Path) -> Vec<LinkRow> + Send + Sync>;
+
 /// How often a window whose drawing is linked but unreachable looks for the service again.
 const OFFLINE_RECHECK: Duration = Duration::from_secs(2);
 
@@ -436,6 +442,7 @@ pub enum Done {
 enum Job {
     Check {
         path: PathBuf,
+        local: LocalRows,
     },
     Refresh {
         drawing: Option<PathBuf>,
@@ -479,6 +486,8 @@ pub struct ShareLinks {
     pub max_guests: u32,
     /// The open drawing's link state, followed by `AppState::follow_drawing`.
     pub watch: Watch,
+    /// Reads a drawing's links from the records on disk, before the service is asked.
+    pub local: LocalRows,
     pending: usize,
     refresh_now: bool,
     last_refresh: Option<Instant>,
@@ -529,6 +538,7 @@ impl ShareLinks {
             lifetime: Lifetime::default(),
             max_guests: DEFAULT_MAX_GUESTS,
             watch: Watch::default(),
+            local: Arc::new(|path| local_rows(&LinkStore::default_store(), path)),
             pending: 0,
             refresh_now: false,
             last_refresh: None,
@@ -540,7 +550,8 @@ impl ShareLinks {
     /// Looks up the links of the open drawing.
     fn check(&mut self, path: PathBuf) {
         self.watch.checked = Some(Instant::now());
-        self.run(Job::Check { path });
+        let local = Arc::clone(&self.local);
+        self.run(Job::Check { path, local });
     }
 
     fn run(&mut self, job: Job) {
@@ -597,17 +608,39 @@ fn execute(connect: &Connector, installed: fn() -> bool, job: Job) -> Done {
                 Err(e) => Done::Failed(e),
             }
         }
-        Job::Check { path } => {
-            let backend = connect();
-            let result = backend
-                .active_for(&path)
-                .and_then(|rows| match rows.first() {
-                    None => Ok(Linked::None),
-                    Some(row) if backend.online() => backend
-                        .owner_dial(&row.id)
-                        .map(|dial| Linked::Live { dial }),
-                    Some(row) => Ok(Linked::Offline(row.label.clone())),
-                });
+        Job::Check { path, local } => {
+            let rows = local(&path);
+            let Some(row) = rows.first() else {
+                return Done::Checked {
+                    path,
+                    result: Ok(Linked::None),
+                };
+            };
+            let label = row.label.clone();
+            // The service is asked on its own thread, and the window waits no longer than CHECK_WITHIN.
+            let (answer_tx, answer_rx) = mpsc::channel();
+            let probe_connect = Arc::clone(connect);
+            let probe_path = path.clone();
+            let probe_label = label.clone();
+            thread::spawn(move || {
+                let backend = probe_connect();
+                let result = if backend.online() {
+                    backend
+                        .active_for(&probe_path)
+                        .and_then(|rows| match rows.first() {
+                            None => Ok(Linked::None),
+                            Some(row) => backend
+                                .owner_dial(&row.id)
+                                .map(|dial| Linked::Live { dial }),
+                        })
+                } else {
+                    Ok(Linked::Offline(probe_label))
+                };
+                let _ = answer_tx.send(result);
+            });
+            let result = answer_rx
+                .recv_timeout(CHECK_WITHIN)
+                .unwrap_or(Ok(Linked::Offline(label)));
             Done::Checked { path, result }
         }
         Job::InstallService => match service_command(&["install", "--create-token"]) {
@@ -671,6 +704,23 @@ fn service_command(args: &[&str]) -> Result<String, String> {
         let err = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         Err(if err.is_empty() { out } else { err })
     }
+}
+
+/// The active links of a drawing in the records on disk.
+fn local_rows(store: &LinkStore, path: &Path) -> Vec<LinkRow> {
+    let key = canonical(path).to_string_lossy().into_owned();
+    let now = now_ms();
+    store
+        .list()
+        .map(|listing| {
+            listing
+                .links
+                .iter()
+                .filter_map(|record| LinkRow::from_json(&record_json(record, now)))
+                .filter(|row| row.drawing == key && row.status == "active")
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn percent_encode(text: &str) -> String {
@@ -939,7 +989,7 @@ impl AppState {
                 && self.share_links.pending == 0
                 && let Some(path) = file
             {
-                self.share_links.check(path);
+                self.check_drawing(path);
             }
             return;
         }
@@ -957,7 +1007,25 @@ impl AppState {
             checked: None,
         };
         if let Some(path) = file {
+            self.check_drawing(path);
+        }
+    }
+
+    /// Starts the link check of a drawing. A test's window runs it at once, so its phase is never
+    /// left at checking; the window itself runs it on its own threads.
+    fn check_drawing(&mut self, path: PathBuf) {
+        if !self.share_links.inline {
             self.share_links.check(path);
+            return;
+        }
+        self.share_links.watch.checked = Some(Instant::now());
+        let local = Arc::clone(&self.share_links.local);
+        let connect = Arc::clone(&self.share_links.connect);
+        let installed = self.share_links.installed;
+        if let Done::Checked { path, result } =
+            execute(&connect, installed, Job::Check { path, local })
+        {
+            self.share_links_checked(path, result);
         }
     }
 
@@ -1029,6 +1097,12 @@ impl AppState {
                 self.error = Some(e);
             }
         }
+    }
+
+    /// Why an edit is refused while the open drawing's link is being checked.
+    pub fn share_links_refusal(&self) -> Option<String> {
+        (self.share_links.watch.phase == Phase::Checking)
+            .then(|| "Connecting to the Crtalo service…".to_owned())
     }
 
     /// How soon the window must look again: while a check runs, or while a linked drawing waits
@@ -1210,6 +1284,7 @@ pub(crate) mod fake {
             ShareLinks::with_connector(Arc::new(move || fake.clone() as Arc<dyn LinkBackend>));
         links.inline = true;
         links.installed = || false;
+        links.local = Arc::new(|_| Vec::new());
         links
     }
 
@@ -1478,14 +1553,26 @@ mod owner_tests {
 
         /// A window with the drawing open, as an ordinary open would leave it.
         fn window(&self) -> Runtime<AppState> {
+            self.window_with(None)
+        }
+
+        /// A window whose service answers after `delay`, when given.
+        fn window_with(&self, delay: Option<Duration>) -> Runtime<AppState> {
             // The window's leases go to the same folder the service uses, as in the real app data.
             use_test_data(self.root.clone());
             let mut s = state();
             let backend = self.backend();
-            let connect: Connector = Arc::new(move || Arc::clone(&backend));
+            let connect: Connector = Arc::new(move || {
+                if let Some(delay) = delay {
+                    std::thread::sleep(delay);
+                }
+                Arc::clone(&backend)
+            });
             s.share_links = ShareLinks::with_connector(connect);
             s.share_links.inline = true;
             s.share_links.installed = || false;
+            let store = self.store.clone();
+            s.share_links.local = Arc::new(move |path| local_rows(&store, path));
             let mut rt = rt_for(s);
             rt.poll = Some(crate::app::poll);
             rt.update(|s, _| {
@@ -1882,5 +1969,165 @@ mod owner_tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    fn add_element(rt: &mut Runtime<AppState>, id: &str) -> bool {
+        let mut accepted = false;
+        rt.update(|s, _| {
+            let mut doc = s.store.document.clone();
+            doc.elements.push(shape(id));
+            accepted = s.commit(doc);
+        });
+        accepted
+    }
+
+    #[test]
+    fn an_edit_during_the_check_is_refused_and_then_editing_works_once_the_owner_joins() {
+        let world = World::new("during-up", &[shape("saved")]);
+        let _record = world.link();
+        world.start();
+        let mut rt = world.window();
+        rt.state.share_links.inline = false;
+        rt.update(|s, _| s.follow_drawing());
+        assert_eq!(
+            rt.state.share_links.watch.phase,
+            Phase::Checking,
+            "the drawing is being checked"
+        );
+
+        assert!(
+            !add_element(&mut rt, "during-check"),
+            "an edit during the check is refused"
+        );
+        assert_eq!(rt.state.status, "Connecting to the Crtalo service…");
+        assert!(
+            !has_element(&rt.state, "during-check"),
+            "the document is unchanged"
+        );
+
+        assert!(settle(&mut rt, owner_live), "the window joins as the owner");
+        assert!(
+            add_element(&mut rt, "after-check"),
+            "editing works after the join"
+        );
+        assert!(has_element(&rt.state, "after-check"));
+    }
+
+    #[test]
+    fn an_edit_during_the_check_is_refused_and_then_editing_works_locally_when_the_service_is_down()
+    {
+        let world = World::new("during-down", &[shape("saved")]);
+        let _record = world.link();
+        let mut rt = world.window();
+        rt.state.share_links.inline = false;
+        rt.update(|s, _| s.follow_drawing());
+        assert_eq!(rt.state.share_links.watch.phase, Phase::Checking);
+
+        assert!(
+            !add_element(&mut rt, "during-check"),
+            "an edit during the check is refused"
+        );
+        assert!(
+            !has_element(&rt.state, "during-check"),
+            "the document is unchanged"
+        );
+
+        assert!(
+            settle(&mut rt, |s| matches!(
+                s.share_links.watch.phase,
+                Phase::Offline(_)
+            )),
+            "the service is down: the drawing is local"
+        );
+        assert!(add_element(&mut rt, "after-check"), "editing works locally");
+        assert!(has_element(&rt.state, "after-check"));
+    }
+
+    #[test]
+    fn a_service_that_is_slower_than_the_check_limit_is_taken_as_down() {
+        let world = World::new("slow", &[shape("saved")]);
+        let _record = world.link();
+        world.start();
+        let mut rt = world.window_with(Some(Duration::from_secs(3)));
+        let began = Instant::now();
+        rt.update(|s, _| s.follow_drawing());
+        assert!(
+            began.elapsed() < CHECK_WITHIN + Duration::from_secs(1),
+            "the window stops waiting for a slow service"
+        );
+        assert!(
+            settle(&mut rt, |s| matches!(
+                s.share_links.watch.phase,
+                Phase::Offline(_)
+            )),
+            "the slow service is treated as unreachable"
+        );
+        assert!(
+            rt.state.lease.is_some(),
+            "the window edits locally with its lease"
+        );
+        assert!(
+            add_element(&mut rt, "local-after-timeout"),
+            "editing works locally"
+        );
+    }
+
+    #[test]
+    fn owner_edits_queue_while_the_service_is_gone_and_land_once_it_returns() {
+        let world = World::new("reverse", &[shape("saved")]);
+        let _record = world.link();
+        world.start();
+        let mut rt = world.window();
+        assert!(settle(&mut rt, owner_live), "the window joins as the owner");
+
+        // The service's room stops while the owner is connected.
+        let host = Arc::clone(&world.host);
+        world.runtime.block_on(host.stop(Duration::from_secs(3)));
+        assert!(
+            add_element(&mut rt, "offline-edit"),
+            "the owner's edit is accepted and queued"
+        );
+
+        // For a while nothing reaches the file, and the owner takes no lease.
+        let quiet_until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < quiet_until {
+            rt.frame(0.02);
+            assert!(
+                !world.file_has("offline-edit"),
+                "no local write while the service is gone"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(rt.state.lease.is_none(), "no writer lease is taken");
+        assert!(rt.state.collab.is_owner(), "the window stays the owner");
+        assert!(rt.state.persistence.is_none());
+
+        // A new service starts on the same store; the owner reconnects and the edit lands once.
+        let successor = ServiceHost::with_timing(
+            world.store.clone(),
+            Registry::at(world.root.join("leases")),
+            Arc::default(),
+            Timing {
+                unload_after: Duration::from_millis(300),
+                tick: Duration::from_millis(50),
+            },
+        );
+        world.runtime.block_on(successor.start()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(40);
+        while !world.file_has("offline-edit") {
+            assert!(
+                Instant::now() < deadline,
+                "the queued edit reaches the file"
+            );
+            rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (saved, _) = persistence::load(&world.drawing).unwrap();
+        let copies = saved
+            .elements
+            .iter()
+            .filter(|e| e.id == "offline-edit")
+            .count();
+        assert_eq!(copies, 1, "the edit lands exactly once");
     }
 }

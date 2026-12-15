@@ -1109,6 +1109,10 @@ impl AppState {
             self.status = message;
             return false;
         }
+        if let Some(message) = self.share_links_refusal() {
+            self.status = message;
+            return false;
+        }
         // A version being previewed is read-only until the preview is closed.
         if self.versions.preview.is_some() {
             self.status = "Close the version preview to edit".into();
