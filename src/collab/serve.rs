@@ -27,12 +27,12 @@ use tokio::sync::mpsc as tokio_mpsc;
 /// Each connected peer's outbound channel. The map is what "connected" means in a room.
 pub type Peers = Arc<Mutex<HashMap<String, tokio_mpsc::UnboundedSender<ControlMsg>>>>;
 
-/// Everything a room's connections share: the room, who is connected, the picture folders and
-/// where events go. Cloning it clones handles, not the room.
-#[derive(Clone)]
 /// How long a host waits for a session-end notice to reach each guest before closing its endpoint.
 pub const SESSION_END_GRACE: Duration = Duration::from_secs(2);
 
+/// Everything a room's connections share: the room, who is connected, the picture folders and
+/// where events go. Cloning it clones handles, not the room.
+#[derive(Clone)]
 pub struct RoomIo {
     pub room: Arc<Mutex<HostRoom>>,
     pub peers: Peers,
