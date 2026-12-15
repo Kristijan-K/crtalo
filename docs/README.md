@@ -47,3 +47,4 @@ Every Crtalo page in one place. If you are new, start with [Installing Crtalo](i
 - [drawing-tools.md](next/drawing-tools.md): design notes for brushes, shape defaults, connectors, labels and callouts.
 - [replay-scenes.md](next/replay-scenes.md): the replay camera and scenes proposal.
 - [scene-slides.md](next/scene-slides.md): scenes without the pen, and a PDF page per scene.
+- [persistent-share-links.md](next/persistent-share-links.md): Live Share links the service keeps open after the window closes, and Settings → Shared links to stop them.

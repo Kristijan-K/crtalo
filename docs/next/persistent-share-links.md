@@ -1,0 +1,331 @@
+# Persistent share links: design
+
+**Status: proposal (2026-12-15). Nothing built.** Builds on Live Share as shipped in 0.13.1
+([features/live-share.md](../features/live-share.md), code in `src/collab/`).
+
+## 1. Goal
+
+Today a Live Share room lives inside one open window. The link dies when the host clicks **Stop
+sharing**, closes the window or opens another drawing, and a new **Share live…** makes a new link.
+
+A **persistent link** is a `crtalo://join/…` link the owner mints once for one drawing. Anyone who
+has it can join **whenever this computer's Crtalo service is running**, even with no Crtalo window
+open. The link keeps working across restarts and reboots until the owner pauses or revokes it, or
+it expires. The owner manages every such link in one place: **Settings → Shared links**.
+
+Not goals: a cloud copy of the drawing, accounts, or reaching a computer that is asleep or off.
+The drawing stays on the owner's disk, as today.
+
+## 2. What exists and what blocks it
+
+| Today | Why it blocks a persistent link |
+|---|---|
+| `HostSession::start` runs the room on a thread owned by the window (`src/app/collab.rs::start_share`). | The room ends with the window. |
+| `run_host` calls `SecretKey::generate()` on every start (`src/collab/host.rs:429`). | The endpoint id changes, so an old link points nowhere. |
+| The room secret is a fresh UUID per start (`host.rs:85`). | Even with the same key, the old secret is refused. |
+| `ShareTicket { version: 1, addr: EndpointAddr, secret: [u8;16] }` carries the full address, including direct IPs. | Direct addresses go stale between restarts and leak the IP for as long as the link exists. |
+| The headless service (`crtalo --serve`, a systemd user unit / LaunchAgent / scheduled task from `service_manager.rs`) does not host or join. | The one process that runs without a window has no Live Share. |
+| Writer leases (`file_lease.rs`): one holder writes a drawing file, `Window` or `Headless`. | Two hosts for one drawing would fight over the file. |
+
+The pieces we need are there: the service already starts at login and holds `Headless` leases,
+iroh's N0 preset publishes and resolves endpoint ids through DNS discovery, and `HostRoom` is
+already free of I/O.
+
+## 3. Decisions
+
+1. **The service hosts persistent links.** One process owns every persistent room, so a link works
+   whenever the service runs (it starts at login). A window never hosts a persistent link while
+   the service is up.
+2. **One stable service endpoint.** The service keeps one iroh `SecretKey` on disk and binds one
+   endpoint for all its persistent rooms. A guest's `Hello` names the link, and the service routes
+   it to that link's room. (Alternative in §11.)
+3. **A drawing with a persistent link is always edited through its room.** When the owner opens
+   that drawing in a window, the window joins the service's room as the **owner** participant
+   instead of writing the file itself. The service is the only writer. This reuses the guest code
+   path: reconnect, resend of unconfirmed edits, catch-up.
+4. **Rooms load lazily.** A link with nobody connected costs a record on disk and nothing else. The
+   first participant (guest or owner window) loads the drawing and takes the `Headless` lease; the
+   room saves, unloads and releases the lease 2 minutes after the last participant left.
+5. **The record on disk is the authority.** Every `Hello` re-reads the link's record, so revoking
+   or pausing works even if Settings wrote it while the service was down. When the service is
+   running it is also told over its API and drops live connections at once.
+6. **Agents cannot mint, resume or widen links.** A link is a credential that opens the owner's
+   computer to others. Scripts may list links (read-only) and see who is connected; creating,
+   resuming, rotating or switching to *Can edit* needs a person in the window, Settings or the CLI.
+
+## 4. The link
+
+```
+crtalo://join/<base64url(json)>
+ShareTicket v2 {
+  version: 2,
+  endpoint: EndpointId,          // the service's stable public key
+  relay: Option<RelayUrl>,       // hint only; discovery finds the current one
+  link: "lnk_<12 chars>",        // which room on that endpoint
+  secret: [u8; 32],              // per link, rotatable
+}
+```
+
+- No direct IP addresses in the link. The guest resolves the endpoint id through discovery and gets
+  current addresses; the relay hint speeds up the first connect.
+- `ShareTicket::decode` accepts versions 1 and 2. Ephemeral window rooms keep issuing v1, so
+  nothing changes for them. A 0.13.x guest refuses a v2 link with "Unsupported share link
+  version 2", which tells them to update.
+- `ControlMsg::Hello` gains `link: Option<String>` and `owner_proof: Option<[u8;32]>`, both
+  `#[serde(default)]`. `PROTOCOL_VERSION` goes to 2 for the owner and link messages (§7); ephemeral
+  rooms keep accepting v1 guests.
+- Secrets are compared in constant time.
+
+## 5. Records on disk
+
+Under the Crtalo data folder (`paths`), owner-only (0700 directory, 0600 files), written
+atomically under a lock as in `file_lease.rs`:
+
+```
+share/
+  endpoint.key                 iroh SecretKey of the service endpoint
+  links/lnk_ab12cd34ef56.json
+  links/lnk_ab12cd34ef56.log   join log, last 200 lines
+```
+
+```json
+{
+  "id": "lnk_ab12cd34ef56",
+  "label": "Architecture review",
+  "drawing": "/home/me/proj/.crtalo/drawings/arch.rune-canvas.json",
+  "secret": "<base64>",
+  "owner_secret": "<base64>",
+  "access": "read_only",
+  "state": "active",
+  "created_unix_ms": 0,
+  "expires_unix_ms": 0,
+  "max_guests": 8,
+  "last_join_unix_ms": 0,
+  "rotation": 1
+}
+```
+
+- `state`: `active` or `paused`. A revoked link is deleted (record and log), so it can never come
+  back by editing a flag.
+- The secret itself is kept (not only a hash) so **Copy link** works at any time. The file is as
+  sensitive as `~/.config/crtalo/service-token` and is protected the same way.
+- `owner_secret` never leaves the machine; the owner's window proves itself with it (§6).
+- `drawing` is the canonical path. If the file is missing or moved, the link shows **Drawing
+  missing** and guests are refused with "The shared drawing is not available" until the owner
+  re-points or revokes it.
+
+## 6. How it runs
+
+### Service side (new `src/collab/service_host.rs`)
+
+- On service start: read `share/`; if any link is active and not expired, bind the endpoint with
+  `endpoint.key` (created on the first mint). With no active links the endpoint is not bound, so an
+  unused feature opens nothing.
+- Accept loop: read `Hello`; reject unless the record exists, is active, is not expired, the
+  secret matches, the protocol version matches and the room is under `max_guests`.
+- Load the room on the first accept: read the drawing, acquire the `Headless` writer lease with
+  label `Live link "<label>"`, build a `HostRoom`. If a **window** holds the lease (the owner was
+  editing while the service was down, §8), the guest gets "The owner is editing offline — retrying"
+  and the window is asked to hand over.
+- Save: each committed op marks the room dirty; the service saves at most once a second and on
+  unload, through the same persistence path as headless edits.
+- Unload 2 minutes after the last participant left: save, release the lease, drop the room.
+- Expiry: a timer per link. At expiry the room sends `SessionEnded { reason: "Link expired" }`; the
+  record stays so the owner can extend it.
+
+The connection handling in `host.rs` (per-connection tasks, asset streams, AI claims, presence)
+moves into a shared module that both `HostSession` (window, ephemeral) and the service host call
+with an `Arc<Mutex<HostRoom>>`. That refactor is the bulk of the work and must keep the 0.13.1
+rules: one reader task per connection, resend after reconnect, a late-closing old connection does
+not remove the newer one.
+
+### Owner window
+
+- When a window opens a drawing it asks the service (loopback API, §9) whether a persistent link
+  exists for that path. If yes, it opens the drawing as the **owner participant**: it joins the
+  room over iroh like a guest, sends `owner_proof`, and the room marks it `is_owner`. It takes no
+  writer lease and does not save the file; **Save** confirms the sync, as for a guest.
+- The owner participant can do what the host can today: edit in a View-only room, switch access,
+  kick, see participants. These become control messages (`SetAccess`, `Kick`) the room accepts
+  only from `is_owner`.
+- Closing the window leaves the room. Guests stay connected.
+- Undo is per participant, as for guests today.
+
+### Agents on a linked drawing
+
+A script run on the service against a drawing whose room is loaded commits through the room
+(`HostRoom` gets a local commit path like `submit_local_edit`), so guests see agent edits live
+and agent work areas become room claims. When the room is not loaded the run edits the file as
+today under the `Headless` lease. Phase 2.
+
+## 7. Protocol additions
+
+| Message | Direction | Meaning |
+|---|---|---|
+| `Hello.link`, `Hello.owner_proof` | guest → host | Pick the room; prove ownership. |
+| `Welcome.owner`, `Welcome.persistent` | host → guest | You are the owner; the room outlives the owner's window. |
+| `SetAccess { access }`, `Kick { peer_id }` | owner → host | Owner controls; refused from anyone else. |
+| `SessionEnded { reason }` (exists) | host → all | New reasons: "Link paused", "Link revoked", "Link expired", "Drawing missing". |
+| `Rejected { reason }` (exists) | host → guest | The same reasons at the door, plus "Room is full". |
+
+A guest dropped because the link was paused or the service stopped keeps retrying on the existing
+reconnect loop ("Host offline — retrying…"); revoked and expired end the retry.
+
+## 8. When the service is not running
+
+- Guests see "Host offline — retrying…" and get in when the service comes back.
+- The owner can still open the drawing: with the service down the window edits the file directly
+  under its `Window` lease, as today, with a banner "Persistent link offline: the Crtalo service is
+  not running · Start service".
+- When the service starts while that window is open, the window notices (it already polls leases
+  every 2 s), saves, releases its lease and reopens the drawing as the owner participant, with no
+  dialog and no lost edit.
+- Creating a persistent link when the service is not installed offers **Install and start the
+  Crtalo service** (`service_manager::install`) and refuses to create the link without it in
+  phase 1. The window as a fallback host is phase 3.
+
+## 9. Owner controls
+
+### Share popover (window)
+
+The popover gets a second path next to today's:
+
+- **Share live** — as today: this window, this session, a new link each time.
+- **Create persistent link…** — label (defaults to the drawing title), access (*View only* by
+  default for persistent links), expiry (**1 day / 7 days / 30 days** (default) / **No expiry**, the
+  last with a warning line), max guests. **Create** copies the link.
+
+For a drawing that has persistent links the popover lists them with **Copy**, the participants,
+the access switch, **Pause** and **Revoke**.
+
+### Settings → Shared links
+
+A new Settings section (`src/view/modal.rs`), one row per link:
+
+| Column | Content |
+|---|---|
+| Link | label, drawing name (click opens the drawing) |
+| State | Active · Paused · Expired · Drawing missing · Service offline |
+| Access | Can edit / View only (switch) |
+| Now | people connected; expand to list them with **Kick** |
+| Last used | last join; expand for the join log (name, endpoint id, time, direct/relayed) |
+| Expires | date, **Extend** |
+| Actions | **Copy link**, **Pause/Resume**, **Rotate** (new secret: the old link stops working and connected guests are dropped), **Revoke** (with confirm) |
+
+Above the list:
+
+- **Allow persistent links** switch. Off pauses every link and unbinds the endpoint; it deletes
+  nothing.
+- **Stop all**: pauses every link and drops every connection at once. The kill switch.
+- One line saying what it means: "Anyone with one of these links can reach this computer while the
+  Crtalo service runs."
+
+Settings works without the service: it reads and edits the records directly, and pause or revoke
+take effect at the next `Hello` (decision 5). With the service running it also calls the API, so
+live connections drop at once.
+
+### Loopback API (service)
+
+Behind the existing service token, on the existing port:
+
+```
+GET    /share/links                      list (no secrets) with live participants
+POST   /share/links                      create {drawing, label, access, expires, max_guests} → link
+GET    /share/links/:id/link             the crtalo://join link (window and CLI only)
+PATCH  /share/links/:id                  {state, access, label, expires, max_guests}
+POST   /share/links/:id/rotate
+POST   /share/links/:id/kick/:peer
+DELETE /share/links/:id                  revoke
+POST   /share/stop-all
+GET    /share/links/by-drawing?path=…    used by a window opening a drawing
+```
+
+### CLI
+
+```
+crtalo share create <file> [--label L] [--view-only|--edit] [--expires 7d|never] [--max-guests N]
+crtalo share list [--json]
+crtalo share link <id>
+crtalo share pause|resume|rotate|revoke <id>
+crtalo share stop-all
+```
+
+`docs/cli.md` and `release/skill.md` gain these (a test checks that `skill.md` names real commands).
+
+### Scripts
+
+`crtalo.share.list()` (service-level, read-only: ids, labels, drawing, state, access, participant
+count; no secrets and no link). Nothing that creates or widens a link (decision 6).
+
+## 10. Security
+
+- **What a link exposes:** the drawing, its pictures and, with *Can edit*, the right to change the
+  drawing and add pictures to its folder. Only that drawing: asset requests stay limited to its
+  asset folders, as today. Not other drawings, the MCP service or the file system.
+- **Smaller defaults:** persistent links start *View only* with a 30-day expiry.
+- **No IP in the link** (§4). Guests still learn the owner's address while connected, as today.
+- **Failed handshakes** are rate-limited per remote endpoint id (5 a minute, then refused for 10
+  minutes) and logged.
+- **Join log** per link in Settings; optional desktop notification "Ana joined Architecture review"
+  when no window of that drawing is open.
+- **Picture uploads** keep the hash and size checks and gain a per-link quota (default 256 MiB a
+  day), so a guest cannot fill the owner's disk.
+- **Revocation** deletes the record; a running service drops the room's connections at once, a
+  stopped one refuses at the next `Hello`.
+- **Key and records** are 0600; the service refuses them if they are group- or world-readable or a
+  symlink (the lease records' checks).
+- **`docs/privacy.md`** gets a section: while any link is active the service keeps an outbound
+  connection to n0's relay and publishes its endpoint record through n0 DNS.
+
+## 11. Alternatives considered
+
+- **One endpoint key per link** instead of one per service: links cannot be correlated, and revoking
+  also forgets the key, but each active link costs its own socket and relay connection. Possible
+  later as a per-link option; not for phase 1.
+- **The window hands the room to the service on close, and back on open**, instead of always being
+  a participant: no extra hop while the owner edits alone, but two hand-over paths, each a place to
+  lose an edit. The participant model reuses tested code.
+- **Window hosts while open, service only when closed, same key:** two processes cannot bind one
+  endpoint id at once, so every open and close would drop the guests. Phase 3 uses the window only
+  while the service is down.
+- **Keep only a hash of the secret:** safer at rest, but **Copy link** would work once. The records
+  are already owner-only, like the service token.
+
+## 12. Phases
+
+1. **Service host.** Ticket v2, records, endpoint key, shared connection module, lazy rooms and
+   leases, owner participant in the window, "Create persistent link" in the Share popover,
+   Settings → Shared links (copy, pause, resume, revoke, stop all, allow switch), loopback API,
+   CLI, docs.
+2. **Operations.** Expiry and extend, rotate, join log and notifications, rate limits, upload
+   quota, agent edits through the room, `crtalo.share.list`.
+3. **Comfort.** The window hosts the link while the service is down; guests keep joined links in
+   **Open → External → Recent**; stable guest peer ids so a returning guest keeps their colour.
+
+## 13. Tests
+
+- Mint a link, restart the service, join with the same link and see the saved drawing.
+- A guest joins with no window open; their edit is in the file after unload.
+- The owner window opens a linked drawing and edits; a guest sees it; only the service writes the
+  file and the window holds no writer lease.
+- Revoke with the service running drops a connected guest with "Link revoked"; revoke with the
+  service stopped is refused at the next `Hello`.
+- Pause then resume: a waiting guest gets back in on its retry loop.
+- An expired link is refused; after **Extend** it is accepted.
+- Wrong secret, unknown link id, room full, protocol mismatch: refused with their reasons, nothing
+  written.
+- The service starts while a window edits the linked drawing: the window hands over, no edit lost.
+- The 0.13.1 regressions (large edits under cursor traffic, resend after reconnect) also pass
+  against the service host.
+- A v1 link still works in an ephemeral window room; a 0.13 guest given a v2 link gets the version
+  message.
+
+## 14. Open questions
+
+1. Default expiry for a new persistent link: 30 days, or no expiry?
+2. Default access: *View only* (proposed) or *Can edit* like ephemeral rooms?
+3. Should **Stop all** also be in the command palette and the tray, not only in Settings?
+4. Is the owner window's extra hop (window → service over local QUIC) acceptable, or should the
+   window talk to the room through the loopback HTTP API instead?
+5. Should the owner be notified (desktop notification, or email) when someone joins while no
+   window is open?
