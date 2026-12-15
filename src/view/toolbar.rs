@@ -980,7 +980,47 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette, w: f32) -> El {
                 }),
         );
     }
-    let menu_w = menu_width(p, 170.0, w);
+    let toggle_row = |key: &'static str, label: &'static str, on: bool| {
+        row()
+            .key(key)
+            .gap(p.sp(10.0).max(6.0))
+            .items_center()
+            .px(p.sp(10.0).max(7.0))
+            .py(p.sp(7.0).max(4.0))
+            .radius(p.sp(6.0).max(4.0))
+            .role("menuitemcheckbox")
+            .label(label)
+            .checked(on)
+            .focusable(true)
+            .child(text(label).font(p.font_body()).color(p.ink).truncate())
+            .child(el().grow(1.0))
+            .child(
+                text(if on { "On" } else { "Off" })
+                    .font(p.font_label())
+                    .color(if on { p.accent } else { p.muted }),
+            )
+    };
+    body = body
+        .child(el().w_full().h(1.0).my(4.0).fill(p.border))
+        .child(
+            toggle_row(
+                "brush-flyout-smoothing",
+                "Stroke smoothing",
+                s.stroke_smoothing(),
+            )
+            .help("Smooth recorded pen strokes (Off keeps raw points)")
+            .on_press(|s: &mut AppState| s.toggle_stroke_smoothing()),
+        )
+        .child(
+            toggle_row(
+                "brush-flyout-hold-to-shape",
+                "Hold to shape",
+                s.settings.hold_to_shape,
+            )
+            .help("Pause at end of stroke to snap to shape (Alt+Shift+G)")
+            .on_press(|s: &mut AppState| s.toggle_hold_to_shape()),
+        );
+    let menu_w = menu_width(p, 210.0, w);
     panel(p)
         .key("brush-flyout")
         .child(body)

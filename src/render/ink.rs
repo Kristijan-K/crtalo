@@ -353,6 +353,7 @@ fn ink_stroke(
         time_ms: &e.time_ms,
         seed,
         natural,
+        smooth: e.smooth.unwrap_or(true),
     })
 }
 
@@ -485,6 +486,7 @@ fn marker_passes(
                 time_ms: &[],
                 seed: &format!("{}-fill-{i}", e.id),
                 natural: false,
+                smooth: true,
             };
             ink::ink(&input)
                 .outlines()
@@ -682,6 +684,7 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<In
                 time_ms: &[],
                 seed: &format!("{}-fill-{i}", e.id),
                 natural: false,
+                smooth: true,
             };
             ink::ink(&input)
                 .outlines()
@@ -783,7 +786,12 @@ fn freehand_parts(
         }
         if color.a > 0.0 {
             let look = ink::look(brush);
-            let opacity = look.opacity_on(theme.dark);
+            let pressure_opacity = if brush == Brush::Pencil {
+                ink::brush::pencil_opacity_factor(&e.pressure)
+            } else {
+                1.0
+            };
+            let opacity = (look.opacity_on(theme.dark) * pressure_opacity).clamp(0.0, 1.0);
             let stroke_color = color.alpha(color.a * opacity);
             // Split long opaque grainless open strokes into overlapping spatial chunks so tiles
             // only materialize chunks intersecting their clip rect. Never chunk translucent
@@ -949,6 +957,7 @@ fn hand_shape_parts(
                 time_ms: &[],
                 seed: &format!("{}-side-{i}", e.id),
                 natural: false,
+                smooth: true,
             };
             let polygon = ink::ink(&input).outline_polygon_lod(min_tol);
             placed(local, e, &polygon)
@@ -1253,5 +1262,63 @@ mod hand_tests {
             hand_profile(Hand::Loose, Some(&taught)),
             ink::profile(Hand::Loose)
         );
+    }
+
+    #[test]
+    fn pencil_with_pressure_stays_translucent_triangle_soup_and_scales_opacity() {
+        let mut light = Element::new("freehand", 0.0, 0.0);
+        light.points = vec![[0.0, 0.0], [50.0, 0.0], [100.0, 0.0]];
+        light.time_ms = vec![0, 16, 32];
+        light.pressure = vec![0.1, 0.1, 0.1];
+        light.brush = Some(Brush::Pencil);
+        light.style.stroke_width = 8.0;
+
+        let mut heavy = light.clone();
+        heavy.pressure = vec![0.95, 0.95, 0.95];
+
+        let theme = Theme::on_paper(None, false);
+        let empty_doc = crate::scene::Document::default();
+        let empty_index = geometry::Index::new(&empty_doc);
+        let strokes = geometry::paths(&empty_index, &light);
+        let local = super::super::ink_local(&light, &strokes, 1.0);
+
+        let alpha_of = |el: &Element| -> f32 {
+            let parts = freehand_parts(&local, el, &theme, None);
+            let mut alpha = None;
+            for part in &parts {
+                if let InkPart::Direct {
+                    areas, tris, seams, ..
+                } = part
+                {
+                    assert!(
+                        areas.is_empty(),
+                        "translucent pencil must not use band areas"
+                    );
+                    assert!(seams.is_empty(), "translucent pencil must not use seams");
+                    assert!(!tris.is_empty());
+                    alpha = Some(tris[0].color.a);
+                }
+            }
+            alpha.expect("tris")
+        };
+
+        assert!(alpha_of(&heavy) > alpha_of(&light));
+    }
+
+    #[test]
+    fn element_smooth_none_matches_true_and_false_differs() {
+        let mut base = Element::new("freehand", 0.0, 0.0);
+        base.points = vec![[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [40.0, 20.0]];
+        base.time_ms = vec![0, 16, 32, 48];
+        base.brush = Some(Brush::Ink);
+        base.style.stroke_width = 4.0;
+
+        let poly = |smooth: Option<bool>| {
+            let mut e = base.clone();
+            e.smooth = smooth;
+            ink_stroke(&e, Brush::Ink, &ink::profile(Hand::Clean), 4.0, "s").outline_polygon()
+        };
+        assert_eq!(poly(None), poly(Some(true)));
+        assert_ne!(poly(Some(false)), poly(Some(true)));
     }
 }

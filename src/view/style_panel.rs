@@ -422,6 +422,7 @@ fn hex_field(key: &'static str, edit: &rune::TextEdit, p: &Palette, invalid: boo
 struct Wanted {
     fill: bool,
     brush: bool,
+    smooth: bool,
     hand: bool,
     fill_style: bool,
     text: bool,
@@ -446,6 +447,7 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
         return Some(Wanted {
             fill: applies(kinds, AREA_KINDS),
             brush: freehand,
+            smooth: freehand,
             hand: freehand || hand_area,
             fill_style: textured_area,
             text: applies(kinds, TEXT_KINDS),
@@ -470,6 +472,7 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
         // The highlighter is always a highlighter, so it has no brush to choose.
         Tool::Pen => Some(Wanted {
             brush: true,
+            smooth: true,
             paper: true,
             ..Default::default()
         }),
@@ -964,6 +967,21 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         ));
     }
 
+    if want.smooth {
+        body = body.child(section(
+            p,
+            "SMOOTHING",
+            choice_row(
+                "smooth-choice",
+                &[false, true],
+                |on| if on { "On" } else { "Off" },
+                s.smooth_value(),
+                p,
+                |s: &mut AppState, on: bool| s.set_smooth(on),
+            ),
+        ));
+    }
+
     if want.hand {
         body = body.child(section(
             p,
@@ -1327,17 +1345,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_pen_has_a_brush_row_and_the_highlighter_does_not() {
+    fn the_pen_has_a_brush_and_smoothing_row_and_the_highlighter_does_not() {
         let mut s = AppState::new();
         s.tool = Tool::Pen;
         assert!(
-            wanted(&s, &[]).is_some_and(|w| w.brush),
-            "the pen shows its brush"
+            wanted(&s, &[]).is_some_and(|w| w.brush && w.smooth),
+            "the pen shows its brush and smoothing toggle"
         );
         s.tool = Tool::Highlighter;
         assert!(
-            wanted(&s, &[]).is_some_and(|w| !w.brush),
-            "the highlighter has no brush to choose"
+            wanted(&s, &[]).is_some_and(|w| !w.brush && !w.smooth),
+            "the highlighter has no brush or smoothing to choose"
         );
     }
 

@@ -881,7 +881,7 @@ fn hold_to_shape_row(s: &AppState, p: &Palette) -> El {
                 .child(
                     small(
                         p,
-                        "Off by default. When on, pausing for 420 ms at the end of a pen stroke turns a recognised line, rectangle or ellipse into that shape on release, and the Pen tool stays selected for the next stroke. When off, the stroke stays freehand. Saves at once.",
+                        "Off by default. When on, pausing for 420 ms at the end of a pen stroke turns a recognised line, rectangle or ellipse into that shape on release (hold Alt to keep freehand). Shift at release snaps immediately even when off. Alt+Shift+G toggles. Saves at once.",
                     )
                     .w_full()
                     .wrap(),
@@ -891,8 +891,66 @@ fn hold_to_shape_row(s: &AppState, p: &Palette) -> El {
             button(p, if on { "On" } else { "Off" }, on)
                 .key("settings-hold-to-shape")
                 .label("Hold to shape for pen strokes")
-                .help("Toggle hold to shape; saves immediately")
+                .help("Toggle hold to shape (Alt+Shift+G); saves immediately")
                 .on_press(|s: &mut AppState| s.toggle_hold_to_shape()),
+        )
+}
+
+fn pen_pressure_row(s: &AppState, p: &Palette) -> El {
+    let on = s.settings.pen_pressure;
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(
+            col()
+                .gap(2.0)
+                .grow(1.0)
+                .child(text("Pen pressure").font(type_::BODY).color(p.ink))
+                .child(
+                    small(
+                        p,
+                        "On by default. When on, stylus pressure varies stroke width (and Pencil darkness) and tilt widens Pencil strokes. When off, tablet strokes keep uniform tool width. Saves at once.",
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
+        )
+        .child(
+            button(p, if on { "On" } else { "Off" }, on)
+                .key("settings-pen-pressure")
+                .label("Stylus pen pressure")
+                .help("Toggle stylus pressure recording; saves immediately")
+                .on_press(|s: &mut AppState| s.toggle_pen_pressure()),
+        )
+}
+
+fn stroke_smoothing_row(s: &AppState, p: &Palette) -> El {
+    let on = s.settings.stroke_smoothing;
+    row()
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .child(
+            col()
+                .gap(2.0)
+                .grow(1.0)
+                .child(text("Stroke smoothing").font(type_::BODY).color(p.ink))
+                .child(
+                    small(
+                        p,
+                        "On by default. Smooths recorded pen strokes with a Catmull-Rom fit. Turn off to keep raw recorded points and sharp turns. Also toggleable per stroke in the style panel. Saves at once.",
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
+        )
+        .child(
+            button(p, if on { "On" } else { "Off" }, on)
+                .key("settings-stroke-smoothing")
+                .label("Stroke smoothing for pen strokes")
+                .help("Toggle pen stroke smoothing; saves immediately")
+                .on_press(|s: &mut AppState| s.toggle_stroke_smoothing()),
         )
 }
 
@@ -921,6 +979,8 @@ fn drawing_section(s: &AppState, p: &Palette) -> El {
         .w_full()
         .child(smart_snap_row(s, p))
         .child(hold_to_shape_row(s, p))
+        .child(pen_pressure_row(s, p))
+        .child(stroke_smoothing_row(s, p))
         .child(small(p, hand).w_full().wrap())
         .child(small(p, starts).w_full().wrap())
         .child(
@@ -1209,8 +1269,7 @@ fn scripting_launcher_note() -> &'static str {
 /// terminal or service definition.
 fn scripting_launcher_instructions() -> String {
     let tail = "Recipes in the Automation panel need neither: Preview runs them in this window. Engine: TypeScript by default (Bun 1.4+, Node 24+, or CRTALO_SCRIPT_RUNTIME) with the Rust fallback; CRTALO_SCRIPT_ENGINE=rust forces the fallback. Not a sandbox: enable only for code you trust.";
-    let head =
-        "Crtalo scripting (free scripts off by default; Ask AI's script tool on by default — opt in or out per process, nothing runs by copying this):";
+    let head = "Crtalo scripting (free scripts off by default; Ask AI's script tool on by default — opt in or out per process, nothing runs by copying this):";
     let editor = "Editor window (free scripts in the Automation panel need CRTALO_SCRIPT=1; Ask AI's script tool is already on unless CRTALO_SCRIPT is an explicit off value): quit Crtalo, then relaunch it with: CRTALO_SCRIPT=1 crtalo (free scripts) — or with CRTALO_SCRIPT=0 to turn Ask AI's script tool off and use the direct editing tools";
     let reload = "Then reload the agent chat's tool list so the script tool appears.";
     let service_head = "Headless service (script tool for agent chats):";
@@ -1903,7 +1962,8 @@ mod settings_tests {
         for needle in [
             "Off by default",
             "420 ms",
-            "stays freehand",
+            "keep freehand",
+            "Alt+Shift+G",
             "Saves at once",
         ] {
             assert!(
@@ -1923,6 +1983,28 @@ mod settings_tests {
             "the switch did not turn hold to shape back off"
         );
         assert_eq!(rt.state.status, "Hold to shape off");
+    }
+
+    #[test]
+    fn pen_pressure_and_stroke_smoothing_switches_default_on_and_toggle() {
+        let mut s = state();
+        s.modal = Modal::Settings;
+        assert!(s.settings.pen_pressure);
+        assert!(s.settings.stroke_smoothing);
+        let mut rt = rt_sized(s, 1200.0, 1600.0);
+        click(&mut rt, "settings-jump-drawing");
+
+        click(&mut rt, "settings-pen-pressure");
+        assert!(!rt.state.settings.pen_pressure);
+        assert_eq!(rt.state.status, "Pen pressure off");
+        click(&mut rt, "settings-pen-pressure");
+        assert!(rt.state.settings.pen_pressure);
+
+        click(&mut rt, "settings-stroke-smoothing");
+        assert!(!rt.state.settings.stroke_smoothing);
+        assert_eq!(rt.state.status, "Stroke smoothing off");
+        click(&mut rt, "settings-stroke-smoothing");
+        assert!(rt.state.settings.stroke_smoothing);
     }
 
     #[test]

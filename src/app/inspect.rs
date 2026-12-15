@@ -705,10 +705,7 @@ impl AppState {
         let (dark, paper) = if panel.report.is_some() {
             (panel.scanned_dark, panel.scanned_paper.clone())
         } else {
-            (
-                self.dark.get(),
-                self.store.document.meta.paper.clone(),
-            )
+            (self.dark.get(), self.store.document.meta.paper.clone())
         };
         // Keep the report's target; callers pass tag.target explicitly.
         let _ = target;

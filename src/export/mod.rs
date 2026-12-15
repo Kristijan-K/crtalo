@@ -310,6 +310,7 @@ fn ink_polygon(
         tilt,
         seed,
         natural,
+        smooth: e.smooth.unwrap_or(true),
     });
     stroke
         .outlines()
@@ -420,11 +421,13 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
                 &e.tilt,
             );
             for part in &polygon_points {
-                polygon(
-                    out,
-                    part,
-                    color.alpha(color.a * look.opacity_on(theme.dark)),
-                );
+                let pressure_opacity = if brush == crate::scene::Brush::Pencil {
+                    ink::brush::pencil_opacity_factor(&e.pressure)
+                } else {
+                    1.0
+                };
+                let opacity = (look.opacity_on(theme.dark) * pressure_opacity).clamp(0.0, 1.0);
+                polygon(out, part, color.alpha(color.a * opacity));
             }
         }
     }
@@ -1446,7 +1449,10 @@ mod tests {
                 mid(0),
                 mid(1)
             );
-            assert!(geometry::inside([130.0, 140.0], &pts), "{label} centre inside");
+            assert!(
+                geometry::inside([130.0, 140.0], &pts),
+                "{label} centre inside"
+            );
             let pdf = pdf::from_svg(&s).unwrap();
             assert!(pdf.starts_with(b"%PDF-1.4"), "{label} pdf");
             assert!(pdf::inflated(&pdf).contains(" f"), "{label} pdf fill");

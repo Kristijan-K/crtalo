@@ -824,6 +824,7 @@ fn element_parts_of(
                 time_ms: &e.time_ms,
                 seed: &e.id,
                 natural: !e.time_ms.is_empty(),
+                smooth: e.smooth.unwrap_or(true),
             });
             for stroke in split(world(e, drawn)) {
                 add(stroke, brush, &e.style.stroke, width, false);
@@ -904,6 +905,7 @@ fn element_parts_of(
                     time_ms: &[],
                     seed: &format!("{}-side-{side}", e.id),
                     natural: false,
+                    smooth: true,
                 });
                 add(world(e, stroke), brush, &e.style.stroke, width, false);
             }
@@ -953,6 +955,7 @@ fn element_parts_of(
                     time_ms: &[],
                     seed: &format!("{}-fill-{j}", e.id),
                     natural: false,
+                    smooth: true,
                 });
                 add(world(e, stroke), fill_brush, &e.style.fill, size, true);
             }

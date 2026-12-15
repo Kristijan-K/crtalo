@@ -935,6 +935,30 @@ pub fn builtin_actions() -> Vec<Action> {
             C(Command::ToggleSmartSnap),
         ),
         Action::plain(
+            "view.hold-to-shape",
+            "Toggle hold to shape",
+            "Drawing",
+            "hold shape recognize snap line rect ellipse pen",
+            Some("Alt+Shift+G"),
+            C(Command::ToggleHoldToShape),
+        ),
+        Action::plain(
+            "drawing.pen-pressure",
+            "Toggle pen pressure",
+            "Drawing",
+            "stylus tablet pressure tilt width sensitivity",
+            None,
+            C(Command::TogglePenPressure),
+        ),
+        Action::plain(
+            "drawing.stroke-smoothing",
+            "Toggle stroke smoothing",
+            "Drawing",
+            "smooth rounded spline raw polyline freehand pen",
+            None,
+            C(Command::ToggleStrokeSmoothing),
+        ),
+        Action::plain(
             "view.layers",
             "Toggle Layers panel",
             "View",
@@ -1687,6 +1711,9 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
         | Command::ZoomBy(_)
         | Command::ToggleMinimap
         | Command::ToggleSmartSnap
+        | Command::ToggleHoldToShape
+        | Command::TogglePenPressure
+        | Command::ToggleStrokeSmoothing
         | Command::ToggleInspect => None,
         Command::Boolean(_) => (!s.can_boolean()).then(|| {
             if selected.len() < 2 {

@@ -214,7 +214,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     }
     overlays = super::scenes::overlay(overlays, s, p, w, h, &overlay_viewport);
     overlays = changes(overlays, s, p, w, h, &overlay_viewport);
-    overlays = gesture_preview(overlays, s, context, theme, w, h, &overlay_viewport);
+    overlays = gesture_preview(overlays, s, context, theme, p, w, h, &overlay_viewport);
     overlays = connector_preview(overlays, s, p, theme, w, h, &overlay_viewport);
     overlays = marquee(overlays, s, p, w, h, &overlay_viewport);
     overlays = region(overlays, s, p, w, h, &overlay_viewport);
@@ -239,11 +239,13 @@ fn to_screen(viewport: &Viewport, x: f32, y: f32) -> [f32; 2] {
 /// What is being drawn right now: a hand-drawn stroke (through the same ink engine a finished
 /// stroke replays with, so the preview is what stays) or the straight line of a connector
 /// being dragged out.
+#[allow(clippy::too_many_arguments)]
 fn gesture_preview(
     mut root: El,
     s: &AppState,
     context: &RenderContext,
     theme: &Theme,
+    p: &Palette,
     w: f32,
     h: f32,
     viewport: &Viewport,
@@ -254,11 +256,14 @@ fn gesture_preview(
     let base = theme.color(&colour);
     // The opacity is the one the committed stroke keeps, with no cap.
     let color = base.alpha(base.a * s.defaults.opacity);
-    if let Some((points, time_ms)) = s.gesture_pen() {
+    if let Some((points, time_ms, pressure, tilt)) = s.gesture_pen() {
         if points.len() < 2 {
             return root;
         }
-        let hand = ink::profile(Hand::Clean);
+        let hand = match s.defaults.hand {
+            Hand::Mine => s.mine_hand.unwrap_or_else(|| ink::profile(Hand::Mine)),
+            other => ink::profile(other),
+        };
         let brush = s.gesture_brush().unwrap_or(s.defaults.brush);
         let stroke = ink::ink(&StrokeInput {
             points,
@@ -267,17 +272,28 @@ fn gesture_preview(
             brush,
             hand: &hand,
             size: width,
-            pressure: &[],
-            tilt: &[],
+            pressure,
+            tilt,
             time_ms,
             seed: "gesture-preview",
             natural: true,
+            smooth: s.stroke_smoothing(),
         });
         let zoom = context.viewport.zoom;
+        let pressure_opacity = if brush == crate::scene::Brush::Pencil {
+            ink::brush::pencil_opacity_factor(pressure)
+        } else {
+            1.0
+        };
+        let hold_candidate = s.hold_shape_candidate();
         // The brush's own see-through (the pencil's grain, the highlighter's paper-aware wash) is
         // applied to the whole preview at once, as the committed stroke's layer is, so the
         // overlapping segments do not darken at their joints and nothing changes on release.
-        let opacity = color.a * ink::look(brush).opacity_on(theme.dark);
+        let mut opacity =
+            (color.a * ink::look(brush).opacity_on(theme.dark) * pressure_opacity).clamp(0.0, 1.0);
+        if hold_candidate.is_some() {
+            opacity *= 0.35;
+        }
         let solid = color.alpha(1.0);
         let mut shape = Shape::new();
         for pair in stroke.samples.windows(2) {
@@ -289,13 +305,65 @@ fn gesture_preview(
             let width = ((pair[0].width + pair[1].width) / 2.0 * zoom).max(0.7);
             shape = shape.line(a, b, width, LineCap::Round, solid);
         }
-        return root.child(
+        root = root.child(
             canvas(shape)
                 .key("gesture-preview")
                 .size(w, h)
                 .absolute(0.0, 0.0)
                 .layer_opacity(opacity),
         );
+        if let Some(candidate) = hold_candidate {
+            let ghost_color = p.accent.alpha(0.9);
+            let ghost_width = (s.defaults.shape.width * zoom).max(1.5);
+            let mut ghost = Shape::new();
+            match candidate.kind {
+                "line" => {
+                    if let Some([a, b]) = candidate.line {
+                        ghost = ghost.line(
+                            to_screen(viewport, a[0], a[1]),
+                            to_screen(viewport, b[0], b[1]),
+                            (s.defaults.connector.width * zoom).max(1.5),
+                            LineCap::Round,
+                            ghost_color,
+                        );
+                    }
+                }
+                "ellipse" => {
+                    let [x0, y0, x1, y1] = candidate.bounds;
+                    let cx = (x0 + x1) * 0.5;
+                    let cy = (y0 + y1) * 0.5;
+                    let rx = ((x1 - x0) * 0.5).max(6.0);
+                    let ry = ((y1 - y0) * 0.5).max(6.0);
+                    let ring: Vec<[f32; 2]> = (0..=32)
+                        .map(|i| {
+                            let a = i as f32 / 32.0 * std::f32::consts::TAU;
+                            to_screen(viewport, cx + rx * a.cos(), cy + ry * a.sin())
+                        })
+                        .collect();
+                    ghost = ghost.stroke(ring, ghost_width, ghost_color);
+                }
+                _ => {
+                    let [x0, y0, x1, y1] = candidate.bounds;
+                    let x1 = x1.max(x0 + 12.0);
+                    let y1 = y1.max(y0 + 12.0);
+                    let ring = vec![
+                        to_screen(viewport, x0, y0),
+                        to_screen(viewport, x1, y0),
+                        to_screen(viewport, x1, y1),
+                        to_screen(viewport, x0, y1),
+                        to_screen(viewport, x0, y0),
+                    ];
+                    ghost = ghost.stroke(ring, ghost_width, ghost_color);
+                }
+            }
+            root = root.child(
+                canvas(ghost)
+                    .key("hold-shape-preview")
+                    .size(w, h)
+                    .absolute(0.0, 0.0),
+            );
+        }
+        return root;
     }
     if let Some(points) = s.gesture_points() {
         let points: Vec<[f32; 2]> = points

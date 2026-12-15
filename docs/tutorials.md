@@ -149,11 +149,11 @@ Measure your natural hand once, then draw with Mine.
 
 **ID** `stylus-pressure` · **Shortcut** — · **Icon** `stylus`
 
-Get the eraser end from a tablet today; pressure/tilt capture is backend-ready.
+Get pressure, tilt, and the eraser end from a tablet automatically.
 
 1. Connect the tablet before you start Crtalo.
-2. The stylus backend verifies the pen automatically when present (set CRTALO_PRESSURE=0 to turn it off) and queues coherent position/pressure/tilt/contact events per XI2 event.
-3. The pen's eraser end erases while it is down. Pressure/tilt stroke integration (varying width from the queued events) is not wired into gestures yet, so strokes keep their tool width for now.
+2. The stylus backend verifies the pen automatically when present (set CRTALO_PRESSURE=0 or toggle Pen pressure under Settings → Drawing & input to turn it off) and drives strokes coherently from the XI2 stream.
+3. Pressure varies stroke width (and Pencil darkness) live while drawing; tilt widens Pencil strokes, and the pen's eraser end erases while it is down.
 
 **Keywords:** tablet, stylus, pen, pressure, tilt, eraser, CRTALO_PRESSURE
 

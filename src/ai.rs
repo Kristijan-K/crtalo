@@ -91,6 +91,14 @@ pub struct Settings {
     /// as it was drawn, unless the person opts in under Settings > Drawing & input.
     /// A missing key means off. See the gesture module in app.
     pub hold_to_shape: bool,
+    /// Whether stylus pressure and tilt are recorded on tablet pen strokes. On by default;
+    /// when off, tablet strokes keep uniform tool width while the eraser end still erases.
+    #[serde(default = "default_true")]
+    pub pen_pressure: bool,
+    /// Whether recorded freehand pen strokes are path-smoothed. On by default; when off,
+    /// strokes keep raw recorded vertices without spline rounding.
+    #[serde(default = "default_true")]
+    pub stroke_smoothing: bool,
 }
 
 fn default_true() -> bool {
@@ -114,6 +122,8 @@ impl Default for Settings {
             skipped_update: String::new(),
             smart_snap: true,
             hold_to_shape: false,
+            pen_pressure: true,
+            stroke_smoothing: true,
             interface_scale: 1.0,
         }
     }

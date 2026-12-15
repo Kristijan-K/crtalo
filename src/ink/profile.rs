@@ -553,6 +553,7 @@ mod tests {
                     time_ms: &[],
                     seed: &seed,
                     natural: false,
+                    smooth: true,
                 });
                 Recorded {
                     points: stroke.samples.iter().map(|s| [s.x, s.y]).collect(),

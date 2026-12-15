@@ -156,6 +156,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
         palette: _,
         brush,
         hand,
+        smooth,
         closed,
         d,
         pressure,
@@ -204,6 +205,7 @@ fn hash_element(f: &mut Fp, e: &Element) {
     f.bool(*closed);
     f.opt_string(brush.map(|b| b.name()));
     f.opt_string(hand.map(|h| h.name()));
+    f.bool(smooth.unwrap_or(true));
 
     let Style {
         stroke,

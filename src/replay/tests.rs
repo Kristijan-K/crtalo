@@ -802,6 +802,7 @@ fn replay_uses_the_same_curve_as_a_staged_svg_stroke() {
         time_ms: &[],
         seed: &e.id,
         natural: false,
+        smooth: true,
     });
     doc.elements.push(e.clone());
     let actual = &plan(&doc, None, None, &Theme::on_paper(None, false))[0].stroke;

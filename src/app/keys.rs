@@ -89,6 +89,8 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.gesture.is_some() {
         if matches!(ev.key, Key::Escape) {
             s.cancel_gesture();
+        } else {
+            s.update_gesture_mods(ev.mods);
         }
         return true;
     }
@@ -664,6 +666,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.run(Command::ToggleSmartSnap, tx);
                 true
             }
+            "g" => {
+                s.run(Command::ToggleHoldToShape, tx);
+                true
+            }
             _ => false,
         },
         Key::Text(c) if alt_only(ev) => match c.to_ascii_lowercase().as_str() {
@@ -906,11 +912,15 @@ impl AppState {
             self.space_held = false;
             self.space_pan = None;
             self.minimap_dragging = false;
+            self.end_stylus_on_focus_loss();
         }
     }
 
     /// A key was released. Releasing Space ends the pan it held. Returns whether it took the key.
     pub fn key_up(&mut self, ev: &KeyEvent) -> bool {
+        if self.gesture.is_some() {
+            self.update_gesture_mods(ev.mods);
+        }
         if matches!(&ev.key, Key::Text(c) if c == " ") {
             self.space_held = false;
             self.space_pan = None;

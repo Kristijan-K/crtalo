@@ -63,6 +63,8 @@ pub struct StrokeInput<'a> {
     pub seed: &'a str,
     /// Recorded by a person: smoothed only, with its own timing and pressure.
     pub natural: bool,
+    /// Whether a recorded stroke is path-smoothed (`true` = Catmull-Rom fit, `false` = raw polyline).
+    pub smooth: bool,
 }
 
 /// One point of a drawn line. `t` is seconds from the start of the stroke and never decreases.
@@ -117,7 +119,9 @@ pub fn ink(input: &StrokeInput) -> InkStroke {
 
 /// How much the fit may move the points it was given.
 fn mode(input: &StrokeInput) -> fit::Mode {
-    if input.natural {
+    if input.natural && !input.smooth {
+        fit::Mode::Raw
+    } else if input.natural {
         fit::Mode::Recorded
     } else if input.hand.is_clean() {
         fit::Mode::Exact
