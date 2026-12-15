@@ -10,6 +10,11 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Added
+
+- **Merging drawings: `crtalo merge OURS THEIRS`.** Merges another drawing into one. When the two share lineage, changes to different parts of an element combine and only the same part asks for a choice. Unrelated drawings are placed beside ours as one framed group, and drawings that match by content merge two-way. `--take ours` or `--take theirs` resolves every conflict, `--separate` forces the placement, `--base FILE` gives the base, `--out FILE` writes the result and `--json` prints the summary. Exit codes: 0 merged, 1 conflicts left (nothing written), 2 error. The merge window and the MCP functions come in later releases; see docs/next/merge-drawings.md.
+- **Lineage data in drawings.** `meta.lineage` (drawing id, fork record, base state, merge history) is part of the file format and is read and kept. Older files and older builds are unaffected; the app starts writing it with Save as in a later release.
+
 ## [0.13.1] - 2026-12-15
 
 ### Added

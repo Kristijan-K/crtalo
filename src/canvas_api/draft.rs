@@ -828,6 +828,17 @@ impl Draft {
         self.document.elements.iter().any(used) || self.base.elements.iter().any(used)
     }
 
+    /// Whether the drawing this one was copied from (or merged with) had this element id. Ids are never
+    /// reused within a lineage, so a deleted element's id is not given to a new one.
+    fn in_lineage(&self, id: &str) -> bool {
+        self.document
+            .meta
+            .lineage
+            .as_ref()
+            .and_then(|l| l.base.as_ref())
+            .is_some_and(|m| m.elements.contains_key(id))
+    }
+
     pub fn new_id(&mut self) -> String {
         loop {
             self.next += 1;
@@ -838,7 +849,7 @@ impl Draft {
             };
             // A group's name is stored in the same word as an element id, so a name a group already
             // holds is not free for an element either.
-            if !self.taken(&id) && !self.group_taken(&id) {
+            if !self.taken(&id) && !self.group_taken(&id) && !self.in_lineage(&id) {
                 return id;
             }
         }
@@ -865,6 +876,15 @@ impl Draft {
         }
         for id in also_taken {
             taken.insert(id.as_str());
+        }
+        if let Some(manifest) = self
+            .document
+            .meta
+            .lineage
+            .as_ref()
+            .and_then(|l| l.base.as_ref())
+        {
+            taken.extend(manifest.elements.keys().map(String::as_str));
         }
         let mut made = Vec::with_capacity(count);
         while made.len() < count {
@@ -1851,6 +1871,31 @@ mod tests {
             e
         });
         assert_ne!(shared.new_id(), taken);
+    }
+
+    #[test]
+    fn new_ids_skip_ids_the_drawing_was_copied_with() {
+        // The lineage's base had s1 and s2: a deleted element's id is not given out again, singly or in a batch.
+        let mut d = Document::default();
+        d.meta.lineage = Some(crate::merge::lineage::Lineage {
+            drawing_id: "d_000000000000".into(),
+            base: Some(crate::merge::lineage::Manifest {
+                elements: [
+                    ("s1".to_string(), "x".to_string()),
+                    ("s2".to_string(), "y".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let mut headless = Draft::new(d, 0, Profile::Headless, Mode::Draw);
+        assert_eq!(headless.new_id(), "s3");
+        assert_eq!(
+            headless.reserve_ids(2, &[]),
+            vec!["s4".to_string(), "s5".to_string()]
+        );
     }
 
     #[test]

@@ -31,6 +31,7 @@ mod install;
 #[cfg(target_os = "linux")]
 mod linux_backend;
 mod mcp;
+mod merge;
 mod migrate;
 mod objects;
 mod paths;
@@ -98,6 +99,10 @@ fn main() {
     }
     // Subcommands run before the window or the service starts, so they never need a display.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // A merge reads two drawings and writes one: it starts before any window or service.
+    if let Some(code) = merge::cli::run(&args) {
+        std::process::exit(code);
+    }
     type Subcommand = fn(&[String]) -> Option<Result<(), String>>;
     let subcommands: [(&str, Subcommand); 7] = [
         ("install", install::run_cli),

@@ -1128,6 +1128,7 @@ fn expanded_parts(
         requires: Default::default(),
         version,
         meta: Meta {
+            lineage: None,
             stamp: None,
             title: String::new(),
             grid_size: 16.0,
