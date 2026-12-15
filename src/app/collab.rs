@@ -1571,6 +1571,76 @@ mod tests {
         host_rt.state.stop_collab();
     }
 
+    #[test]
+    fn stopping_a_share_returns_at_once_and_the_guest_still_gets_the_notice() {
+        let (mut host_rt, mut guest_rt) = live_pair();
+        // The guest is connected but not being polled, so it cannot answer the notice in time.
+        let started = Instant::now();
+        host_rt.state.stop_collab();
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_millis(200),
+            "stopping the share waited {took:?}; the UI thread must not wait"
+        );
+        settle(&mut host_rt, &mut guest_rt, |g| g.state.collab.is_ended());
+        assert_eq!(
+            guest_rt.state.collab.ended.as_deref(),
+            Some("Host stopped sharing")
+        );
+        guest_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn an_ai_result_for_an_ended_window_is_refused_and_the_drawing_stays() {
+        use crate::claims::Area;
+        use crate::scene::Patch;
+
+        let (mut host_rt, mut guest_rt) = live_pair();
+        // A job the guest started before the session ended, as a person's run would be.
+        let claim = crate::app::tests::start_job_in(&mut guest_rt.state, "ses_ai", Area::Whole);
+        host_rt.state.stop_collab();
+        settle(&mut host_rt, &mut guest_rt, |g| g.state.collab.is_ended());
+        let before = element_ids(&guest_rt.state.store.document);
+
+        let patch = Patch {
+            base_revision: 0,
+            operation_id: "ai_after_end".into(),
+            summary: "AI result".into(),
+            delete_ids: vec![],
+            upsert_elements: vec![rect("ai_after_end", 300.0, 120.0)],
+            components: None,
+            tokens: None,
+            named_styles: None,
+        };
+        guest_rt
+            .state
+            .tx
+            .send(crate::ai::Event::Finished {
+                session_id: "ses_ai".into(),
+                patch: Some(patch),
+            })
+            .unwrap();
+        guest_rt.update(|s, tx| {
+            s.poll(tx);
+        });
+
+        assert_eq!(
+            guest_rt.state.error.as_deref(),
+            Some(SESSION_ENDED_REFUSAL),
+            "the result is refused with the ended message"
+        );
+        assert_eq!(element_ids(&guest_rt.state.store.document), before);
+        assert!(
+            !guest_rt
+                .state
+                .jobs
+                .iter()
+                .any(|j| j.claim == claim && j.running()),
+            "the refused job is no longer running"
+        );
+        guest_rt.state.stop_collab();
+    }
+
     /// A host with a room, and a guest joined to it and connected.
     fn live_pair() -> (rune::Runtime<AppState>, rune::Runtime<AppState>) {
         let mut host_rt = rt_for(crate::app::tests::state());
