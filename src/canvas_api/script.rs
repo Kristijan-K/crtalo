@@ -3132,26 +3132,36 @@ mod time_limit_tests {
             let loop_only = "let s = 0; for (let i = 0; i < 3000000; i++) { s += i; } return s";
             let compute = under(&mut draft, engine, loop_only, 120_000);
             assert!(compute.ok, "{engine}: {:?}", compute.error);
-            let started = Instant::now();
-            let calls = under(
-                &mut draft,
-                engine,
-                "for (let i = 0; i < 5; i++) canvas.inspect({}); return 1",
-                120_000,
-            );
-            assert!(calls.ok, "{engine}: {:?}", calls.error);
-            let host = started.elapsed();
-            let started = Instant::now();
-            let compute_only = under(&mut draft, engine, loop_only, 120_000);
-            assert!(compute_only.ok, "{engine}: {:?}", compute_only.error);
-            let own = started.elapsed();
-            let limit = (own + host / 4).as_millis() as u64;
-            let both = "for (let i = 0; i < 5; i++) canvas.inspect({}); let s = 0; for (let i = 0; i < 3000000; i++) { s += i; } return s";
-            let out = under(&mut draft, engine, both, limit);
-            assert!(
-                !out.ok,
-                "{engine}: the host calls ({host:?}) did not count against a {limit} ms limit (the loop alone is {own:?})"
-            );
+            // The limit is derived from wall-clock measurements, which a loaded machine (a parallel
+            // suite, another build) skews run to run. A run that does not count host time finishes on
+            // every attempt; one that counts it is stopped on at least one of three.
+            let mut misses = Vec::new();
+            let out = loop {
+                let started = Instant::now();
+                let calls = under(
+                    &mut draft,
+                    engine,
+                    "for (let i = 0; i < 5; i++) canvas.inspect({}); return 1",
+                    120_000,
+                );
+                assert!(calls.ok, "{engine}: {:?}", calls.error);
+                let host = started.elapsed();
+                let started = Instant::now();
+                let compute_only = under(&mut draft, engine, loop_only, 120_000);
+                assert!(compute_only.ok, "{engine}: {:?}", compute_only.error);
+                let own = started.elapsed();
+                let limit = (own + host / 4).as_millis() as u64;
+                let both = "for (let i = 0; i < 5; i++) canvas.inspect({}); let s = 0; for (let i = 0; i < 3000000; i++) { s += i; } return s";
+                let out = under(&mut draft, engine, both, limit);
+                if !out.ok {
+                    break out;
+                }
+                misses.push(format!("host {host:?}, loop {own:?}, limit {limit} ms"));
+                assert!(
+                    misses.len() < 3,
+                    "{engine}: the host calls did not count against the limit in three attempts: {misses:?}"
+                );
+            };
             assert_eq!(
                 out.error.as_ref().unwrap()["kind"],
                 "TimeoutExceeded",

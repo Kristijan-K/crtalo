@@ -4955,7 +4955,7 @@ mod tests {
         }
         let text = serde_json::to_string(&lib).unwrap();
         let report = import_library(&mut doc, &text, ImportConflict::Replace).unwrap();
-        assert_eq!(report.masters_added, [mid.clone()]);
+        assert_eq!(report.masters_added, std::slice::from_ref(&mid));
         assert_eq!(doc.components.len(), 1, "replaced in place, not duplicated");
         let new_first_root = root_in(&doc, &group1);
         assert_eq!(

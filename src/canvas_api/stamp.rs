@@ -810,50 +810,51 @@ mod tests {
         tpl_a.style.stroke = "#ff0000".into();
         let mut tpl_b = Element::new("rect", 100.0, 0.0);
         tpl_b.id = "tpl-b".into();
-        let mut document = Document::default();
-        document.components = vec![ComponentMaster {
-            id: "master-1".into(),
-            name: "Target master".into(),
-            description: String::new(),
-            revision: 1,
-            root_template_id: "tpl-a".into(),
-            size: [140.0, 50.0],
-            elements: vec![tpl_a, tpl_b],
-            ports: vec![
-                ConnectionPort {
-                    name: "out".into(),
-                    template_id: "tpl-a".into(),
-                    at: [1.0, 0.5],
-                },
-                ConnectionPort {
-                    name: "in".into(),
-                    template_id: "tpl-b".into(),
-                    at: [0.0, 0.5],
-                },
-            ],
-            parameters: Vec::new(),
-        }];
-        document.tokens = vec![DesignToken {
-            name: "accent".into(),
-            kind: TokenKind::Color,
-            value: "#0000ff".into(),
-        }];
-        document.named_styles = vec![NamedStyle {
-            id: "style-1".into(),
-            name: "Target style".into(),
-            stroke: Some("#ff0000".into()),
-            fill: Some("$accent".into()),
-            text_color: None,
-            stroke_width: None,
-            corner_radius: None,
-            opacity: None,
-            font_size: None,
-            dash: None,
-            fill_style: None,
-            font: None,
-            align: None,
-        }];
-        document
+        Document {
+            components: vec![ComponentMaster {
+                id: "master-1".into(),
+                name: "Target master".into(),
+                description: String::new(),
+                revision: 1,
+                root_template_id: "tpl-a".into(),
+                size: [140.0, 50.0],
+                elements: vec![tpl_a, tpl_b],
+                ports: vec![
+                    ConnectionPort {
+                        name: "out".into(),
+                        template_id: "tpl-a".into(),
+                        at: [1.0, 0.5],
+                    },
+                    ConnectionPort {
+                        name: "in".into(),
+                        template_id: "tpl-b".into(),
+                        at: [0.0, 0.5],
+                    },
+                ],
+                parameters: Vec::new(),
+            }],
+            tokens: vec![DesignToken {
+                name: "accent".into(),
+                kind: TokenKind::Color,
+                value: "#0000ff".into(),
+            }],
+            named_styles: vec![NamedStyle {
+                id: "style-1".into(),
+                name: "Target style".into(),
+                stroke: Some("#ff0000".into()),
+                fill: Some("$accent".into()),
+                text_color: None,
+                stroke_width: None,
+                corner_radius: None,
+                opacity: None,
+                font_size: None,
+                dash: None,
+                fill_style: None,
+                font: None,
+                align: None,
+            }],
+            ..Document::default()
+        }
     }
 
     /// A stamp file as the old `save` wrote it: ids remapped, links verbatim, no definitions.
