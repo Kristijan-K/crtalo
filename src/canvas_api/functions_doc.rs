@@ -931,7 +931,6 @@ mod tests {
 
     #[test]
     fn every_registry_operation_is_bound_or_exempt_with_a_reason() {
-        let _surface = registry::pin_surface(registry::Surface::Script);
         for entry in registry::ENTRIES {
             if bindings_of(entry).is_empty() {
                 assert!(

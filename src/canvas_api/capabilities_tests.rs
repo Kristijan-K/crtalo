@@ -10,28 +10,27 @@ use serde_json::{Value, json};
 use std::sync::MutexGuard;
 
 /// Holds the scoped-script lock and drives every gate a capability answer
-/// reads (both script forces and the compact force), restoring them all on
-/// drop so a failed assertion cannot poison a parallel test.
+/// reads (both script forces), restoring them on drop so a failed assertion
+/// cannot poison a parallel test.
 struct Gates {
     _lock: MutexGuard<'static, ()>,
 }
 
 impl Gates {
-    fn new(script_on: bool, compact: Option<bool>) -> Self {
+    fn new(script_on: bool) -> Self {
         let lock = super::scoped_script::test_lock();
-        set(script_on, compact);
+        set(script_on);
         Self { _lock: lock }
     }
 
-    fn set(&self, script_on: bool, compact: Option<bool>) {
-        set(script_on, compact);
+    fn set(&self, script_on: bool) {
+        set(script_on);
     }
 }
 
-fn set(script_on: bool, compact: Option<bool>) {
+fn set(script_on: bool) {
     super::script::force_enabled(Some(script_on));
     super::scoped_script::force_scoped_on(Some(script_on));
-    registry::force_compact(compact);
 }
 
 impl Drop for Gates {
@@ -39,7 +38,6 @@ impl Drop for Gates {
         super::script::force_enabled(None);
         super::script::force_engine(None);
         super::scoped_script::force_scoped_on(None);
-        registry::force_compact(None);
     }
 }
 
@@ -65,7 +63,7 @@ fn listed_names(profile: Profile) -> Vec<String> {
 
 #[test]
 fn headless_capabilities_follow_the_scripting_gate_and_the_advertised_list() {
-    let gates = Gates::new(true, Some(false));
+    let gates = Gates::new(true);
     let on = get_caps(Profile::Headless, Mode::Draw);
     assert_eq!(on["profile"], "headless");
     assert_eq!(on["connection_profile"], "headless");
@@ -81,23 +79,10 @@ fn headless_capabilities_follow_the_scripting_gate_and_the_advertised_list() {
         on["script"]["engine"] == "ts",
         "{on}"
     );
-    assert_eq!(on["mcp"]["profile"], "full");
-    assert_eq!(on["mcp"]["tools"], json!(listed_names(Profile::Headless)));
-    assert!(
-        on["mcp"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t == "script"),
-        "{on}"
-    );
-    // Full profile: advertised and full lists are the same list.
-    assert_eq!(
-        on["mcp"]["fingerprint"], on["mcp"]["full_fingerprint"],
-        "{on}"
-    );
+    assert_eq!(on["mcp"]["profile"], "script");
+    assert_eq!(on["mcp"]["tools"], json!(["script"]), "{on}");
 
-    gates.set(false, Some(false));
+    gates.set(false);
     let off = get_caps(Profile::Headless, Mode::Draw);
     assert_eq!(off["script"]["enabled"], false);
     assert_eq!(off["script"]["usable"], false);
@@ -107,26 +92,15 @@ fn headless_capabilities_follow_the_scripting_gate_and_the_advertised_list() {
     assert!(off["script"]["runtime"].is_null(), "{off}");
     assert_eq!(off["script"]["persistent"], false);
     assert_eq!(off["script"]["session_lifetime"], "none");
-    assert_eq!(off["mcp"]["tools"], json!(listed_names(Profile::Headless)));
-    assert!(
-        !off["mcp"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t == "script"),
-        "{off}"
-    );
-    // Both fingerprints follow the scripting gate.
-    assert_ne!(off["mcp"]["fingerprint"], on["mcp"]["fingerprint"]);
-    assert_ne!(
-        off["mcp"]["full_fingerprint"],
-        on["mcp"]["full_fingerprint"]
-    );
+    // Scripting off still lists `script` (calls fail with the reason), so the list and its fingerprint
+    // do not move with the gate.
+    assert_eq!(off["mcp"]["tools"], json!(["script"]), "{off}");
+    assert_eq!(off["mcp"]["fingerprint"], on["mcp"]["fingerprint"]);
 }
 
 #[test]
 fn editor_and_live_capabilities_use_the_scoped_gate_of_this_process() {
-    let gates = Gates::new(true, Some(false));
+    let gates = Gates::new(true);
     let editor = get_caps(Profile::Editor, Mode::Draw);
     assert_eq!(editor["script"]["enabled"], true, "{editor}");
     assert_eq!(editor["script"]["gateway_enabled"], true);
@@ -141,10 +115,10 @@ fn editor_and_live_capabilities_use_the_scoped_gate_of_this_process() {
     assert_eq!(live["script"]["window_enabled"], true);
     assert_eq!(live["script"]["executor"], "window");
     assert!(live["script"]["blocked_by"].is_null(), "{live}");
-    assert_eq!(live["mcp"]["profile"], "full");
-    assert_eq!(live["mcp"]["tools"], json!(listed_names(Profile::Live)));
+    assert_eq!(live["mcp"]["profile"], "script");
+    assert_eq!(live["mcp"]["tools"], json!(["script"]));
 
-    gates.set(false, Some(false));
+    gates.set(false);
     let editor = get_caps(Profile::Editor, Mode::Draw);
     assert_eq!(editor["script"]["enabled"], false, "{editor}");
     assert_eq!(editor["script"]["gateway_enabled"], false);
@@ -161,60 +135,34 @@ fn editor_and_live_capabilities_use_the_scoped_gate_of_this_process() {
 }
 
 #[test]
-fn advertised_fingerprint_changes_for_compact_but_the_full_one_stays_stable() {
-    let gates = Gates::new(true, Some(true));
-    let compact = get_caps(Profile::Headless, Mode::Draw);
-    assert_eq!(compact["mcp"]["profile"], "compact");
-    assert_eq!(compact["mcp"]["compact_requested"], true);
-    // The reported tools are the actually advertised (compact) list.
-    assert_eq!(
-        compact["mcp"]["tools"],
-        json!(listed_names(Profile::Headless)),
-        "{compact}"
-    );
-    assert!(
-        !compact["mcp"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t == "tool_reference"),
-        "tool_reference is no longer advertised: {compact}"
-    );
-    assert_ne!(
-        compact["mcp"]["fingerprint"],
-        compact["mcp"]["full_fingerprint"]
-    );
-
-    gates.set(true, Some(false));
-    let full = get_caps(Profile::Headless, Mode::Draw);
-    assert_eq!(full["mcp"]["profile"], "full");
-    assert_ne!(compact["mcp"]["fingerprint"], full["mcp"]["fingerprint"]);
-    assert_eq!(
-        compact["mcp"]["full_fingerprint"], full["mcp"]["full_fingerprint"],
-        "the full fingerprint must not move with the compact selection"
-    );
-
-    // Without scripting the compact profile cannot take effect: the client
-    // is advertised the full list, and the fingerprints agree again.
-    gates.set(false, Some(true));
-    let fallback = get_caps(Profile::Headless, Mode::Draw);
-    assert_eq!(fallback["mcp"]["profile"], "full", "{fallback}");
-    assert_eq!(fallback["mcp"]["compact_requested"], true);
-    assert_eq!(
-        fallback["mcp"]["fingerprint"],
-        fallback["mcp"]["full_fingerprint"]
-    );
-    assert_eq!(
-        fallback["mcp"]["tools"],
-        json!(listed_names(Profile::Headless))
-    );
+fn the_advertised_list_is_script_alone_on_every_profile_and_gate() {
+    let gates = Gates::new(true);
+    for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
+        let caps = get_caps(profile, Mode::Draw);
+        assert_eq!(caps["mcp"]["profile"], "script", "{profile:?}");
+        assert_eq!(
+            caps["mcp"]["tools"],
+            json!(["script"]),
+            "{profile:?}: {caps}"
+        );
+        assert_eq!(
+            caps["mcp"]["fingerprint"],
+            json!(expected_hash(&super::tools(profile))),
+            "{profile:?}"
+        );
+        assert!(caps["mcp"].get("full_fingerprint").is_none(), "{caps}");
+        assert!(caps["mcp"].get("compact_requested").is_none(), "{caps}");
+    }
+    gates.set(false);
+    let off = get_caps(Profile::Headless, Mode::Draw);
+    assert_eq!(off["mcp"]["tools"], json!(["script"]), "{off}");
 }
 
 #[test]
 fn fingerprints_match_the_real_tools_list_payloads_without_recursion() {
-    let gates = Gates::new(true, Some(false));
+    let gates = Gates::new(true);
     for script_on in [true, false] {
-        gates.set(script_on, Some(false));
+        gates.set(script_on);
         for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
             // The real payload, through the same RPC shape a client calls.
             let server = super::rpc::Server {
@@ -229,24 +177,13 @@ fn fingerprints_match_the_real_tools_list_payloads_without_recursion() {
             .unwrap();
             let listed = reply["result"]["tools"].clone();
             let expected = expected_hash(listed.as_array().unwrap());
-            let full_expected = expected_hash(&registry::full_tools(profile, false));
             assert_eq!(
                 registry::fingerprint(profile),
                 expected,
                 "{profile:?} script={script_on}"
             );
-            assert_eq!(
-                registry::full_fingerprint(profile),
-                full_expected,
-                "{profile:?}"
-            );
             let caps = get_caps(profile, Mode::Draw);
             assert_eq!(caps["mcp"]["fingerprint"], json!(expected), "{profile:?}");
-            assert_eq!(
-                caps["mcp"]["full_fingerprint"],
-                json!(full_expected),
-                "{profile:?}"
-            );
             assert_eq!(
                 caps["mcp"]["tools"],
                 json!(names_of(listed.as_array().unwrap()))
@@ -262,36 +199,30 @@ fn fingerprints_match_the_real_tools_list_payloads_without_recursion() {
 }
 
 #[test]
-fn tools_digest_changes_with_compact_and_scripting_selection() {
-    let gates = Gates::new(true, Some(true));
-    let compact_on = expected_hash(&super::tools(Profile::Headless));
-    assert_eq!(crate::version::tools_digest(), compact_on);
-    gates.set(true, Some(false));
-    let full_on = expected_hash(&super::tools(Profile::Headless));
-    assert_eq!(crate::version::tools_digest(), full_on);
-    assert_ne!(compact_on, full_on);
-    gates.set(false, Some(false));
-    let full_off = expected_hash(&super::tools(Profile::Headless));
-    assert_eq!(crate::version::tools_digest(), full_off);
-    assert_ne!(full_on, full_off);
-    // The full fingerprint does not move with the compact selection.
-    gates.set(true, Some(true));
-    let compact_full = registry::full_fingerprint(Profile::Headless);
-    gates.set(true, Some(false));
-    assert_eq!(compact_full, registry::full_fingerprint(Profile::Headless));
+fn tools_digest_is_the_script_only_list_whatever_the_gates() {
+    let gates = Gates::new(true);
+    assert_eq!(
+        crate::version::tools_digest(),
+        expected_hash(&super::tools(Profile::Headless))
+    );
+    gates.set(false);
+    assert_eq!(
+        crate::version::tools_digest(),
+        expected_hash(&super::tools(Profile::Headless))
+    );
 }
 
 #[test]
-fn tool_reference_fingerprints_agree_with_capabilities_and_scope_is_complete() {
-    let gates = Gates::new(true, Some(true));
+fn reference_fingerprint_agrees_with_capabilities_and_is_complete() {
+    let gates = Gates::new(true);
     let caps = get_caps(Profile::Headless, Mode::Draw);
     let answer = registry::reference(&[], false).unwrap();
-    assert_eq!(answer["profile"], "compact");
     assert_eq!(answer["fingerprint"], caps["mcp"]["fingerprint"]);
-    assert_eq!(answer["full_fingerprint"], caps["mcp"]["full_fingerprint"]);
     assert_eq!(answer["reference_scope"], "complete");
-    assert_eq!(answer["script_listed"], true);
-    // The reference tools are the complete set, not the compact surface.
+    assert_eq!(answer["script_enabled"], true);
+    assert!(answer.get("profile").is_none(), "{answer}");
+    assert!(answer.get("full_fingerprint").is_none(), "{answer}");
+    // The reference tools are every registered tool's schema, not the one-tool list.
     let reference_names: Vec<String> = answer["tools"]
         .as_array()
         .unwrap()
@@ -300,17 +231,16 @@ fn tool_reference_fingerprints_agree_with_capabilities_and_scope_is_complete() {
         .collect();
     assert_eq!(
         reference_names,
-        names_of(&registry::full_tools(Profile::Headless, true))
+        names_of(&registry::catalogue(Profile::Headless))
     );
     assert_ne!(reference_names, listed_names(Profile::Headless));
 
-    gates.set(false, Some(false));
+    gates.set(false);
     let caps = get_caps(Profile::Headless, Mode::Draw);
     let answer = registry::reference(&[], false).unwrap();
-    assert_eq!(answer["script_listed"], false);
+    assert_eq!(answer["script_enabled"], false);
     assert_eq!(answer["fingerprint"], caps["mcp"]["fingerprint"]);
-    assert_eq!(answer["full_fingerprint"], caps["mcp"]["full_fingerprint"]);
-    // Complete even while script is unlisted: its definition stays readable.
+    // Complete even while scripting is off: the script definition stays readable.
     assert!(
         answer["tools"]
             .as_array()
@@ -323,7 +253,7 @@ fn tool_reference_fingerprints_agree_with_capabilities_and_scope_is_complete() {
 
 #[test]
 fn bound_script_tools_are_reported_separately_from_mode_allowed_tools() {
-    let _gates = Gates::new(true, Some(false));
+    let _gates = Gates::new(true);
     let live_annotate = get_caps(Profile::Live, Mode::Annotate);
     let bound: Vec<&str> = live_annotate["script"]["bound_tools"]
         .as_array()
@@ -393,7 +323,7 @@ fn bound_script_tools_are_reported_separately_from_mode_allowed_tools() {
 
 #[test]
 fn session_lifetime_matches_the_reported_engine_and_executor() {
-    let gates = Gates::new(true, Some(false));
+    let gates = Gates::new(true);
     // Ask for the TS engine; where no runtime exists the honest fallback is
     // the Rust engine with no saved session, and the lifetime must say so.
     super::script::force_engine(Some("ts"));
@@ -416,7 +346,7 @@ fn session_lifetime_matches_the_reported_engine_and_executor() {
             "{profile:?}: {caps}"
         );
     }
-    gates.set(false, Some(false));
+    gates.set(false);
     for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
         let caps = get_caps(profile, Mode::Draw);
         assert_eq!(caps["script"]["engine"], "none", "{profile:?}: {caps}");
@@ -427,16 +357,11 @@ fn session_lifetime_matches_the_reported_engine_and_executor() {
 
 #[test]
 fn gateway_overlay_requires_both_gates_and_advertises_the_gateway_list() {
-    let gates = Gates::new(true, Some(false));
+    let gates = Gates::new(true);
     // The window's own live answer: window on, gateway unknown (null).
     let window_caps = get_caps(Profile::Live, Mode::Draw);
     assert!(window_caps["script"]["gateway_enabled"].is_null());
     let window_engine = window_caps["script"]["engine"].clone();
-    let live_names = window_caps["mcp"]["tools"].clone();
-    assert!(
-        listed_names(Profile::Headless) != names_of(live_names.as_array().unwrap()),
-        "headless and live advertisements must actually differ for this test"
-    );
 
     let mut both = window_caps.clone();
     registry::overlay_live_gateway(&mut both, true);
@@ -459,10 +384,6 @@ fn gateway_overlay_requires_both_gates_and_advertises_the_gateway_list() {
         both["mcp"]["fingerprint"],
         json!(expected_hash(&super::tools(Profile::Headless)))
     );
-    assert_eq!(
-        both["mcp"]["full_fingerprint"],
-        json!(registry::full_fingerprint(Profile::Headless))
-    );
 
     let mut gateway_off = window_caps.clone();
     registry::overlay_live_gateway(&mut gateway_off, false);
@@ -476,7 +397,7 @@ fn gateway_overlay_requires_both_gates_and_advertises_the_gateway_list() {
     );
 
     // Window off: the gateway alone cannot make scripting usable.
-    gates.set(false, Some(false));
+    gates.set(false);
     let window_off_caps = get_caps(Profile::Live, Mode::Draw);
     let mut window_off = window_off_caps.clone();
     registry::overlay_live_gateway(&mut window_off, true);
@@ -501,35 +422,26 @@ fn gateway_overlay_requires_both_gates_and_advertises_the_gateway_list() {
 }
 
 #[test]
-fn gateway_overlay_follows_the_gateway_compact_selection() {
-    let gates = Gates::new(true, Some(true));
-    // Window caps are generated with the window's own (full, live) surface.
+fn gateway_overlay_advertises_the_one_tool_list() {
+    let _gates = Gates::new(true);
+    // Window caps carry the window's own `mcp` block; the overlay replaces it with the gateway's.
     let mut overlaid = get_caps(Profile::Live, Mode::Draw);
     registry::overlay_live_gateway(&mut overlaid, true);
-    assert_eq!(overlaid["mcp"]["profile"], "compact", "{overlaid}");
-    assert_eq!(
-        overlaid["mcp"]["tools"],
-        json!(listed_names(Profile::Headless))
-    );
+    assert_eq!(overlaid["mcp"]["profile"], "script", "{overlaid}");
+    assert_eq!(overlaid["mcp"]["tools"], json!(["script"]));
     assert_eq!(
         overlaid["mcp"]["fingerprint"],
         json!(registry::fingerprint(Profile::Headless))
     );
-    assert_ne!(
-        overlaid["mcp"]["fingerprint"],
-        overlaid["mcp"]["full_fingerprint"]
-    );
-    gates.set(true, Some(false));
-    assert_eq!(
-        overlaid["mcp"]["full_fingerprint"],
-        json!(registry::full_fingerprint(Profile::Headless)),
-        "full stays stable across the gateway's compact selection"
+    assert!(
+        overlaid["mcp"].get("full_fingerprint").is_none(),
+        "{overlaid}"
     );
 }
 
 #[test]
 fn gateway_overlay_answer_rewrites_only_the_text_and_spares_errors() {
-    let _gates = Gates::new(true, Some(false));
+    let _gates = Gates::new(true);
     let window_caps = get_caps(Profile::Live, Mode::Draw);
     let text = json!({"revision": 3, "capabilities": window_caps}).to_string();
     let answer = json!({

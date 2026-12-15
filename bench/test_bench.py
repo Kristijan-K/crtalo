@@ -210,7 +210,7 @@ class DualEngineExamplesTest(unittest.TestCase):
         expectations = json.loads((HERE / "expectations.json").read_text())
         seen = {"engines": [], "expects": [], "updates": []}
 
-        def fake_run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=None, profile=None):
+        def fake_run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=None):
             seen["engines"].append(engine)
             seen["expects"].append(dict(expect))
             return self._record(), []

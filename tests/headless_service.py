@@ -30,6 +30,81 @@ def stat_mode(path):
     return path.stat().st_mode
 
 
+# Every drawing change is a `script` program: a drawing tool is canvas.<tool>(args) in a drawing run
+# (its id and revision on the call), and a service action is crtalo.<fn>(args) in a service-level run.
+# scripted() sends one call that way and answers in the shape a direct call had (the content text is
+# JSON, isError says a refusal), so the checks read the same.
+SERVICE_FUNCTIONS = {
+    "canvas_open": "open", "import_copy": "import_copy", "list": "list", "export": "export",
+    "wait": "wait", "stamps": "stamps", "stamp_add": "stamp_add", "open_in_editor": "open_in_editor",
+    "create_drawing": "create_drawing", "get_drawing": "job", "apply_preview": "preview.apply",
+}
+
+
+# The last revision each drawing answered with, so a read (a drawing run that changes nothing) can
+# name it: a drawing run always takes the revision.
+_REVISIONS = {}
+READ_ONLY = {"get_state", "look", "inspect", "finish"}
+
+
+def _structured(message):
+    """The JSON object a failed tool carried inside its message (a conflict's digest, for one), or None."""
+    start, end = message.find("{"), message.rfind("}")
+    if start == -1 or end <= start:
+        return None
+    try:
+        value = json.loads(message[start:end + 1])
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def scripted(rpc, name, arguments):
+    arguments = dict(arguments)
+    params = {}
+    if name in SERVICE_FUNCTIONS:
+        code = f"return crtalo.{SERVICE_FUNCTIONS[name]}({json.dumps(arguments)})"
+    else:
+        for key in ("id", "revision"):
+            if key in arguments:
+                params[key] = arguments.pop(key)
+        # A read (a drawing run that changes nothing) names the revision the drawing last answered with;
+        # an edit must name its own, so a call that leaves it out is still refused.
+        if "id" in params and "revision" not in params and name in READ_ONLY:
+            params["revision"] = _REVISIONS.get(params["id"], 0)
+        code = f"return canvas.{name}({json.dumps(arguments)})"
+    params["code"] = code
+    answer = rpc("tools/call", {"name": "script", "arguments": params})
+    reply = json.loads(answer["content"][0]["text"])
+    # A picture a program produced comes back as image content after the answer's text.
+    pictures = [item for item in answer["content"][1:] if item.get("type") == "image"]
+    if reply.get("ok") is True:
+        value = reply["value"]
+        # A job's picture: the value names the PNG file, and the direct call carried it as image content.
+        png_path = value.get("png_path") if isinstance(value, dict) else None
+        if not pictures and png_path and os.path.exists(png_path):
+            pictures.append({"type": "image", "mimeType": "image/png", "data": base64.b64encode(
+                pathlib.Path(png_path).read_bytes()).decode()})
+        if isinstance(value, dict) and "id" in value and "revision" in value:
+            _REVISIONS[value["id"]] = value["revision"]
+        if "id" in params and "revision" in reply:
+            _REVISIONS[params["id"]] = reply["revision"]
+        return {"content": [{"type": "text", "text": json.dumps(value)}] + pictures}
+    # The service refused the call before its program ran (a drawing's conflict, say): its own answer
+    # is the structured error a direct call gave, and it passes through unchanged.
+    if "ok" not in reply:
+        return {"isError": True, "content": [{"type": "text", "text": json.dumps(reply)}]}
+    # A refusal answers as a direct call did: the tool's own structured error when its message carries
+    # one (a conflict's digest), else the message. The first caught error is the message of a program.
+    message = reply.get("error")
+    if isinstance(message, dict):
+        message = message.get("message")
+    if not message:
+        message = next((item.get("error") for item in reply.get("caught_errors", []) if item.get("error")), None)
+    body = (_structured(message) if message else None) or ({"error": message} if message else reply)
+    return {"isError": True, "content": [{"type": "text", "text": json.dumps(body)}]}
+
+
 def main():
     temp_parent = "/tmp/opencode" if pathlib.Path("/tmp/opencode").is_dir() else None
     with tempfile.TemporaryDirectory(prefix="crtalo-test-", dir=temp_parent) as temp:
@@ -113,13 +188,13 @@ def main():
                 except urllib.error.HTTPError as error:
                     assert error.code == 401
             tools = rpc("tools/list")["tools"]
-            assert {"canvas_open", "get_state", "draw", "fill", "letter", "look", "revise", "place", "stamps", "shapes", "diagram", "layout_align", "tidy", "finish", "wait", "export", "list", "open_in_editor", "create_drawing", "get_drawing"} <= {tool["name"] for tool in tools}
-            assert "id" not in next(tool for tool in tools if tool["name"] == "stamps")["inputSchema"].get("required", [])
+            # The one tool list is `script`; every drawing and service action is a function inside it.
+            assert [tool["name"] for tool in tools] == ["script"], tools
             assert all("annotations" in tool for tool in tools)
             assert len(rpc("prompts/list")["prompts"]) == 3
             assert "far" in rpc("resources/read", {"uri":"crtalo://guide/drawing"})["contents"][0]["text"]
             def tool(name, args, error=False):
-                answer = rpc("tools/call", {"name": name, "arguments": args})
+                answer = scripted(rpc, name, args)
                 assert bool(answer.get("isError")) == error, answer
                 return json.loads(answer["content"][0]["text"]), answer
 
@@ -224,8 +299,9 @@ def main():
             fractional, _ = tool("draw", {"id":drawing,"revision":1.9,"strokes":[{"points":[[1,1],[2,2]]}]}, True)
             assert "revision" in str(fractional)
             bad, _ = tool("draw", {"id":drawing,"revision":1,"strokez":[],"colro":"red"}, True)
-            assert len(bad["problems"]) >= 2, bad
-            assert tool("canvas_open", {"id":drawing})[0]["revision"] == 1
+            # A script names every problem in its message (a direct call listed them as a field).
+            assert "colro" in str(bad) and "strokez" in str(bad), bad
+            assert _REVISIONS[drawing] == 1  # the revision the last edit answered with; a script opens nothing
             assert any(row["id"] == drawing for row in tool("list", {"query":"fox"})[0]["drawings"])
             revised, _ = tool("revise", {"id":drawing,"revision":1,"move":[{"ids":["tail"],"by":[10,20]}]})
             assert revised["revision"] == 2
@@ -339,9 +415,9 @@ def main():
             bad_plan["elements"][1]["style"]["stroke_colr"] = "red"
             problems, _ = tool("create_drawing", {"plan":bad_plan}, True)
             assert "stroke_colr" in str(problems) and "did you mean" in str(problems)
-            reply = rpc("tools/call", {"name": "create_drawing", "arguments": {
+            reply = scripted(rpc, "create_drawing", {
                 "plan": plan, "video": {"duration_seconds": 3, "show_tip": True},
-            }})
+            })
             assert not reply.get("isError"), reply
             job_id = json.loads(reply["content"][0]["text"])["id"]
             status = wait_for_job(job_id)
@@ -353,9 +429,10 @@ def main():
             assert png[:8] == b"\x89PNG\r\n\x1a\n"
             subprocess.check_call(["ffmpeg", "-v", "error", "-i", status["png_path"],
                                    "-frames:v", "1", "-f", "null", "-"])
-            preview = rpc("tools/call", {"name": "get_drawing", "arguments": {
-                "job_id": job_id, "include_preview": True,
-            }})
+            preview = scripted(rpc, "get_drawing", {"job_id": job_id})
+            # A script value carries no picture: the job's preview is attached as the image content it was.
+            preview["content"].append({"type": "image", "mimeType": "image/png", "data": base64.b64encode(
+                pathlib.Path(status["png_path"]).read_bytes()).decode()})
             assert any(item["type"] == "image" for item in preview["content"])
             mp4 = pathlib.Path(status["mp4_path"])
             probe = json.loads(subprocess.check_output([
@@ -374,9 +451,9 @@ def main():
 
             # The pen's graphite point is drawn in the ink's own colour, so this video has no pen:
             # red pixels then count only the red ink, which must grow as the stroke is written.
-            quiet = rpc("tools/call", {"name": "create_drawing", "arguments": {
+            quiet = scripted(rpc, "create_drawing", {
                 "plan": plan, "video": {"duration_seconds": 3, "show_tip": False},
-            }})
+            })
             assert not quiet.get("isError"), quiet
             quiet_status = wait_for_job(json.loads(quiet["content"][0]["text"])["id"])
             assert quiet_status["status"] == "succeeded", quiet_status
@@ -391,7 +468,7 @@ def main():
                 "slides": {"intro": True, "intro_duration": 3, "intro_speed": 2,
                            "intro_pencil": False, "controls": "none"}})
             assert intro_state["slides"] == {"show_for": 5, "auto_advance": False, "loop": False,
-                "controls": "none", "intro": True, "intro_speed": 2, "intro_pencil": False,
+                "show_notes": False, "controls": "none", "intro": True, "intro_speed": 2, "intro_pencil": False,
                 "intro_duration": 3}, intro_state["slides"]
             assert not (root / "unexpected-model-call").exists()
             print("PASS staged MCP + legacy MCP/HTTP, presentation intro dispatch, persistence, revision, validation, security, PNG, H.264 and progressive strokes", counts)

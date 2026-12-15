@@ -3022,7 +3022,7 @@ mod tests {
     fn inspect_is_offered_in_every_profile_and_mode() {
         let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
-            let names: Vec<String> = super::super::tools(profile)
+            let names: Vec<String> = super::super::registry::catalogue(profile)
                 .iter()
                 .filter_map(|t| t["name"].as_str().map(str::to_owned))
                 .collect();

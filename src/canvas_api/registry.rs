@@ -5,7 +5,7 @@
 //! argument shapes), the draft dispatch in `mod.rs`, the headless service
 //! routing in `headless/dispatch.rs`, the editor/live mode permissions, the
 //! headless `id`/`revision` requirements, the PsychoScript bindings
-//! (`canvas.<tool>`), and membership of the compact MCP profile. Nothing else
+//! (`canvas.<tool>`), and the one-tool MCP list (`script`). Nothing else
 //! keeps an independent tool list: profile lists, mode lists, script tool
 //! lists and the session-tool exemptions are all derived from [`ENTRIES`].
 //!
@@ -47,9 +47,6 @@ pub enum HeadlessRoute {
     Service,
     /// The `script` tool, only while scripting is enabled.
     Script,
-    /// The on-demand full reference (`tool_reference`), served from the
-    /// registry itself.
-    Reference,
     /// Not a headless tool (editor-only tools and the legacy editor tools).
     None,
 }
@@ -117,12 +114,12 @@ pub struct Entry {
     pub modes: u8,
     /// The draft handler, when the tool runs against a draft.
     pub draft: Option<Handler>,
-    /// How the headless service routes it.
+    /// How the headless service routes it. The internal test router (`headless::dispatch::tool`)
+    /// reads it; the service functions route by name in `headless/service_calls.rs`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub headless: HeadlessRoute,
     pub revision: Revision,
     pub script: ScriptBinding,
-    /// Offered by the compact MCP profile (REVIEW section 5E).
-    pub compact: bool,
     /// A legacy editor tool (`canvas_*`): reachable in the editor dispatch
     /// outside the mode lists, never advertised headless.
     pub legacy: bool,
@@ -188,7 +185,7 @@ fn script_entry(_draft: &mut Draft, _args: &Value, _host: &mut dyn Host) -> Outc
 }
 
 /// Every tool, in `tools/list` order. This table is the registry: schemas,
-/// dispatch, permissions, script bindings and the compact profile are all
+/// dispatch, permissions and script bindings are all
 /// derived from it (see the module docs).
 pub const ENTRIES: &[Entry] = &[
     Entry {
@@ -200,7 +197,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Session(SessionKind::Open),
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -212,7 +208,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Session(SessionKind::ImportCopy),
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -224,7 +219,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::ReadOnly,
         script: ScriptBinding::Tool,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -236,7 +230,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -248,7 +241,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -260,7 +252,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -272,7 +263,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -284,7 +274,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -296,7 +285,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::ReadOnly,
         script: ScriptBinding::Tool,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -308,7 +296,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -320,7 +307,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -332,7 +318,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -344,7 +329,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -356,7 +340,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -368,7 +351,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -380,7 +362,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -392,7 +373,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Session(SessionKind::Stamps),
         revision: Revision::Own,
         script: ScriptBinding::Tool,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -410,7 +390,6 @@ pub const ENTRIES: &[Entry] = &[
         // called in a service-level run (SERVICE_FUNCTIONS). The engines get their tool list with every
         // run, so a canvas binding would need no rebuild; the rule is the effect.
         script: ScriptBinding::NotScriptable,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -422,7 +401,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -434,7 +412,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -446,7 +423,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::ReadOnly,
         script: ScriptBinding::Tool,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -458,7 +434,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -470,7 +445,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -482,7 +456,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -495,7 +468,6 @@ pub const ENTRIES: &[Entry] = &[
         revision: Revision::EditOptional,
         // canvas.finish is a check in a headless run and the terminal step of an editor or live run.
         script: ScriptBinding::Tool,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -507,7 +479,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Session(SessionKind::Export),
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -521,7 +492,6 @@ pub const ENTRIES: &[Entry] = &[
         revision: Revision::Own,
         // Reached as crtalo.workspace.<op>(args) in a service-level run (SERVICE_FUNCTIONS), never as canvas.*.
         script: ScriptBinding::NotScriptable,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -533,7 +503,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Session(SessionKind::Wait),
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -545,7 +514,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Session(SessionKind::List),
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -557,7 +525,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Session(SessionKind::OpenInEditor),
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -569,7 +536,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Session(SessionKind::ApplyPreview),
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -581,7 +547,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Service,
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -593,7 +558,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Service,
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: true,
         legacy: false,
     },
     Entry {
@@ -606,7 +570,6 @@ pub const ENTRIES: &[Entry] = &[
         revision: Revision::Edit,
         // Generation is granted by the host: a scoped script reaches it only in the editor agent's run.
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -618,7 +581,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::None,
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -630,7 +592,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::None,
         revision: Revision::Own,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -642,7 +603,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::None,
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: false,
         legacy: true,
     },
     Entry {
@@ -654,7 +614,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::None,
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: false,
         legacy: true,
     },
     Entry {
@@ -666,7 +625,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::None,
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: false,
         legacy: true,
     },
     Entry {
@@ -678,7 +636,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Draft,
         revision: Revision::Edit,
         script: ScriptBinding::Tool,
-        compact: false,
         legacy: false,
     },
     Entry {
@@ -690,21 +647,6 @@ pub const ENTRIES: &[Entry] = &[
         headless: HeadlessRoute::Script,
         revision: Revision::Own,
         script: ScriptBinding::NotScriptable,
-        compact: true,
-        legacy: false,
-    },
-    // Not advertised in any profile: discovery moved into JavaScript (canvas.help, script_checks.rs).
-    // The entry stays so the reference table and the reference answer still describe it.
-    Entry {
-        name: "tool_reference",
-        schema: schema::tool_reference_tool,
-        profiles: &[],
-        modes: 0,
-        draft: None,
-        headless: HeadlessRoute::Reference,
-        revision: Revision::Own,
-        script: ScriptBinding::NotScriptable,
-        compact: false,
         legacy: false,
     },
 ];
@@ -1002,8 +944,8 @@ pub fn find(name: &str) -> Option<&'static Entry> {
     ENTRIES.iter().find(|e| e.name == name)
 }
 
-/// Whether a profile's `tools/list` advertises the entry (before the
-/// compact profile and the scripting gate are applied).
+/// Whether a profile's registry entry advertises the tool (the catalogue
+/// lists it; the MCP `tools/list` is `script` alone).
 pub fn advertised(entry: &Entry, profile: Profile) -> bool {
     entry.profiles.contains(&profile)
 }
@@ -1073,111 +1015,14 @@ pub fn script_callable(name: &str) -> bool {
     script_names().contains(&name) || SCRIPT_EXTRAS.contains(&name) || is_script_function(name)
 }
 
-/// The environment value that picks the MCP surface (see [`Surface`]).
-pub const COMPACT_ENV: &str = "CRTALO_MCP_PROFILE";
-
-/// Which tools a server lists and accepts. `Script`, the default, lists and accepts only `script`:
-/// every drawing action is a JavaScript function inside it (`canvas.<tool>`, `crtalo.<fn>`). `Full`
-/// and `Compact` are the earlier direct surfaces, kept for tests and the bench, reached only by an
-/// explicit `CRTALO_MCP_PROFILE=full` or `compact`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Surface {
-    Script,
-    Compact,
-    Full,
-}
-
-impl Surface {
-    fn key(self) -> u8 {
-        match self {
-            Surface::Script => 0,
-            Surface::Compact => 1,
-            Surface::Full => 2,
-        }
-    }
-}
-
-/// The surface a `CRTALO_MCP_PROFILE` value selects: `full` and `compact` select those, and anything
-/// else (unset, empty, `script`) selects the script-only surface.
-pub fn surface_of(setting: &str) -> Surface {
-    match setting.trim().to_ascii_lowercase().as_str() {
-        "full" => Surface::Full,
-        "compact" => Surface::Compact,
-        _ => Surface::Script,
-    }
-}
-
-#[cfg(not(test))]
-fn surface_setting() -> String {
-    std::env::var(COMPACT_ENV).unwrap_or_default()
-}
-
-#[cfg(test)]
-thread_local! {
-    static FORCED_SURFACE: std::cell::Cell<Option<Surface>> = const { std::cell::Cell::new(None) };
-}
-
-/// Tests: force the surface on this thread (None restores the environment; with neither a forced
-/// surface nor a setting, tests run the full surface the existing suites were written against).
-#[cfg(test)]
-pub fn force_surface(surface: Option<Surface>) {
-    FORCED_SURFACE.with(|f| f.set(surface));
-}
-
-/// Tests: a surface pinned on this thread until the guard is dropped, which then restores the
-/// previous forced choice. The skill validator and the example replays pin the full surface, the
-/// one whose tool list they check.
-#[cfg(test)]
-pub(crate) struct PinnedSurface(Option<Surface>);
-
-#[cfg(test)]
-pub(crate) fn pin_surface(surface: Surface) -> PinnedSurface {
-    let previous = FORCED_SURFACE.with(std::cell::Cell::get);
-    force_surface(Some(surface));
-    PinnedSurface(previous)
-}
-
-#[cfg(test)]
-impl Drop for PinnedSurface {
-    fn drop(&mut self) {
-        force_surface(self.0);
-    }
-}
-
-/// Tests: force the compact setting on this thread (`true` is the compact surface, `false` the full one).
-#[cfg(test)]
-pub fn force_compact(on: Option<bool>) {
-    force_surface(on.map(|on| if on { Surface::Compact } else { Surface::Full }));
-}
-
-#[cfg(test)]
-fn surface_setting() -> String {
-    match FORCED_SURFACE.with(std::cell::Cell::get) {
-        Some(Surface::Compact) => "compact".into(),
-        Some(Surface::Full) => "full".into(),
-        Some(Surface::Script) => "script".into(),
-        None => std::env::var(COMPACT_ENV).unwrap_or_else(|_| "full".into()),
-    }
-}
-
-/// The surface in effect for this process.
-pub fn surface() -> Surface {
-    surface_of(&surface_setting())
-}
-
-/// The compact profile was asked for (`CRTALO_MCP_PROFILE=compact`).
-pub fn compact_requested() -> bool {
-    surface() == Surface::Compact
-}
-
-/// The one tool a script-only server lists and accepts.
+/// The one tool every MCP endpoint lists and accepts: `script`. Every drawing action is a JavaScript
+/// function inside it (`canvas.<tool>(args)`, and `crtalo.<fn>(args)` for the service functions).
 pub const SCRIPT_TOOL: &str = "script";
 
-/// The refusal for a direct tool call on the script-only surface: every name but `script`, including
-/// names a client holds from an earlier cached list. None when the call may proceed (always, on the
-/// full and compact surfaces). The message names the JavaScript form of the call.
+/// The refusal for a direct tool call: every name but `script`, including names a client holds from
+/// an earlier cached list. None for `script`. The message names the JavaScript form of the call.
 pub fn direct_refusal(name: &str) -> Option<String> {
-    if surface() != Surface::Script || name == SCRIPT_TOOL {
+    if name == SCRIPT_TOOL {
         return None;
     }
     let how = match SERVICE_FUNCTIONS.iter().find(|f| f.tool == name) {
@@ -1193,83 +1038,22 @@ pub fn direct_refusal(name: &str) -> Option<String> {
     ))
 }
 
-/// Whether the compact profile is in effect for a profile. It is a headless
-/// scripting surface, so it applies only there, and only while scripting is
-/// on: without `script` the compact list would strand the client with none
-/// of the drawing tools, so it falls back to the full list (the safe
-/// fallback). The full list stays available through `tool_reference`.
-pub fn compact_effective(profile: Profile) -> bool {
-    profile == Profile::Headless && compact_requested() && super::script::enabled()
+/// The tool list every endpoint advertises: `script` alone. It is listed whatever the scripting gate
+/// says: with scripting off a call fails with the reason, and nothing else is offered in its place.
+pub fn tools(profile: Profile) -> Vec<Value> {
+    let entry = find(SCRIPT_TOOL).expect("the script tool is registered");
+    vec![render(entry, profile, (entry.schema)(profile))]
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct BuildOpts {
-    compact: bool,
-    include_script: bool,
-}
-
-/// The editor agent's direct tools: perception plus agent controls. Every edit
-/// goes through the scoped `script` tool instead (the script-first agent), so
-/// no other editing tool is listed directly for the editor profile — they
-/// stay reachable as canvas.<tool> calls inside programs.
-const EDITOR_DIRECT: &[&str] = &[
-    "get_state",
-    "look",
-    "inspect",
-    "finish",
-    "generate_image",
-    "read_skill",
-    "set_mode",
-];
-
-/// Whether the `script` tool is listed for this profile in this process:
-/// headless and the editor and live agents each follow their own gate, and both are on by
-/// default: an explicit off value of CRTALO_SCRIPT turns them off.
-pub fn script_listed(profile: Profile) -> bool {
-    match profile {
-        Profile::Headless => super::script::enabled(),
-        Profile::Editor | Profile::Live => super::scoped_script::agent_enabled(),
-    }
-}
-
-fn build(profile: Profile, opts: BuildOpts) -> Vec<Value> {
-    let mut out = Vec::new();
-    // Script-first is only a narrowing while the script tool is listed: with
-    // CRTALO_SCRIPT set to an explicit off value the editor would otherwise
-    // advertise zero editing tools (direct edits stripped, script gated off),
-    // stranding Ask AI. Fall back to the full advertised surface then, like
-    // the compact headless fallback does.
-    let script_first = profile == Profile::Editor && opts.include_script;
-    for entry in ENTRIES {
-        if !advertised(entry, profile) {
-            continue;
-        }
-        // The editor agent is script-first: it lists only perception and agent
-        // controls directly, and every edit goes through the scoped `script`
-        // tool as canvas.<tool> calls. The `script` entry itself still passes
-        // through its gate below.
-        if script_first
-            && !EDITOR_DIRECT.contains(&entry.name)
-            && !matches!(entry.headless, HeadlessRoute::Script)
-        {
-            continue;
-        }
-        let gated = match entry.headless {
-            // The script tool is listed only while scripting is on.
-            HeadlessRoute::Script => !opts.include_script,
-            // The reference tool is listed only in the compact profile: in
-            // the full profile `tools/list` already is the reference.
-            HeadlessRoute::Reference => !opts.compact,
-            _ => false,
-        };
-        if gated || (opts.compact && !entry.compact) {
-            continue;
-        }
-        let def = (entry.schema)(profile);
-        debug_assert_eq!(def.name, entry.name, "schema builder for {}", entry.name);
-        out.push(render(entry, profile, def));
-    }
-    out
+/// Every registered tool a profile knows, with its full schema, in registry order. No MCP list shows
+/// it: `canvas.help` reads it from inside a program, and the skill generator and the tests read the
+/// argument shapes from it.
+pub fn catalogue(profile: Profile) -> Vec<Value> {
+    ENTRIES
+        .iter()
+        .filter(|e| advertised(e, profile))
+        .map(|e| render(e, profile, (e.schema)(profile)))
+        .collect()
 }
 
 fn render(entry: &Entry, profile: Profile, mut def: ToolDef) -> Value {
@@ -1320,120 +1104,17 @@ fn render(entry: &Entry, profile: Profile, mut def: ToolDef) -> Value {
     })
 }
 
-/// MCP tool definitions for one server, with the compact profile applied
-/// when it is in effect for the headless server.
-pub fn tools(profile: Profile) -> Vec<Value> {
-    if surface() == Surface::Script {
-        // One tool, always: with scripting off it still lists, and every call fails closed.
-        let entry = find(SCRIPT_TOOL).expect("the script tool is registered");
-        return vec![render(entry, profile, (entry.schema)(profile))];
-    }
-    build(
-        profile,
-        BuildOpts {
-            compact: compact_effective(profile),
-            include_script: script_listed(profile),
-        },
-    )
-}
-
-/// The full (never compact) tool definitions for a profile, as `tools/list`
-/// would show them with the compact profile off. [`full_fingerprint`] and the
-/// `tool_reference` discovery tool are built from these, so they stay stable
-/// whatever surface the client was offered. `include_script` adds the
-/// script tool's definition even while scripting is off, for a complete
-/// reference.
-pub fn full_tools(profile: Profile, include_script: bool) -> Vec<Value> {
-    build(
-        profile,
-        BuildOpts {
-            compact: false,
-            include_script: include_script || script_listed(profile),
-        },
-    )
-}
-
-/// The sha256 of one `tools/list` result, `{"tools": [...]}`, as canonical
-/// JSON (object keys sorted at every level), hex encoded. This is the whole
-/// fingerprint computation: callers pass the exact list a server advertises
-/// (see [`tools`]) or the full list (see [`full_tools`]), never a capabilities
-/// payload, so digesting cannot recurse into capability discovery.
+/// The sha256 of one `tools/list` result, `{"tools": [...]}`, as canonical JSON (object keys sorted at
+/// every level), hex encoded. Callers pass the exact list an endpoint advertises (see [`tools`]).
 fn hash_tools(list: &[Value]) -> String {
     let result = json!({"tools": list});
     crate::version::sha256_hex(&crate::version::canonical_json(&result))
 }
 
-/// The fingerprint of the tool list a profile's server actually advertises
-/// right now: the compact list while the compact profile is in effect for
-/// the headless server, the full list otherwise, with the `script` tool
-/// present exactly while scripting is enabled for that profile's process.
-/// A full/compact switch and a scripting flip therefore change it, which is
-/// what a client caching `tools/list` needs. Clients compare it with the
-/// fingerprint in `get_state` capabilities to detect a stale cached list.
+/// The fingerprint of the list an endpoint advertises: the one-tool `script` list. A client caching
+/// `tools/list` compares it with `capabilities.mcp.fingerprint` to detect a stale list.
 pub fn fingerprint(profile: Profile) -> String {
-    list_facts(profile).advertised_hash.clone()
-}
-
-/// The fingerprint of a profile's full (never compact) advertised list. It
-/// stays stable across the compact selection, so it identifies the complete
-/// tool surface a compact client reaches through `tool_reference` and
-/// `script`; it still follows the scripting gate, because the full list
-/// itself lists `script` only while scripting is on.
-pub fn full_fingerprint(profile: Profile) -> String {
-    list_facts(profile).full_hash.clone()
-}
-
-/// The advertised/full names and hashes of one profile's tool lists, cached
-/// behind the gates that decide them (compact in effect, scripting on for
-/// the list builders). Building every schema and hashing the ~66 KB result
-/// on each `get_state` would make capability discovery in a polling loop
-/// re-serialize the whole tool surface every call; the builders are pure
-/// functions of the profile, so keying on the gate outcomes is exact, test
-/// forces included. `tools()` itself always builds a fresh list.
-#[derive(Clone)]
-struct ListFacts {
-    advertised_names: Vec<String>,
-    advertised_hash: String,
-    full_hash: String,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct FactsKey {
-    profile: u8,
-    surface: u8,
-    script: bool,
-}
-
-fn list_facts(profile: Profile) -> ListFacts {
-    use std::collections::HashMap;
-    use std::sync::{Mutex, OnceLock};
-    static CACHE: OnceLock<Mutex<HashMap<FactsKey, ListFacts>>> = OnceLock::new();
-    let key = FactsKey {
-        profile: match profile {
-            Profile::Headless => 0,
-            Profile::Editor => 1,
-            Profile::Live => 2,
-        },
-        surface: surface().key(),
-        script: script_listed(profile),
-    };
-    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
-    if let Ok(held) = cache.lock()
-        && let Some(facts) = held.get(&key)
-    {
-        return facts.clone();
-    }
-    let advertised = tools(profile);
-    let full = full_tools(profile, false);
-    let facts = ListFacts {
-        advertised_hash: hash_tools(&advertised),
-        full_hash: hash_tools(&full),
-        advertised_names: tool_names(&advertised),
-    };
-    if let Ok(mut held) = cache.lock() {
-        held.insert(key, facts.clone());
-    }
-    facts
+    hash_tools(&tools(profile))
 }
 
 /// The names of one built tool list, in `tools/list` order.
@@ -1441,6 +1122,16 @@ fn tool_names(list: &[Value]) -> Vec<String> {
     list.iter()
         .filter_map(|t| t["name"].as_str().map(str::to_owned))
         .collect()
+}
+
+/// The `capabilities.mcp` block for an endpoint: the list it advertises, its fingerprint and names.
+fn mcp_block(profile: Profile) -> Value {
+    let advertised = tools(profile);
+    json!({
+        "profile": SCRIPT_TOOL,
+        "fingerprint": hash_tools(&advertised),
+        "tools": tool_names(&advertised),
+    })
 }
 
 /// How long the TypeScript engine's saved session (its top-level
@@ -1462,7 +1153,7 @@ fn session_lifetime(profile: Profile, engine: &str) -> &'static str {
 /// The bound script tools a direct call may actually make in this profile
 /// and mode: the engine bindings ([`engine_tool_names`]) narrowed by the
 /// same gates `call` applies. A headless draft offers every registered tool
-/// (the compact profile gates the MCP surface, not inner script calls), an
+/// (the MCP list gates nothing inside a program), an
 /// editor run offers its advertised tools in any mode, and a live run offers
 /// only its working mode's list — so in live annotate, say, `canvas.picture`
 /// is bound but refused. `erase` goes through `revise`.
@@ -1495,8 +1186,7 @@ pub fn script_allowed_tools(profile: Profile, mode: Mode) -> Vec<&'static str> {
 }
 
 /// The capability discovery `get_state` reports: the build version, the
-/// effective profile and compact state, the advertised tool-list
-/// fingerprints, the scripting surface (enabled, effective engine, runtime,
+/// profile, the advertised tool-list fingerprint, the scripting surface (enabled, effective engine, runtime,
 /// persistence and limits) and the drawing limits a client needs to plan
 /// calls. Everything here is read from the registry and the script limits,
 /// never restated.
@@ -1528,8 +1218,7 @@ pub fn capabilities(profile: Profile, mode: Mode) -> Value {
     // executes in the service process; an editor or live run executes
     // through the scoped runner in this (window/editor) process, whose agent
     // gate is scoped_script::agent_enabled (on by default, explicit off to
-    // disable) — the same gate script_listed uses, so capabilities and the
-    // advertised tool list agree.
+    // disable), the same gate the script tool's answer reads.
     let (gateway_enabled, window_enabled, executor, executor_on): (
         Option<bool>,
         Option<bool>,
@@ -1576,23 +1265,12 @@ pub fn capabilities(profile: Profile, mode: Mode) -> Value {
         None
     };
     let timing = super::script_ts::Timing::standard();
-    // Names and hashes come from the cached list facts: the fingerprint must
-    // stay a digest of the real `tools/list` payload, with no detour through
-    // capabilities (which would recurse), and a polling client must not make
-    // every `get_state` rebuild and rehash the whole tool surface.
-    let facts = list_facts(profile);
     json!({
         "version": crate::version::VERSION,
         "profile": profile_name,
         "connection_profile": profile_name,
         "mode": mode.name(),
-        "mcp": {
-            "profile": mcp_profile(profile),
-            "compact_requested": compact_requested(),
-            "fingerprint": facts.advertised_hash,
-            "full_fingerprint": facts.full_hash,
-            "tools": facts.advertised_names,
-        },
+        "mcp": mcp_block(profile),
         "script": {
             "enabled": usable,
             "usable": usable,
@@ -1635,15 +1313,6 @@ pub fn capabilities(profile: Profile, mode: Mode) -> Value {
     })
 }
 
-/// The `mcp.profile` a capabilities answer names: the surface, with the compact fallback applied.
-fn mcp_profile(profile: Profile) -> &'static str {
-    match surface() {
-        Surface::Script => "script",
-        _ if compact_effective(profile) => "compact",
-        _ => "full",
-    }
-}
-
 /// Every JavaScript function a program has, by its namespace, derived from the registry: `canvas`
 /// (the bound tools and shorthands), `layout` (the geometry helpers) and `crtalo` (the services).
 pub fn script_functions() -> Value {
@@ -1668,8 +1337,7 @@ pub fn script_functions() -> Value {
 /// scripting is off in the service process. This overlay fills in
 /// `script.gateway_enabled` from the gateway process, recomputes the
 /// end-to-end `enabled`/`usable` (both gates) and `blocked_by`, and replaces
-/// `mcp` with the list this client was actually advertised by the gateway
-/// (compact or full, gateway scripting gate), keeping `profile` as the
+/// `mcp` with the one-tool list the gateway advertises, keeping `profile` as the
 /// draft's (`live`) and recording `connection_profile: "headless"`.
 /// `engine`, `runtime` and `session_lifetime` are left as the window
 /// computed them: the window is the executor, in whichever engine it would
@@ -1677,15 +1345,8 @@ pub fn script_functions() -> Value {
 pub fn overlay_live_gateway(caps: &mut Value, gateway_enabled: bool) {
     let window_enabled = caps["script"]["window_enabled"].as_bool().unwrap_or(false);
     let usable = gateway_enabled && window_enabled;
-    let facts = list_facts(Profile::Headless);
     caps["connection_profile"] = json!("headless");
-    caps["mcp"] = json!({
-        "profile": mcp_profile(Profile::Headless),
-        "compact_requested": compact_requested(),
-        "fingerprint": facts.advertised_hash,
-        "full_fingerprint": facts.full_hash,
-        "tools": facts.advertised_names,
-    });
+    caps["mcp"] = mcp_block(Profile::Headless);
     let Some(script) = caps["script"].as_object_mut() else {
         return;
     };
@@ -1739,13 +1400,11 @@ pub fn overlay_live_gateway_answer(answer: Value, gateway_enabled: bool) -> Valu
 }
 
 /// The generated reference tables: one row per registered tool (profiles,
-/// revision contract, script binding, compact membership) and the script
-/// bindings. `docs/features/registry.md` carries this table, and a test
+/// revision contract, script binding) and the script bindings. `docs/features/registry.md` carries this table, and a test
 /// holds the two together.
 pub fn reference_markdown() -> String {
-    let mut out = String::from(
-        "| Tool | Profiles | Revision (headless) | Script | Compact |\n|---|---|---|---|---|\n",
-    );
+    let mut out =
+        String::from("| Tool | Profiles | Revision (headless) | Script |\n|---|---|---|---|\n");
     for entry in ENTRIES {
         let profiles: Vec<&str> = entry
             .profiles
@@ -1767,12 +1426,11 @@ pub fn reference_markdown() -> String {
             ScriptBinding::NotScriptable => "-",
         };
         out.push_str(&format!(
-            "| `{}` | {} | {} | {} | {} |\n",
+            "| `{}` | {} | {} | {} |\n",
             entry.name,
             profiles.join(", "),
             revision,
             script,
-            if entry.compact { "yes" } else { "-" },
         ));
     }
     out.push_str("\nScript extras (not MCP tools): ");
@@ -1787,12 +1445,11 @@ pub fn reference_markdown() -> String {
     out
 }
 
-/// The full reference answer for the `tool_reference` discovery tool: the
-/// complete tool definitions (nested schemas included) for the headless
-/// server, optionally narrowed to `names`, plus the registry tables. Built
-/// from the registry at call time, so it can never lag the advertised list.
+/// The reference answer `canvas.help` reads from inside a program: the complete tool definitions
+/// (nested schemas included) for the headless server, optionally narrowed to `names`, plus the
+/// registry tables. Built from the registry at call time, so it can never lag the registry.
 pub fn reference(names: &[&str], markdown: bool) -> Result<Value, String> {
-    let all = full_tools(Profile::Headless, true);
+    let all = catalogue(Profile::Headless);
     let known: Vec<&str> = all.iter().filter_map(|t| t["name"].as_str()).collect();
     for name in names {
         if !known.contains(name) {
@@ -1806,18 +1463,10 @@ pub fn reference(names: &[&str], markdown: bool) -> Result<Value, String> {
         .into_iter()
         .filter(|t| names.is_empty() || names.contains(&t["name"].as_str().unwrap_or("")))
         .collect();
-    // `tools` is the complete reference (the script definition is included
-    // even while scripting is off, so it is readable before enabling it);
-    // the two fingerprints name the lists a client can compare against:
-    // `fingerprint` is the actually advertised list (the same value as
-    // capabilities' `mcp.fingerprint` for this connection), and
-    // `full_fingerprint` the full non-compact advertised list.
     let mut answer = json!({
-        "profile": if compact_effective(Profile::Headless) { "compact" } else { "full" },
         "fingerprint": fingerprint(Profile::Headless),
-        "full_fingerprint": full_fingerprint(Profile::Headless),
         "reference_scope": "complete",
-        "script_listed": super::script::enabled(),
+        "script_enabled": super::script::enabled(),
         "tools": tools,
         "script": {
             "api_version": super::script::SCRIPT_API_VERSION,
@@ -1949,7 +1598,6 @@ mod tests {
             "script",
             "read_skill",
             "apply_preview",
-            "tool_reference",
             "stamp_add",
         ] {
             assert!(
@@ -1961,113 +1609,51 @@ mod tests {
     }
 
     #[test]
-    fn compact_covers_every_headless_tool_directly_or_through_script() {
-        // The compact profile offers the session/job tools directly (they have
-        // no canvas.<tool> form) plus discovery, and every drawing tool it
-        // does not list directly stays reachable as canvas.<tool> in script:
-        // no headless functionality is stranded by the compact list.
-        let compact: Vec<&str> = ENTRIES
-            .iter()
-            .filter(|e| e.compact)
-            .map(|e| e.name)
-            .collect();
-        assert_eq!(
-            compact,
-            [
-                "canvas_open",
-                "import_copy",
-                "get_state",
-                "look",
-                "stamps",
-                "inspect",
-                "finish",
-                "export",
-                "wait",
-                "list",
-                "open_in_editor",
-                "apply_preview",
-                "create_drawing",
-                "get_drawing",
-                "script",
-            ]
-        );
+    fn every_headless_tool_is_reachable_through_script_or_a_service_function() {
+        // The one-tool MCP list offers `script` alone, so every headless tool must be reachable from
+        // a program: as canvas.<tool>, or as the crtalo.<fn> service function that answers it.
         for entry in ENTRIES.iter().filter(|e| advertised(e, Profile::Headless)) {
-            // stamp_add is the known exception: it is neither compact nor scriptable, so a
-            // compact-profile client cannot reach it yet. Making it compact changes the pinned
-            // 16-tool list; making it scriptable rebuilds the TypeScript engine bundle.
-            // A tool a service function answers (crtalo.<name>, SERVICE_FUNCTIONS) is reached through
-            // `script`, which every compact client has: stamp_add is one, and so is workspace.
             let through_service = SERVICE_FUNCTIONS.iter().any(|f| f.tool == entry.name);
             assert!(
-                entry.compact
+                entry.name == SCRIPT_TOOL
                     || script_names().contains(&entry.name)
-                    || entry.name == "stamp_add"
                     || through_service,
-                "{} is neither compact nor scriptable: compact clients cannot reach it",
+                "{} is neither scriptable nor a service function: no program can reach it",
                 entry.name
             );
         }
     }
 
     #[test]
-    fn compact_falls_back_to_full_without_scripting() {
-        super::super::script::force_enabled(Some(false));
-        force_compact(Some(true));
-        assert!(!compact_effective(Profile::Headless));
-        let names: Vec<String> = tools(Profile::Headless)
-            .iter()
-            .map(|t| t["name"].as_str().unwrap().to_owned())
-            .collect();
-        assert!(
-            names.contains(&"draw".to_owned()),
-            "full fallback advertises draw"
-        );
-        assert!(!names.contains(&"tool_reference".to_owned()));
-        force_compact(None);
+    fn the_one_tool_list_is_script_on_every_endpoint_whatever_the_scripting_gate() {
+        for scripting in [Some(true), Some(false)] {
+            super::super::script::force_enabled(scripting);
+            for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
+                let names: Vec<String> = tools(profile)
+                    .iter()
+                    .map(|t| t["name"].as_str().unwrap().to_owned())
+                    .collect();
+                assert_eq!(
+                    names,
+                    ["script"],
+                    "{profile:?} with scripting {scripting:?}"
+                );
+                assert_eq!(fingerprint(profile).len(), 64);
+            }
+        }
         super::super::script::force_enabled(None);
     }
 
     #[test]
-    fn compact_advertises_only_its_surface_and_changes_the_advertised_fingerprint() {
-        super::super::script::force_enabled(Some(true));
-        force_compact(Some(true));
-        let names: Vec<String> = tools(Profile::Headless)
+    fn catalogue_keeps_every_tools_full_schema_for_the_reference() {
+        let names: Vec<String> = catalogue(Profile::Headless)
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_owned())
             .collect();
-        assert_eq!(names.len(), 15, "{names:?}");
-        assert!(!names.contains(&"tool_reference".to_owned()), "{names:?}");
-        for expected in [
-            "canvas_open",
-            "import_copy",
-            "get_state",
-            "script",
-            "look",
-            "stamps",
-            "inspect",
-            "finish",
-            "export",
-            "wait",
-            "list",
-            "open_in_editor",
-            "apply_preview",
-            "create_drawing",
-            "get_drawing",
-        ] {
-            assert!(names.contains(&expected.to_owned()), "{expected}");
+        for expected in ["draw", "revise", "canvas_open", "script"] {
+            assert!(names.contains(&expected.to_owned()), "{expected} missing");
         }
-        // The advertised fingerprint follows the compact selection (a cached
-        // full list must not survive the switch), while the full fingerprint
-        // stays stable across it.
-        let compact_fp = fingerprint(Profile::Headless);
-        let compact_full = full_fingerprint(Profile::Headless);
-        assert_ne!(compact_fp, compact_full);
-        force_compact(Some(false));
-        assert_ne!(compact_fp, fingerprint(Profile::Headless));
-        assert_eq!(compact_full, full_fingerprint(Profile::Headless));
-        assert_eq!(compact_fp.len(), 64);
-        force_compact(None);
-        super::super::script::force_enabled(None);
+        assert!(!names.contains(&"tool_reference".to_owned()), "{names:?}");
     }
 
     #[test]
@@ -2118,7 +1704,7 @@ mod tests {
         let caps = capabilities(Profile::Headless, M::Draw);
         assert_eq!(caps["version"], crate::version::VERSION);
         assert_eq!(caps["profile"], "headless");
-        assert_eq!(caps["mcp"]["profile"], "full");
+        assert_eq!(caps["mcp"]["profile"], "script");
         assert_eq!(caps["mcp"]["fingerprint"].as_str().unwrap().len(), 64);
         assert_eq!(
             caps["script"]["api_version"].as_u64(),
@@ -2128,7 +1714,6 @@ mod tests {
         assert_eq!(caps["script"]["gateway_enabled"], true);
         assert!(caps["script"]["window_enabled"].is_null());
         assert!(caps["script"]["blocked_by"].is_null());
-        assert_eq!(caps["mcp"]["full_fingerprint"].as_str().unwrap().len(), 64);
         assert_eq!(
             caps["limits"]["script_calls"].as_u64(),
             Some(super::super::script::MAX_CALLS as u64)
@@ -2142,7 +1727,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|t| t == "draw")
+                .any(|t| t == "script")
         );
         super::super::script::force_enabled(None);
         // Editor scripting is the scoped runner's gate in this process;
@@ -2242,15 +1827,8 @@ mod tests {
 
     #[test]
     fn the_script_only_surface_refuses_every_direct_name_but_script() {
-        force_surface(Some(Surface::Script));
         assert!(direct_refusal("script").is_none());
-        for name in [
-            "draw",
-            "canvas_open",
-            "get_drawing",
-            "tool_reference",
-            "canvas_apply_patch",
-        ] {
+        for name in ["draw", "canvas_open", "get_drawing", "canvas_apply_patch"] {
             let message = direct_refusal(name).unwrap_or_else(|| panic!("{name} allowed"));
             assert!(message.starts_with("Crtalo is script-only"), "{message}");
         }
@@ -2258,10 +1836,5 @@ mod tests {
         assert!(open.contains("crtalo.open(args)"), "{open}");
         let draw = direct_refusal("draw").unwrap();
         assert!(draw.contains("canvas.draw(args)"), "{draw}");
-        force_surface(None);
-        assert!(
-            direct_refusal("draw").is_none(),
-            "the full test surface offers direct tools"
-        );
     }
 }

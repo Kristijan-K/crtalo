@@ -4,7 +4,6 @@
 //! agent's revision stale. Service-level through the MCP entry point, on both engines.
 use super::super::Service;
 use super::script_tx::{SCRIPT_GENERATION, SCRIPT_JOURNAL, SCRIPT_MEMORY};
-use crate::canvas_api::registry::{self, Surface};
 use crate::canvas_api::script;
 use serde_json::{Value, json};
 use std::fs;
@@ -98,7 +97,6 @@ fn on_each_engine(body: impl Fn(&str)) {
 
 #[test]
 fn two_reads_in_a_row_keep_the_revision() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("two-reads");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -113,12 +111,10 @@ fn two_reads_in_a_row_keep_the_revision() {
         // The write made with the revision the reads named still lands, and moves it by one.
         assert_eq!(write_one(&s, &id, written, "b"), written + 1, "{engine}");
     });
-    registry::force_surface(None);
 }
 
 #[test]
 fn a_read_after_a_write_keeps_the_writes_revision() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("read-after-write");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -133,12 +129,10 @@ fn a_read_after_a_write_keeps_the_writes_revision() {
         assert_eq!(read["revision"], written, "{engine}: {read}");
         assert_eq!(read["value"], json!(["rect", ["a"]]), "{engine}: {read}");
     });
-    registry::force_surface(None);
 }
 
 #[test]
 fn a_read_that_sets_memory_keeps_the_revision_and_survives_a_fresh_service() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("memory-read");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -164,12 +158,10 @@ fn a_read_that_sets_memory_keeps_the_revision_and_survives_a_fresh_service() {
         .unwrap();
         assert!(saved.contains("\"kept\""), "{engine}: memory is on disk");
     });
-    registry::force_surface(None);
 }
 
 #[test]
 fn a_typescript_declaration_made_in_a_read_survives() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("declaration-read");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -191,12 +183,10 @@ fn a_typescript_declaration_made_in_a_read_survives() {
         assert_eq!(later["value"], 42, "{engine}: {later}");
         assert_eq!(later["revision"], written, "{engine}: {later}");
     });
-    registry::force_surface(None);
 }
 
 #[test]
 fn a_write_still_moves_the_revision_by_exactly_one() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("writes-move");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -220,12 +210,10 @@ fn a_write_still_moves_the_revision_by_exactly_one() {
         );
         assert_eq!(both["revision"], one + 2, "{engine}: {both}");
     });
-    registry::force_surface(None);
 }
 
 #[test]
 fn a_run_with_only_a_caught_refused_call_keeps_the_revision() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("caught-refusal");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -240,12 +228,10 @@ fn a_run_with_only_a_caught_refused_call_keeps_the_revision() {
         assert_eq!(answer["revision"], written, "{engine}: {answer}");
         assert_eq!(answer["value"], json!([1, ["a"]]), "{engine}: {answer}");
     });
-    registry::force_surface(None);
 }
 
 #[test]
 fn a_second_agents_write_with_the_revision_it_read_before_another_agents_read_succeeds() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("two-agents");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -266,12 +252,10 @@ fn a_second_agents_write_with_the_revision_it_read_before_another_agents_read_su
         assert!(!error && answer["ok"] == true, "{engine}: {answer}");
         assert_eq!(answer["revision"], current + 1, "{engine}: {answer}");
     });
-    registry::force_surface(None);
 }
 
 #[test]
 fn a_preview_with_a_read_in_between_applies_on_both_engines() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("preview-read");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -301,12 +285,10 @@ fn a_preview_with_a_read_in_between_applies_on_both_engines() {
             "{engine}: {applied}"
         );
     });
-    registry::force_surface(None);
 }
 
 #[test]
 fn a_sidecar_only_run_leaves_no_journal_behind() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("no-journal");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -316,12 +298,10 @@ fn a_sidecar_only_run_leaves_no_journal_behind() {
         let folder = super::persistence::dir(&s, &id).unwrap();
         assert!(!folder.join(SCRIPT_JOURNAL).exists(), "{engine}");
     });
-    registry::force_surface(None);
 }
 
 #[test]
 fn a_sidecar_only_save_interrupted_at_each_step_recovers_to_one_checkpoint() {
-    registry::force_surface(Some(Surface::Script));
     script::force_enabled(Some(true));
     script::force_engine(Some("rust"));
     let root = scratch("interrupted");
@@ -388,5 +368,4 @@ fn a_sidecar_only_save_interrupted_at_each_step_recovers_to_one_checkpoint() {
     assert_eq!(kept(&s), 5);
     script::force_engine(None);
     script::force_enabled(None);
-    registry::force_surface(None);
 }

@@ -566,11 +566,10 @@ fn a_chat_reaches_the_window_labelled_by_the_agent_that_opened_it() {
         move || {
             tool_as(
                 &service,
-                "canvas_open",
-                &json!({"live":true}),
+                "script",
+                &json!({"code": "return crtalo.open({title: 'Live', live: true})"}),
                 &crate::agents::holder_label(Some("claude-code"), None),
             )
-            .unwrap()
         }
     });
     match bridge.wait_event(Duration::from_secs(5)) {
@@ -827,8 +826,8 @@ fn inspect_is_routed_by_the_service_and_finish_revalidates_it() {
         )
         .unwrap();
     assert_eq!(made["revision"], 1, "{made}");
-    // The direct tool routes through the service (not only canvas_api::call) and
-    // reads the saved drawing, without needing a revision.
+    // The tool routes through the service's internal route (what canvas.<tool> and crtalo.<fn> reach)
+    // and reads the saved drawing, without needing a revision.
     let report = f.call("inspect", json!({})).unwrap();
     let clipped = report["findings"]
         .as_array()
@@ -1318,7 +1317,8 @@ fn interrupted_record_write_preserves_the_exact_file_and_embedded_assets() {
 #[test]
 fn every_advertised_headless_tool_is_routed_and_lists_each_field_once() {
     let f = JobFixture::new();
-    for advertised in crate::canvas_api::tools(crate::canvas_api::Profile::Headless) {
+    // Every registered tool's schema (the catalogue): the one-tool MCP list would test only `script`.
+    for advertised in crate::canvas_api::registry::catalogue(crate::canvas_api::Profile::Headless) {
         let name = advertised["name"].as_str().unwrap();
         let none = Vec::new();
         let required = advertised["inputSchema"]["required"]
@@ -2301,10 +2301,10 @@ fn stamp_add_is_advertised_routed_and_saves_through_the_service() {
     let folder = f.root.join("stamps");
     crate::stamps::set_test_dir(Some(folder.clone()));
     assert!(
-        crate::canvas_api::tools(crate::canvas_api::Profile::Headless)
+        crate::canvas_api::registry::catalogue(crate::canvas_api::Profile::Headless)
             .iter()
             .any(|t| t["name"] == "stamp_add"),
-        "stamp_add is advertised"
+        "stamp_add has a schema"
     );
     f.call(
         "shapes",
@@ -2776,7 +2776,8 @@ fn script_is_listed_and_routed_only_when_enabled() {
     };
     let code = json!({"id": f.id, "revision": 0, "code": "return 1"});
 
-    assert!(entry(false).is_empty());
+    // Listed whether or not scripting is on: the list never moves with the gate.
+    assert_eq!(entry(false).len(), 1);
     // Off, the script tool still routes and fails closed with the reason (never a direct tool instead).
     script::force_enabled(Some(false));
     let refused = tool(&f.service, "script", &code).expect("the script tool routes while off");
@@ -3463,10 +3464,9 @@ fn a_live_get_state_reports_both_scripting_gates_and_the_gateway_advertisement()
             .collect()
     };
 
-    // Both gates on (full gateway profile): usable, and the MCP surface is
-    // the gateway's actual advertisement, not the window's live list.
+    // Both gates on: usable, and the MCP surface is the gateway's actual advertisement (`script`),
+    // not the window's live list.
     script::force_enabled(Some(true));
-    crate::canvas_api::registry::force_compact(Some(false));
     let expected_fp = crate::canvas_api::registry::fingerprint(Profile::Headless);
     let expected_names = gateway_names();
     let caps = state_caps(&service, &id);
@@ -3527,28 +3527,15 @@ fn a_live_get_state_reports_both_scripting_gates_and_the_gateway_advertisement()
     assert_eq!(caps["script"]["blocked_by"], "gateway", "{caps}");
     assert_eq!(caps["script"]["engine"], "none", "{caps}");
 
-    // Compact gateway: the live get_state reports the compact advertisement
-    // the client actually received, with the full fingerprint unchanged.
+    // Scripting on again: the live get_state reports the one-tool list the client received.
     crate::canvas_api::scoped_script::force_scoped_on(Some(true));
     script::force_enabled(Some(true));
-    crate::canvas_api::registry::force_compact(Some(true));
-    let compact_fp = crate::canvas_api::registry::fingerprint(Profile::Headless);
-    let compact_names = gateway_names();
     let caps = state_caps(&service, &id);
-    assert_eq!(caps["mcp"]["profile"], "compact", "{caps}");
-    assert_eq!(caps["mcp"]["fingerprint"], json!(compact_fp), "{caps}");
-    assert_eq!(caps["mcp"]["tools"], json!(compact_names), "{caps}");
+    assert_eq!(caps["mcp"]["profile"], "script", "{caps}");
+    assert_eq!(caps["mcp"]["tools"], json!(["script"]), "{caps}");
+    assert_eq!(caps["mcp"]["fingerprint"], json!(expected_fp), "{caps}");
     assert_eq!(caps["script"]["enabled"], true, "{caps}");
-    crate::canvas_api::registry::force_compact(Some(false));
-    assert_eq!(
-        caps["mcp"]["full_fingerprint"],
-        json!(crate::canvas_api::registry::full_fingerprint(
-            Profile::Headless
-        )),
-        "{caps}"
-    );
 
-    crate::canvas_api::registry::force_compact(None);
     script::force_enabled(None);
     crate::canvas_api::scoped_script::force_scoped_on(None);
     bridge.disable();

@@ -239,16 +239,9 @@ mod place_parity_tests {
                 name: "test",
                 profile,
             };
-            let listed = respond(
-                &server,
-                &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
-                |_| json!({}),
-            )
-            .unwrap();
-            let place = listed["result"]["tools"]
-                .as_array()
-                .unwrap()
-                .iter()
+            // Every registered schema (the advertised list is `script` alone).
+            let place = crate::canvas_api::registry::catalogue(profile)
+                .into_iter()
                 .find(|t| t["name"] == "place")
                 .unwrap();
             let advertised: Vec<String> = place["inputSchema"]["properties"]
@@ -273,7 +266,10 @@ mod place_parity_tests {
                 ("markdown", json!({"markdown": "# Hi"})),
                 ("plain", json!({"markdown": "*x*", "plain": true})),
                 ("stamp", json!({"stamp": "Logo"})),
-                ("stamp", json!({"stamp": "Logo", "colors": {"Colour 1": "#00ff00"}})),
+                (
+                    "stamp",
+                    json!({"stamp": "Logo", "colors": {"Colour 1": "#00ff00"}}),
+                ),
                 ("mermaid", json!({"mermaid": "flowchart LR\nA-->B"})),
                 ("svg", json!({"svg": svg})),
                 ("sql", json!({"sql": "CREATE TABLE users (id INT);"})),

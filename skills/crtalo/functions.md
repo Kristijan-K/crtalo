@@ -53,7 +53,6 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
 | `script` | service | `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list` | see each function's section | see each function's section |
-| `tool_reference` | not bound | not bound: Its reference is canvas.help(), which reads the same schemas from inside a program. Replaced by `canvas.help`. | - | - |
 
 ## canvas: drawing tools
 

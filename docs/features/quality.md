@@ -35,7 +35,7 @@ design).
 
 ## The inspect function
 
-Read-only; available in headless, editor and live runs, in every working mode, as `canvas.inspect(args)` in a script, with the arguments minus `id`/`revision` and no revision spent. Only with the operator's `CRTALO_MCP_PROFILE=compact` (or `full`) is it also listed as a direct tool.
+Read-only; available in headless, editor and live runs, in every working mode, as `canvas.inspect(args)` in a script, with the arguments minus `id`/`revision` and no revision spent.
 
     canvas.inspect({})
     canvas.inspect({limit: 50, offset: 50})
