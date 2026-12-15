@@ -30,8 +30,6 @@ No endpoint lists the full schemas (`registry::catalogue`): `canvas.help()` read
 | `CRTALO_SCRIPT` unset or on | Scripting is on. |
 | `CRTALO_SCRIPT=0`, `false`, `off` or `no` | Scripting is off: `script` is still the only listed tool, and every call fails with that reason. Nothing falls back to direct tools. |
 
-`CRTALO_MCP_PROFILE` is ignored: setting it changes nothing.
-
 ## Capability discovery
 
 Every `get_state` answer includes `capabilities`:

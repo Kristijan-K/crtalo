@@ -22,7 +22,6 @@ Environment variables:
 | `CRTALO_BACKEND=wayland` | Keep native Wayland |
 | `CRTALO_PRESSURE=0` | Turn the stylus backend off (`false`, `no` or `off` do the same). By default a verified pen on XWayland (or X11) is picked up automatically: its pressure varies pen and highlighter stroke width, a firmer press makes a Pencil stroke darker, tilt widens Pencil, and the eraser end erases. The **Pen pressure** switch in Settings → Drawing & input drops pressure and tilt from new strokes, so they keep the tool's uniform width; the backend keeps running |
 | `CRTALO_SCRIPT=0` | Turn scripting off. Scripting is on by default; the off values are `0`, `false`, `off` and `no`. With it off the headless `script` tool still lists, and every call fails with that reason: nothing falls back to direct tools. Ask AI's `script` tool follows the same setting (the editor's Automation panel is hidden in this build) |
-| `CRTALO_MCP_PROFILE` | Ignored. The headless service lists one tool, `script`, whatever this is set to. |
 | `CRTALO_SCRIPT_ENGINE=ts\|rust` | Select the script engine explicitly (default: TS sidecar if Bun 1.4+ or Node 24+ is found, else Rust) |
 | `CRTALO_SCRIPT_RUNTIME=PATH` | Override the JS runtime executable used for the TS script engine |
 
