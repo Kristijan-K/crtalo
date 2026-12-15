@@ -12,7 +12,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
-- **Persistent Live Share links, first part.** `crtalo share create|list|link|pause|resume|renew|rotate|revoke|stop-all` creates and manages links to a drawing, stored under the Crtalo data folder with owner-only permissions. Links expire unless renewed (1, 7 or 30 days; 30 by default). Nothing serves them yet: the service host and joins come in a later change. See `docs/cli.md`.
+- **Persistent Live Share links.** A persistent link lets guests join a drawing whenever the Crtalo service runs, with no window open. `crtalo share create|list|link|pause|resume|renew|rotate|revoke|stop-all` manages them (through the running service when it is up, so live connections end at once). Links expire unless renewed (1, 7 or 30 days; 30 by default). The service keeps one endpoint for all active links and holds each linked drawing only while someone is connected. Window sharing (quick links) is unchanged. See `docs/cli.md` and `docs/next/persistent-share-links.md`.
 
 ## [0.13.1] - 2026-12-15
 

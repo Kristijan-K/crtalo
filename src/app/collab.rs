@@ -272,10 +272,7 @@ impl AppState {
 
     /// Joins an external Live Share link from Open -> External, Ctrl+L, or CLI launch.
     pub fn join_external_link(&mut self, raw_link: &str, display_name: Option<String>) {
-        let decoded = JoinTicket::decode(raw_link).and_then(|link| match link {
-            JoinTicket::Quick(ticket) => Ok(ticket),
-            JoinTicket::Persistent(_) => Err(crate::collab::PERSISTENT_LINK_NOT_YET.to_owned()),
-        });
+        let decoded = JoinTicket::decode(raw_link);
         let ticket = match decoded {
             Ok(t) => t,
             Err(e) => {
@@ -317,7 +314,15 @@ impl AppState {
 
         let guest_assets = Assets::untitled().with_waker_of(&self.assets);
         let primary_folder = guest_assets.folder().to_path_buf();
-        match GuestSession::connect(ticket, name, primary_folder, self.waker.clone()) {
+        let connected = match &ticket {
+            JoinTicket::Quick(ticket) => {
+                GuestSession::connect(ticket.clone(), name, primary_folder, self.waker.clone())
+            }
+            JoinTicket::Persistent(ticket) => {
+                GuestSession::connect_persistent(ticket, name, primary_folder, self.waker.clone())
+            }
+        };
+        match connected {
             Ok(guest) => {
                 self.collab.role = Some(CollabRole::Guest(guest));
                 self.collab.connecting = true;

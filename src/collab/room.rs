@@ -11,7 +11,7 @@ use crate::app::jobs::PALETTE_SIZE;
 use crate::canvas_api::geometry::element_bounds;
 use crate::claims::{Area, Claim, ClaimState, Claims, Holder};
 use crate::scene::Document;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const MAX_OP_LOG: usize = 500;
 
@@ -26,6 +26,8 @@ pub struct HostRoom {
     pub jobs: HashMap<String, RoomAiJob>,
     claim_to_job: HashMap<u64, String>,
     job_to_claim: HashMap<String, u64>,
+    /// Peers that proved ownership of a persistent link. Only these may change access or kick.
+    pub owners: HashSet<String>,
 }
 
 pub struct DisconnectOutcome {
@@ -64,6 +66,7 @@ impl HostRoom {
             jobs: HashMap::new(),
             claim_to_job: HashMap::new(),
             job_to_claim: HashMap::new(),
+            owners: HashSet::new(),
         }
     }
 

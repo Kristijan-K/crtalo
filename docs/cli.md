@@ -42,7 +42,7 @@ Parameterized PsychoScript templates for common diagrams, slides and dashboards.
 
 ## Persistent Live Share links
 
-A persistent link is a `crtalo://join/…` link for one drawing that anyone with it can join while this computer's Crtalo service runs. The design is in [persistent-share-links.md](next/persistent-share-links.md). This is the first part: the records and the commands that manage them. The service does not serve them yet.
+A persistent link is a `crtalo://join/…` link for one drawing that anyone with it can join while this computer's Crtalo service runs. The design is in [persistent-share-links.md](next/persistent-share-links.md). While the Crtalo service runs, these commands go through it, so a pause, revoke or stop drops the guests connected now. With the service stopped they edit the records directly, and the change applies at the next join.
 
 | Command | Effect |
 |---|---|
@@ -55,7 +55,7 @@ A persistent link is a `crtalo://join/…` link for one drawing that anyone with
 | `crtalo share revoke ID` | Delete the link's record and join log |
 | `crtalo share stop-all` | Pause every link at once |
 
-Records live in `share/links/` under the Crtalo data folder, with owner-only permissions. A record that is a symlink, is larger than 64 KiB, or is readable by other users is ignored and reported.
+Records live in `share/links/` under the Crtalo data folder, with owner-only permissions. The service serves active links from one endpoint key in `share/endpoint.key` (see [privacy](privacy.md)). A record that is a symlink, is larger than 64 KiB, or is readable by other users is ignored and reported.
 
 ## Installing, updating and services
 

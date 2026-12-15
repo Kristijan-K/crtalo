@@ -33,6 +33,9 @@ pub enum ControlMsg {
         /// Proves the sender owns a persistent link (the owner's window). Guests leave it out.
         #[serde(default)]
         owner_proof: Option<[u8; 32]>,
+        /// The 32-byte secret of a persistent link (ticket version 2). `secret` stays for quick share.
+        #[serde(default)]
+        secret32: Option<[u8; 32]>,
     },
     /// Host accepts the guest and sends either catch-up ops or a full document snapshot.
     Welcome {
@@ -45,6 +48,12 @@ pub enum ControlMsg {
         catchup: Vec<CommittedOp>,
         peers: Vec<PeerInfo>,
         jobs: Vec<RoomAiJob>,
+        /// The room is a persistent link served by the Crtalo service.
+        #[serde(default)]
+        persistent: bool,
+        /// This guest proved it owns the persistent link (it may change access and kick).
+        #[serde(default)]
+        owner: bool,
     },
     /// Host rejects the handshake (wrong secret, protocol mismatch, etc.).
     Rejected {
@@ -132,6 +141,15 @@ pub enum ControlMsg {
     RoomJobSettled {
         job_id: String,
         status: RemoteJobStatus,
+    },
+
+    /// The owner changes the room's access. The host ignores it from anyone else.
+    SetAccess {
+        access: AccessMode,
+    },
+    /// The owner removes a guest. The host ignores it from anyone else.
+    Kick {
+        peer_id: String,
     },
 
     /// Host kicked this guest.
