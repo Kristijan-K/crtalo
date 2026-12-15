@@ -40,6 +40,23 @@ Parameterized PsychoScript templates for common diagrams, slides and dashboards.
 | `crtalo recipes thumbs [--out DIR]` | Export SVG preview thumbnails for recipes |
 | `crtalo recipes import <FILE>` | Install a user recipe into Crtalo's data folder |
 
+## Persistent Live Share links
+
+A persistent link is a `crtalo://join/…` link for one drawing that anyone with it can join while this computer's Crtalo service runs. The design is in [persistent-share-links.md](next/persistent-share-links.md). This is the first part: the records and the commands that manage them. The service does not serve them yet.
+
+| Command | Effect |
+|---|---|
+| `crtalo share create FILE [--label L] [--view-only\|--edit] [--lifetime 1d\|7d\|30d] [--max-guests N]` | Create a link for the drawing and print it. Defaults: **Can edit**, 30 days, 8 guests. Links expire unless renewed; there is no "never" |
+| `crtalo share list [--json]` | List every link with its state, access, status, expiry and drawing. No secrets are printed |
+| `crtalo share link ID` | Print a link's `crtalo://join/…` text (the secret is in it, so treat the output as a password) |
+| `crtalo share pause ID` / `resume ID` | Stop or allow joins to one link |
+| `crtalo share renew ID` | Restart the link's expiry from today, keeping the same link |
+| `crtalo share rotate ID` | Give the link a new secret. The old link stops working |
+| `crtalo share revoke ID` | Delete the link's record and join log |
+| `crtalo share stop-all` | Pause every link at once |
+
+Records live in `share/links/` under the Crtalo data folder, with owner-only permissions. A record that is a symlink, is larger than 64 KiB, or is readable by other users is ignored and reported.
+
 ## Installing, updating and services
 
 These run without a window and without a display. See [Installing Crtalo](install.md) for the step-by-step guide.

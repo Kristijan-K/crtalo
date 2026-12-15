@@ -7,8 +7,8 @@ use crate::collab::client::{ClientEvent, GuestSession};
 use crate::collab::host::{HostEvent, HostSession};
 use crate::collab::protocol::ControlMsg;
 use crate::collab::{
-    AccessMode, CollabHistory, CommittedOp, HOST_PEER_ID, LinkTransport, PeerInfo, RemoteJobStatus,
-    RoomAiJob, ShareTicket, SyncDelta, default_display_name,
+    AccessMode, CollabHistory, CommittedOp, HOST_PEER_ID, JoinTicket, LinkTransport, PeerInfo,
+    RemoteJobStatus, RoomAiJob, SyncDelta, default_display_name,
 };
 use crate::scene::{Document, Element, Store};
 use rune::{ClipboardContent, Tx};
@@ -272,7 +272,11 @@ impl AppState {
 
     /// Joins an external Live Share link from Open -> External, Ctrl+L, or CLI launch.
     pub fn join_external_link(&mut self, raw_link: &str, display_name: Option<String>) {
-        let ticket = match ShareTicket::decode(raw_link) {
+        let decoded = JoinTicket::decode(raw_link).and_then(|link| match link {
+            JoinTicket::Quick(ticket) => Ok(ticket),
+            JoinTicket::Persistent(_) => Err(crate::collab::PERSISTENT_LINK_NOT_YET.to_owned()),
+        });
+        let ticket = match decoded {
             Ok(t) => t,
             Err(e) => {
                 self.collab.external_error = Some(e.clone());

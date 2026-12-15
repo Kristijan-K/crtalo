@@ -544,6 +544,7 @@ async fn handle_connection(
             name,
             known_features,
             last_seq,
+            ..
         }) => (protocol_ver, given, peer_id, name, known_features, last_seq),
         _ => return,
     };

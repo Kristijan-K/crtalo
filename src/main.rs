@@ -99,7 +99,7 @@ fn main() {
     // Subcommands run before the window or the service starts, so they never need a display.
     let args: Vec<String> = std::env::args().skip(1).collect();
     type Subcommand = fn(&[String]) -> Option<Result<(), String>>;
-    let subcommands: [(&str, Subcommand); 7] = [
+    let subcommands: [(&str, Subcommand); 8] = [
         ("install", install::run_cli),
         ("service", service_manager::run_cli),
         ("migrate", migrate::run_cli),
@@ -107,6 +107,7 @@ fn main() {
         ("connect", connect::run_cli),
         ("selftest", selftest::run_cli),
         ("recipes", recipes::run_cli),
+        ("share", collab::links::run_cli),
     ];
     for (name, run) in subcommands {
         if let Some(result) = run(&args) {

@@ -293,6 +293,8 @@ async fn run_guest(
             name: name.clone(),
             known_features: KNOWN_FEATURES.iter().map(|s| (*s).to_owned()).collect(),
             last_seq,
+            link: None,
+            owner_proof: None,
         };
         if write_json(&mut send, &hello, MAX_CONTROL_BYTES)
             .await

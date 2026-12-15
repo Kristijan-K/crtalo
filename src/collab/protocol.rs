@@ -27,6 +27,12 @@ pub enum ControlMsg {
         name: String,
         known_features: Vec<String>,
         last_seq: Option<u64>,
+        /// The persistent link this guest joins. Quick share and older guests leave it out.
+        #[serde(default)]
+        link: Option<String>,
+        /// Proves the sender owns a persistent link (the owner's window). Guests leave it out.
+        #[serde(default)]
+        owner_proof: Option<[u8; 32]>,
     },
     /// Host accepts the guest and sends either catch-up ops or a full document snapshot.
     Welcome {
@@ -270,4 +276,61 @@ pub fn store_validated_asset(folder: &Path, name: &str, bytes: &[u8]) -> Result<
     }
     assets::sniff(bytes)?;
     assets::keep_embedded(folder, name, bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ControlMsg;
+
+    fn hello_json(extra: serde_json::Value) -> serde_json::Value {
+        let mut hello = serde_json::json!({
+            "protocol_ver": 1,
+            "secret": vec![0u8; 16],
+            "peer_id": "guest-1",
+            "name": "Ana",
+            "known_features": [],
+            "last_seq": null,
+        });
+        if let (Some(base), Some(more)) = (hello.as_object_mut(), extra.as_object()) {
+            base.extend(more.clone());
+        }
+        serde_json::json!({ "Hello": hello })
+    }
+
+    #[test]
+    fn hello_without_the_link_fields_still_reads() {
+        let msg: ControlMsg = serde_json::from_value(hello_json(serde_json::json!({}))).unwrap();
+        match msg {
+            ControlMsg::Hello {
+                link,
+                owner_proof,
+                peer_id,
+                ..
+            } => {
+                assert_eq!(peer_id, "guest-1");
+                assert!(link.is_none());
+                assert!(owner_proof.is_none());
+            }
+            other => panic!("expected Hello, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn hello_with_the_link_fields_round_trips() {
+        let msg: ControlMsg = serde_json::from_value(hello_json(serde_json::json!({
+            "link": "lnk_ab12cd34ef56",
+            "owner_proof": vec![5u8; 32],
+        })))
+        .unwrap();
+        let back: ControlMsg = serde_json::from_str(&serde_json::to_string(&msg).unwrap()).unwrap();
+        match back {
+            ControlMsg::Hello {
+                link, owner_proof, ..
+            } => {
+                assert_eq!(link.as_deref(), Some("lnk_ab12cd34ef56"));
+                assert_eq!(owner_proof, Some([5u8; 32]));
+            }
+            other => panic!("expected Hello, got {other:?}"),
+        }
+    }
 }

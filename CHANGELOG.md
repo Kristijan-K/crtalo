@@ -10,6 +10,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Added
+
+- **Persistent Live Share links, first part.** `crtalo share create|list|link|pause|resume|renew|rotate|revoke|stop-all` creates and manages links to a drawing, stored under the Crtalo data folder with owner-only permissions. Links expire unless renewed (1, 7 or 30 days; 30 by default). Nothing serves them yet: the service host and joins come in a later change. See `docs/cli.md`.
+
 ## [0.13.1] - 2026-12-15
 
 ### Added
