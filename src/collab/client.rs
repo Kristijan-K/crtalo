@@ -5,8 +5,8 @@ use super::protocol::{
     write_json,
 };
 use super::{
-    ALPN, AccessMode, CommittedOp, LinkTransport, PROTOCOL_VERSION, PeerInfo, RoomAiJob,
-    ShareTicket,
+    ALPN, AccessMode, CommittedOp, LINK_PAUSED, LinkTransport, OWNER_EDITING_OFFLINE,
+    PROTOCOL_VERSION, PeerInfo, PersistentTicket, RoomAiJob, ShareTicket,
 };
 use crate::ai::SharedWake;
 use crate::claims::ClaimState;
@@ -91,6 +91,58 @@ enum ClientCmd {
     Disconnect,
 }
 
+/// Where a guest connects and what it proves. A quick-share link carries `secret`; a persistent
+/// link carries the link id and `secret32` (and `secret` is zeros, since the service admits the
+/// connection by its `Hello`). `owner_proof` is set only by the owner's window.
+#[derive(Clone, Debug)]
+pub struct Dial {
+    pub addr: iroh::EndpointAddr,
+    pub secret: [u8; 16],
+    pub link: Option<String>,
+    pub secret32: Option<[u8; 32]>,
+    pub owner_proof: Option<[u8; 32]>,
+    pub persistent: bool,
+}
+
+impl Dial {
+    fn quick(ticket: ShareTicket) -> Self {
+        Self {
+            addr: ticket.addr,
+            secret: ticket.secret,
+            link: None,
+            secret32: None,
+            owner_proof: None,
+            persistent: false,
+        }
+    }
+
+    /// A persistent link as the service serves it, dialled through its endpoint id.
+    pub fn persistent(ticket: &PersistentTicket) -> Self {
+        Self {
+            addr: ticket.endpoint_addr(),
+            secret: [0; 16],
+            link: Some(ticket.link.clone()),
+            secret32: Some(ticket.secret),
+            owner_proof: None,
+            persistent: true,
+        }
+    }
+}
+
+/// The reason a refused guest keeps trying: the link is paused, or the owner is editing offline.
+fn is_retryable(reason: &str) -> bool {
+    reason == LINK_PAUSED || reason == OWNER_EDITING_OFFLINE
+}
+
+/// What the person sees while a guest waits to try again.
+fn retry_message(reason: &str) -> String {
+    if reason == LINK_PAUSED {
+        "Link paused — retrying…".into()
+    } else {
+        reason.to_owned()
+    }
+}
+
 pub struct GuestSession {
     cmd_tx: tokio_mpsc::UnboundedSender<ClientCmd>,
     events_rx: mpsc::Receiver<ClientEvent>,
@@ -102,6 +154,25 @@ pub struct GuestSession {
 impl GuestSession {
     pub fn connect(
         ticket: ShareTicket,
+        name: String,
+        primary_asset_folder: PathBuf,
+        waker: SharedWake,
+    ) -> Result<Self, String> {
+        Self::connect_dial(Dial::quick(ticket), name, primary_asset_folder, waker)
+    }
+
+    /// Joins a persistent link. It keeps trying while the link is paused or the owner is offline.
+    pub fn connect_persistent(
+        ticket: &PersistentTicket,
+        name: String,
+        primary_asset_folder: PathBuf,
+        waker: SharedWake,
+    ) -> Result<Self, String> {
+        Self::connect_dial(Dial::persistent(ticket), name, primary_asset_folder, waker)
+    }
+
+    pub fn connect_dial(
+        dial: Dial,
         name: String,
         primary_asset_folder: PathBuf,
         waker: SharedWake,
@@ -132,7 +203,7 @@ impl GuestSession {
                         }
                     };
                     runtime.block_on(run_guest(
-                        ticket,
+                        dial,
                         name,
                         cmd_rx,
                         events_tx,
@@ -201,7 +272,7 @@ impl Drop for GuestSession {
 }
 
 async fn run_guest(
-    ticket: ShareTicket,
+    dial: Dial,
     name: String,
     mut cmd_rx: tokio_mpsc::UnboundedReceiver<ClientCmd>,
     events_tx: mpsc::Sender<ClientEvent>,
@@ -228,13 +299,13 @@ async fn run_guest(
         attempt += 1;
         let conn = match tokio::time::timeout(
             Duration::from_secs(12),
-            endpoint.connect(ticket.addr.clone(), ALPN),
+            endpoint.connect(dial.addr.clone(), ALPN),
         )
         .await
         {
             Ok(Ok(conn)) => conn,
             Ok(Err(e)) => {
-                if attempt == 1 {
+                if attempt == 1 && !dial.persistent {
                     let _ = events_tx.send(ClientEvent::Rejected {
                         reason: format!("Cannot reach host: {e}"),
                     });
@@ -251,7 +322,7 @@ async fn run_guest(
                 continue;
             }
             Err(_) => {
-                if attempt == 1 {
+                if attempt == 1 && !dial.persistent {
                     let _ = events_tx.send(ClientEvent::Rejected {
                         reason: "Timed out connecting to host".into(),
                     });
@@ -288,11 +359,14 @@ async fn run_guest(
         }
         let hello = ControlMsg::Hello {
             protocol_ver: PROTOCOL_VERSION,
-            secret: ticket.secret,
+            secret: dial.secret,
             peer_id: peer_id.clone(),
             name: name.clone(),
             known_features: KNOWN_FEATURES.iter().map(|s| (*s).to_owned()).collect(),
             last_seq,
+            link: dial.link.clone(),
+            owner_proof: dial.owner_proof,
+            secret32: dial.secret32,
         };
         if write_json(&mut send, &hello, MAX_CONTROL_BYTES)
             .await
@@ -312,6 +386,7 @@ async fn run_guest(
                 catchup,
                 peers,
                 jobs,
+                ..
             }) => {
                 peer_id = assigned_id.clone();
                 last_seq = Some(seq);
@@ -330,6 +405,16 @@ async fn run_guest(
                     transport,
                 });
                 crate::ai::wake(&waker);
+            }
+            Ok(ControlMsg::Rejected { reason }) if is_retryable(&reason) => {
+                let _ = events_tx.send(ClientEvent::Reconnecting {
+                    reason: retry_message(&reason),
+                });
+                crate::ai::wake(&waker);
+                if wait_or_disconnect(&mut cmd_rx, backoff(attempt)).await {
+                    break;
+                }
+                continue;
             }
             Ok(ControlMsg::Rejected { reason }) => {
                 let _ = events_tx.send(ClientEvent::Rejected { reason });
@@ -374,7 +459,7 @@ async fn run_guest(
                         }
                         Some(ClientCmd::SubmitWithAssets { assets, msg }) => {
                             let conn = conn.clone();
-                            let secret = ticket.secret;
+                            let secret = dial.secret;
                             let internal_tx = internal_tx.clone();
                             tokio::spawn(async move {
                                 for (asset_name, bytes) in assets {
@@ -385,7 +470,7 @@ async fn run_guest(
                         }
                         Some(ClientCmd::FetchAsset(asset_name)) => {
                             let conn = conn.clone();
-                            let secret = ticket.secret;
+                            let secret = dial.secret;
                             let folder = primary_asset_folder.read().map(|f| f.clone()).ok();
                             let events_tx = events_tx.clone();
                             let in_flight = Arc::clone(&in_flight_assets);
@@ -420,6 +505,10 @@ async fn run_guest(
                             let _ = write_json(&mut send, &ControlMsg::Pong, MAX_CONTROL_BYTES).await;
                         }
                         Ok(ControlMsg::Pong) => {}
+                        // A paused link is not over: the guest waits on its retry loop until it resumes.
+                        Ok(ControlMsg::SessionEnded { reason }) if reason == LINK_PAUSED => {
+                            break Some(reason);
+                        }
                         Ok(ControlMsg::Kicked { reason }) | Ok(ControlMsg::SessionEnded { reason }) => {
                             let _ = events_tx.send(ClientEvent::SessionEnded { reason });
                             crate::ai::wake(&waker);
@@ -451,7 +540,9 @@ async fn run_guest(
         };
 
         if let Some(reason) = disconnected_reason {
-            let _ = events_tx.send(ClientEvent::Reconnecting { reason });
+            let _ = events_tx.send(ClientEvent::Reconnecting {
+                reason: retry_message(&reason),
+            });
             crate::ai::wake(&waker);
             if wait_or_disconnect(&mut cmd_rx, backoff(attempt)).await {
                 break;

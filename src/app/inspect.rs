@@ -2975,6 +2975,7 @@ mod tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         };
         let err = scope.apply(&doc, &patch).unwrap_err();
         assert!(
@@ -2992,6 +2993,7 @@ mod tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         };
         assert!(
             scope.apply(&doc, &patch).is_ok(),

@@ -166,6 +166,10 @@ Save As and every export need a new path, so they never replace an unrelated fil
 
 **File → Share live…** (or the **Share** button, or "Share drawing live" in the Command Palette) lets other people work on your open drawing at the same time, directly between computers. Copy the `crtalo://join/…` link to a guest; they join from **Open → External** and see your edits, their cursors and selections as they happen. The drawing stays on your disk, and you choose **Can edit** or **View only** for the room. See [Live Share](features/live-share.md).
 
+### Merge drawings
+
+**File → Merge drawing…** brings another drawing into the one you have open and shows what changes before anything applies. Conflicts are boxes on the canvas where you pick a side, edit by hand or compare. Apply is one undo step, and Cancel leaves the drawing as it was. **File → Compare with…** shows the same review read-only. See [Merge drawings](features/merge.md).
+
 ## AI in the app
 
 Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the AI panel. There is one prompt and one agent: it has every editing tool of the headless MCP service, reached through one `script` tool, and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. While runs are working the AI button counts them (`AI · 2`) and lights up. For components the same scope decides what is shared: a scoped run may change component instances inside its selection or region, but creating or adopting a master, changing a token or named style, or updating every instance needs the whole canvas — the run stops instead of silently widening a selection or region.

@@ -13,6 +13,7 @@ pub mod command_palette;
 pub mod components;
 mod document;
 pub mod jobs;
+pub mod share_links;
 pub(crate) use document::app_data;
 #[cfg(test)]
 mod compat_tests;
@@ -30,11 +31,14 @@ pub mod inspect;
 mod keys;
 pub mod layoutui;
 mod lease;
+pub mod merge;
 pub mod palette;
 pub mod paste;
 mod present;
 pub(crate) mod presentation_motion;
 pub use present::HudClock;
+#[cfg(test)]
+pub(crate) mod merge_tests;
 pub(crate) mod recovery;
 pub mod region;
 mod replay_bar;
@@ -140,6 +144,14 @@ pub enum Modal {
     /// The first-run welcome. See guide.rs.
     Welcome,
     ConfirmDiscard,
+    /// A local copy was saved while the live session continues: open it, or stay in the session.
+    CopyChoice,
+    /// The Share chooser: a quick link or a persistent one.
+    ShareChoice,
+    /// The persistent link form: name, access, lifetime and guests.
+    PersistentLink,
+    /// File → Live connections: quick and persistent links, who is connected, and Stop all.
+    LiveConnections,
     /// The replay bar is open; the canvas shows the replay and editing is off.
     Replay,
     /// The Export dialog is open; editing is off while its options are chosen.
@@ -152,6 +164,10 @@ pub enum Modal {
     Setup,
     /// The command palette (Ctrl+Shift+P): searchable actions, Find & replace, templates.
     CommandPalette,
+    /// The analysis card of a merge (or compare): what would change, then Review. See merge.rs.
+    MergeStart,
+    /// A drawing dropped on the canvas: Open it, or Merge it into this one.
+    DropChoice,
 }
 
 /// A drawing is moved once per open or new document, so boxing its document would only add an
@@ -278,6 +294,8 @@ pub struct AppState {
     pub default_model: Option<ai::Model>,
     pub model_message: String,
     pub settings: Settings,
+    /// Persistent Live Share links: the Share chooser, the link form and Live connections.
+    pub share_links: share_links::ShareLinks,
     /// Where stamps are kept; `None` uses `stamps::dir`.
     pub stamp_dir: Option<PathBuf>,
     /// The saved stamps, as last listed.
@@ -453,6 +471,10 @@ pub struct AppState {
     pub workspace_leases: workspace_leases::WorkspaceLeases,
     /// Zero-setup P2P Live Share session state (host or guest). See collab.rs.
     pub collab: collab::CollabState,
+    /// A merge in progress: the analysis card, then the review. See merge.rs.
+    pub merge: Option<merge::MergeReview>,
+    /// A drawing dropped on the canvas, waiting for Open or Merge.
+    pub drop_path: Option<PathBuf>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
 }
@@ -626,6 +648,7 @@ impl AppState {
         );
         let fit_pending = fits && file.is_some();
         let mut state = Self {
+            share_links: share_links::ShareLinks::default(),
             store: Store::new(document).expect("loaded documents have already been validated"),
             camera: crate::camera::InteractiveCamera::new(),
             tiles: crate::render::tiles::TileSource::new(),
@@ -778,6 +801,8 @@ impl AppState {
             lease_path_checked: None,
             workspace_leases: workspace_leases::WorkspaceLeases::new(),
             collab: collab::CollabState::default(),
+            merge: None,
+            drop_path: None,
             persistence,
             tx,
             rx,
@@ -796,6 +821,19 @@ impl AppState {
             });
             if let Some(link) = join_link {
                 state.join_external_link(&link, None);
+            }
+        }
+        // --merge <file> with --file <ours> opens straight into the review (snapshots and CLI follow-ups).
+        if let Some(path) = arg_value("--merge") {
+            let path = PathBuf::from(path);
+            match crate::persistence::load(&path) {
+                Ok((theirs, _)) => {
+                    state.begin_merge(theirs, Some(path), false, merge::Stage::Reviewing);
+                    if let Some(what) = arg_value("--merge-show") {
+                        state.merge_show(&what);
+                    }
+                }
+                Err(e) => state.error = Some(e),
             }
         }
         state
@@ -905,7 +943,9 @@ impl AppState {
 
     /// Whether the minimap should be rendered in a window of height `h`.
     pub fn minimap_is_shown(&self, h: f32) -> bool {
-        if self.modal != Modal::None
+        // The Merge panel takes the bottom right corner while a review is open.
+        if self.merge.is_some()
+            || self.modal != Modal::None
             || self.presenting()
             || self.canvas_only
             || self.replay.is_some()
@@ -1088,12 +1128,25 @@ impl AppState {
 
     /// Commit `document` as one step. Returns whether it is now the current document.
     pub fn commit(&mut self, mut document: Document) -> bool {
+        // Edit on the canvas (merge.rs) holds the working copy; only what its box may hold can change.
+        if self.merge.as_ref().is_some_and(|r| r.edit.is_some()) {
+            return self.merge_edit_commit(document);
+        }
+        // A merge under review changes nothing until Apply, which takes the review out first.
+        if self.merge.is_some() {
+            self.status = "Review the merge first: Apply merge or Cancel".into();
+            return false;
+        }
         // A drawing a newer build wrote is read-only: viewing and exporting still work.
         if let Some(message) = crate::scene::read_only_refusal(&self.store.document) {
             self.status = message;
             return false;
         }
         if let Some(message) = self.collab.read_only_refusal() {
+            self.status = message;
+            return false;
+        }
+        if let Some(message) = self.share_links_refusal() {
             self.status = message;
             return false;
         }
@@ -1209,13 +1262,18 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let theme_changed = s.theme_tick(now, tx);
     let updates = s.poll_updates(now, tx);
     let collab = s.collab_poll(tx);
+    let shares = s.share_links_poll(tx);
     let previews = s.files_poll();
     // A presentation's auto-advance clock: wakes at its deadline rather than polling. See present.rs.
     let clock = s.tick_presentation(now);
     if let Some(wait) = clock.wake {
         tx.wake_after(wait);
     }
-    let changed = s.poll(tx) || expired || presenting || theme_changed || previews || clock.changed;
+    if let Some(wait) = s.share_links_wake() {
+        tx.wake_after(wait);
+    }
+    let changed =
+        s.poll(tx) || expired || presenting || theme_changed || previews || clock.changed || shares;
     // A laser trail fades over its lifetime, so it needs frames while any point remains; the
     // trail also clears itself here once the last point is older than LASER_LIFETIME.
     s.prune_laser();

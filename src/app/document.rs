@@ -10,7 +10,22 @@ use std::time::Instant;
 
 pub(super) type OpenedDocument = (PathBuf, Vec<u8>);
 
+#[cfg(test)]
+thread_local! {
+    static TEST_DATA: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Points this thread's app data at a test's own folder, so no test touches the real one.
+#[cfg(test)]
+pub(crate) fn use_test_data(dir: PathBuf) {
+    TEST_DATA.with(|d| *d.borrow_mut() = Some(dir));
+}
+
 pub(crate) fn app_data() -> PathBuf {
+    #[cfg(test)]
+    if let Some(dir) = TEST_DATA.with(|d| d.borrow().clone()) {
+        return dir;
+    }
     crate::paths::data_dir()
 }
 
@@ -122,6 +137,8 @@ impl AppState {
     /// The drawing as its file is written. The images are first moved to where the document's
     /// setting keeps them, so the file and the editor agree, and then embedded if it embeds them.
     fn written(&mut self) -> Result<Document, String> {
+        // A drawing keeps its id from its first save on (see merge/lineage.rs).
+        crate::merge::lineage::ensure_drawing_id(&mut self.store.document);
         if let Some(path) = self.file.clone() {
             let embed = self.store.document.embed_assets;
             let home = assets::home_folder(&path, embed);
@@ -211,6 +228,8 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        // Another drawing replaces this one: an unapplied merge of it is dropped.
+        self.drop_merge_for_document_action();
         if self.persistence.is_none() && self.store.revision > 0 {
             self.pending_action = Some(action);
             self.error = None;
@@ -313,8 +332,17 @@ impl AppState {
     }
 
     pub fn save_drawing(&mut self) {
+        if self.collab.is_owner() {
+            // The service writes a linked drawing; saving only confirms that the window is in step.
+            self.status = "Synced with the Crtalo service".into();
+            return;
+        }
         self.settle_text();
         if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        if self.collab.is_ended() {
+            self.status = super::collab::SESSION_ENDED_REFUSAL.into();
             return;
         }
         if self.is_collab_guest() {
@@ -350,18 +378,30 @@ impl AppState {
         if path.exists() {
             return Err("Choose a new file to avoid overwriting an existing drawing.".into());
         }
-        let mut document = self.store.document.clone();
+        // The copy is a fork of this drawing: it keeps the drawing's id and records where it came from.
+        let how = if self.collab.is_guest_window() {
+            crate::merge::lineage::ForkHow::LiveCopy
+        } else {
+            crate::merge::lineage::ForkHow::SaveAs
+        };
+        let mut document = self.fork_for_copy(how);
         document.embed_assets = true;
         self.copy_assets(&path, true)?;
         let written = self.file_form(&document)?;
         let bytes = persistence::create_new(&path, &written)?
             .ok_or("Choose a new file to avoid overwriting an existing drawing.")?;
-        if !self.store.document.embed_assets && !self.is_collab_guest() {
-            // Only a drawing that could not move its images out of its folder (see migrate_legacy)
-            // gets here. The file holds them now, so the drawing takes the setting too.
-            self.commit_without_save(document);
+        if !self.collab.is_guest_window() {
+            if !self.store.document.embed_assets {
+                // Only a drawing that could not move its images out of its folder (see migrate_legacy)
+                // gets here. The file holds them now, so the drawing takes the setting too.
+                self.commit_without_save(document);
+            } else {
+                // The window becomes the copy: it keeps the copy's lineage, and nothing else changes.
+                // Set directly, not as an undo step: the lineage is not an edit.
+                self.store.document.meta.lineage = document.meta.lineage.clone();
+            }
         }
-        if self.is_collab_guest() {
+        if self.collab.is_guest_window() {
             let _ = bytes;
             self.remember_recent(&path);
             self.error = None;

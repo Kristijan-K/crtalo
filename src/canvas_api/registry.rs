@@ -826,6 +826,12 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
         tool: "script",
         effect: Effect::ReadOnly,
     },
+    // Merges (docs/next/merge-drawings.md section 9): says what a merge would be, and changes nothing.
+    ServiceFn {
+        js: "merge.analyze",
+        tool: "script",
+        effect: Effect::ReadOnly,
+    },
 ];
 
 /// The service function names a run binds, in table order (`crtalo.<name>`, dotted for nested ones).
@@ -926,6 +932,36 @@ pub const SCRIPT_FUNCTIONS: &[ScriptFunction] = &[
         name: "help",
         summary: "help() lists the functions; help('name') gives a tool's arguments and an example.",
         example: "return canvas.help('shapes').example",
+    },
+    ScriptFunction {
+        name: "merge.begin",
+        summary: "Begins merging a drawing into this one: { from: { path } (a file in the import folder) or { drawing: id }, mode: auto, separate or compare }. Answers the changes, the hunks and the overlaps. One merge is pending per drawing.",
+        example: "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); return canvas.merge.begin({ from: { path: '<import file>' } })",
+    },
+    ScriptFunction {
+        name: "merge.look",
+        summary: "A picture of one hunk: base, ours and theirs side by side, cropped to the hunk's box.",
+        example: "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.look({ hunk: 1 })",
+    },
+    ScriptFunction {
+        name: "merge.resolve",
+        summary: "Chooses for one hunk: { hunk, take: ours, theirs or both }, or { hunk, elements } with elements inside the hunk's box.",
+        example: "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); const pick = await crtalo.ask({ question: 'Keep ours or take theirs for hunk 1?', options: ['ours', 'theirs'] }); canvas.merge.resolve({ hunk: 1, take: pick.action === 'theirs' ? 'theirs' : 'ours' }); return pick",
+    },
+    ScriptFunction {
+        name: "merge.status",
+        summary: "The pending merge: its source, its unresolved hunks and the summary.",
+        example: "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.status()",
+    },
+    ScriptFunction {
+        name: "merge.apply",
+        summary: "Commits the pending merge as one revision and records it in the drawing's lineage. Refused while hunks are open unless { unresolved: ours or theirs } is given.",
+        example: "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.apply({ unresolved: 'ours' })",
+    },
+    ScriptFunction {
+        name: "merge.abort",
+        summary: "Drops the pending merge. The drawing is left as it was before the merge began.",
+        example: "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.abort()",
     },
 ];
 

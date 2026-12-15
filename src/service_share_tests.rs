@@ -1,0 +1,318 @@
+//! The loopback share API, over a real loopback socket: the token is required, and a browser's
+//! Origin is refused. Each test keeps its own folders and never touches the real data folder.
+use super::{ShareApi, share_router, share_store};
+use crate::collab::links::LinkStore;
+use crate::collab::service_host::ServiceHost;
+use crate::file_lease::Registry;
+use crate::persistence;
+use crate::scene::Document;
+use serde_json::{Value, json};
+use std::io::{Read, Write};
+use std::path::Path as FsPath;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+const TOKEN: &str = "test-token-0123456789abcdef0123456789abcdef";
+
+struct Api {
+    port: u16,
+    host: Arc<ServiceHost>,
+    root: PathBuf,
+    drawing: PathBuf,
+}
+
+impl Drop for Api {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+async fn start() -> Api {
+    let root = std::env::temp_dir().join(format!(
+        "crtalo-share-api-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let drawing = root.join("plan.rune-canvas.json");
+    persistence::write_private(&drawing, &Document::default()).unwrap();
+    let host = ServiceHost::new(
+        LinkStore::at(root.join("data")),
+        Registry::at(root.join("leases")),
+        Arc::default(),
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let api = ShareApi {
+        token: Arc::new(TOKEN.to_owned()),
+        share: Arc::clone(&host),
+    };
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, share_router(api)).await;
+    });
+    Api {
+        port,
+        host,
+        root,
+        drawing,
+    }
+}
+
+/// One HTTP/1.1 request over a plain socket. Returns the status and the body.
+fn request(
+    port: u16,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    origin: bool,
+    body: &str,
+) -> (u16, String) {
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let auth = token
+        .map(|t| format!("Authorization: Bearer {t}\r\n"))
+        .unwrap_or_default();
+    let origin_line = if origin {
+        "Origin: http://example.invalid\r\n"
+    } else {
+        ""
+    };
+    let text = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}{origin_line}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(text.as_bytes()).unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let status = raw.split_whitespace().nth(1).unwrap().parse().unwrap();
+    let reply = raw
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_owned())
+        .unwrap_or_default();
+    (status, reply)
+}
+
+async fn call(
+    api: &Api,
+    method: &'static str,
+    path: String,
+    token: Option<&'static str>,
+    origin: bool,
+    body: String,
+) -> (u16, String) {
+    let port = api.port;
+    tokio::task::spawn_blocking(move || request(port, method, &path, token, origin, &body))
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_share_api_requires_the_service_token_and_refuses_a_browser_origin() {
+    let api = start().await;
+    let list = || "/share/links".to_owned();
+    assert_eq!(
+        call(&api, "GET", list(), None, false, String::new())
+            .await
+            .0,
+        401
+    );
+    assert_eq!(
+        call(
+            &api,
+            "GET",
+            list(),
+            Some("not-the-token"),
+            false,
+            String::new()
+        )
+        .await
+        .0,
+        401
+    );
+    assert_eq!(
+        call(&api, "GET", list(), Some(TOKEN), true, String::new())
+            .await
+            .0,
+        401,
+        "a request with an Origin header is a browser's, and is refused"
+    );
+    assert_eq!(
+        call(&api, "GET", list(), Some(TOKEN), false, String::new())
+            .await
+            .0,
+        200
+    );
+    api.host.stop(std::time::Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_share_api_creates_finds_pauses_and_revokes_a_link_without_showing_secrets() {
+    let api = start().await;
+    let body = json!({
+        "drawing": api.drawing.to_string_lossy(),
+        "label": "Plan",
+        "access": "view_only",
+        "lifetime": "7d",
+        "max_guests": 3,
+    })
+    .to_string();
+    let (status, created) = call(
+        &api,
+        "POST",
+        "/share/links".into(),
+        Some(TOKEN),
+        false,
+        body,
+    )
+    .await;
+    assert_eq!(status, 201, "{created}");
+    let link: Value = serde_json::from_str(&created).unwrap();
+    let id = link["id"].as_str().unwrap().to_owned();
+    assert_eq!(link["access"], "view_only");
+    assert_eq!(link["state"], "active");
+    assert_eq!(link["lifetime_days"], 7);
+    assert!(
+        !created.contains("secret"),
+        "no secret in the listing: {created}"
+    );
+
+    let (status, ticket) = call(
+        &api,
+        "GET",
+        format!("/share/links/{id}/link"),
+        Some(TOKEN),
+        false,
+        String::new(),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(ticket.contains("crtalo://join/"), "{ticket}");
+
+    let by_drawing = format!(
+        "/share/links/by-drawing?path={}",
+        api.drawing.to_string_lossy()
+    );
+    let (status, found) = call(&api, "GET", by_drawing, Some(TOKEN), false, String::new()).await;
+    assert_eq!(status, 200);
+    assert!(
+        found.contains(&id),
+        "the drawing's links include it: {found}"
+    );
+
+    let (status, paused) = call(
+        &api,
+        "PATCH",
+        format!("/share/links/{id}"),
+        Some(TOKEN),
+        false,
+        json!({"state": "paused"}).to_string(),
+    )
+    .await;
+    assert_eq!(status, 200, "{paused}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&paused).unwrap()["state"],
+        "paused"
+    );
+
+    let (status, _) = call(
+        &api,
+        "DELETE",
+        format!("/share/links/{id}"),
+        Some(TOKEN),
+        false,
+        String::new(),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, after) = call(
+        &api,
+        "GET",
+        "/share/links".into(),
+        Some(TOKEN),
+        false,
+        String::new(),
+    )
+    .await;
+    let remaining: Value = serde_json::from_str(&after).unwrap();
+    assert_eq!(remaining["links"].as_array().unwrap().len(), 0, "{after}");
+    api.host.stop(std::time::Duration::from_secs(3)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_share_api_refuses_a_bad_access_word_and_a_bad_state() {
+    let api = start().await;
+    let body = json!({"drawing": api.drawing.to_string_lossy(), "access": "everyone"}).to_string();
+    let (status, reply) = call(
+        &api,
+        "POST",
+        "/share/links".into(),
+        Some(TOKEN),
+        false,
+        body,
+    )
+    .await;
+    assert_eq!(status, 400, "{reply}");
+    assert!(reply.contains("can_edit or view_only"), "{reply}");
+
+    let body = json!({"drawing": api.drawing.to_string_lossy()}).to_string();
+    let (_, created) = call(
+        &api,
+        "POST",
+        "/share/links".into(),
+        Some(TOKEN),
+        false,
+        body,
+    )
+    .await;
+    let id = serde_json::from_str::<Value>(&created).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (status, _) = call(
+        &api,
+        "PATCH",
+        format!("/share/links/{id}"),
+        Some(TOKEN),
+        false,
+        json!({"state": "frozen"}).to_string(),
+    )
+    .await;
+    assert_eq!(status, 400);
+    api.host.stop(std::time::Duration::from_secs(3)).await;
+}
+
+/// The script surface is where a program can reach the service. No function there creates,
+/// resumes, rotates, renews or widens a link: those stay with the owner's HTTP API, which takes the
+/// service token (decision 6 in docs/next/persistent-share-links.md).
+#[test]
+fn the_script_surface_has_no_share_link_function() {
+    use crate::canvas_api::registry::{SCRIPT_FUNCTIONS, SERVICE_FUNCTIONS};
+    let names = SCRIPT_FUNCTIONS
+        .iter()
+        .map(|f| f.name)
+        .chain(SERVICE_FUNCTIONS.iter().map(|f| f.js));
+    for name in names {
+        let lower = name.to_ascii_lowercase();
+        assert!(
+            !lower.contains("share") && !lower.contains("link"),
+            "{name} would give a script a share link; links are made only over the owner's API"
+        );
+    }
+}
+
+/// The service must read the links every other part reads. A store moved away from the data folder
+/// (the bug this guards) would serve nothing that the CLI fallback or a window wrote.
+#[test]
+fn the_service_serves_the_links_the_cli_and_the_windows_use() {
+    use crate::collab::links::LinkStore;
+    assert_eq!(
+        share_store(None).root(),
+        LinkStore::default_store().root(),
+        "no --data-dir: the service and the CLI share one folder"
+    );
+    assert_eq!(
+        share_store(Some(FsPath::new("/sandbox/data"))).root(),
+        FsPath::new("/sandbox/data"),
+        "an explicit --data-dir moves the store (sandboxes and tests only)"
+    );
+}

@@ -11,7 +11,7 @@ use crate::app::jobs::PALETTE_SIZE;
 use crate::canvas_api::geometry::element_bounds;
 use crate::claims::{Area, Claim, ClaimState, Claims, Holder};
 use crate::scene::Document;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 const MAX_OP_LOG: usize = 500;
 
@@ -26,6 +26,8 @@ pub struct HostRoom {
     pub jobs: HashMap<String, RoomAiJob>,
     claim_to_job: HashMap<u64, String>,
     job_to_claim: HashMap<String, u64>,
+    /// Peers that proved ownership of a persistent link. Only these may change access or kick.
+    pub owners: HashSet<String>,
 }
 
 pub struct DisconnectOutcome {
@@ -64,6 +66,7 @@ impl HostRoom {
             jobs: HashMap::new(),
             claim_to_job: HashMap::new(),
             job_to_claim: HashMap::new(),
+            owners: HashSet::new(),
         }
     }
 
@@ -216,6 +219,16 @@ impl HostRoom {
             return Err(reason);
         }
         self.commit_delta(author_id, op_id, delta)
+    }
+
+    /// The commit a peer's op id already has, if the room still remembers it. A resent edit is
+    /// answered with this commit instead of being applied again.
+    pub fn committed_op(&self, author_id: &str, op_id: &str) -> Option<CommittedOp> {
+        self.op_log
+            .iter()
+            .rev()
+            .find(|op| op.op_id == op_id && op.author_id == author_id)
+            .cloned()
     }
 
     fn commit_delta(

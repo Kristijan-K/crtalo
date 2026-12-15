@@ -26,6 +26,14 @@ Environment variables:
 | `CRTALO_SCRIPT_ENGINE=ts\|rust` | Select the script engine explicitly (default: TS sidecar if Bun 1.4+ or Node 24+ is found, else Rust) |
 | `CRTALO_SCRIPT_RUNTIME=PATH` | Override the JS runtime executable used for the TS script engine |
 
+## Merging drawings
+
+| Command | Effect |
+|---|---|
+| `crtalo merge OURS THEIRS [--base FILE] [--out FILE] [--take ours\|theirs] [--separate] [--json]` | Merge another drawing into this one. THEIRS can be any drawing. When the two share lineage (THEIRS was copied from OURS, or both from one drawing, and the copy recorded the state it came from), the merge combines changes to different parts of an element and asks only about the same part; otherwise elements that match by content merge two-way, and anything else is placed beside OURS as one framed group. Exit 0: merged (with `--take`, every conflict took that side). Exit 1: conflicts are left, so nothing is written, and the summary (`--json` for a script) lists each hunk with its id, reason, elements and box. Exit 2: a usage or file error. `--base` gives the state both started from when the copy carries none. `--separate` places THEIRS beside OURS as one framed group instead of merging. Without `--out` the summary is printed only |
+
+The window (File → Merge drawing…) and the `canvas.merge` script functions are not built yet; the design is in [docs/next/merge-drawings.md](next/merge-drawings.md). The app does not write lineage yet either, so today the merge works on drawings that already carry it, on matching content, or as an unrelated placement.
+
 ## Recipes
 
 Parameterized PsychoScript templates for common diagrams, slides and dashboards. See [recipes](features/recipes.md).
@@ -39,6 +47,23 @@ Parameterized PsychoScript templates for common diagrams, slides and dashboards.
 | `crtalo recipes resolve <id> [--params JSON\|@FILE]` | Render a recipe with parameters into a runnable PsychoScript program |
 | `crtalo recipes thumbs [--out DIR]` | Export SVG preview thumbnails for recipes |
 | `crtalo recipes import <FILE>` | Install a user recipe into Crtalo's data folder |
+
+## Persistent Live Share links
+
+A persistent link is a `crtalo://join/…` link for one drawing that anyone with it can join while this computer's Crtalo service runs. The design is in [persistent-share-links.md](next/persistent-share-links.md). While the Crtalo service runs, these commands go through it, so a pause, revoke or stop drops the guests connected now. With the service stopped they edit the records directly, and the change applies at the next join.
+
+| Command | Effect |
+|---|---|
+| `crtalo share create FILE [--label L] [--view-only\|--edit] [--lifetime 1d\|7d\|30d] [--max-guests N]` | Create a link for the drawing and print it. Defaults: **Can edit**, 30 days, 8 guests. Links expire unless renewed; there is no "never" |
+| `crtalo share list [--json]` | List every link with its state, access, status, expiry and drawing. No secrets are printed |
+| `crtalo share link ID` | Print a link's `crtalo://join/…` text (the secret is in it, so treat the output as a password) |
+| `crtalo share pause ID` / `resume ID` | Stop or allow joins to one link |
+| `crtalo share renew ID` | Restart the link's expiry from today, keeping the same link |
+| `crtalo share rotate ID` | Give the link a new secret. The old link stops working |
+| `crtalo share revoke ID` | Delete the link's record and join log |
+| `crtalo share stop-all` | Pause every link at once |
+
+Records live in `share/links/` under the Crtalo data folder, with owner-only permissions. The service serves active links from one endpoint key in `share/endpoint.key` (see [privacy](privacy.md)). A record that is a symlink, is larger than 64 KiB, or is readable by other users is ignored and reported.
 
 ## Installing, updating and services
 

@@ -231,6 +231,7 @@ fn check_example(engine: &str, op: &Operation) -> Result<(), String> {
         || code.contains("<drawing>")
         || code.contains("<preview_token>")
         || code.contains("import_copy")
+        || code.contains("<import file>")
         || pauses;
     let drawing = needs_drawing.then(|| sandbox.seeded_drawing());
     if let Some((id, revision)) = &drawing {
@@ -239,7 +240,7 @@ fn check_example(engine: &str, op: &Operation) -> Result<(), String> {
             code = code.replace("<preview_token>", &token);
         }
         code = code.replace("<drawing>", id);
-        if code.contains("import_copy") {
+        if code.contains("import_copy") || code.contains("<import file>") {
             let copied = sandbox.import.join("example.rune-canvas.json");
             fs::copy(document_path(&sandbox.root.join(id)), &copied).unwrap();
             code = code.replace("<import file>", &copied.to_string_lossy());

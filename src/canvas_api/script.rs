@@ -1500,6 +1500,36 @@ fn canvas_entries(tx: &Sender<Request>) -> Vec<(&'static str, HostValue)> {
             ),
         ]),
     ));
+    // canvas.merge.begin, look, resolve, status, apply, abort: the merge namespace (merge_calls.rs).
+    canvas.push((
+        "merge",
+        HostValue::object([
+            (
+                "begin",
+                HostValue::from(tool_function(tx.clone(), "merge.begin")),
+            ),
+            (
+                "look",
+                HostValue::from(tool_function(tx.clone(), "merge.look")),
+            ),
+            (
+                "resolve",
+                HostValue::from(tool_function(tx.clone(), "merge.resolve")),
+            ),
+            (
+                "status",
+                HostValue::from(tool_function(tx.clone(), "merge.status")),
+            ),
+            (
+                "apply",
+                HostValue::from(tool_function(tx.clone(), "merge.apply")),
+            ),
+            (
+                "abort",
+                HostValue::from(tool_function(tx.clone(), "merge.abort")),
+            ),
+        ]),
+    ));
     canvas.push((
         "state",
         HostValue::from(tool_function(tx.clone(), "get_state")),

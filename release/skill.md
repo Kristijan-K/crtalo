@@ -113,8 +113,10 @@ crtalo                       # open the app
 crtalo update                # install the newest release
 crtalo rollback              # go back to the version before the last update
 crtalo doctor                # check the installation
+crtalo share list            # persistent Live Share links (docs/cli.md)
 crtalo service status        # also: restart, stop
 crtalo uninstall             # remove the program; keeps settings, never deletes drawings
+crtalo merge <ours> <theirs> # merge a copy back into its drawing; exit 1 when conflicts are left
 ```
 
 ## 7. Limits

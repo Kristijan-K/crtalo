@@ -52,7 +52,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
-| `script` | service | `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list` | see each function's section | see each function's section |
+| `script` | service | `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze` | see each function's section | see each function's section |
 
 ## canvas: drawing tools
 
@@ -608,6 +608,82 @@ help() lists the functions; help('name') gives a tool's arguments and an example
 return canvas.help('shapes').name
 ```
 
+### `canvas.merge.begin`
+
+Begins merging a drawing into this one: { from: { path } (a file in the import folder) or { drawing: id }, mode: auto, separate or compare }. Answers the changes, the hunks and the overlaps. One merge is pending per drawing.
+
+- Arguments: `from` ({path} or {drawing}) and `mode`
+- Works in: drawing runs (headless, editor and live)
+- Effect: edit
+
+```js
+canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); return canvas.merge.begin({ from: { path: '<import file>' } })
+```
+
+### `canvas.merge.look`
+
+A picture of one hunk: base, ours and theirs side by side, cropped to the hunk's box.
+
+- Arguments: `hunk`, and for resolve `take` or `elements`
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.look({ hunk: 1 })
+```
+
+_Not run by the test suite: It renders a picture of three drawings through the service's renderer process, which the test binary cannot be. The merge it looks at is run by the other merge examples; its picture is checked by merge_calls_tests.rs where the renderer is available._
+
+### `canvas.merge.resolve`
+
+Chooses for one hunk: { hunk, take: ours, theirs or both }, or { hunk, elements } with elements inside the hunk's box.
+
+- Arguments: `hunk`, and for resolve `take` or `elements`
+- Works in: drawing runs (headless, editor and live)
+- Effect: edit
+
+```js
+canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); const pick = await crtalo.ask({ question: 'Keep ours or take theirs for hunk 1?', options: ['ours', 'theirs'] }); canvas.merge.resolve({ hunk: 1, take: pick.action === 'theirs' ? 'theirs' : 'ours' }); return pick
+```
+
+_Run by the test suite with a pause: The example waits for a choice, and the test suite resumes it with {action: 'keep'}._
+
+### `canvas.merge.status`
+
+The pending merge: its source, its unresolved hunks and the summary.
+
+- Arguments: none
+- Works in: drawing runs (headless, editor and live)
+- Effect: read
+
+```js
+canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.status()
+```
+
+### `canvas.merge.apply`
+
+Commits the pending merge as one revision and records it in the drawing's lineage. Refused while hunks are open unless { unresolved: ours or theirs } is given.
+
+- Arguments: optional `unresolved`: ours or theirs
+- Works in: drawing runs (headless, editor and live)
+- Effect: edit
+
+```js
+canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.apply({ unresolved: 'ours' })
+```
+
+### `canvas.merge.abort`
+
+Drops the pending merge. The drawing is left as it was before the merge began.
+
+- Arguments: none
+- Works in: drawing runs (headless, editor and live)
+- Effect: edit
+
+```js
+canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ from: { path: '<import file>' } }); return canvas.merge.abort()
+```
+
 ## crtalo: services
 
 ### `crtalo.open`
@@ -950,6 +1026,18 @@ The paused runs still waiting, all of them or one drawing's with {id}.
 
 ```js
 return crtalo.runs.list({})
+```
+
+### `crtalo.merge.analyze`
+
+Says what a merge of two drawings would be (three-way, two-way, matched or unrelated) and how many changes apply and conflict; starts nothing.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.merge.analyze({ ours: '<drawing>', theirs: '<drawing>' })
 ```
 
 ## layout: geometry

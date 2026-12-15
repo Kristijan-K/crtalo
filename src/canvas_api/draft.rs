@@ -761,11 +761,15 @@ impl Draft {
     pub fn patch(&self, summary: &str) -> Option<Patch> {
         let (delete_ids, upsert_elements) = diff(&self.base, &self.document);
         let (components, tokens, named_styles) = library_sections(&self.base, &self.document);
+        // Lineage (a pending merge, a merge recorded) travels as a patch section, so a run that changes only it is saved.
+        let lineage = (self.base.meta.lineage != self.document.meta.lineage)
+            .then(|| self.document.meta.lineage.clone().unwrap_or_default());
         if delete_ids.is_empty()
             && upsert_elements.is_empty()
             && components.is_none()
             && tokens.is_none()
             && named_styles.is_none()
+            && lineage.is_none()
         {
             return None;
         }
@@ -789,6 +793,7 @@ impl Draft {
             components,
             tokens,
             named_styles,
+            lineage,
         })
     }
 
@@ -828,6 +833,17 @@ impl Draft {
         self.document.elements.iter().any(used) || self.base.elements.iter().any(used)
     }
 
+    /// Whether the drawing this one was copied from (or merged with) had this element id. Ids are never
+    /// reused within a lineage, so a deleted element's id is not given to a new one.
+    fn in_lineage(&self, id: &str) -> bool {
+        self.document
+            .meta
+            .lineage
+            .as_ref()
+            .and_then(|l| l.base.as_ref())
+            .is_some_and(|m| m.elements.contains_key(id))
+    }
+
     pub fn new_id(&mut self) -> String {
         loop {
             self.next += 1;
@@ -838,7 +854,7 @@ impl Draft {
             };
             // A group's name is stored in the same word as an element id, so a name a group already
             // holds is not free for an element either.
-            if !self.taken(&id) && !self.group_taken(&id) {
+            if !self.taken(&id) && !self.group_taken(&id) && !self.in_lineage(&id) {
                 return id;
             }
         }
@@ -865,6 +881,15 @@ impl Draft {
         }
         for id in also_taken {
             taken.insert(id.as_str());
+        }
+        if let Some(manifest) = self
+            .document
+            .meta
+            .lineage
+            .as_ref()
+            .and_then(|l| l.base.as_ref())
+        {
+            taken.extend(manifest.elements.keys().map(String::as_str));
         }
         let mut made = Vec::with_capacity(count);
         while made.len() < count {
@@ -1158,6 +1183,7 @@ impl Draft {
             components,
             tokens,
             named_styles,
+            lineage: None,
         };
         if let Err(e) = self.scope.check_current(&self.base, &self.document, &patch) {
             return refuse(e);
@@ -1854,6 +1880,31 @@ mod tests {
     }
 
     #[test]
+    fn new_ids_skip_ids_the_drawing_was_copied_with() {
+        // The lineage's base had s1 and s2: a deleted element's id is not given out again, singly or in a batch.
+        let mut d = Document::default();
+        d.meta.lineage = Some(crate::merge::lineage::Lineage {
+            drawing_id: "d_000000000000".into(),
+            base: Some(crate::merge::lineage::Manifest {
+                elements: [
+                    ("s1".to_string(), "x".to_string()),
+                    ("s2".to_string(), "y".to_string()),
+                ]
+                .into_iter()
+                .collect(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let mut headless = Draft::new(d, 0, Profile::Headless, Mode::Draw);
+        assert_eq!(headless.new_id(), "s3");
+        assert_eq!(
+            headless.reserve_ids(2, &[]),
+            vec!["s4".to_string(), "s5".to_string()]
+        );
+    }
+
+    #[test]
     fn a_new_group_name_is_free_as_an_element_id_too() {
         let mut e = Element::new("rect", 0.0, 0.0);
         e.id = "grp_s1".into();
@@ -2042,6 +2093,7 @@ mod tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         };
         person(&mut store, |d| {
             let mut own = Element::new("ellipse", 10.0, 10.0);
@@ -2126,6 +2178,7 @@ mod tests {
                 value: "#112233".into(),
             }]),
             named_styles: None,
+            lineage: None,
         };
         let selected = editor(base.clone(), Mode::Tidy, &["a"]);
         let error = selected.scope.check(&base, &patch).unwrap_err();

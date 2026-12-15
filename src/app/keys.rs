@@ -163,8 +163,21 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Setup if s.model_picker_open => s.setup_toggle_model_picker(),
             Modal::Setup => s.close_setup_guide(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
+            Modal::CopyChoice => s.stay_in_live_session(),
+            Modal::MergeStart => s.cancel_merge(),
+            Modal::DropChoice => s.cancel_dropped_drawing(),
+            Modal::ShareChoice | Modal::PersistentLink | Modal::LiveConnections => {
+                s.modal = Modal::None
+            }
             Modal::Welcome => s.welcome_skip(),
             Modal::None if s.popover.take().is_some() => {}
+            Modal::None if s.merge.as_ref().is_some_and(|r| r.edit.is_some()) => {
+                s.merge_cancel_edit()
+            }
+            Modal::None if s.merge.as_ref().is_some_and(|r| r.compare_hunk.is_some()) => {
+                s.merge_close_compare()
+            }
+            Modal::None if s.merge.is_some() => s.cancel_merge(),
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
             // Escape first drops a layout preview, then closes its panel.
             Modal::None if s.layoutui.open && s.layoutui.preview_doc.is_some() => {

@@ -470,6 +470,15 @@ function canvasGlobals(call: (tool: string, args: Json) => Json, tools: readonly
     get: Host.fn(() => call("spec.get", {})),
     check: Host.fn(() => call("spec.check", {})),
   }
+  // canvas.merge.*: the merge namespace (docs/next/merge-drawings.md section 9). Each takes one object argument.
+  canvas.merge = {
+    begin: Host.fn((args) => call("merge.begin", (args[0] ?? {}) as Json)),
+    look: Host.fn((args) => call("merge.look", (args[0] ?? {}) as Json)),
+    resolve: Host.fn((args) => call("merge.resolve", (args[0] ?? {}) as Json)),
+    status: Host.fn(() => call("merge.status", {})),
+    apply: Host.fn((args) => call("merge.apply", (args[0] ?? {}) as Json)),
+    abort: Host.fn(() => call("merge.abort", {})),
+  }
   return canvas
 }
 

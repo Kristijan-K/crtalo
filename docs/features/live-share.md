@@ -16,7 +16,7 @@ Hosting works in an open window only. The headless service (`crtalo --serve`) do
 
 Open **Open → External** (the **External** entry in the Open dialog's sidebar), paste the `crtalo://join/…` link, and choose **Connect**. You can add a display name that others see; it is saved in your settings. You can also start Crtalo with the link on the command line, `crtalo --join "crtalo://join/…"`.
 
-When the connection succeeds, the drawing opens in your window as a live session, with the host's current state. Your window does not write to a drawing file of its own: **Save drawing** only confirms that the session is synced. Use **Save local copy…** in the Share popover to keep a copy you can open later.
+When the connection succeeds, the drawing opens in your window as a live session, with the host's current state. Your window does not write to a drawing file of its own: **Save drawing** only confirms that the session is synced. Use **Save local copy…** in the Share popover (or **Save copy…** in the top bar) to write the drawing to a file of your own. That copy is a separate file from the shared drawing, and it is never merged back automatically. While the session is live, Crtalo asks what to do with it: **Open the local copy** leaves the session and continues in the copy as an ordinary, editable drawing, and **Stay in the live session** saves the file and leaves it alone, so you stay in the session.
 
 ## Access
 
@@ -34,7 +34,7 @@ Each participant has a colour. Their cursor is shown on the canvas, and the thin
 - **Direct P2P**: the two computers talk to each other directly.
 - **Relayed (E2EE)**: the traffic passes through a relay server, but it is encrypted end to end. See [Privacy and security](../privacy.md).
 
-The host can **Kick** a participant from the list. A kicked guest's window shows "Removed by host" and stops syncing.
+The host can **Kick** a participant from the list. A kicked guest's session ends: see [When the connection drops](#when-the-connection-drops).
 
 ## AI in a shared room
 
@@ -44,13 +44,39 @@ An AI job started in the room takes a claim on its area for everyone, as a local
 
 If a guest's connection drops, the guest's window says it is reconnecting and retries every few seconds until it connects again or the guest disconnects. On reconnection it takes the host's current state and sends again any of its edits the host had not confirmed, so an edit made just before the drop is not lost.
 
-If the host stops sharing, or quits Crtalo cleanly, every guest's window leaves the room and shows "Host stopped sharing". The drawing stays open in the guest's window as the last state it synced; it is no longer live. Use **Save local copy…** to keep it. The host's file keeps the changes the host's window had applied.
+If the host stops sharing, quits Crtalo cleanly, or removes a guest with **Kick**, that guest's session ends. The guest's window keeps the last state it synced, but it becomes **read-only**: its edits are refused, and the top bar and Share popover show "Session ended · Save a local copy to keep editing". The popover also gives the reason, "Host stopped sharing" or "Removed by host". Use **Save local copy…** to keep the drawing in a file of your own; the copy opens at once as an editable drawing, because the session has already ended. Joining another session from an ended window is refused until you have saved a local copy. The host's file keeps the changes the host's window had applied.
+
+A window that is only reconnecting after a short drop is not ended. It keeps its edits, sends them again when the connection returns, and stays editable while it waits.
 
 When a guest disconnects or leaves, the others see them leave the participant list. Their cursor and selection disappear with them.
 
 ## Sharing links
 
 A link is a credential. It contains the room's secret, and anyone who has it can join while the host is sharing. It also contains the host's network address, so the people who receive it can reach the host's computer. Send a link only to people you want in the drawing, and stop sharing when they no longer need it. A new **Share live…** after **Stop sharing** creates a new room and a new link.
+
+## Persistent links
+
+A persistent link is a `crtalo://join/…` link that keeps working while this computer's Crtalo service runs, even with no Crtalo window open. Choose **Share** (or **File → Share live…**, or **Share drawing live** in the Command Palette), then **Persistent link…**. Give it a name, choose **Can edit** (the default) or **View only**, and choose how long it lasts: 1, 7 or 30 days, 30 by default. **Create and copy link** copies it. The drawing must be saved first.
+
+Persistent links need the Crtalo service. If the service is not installed, the form offers **Install and start the Crtalo service**; if it is stopped, it offers **Start service**. Nothing is created until the service runs.
+
+A link expires unless you renew it. Three days before it ends, the Share button reads "Expires in N days · Renew". **Renew** restarts the lifetime from today with the same link, so guests notice nothing. There is no "never" option.
+
+## Live connections
+
+**File → Live connections…**, the Command Palette entry **Live connections**, and **Manage…** in the Share popover open the list of this computer's live links. The current window's quick session, if it has one, is at the top with **Stop sharing**. Each persistent link shows:
+
+- its state: Active, Paused, Expired, Drawing missing, or Service offline (the service is not running, so guests cannot join yet);
+- **Can edit** or **View only**, switchable at any time;
+- **Now**, the people connected (expand it to **Kick** one), **Join log** (who joined and when) and **Last used**;
+- its end date, with **Renew**;
+- **Copy link**, **Pause** or **Resume**, **Rotate** (a new secret: the old link stops working and connected guests are removed), and **Revoke**, which asks for a second press and deletes the link and its join log.
+
+At the top, **Allow persistent links** turns the feature off: every link is paused and none can be created. **Stop all** pauses every link and disconnects every guest at once; the Command Palette has **Stop all live links** too. The dialog refreshes every two seconds while it is open.
+
+A guest whose link is paused stays read-only and retries quietly; when the owner resumes the link, the guest's window becomes editable again. A guest whose link is revoked, expired or rotated stays read-only, and can save a local copy.
+
+**Owner window:** a drawing with an active persistent link is opened as the owner's participant, not written by the window. When the window opens it, Crtalo asks the service whether the drawing has a link. If it does and the service answers, the window joins the service's room as the owner: the drawing comes from the service, edits go through it, and the service writes the file. **Save** only confirms that the window is in step. The Share popover then shows **LIVE VIA CRTALO SERVICE**, the people in the room, and the access switch and **Kick** that the owner uses. Closing the window, or opening another drawing, leaves the room; guests stay connected. If the service is not running, the window opens the drawing as usual, saves it itself, and shows the banner **Persistent link offline: the Crtalo service is not running** with **Start service**; when the service starts, the window saves, lets go of the drawing and joins the room, with no edit lost. Creating a link from an open window joins it at once.
 
 ## Limits
 

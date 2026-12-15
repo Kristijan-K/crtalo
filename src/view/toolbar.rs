@@ -1303,9 +1303,27 @@ pub(super) fn file_menu(
             },
         ))
         .child(
+            item("menu-merge", "Merge drawing…", "").on_press_tx(|s: &mut AppState, tx| {
+                s.popover = None;
+                s.merge_drawing(tx, false);
+            }),
+        )
+        .child(
+            item("menu-compare", "Compare with…", "").on_press_tx(|s: &mut AppState, tx| {
+                s.popover = None;
+                s.merge_drawing(tx, true);
+            }),
+        )
+        .child(
             item("menu-share", "Share live…", "").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
                 s.start_share(tx);
+            }),
+        )
+        .child(
+            item("menu-live-connections", "Live connections…", "").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.open_live_connections();
             }),
         )
         .child(

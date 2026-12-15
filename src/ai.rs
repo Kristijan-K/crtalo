@@ -102,6 +102,8 @@ pub struct Settings {
     /// Display name shown to peers in Live Share sessions. Empty falls back to OS user name.
     #[serde(default)]
     pub display_name: String,
+    /// Whether persistent Live Share links may be created and served. Off stops every link.
+    pub persistent_links: bool,
 }
 
 fn default_true() -> bool {
@@ -129,6 +131,7 @@ impl Default for Settings {
             stroke_smoothing: true,
             interface_scale: 1.0,
             display_name: String::new(),
+            persistent_links: true,
         }
     }
 }

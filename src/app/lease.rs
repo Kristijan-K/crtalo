@@ -25,6 +25,14 @@ impl AppState {
     /// Keeps the lease in step with the open file: refreshes it, moves it when the file changed,
     /// or tries to acquire it. Returns how long to wait before looking again, if a file is open.
     pub(super) fn tick_lease(&mut self, now: Instant) -> Option<Duration> {
+        self.follow_drawing();
+        if self.collab.is_owner()
+            || self.share_links.watch.phase == super::share_links::Phase::Checking
+        {
+            // The service writes a linked drawing, and a drawing still being checked is not ours yet.
+            self.release_lease();
+            return Some(Duration::from_millis(50));
+        }
         let Some(path) = self.file.clone() else {
             self.release_lease();
             return None;

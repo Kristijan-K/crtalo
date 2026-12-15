@@ -32,7 +32,7 @@ export const SERVICES = [
   "preview.apply", "preview.discard", "stamps", "stamp_add", "skill",
   "workspace.begin", "workspace.commit", "workspace.discard", "workspace.list", "workspace.status",
   "jobs.script", "jobs.cancel", "jobs.list", "recipes.save", "recipes.list", "recipes.get", "recipes.delete", "recipes.run",
-  "ask", "runs.list",
+  "ask", "runs.list", "merge.analyze",
 ] as const
 
 /** Which globals a run gets: a drawing run has canvas, and a service run (no drawing) has crtalo and layout only. */

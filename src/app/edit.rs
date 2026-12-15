@@ -511,7 +511,7 @@ impl AppState {
     }
 
     pub fn undo(&mut self, redo: bool) {
-        if self.gesture.is_some() || self.modal != Modal::None {
+        if self.gesture.is_some() || self.modal != Modal::None || self.merge.is_some() {
             return;
         }
         if self.collab_undo(redo) {

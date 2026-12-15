@@ -46,7 +46,11 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                 .child(title(
                     p,
                     if open {
-                        "Open drawing"
+                        match d.merge_compare {
+                            Some(true) => "Compare with",
+                            Some(false) => "Merge drawing",
+                            None => "Open drawing",
+                        }
                     } else {
                         "Save drawing as"
                     },
@@ -830,6 +834,12 @@ fn footer(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
             "Connecting…"
         } else {
             "Connect"
+        }
+    } else if d.merge_compare.is_some() {
+        if d.merge_compare == Some(true) {
+            "Compare"
+        } else {
+            "Merge"
         }
     } else if open {
         "Open"

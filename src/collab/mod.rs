@@ -6,8 +6,13 @@
 //! selection outlines), while long-running AI sessions take room-wide `Claims` with live previews.
 pub mod client;
 pub mod host;
+// The service host and the Share dialog use the rest of the links module in later changes.
+#[allow(dead_code)]
+pub mod links;
 pub mod protocol;
 pub mod room;
+pub mod serve;
+pub mod service_host;
 
 use crate::ai::Mode as AiMode;
 use crate::claims::Area;
@@ -22,6 +27,10 @@ pub const ALPN: &[u8] = b"crtalo/sync/1";
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const LINK_PREFIX: &str = "crtalo://join/";
 pub const HOST_PEER_ID: &str = "host";
+/// Refusal a persistent link's guest keeps retrying on: the owner's window holds the drawing.
+pub const OWNER_EDITING_OFFLINE: &str = "The owner is editing offline — retrying";
+/// The end and refusal reason for a paused link. A guest keeps retrying until it is resumed.
+pub const LINK_PAUSED: &str = "Link paused";
 
 /// Whether guests in a room can edit or only watch.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,33 +118,109 @@ pub struct ShareTicket {
 
 impl ShareTicket {
     pub fn encode(&self) -> Result<String, String> {
-        let bytes = serde_json::to_vec(self).map_err(|e| format!("Cannot encode ticket: {e}"))?;
-        Ok(format!("{LINK_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes)))
+        encode_link(self)
     }
 
+    /// Decodes a quick-share (version 1) link. A persistent link is refused here: use
+    /// [`JoinTicket::decode`], which accepts both.
+    #[allow(dead_code)] // The app decodes through JoinTicket; the v1 tests still use this.
     pub fn decode(raw: &str) -> Result<Self, String> {
-        let trimmed = raw
-            .trim()
-            .trim_start_matches('<')
-            .trim_end_matches('>')
-            .trim();
-        let encoded = trimmed
-            .strip_prefix(LINK_PREFIX)
-            .ok_or_else(|| "Share link must start with crtalo://join/".to_owned())?
-            .trim_end_matches('=');
-        if encoded.is_empty() {
-            return Err("Share link is empty".into());
+        match JoinTicket::decode(raw)? {
+            JoinTicket::Quick(ticket) => Ok(ticket),
+            JoinTicket::Persistent(_) => Err(PERSISTENT_LINK_NOT_YET.into()),
         }
-        let bytes = URL_SAFE_NO_PAD
-            .decode(encoded)
-            .map_err(|_| "Invalid share link encoding".to_owned())?;
-        let ticket: Self =
-            serde_json::from_slice(&bytes).map_err(|_| "Malformed share link".to_owned())?;
-        if ticket.version != 1 {
-            return Err(format!("Unsupported share link version {}", ticket.version));
-        }
-        Ok(ticket)
     }
+}
+
+/// Shown for a persistent link until the service host can join it.
+pub const PERSISTENT_LINK_NOT_YET: &str = "Persistent links need Crtalo 0.14 with the service host";
+
+/// A persistent link (ticket version 2): the service's endpoint id and the link's secret. It
+/// carries no IP addresses; the guest finds the endpoint through discovery, and the relay is only
+/// a hint for the first connection.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersistentTicket {
+    pub version: u8,
+    pub endpoint: iroh::EndpointId,
+    pub relay: Option<iroh::RelayUrl>,
+    /// The link id, `lnk_` and twelve characters.
+    pub link: String,
+    #[serde(with = "links::b64_32")]
+    pub secret: [u8; 32],
+}
+
+impl PersistentTicket {
+    pub fn encode(&self) -> Result<String, String> {
+        encode_link(self)
+    }
+
+    /// The address to dial: the endpoint id, with the relay hint when there is one.
+    pub fn endpoint_addr(&self) -> iroh::EndpointAddr {
+        let addr = iroh::EndpointAddr::new(self.endpoint);
+        match &self.relay {
+            Some(relay) => addr.with_relay_url(relay.clone()),
+            None => addr,
+        }
+    }
+}
+
+/// Either kind of share link. Quick share (version 1) is one window's room; a persistent link
+/// (version 2) names a link the service serves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JoinTicket {
+    Quick(ShareTicket),
+    Persistent(PersistentTicket),
+}
+
+#[derive(Deserialize)]
+struct VersionHeader {
+    version: u8,
+}
+
+impl JoinTicket {
+    pub fn decode(raw: &str) -> Result<Self, String> {
+        let bytes = decode_link_payload(raw)?;
+        let header: VersionHeader =
+            serde_json::from_slice(&bytes).map_err(|_| "Malformed share link".to_owned())?;
+        match header.version {
+            1 => serde_json::from_slice(&bytes)
+                .map(Self::Quick)
+                .map_err(|_| "Malformed share link".to_owned()),
+            2 => {
+                let ticket: PersistentTicket = serde_json::from_slice(&bytes)
+                    .map_err(|_| "Malformed share link".to_owned())?;
+                if !links::valid_id(&ticket.link) {
+                    return Err("Malformed share link".into());
+                }
+                Ok(Self::Persistent(ticket))
+            }
+            other => Err(format!("Unsupported share link version {other}")),
+        }
+    }
+}
+
+fn encode_link<T: Serialize>(ticket: &T) -> Result<String, String> {
+    let bytes = serde_json::to_vec(ticket).map_err(|e| format!("Cannot encode ticket: {e}"))?;
+    Ok(format!("{LINK_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes)))
+}
+
+/// The JSON inside a `crtalo://join/` link, before its version is read.
+fn decode_link_payload(raw: &str) -> Result<Vec<u8>, String> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .trim();
+    let encoded = trimmed
+        .strip_prefix(LINK_PREFIX)
+        .ok_or_else(|| "Share link must start with crtalo://join/".to_owned())?
+        .trim_end_matches('=');
+    if encoded.is_empty() {
+        return Err("Share link is empty".into());
+    }
+    URL_SAFE_NO_PAD
+        .decode(encoded)
+        .map_err(|_| "Invalid share link encoding".to_owned())
 }
 
 /// Returns true when `text` looks like a Crtalo Live Share link.
@@ -974,5 +1059,112 @@ mod tests {
                 "guest received host edit {i}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod persistent_ticket_tests {
+    use super::*;
+
+    fn persistent(relay: Option<iroh::RelayUrl>) -> PersistentTicket {
+        PersistentTicket {
+            version: 2,
+            endpoint: iroh::SecretKey::generate().public(),
+            relay,
+            link: "lnk_ab12cd34ef56".into(),
+            secret: [9u8; 32],
+        }
+    }
+
+    fn payload(link: &str) -> serde_json::Value {
+        let bytes = URL_SAFE_NO_PAD
+            .decode(link.trim_start_matches(LINK_PREFIX))
+            .expect("base64");
+        serde_json::from_slice(&bytes).expect("json")
+    }
+
+    #[test]
+    fn persistent_ticket_round_trips_and_carries_no_addresses() {
+        let relay: iroh::RelayUrl = "https://relay.example.test/".parse().unwrap();
+        let ticket = persistent(Some(relay));
+        let link = ticket.encode().unwrap();
+        assert!(looks_like_share_link(&link));
+        match JoinTicket::decode(&format!("  <{link}>  ")).unwrap() {
+            JoinTicket::Persistent(decoded) => assert_eq!(decoded, ticket),
+            other => panic!("expected a persistent link, got {other:?}"),
+        }
+
+        let keys: BTreeSet<String> = payload(&link)
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(
+            keys,
+            ["endpoint", "link", "relay", "secret", "version"]
+                .map(str::to_owned)
+                .into_iter()
+                .collect()
+        );
+
+        let addr = ticket.endpoint_addr();
+        assert_eq!(addr.id, ticket.endpoint);
+        assert!(
+            addr.addrs
+                .iter()
+                .all(|a| matches!(a, iroh::TransportAddr::Relay(_))),
+            "only the relay hint, never a direct IP"
+        );
+    }
+
+    #[test]
+    fn persistent_ticket_without_relay_dials_by_id_alone() {
+        let ticket = persistent(None);
+        let link = ticket.encode().unwrap();
+        let JoinTicket::Persistent(decoded) = JoinTicket::decode(&link).unwrap() else {
+            panic!("expected a persistent link");
+        };
+        assert!(decoded.endpoint_addr().addrs.is_empty());
+    }
+
+    #[test]
+    fn join_ticket_decodes_version_one_as_quick_and_refuses_version_two_as_quick() {
+        let key = iroh::SecretKey::generate();
+        let quick = ShareTicket {
+            version: 1,
+            addr: iroh::EndpointAddr::new(key.public()),
+            secret: [7u8; 16],
+        };
+        let link = quick.encode().unwrap();
+        match JoinTicket::decode(&link).unwrap() {
+            JoinTicket::Quick(decoded) => assert_eq!(decoded, quick),
+            other => panic!("expected a quick link, got {other:?}"),
+        }
+        assert_eq!(ShareTicket::decode(&link).unwrap(), quick);
+
+        let persistent_link = persistent(None).encode().unwrap();
+        assert_eq!(
+            ShareTicket::decode(&persistent_link).unwrap_err(),
+            PERSISTENT_LINK_NOT_YET
+        );
+    }
+
+    #[test]
+    fn unknown_versions_and_bad_link_ids_are_refused() {
+        let key = iroh::SecretKey::generate();
+        let future = serde_json::json!({ "version": 3, "endpoint": key.public() });
+        let link = encode_link(&future).unwrap();
+        assert_eq!(
+            JoinTicket::decode(&link).unwrap_err(),
+            "Unsupported share link version 3"
+        );
+        let mut bad = persistent(None);
+        bad.link = "lnk_../../x".into();
+        let link = encode_link(&bad).unwrap();
+        assert_eq!(
+            JoinTicket::decode(&link).unwrap_err(),
+            "Malformed share link"
+        );
     }
 }

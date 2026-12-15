@@ -32,6 +32,11 @@ pub(super) fn chrome(
     };
     let share_label = if s.is_collab_active() {
         format!("Live · {}", s.collab.peer_count())
+    } else if let Some(link) = s.expiring_link() {
+        format!(
+            "{} · Renew",
+            link.expiry_text(crate::app::share_links::now_ms())
+        )
     } else {
         "Share".to_owned()
     };
@@ -379,6 +384,8 @@ pub(super) fn status(mut root: El, s: &AppState, w: f32, minimap_shown: bool, p:
     } else {
         let label = if s.is_collab_guest() && s.collab.disconnected_reason.is_none() {
             format!("Live · {}", s.collab.transport.label())
+        } else if s.collab.is_ended() {
+            crate::app::collab::SESSION_ENDED_REFUSAL.to_owned()
         } else if s.file.is_none() && !s.status.contains("Unsaved") {
             format!("{} · Unsaved", s.status)
         } else {
@@ -389,17 +396,20 @@ pub(super) fn status(mut root: El, s: &AppState, w: f32, minimap_shown: bool, p:
             .center_y()
             .child(small(p, label).truncate().shrink());
         if !s.is_collab_active() && s.collab.disconnected_reason.is_some() {
-            line = line
-                .child(
+            // Reconnect would replace an ended window's drawing with the room's, so it is offered
+            // only for a session that is not ended.
+            if !s.collab.is_ended() {
+                line = line.child(
                     chrome_button(p, "Reconnect", false)
                         .key("collab-reconnect")
                         .on_press(|s: &mut AppState| s.reconnect_collab()),
-                )
-                .child(
-                    chrome_button(p, "Save copy…", false)
-                        .key("collab-save-copy")
-                        .on_press_tx(|s: &mut AppState, tx| s.save_collab_copy(tx)),
                 );
+            }
+            line = line.child(
+                chrome_button(p, "Save copy…", false)
+                    .key("collab-save-copy")
+                    .on_press_tx(|s: &mut AppState, tx| s.save_collab_copy(tx)),
+            );
         }
         if !s.changes.is_empty() {
             let toggle = if s.changes.shown {
