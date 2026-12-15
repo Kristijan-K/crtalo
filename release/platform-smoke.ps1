@@ -17,12 +17,13 @@
 # Checks: --version shape, --mcp-tools-digest, doctor --json (no failures in
 # a scratch home), service status in scratch, scratch install with
 # --skip-integration, opening a drawing from a path with spaces and Unicode
-# (SVG export), PNG export, and the headless MCP tool lists with the script
-# tool explicitly off (CRTALO_SCRIPT=0, whatever the ambient environment
-# says) and on (CRTALO_SCRIPT=1, CRTALO_SCRIPT_ENGINE=rust): the script
-# tool appears, every common tool keeps the identical input schema, and a
-# small real script evaluation runs against the Rust engine while the
-# off service refuses the same call as an unknown tool.
+# (SVG export), PNG export, and the headless MCP surface in three scripting
+# modes: explicitly off (CRTALO_SCRIPT=0), explicitly on (CRTALO_SCRIPT=1,
+# CRTALO_SCRIPT_ENGINE=rust) and default (both unset). In every mode tools/list
+# offers only the `script` tool, a direct tool name is refused as script-only,
+# and the script input schema is identical. Off, a script call is refused with
+# the scripting-off reason; on and default, a crtalo.open run and a small script
+# evaluation return ['rect', 1].
 #
 # Exit code 1 when any check failed. SKIP is reported, not hidden, when the
 # fixture drawing is unavailable.
@@ -212,118 +213,131 @@ try {
     $tokenPath = Join-Path $serviceDir 'token'
     [IO.File]::WriteAllText($tokenPath, $token)
 
-    function Invoke-ToolCall {
-        param($Port, $Token, $Name, $Arguments)
-        $callBody = @{ jsonrpc = '2.0'; id = 1; method = 'tools/call'; params = @{ name = $Name; arguments = $Arguments } } | ConvertTo-Json -Depth 20 -Compress
-        $callHeaders = @{ Authorization = "Bearer $Token" }
-        return Invoke-RestMethod -Uri "http://127.0.0.1:$Port/mcp" -Method Post -Headers $callHeaders -Body $callBody -ContentType 'application/json' -TimeoutSec 10
+    # One JSON-RPC call to the isolated service; returns the whole answer.
+    function Invoke-Rpc {
+        param($Port, $Token, $Method, $Params)
+        $body = @{ jsonrpc = '2.0'; id = 1; method = $Method; params = $Params } | ConvertTo-Json -Depth 20 -Compress
+        $headers = @{ Authorization = "Bearer $Token" }
+        return Invoke-RestMethod -Uri "http://127.0.0.1:$Port/mcp" -Method Post -Headers $headers -Body $body -ContentType 'application/json' -TimeoutSec 10
     }
 
+    # One tools/call answer: whether it is an error, and its text.
+    function Get-CallAnswer {
+        param($Port, $Token, $Name, $Arguments)
+        $answer = Invoke-Rpc $Port $Token 'tools/call' @{ name = $Name; arguments = $Arguments }
+        return [pscustomobject]@{
+            IsError = ($answer.result.isError -eq $true)
+            Text    = [string]$answer.result.content[0].text
+        }
+    }
+
+    # Starts the isolated service in one scripting mode and asks it the questions the
+    # bash kit asks: tools/list; a direct get_state call; a crtalo.open script run; and,
+    # once that opened a drawing, one script evaluation. Modes: off (CRTALO_SCRIPT=0),
+    # on (CRTALO_SCRIPT=1 and CRTALO_SCRIPT_ENGINE=rust) and default (both unset). Ambient
+    # values never reach the service, and the caller's own values are restored.
     function Invoke-ServiceRun {
-        param([switch]$WithScript)
+        param([ValidateSet('off', 'on', 'default')][string]$Mode)
         $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
         $listener.Start()
         $port = $listener.LocalEndpoint.Port
         $listener.Stop()
-        $stdoutLog = Join-Path $Scratch ("logs\service-" + [Guid]::NewGuid().ToString('N') + ".log")
+        $stdoutLog = Join-Path $Scratch ("logs\service-" + $Mode + "-" + [Guid]::NewGuid().ToString('N') + ".log")
         $oldScript = $env:CRTALO_SCRIPT
         $oldEngine = $env:CRTALO_SCRIPT_ENGINE
-        if ($WithScript) {
+        Remove-Item Env:CRTALO_SCRIPT -ErrorAction SilentlyContinue
+        Remove-Item Env:CRTALO_SCRIPT_ENGINE -ErrorAction SilentlyContinue
+        if ($Mode -eq 'off') {
+            $env:CRTALO_SCRIPT = '0'
+        } elseif ($Mode -eq 'on') {
             $env:CRTALO_SCRIPT = '1'
             $env:CRTALO_SCRIPT_ENGINE = 'rust'
-        } else {
-            # Explicit 0: an ambient CRTALO_SCRIPT=1 must not turn the
-            # off service on.
-            $env:CRTALO_SCRIPT = '0'
-            Remove-Item Env:CRTALO_SCRIPT_ENGINE -ErrorAction SilentlyContinue
         }
         $proc = $null
+        $run = [pscustomobject]@{ Mode = $Mode; Tools = $null; Direct = $null; Open = $null; Eval = $null; Error = $null }
         try {
             $rawArgs = @('--serve', '--token-file', $tokenPath, '--port', "$port", '--data-dir', (Join-Path $Scratch 'service-data'))
             $argLine = ($rawArgs | ForEach-Object { Quote-Arg $_ }) -join ' '
             $proc = Start-Process -FilePath $CliBinary -WindowStyle Hidden -PassThru -ArgumentList $argLine -RedirectStandardOutput $stdoutLog -RedirectStandardError ($stdoutLog + '.err')
-            $body = @{ jsonrpc = '2.0'; id = 2; method = 'tools/list'; params = @{} } | ConvertTo-Json -Compress
-            $headers = @{ Authorization = "Bearer $token" }
-            $result = $null
-            for ($i = 0; $i -lt 50 -and -not $result; $i++) {
+            for ($i = 0; $i -lt 50 -and -not $run.Tools; $i++) {
                 try {
-                    $result = Invoke-RestMethod -Uri "http://127.0.0.1:$port/mcp" -Method Post -Headers $headers -Body $body -ContentType 'application/json' -TimeoutSec 10
+                    $run.Tools = Invoke-Rpc $port $token 'tools/list' @{}
                 } catch {
                     Start-Sleep -Milliseconds 200
                 }
             }
-            $evalText = $null
-            $evalIsError = $false
-            if ($result) {
-                try {
-                    $opened = Invoke-ToolCall $port $token 'canvas_open' @{ title = 'Smoke'; brief = 'platform smoke'; folder = $serviceProj }
-                    $info = $opened.result.content[0].text | ConvertFrom-Json
+            if ($run.Tools) {
+                $run.Direct = Get-CallAnswer $port $token 'get_state' @{ id = 'smoke' }
+                $openCode = "return crtalo.open({ title: 'Smoke', brief: 'platform smoke', folder: " + (ConvertTo-Json -InputObject $serviceProj -Compress) + " })"
+                $run.Open = Get-CallAnswer $port $token 'script' @{ code = $openCode }
+                if (-not $run.Open.IsError) {
+                    $opened = ($run.Open.Text | ConvertFrom-Json).value
                     $code = 'canvas.shapes({ shapes: [{ id: ''smoke-box'', kind: ''rect'', at: [10, 10], box: [120, 80], label: ''Smoke'' }] }); return [canvas.element(''smoke-box'').kind, canvas.ids().length]'
-                    $scriptResult = Invoke-ToolCall $port $token 'script' @{ id = $info.id; revision = $info.revision; code = $code; on_error = 'rollback' }
-                    $evalText = [string]$scriptResult.result.content[0].text
-                    $evalIsError = ($scriptResult.result.isError -eq $true)
-                } catch {
-                    $evalText = "helper-error: " + $_.Exception.Message
+                    $run.Eval = Get-CallAnswer $port $token 'script' @{ id = $opened.id; revision = $opened.revision; code = $code; on_error = 'rollback' }
                 }
             }
-            return [pscustomobject]@{ Tools = $result; EvalText = $evalText; EvalIsError = $evalIsError }
+        } catch {
+            $run.Error = "helper-error: " + $_.Exception.Message
         } finally {
             Stop-ProcessTree $proc
             if ($null -ne $oldScript) { $env:CRTALO_SCRIPT = $oldScript } else { Remove-Item Env:CRTALO_SCRIPT -ErrorAction SilentlyContinue }
             if ($null -ne $oldEngine) { $env:CRTALO_SCRIPT_ENGINE = $oldEngine } else { Remove-Item Env:CRTALO_SCRIPT_ENGINE -ErrorAction SilentlyContinue }
         }
+        return $run
     }
 
-    $offRun = Invoke-ServiceRun
-    $onRun = Invoke-ServiceRun -WithScript
-    $off = $offRun.Tools
-    $on = $onRun.Tools
-    if ($off -and $on) {
-        $offMap = @{}
-        foreach ($tool in $off.result.tools) { $offMap[$tool.name] = $tool }
-        $onMap = @{}
-        foreach ($tool in $on.result.tools) { $onMap[$tool.name] = $tool }
-        $problems = @()
-        if ($offMap.ContainsKey('script')) { $problems += 'script tool present with CRTALO_SCRIPT=0' }
-        if (-not $onMap.ContainsKey('script')) { $problems += 'script tool missing with CRTALO_SCRIPT=1' }
-        foreach ($name in $onMap.Keys) {
-            if ($name -ne 'script' -and -not $offMap.ContainsKey($name)) { $problems += "unexpected extra tool with script on: $name" }
+    # Every mode runs even when one fails: the checks name what each one answered.
+    $runs = @()
+    foreach ($mode in 'off', 'on', 'default') { $runs += Invoke-ServiceRun -Mode $mode }
+    $problems = @()
+    $schemas = @()
+    $engines = @{}
+    foreach ($run in $runs) {
+        $mode = $run.Mode
+        if ($run.Error) { $problems += "${mode}: $($run.Error)"; continue }
+        if (-not $run.Tools) { $problems += "${mode}: the service did not answer tools/list"; continue }
+        $names = @($run.Tools.result.tools | ForEach-Object { $_.name })
+        if (($names -join ',') -ne 'script') {
+            $problems += "${mode}: tools/list answered [$($names -join ', ')], expected only 'script'"
         }
-        foreach ($name in $offMap.Keys) {
-            if (-not $onMap.ContainsKey($name)) { $problems += "tool lost with script on: $name" }
-            else {
-                $offSchema = $offMap[$name].inputSchema | ConvertTo-Json -Depth 100 -Compress
-                $onSchema = $onMap[$name].inputSchema | ConvertTo-Json -Depth 100 -Compress
-                if ($offSchema -ne $onSchema) { $problems += "input schema changed: $name" }
+        $scriptTool = $run.Tools.result.tools | Where-Object { $_.name -eq 'script' } | Select-Object -First 1
+        $schemas += ($scriptTool.inputSchema | ConvertTo-Json -Depth 100 -Compress)
+        $direct = $run.Direct
+        if (-not ($direct.IsError -and $direct.Text.StartsWith('Crtalo is script-only') -and $direct.Text.Contains('get_state'))) {
+            $problems += "${mode}: a direct get_state call answered '$($direct.Text)', expected the script-only refusal"
+        }
+        if ($mode -eq 'off') {
+            if (-not ($run.Open.IsError -and $run.Open.Text.Contains('turned off') -and $run.Open.Text.Contains('CRTALO_SCRIPT'))) {
+                $problems += "off: script call answered '$($run.Open.Text)', expected the scripting-off reason"
             }
+            continue
         }
-        if ($problems.Count -eq 0) {
-            Ok "service tools/list + script fallback parity" ("off=" + $offMap.Count + " on=" + $onMap.Count + " schemas-identical")
-        } else {
-            Bad "service tools/list + script fallback parity" ($problems -join '; ')
+        if ($run.Open.IsError) {
+            $problems += "${mode}: crtalo.open run failed: $($run.Open.Text)"
+            continue
         }
-        $evalProblems = @()
-        if (-not $offRun.EvalIsError -or $offRun.EvalText -ne 'Unknown tool') {
-            $evalProblems += ("off script call answered '" + $offRun.EvalText + "', expected 'Unknown tool'")
-        }
+        if (-not $run.Eval) { $problems += "${mode}: script evaluation was not run"; continue }
         try {
-            $onEval = $onRun.EvalText | ConvertFrom-Json
-            if ($onEval.ok -ne $true) { $evalProblems += "script run not ok" }
-            if ($onEval.engine -ne 'rust') { $evalProblems += ("script engine is '" + $onEval.engine + "', expected 'rust'") }
-            if (@($onEval.value).Count -ne 2 -or $onEval.value[0] -ne 'rect' -or $onEval.value[1] -ne 1) {
-                $evalProblems += "script value is not ['rect', 1]"
-            }
+            $answer = $run.Eval.Text | ConvertFrom-Json
         } catch {
-            $evalProblems += ("on script result is not JSON: " + $onRun.EvalText)
+            $problems += "${mode}: script evaluation did not answer JSON: $($run.Eval.Text)"
+            continue
         }
-        if ($evalProblems.Count -eq 0) {
-            Ok "script evaluation (Rust engine) + off fallback" "rust-engine evaluation returned ['rect', 1]; off service refused the call"
-        } else {
-            Bad "script evaluation (Rust engine) + off fallback" ($evalProblems -join '; ')
+        $engine = [string]$answer.engine
+        $engines[$mode] = $engine
+        if ($answer.ok -ne $true) { $problems += "${mode}: script run not ok: $($run.Eval.Text)" }
+        if ($mode -eq 'on' -and $engine -ne 'rust') { $problems += "on: script engine is '$engine', expected 'rust'" }
+        if ($mode -eq 'default' -and @('ts', 'rust') -notcontains $engine) { $problems += "default: script engine is '$engine', expected 'ts' or 'rust'" }
+        $value = @($answer.value)
+        if ($value.Count -ne 2 -or $value[0] -ne 'rect' -or $value[1] -ne 1) {
+            $problems += "${mode}: script value is not ['rect', 1]"
         }
+    }
+    if (@($schemas | Select-Object -Unique).Count -gt 1) { $problems += 'the script input schema differs between modes' }
+    if ($problems.Count -eq 0) {
+        Ok "service script surface (off, on, default)" ("off: refused with the scripting-off reason; on (" + $engines['on'] + ") and default (" + $engines['default'] + "): crtalo.open and script returned ['rect', 1]; only 'script' listed and direct names refused in all three")
     } else {
-        Bad "service tools/list + script fallback parity" "isolated service did not answer tools/list"
-        Bad "script evaluation (Rust engine) + off fallback" "isolated service did not answer tools/list"
+        Bad "service script surface (off, on, default)" ("PROBLEMS: " + ($problems -join '; '))
     }
 }
 finally {

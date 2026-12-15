@@ -13,15 +13,16 @@
 # Checks: --version shape, --mcp-tools-digest, doctor --json (no failures in
 # a scratch home), service status in scratch, scratch install with
 # --skip-integration, opening a drawing from a path with spaces and Unicode
-# (SVG export), PNG export, and the headless MCP tool lists with the script
-# tool explicitly off (CRTALO_SCRIPT=0, whatever the ambient environment
-# says) and on (CRTALO_SCRIPT=1, CRTALO_SCRIPT_ENGINE=rust): the script
-# tool appears, every common tool keeps the identical input schema, and a
-# small real script evaluation runs against the Rust engine while the
-# off service refuses the same call as an unknown tool.
+# (SVG export), PNG export, and the headless MCP surface in three scripting
+# modes: explicitly off (CRTALO_SCRIPT=0), explicitly on (CRTALO_SCRIPT=1,
+# CRTALO_SCRIPT_ENGINE=rust) and default (both unset). In every mode tools/list
+# offers only the `script` tool, a direct tool name is refused as script-only,
+# and the script input schema is identical. Off, a script call is refused with
+# the scripting-off reason; on and default, a crtalo.open run and a small script
+# evaluation return ['rect', 1].
 #
 # Exit code 1 when any check failed. SKIP is reported, not hidden, when a
-# helper (python3, curl) or the fixture drawing is unavailable.
+# helper (python3) or the fixture drawing is unavailable.
 set -u
 
 BIN=""
@@ -196,7 +197,7 @@ else
     skip "PNG export" "no fixture drawing found; pass --fixture FILE"
 fi
 
-if command -v python3 >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
+if command -v python3 >/dev/null 2>&1; then
     mkdir -p "$SCRATCH/service"
     chmod 700 "$SCRATCH/service"
     python3 - "$SCRATCH/service/token" <<'PY'
@@ -206,124 +207,140 @@ path.write_text(secrets.token_hex(32))
 path.chmod(0o600)
 PY
     RUN_N=0
-    # Start the isolated service with the given env assignments, save its
-    # tools/list to $1, then (while it is still up) run one real script
-    # evaluation and save the script call's text result to $2. curl is
-    # bounded so a hung service cannot hang the kit.
+    # Starts the isolated service in one scripting mode and asks it the questions
+    # the checks need. Everything it answers is saved as JSON to $1. Modes:
+    #   off      CRTALO_SCRIPT=0 (explicit, so an ambient value cannot turn it on)
+    #   on       CRTALO_SCRIPT=1 and CRTALO_SCRIPT_ENGINE=rust (explicit)
+    #   default  both unset: the shipped default, scripting on
+    # Ambient CRTALO_SCRIPT and CRTALO_SCRIPT_ENGINE are always removed first.
+    # The questions: tools/list; a direct tool call (get_state), which must be
+    # refused; a service-level script run that calls crtalo.open, which answers
+    # the scripting-off reason when off; and, once that opened a drawing, one
+    # script evaluation against it. The helper and curl are bounded, so a hung
+    # service cannot hang the kit.
     fetch_and_eval() {
-        OUT=$1; EVAL_OUT=$2; shift 2
+        OUT=$1; MODE=$2
         RUN_N=$((RUN_N+1))
         PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
-        env "$@" "$BIN" --serve --token-file "$SCRATCH/service/token" --port "$PORT" \
-            --data-dir "$SCRATCH/service-data" >"$SCRATCH/logs/service-$RUN_N.log" 2>&1 &
+        case "$MODE" in
+            off) MODE_ENV="CRTALO_SCRIPT=0" ;;
+            on) MODE_ENV="CRTALO_SCRIPT=1 CRTALO_SCRIPT_ENGINE=rust" ;;
+            *) MODE_ENV="" ;;
+        esac
+        # MODE_ENV is a list of NAME=value words, so it is left unquoted on purpose.
+        # shellcheck disable=SC2086
+        env -u CRTALO_SCRIPT -u CRTALO_SCRIPT_ENGINE $MODE_ENV "$BIN" --serve --token-file "$SCRATCH/service/token" \
+            --port "$PORT" --data-dir "$SCRATCH/service-data" >"$SCRATCH/logs/service-$RUN_N.log" 2>&1 &
         SERVICE_PID=$!
         TOKEN=$(cat "$SCRATCH/service/token")
-        READY=0; TRIES=0
-        while [ "$TRIES" -lt 50 ]; do
-            if curl -s --max-time 10 --connect-timeout 5 -o "$OUT" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-                -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
-                "http://127.0.0.1:$PORT/mcp" 2>/dev/null && grep -q '"tools"' "$OUT"; then
-                READY=1; break
-            fi
-            sleep 0.2; TRIES=$((TRIES+1))
-        done
-        if [ "$READY" -eq 1 ]; then
-            python3 - "$PORT" "$TOKEN" "$SCRATCH/service-proj" "$EVAL_OUT" <<'PY' || true
-import json, os, sys, urllib.request
-port, token, folder, out = sys.argv[1:5]
+        READY=0
+        python3 - "$PORT" "$TOKEN" "$SCRATCH/service-proj" "$OUT" "$MODE" <<'PY' && READY=1 || true
+import json, os, sys, time, urllib.request
+port, token, folder, out, mode = sys.argv[1:6]
 os.makedirs(folder, exist_ok=True)
-def call(name, arguments):
-    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                       "params": {"name": name, "arguments": arguments}}).encode()
-    req = urllib.request.Request(
-        f"http://127.0.0.1:{port}/mcp", data=body,
+url = f"http://127.0.0.1:{port}/mcp"
+def rpc(method, params):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
+    request = urllib.request.Request(
+        url, data=body,
         headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=10) as response:
-        return json.load(response)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.load(response)["result"]
+def answer(name, arguments):
+    result = rpc("tools/call", {"name": name, "arguments": arguments})
+    return {"isError": result.get("isError") is True, "text": result["content"][0]["text"]}
+report = {"mode": mode}
 try:
-    opened = call("canvas_open", {"title": "Smoke", "brief": "platform smoke", "folder": folder})
-    info = json.loads(opened["result"]["content"][0]["text"])
-    code = ("canvas.shapes({ shapes: [{ id: 'smoke-box', kind: 'rect', at: [10, 10], "
-            "box: [120, 80], label: 'Smoke' }] }); "
-            "return [canvas.element('smoke-box').kind, canvas.ids().length]")
-    result = call("script", {"id": info["id"], "revision": info["revision"],
-                             "code": code, "on_error": "rollback"})
-    text = result["result"]["content"][0]["text"]
+    tools = None
+    for _ in range(50):
+        try:
+            tools = rpc("tools/list", {})["tools"]
+            break
+        except Exception:
+            time.sleep(0.2)
+    if tools is None:
+        raise RuntimeError("the service did not answer tools/list")
+    report["tools"] = {tool["name"]: tool.get("inputSchema") for tool in tools}
+    report["direct"] = answer("get_state", {"id": "smoke"})
+    report["open"] = answer("script", {
+        "code": "return crtalo.open({title: 'Smoke', brief: 'platform smoke', folder: " + json.dumps(folder) + "})"})
+    if not report["open"]["isError"]:
+        opened = json.loads(report["open"]["text"])["value"]
+        code = ("canvas.shapes({ shapes: [{ id: 'smoke-box', kind: 'rect', at: [10, 10], "
+                "box: [120, 80], label: 'Smoke' }] }); "
+                "return [canvas.element('smoke-box').kind, canvas.ids().length]")
+        report["eval"] = answer("script", {"id": opened["id"], "revision": opened["revision"],
+                                           "code": code, "on_error": "rollback"})
 except Exception as error:
-    text = f"helper-error: {error}"
-open(out, "w", encoding="utf-8").write(text)
+    report["helper_error"] = str(error)
+open(out, "w", encoding="utf-8").write(json.dumps(report))
 PY
-        fi
         kill "$SERVICE_PID" 2>/dev/null
         wait "$SERVICE_PID" 2>/dev/null
         SERVICE_PID=""
         [ "$READY" -eq 1 ]
     }
-    # CRTALO_SCRIPT=0 is explicit: an ambient CRTALO_SCRIPT=1 in the
-    # launcher environment must not turn the off service on.
-    if fetch_and_eval "$SCRATCH/tools-noscript.json" "$SCRATCH/eval-off.txt" CRTALO_SCRIPT=0 \
-        && fetch_and_eval "$SCRATCH/tools-script.json" "$SCRATCH/eval-on.txt" CRTALO_SCRIPT=1 CRTALO_SCRIPT_ENGINE=rust; then
-        PARITY=$(python3 - "$SCRATCH/tools-noscript.json" "$SCRATCH/tools-script.json" <<'PY' 2>/dev/null || echo "parse-error"
+    # Every mode runs even when one fails: the checker names what each one answered.
+    fetch_and_eval "$SCRATCH/run-off.json" off || true
+    fetch_and_eval "$SCRATCH/run-on.json" on || true
+    fetch_and_eval "$SCRATCH/run-default.json" default || true
+    CHECK=$(python3 - "$SCRATCH/run-off.json" "$SCRATCH/run-on.json" "$SCRATCH/run-default.json" <<'PY' 2>/dev/null || echo "parse-error"
 import json, sys
-def tools(path):
-    data = json.load(open(path, encoding="utf-8"))
-    return {t["name"]: t.get("inputSchema") for t in data["result"]["tools"]}
-off = tools(sys.argv[1])
-on = tools(sys.argv[2])
+modes = ["off", "on", "default"]
 problems = []
-if "script" in off:
-    problems.append("script tool present with CRTALO_SCRIPT=0")
-if "script" not in on:
-    problems.append("script tool missing with CRTALO_SCRIPT=1")
-extra = sorted(set(on) - set(off) - {"script"})
-missing = sorted(set(off) - set(on))
-if extra:
-    problems.append(f"unexpected extra tools with script on: {extra}")
-if missing:
-    problems.append(f"tools lost with script on: {missing}")
-changed = sorted(k for k in set(off) & set(on) if off[k] != on[k])
-if changed:
-    problems.append(f"input schemas changed: {changed}")
-print("PROBLEMS: " + "; ".join(problems) if problems else f"off={len(off)} on={len(on)} schemas-identical")
-PY
-)
-        case "$PARITY" in
-            "off="*) ok "service tools/list + script fallback parity" "$PARITY" ;;
-            *) bad "service tools/list + script fallback parity" "$PARITY" ;;
-        esac
-        EVAL=$(python3 - "$SCRATCH/eval-off.txt" "$SCRATCH/eval-on.txt" <<'PY' 2>/dev/null || echo "parse-error"
-import json, sys
-off = open(sys.argv[1], encoding="utf-8").read().strip()
-problems = []
-if off != "Unknown tool":
-    problems.append(f"off script call answered {off[:80]!r}, expected 'Unknown tool'")
-try:
-    on = json.load(open(sys.argv[2], encoding="utf-8"))
-except Exception as error:
-    problems.append(f"on script result is not JSON: {error}")
+schemas = {}
+engines = {}
+for mode, path in zip(modes, sys.argv[1:4]):
+    report = json.load(open(path, encoding="utf-8"))
+    if "helper_error" in report:
+        problems.append(f"{mode}: helper-error: {report['helper_error']}")
+        continue
+    listed = sorted(report["tools"])
+    if listed != ["script"]:
+        problems.append(f"{mode}: tools/list answered {listed}, expected only 'script'")
+    schemas[mode] = json.dumps(report["tools"].get("script"), sort_keys=True)
+    direct = report["direct"]
+    if not (direct["isError"] and direct["text"].startswith("Crtalo is script-only") and "get_state" in direct["text"]):
+        problems.append(f"{mode}: a direct get_state call answered {direct['text'][:90]!r}, expected the script-only refusal")
+    opened = report["open"]
+    if mode == "off":
+        if not (opened["isError"] and "turned off" in opened["text"] and "CRTALO_SCRIPT" in opened["text"]):
+            problems.append(f"off: script call answered {opened['text'][:90]!r}, expected the scripting-off reason")
+        continue
+    if opened["isError"]:
+        problems.append(f"{mode}: crtalo.open run failed: {opened['text'][:90]!r}")
+        continue
+    try:
+        answer = json.loads(report["eval"]["text"])
+    except (KeyError, ValueError):
+        problems.append(f"{mode}: script evaluation did not answer JSON")
+        continue
+    engine = answer.get("engine")
+    engines[mode] = engine
+    if answer.get("ok") is not True:
+        problems.append(f"{mode}: script run not ok: {str(answer.get('error'))[:90]!r}")
+    if mode == "on" and engine != "rust":
+        problems.append(f"on: script engine is {engine!r}, expected 'rust'")
+    if mode == "default" and engine not in ("ts", "rust"):
+        problems.append(f"default: script engine is {engine!r}, expected 'ts' or 'rust'")
+    if answer.get("value") != ["rect", 1]:
+        problems.append(f"{mode}: script value is {answer.get('value')!r}, expected ['rect', 1]")
+if len(set(schemas.values())) > 1:
+    problems.append("the script input schema differs between modes")
+if problems:
+    print("PROBLEMS: " + "; ".join(problems))
 else:
-    if on.get("ok") is not True:
-        problems.append(f"script run not ok: {on!r}")
-    if on.get("engine") != "rust":
-        problems.append(f"script engine is {on.get('engine')!r}, expected 'rust'")
-    if on.get("value") != ["rect", 1]:
-        problems.append(f"script value is {on.get('value')!r}, expected ['rect', 1]")
-print("PROBLEMS: " + "; ".join(problems) if problems else "rust-engine evaluation returned ['rect', 1]; off service refused the call")
+    print(f"off: refused with the scripting-off reason; on ({engines['on']}) and default ({engines['default']}): "
+          "crtalo.open and script returned ['rect', 1]; only 'script' listed and direct names refused in all three")
 PY
 )
-        case "$EVAL" in
-            "rust-engine"*) ok "script evaluation (Rust engine) + off fallback" "$EVAL" ;;
-            *) bad "script evaluation (Rust engine) + off fallback" "$EVAL" ;;
-        esac
-    else
-        bad "service tools/list + script fallback parity" \
-            "isolated service did not answer tools/list (see $SCRATCH/logs/service-*.log)"
-        bad "script evaluation (Rust engine) + off fallback" \
-            "isolated service did not answer tools/list (see $SCRATCH/logs/service-*.log)"
-    fi
+    case "$CHECK" in
+        "PROBLEMS: "*) bad "service script surface (off, on, default)" "$CHECK" ;;
+        parse-error) bad "service script surface (off, on, default)" "could not read the saved answers in $SCRATCH" ;;
+        *) ok "service script surface (off, on, default)" "$CHECK" ;;
+    esac
 else
-    skip "service tools/list + script fallback parity" "needs python3 and curl"
-    skip "script evaluation (Rust engine) + off fallback" "needs python3 and curl"
+    skip "service script surface (off, on, default)" "needs python3; not run"
 fi
 
 echo "== $PASS passed, $FAIL failed, $SKIP skipped"
