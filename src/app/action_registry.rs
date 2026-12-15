@@ -96,6 +96,10 @@ pub enum ActionKind {
 /// 'execute' and one rule in 'availability' to register a new one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiAction {
+    /// File > Merge drawing…: merge another drawing into this one, reviewed first.
+    MergeDrawing,
+    /// File > Compare with…: the same review, read-only.
+    CompareDrawing,
     New,
     Open,
     Save,
@@ -167,6 +171,22 @@ pub fn extension_actions() -> Vec<Action> {
             "live share p2p collaborate link",
             None,
             ActionKind::Ui(UiAction::Share),
+        ),
+        Action::plain(
+            "file.merge",
+            "Merge drawing…",
+            "File",
+            "compose combine add drawing diff merge copy",
+            None,
+            ActionKind::Ui(UiAction::MergeDrawing),
+        ),
+        Action::plain(
+            "file.compare",
+            "Compare with…",
+            "File",
+            "diff compare drawings review",
+            None,
+            ActionKind::Ui(UiAction::CompareDrawing),
         ),
         Action::plain(
             "collab.open_external",
@@ -1424,6 +1444,8 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
         UiAction::New
         | UiAction::Open
         | UiAction::OpenExternal
+        | UiAction::MergeDrawing
+        | UiAction::CompareDrawing
         | UiAction::Share
         | UiAction::Settings
         | UiAction::SettingsAppearance
@@ -1847,6 +1869,8 @@ fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::Open => s.open_file(tx),
         UiAction::OpenExternal => s.open_external_dialog(tx),
         UiAction::Share => s.start_share(tx),
+        UiAction::MergeDrawing => s.merge_drawing(tx, false),
+        UiAction::CompareDrawing => s.merge_drawing(tx, true),
         UiAction::Save => s.save_drawing(),
         UiAction::SaveAs => s.save_as(tx),
         UiAction::Export => s.open_export(crate::app::ExportFormat::Png),

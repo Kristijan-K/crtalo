@@ -17,6 +17,7 @@ mod inspect_panel;
 mod layers;
 mod layoutui;
 mod lease;
+mod merge;
 mod minimap;
 mod modal;
 #[cfg(test)]
@@ -425,6 +426,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             // Files dropped from another app never move the pointer, so the drop's own point is
             // where they go, unless a panel covers it: then they go to the nearest free canvas point.
             // Only a drop without a position falls back to the last pointer.
+            if s.ask_about_dropped_drawing(files) {
+                return;
+            }
             let at = match tx.drop_point() {
                 Some(p) => s.drop_world([p.window_x, p.window_y]),
                 None => s.cursor_world(),
@@ -600,7 +604,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     } else if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }
-    root
+    merge::panel_view(root, s, w, h, &p)
 }
 
 fn tutorial_query_edit(s: &mut AppState) -> &mut rune::TextEdit {

@@ -213,6 +213,8 @@ impl Preview {
 /// Everything the dialog shows. Closing it drops this value.
 pub struct FilesDialog {
     pub mode: FilesMode,
+    /// Set when the dialog chooses a drawing to merge (Some(compare)) rather than to open.
+    pub merge_compare: Option<bool>,
     pub folder: PathBuf,
     /// Folders visited before this one, for Back.
     pub back: Vec<PathBuf>,
@@ -598,6 +600,18 @@ impl AppState {
         self.open_files(FilesMode::Open, tx);
     }
 
+    /// File > Merge drawing… and Compare with…: the file dialog chooses the drawing to merge in.
+    pub fn merge_drawing(&mut self, tx: &mut Tx, compare: bool) {
+        if self.merge.is_some() {
+            self.error = Some("Finish the merge in progress first: Apply merge or Cancel".into());
+            return;
+        }
+        self.open_files(FilesMode::Open, tx);
+        if let Some(dialog) = self.files.as_mut() {
+            dialog.merge_compare = Some(compare);
+        }
+    }
+
     /// Ctrl+Shift+S and File > Save as.
     pub fn save_as(&mut self, tx: &mut Tx) {
         self.open_files(FilesMode::Save, tx);
@@ -622,6 +636,7 @@ impl AppState {
             .unwrap_or_else(|| "drawing".into());
         let mut dialog = FilesDialog {
             mode,
+            merge_compare: None,
             folder: folder.clone(),
             back: Vec::new(),
             entries: Vec::new(),
@@ -1092,6 +1107,13 @@ impl AppState {
 
     /// Reads the drawing and closes the dialog. An unsaved canvas still asks first.
     pub fn files_open(&mut self, path: PathBuf) {
+        if let Some(compare) = self.files.as_ref().and_then(|d| d.merge_compare) {
+            match self.merge_file(path, compare) {
+                Ok(()) => self.close_files(),
+                Err(e) => self.files_error(e),
+            }
+            return;
+        }
         match self.read_for_open(&path) {
             Ok(action) => {
                 self.close_files();

@@ -778,6 +778,11 @@ impl AppState {
             }
             return;
         }
+        // A merge under review owns the shown preview until Apply or Cancel (see merge.rs).
+        if self.merge.is_some() {
+            self.preview_revision = Some(self.store.revision);
+            return;
+        }
         self.preview_revision = Some(self.store.revision);
         let mut running: Vec<usize> = (0..self.jobs.len())
             .filter(|&i| self.jobs[i].running())

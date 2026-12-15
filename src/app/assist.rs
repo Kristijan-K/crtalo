@@ -713,7 +713,13 @@ impl AppState {
                     if let Some(index) = self.running_index(&session_id)
                         && self.jobs[index].holder == JobHolder::Run
                     {
-                        self.finish_job(index, patch);
+                        // An AI merge job's result is delivered to its box, not committed (see merge.rs).
+                        let claim = self.jobs[index].claim;
+                        if self.merge_owns_claim(claim) {
+                            self.merge_finish_ai(claim, patch);
+                        } else {
+                            self.finish_job(index, patch);
+                        }
                     }
                 }
                 Event::Failed {
