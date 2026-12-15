@@ -1,6 +1,6 @@
 {
   "title": "Savepoint search: try layouts, score each, keep the best",
-  "about": "One script tries four sizes for a row of three labelled steps. Each attempt starts from the same savepoint, is drawn, and is scored with canvas.score (lower is better). The best attempt is redrawn from the savepoint, so the drawing keeps only the winner, and a look shows it. Nothing outside the run is changed by the attempts. Needs CRTALO_SCRIPT=1 (the default).",
+  "about": "One script tries four sizes for a row of three labelled steps. Each attempt starts from the same savepoint, is drawn, and is scored with canvas.score (lower is better). The best attempt is redrawn from the savepoint, so the drawing keeps only the winner, and a look shows it. Nothing outside the run is changed by the attempts. Scripting is on by default.",
   "calls": [
     {
       "note": "Open a diagram canvas.",

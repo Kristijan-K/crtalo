@@ -1,6 +1,6 @@
 {
   "title": "Background loop job",
-  "about": "A loop of sixty shapes is too long for one call, so it starts as a background job: crtalo.jobs.script returns at once, crtalo.wait polls it until it settles, and the job's result carries the revision the drawing is at now. A look and a finish follow. The drawing takes reads while the job runs and refuses writes, so the program waits before it edits again. Needs CRTALO_SCRIPT=1 (the default).",
+  "about": "A loop of sixty shapes is too long for one call, so it starts as a background job: crtalo.jobs.script returns at once, crtalo.wait polls it until it settles, and the job's result carries the revision the drawing is at now. A look and a finish follow. The drawing takes reads while the job runs and refuses writes, so the program waits before it edits again. Scripting is on by default.",
   "calls": [
     {
       "note": "Open a diagram canvas.",

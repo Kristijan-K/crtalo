@@ -1800,7 +1800,7 @@ mod tests {
         use crate::canvas_api::script;
         let _guard = crate::canvas_api::scoped_script::test_lock();
         // Default (no forces, CRTALO_SCRIPT unset): agents get the scoped script
-        // without any opt-in; headless does not — its gate is independent.
+        // by default; headless has its own gate, which is independent of it.
         crate::canvas_api::scoped_script::force_scoped_on(None);
         script::force_enabled(None);
         assert!(

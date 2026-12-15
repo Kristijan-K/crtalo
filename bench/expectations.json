@@ -1577,5 +1577,60 @@
       "rust",
       "ts"
     ]
+  },
+  "stamp-colours": {
+    "requires_script": true,
+    "min_elements": 9,
+    "min_looks": 1,
+    "must_export": [
+      "png"
+    ],
+    "must_finish": true,
+    "labels_present": [
+      "Order",
+      "New"
+    ],
+    "reference": {
+      "png": "stamp-colours.png",
+      "pixel_tolerance": 12,
+      "max_differing_share": 0.03
+    },
+    "assertions": [
+      {
+        "path": "meta.failed_calls",
+        "op": "eq",
+        "value": 0
+      },
+      {
+        "path": "meta.model_called",
+        "op": "eq",
+        "value": false
+      },
+      {
+        "path": "results[2].result.value.palette[1].name",
+        "op": "eq",
+        "value": "Brand"
+      },
+      {
+        "path": "results[2].result.value.palette[1].color",
+        "op": "eq",
+        "value": "#ff8800"
+      },
+      {
+        "path": "results[2].result.value.palette[2].name",
+        "op": "eq",
+        "value": "Accent"
+      },
+      {
+        "path": "results[2].result.value.palette[2].color",
+        "op": "eq",
+        "value": "#2f9e44"
+      },
+      {
+        "path": "results[6].result.value.stamps[0].name",
+        "op": "eq",
+        "value": "Example order card"
+      }
+    ]
   }
 }

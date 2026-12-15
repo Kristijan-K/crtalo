@@ -62,6 +62,7 @@ The examples are grouped by what they show. The first group is the drawing work;
 | `component-library.json` | A reusable Button master (token and named style, label parameter, auto ports), two linked instances, a manual override kept through update, an arrow bound to a port, a library export and import, and a token change the instances follow. Runs unchanged on both engines |
 | `script-restyle-existing.json` | An existing grey architecture restyled by layer in one program: `canvas.query` reads the layers, `canvas.revise` restyles them, and a `get_state` read checks the result |
 | `large-document-bulk-edit.json` | A 384-task board over the 120000-byte `get_state` page budget: a bounded `get_state` query page (`page.total`, `next_offset`) beside a program whose `canvas.query` returns every Pending match for a chunked bulk restyle |
+| `stamp-colours.json` | Three parts saved as a stamp with a named palette (`crtalo.stamp_add`, a service-level run), placed twice with `canvas.place` (the second copy with `colors`), one copy's Accent part recoloured with `canvas.revise` `recolor`, the stamp listed with `crtalo.stamps`, and a PNG export |
 
 ### Service functions, checks and recovery
 

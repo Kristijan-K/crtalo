@@ -1,6 +1,6 @@
 {
   "title": "Auto-repair loop with loop safety",
-  "about": "Three labels are too big for their boxes. One script inspects, applies the fixes that inspect suggests, and scores the result, up to five passes. A pass that made the score worse is undone from its savepoint and the loop stops; so does a pass that changed nothing, or a score seen before (the fixes undo each other). The score and the passes are returned, and a look shows the result. Needs CRTALO_SCRIPT=1 (the default).",
+  "about": "Three labels are too big for their boxes. One script inspects, applies the fixes that inspect suggests, and scores the result, up to five passes. A pass that made the score worse is undone from its savepoint and the loop stops; so does a pass that changed nothing, or a score seen before (the fixes undo each other). The score and the passes are returned, and a look shows the result. Scripting is on by default.",
   "calls": [
     {
       "note": "Open a diagram canvas.",

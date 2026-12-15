@@ -1,5 +1,5 @@
 //! The `script` tool: one MCP call runs a confined JavaScript program (psychoscript) against a draft.
-//! See docs/next/script-tool.md. Experimental, behind `CRTALO_SCRIPT=1`.
+//! See docs/next/script-tool.md. On by default; an off value in `CRTALO_SCRIPT` turns it off.
 //!
 //! The program runs on a scoped worker thread, because psychoscript's host functions must be `Send + Sync` while
 //! the draft and the host are borrowed. Each `canvas.<tool>` call sends a request over a channel; the calling

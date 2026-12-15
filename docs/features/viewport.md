@@ -114,7 +114,7 @@ scaling is respected (there is no separate UI-scale preference).
   unobstructed rect above — the Automation panel is measured like the AI
   panel). While `SHOW_AUTOMATION_UI` is false (see
   docs/features/automation.md) Settings shows no scripting status, guidance or
-  copyable opt-in instructions and no Automation entry point exists anywhere
+  copyable instructions and no Automation entry point exists anywhere
   in the editor; the engine, recipes, internal commands and the gated
   agent/headless script paths are unchanged, and existing settings and data
   are preserved.

@@ -29,12 +29,12 @@ Read these in order for a quick start:
 | Select & arrange | 4 |
 | Insert & structure | 7 |
 | Paste & import | 4 |
-| Images & annotation | 7 |
+| Images & annotation | 8 |
 | AI & regions | 6 |
 | Replay & presentation | 3 |
 | Export | 3 |
-| Files & recovery | 4 |
-| Chats & service | 6 |
+| Files & recovery | 3 |
+| Chats & service | 7 |
 | Stamps & reuse | 2 |
 
 ## First steps
@@ -90,8 +90,10 @@ Draw with three brushes and four hands, including your own.
 2. Pick a brush in the style panel: Pencil, Ink, or Marker.
 3. Pick a hand: Clean, Careful, Sketch, Loose, or your own Mine.
 4. Set WIDTH and OPACITY for new strokes or the current selection.
+5. Stroke smoothing, in Settings or the Pen brush flyout, sets whether new strokes are path-smoothed.
+6. Hold to shape (Alt+Shift+G) previews a line, rectangle, or ellipse after a still hold; Shift at release converts it, and Alt keeps it freehand.
 
-**Keywords:** pen, ink, brush, pencil, marker, hand, clean, careful, sketch, loose, draw, stroke
+**Keywords:** pen, ink, brush, pencil, marker, hand, clean, careful, sketch, loose, draw, stroke, smoothing, hold to shape, Alt+Shift+G, shape
 
 ### Highlighter tool
 
@@ -466,6 +468,19 @@ Dim and lock a picture so you can draw over it.
 
 **Keywords:** trace, tracing, dim, lock, draw over, picture, image, copy
 
+### Recolour an SVG
+
+**ID** `svg-colours` · **Shortcut** — · **Icon** `image`
+
+Swap the colours of an SVG picture, or turn it into shapes.
+
+1. Select an SVG picture; its inspector has a Colours section with a swatch for each colour in the file.
+2. Pick a swatch, then a palette colour or a hex value: the picture is drawn in it on the canvas and in exports.
+3. Reset colours restores the file's own colours; the file itself is never changed.
+4. Convert to shapes replaces the picture with its shapes in the same box, grouped, as one undo step.
+
+**Keywords:** SVG, colour, colours, color, recolour, palette, swatch, picture, convert, shapes, reset
+
 ### Numbered pins
 
 **ID** `pins` · **Shortcut** `N` · **Icon** `pin`
@@ -754,6 +769,19 @@ Let chats draw in the open window, only when you allow it.
 
 **Keywords:** live, chat, OpenCode, window, settings, toggle, off, permission, draw
 
+### Workspace leases
+
+**ID** `workspace-leases` · **Shortcut** — · **Icon** `region`
+
+See the area a chat's workspace holds, and release it when you need it.
+
+1. A workspace a chat is building holds its area: the window frames it with the workspace's short name and the time left.
+2. Your own edits inside a leased area are refused until the workspace commits, is discarded, or expires.
+3. The AI panel lists each lease with a Release button.
+4. Releasing frees the area; the workspace's next call and its commit are refused, but it can still be discarded.
+
+**Keywords:** workspace, lease, claim, locked, area, release, region, commit, discard, chat
+
 ### HTTP headless jobs
 
 **ID** `http-jobs` · **Shortcut** — · **Icon** `http`
@@ -773,12 +801,13 @@ Submit a plan or prompt, poll the job, and read results.
 
 Give a chat tools for drawing, diagrams, layout, and export.
 
-1. For a hand drawing, open a canvas, draw in stages, fill, look, finish.
-2. For a diagram, use shapes with lane, database, and erd_table.
-3. Use revise to move or group, and layout_align to snap or distribute.
-4. Read get_state first and pass the latest revision every time.
+1. Every action is a JavaScript program in the script tool: canvas.<tool>(args) edits, and crtalo.<name>(args) opens and exports.
+2. Open a drawing with crtalo.open in a service-level run, then draw in stages with canvas.draw, canvas.fill, and canvas.look.
+3. For a diagram, use canvas.shapes with lane, database, and erd_table, then canvas.revise or canvas.layout_align.
+4. Finish with canvas.finish in a drawing run, and export with crtalo.export in a service-level run.
+5. Pass the latest revision in each drawing run; a stale one reads the drawing but changes nothing.
 
-**Keywords:** MCP, script, crtalo.open, canvas.draw, canvas.fill, canvas.look, canvas.shapes, canvas.diagram, canvas.revise, canvas.tidy, crtalo.export, skill
+**Keywords:** MCP, tools, script, canvas, crtalo.open, draw, fill, look, shapes, diagram, revise, tidy, export, skill
 
 ### Resolve a conflict
 
@@ -801,7 +830,7 @@ Read one folder and start a drawing from a copy.
 
 1. Start the service with --import-root DIR.
 2. Without that flag, importing is off.
-3. import_copy makes a new drawing from a copy of one JSON file.
+3. crtalo.import_copy makes a new drawing from a copy of one JSON file.
 4. The original is only read, never written or moved.
 
 **Keywords:** import, import_copy, import-root, copy, headless, folder, read-only, 64 MiB
@@ -814,12 +843,14 @@ Read one folder and start a drawing from a copy.
 
 Save a selection as a named stamp and place it again.
 
-1. Select the elements to reuse.
-2. Press Ctrl+Alt+K, type a name, and save the stamp.
-3. Open Stamps and click one to place an independent snapshot at the pointer.
-4. Rename or delete a stamp from the same panel.
+1. Select the elements to reuse, press Ctrl+Alt+K, and type a name to save the stamp.
+2. Open Stamps and click one to place an independent snapshot at the pointer.
+3. The panel shows each stamp's kind and its colour swatches.
+4. Select a placed copy and use Stamp colours in the inspector to recolour it; Reset to stamp defaults restores it.
+5. Edit in the stamps panel renames a stamp's colours and changes their defaults for new copies; placed copies keep theirs.
+6. Rename or delete a stamp from the same panel.
 
-**Keywords:** stamp, stamps, reuse, library, save selection, place, named, Ctrl+Alt+K
+**Keywords:** stamp, stamps, reuse, library, save selection, place, named, Ctrl+Alt+K, kind, colour, colours, palette, recolour, swatch
 
 ### Reusable components
 

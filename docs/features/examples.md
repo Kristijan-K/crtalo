@@ -24,13 +24,7 @@ python3 -m unittest discover -s bench -p 'test_*.py'
 - Each run uses a fresh isolated service (own token, data dir, ports and
   project folders under a scratch root), a fake `opencode` shim that
   fails the run if a model is called, and a `$image` picture staged into the scratch root: the PNG the example declares as `image` in `bench/expectations.json` (a plain file name under `bench/fixtures/`), else a generated tiny block picture. `screenshot-pins-callouts` declares `app-screenshot.png`, a real Crtalo app window staged offscreen from a scratch drawing (see `bench/fixtures/stage-app-screenshot.py`: no user files, accounts or windows). For a screenshot of your own, replace `$image` with its absolute path and re-measure the example's fractions and pin centres from the grid look.
-- Ordinary examples run with scripting off, exactly as a default service
-  behaves. Examples whose calls use the `script` tool opt that isolated
-  service into `CRTALO_SCRIPT=1` explicitly; the run fails if the tool is
-  not listed. To replay a script example by hand against your own
-  service, start it with `CRTALO_SCRIPT=1` (engine via
-  `CRTALO_SCRIPT_ENGINE=ts|rust`; unset picks TS when a bun/node runtime
-  exists, else Rust).
+- Ordinary examples run with the script tool explicitly off (`CRTALO_SCRIPT=0`), so their checks do not depend on it. Examples whose calls use the `script` tool run their isolated service with `CRTALO_SCRIPT=1` set explicitly; the run fails if the tool is not listed. A default service needs no setting, because scripting is on unless `CRTALO_SCRIPT` holds an off value. To replay a script example by hand, start a service with scripting on (engine via `CRTALO_SCRIPT_ENGINE=ts|rust`; unset picks TS when a bun/node runtime exists, else Rust).
 
 ## Expectations, assertions, expected failures, engines
 

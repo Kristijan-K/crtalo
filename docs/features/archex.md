@@ -3,7 +3,7 @@
 A shipped skill example
 ([auto-layout-diagram.json](../../skills/crtalo/examples/auto-layout-diagram.json)) showing
 the native `auto_layout` tool arranging a large, real editable architecture diagram. It is
-one of the 21 shipped skill examples ([examples](examples.md),
+one of the 30 shipped skill examples ([examples](examples.md),
 [examples README](../../skills/crtalo/examples/README.md)); the other two
 API examples alongside it are `inspector-repair` and `component-library`.
 

@@ -15,7 +15,7 @@ for every run: if anything tried to call a model, the run is marked failed.
 python3 bench/run.py validate
 python3 -m unittest discover -s bench -p 'test_*.py'
 
-# Replay the 29 shipped skill examples on a real isolated service, on both script engines (`paused-run` included)
+# Replay the 30 shipped skill examples on a real isolated service, on both script engines (`paused-run` included)
 # (every call is a script call on the default, script-only surface; see skills/crtalo/examples/README.md)
 python3 bench/run.py examples --skip-video            # add --only fox-sleeping,login-sequence
 python3 bench/run.py examples --update-references --only sales-chart   # regenerate one reference PNG
@@ -57,7 +57,7 @@ output. Exit codes: 0 pass, 1 check/regression failure, 2 refused opt-in run.
 | `crtalo_bench/perf.py` | N shapes + N-1 connectors workloads (N=100/500/1000/5000), build/read/render timings, baselines (binary recorded by base name only) |
 | `crtalo_bench/quality.py` | Prompt catalogue handling, opt-in transport runs, transcript scoring |
 | `prompts.json` | Fixed representative prompts (10) with deterministic expectations + human rubrics |
-| `expectations.json` | Per-example invariants for the 29 skill examples (each runs once per engine its `engines` lists, which for the script examples is both `rust` and `ts`): counts, labels, assertions, expected failures, engine, reference |
+| `expectations.json` | Per-example invariants for the 30 skill examples (each runs once per engine its `engines` lists, which for the script examples is both `rust` and `ts`): counts, labels, assertions, expected failures, engine, reference |
 | `references/*.png` | Compact rendered reference PNG for every skill example (regenerate with `examples --update-references`) |
 | `fixtures/*.json` + `fixtures/references/*.png` | Offline deterministic scenarios (ordinary diagram/hand/chart; script on TS and Rust engines) |
 | `fixtures/app-screenshot.png` + `fixtures/stage-app-screenshot.py` | Real Crtalo app-window PNG staged offscreen from a scratch drawing (isolated service + `--snap`, no user files); supplied as `$image` to examples declaring `image` in expectations. Re-stage after UI changes and re-measure the screenshot example's fractions |
@@ -113,7 +113,7 @@ examples resolve under `bench/references/`, fixtures under
 `examples`/`fixtures` compare renders unless `--skip-reference` is given
 (recorded as skipped, never silent). The shipped examples are script-only:
 every call is a `script` call, so the isolated service runs on the default
-surface (only `script` listed) with `CRTALO_SCRIPT=1`. Their assertions read
+surface (only `script` listed), with `CRTALO_SCRIPT=1` set by the harness. Their assertions read
 the script answers (`results[i].result.value...`, `results[i].result.status`
 for a needs_decision handoff, `results[i].error` for a declared failure), and
 `meta.script_looks` counts the pictures `canvas.look` returned. `code` may be
@@ -147,5 +147,5 @@ Same call format as `skills/crtalo/examples/*.json` (title/about/calls,
 - TS-engine examples/fixtures are reported as explicit SKIPs (counted in
   the summary, with the reason) when neither bun nor node is on PATH;
   they are never silently passed. The examples run with scripting on
-  (CRTALO_SCRIPT=1) on the default surface; the fixtures run the full
+  on the default surface (the harness sets CRTALO_SCRIPT=1; a default service is on without it); the fixtures run the full
   direct-tool surface.

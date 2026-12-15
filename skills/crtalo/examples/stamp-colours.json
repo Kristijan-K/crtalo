@@ -1,0 +1,130 @@
+{
+  "title": "Stamp colours: a palette, one recoloured copy",
+  "about": "Three parts of a card are saved as a stamp with a named palette (Brand and Accent). The stamp is placed twice: the second copy takes its own Brand colour through `place` with `colors`, and then its Accent part is recoloured with `revise` `recolor`. The stamp file keeps its colours throughout. Every call is a script: a service-level run opens the drawing and saves the stamp, drawing runs place, recolour and finish it, and a service-level export makes the picture. Scripting is on by default. The stamp is saved at user level under its name, so delete it from the Stamps panel when you no longer want it.",
+  "calls": [
+    {
+      "note": "Open a diagram canvas. Its id is in the answer.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.open({",
+          "  folder: '$folder',",
+          "  title: \"Stamp colours\",",
+          "  brief: \"an order card saved as a stamp with named colours, placed twice, one copy recoloured\",",
+          "  mode: 'diagram',",
+          "  size: [1200, 640],",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Draw the three parts the stamp will keep: a card, a badge in orange and a dot in green. Their colours become the stamp's palette.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.shapes({ shapes: [",
+          "  { id: 'card', kind: 'rect', at: [60, 60], box: [300, 180], label: 'Order', fill: '#e7f5ff', color: '#1971c2', font_size: 24 },",
+          "  { id: 'badge', kind: 'rect', at: [420, 60], box: [130, 48], label: 'New', fill: '#ff8800', color: '#d9480f', font_size: 20 },",
+          "  { id: 'dot', kind: 'ellipse', at: [420, 150], box: [44, 44], fill: '#2f9e44', color: '#2b8a3e' }",
+          "] });",
+          "return canvas.ids();"
+        ]
+      }
+    },
+    {
+      "note": "Save the three parts as a stamp, from a service-level run. Each palette entry names a colour the parts paint (`from`), gives it a name and a default colour for new copies. The drawing does not change, and the answer lists the palette.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.stamp_add({",
+          "  id: '$drawing',",
+          "  ids: ['card', 'badge', 'dot'],",
+          "  name: 'Example order card',",
+          "  palette: [",
+          "    { from: '#ff8800', name: 'Brand', color: '#ff8800' },",
+          "    { from: '#2f9e44', name: 'Accent', color: '#2f9e44' }",
+          "  ]",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Place the stamp twice. The first copy keeps its defaults. The second copy's Brand colour is changed to violet in this copy only; the stamp is not changed.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.place({ stamp: 'Example order card', at: [60, 320], group: 'plain-copy' });",
+          "canvas.place({ stamp: 'Example order card', colors: { Brand: '#7048e8' }, at: [620, 320], group: 'violet-copy' });",
+          "return canvas.ids();"
+        ]
+      }
+    },
+    {
+      "note": "Recolour the violet copy's Accent part to amber, with `revise` `recolor`: each entry names the copy's ids and the palette names to change.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.revise({ recolor: [{ ids: ['violet-copy'], colors: { Accent: '#f59f00' } }] });",
+          "return canvas.ids();"
+        ]
+      }
+    },
+    {
+      "note": "Look at the page: both copies, the second with its Brand and Accent parts changed.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "canvas.look({",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "List the saved stamps. The new one shows its kind and its palette.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.stamps({});"
+        ]
+      }
+    },
+    {
+      "note": "Finish the drawing with a summary of what it shows.",
+      "tool": "script",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "code": [
+          "return canvas.finish({",
+          "  summary: \"Order card saved as a stamp with named colours, placed twice, one copy recoloured\"",
+          "});"
+        ]
+      }
+    },
+    {
+      "note": "Export a still picture of the drawing.",
+      "tool": "script",
+      "arguments": {
+        "code": [
+          "return crtalo.export({",
+          "  id: '$drawing',",
+          "  format: 'png',",
+          "  crop: 'page',",
+          "  theme: 'light'",
+          "});"
+        ]
+      }
+    }
+  ]
+}

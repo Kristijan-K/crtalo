@@ -242,6 +242,8 @@ fn replay(
 ) -> Vec<String> {
     let folder = scratch.join("project");
     fs::create_dir_all(&folder).expect("project folder");
+    // A stamp an example saves goes to this replay's own folder, never the user's library.
+    crate::stamps::set_test_dir(Some(scratch.join("stamps")));
     let image = scratch.join("screenshot.png");
     fs::write(&image, picture(example)).expect("picture");
     let mut ctx = Ctx::default();
@@ -354,6 +356,7 @@ fn replay(
             )),
         }
     }
+    crate::stamps::set_test_dir(None);
     problems
 }
 

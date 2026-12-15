@@ -7,7 +7,7 @@
 //! - two gates: agent sessions (the in-app Ask AI run and live window chats, marked
 //!   with `for_agent`) run by default and are turned off only by an explicit off value
 //!   in CRTALO_SCRIPT (`0`/`false`/`off`/`no`); plain sessions (the Automation panel's
-//!   free-form scripts) keep the CRTALO_SCRIPT=1 opt-in (script::enabled()). A call
+//!   free-form scripts) follow the same CRTALO_SCRIPT off value (script::enabled()). A call
 //!   while its gate is off changes nothing;
 //! - the draft is the caller's existing draft, so its scope (selection/owned/region, or the
 //!   live claim's rectangle), its locks and its working-mode tool list still check every
@@ -45,7 +45,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 pub const MAX_SESSION_BYTES: usize = 64 << 20;
 
 /// Whether scoped scripting is on in this process for a plain (non-agent) session:
-/// the CRTALO_SCRIPT=1 opt-in, exactly script::enabled(). In tests a process-wide
+/// the CRTALO_SCRIPT off-value rule, exactly script::enabled(). In tests a process-wide
 /// override (force_scoped_on) lets a server thread see the choice a test thread made.
 #[cfg(test)]
 static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -74,8 +74,8 @@ pub fn enabled() -> bool {
 /// the draft, its scope and locks — and the owner turns it off only by setting
 /// CRTALO_SCRIPT to an explicit off value (`0`, `false`, `off` or `no`). Unset means
 /// on, as does any other value (including `1`/`true`/`on`/`yes`/empty). The Automation
-/// panel's free-form scripts are not agent sessions and keep the plain opt-in above
-/// (`enabled()`), so defaulting agents on does not reopen that hidden panel surface.
+/// panel's free-form scripts are not agent sessions; they follow the same off-value rule
+/// through `enabled()`, which is the same test.
 /// Test overrides (force_scoped_on, then this thread's script::force_enabled) win
 /// over the environment.
 pub fn agent_enabled() -> bool {
@@ -148,8 +148,8 @@ impl Drop for PinnedScoped {
 pub struct ScopedScriptSession {
     context: script::Context,
     /// An agent's session (Ask AI / live chat): gated by `agent_enabled()` instead of
-    /// the plain CRTALO_SCRIPT=1 opt-in. Plain sessions (the Automation panel) keep
-    /// the opt-in. Set with `for_agent` at the agent's session sites only.
+    /// the plain rule. Plain sessions (the Automation panel) follow the same CRTALO_SCRIPT
+    /// off-value rule. Set with `for_agent` at the agent's session sites only.
     agent: bool,
 }
 
@@ -207,7 +207,7 @@ impl ScopedScriptSession {
 
     /// Marks this session as an agent's (Ask AI run or live window chat), so its gate
     /// is `agent_enabled()` (on unless CRTALO_SCRIPT is set to an off value) instead
-    /// of the plain opt-in. Callers that build sessions for people typing scripts
+    /// of the plain rule. Callers that build sessions for people typing scripts
     /// (the Automation panel) must not call this.
     pub fn for_agent(mut self) -> Self {
         self.agent = true;
@@ -300,7 +300,7 @@ impl ScopedScriptSession {
         }
         if !self.agent && !enabled() {
             return refused(
-                "Scoped scripting is not enabled in this process. Nothing was changed. The owner enables it with CRTALO_SCRIPT=1 for the editor/window process."
+                "Scoped scripting is not enabled in this process: CRTALO_SCRIPT is set to an off value (0, false, off or no). Nothing was changed. Unset it, or set it to 1, and relaunch the editor or window process."
                     .into(),
             );
         }
@@ -1328,8 +1328,8 @@ mod tests {
         assert!(!drawn.error, "{}", drawn.value);
         assert!(draft.element("n1").is_some());
 
-        // The plain gate is the CRTALO_SCRIPT opt-in, which an off value now turns off (scripting is on
-        // by default for agents, and the plain gate follows script::enabled).
+        // The plain gate is CRTALO_SCRIPT, which only an off value turns off (scripting is on by
+        // default for agents, and the plain gate follows script::enabled).
         script::force_enabled(Some(false));
         let mut plain = ScopedScriptSession::new("plain-job");
         let refused = plain.run_code(

@@ -453,6 +453,7 @@ fn built_in(tutorial_id: &str) -> Document {
         "image-crop-spotlight" => image_crop(tutorial_id),
         "image-redact" => image_redact(tutorial_id),
         "image-trace" => image_trace(tutorial_id),
+        "svg-colours" => svg_colours(tutorial_id),
         "pins" => pins(tutorial_id),
         "callouts" => callouts(tutorial_id),
         "annotate-cli" => annotate_cli(tutorial_id),
@@ -474,6 +475,7 @@ fn built_in(tutorial_id: &str) -> Document {
         "autosave-recovery" => autosave_recovery(tutorial_id),
         "chat-mcp" => chat_mcp(tutorial_id),
         "live-window" => live_window(tutorial_id),
+        "workspace-leases" => workspace_leases(tutorial_id),
         "http-jobs" => http_jobs(tutorial_id),
         "mcp-tools" => mcp_tools(tutorial_id),
         "headless-conflict" => headless_conflict(tutorial_id),
@@ -864,13 +866,21 @@ fn stylus_pressure(id: &str) -> Document {
     let mut d = base("Stylus pressure");
     for i in 0..4 {
         let y = 124.0 + i as f32 * 56.0;
+        // Each stroke is pressed firmer than the one above it. The press builds from light at the
+        // start to its peak in the middle and eases off, so the width changes along the stroke.
+        // The floor is light, so the swell is clearly visible; the peak rises from stroke to stroke.
+        let peak = 0.6 + 0.13 * i as f32;
         let mut points = Vec::new();
+        let mut pressure = Vec::new();
+        let mut time_ms = Vec::new();
         for k in 0..=26 {
             let t = k as f32 / 26.0;
             points.push([
                 90.0 + 360.0 * t,
                 y + (t * std::f32::consts::TAU).sin() * 12.0,
             ]);
+            pressure.push(0.08 + (peak - 0.08) * (t * std::f32::consts::PI).sin());
+            time_ms.push(k * 30);
         }
         stroke(
             &mut d,
@@ -878,13 +888,19 @@ fn stylus_pressure(id: &str) -> Document {
             &points,
             Brush::Ink,
             "#1971c2",
-            3.0 + i as f32 * 2.0,
+            4.0 + i as f32 * 2.0,
         );
+        // Recorded pressure and timing are what a tablet stroke carries. The timing also marks the
+        // stroke as recorded, so the renderer uses its pressure rather than a clean hand's width.
+        if let Some(last) = d.elements.last_mut() {
+            last.pressure = pressure;
+            last.time_ms = time_ms;
+        }
     }
     text(
         &mut d,
         &id_of(id, "hint"),
-        90.0,
+        80.0,
         348.0,
         480.0,
         "Press harder for a wider line; tilt with a tablet.",
@@ -1633,6 +1649,89 @@ fn image_trace(id: &str) -> Document {
         344.0,
         520.0,
         "Lower the picture's opacity, lock it, and draw over the top.",
+        13.0,
+    );
+    d
+}
+
+fn svg_colours(id: &str) -> Document {
+    let mut d = base("Recolour an SVG");
+    // The same small picture twice: in the file's own colours, then with two swatches swapped.
+    let pictures = [
+        (
+            "original", 50.0_f32, "Original", "#e7f5ff", "#1971c2", "#ffd43b", "#f08c00", "#495057",
+        ),
+        (
+            "recoloured",
+            350.0_f32,
+            "Recoloured",
+            "#fff0f6",
+            "#c2255c",
+            "#b197fc",
+            "#7048e8",
+            "#2b8a3e",
+        ),
+    ];
+    for (key, x, label, body, body_line, sun, sun_line, hills) in pictures {
+        frame(
+            &mut d,
+            &id_of(id, &format!("{key}-frame")),
+            x,
+            104.0,
+            240.0,
+            220.0,
+            label,
+        );
+        boxed(
+            &mut d,
+            &id_of(id, &format!("{key}-body")),
+            x + 30.0,
+            150.0,
+            180.0,
+            120.0,
+            body,
+            body_line,
+            "",
+        );
+        ellipse(
+            &mut d,
+            &id_of(id, &format!("{key}-sun")),
+            x + 160.0,
+            160.0,
+            36.0,
+            36.0,
+            sun,
+            sun_line,
+        );
+        stroke(
+            &mut d,
+            &id_of(id, &format!("{key}-hills")),
+            &[
+                [x + 48.0, 255.0],
+                [x + 98.0, 205.0],
+                [x + 136.0, 236.0],
+                [x + 166.0, 214.0],
+                [x + 192.0, 252.0],
+            ],
+            Brush::Ink,
+            hills,
+            3.0,
+        );
+    }
+    arrow(
+        &mut d,
+        &id_of(id, "go"),
+        [300.0, 214.0],
+        [344.0, 214.0],
+        Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        80.0,
+        348.0,
+        480.0,
+        "Pick a swatch, then a colour. Reset colours brings the file's own back.",
         13.0,
     );
     d
@@ -2611,6 +2710,8 @@ fn import_copy(id: &str) -> Document {
 
 fn stamps(id: &str) -> Document {
     let mut d = base("Stamps");
+    // One star saved as a stamp, placed three times. The middle and right copies were recoloured.
+    let colours = ["#e8590c", "#7048e8", "#2f9e44"];
     for (i, (x, y)) in [(130.0, 140.0), (300.0, 170.0), (470.0, 140.0)]
         .iter()
         .enumerate()
@@ -2626,17 +2727,109 @@ fn stamps(id: &str) -> Document {
             &id_of(id, &format!("star-{i}")),
             &points,
             Brush::Ink,
-            "#e8590c",
+            colours[i],
             2.5,
         );
     }
     text(
         &mut d,
         &id_of(id, "hint"),
-        130.0,
+        80.0,
         286.0,
         480.0,
-        "Select something, save it as a stamp, place it again.",
+        "Save a selection as a stamp, place copies, and recolour each one.",
+        13.0,
+    );
+    d
+}
+
+fn workspace_leases(id: &str) -> Document {
+    let mut d = base("Workspace leases");
+    // A chat's workspace holds the dashed area; the person's edit there is refused, and the AI panel
+    // on the right offers Release.
+    frame(
+        &mut d,
+        &id_of(id, "lease"),
+        60.0,
+        104.0,
+        280.0,
+        200.0,
+        "Chat workspace · 24 min left",
+    );
+    for (i, label) in ["Collect", "Check", "Confirm"].iter().enumerate() {
+        let x = 80.0 + i as f32 * 90.0;
+        boxed(
+            &mut d,
+            &id_of(id, &format!("step-{i}")),
+            x,
+            160.0,
+            70.0,
+            56.0,
+            "#fff4e6",
+            "#f08c00",
+            label,
+        );
+    }
+    arrow(
+        &mut d,
+        &id_of(id, "go-0"),
+        [150.0, 188.0],
+        [170.0, 188.0],
+        Arrowhead::Arrow,
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "go-1"),
+        [240.0, 188.0],
+        [260.0, 188.0],
+        Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "refused"),
+        60.0,
+        318.0,
+        300.0,
+        "Your edit here is refused while it is leased.",
+        13.0,
+    );
+    // The panel reads as a list: its heading at the top, one lease row, and the Release button
+    // below the row, so no two labels share a place.
+    ui_card(&mut d, &id_of(id, "panel"), 390.0, 104.0, 200.0, 200.0, "");
+    text(
+        &mut d,
+        &id_of(id, "panel-title"),
+        390.0,
+        116.0,
+        200.0,
+        "AI panel",
+        14.0,
+    );
+    text(
+        &mut d,
+        &id_of(id, "lease-row"),
+        390.0,
+        158.0,
+        200.0,
+        "Chat workspace · 24 min left",
+        12.0,
+    );
+    ui_button(
+        &mut d,
+        &id_of(id, "release"),
+        410.0,
+        196.0,
+        160.0,
+        36.0,
+        "Release",
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        60.0,
+        362.0,
+        520.0,
+        "Release frees the area; the workspace can still be discarded.",
         13.0,
     );
     d
@@ -2734,4 +2927,24 @@ fn fallback(id: &str) -> Document {
         13.0,
     );
     d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every catalogued card has its own demonstration: the generic fallback (titled "Crtalo") is
+    /// never used for a card.
+    #[test]
+    fn every_card_has_its_own_demo() {
+        for card in crate::tutorials::all() {
+            let demo = demo_document(card.id);
+            assert_ne!(
+                demo.meta.title, "Crtalo",
+                "{} uses the generic fallback demo",
+                card.id
+            );
+            assert!(demo.elements.len() >= 2, "{} has an empty demo", card.id);
+        }
+    }
 }

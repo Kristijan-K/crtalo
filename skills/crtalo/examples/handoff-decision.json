@@ -1,6 +1,6 @@
 {
   "title": "Handoff: ask the model when the script cannot decide",
-  "about": "A label that does not fit even after the inspector's fix (the box would leave the page) is not something the script should decide. The run ends with canvas.handoff: a needs_decision answer with the question, the crops of the problem and what was tried. The model answers with a follow-up call, and that call carries its choice as data. Needs CRTALO_SCRIPT=1 (the default).",
+  "about": "A label that does not fit even after the inspector's fix (the box would leave the page) is not something the script should decide. The run ends with canvas.handoff: a needs_decision answer with the question, the crops of the problem and what was tried. The model answers with a follow-up call, and that call carries its choice as data. Scripting is on by default.",
   "calls": [
     {
       "note": "Open a diagram canvas.",
