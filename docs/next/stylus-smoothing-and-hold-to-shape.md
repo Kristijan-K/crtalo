@@ -1,9 +1,12 @@
 # Stylus pressure, stroke smoothing, and hold-to-shape
 
-Status: **design only**, 2026-12-14. Based on Crtalo 0.12.0, commit `613893a`.
+Status: **built** on `feat/stylus-hold-shape`, 2026-12-15 (based on Crtalo 0.12.0, commit
+`613893a`; the branch starts at `e1ff5da`). Sections 1 to 3 are implemented as written, with
+the deviations and open items in [Status as built](#status-as-built) at the end. Real-tablet
+checks are still open.
 Captures the confirmed design decisions for wiring stylus pressure into strokes,
 making freehand stroke smoothing independently toggleable, and adding key/modifier
-controls and live preview to hold-to-shape. No product code is changed yet.
+controls and live preview to hold-to-shape.
 
 ## Goals and boundaries
 
@@ -381,3 +384,56 @@ track live modifier state during `Gesture::Stroke` (updated from `drag_move`, st
    - `hold_shape_candidate()` returns `Some` (with exact line endpoints) when `Shift` is
      held or after `HOLD_MS`, and returns `None` when `Alt` is held or the stroke moves
      again.
+
+---
+
+## Status as built
+
+Built, as designed:
+
+- **1.1 to 1.4 (stylus stream):** `tablet::set_waker` is installed from `app::setup`; the reader
+  waits on the X11 socket with `poll(2)` (50 ms timeout) and wakes the UI per event; both drain
+  points call `drain_stylus_events` (`app::poll`, and the top of `drag_with`). Chrome hit-testing,
+  `StrokeSource` arbitration, the 50 ms and 12 px promotion, and clean termination (release,
+  leave, window focus loss) are in `src/app/gesture.rs`. Sparse valuators carry forward, and
+  `time_ms` is relative to the press. `tablet::pressure_for` and `tilt_for` are deleted.
+- **1.5 (setting and brush):** `Settings.pen_pressure` (default on), `Pencil` width `[0.42, 1.15]`,
+  `ink::brush::pencil_opacity_factor` (applied in the canvas preview, `render/ink.rs`, export
+  and replay), and the live pen pressure and tilt in `gesture_preview`.
+- **2 (smoothing):** `fit::Mode::Raw`, `StrokeInput.smooth`, `Element.smooth` (absent means
+  smoothed, and nothing is written for it when on), the zero-taper fix in `brush::widths`, the
+  style panel SMOOTHING row, the brush flyout toggles, the Settings row and the Command Palette
+  command.
+- **3 (hold to shape):** `Command::ToggleHoldToShape` bound to `Alt+Shift+G`, the flyout toggle,
+  the modifier table (Shift at release, Alt to suppress), `Pen::shift_held` and `alt_held` kept
+  live from key and stylus events, the wake timer at `HOLD_MS + 10`, the redraw when the
+  candidate appears (`hold_preview_ready` in `app::poll`), and the canvas ghost with line
+  endpoints (the live stroke dims to 0.35).
+- **Docs:** `CHANGELOG.md` (Unreleased, Added and Changed), `docs/features/snap.md`,
+  `docs/keyboard-shortcuts.md`, `docs/limitations.md`, `docs/tutorials.md`, and the tutorial card
+  in `src/tutorials.rs`, which must match `docs/tutorials.md` (a test checks it).
+
+Deviations from the design:
+
+- **`ERASER_DOWN` is kept.** Section 1.3 says to delete the eraser shortcut once `ToolKind::Eraser`
+  comes from `take_events()`. It is still the pointer path's guard. The reader sets it as soon as
+  it reads a contact event, so it is normally known before Rune's emulated `Drag` reaches the app.
+  Without it, a pointer drag that starts before the XI2 press and runs past the 50 ms promotion
+  window could draw a pen stroke with the eraser end. That is reasoning from the code, not a
+  measurement; removing the guard needs a check on a real pen first.
+- **Replay applies the Pencil pressure factor.** Section 1.5 names the canvas, `render/ink.rs` and
+  export; replay also draws recorded Pencil strokes, so it uses the same factor
+  (`replay.rs`, with a test in `replay/tests.rs`).
+- **Smoothing and clean hands:** `Hand::Clean` strokes keep full width at both ends, because a
+  zero taper now skips its ramp instead of clamping it to `1e-6` (section 2.1).
+
+Open:
+
+- **Real hardware.** The stylus path is tested with synthetic `StylusEvent`s and offscreen
+  renders only. Pressure, tilt, the eraser end, and the dual-stream race (Rune's `Drag` before
+  and after the XI2 press) have not been run on a tablet.
+- **The hold-to-shape ghost is not in a picture.** Its candidate and endpoints are tested, but a
+  snapshot cannot hold a pen still for 420 ms, so the ghost has no visual check here.
+- **Pen calibration with pressure** (`Calibration` in `hand.rs`) records the samples but is not
+  tested on a device.
+- **Wayland.** Native `zwp_tablet_v2` support is not in this change, as the design says.
