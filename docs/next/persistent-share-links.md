@@ -146,8 +146,13 @@ share/
 - Save: each committed op marks the room dirty; the service saves at most once a second and on
   unload, through the same persistence path as headless edits.
 - Unload 2 minutes after the last participant left: save, release the lease, drop the room.
-- Expiry: a timer per link. At expiry the room sends `SessionEnded { reason: "Link expired" }`; the
-  record stays so the owner can extend it in Live connections.
+- Expiry: every link has an end date; it expires unless renewed. **Renew** (in Live connections,
+  the Share popover or `crtalo share renew`) restarts the link's lifetime from today with the same
+  link, so guests notice nothing. Guests joining does not renew it; only the owner does. Three days
+  before the end, Live connections and the Share button show "Expires in 3 days · Renew", and a
+  desktop notification says it once. At expiry the room sends
+  `SessionEnded { reason: "Link expired" }` and guests turn read-only; the record stays for 30
+  days, during which **Renew** brings the same link back. After that it is deleted.
 
 The connection handling in `host.rs` (per-connection tasks, asset streams, AI claims, presence)
 moves into a shared module that both `HostSession` (window, ephemeral) and the service host call
@@ -230,8 +235,9 @@ with **Merge drawing…**.
 - **Quick link** — as today: this window, this session, a new link each time, gone when you stop
   sharing or close the window.
 - **Persistent link…** — label (defaults to the drawing title), access (*View only* by
-  default for persistent links), expiry (**1 day / 7 days / 30 days** (default) / **No expiry**, the
-  last with a warning line), max guests. **Create** copies the link.
+  default for persistent links), lifetime (**1 day / 7 days / 30 days** (default)), max guests.
+  **Create** copies the link. There is no "never expires": a link expires unless the owner renews
+  it (§6, Expiry).
 
 For a drawing that has persistent links the popover lists them with **Copy**, the participants,
 the access switch, **Pause** and **Revoke**.
@@ -249,7 +255,7 @@ then every persistent link, one row each:
 | Access | Can edit / View only (switch) |
 | Now | people connected; expand to list them with **Kick** |
 | Last used | last join; expand for the join log (name, endpoint id, time, direct/relayed) |
-| Expires | date, **Extend** |
+| Expires | date, **Renew** (highlighted in the last 3 days) |
 | Actions | **Copy link**, **Pause/Resume**, **Rotate** (new secret: the old link stops working and connected guests are dropped), **Revoke** (with confirm) |
 
 Above the list:
@@ -285,7 +291,8 @@ GET    /share/links/by-drawing?path=…    used by a window opening a drawing
 ### CLI
 
 ```
-crtalo share create <file> [--label L] [--view-only|--edit] [--expires 7d|never] [--max-guests N]
+crtalo share create <file> [--label L] [--view-only|--edit] [--lifetime 1d|7d|30d] [--max-guests N]
+crtalo share renew <id>
 crtalo share list [--json]
 crtalo share link <id>
 crtalo share pause|resume|rotate|revoke <id>
@@ -351,7 +358,7 @@ count; no secrets and no link). Nothing that creates or widens a link (decision 
    leases, owner participant in the window, "Create persistent link" in the Share popover,
    File → Live connections (copy, pause, resume, revoke, stop all, allow switch), loopback API,
    CLI, docs.
-2. **Operations.** Expiry and extend, rotate, join log and notifications, rate limits, upload
+2. **Operations.** Expiry and renew, rotate, join log and notifications, rate limits, upload
    quota, agent edits through the room, `crtalo.share.list`.
 3. **Comfort.** The window hosts the link while the service is down; guests keep joined links in
    **Open → External → Recent**; stable guest peer ids so a returning guest keeps their colour.
@@ -365,7 +372,8 @@ count; no secrets and no link). Nothing that creates or widens a link (decision 
 - Revoke with the service running drops a connected guest with "Link revoked"; revoke with the
   service stopped is refused at the next `Hello`.
 - Pause then resume: a waiting guest gets back in on its retry loop.
-- An expired link is refused; after **Extend** it is accepted.
+- An expired link is refused; after **Renew** the same link is accepted. A link not renewed within
+  30 days of expiry is deleted.
 - Wrong secret, unknown link id, room full, protocol mismatch: refused with their reasons, nothing
   written.
 - The service starts while a window edits the linked drawing: the window hands over, no edit lost.
@@ -376,10 +384,11 @@ count; no secrets and no link). Nothing that creates or widens a link (decision 
 
 ## 14. Open questions
 
-1. Default expiry for a new persistent link: 30 days, or no expiry?
-2. Default access: *View only* (proposed) or *Can edit* like ephemeral rooms?
-3. Should **Stop all** also be in the tray, beside the dialog and the command palette?
-4. Is the owner window's extra hop (window → service over local QUIC) acceptable, or should the
+Decided: a link expires unless renewed (default lifetime 30 days, no "never").
+
+1. Default access: *View only* (proposed) or *Can edit* like ephemeral rooms?
+2. Should **Stop all** also be in the tray, beside the dialog and the command palette?
+3. Is the owner window's extra hop (window → service over local QUIC) acceptable, or should the
    window talk to the room through the loopback HTTP API instead?
-5. Should the owner be notified (desktop notification, or email) when someone joins while no
+4. Should the owner be notified (desktop notification, or email) when someone joins while no
    window is open?

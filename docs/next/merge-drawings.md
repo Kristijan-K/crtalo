@@ -118,9 +118,14 @@ the service also keep **base snapshots** in the data folder, keyed by content ha
 written at every fork, every merge and every 50th save, kept 90 days or 200 per drawing. When the
 base snapshot is found, both-changed elements are merged field by field and conflict only on the
 same field. When it is not (the copy came from another computer), both-changed elements are
-conflicts, which is still correct, just less automatic. **Save copy for someone else…** (and a
-download from a persistent link) can embed the base snapshot in the copy (`meta.lineage.base_doc`,
-zstd + base64) so the other computer can merge field by field too.
+conflicts, which is still correct, just less automatic.
+
+So **every copy carries its own starting point**: Save as, Save local copy, a download and
+`import_copy` embed the base snapshot in the copy (`meta.lineage.base_doc`, zstd + base64), so a
+copy made or edited on another computer still merges field by field. Only copies carry it, never
+the original drawing, and a copy drops it once it has been merged back (its next fork records a
+new one). Compressed, it adds roughly a third to the file; a copy over 64 MiB with it keeps only
+the manifest and says so.
 
 ## 4. Deciding what kind of merge it is
 
@@ -202,6 +207,10 @@ The canvas shows the **result** as it would be after Apply, with change marks:
   them; orange box: a **conflict hunk**, numbered.
 - A **Merge panel** on the right (like a git file list): the summary line, filters (All, Conflicts,
   Theirs, Ours), and one row per hunk and per applied change. Clicking a row frames it.
+- **The box** of a hunk is the bounding box of every element in it, on all three sides (base, ours
+  and theirs, so a moved element's old and new places are both inside), plus a margin of 10 % of
+  its size and at least 32 px. It grows if a choice (Both, AI, Edit) needs more room, and it is
+  the hunk's claim area in a live room.
 - Each conflict box on the canvas has a small bar:
   **Ours · Theirs · Both · AI merge · Edit**. The box shows the current choice live. Hovering the
   choices previews them in place. **Compare** opens a three-up view in the box (Base · Ours ·
@@ -223,7 +232,9 @@ reopening the drawing asks "Continue the merge with Ana's copy?".
 area. The agent gets the base, ours and theirs elements of the hunk as JSON plus a picture of each,
 and the drawing's surroundings, and returns merged elements through the same `canvas.merge`
 functions an outside agent uses (§9). Its answer becomes a fourth choice, **AI**, shown in the box;
-it is never applied without the person choosing it (or **Apply** with AI choices selected). The
+it is never applied without the person choosing it (or **Apply** with AI choices selected). The AI
+works only inside the hunk's box (above): it may move, change, add or remove elements there, and a
+result that touches anything outside the box is refused and retried once. The
 prompt asks it to keep both sides' intent: positions from whoever moved, text from whoever wrote,
 and to say in one line what it did, shown under the choice.
 
@@ -324,8 +335,9 @@ Decided (2026-12-15):
   copy and the session's drawing are two different files.
 - A guest's window is read-only once its quick session or persistent link ends.
 
-Open:
+- Every copy embeds its starting point (the base snapshot), so merges are as automatic on
+  another computer as on this one.
+- A conflict box fits every element of the hunk, on all sides, plus a margin; AI merge works only
+  inside it.
 
-1. Embed the base snapshot in copies by default (bigger file, better merges on another computer) or
-   only on **Save copy for someone else**?
-2. Should AI merge be allowed to change elements outside the hunk (for layout), or strictly inside?
+No open questions.
