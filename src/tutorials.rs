@@ -297,7 +297,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         id: "stylus-pressure",
         title: "Stylus & tablet input",
         category: "Drawing & ink",
-        summary: "Get the eraser end from a tablet today; pressure/tilt capture is backend-ready.",
+        summary: "Get pressure, tilt, and the eraser end from a tablet automatically.",
         shortcut: "",
         icon: "stylus",
         keywords: &[
@@ -311,8 +311,8 @@ pub static TUTORIALS: &[Tutorial] = &[
         ],
         steps: &[
             "Connect the tablet before you start Crtalo.",
-            "The stylus backend verifies the pen automatically when present (CRTALO_PRESSURE=0 turns it off) and queues coherent position/pressure/tilt/contact events per XI2 event.",
-            "The pen's eraser end erases while it is down. Pressure/tilt stroke integration (varying width from the queued events) is not wired into gestures yet, so strokes keep their tool width for now.",
+            "The stylus backend verifies the pen automatically when present (set CRTALO_PRESSURE=0 or toggle Pen pressure under Settings → Drawing & input to turn it off) and drives strokes coherently from the XI2 stream.",
+            "Pressure varies stroke width (and Pencil darkness) live while drawing; tilt widens Pencil strokes, and the pen's eraser end erases while it is down.",
         ],
         video: None,
     },
