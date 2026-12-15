@@ -768,6 +768,9 @@ fn element_parts_of(
         Hand::Mine => mine.copied().unwrap_or_else(|| ink::profile(Hand::Mine)),
         other => ink::profile(other),
     };
+    // Set only while a recorded Pencil stroke is added: its stylus pressure scales the opacity the
+    // way the canvas and exports do (see `ink::brush::pencil_opacity_factor`).
+    let pressure_scale = std::cell::Cell::new(1.0_f32);
     let mut add =
         |stroke: ink::InkStroke, brush: Brush, colour: &str, width: f32, is_fill: bool| {
             if !stroke.samples.is_empty() {
@@ -777,7 +780,9 @@ fn element_parts_of(
                     brush,
                     colour: colour.to_owned(),
                     width,
-                    opacity: e.style.opacity * paper_opacity(brush, is_fill, theme.dark),
+                    opacity: e.style.opacity
+                        * paper_opacity(brush, is_fill, theme.dark)
+                        * pressure_scale.get(),
                     is_fill,
                     writing: None,
                     clock: None,
@@ -824,10 +829,15 @@ fn element_parts_of(
                 time_ms: &e.time_ms,
                 seed: &e.id,
                 natural: !e.time_ms.is_empty(),
+                smooth: e.smooth.unwrap_or(true),
             });
+            if brush == Brush::Pencil {
+                pressure_scale.set(ink::brush::pencil_opacity_factor(&e.pressure));
+            }
             for stroke in split(world(e, drawn)) {
                 add(stroke, brush, &e.style.stroke, width, false);
             }
+            pressure_scale.set(1.0);
         } else {
             for stroke in geometry::paths(index, e) {
                 add(
@@ -904,6 +914,7 @@ fn element_parts_of(
                     time_ms: &[],
                     seed: &format!("{}-side-{side}", e.id),
                     natural: false,
+                    smooth: true,
                 });
                 add(world(e, stroke), brush, &e.style.stroke, width, false);
             }
@@ -953,6 +964,7 @@ fn element_parts_of(
                     time_ms: &[],
                     seed: &format!("{}-fill-{j}", e.id),
                     natural: false,
+                    smooth: true,
                 });
                 add(world(e, stroke), fill_brush, &e.style.fill, size, true);
             }

@@ -69,8 +69,11 @@ segments ride a live shape instead of forcing view rebuilds.
 - Connector endpoint drags, rotation, pen strokes and scene marking keep their existing
   snapping (binding/marks, Shift steps, 16:10) and are unaffected. Pausing at the end of a
   pen stroke only turns the stroke into a recognised shape when **Hold to shape** is opted
-  in under Settings → Drawing & input (off by default; the choice persists as
-  `"hold_to_shape"`), and conversion then returns to the Pen tool.
+  in under Settings → Drawing & input or the Pen brush flyout (off by default; the choice
+  persists as `"hold_to_shape"`, toggled by **Alt+Shift+G**). Hold **Shift** at release to
+  snap a recognised line, rectangle or ellipse immediately without waiting, or hold **Alt**
+  at release to keep a held stroke freehand when the setting is on; conversion then returns
+  to the Pen tool.
 - There is no MCP/API surface for this: it is editor pointer behaviour only. Headless
   programmatic edits (shapes, revise moves, tidy) are unchanged.
 

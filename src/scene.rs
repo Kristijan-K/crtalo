@@ -484,6 +484,9 @@ pub struct Element {
     /// Absent means clean geometry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hand: Option<Hand>,
+    /// Whether a recorded freehand stroke is path-smoothed (`None` means legacy true).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub smooth: Option<bool>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub closed: bool,
     /// An SVG path in local coordinates, used instead of `points`.

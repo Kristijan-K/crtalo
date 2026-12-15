@@ -42,20 +42,30 @@ impl Calibration {
 
     /// The pen went down: a new stroke starts here.
     pub fn begin(&mut self, at: [f32; 2]) {
+        self.begin_with_pressure(at, None);
+    }
+
+    /// The pen went down with an optional stylus pressure sample.
+    pub fn begin_with_pressure(&mut self, at: [f32; 2], pressure: Option<f32>) {
         if self.profile.is_some() || self.step >= PROMPTS.len() {
             return;
         }
         self.started = Some(Instant::now());
         self.current = Some(Recorded::default());
-        self.add(at);
+        self.add_with_pressure(at, pressure);
     }
 
     /// The pen moved while down.
     pub fn extend(&mut self, at: [f32; 2]) {
-        self.add(at);
+        self.extend_with_pressure(at, None);
     }
 
-    fn add(&mut self, at: [f32; 2]) {
+    /// The pen moved while down with an optional stylus pressure sample.
+    pub fn extend_with_pressure(&mut self, at: [f32; 2], pressure: Option<f32>) {
+        self.add_with_pressure(at, pressure);
+    }
+
+    fn add_with_pressure(&mut self, at: [f32; 2], pressure: Option<f32>) {
         let Some(stroke) = self.current.as_mut() else {
             return;
         };
@@ -72,6 +82,18 @@ impl Calibration {
             });
             stroke.points.push(at);
             stroke.time_ms.push(ms);
+            if let Some(p) = pressure.filter(|p| p.is_finite()) {
+                let clamped = p.clamp(0.0, 1.0);
+                if stroke.pressure.len() + 1 == stroke.points.len() {
+                    stroke.pressure.push(clamped);
+                } else if stroke.pressure.is_empty() && stroke.points.len() > 1 {
+                    stroke.pressure.resize(stroke.points.len(), clamped);
+                }
+            } else if !stroke.pressure.is_empty()
+                && let Some(&last) = stroke.pressure.last()
+            {
+                stroke.pressure.push(last);
+            }
         }
     }
 

@@ -462,6 +462,7 @@ mod tests {
                     time_ms: &[],
                     seed: &seed,
                     natural: false,
+                    smooth: true,
                 })
             })
             .collect()

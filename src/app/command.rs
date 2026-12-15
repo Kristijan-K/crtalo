@@ -399,6 +399,12 @@ pub enum Command {
     InspectPrev,
     /// Turn smart neighbour snapping on or off. The choice is persisted.
     ToggleSmartSnap,
+    /// Turn hold-to-shape on or off. The choice is persisted.
+    ToggleHoldToShape,
+    /// Turn stylus pressure & tilt recording on or off. The choice is persisted.
+    TogglePenPressure,
+    /// Turn recorded freehand stroke smoothing on or off. The choice is persisted.
+    ToggleStrokeSmoothing,
     /// Toggle the auto-layout panel (opening previews the layout on the canvas).
     /// Alt+Shift+L. See layoutui.rs.
     ToggleAutoLayout,
@@ -483,7 +489,10 @@ impl AppState {
             | Command::ZoomTo(_)
             | Command::ZoomBy(_)
             | Command::ToggleMinimap
-            | Command::ToggleSmartSnap => !busy,
+            | Command::ToggleSmartSnap
+            | Command::ToggleHoldToShape
+            | Command::TogglePenPressure
+            | Command::ToggleStrokeSmoothing => !busy,
             Command::ToggleInspect => !busy,
             Command::InspectNext | Command::InspectPrev => {
                 !busy && self.inspect.open && !self.inspect_filtered().is_empty()
@@ -571,6 +580,9 @@ impl AppState {
             Command::ZoomBy(f) => self.zoom_by(f),
             Command::ToggleMinimap => self.toggle_minimap(),
             Command::ToggleSmartSnap => self.toggle_smart_snap(),
+            Command::ToggleHoldToShape => self.toggle_hold_to_shape(),
+            Command::TogglePenPressure => self.toggle_pen_pressure(),
+            Command::ToggleStrokeSmoothing => self.toggle_stroke_smoothing(),
             Command::ToggleInspect => self.toggle_inspect_panel(),
             Command::InspectNext => self.inspect_next(),
             Command::InspectPrev => self.inspect_prev(),

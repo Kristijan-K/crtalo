@@ -68,6 +68,7 @@ fn draw(
         time_ms: &[],
         seed,
         natural: false,
+        smooth: true,
     })
 }
 
@@ -400,6 +401,7 @@ fn recorded_strokes_keep_their_shape_time_and_pressure() {
         time_ms: &time,
         seed: "mine",
         natural: true,
+        smooth: true,
     };
     let stroke = ink(&input);
     assert!((stroke.duration - (199.0 * 0.008 + 0.5)).abs() < 1e-3);
@@ -440,6 +442,7 @@ fn constant_recorded_pressure_is_not_replaced_by_simulated_pressure() {
         time_ms: &[0, 100, 200],
         seed: "first",
         natural: true,
+        smooth: true,
     };
     let light = ink(&input);
     let firm = ink(&StrokeInput {
@@ -512,6 +515,7 @@ fn tiny_strokes_and_hostile_input_are_safe() {
                         time_ms: &vec![u32::MAX; points.len()],
                         seed: "",
                         natural,
+                        smooth: true,
                     });
                     assert!(stroke.samples.len() <= MAX_SAMPLES + 8);
                     for s in &stroke.samples {
@@ -553,6 +557,7 @@ fn tiny_strokes_and_hostile_input_are_safe() {
         time_ms: &[],
         seed: "d",
         natural: false,
+        smooth: true,
     });
     assert!(stroke.samples.len() <= MAX_SAMPLES + 8);
 }
@@ -571,6 +576,7 @@ fn several_subpaths_are_one_stroke_with_pen_ups() {
         time_ms: &[],
         seed: "d",
         natural: false,
+        smooth: true,
     });
     assert_eq!(stroke.samples.iter().filter(|s| s.width == 0.0).count(), 2);
     assert!((stroke.length() - 80.0).abs() < 1e-3);
@@ -752,6 +758,7 @@ fn lettered(d: &str, pen: f32, hand: Hand, seed: &str) -> InkStroke {
         time_ms: &[],
         seed,
         natural: false,
+        smooth: true,
     })
 }
 
@@ -1293,6 +1300,7 @@ fn tilt_widens_a_pencil_only_where_the_pen_leans() {
             time_ms: &[],
             seed: "tilt",
             natural: false,
+            smooth: true,
         });
         stroke.samples.iter().map(|s| s.width).collect()
     };

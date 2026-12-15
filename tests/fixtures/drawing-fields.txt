@@ -66,6 +66,7 @@ elements[].scene.show_for scene-slides
 elements[].scene.order baseline
 elements[].scene.speed baseline
 elements[].scene.transition baseline
+elements[].smooth baseline
 elements[].source baseline
 elements[].source.format baseline
 elements[].source.text baseline

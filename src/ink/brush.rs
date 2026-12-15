@@ -59,7 +59,7 @@ pub const PENCIL: BrushLook = BrushLook {
     dark_opacity: 0.42,
     grain: 0.55,
     nib: Nib::Round,
-    width: [0.5, 1.05],
+    width: [0.42, 1.15],
 };
 /// The Marker tool: a flat, even felt-tip line. Opaque like the ink, drawn in order.
 pub const MARKER: BrushLook = BrushLook {
@@ -156,6 +156,34 @@ pub(super) fn recorded_dot_width(brush: Brush, size: f64, pressure: f32) -> f64 
         .clamp(least, most)
 }
 
+/// Stroke-level opacity multiplier for Pencil from recorded stylus pressure.
+///
+/// Returns `1.0` when no pressure was recorded (legacy/mouse strokes stay unchanged).
+/// Otherwise maps median pressure `0.0..=1.0` to `0.62..=1.55`, keeping effective
+/// Pencil opacity (`0.42 * factor`) in `[0.26, 0.65]` without per-vertex alpha variation.
+pub fn pencil_opacity_factor(pressure: &[f32]) -> f32 {
+    if pressure.is_empty() {
+        return 1.0;
+    }
+    let mut vals: Vec<f32> = pressure
+        .iter()
+        .copied()
+        .filter(|p| p.is_finite())
+        .map(|p| p.clamp(0.0, 1.0))
+        .collect();
+    if vals.is_empty() {
+        return 1.0;
+    }
+    vals.sort_by(f32::total_cmp);
+    let mid = vals.len() / 2;
+    let p_med = if vals.len().is_multiple_of(2) {
+        (vals[mid - 1] + vals[mid]) * 0.5
+    } else {
+        vals[mid]
+    };
+    (0.62 + 0.93 * p_med).clamp(0.62, 1.55)
+}
+
 /// How much a leaning pen widens a stroke, at a lean from 0 to 1. Only the round nibs of the pencil and
 /// the brush spread as they tilt; every other nib keeps its width.
 fn lean_widen(brush: Brush, lean: f64) -> f64 {
@@ -189,9 +217,12 @@ pub fn widths(
     let typical = median(&moves.v).max(1e-6);
     // Tapers scale with the nib and leave the middle of a short stroke at full weight.
     let reach = |taper: f64| {
+        if taper <= 0.0 {
+            return 0.0;
+        }
         let thick = (size / 4.5).clamp(0.25, 2.5).powf(0.8);
         let share = 0.32;
-        (taper * thick * answer.taper).min(total * share).max(1e-6)
+        (taper * thick * answer.taper).min(total * share)
     };
     let (mut into, mut out) = (reach(hand.taper_in), reach(hand.taper_out));
     // A tap or a tiny mark (a dot, a comma, the short strokes of punctuation) is too short for its
@@ -222,6 +253,9 @@ pub fn widths(
                 return size * widen;
             }
             let ramp = |d: f64, reach: f64| {
+                if reach <= 0.0 {
+                    return 1.0;
+                }
                 let x = (d / reach).clamp(0.0, 1.0);
                 tip + (1.0 - tip) * (x * (2.0 - x)).powf(0.75)
             };
@@ -242,7 +276,13 @@ pub fn widths(
             };
             // The taper is not affected by the pen also being slow there.
             let force = if pressure.is_none() && answer.taper > 0.0 {
-                let near = smooth(s[i] / into).min(smooth((total - s[i]) / out));
+                let near_in = if into > 0.0 { smooth(s[i] / into) } else { 1.0 };
+                let near_out = if out > 0.0 {
+                    smooth((total - s[i]) / out)
+                } else {
+                    1.0
+                };
+                let near = near_in.min(near_out);
                 1.0 + (force - 1.0) * near
             } else {
                 force
@@ -803,9 +843,52 @@ mod tests {
                 time_ms: &[],
                 seed: "retired",
                 natural: false,
+                smooth: true,
             })
             .outline_polygon()
         };
         assert_eq!(outline(Brush::Brush), outline(Brush::Ink));
+    }
+
+    #[test]
+    fn pencil_opacity_factor_scales_with_pressure_and_keeps_legacy_unchanged() {
+        assert_eq!(pencil_opacity_factor(&[]), 1.0);
+        assert_eq!(pencil_opacity_factor(&[f32::NAN]), 1.0);
+        let light = pencil_opacity_factor(&[0.0, 0.1, 0.15]);
+        let medium = pencil_opacity_factor(&[0.45, 0.5]);
+        let heavy = pencil_opacity_factor(&[0.9, 1.0]);
+        assert!((0.62..1.0).contains(&light), "light={light}");
+        assert!((medium - 1.0).abs() < 0.15, "medium={medium}");
+        assert!(heavy > 1.0 && heavy <= 1.55, "heavy={heavy}");
+    }
+
+    #[test]
+    fn raw_mode_and_clean_hand_preserve_corners_without_endpoint_pinch() {
+        use super::super::{StrokeInput, ink as paint_ink, profile};
+        let points = [[0.0, 0.0], [40.0, 0.0], [40.0, 40.0]];
+        let raw = paint_ink(&StrokeInput {
+            points: &points,
+            d: None,
+            closed: false,
+            brush: Brush::Ink,
+            hand: &profile(crate::scene::Hand::Clean),
+            size: 4.0,
+            pressure: &[],
+            tilt: &[],
+            time_ms: &[0, 50, 100],
+            seed: "raw",
+            natural: true,
+            smooth: false,
+        });
+        assert!(
+            raw.samples
+                .iter()
+                .any(|s| (s.x - 40.0).abs() < 1e-3 && s.y.abs() < 1e-3),
+            "raw mode keeps the exact 90-degree corner vertex"
+        );
+        assert!(
+            (raw.samples[0].width - raw.samples[raw.samples.len() / 2].width).abs() < 1e-3,
+            "Hand::Clean with taper_in=0 does not pinch the start sample"
+        );
     }
 }

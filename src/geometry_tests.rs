@@ -684,6 +684,7 @@ fn painted_bounds_hold_the_actual_brush_and_hand_ink() {
                 time_ms: &[],
                 seed: &e.id,
                 natural: false,
+                smooth: true,
             });
             for p in stroke.outlines().iter().flatten() {
                 let p = rotate([e.x + p[0], e.y + p[1]], centre(&e), e.rotation);
@@ -1479,7 +1480,10 @@ fn one_point_freehand_dot_stays_at_its_point() {
         "painted {painted:?}"
     );
     assert!(touches(&index, el, [130.0, 140.0], 0.0), "at true point");
-    assert!(!touches(&index, el, [100.0, 100.0], 0.0), "not at box origin");
+    assert!(
+        !touches(&index, el, [100.0, 100.0], 0.0),
+        "not at box origin"
+    );
     assert_eq!(d.hit(130.0, 140.0).as_deref(), Some("dot"));
     assert_eq!(d.hit(100.0, 100.0), None);
     // Plain (no recorded ink) dot at an offset, and a lone-move d dot.
@@ -1533,7 +1537,11 @@ fn one_point_freehand_dot_replays_at_its_point() {
         let rd = document([dot, later]);
         let plan = crate::replay::ReplayPlan::new(&rd, Some(20.0), None);
         let spans = plan.part_spans();
-        let end = spans.iter().find(|(src, _, _)| *src == 0).map(|(_, _, e)| *e).unwrap_or(0.0);
+        let end = spans
+            .iter()
+            .find(|(src, _, _)| *src == 0)
+            .map(|(_, _, e)| *e)
+            .unwrap_or(0.0);
         let mid = plan.moment(&rd, end + 0.05, false);
         let covers = mid.elements.iter().any(|e| {
             let idx = Index::new(&mid);

@@ -199,7 +199,9 @@ pub fn paths(index: &Index, e: &Element) -> Vec<Vec<Point>> {
             .map(|s| s.points)
             .filter(|p| {
                 !p.is_empty()
-                    && p.iter().flatten().all(|n| n.is_finite() && n.abs() <= 1_000_000.0)
+                    && p.iter()
+                        .flatten()
+                        .all(|n| n.is_finite() && n.abs() <= 1_000_000.0)
             })
             .collect();
     }
@@ -473,10 +475,7 @@ fn vertices(index: &Index, e: &Element) -> Vec<Point> {
     if e.points.len() < 2 {
         // A connector needs two ends. With fewer than two stored points it keeps the box
         // diagonal it has always had; `raw_points`'s true one-point dot is for freehand only.
-        points = vec![
-            turned(e, [e.x, e.y]),
-            turned(e, [e.x + e.w, e.y + e.h]),
-        ];
+        points = vec![turned(e, [e.x, e.y]), turned(e, [e.x + e.w, e.y + e.h])];
     }
     let last = points.len() - 1;
     let route = e.style.route;
@@ -1579,6 +1578,7 @@ fn ink_bounds(e: &Element) -> Option<[f32; 4]> {
         time_ms: &e.time_ms,
         seed: &e.id,
         natural: !e.time_ms.is_empty(),
+        smooth: e.smooth.unwrap_or(true),
     });
     let outline: Vec<Point> = ink
         .outlines()
@@ -1650,6 +1650,7 @@ fn ink_key(e: &Element) -> u64 {
         palette: _,
         brush,
         hand,
+        smooth,
         closed,
         d,
         pressure,
@@ -1684,7 +1685,7 @@ fn ink_key(e: &Element) -> u64 {
         text_color: _,
     } = style;
     let mut state = DefaultHasher::new();
-    (id, kind, brush, hand, closed, d, time_ms).hash(&mut state);
+    (id, kind, brush, hand, smooth, closed, d, time_ms).hash(&mut state);
     [*x, *y, *w, *h, *rotation, *stroke_width]
         .map(f32::to_bits)
         .hash(&mut state);

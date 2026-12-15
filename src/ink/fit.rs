@@ -19,6 +19,8 @@ pub enum Mode {
     Drawn,
     /// Removes the jitter of a recorded pointer.
     Recorded,
+    /// Faithful polyline through recorded points without denoising or spline rounding.
+    Raw,
 }
 
 /// A line dense enough to treat as straight between points.
@@ -116,6 +118,20 @@ pub fn fit(points: &[[f32; 2]], closed: bool, mode: Mode) -> Fitted {
             p,
             u,
             ..Fitted::default()
+        };
+    }
+    if mode == Mode::Raw {
+        let corners = (1..p.len().saturating_sub(1)).collect();
+        if closed {
+            p.push(p[0]);
+            u.push(points.len().saturating_sub(1) as f64);
+        }
+        return Fitted {
+            p,
+            u,
+            corners,
+            closed,
+            seam_corner: closed,
         };
     }
     let mut corner = corners(&p, closed, mode, size);

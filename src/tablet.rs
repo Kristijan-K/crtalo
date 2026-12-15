@@ -61,7 +61,6 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::time::Instant;
 
 /// How many queued stylus events are kept when nobody drains them (e.g. no canvas gesture active).
 /// Past this the oldest are dropped and counted in [`dropped_events`]; a stroke in progress drains
@@ -87,10 +86,8 @@ pub fn enabled() -> bool {
 
 /// The automatic rule, pure for testing: only an explicit opt-out disables.
 fn pressure_pref(value: Option<&str>) -> bool {
-    match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
-        Some("0" | "false" | "no" | "off") => false,
-        _ => true,
-    }
+    let value = value.map(str::trim).map(str::to_ascii_lowercase);
+    !matches!(value.as_deref(), Some("0" | "false" | "no" | "off"))
 }
 
 // ---------- the coherent event ----------------------------------------------
@@ -150,6 +147,23 @@ pub struct StylusEvent {
 
 static QUEUE: Mutex<VecDeque<StylusEvent>> = Mutex::new(VecDeque::new());
 static DROPPED: AtomicU64 = AtomicU64::new(0);
+static WAKER: Mutex<Option<crate::ai::SharedWake>> = Mutex::new(None);
+
+/// Registers the UI waker so incoming XI2 events wake the window loop immediately.
+pub fn set_waker(waker: crate::ai::SharedWake) {
+    if let Ok(mut slot) = WAKER.lock() {
+        *slot = Some(waker);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wake_ui() {
+    if let Ok(slot) = WAKER.try_lock()
+        && let Some(waker) = slot.as_ref()
+    {
+        crate::ai::wake(waker);
+    }
+}
 /// Whether the backend thread is running with at least one verified device selected.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Stop signal for the reader thread, set by [`detach`].
@@ -171,14 +185,31 @@ fn push_event(queue: &mut VecDeque<StylusEvent>, mut dropped: u64, event: Stylus
     dropped
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Per-test-thread stylus event queue so parallel tests never steal or inject events into each other.
+    static TEST_QUEUE: std::cell::RefCell<VecDeque<StylusEvent>> = const { std::cell::RefCell::new(VecDeque::new()) };
+}
+
 /// Drains every queued stylus event in source order. Cheap and empty when the backend is inert;
 /// call it from the UI thread each frame/poll.
-#[allow(dead_code)] // consumed by the gesture layer's integration (see module docs)
 pub fn take_events() -> Vec<StylusEvent> {
+    #[cfg(test)]
+    {
+        let local: Vec<StylusEvent> = TEST_QUEUE.with(|q| q.borrow_mut().drain(..).collect());
+        if !local.is_empty() {
+            return local;
+        }
+    }
     match QUEUE.lock() {
         Ok(mut queue) => queue.drain(..).collect(),
         Err(_) => Vec::new(),
     }
+}
+
+#[cfg(test)]
+pub fn push_event_for_test(event: StylusEvent) {
+    TEST_QUEUE.with(|q| q.borrow_mut().push_back(event));
 }
 
 /// How many events were dropped because nobody drained the queue. Diagnostics only.
@@ -219,18 +250,6 @@ pub fn eraser_down() -> bool {
 #[cfg(test)]
 pub fn set_eraser_for_test(down: Option<bool>) {
     ERASER_FOR_TEST.with(|c| c.set(down));
-}
-
-/// Transitional shim for the not-yet-rewired gesture layer: the old arrival-time matching is gone by
-/// design, so this returns nothing (no pressure invented, none guessed) until the gesture layer
-/// drives pen points from [`take_events`]. Delete with its call sites then.
-pub fn pressure_for(_times: &[Instant]) -> Vec<f32> {
-    Vec::new()
-}
-
-/// Transitional shim, counterpart of [`pressure_for`]: no tilt is reported, none is invented.
-pub fn tilt_for(_times: &[Instant]) -> Vec<[f32; 2]> {
-    Vec::new()
 }
 
 // ---------- valuator arithmetic (pure) -----------------------------------------
@@ -479,6 +498,7 @@ fn read_axes(
 #[cfg(any(target_os = "linux", test))]
 /// The event one source motion reports, whole. Pure: every field comes from this call's arguments,
 /// which the reader takes from a single XI2 event.
+#[allow(clippy::too_many_arguments)] // one argument per XI2 event field, kept explicit
 fn motion_event(
     device: &StylusDevice,
     seq: u64,
@@ -508,6 +528,7 @@ fn motion_event(
 
 #[cfg(any(target_os = "linux", test))]
 /// The event one source button transition reports, with the same event's own position and axes.
+#[allow(clippy::too_many_arguments)] // one argument per XI2 event field, kept explicit
 fn button_event(
     device: &StylusDevice,
     seq: u64,
@@ -543,6 +564,7 @@ fn button_event(
 
 #[cfg(any(target_os = "linux", test))]
 /// The event a tool entering/leaving the window reports. Leaving always ends contact.
+#[allow(clippy::too_many_arguments)] // one argument per XI2 event field, kept explicit
 fn boundary_event(
     device: &StylusDevice,
     seq: u64,
@@ -636,6 +658,7 @@ fn attach_linux(window: &rune::WindowHandle) {
 /// Exits inert (no selection, `ACTIVE` false) unless at least one device verifies.
 #[cfg(target_os = "linux")]
 fn read_window(window_id: u32, generation: u64) {
+    use std::os::unix::io::AsRawFd;
     use x11rb::connection::Connection as _;
     use x11rb::protocol::Event;
     use x11rb::protocol::xinput::{self, ConnectionExt as _};
@@ -780,10 +803,10 @@ fn read_window(window_id: u32, generation: u64) {
             let dropped = DROPPED.load(Ordering::Relaxed);
             DROPPED.store(push_event(&mut queue, dropped, event), Ordering::Relaxed);
         }
+        wake_ui();
     };
-    // Poll so detach/attach retires promptly: wait_for_event would block this thread's
-    // separate X connection forever, leaking a reader per detach and letting an exiting
-    // old thread clobber the next generation's ACTIVE/WINDOW_ID.
+    // Wait on the X11 socket with a short timeout so incoming stylus events wake immediately
+    // while detach/attach retirement remains prompt without leaking a blocked thread.
     loop {
         if !is_current() {
             break;
@@ -791,7 +814,7 @@ fn read_window(window_id: u32, generation: u64) {
         let event = match conn.poll_for_event() {
             Ok(Some(event)) => event,
             Ok(None) => {
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                wait_readable(conn.stream().as_raw_fd(), 50);
                 continue;
             }
             Err(_) => break,
@@ -892,6 +915,20 @@ fn read_window(window_id: u32, generation: u64) {
     // The window or connection is gone: no release will come, so nothing is down any more.
     // Only the current generation clears shared state; a retired reader leaves the next one alone.
     clear_if_current();
+}
+
+/// Blocks up to `timeout_ms` until `fd` is readable.
+#[cfg(target_os = "linux")]
+fn wait_readable(fd: std::os::unix::io::RawFd, timeout_ms: i32) {
+    let mut pfd = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: `pfd` points to a valid stack-allocated `pollfd` for 1 descriptor.
+    unsafe {
+        libc::poll(&mut pfd, 1, timeout_ms);
+    }
 }
 
 /// The server's id for an atom name, or 0 when it cannot be had.
@@ -1125,7 +1162,10 @@ mod tests {
         assert!(!event.contact);
         assert!(primary_down(&[0b10]));
         assert!(!primary_down(&[0b100]));
-        assert!(!primary_down(&[1]), "bit 0 is no button (BUTTONMASK is 1 << n)");
+        assert!(
+            !primary_down(&[1]),
+            "bit 0 is no button (BUTTONMASK is 1 << n)"
+        );
         assert!(!primary_down(&[]));
     }
 
@@ -1158,7 +1198,19 @@ mod tests {
         assert!(down.contact);
         assert_eq!((down.x, down.y), (10.0, 20.0));
         // A tip press with zero pressure is still contact: the transition is authoritative.
-        let down_dry = button_event(&tip(), 6, true, 1, 99, 10.0, 20.0, &[0b100], &[0.0], &[0], 1);
+        let down_dry = button_event(
+            &tip(),
+            6,
+            true,
+            1,
+            99,
+            10.0,
+            20.0,
+            &[0b100],
+            &[0.0],
+            &[0],
+            1,
+        );
         assert!(down_dry.contact);
         // Pre-event mask still shows button 1 held before its release: the release ends contact.
         let up = button_event(
@@ -1175,7 +1227,10 @@ mod tests {
             1,
         );
         assert_eq!(up.kind, StylusKind::Release { button: 1 });
-        assert!(!up.contact, "release ends contact despite the pre-event mask");
+        assert!(
+            !up.contact,
+            "release ends contact despite the pre-event mask"
+        );
         // A barrel button transition is reported as itself, not as tip contact.
         let barrel = button_event(&tip(), 5, true, 2, 130, 10.0, 20.0, &[0], &[], &[0b100], 0);
         assert_eq!(barrel.kind, StylusKind::Press { button: 2 });
@@ -1267,13 +1322,7 @@ mod tests {
     }
 
     #[test]
-    fn the_legacy_shims_guess_nothing() {
-        let now = Instant::now();
-        assert!(
-            pressure_for(&[now]).is_empty(),
-            "no timestamp matching: pressure comes from take_events or not at all"
-        );
-        assert!(tilt_for(&[now]).is_empty());
+    fn queue_and_eraser_override_start_empty() {
         assert!(
             take_events().is_empty() || active(),
             "inert or draining, never stale"

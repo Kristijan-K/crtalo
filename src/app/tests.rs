@@ -152,6 +152,8 @@ pub(crate) fn state() -> AppState {
         spinner: 0,
         waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
         gesture: None,
+        suppress_pointer_drag: false,
+        hold_preview_ready: false,
         space_held: false,
         space_pan: None,
         file_viewport: Viewport::default(),

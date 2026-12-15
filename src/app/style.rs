@@ -76,6 +76,23 @@ impl AppState {
         )
     }
 
+    /// Whether recorded freehand strokes are path-smoothed across the selection (or the
+    /// persisted default when nothing is selected).
+    pub fn smooth_value(&self) -> Mixed<bool> {
+        if self.selected.is_empty() {
+            return Mixed::Value(self.stroke_smoothing());
+        }
+        mixed(
+            self.store
+                .document
+                .elements
+                .iter()
+                .filter(|e| self.selected.contains(&e.id) && e.kind == "freehand")
+                .map(|e| e.smooth.unwrap_or(true)),
+            self.stroke_smoothing(),
+        )
+    }
+
     /// Whether the active tool draws new elements, so a change to the selection is also what the
     /// next element gets. Select and Hand only move things.
     fn tool_draws(&self) -> bool {
@@ -232,6 +249,26 @@ impl AppState {
         self.commit(next);
         if self.tool_draws() {
             self.defaults.set_hand_for(tool, hand);
+        }
+    }
+
+    /// Sets path smoothing on selected freehand strokes, or updates the persisted default
+    /// when nothing is selected (and when a drawing tool is active).
+    pub fn set_smooth(&mut self, smooth: bool) {
+        if self.selected.is_empty() {
+            self.set_stroke_smoothing(smooth);
+            return;
+        }
+        let mut next = self.store.document.clone();
+        for e in &mut next.elements {
+            if self.selected.contains(&e.id) && e.kind == "freehand" {
+                e.smooth = Some(smooth);
+                e.author.get_or_insert(Author::User);
+            }
+        }
+        self.commit(next);
+        if self.tool_draws() {
+            self.set_stroke_smoothing(smooth);
         }
     }
 

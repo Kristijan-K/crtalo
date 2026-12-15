@@ -412,6 +412,12 @@ pub struct AppState {
     pub spinner: usize,
     waker: ai::SharedWake,
     gesture: Option<Gesture>,
+    /// True while an active stylus stroke owns the current pen contact so Rune's emulated
+    /// pointer Drag stream for the same contact is ignored until Drag(Up).
+    suppress_pointer_drag: bool,
+    /// Tracks whether `hold_shape_candidate()` was `Some` on the last poll/frame so crossing
+    /// the `HOLD_MS` pause threshold triggers a redraw for the ghost preview.
+    hold_preview_ready: bool,
     /// Space is held: a drag pans the view whatever the tool. See keys.rs.
     space_held: bool,
     /// A Space pan that outlived its drag: the toolkit can end a drag when a held key repeats, so
@@ -750,6 +756,8 @@ impl AppState {
             waker,
             updates,
             gesture: None,
+            suppress_pointer_drag: false,
+            hold_preview_ready: false,
             space_held: false,
             space_pan: None,
             file_viewport,
@@ -1165,6 +1173,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         return true;
     }
     let now = Instant::now();
+    let stylus_changed = s.drain_stylus_events(tx);
     let presenting = s.presentation_busy(now);
     observe_monitor(s);
     s.tick_recovery(now);
@@ -1212,7 +1221,17 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         s.overview_tiles.set_panning(false);
         s.overview_tiles.clear();
     }
-    let any_changed = changed || updates || settled || pan_settled || laser || motion_tick.changed;
+    let hold_now = s.hold_shape_candidate().is_some();
+    let hold_changed = hold_now != s.hold_preview_ready;
+    s.hold_preview_ready = hold_now;
+    let any_changed = changed
+        || stylus_changed
+        || hold_changed
+        || updates
+        || settled
+        || pan_settled
+        || laser
+        || motion_tick.changed;
     if s.tiled_view()
         && !any_changed
         && s.gesture.is_none()
@@ -1232,8 +1251,9 @@ pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.find_recovery_offer();
     s.auto_welcome();
     if let Ok(mut slot) = s.waker.lock() {
-        *slot = Some(waker);
+        *slot = Some(waker.clone());
     }
+    crate::tablet::set_waker(s.waker.clone());
     // The first Omarchy check comes from a poll; this one wakes the window for it, as poll re-arms itself.
     if s.themed() && s.themes.watches_omarchy() {
         let shared = s.waker.clone();

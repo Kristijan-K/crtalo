@@ -1286,6 +1286,7 @@ mod tests {
                             time_ms: &[],
                             seed: &seed,
                             natural: false,
+                            smooth: true,
                         });
                         for s in stroke.samples.iter().step_by(3) {
                             let q = [f64::from(s.x), f64::from(s.y)];

@@ -74,6 +74,7 @@ fn kitchen_sink() -> Document {
         }),
         brush: Some(Brush::Marker),
         hand: Some(Hand::Mine),
+        smooth: Some(false),
         closed: true,
         d: Some("M0 0 L10 10".into()),
         pressure: vec![0.5, 0.75],

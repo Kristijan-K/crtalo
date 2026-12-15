@@ -353,6 +353,9 @@ pub(super) enum Gesture {
         snap_y: SnapAxis,
     },
     Erase {
+        source: StrokeSource,
+        started: Instant,
+        start_screen: [f32; 2],
         before: Document,
         partial: bool,
         path: Vec<Point>,
@@ -400,43 +403,171 @@ pub struct ConnectorDraft {
     pub end_id: Option<String>,
 }
 
-/// The shape a held pen stroke would become on release, when hold-to-shape is opted in:
-/// the recognised kind and the world bounds `[left, top, right, bottom]` it would take.
-/// The canvas view can draw this as the before-release preview; until it does, the live
-/// ink stroke itself stays visible and release still converts exactly this candidate.
+/// Which input stream owns an active freehand stroke or erase gesture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StrokeSource {
+    Pointer,
+    Stylus { device_id: u16 },
+}
+
+/// The shape a held pen stroke would become on release, when hold-to-shape is opted in
+/// (or when Shift is held at release): the recognised kind, its world bounds `[left, top,
+/// right, bottom]`, and for `"line"` its exact `[start, end]` endpoints.
 pub struct HoldShapeCandidate {
     pub kind: &'static str,
     pub bounds: [f32; 4],
+    pub line: Option<[Point; 2]>,
 }
 
 /// A pen stroke as it happened.
 pub(super) struct Pen {
+    source: StrokeSource,
     started: Instant,
+    start_x_time_ms: Option<u32>,
+    start_screen: [f32; 2],
     points: Vec<Point>,
     time_ms: Vec<u32>,
-    /// Pressure per point, from 0 to 1, when the device reports it. Rune's pointer events do not.
+    /// Pressure per point, from 0 to 1, when the device reports it.
     pressure: Vec<f32>,
+    /// Pen tilt per point, each axis from -1 to 1, when the device reports it.
+    tilt: Vec<[f32; 2]>,
+    last_pressure: Option<f32>,
+    last_tilt: Option<[f32; 2]>,
     highlighter: bool,
+    smooth: bool,
+    shift_held: bool,
+    alt_held: bool,
 }
 
 impl Pen {
-    fn start(at: Point, highlighter: bool) -> Self {
+    fn start(
+        at: Point,
+        screen: [f32; 2],
+        highlighter: bool,
+        smooth: bool,
+        mods: rune::Mods,
+    ) -> Self {
         Self {
+            source: StrokeSource::Pointer,
             started: Instant::now(),
+            start_x_time_ms: None,
+            start_screen: screen,
             points: vec![at],
             time_ms: vec![0],
             pressure: Vec::new(),
+            tilt: Vec::new(),
+            last_pressure: None,
+            last_tilt: None,
             highlighter,
+            smooth,
+            shift_held: mods.shift,
+            alt_held: mods.alt,
         }
     }
 
-    fn move_to(&mut self, at: Point, zoom: f32) {
+    #[allow(clippy::too_many_arguments)]
+    fn start_stylus(
+        at: Point,
+        screen: [f32; 2],
+        device_id: u16,
+        time_ms: u32,
+        pressure: Option<f32>,
+        tilt: Option<[f32; 2]>,
+        highlighter: bool,
+        smooth: bool,
+        mods: rune::Mods,
+    ) -> Self {
+        let mut p = Self {
+            source: StrokeSource::Stylus { device_id },
+            started: Instant::now(),
+            start_x_time_ms: Some(time_ms),
+            start_screen: screen,
+            points: vec![at],
+            time_ms: vec![0],
+            pressure: Vec::new(),
+            tilt: Vec::new(),
+            last_pressure: None,
+            last_tilt: None,
+            highlighter,
+            smooth,
+            shift_held: mods.shift,
+            alt_held: mods.alt,
+        };
+        if let Some(val) = pressure.filter(|v| v.is_finite()) {
+            let val = val.clamp(0.0, 1.0);
+            p.last_pressure = Some(val);
+            p.pressure.push(val);
+        }
+        if let Some(t) = tilt.filter(|t| t[0].is_finite() && t[1].is_finite()) {
+            let t = [t[0].clamp(-1.0, 1.0), t[1].clamp(-1.0, 1.0)];
+            p.last_tilt = Some(t);
+            p.tilt.push(t);
+        }
+        p
+    }
+
+    fn move_to(&mut self, at: Point, zoom: f32, mods: rune::Mods) -> bool {
+        self.shift_held = mods.shift;
+        self.alt_held = mods.alt;
         let far = pen_point_is_far(self.points.last().copied(), at, zoom);
         if far && self.points.len() < MAX_PEN_POINTS {
             self.points.push(at);
             let ms = self.started.elapsed().as_millis();
             self.time_ms.push(u32::try_from(ms).unwrap_or(u32::MAX));
+            return true;
         }
+        false
+    }
+
+    fn move_stylus(
+        &mut self,
+        at: Point,
+        zoom: f32,
+        time_ms: u32,
+        pressure: Option<f32>,
+        tilt: Option<[f32; 2]>,
+        mods: rune::Mods,
+    ) -> bool {
+        self.shift_held = mods.shift;
+        self.alt_held = mods.alt;
+        if let Some(val) = pressure.filter(|v| v.is_finite()) {
+            let val = val.clamp(0.0, 1.0);
+            self.last_pressure = Some(val);
+            if self.pressure.is_empty() && !self.points.is_empty() {
+                self.pressure.resize(self.points.len(), val);
+            }
+        }
+        if let Some(t) = tilt.filter(|t| t[0].is_finite() && t[1].is_finite()) {
+            let t = [t[0].clamp(-1.0, 1.0), t[1].clamp(-1.0, 1.0)];
+            self.last_tilt = Some(t);
+            if self.tilt.is_empty() && !self.points.is_empty() {
+                self.tilt.resize(self.points.len(), t);
+            }
+        }
+        let far = pen_point_is_far(self.points.last().copied(), at, zoom);
+        if far && self.points.len() < MAX_PEN_POINTS {
+            self.points.push(at);
+            let base = self.start_x_time_ms.get_or_insert(time_ms);
+            let rel = time_ms.wrapping_sub(*base);
+            let last_t = self.time_ms.last().copied().unwrap_or(0);
+            self.time_ms.push(rel.max(last_t));
+            if let Some(val) = self.last_pressure {
+                if self.pressure.len() + 1 == self.points.len() {
+                    self.pressure.push(val);
+                } else {
+                    self.pressure.resize(self.points.len(), val);
+                }
+            }
+            if let Some(t) = self.last_tilt {
+                if self.tilt.len() + 1 == self.points.len() {
+                    self.tilt.push(t);
+                } else {
+                    self.tilt.resize(self.points.len(), t);
+                }
+            }
+            return true;
+        }
+        false
     }
 
     /// Whether the pointer stayed still long enough before release to ask for hold-to-snap.
@@ -471,24 +602,11 @@ impl Pen {
             e.h = e.h.max(1.0);
         }
         e.points = self.points.iter().map(|p| [p[0] - x, p[1] - y]).collect();
-        // Pressure the device reported for these points, when it did; otherwise none.
-        let times: Vec<Instant> = self
-            .time_ms
-            .iter()
-            .map(|ms| self.started + Duration::from_millis(u64::from(*ms)))
-            .collect();
-        let pressure = if self.pressure.len() == e.points.len() {
-            self.pressure
-        } else {
-            crate::tablet::pressure_for(&times)
-        };
-        if pressure.len() == e.points.len() {
-            e.pressure = pressure;
+        if self.pressure.len() == e.points.len() {
+            e.pressure = self.pressure;
         }
-        // Tilt the device reported for these points, when it did; otherwise none.
-        let tilt = crate::tablet::tilt_for(&times);
-        if tilt.len() == e.points.len() {
-            e.tilt = tilt;
+        if self.tilt.len() == e.points.len() {
+            e.tilt = self.tilt;
         }
         e.time_ms = self.time_ms;
         e.author = Some(Author::User);
@@ -504,6 +622,7 @@ impl Pen {
             defaults.brush
         });
         e.hand = (defaults.hand != crate::scene::Hand::Clean).then_some(defaults.hand);
+        e.smooth = (!self.smooth).then_some(false);
         e
     }
 }
@@ -638,16 +757,18 @@ fn unobstructed_rect(size: [f32; 2], chrome: &[[f32; 4]]) -> [f32; 4] {
 }
 
 impl AppState {
+    fn point_over_chrome(&self, x: f32, y: f32) -> bool {
+        self.chrome
+            .borrow()
+            .iter()
+            .any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
+    }
+
     pub fn track_canvas_cursor(&mut self, x: f32, y: f32) {
         if self.modal != Modal::None || self.popover.is_some() {
             return;
         }
-        if self
-            .chrome
-            .borrow()
-            .iter()
-            .any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
-        {
+        if self.point_over_chrome(x, y) {
             return;
         }
         let [w, h] = self.canvas_size;
@@ -807,6 +928,27 @@ impl AppState {
     }
 
     fn drag_with(&mut self, drag: &mut Drag, mods: rune::Mods, tx: &mut rune::Tx) {
+        // Drain queued XI2 stylus events first so coherent pen input claims the contact before
+        // Rune's emulated pointer Drag for the same stylus can start a duplicate stroke.
+        self.drain_stylus_events(tx);
+        if self.suppress_pointer_drag {
+            if matches!(drag.phase, Phase::Up) {
+                self.suppress_pointer_drag = false;
+            }
+            return;
+        }
+        if matches!(
+            self.gesture,
+            Some(Gesture::Stroke(Pen {
+                source: StrokeSource::Stylus { .. },
+                ..
+            })) | Some(Gesture::Erase {
+                source: StrokeSource::Stylus { .. },
+                ..
+            })
+        ) {
+            return;
+        }
         if self.modal == Modal::Calibrate {
             self.calibrate_drag(drag);
             return;
@@ -820,7 +962,7 @@ impl AppState {
         self.cursor = Some([drag.x, drag.y]);
         let point = self.screen_to_world(drag.x, drag.y);
         match drag.phase {
-            Phase::Down => self.drag_down(drag, mods, point),
+            Phase::Down => self.drag_down(drag, mods, point, tx),
             Phase::Move => {
                 let live = self.drag_move(mods, point, tx);
                 // A pan or a rigid move is a live frame: the camera moves the mounted tiles and
@@ -831,13 +973,16 @@ impl AppState {
                     tx.live_only();
                 }
             }
-            Phase::Up => self.drag_up(drag, point),
+            Phase::Up => self.drag_up(drag, mods, point),
         }
     }
 
     /// Starts an erase at a point. Shift keeps the erase partial, splitting strokes, not removing them.
-    fn begin_erase(&mut self, mods: rune::Mods, point: Point) {
+    fn begin_erase(&mut self, mods: rune::Mods, point: Point, screen: [f32; 2]) {
         self.gesture = Some(Gesture::Erase {
+            source: StrokeSource::Pointer,
+            started: Instant::now(),
+            start_screen: screen,
             before: self.store.document.clone(),
             partial: mods.shift,
             path: vec![point],
@@ -845,7 +990,7 @@ impl AppState {
         });
     }
 
-    fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point) {
+    fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point, tx: &mut rune::Tx) {
         self.space_pan = None;
         // A new gesture starts with the active layer on its elements, never on a stale offset.
         self.camera.clear_drag_offset();
@@ -872,7 +1017,7 @@ impl AppState {
         // The eraser end of a pen erases whatever tool is selected. The tool is not changed, so it is
         // the selected tool again once the eraser end lifts. Without a pen's eraser this is never true.
         if crate::tablet::eraser_down() {
-            self.begin_erase(mods, point);
+            self.begin_erase(mods, point, [drag.x, drag.y]);
             return;
         }
         if self.tool == Tool::Laser {
@@ -915,14 +1060,20 @@ impl AppState {
             return;
         }
         if self.tool == Tool::Eraser {
-            self.begin_erase(mods, point);
+            self.begin_erase(mods, point, [drag.x, drag.y]);
             return;
         }
         if self.tool.is_pen() {
             self.gesture = Some(Gesture::Stroke(Pen::start(
                 point,
+                [drag.x, drag.y],
                 self.tool == Tool::Highlighter,
+                self.stroke_smoothing(),
+                mods,
             )));
+            if self.hold_to_shape() && !mods.alt {
+                tx.wake_after(Duration::from_millis(u64::from(HOLD_MS) + 10));
+            }
             return;
         }
         if self.tool.is_connector() {
@@ -1378,7 +1529,14 @@ impl AppState {
                     }
                 }
             }
-            Some(Gesture::Stroke(pen)) => pen.move_to(point, self.store.document.viewport.zoom),
+            Some(Gesture::Stroke(pen)) => {
+                if pen.move_to(point, self.store.document.viewport.zoom, mods)
+                    && self.hold_to_shape()
+                    && !mods.alt
+                {
+                    tx.wake_after(Duration::from_millis(u64::from(HOLD_MS) + 10));
+                }
+            }
             Some(Gesture::Connector { current, .. }) => *current = point,
             Some(Gesture::ShapeDrag {
                 id,
@@ -1430,26 +1588,14 @@ impl AppState {
                 removed,
                 ..
             }) => {
-                path.push(point);
-                if !*partial {
-                    let zoom = self.store.document.viewport.zoom;
-                    let index = geometry::Index::new(&self.store.document);
-                    if let Some(id) = geometry::draw_order(&self.store.document)
-                        .into_iter()
-                        .rev()
-                        .map(|i| &self.store.document.elements[i])
-                        .find(|e| {
-                            !e.hidden
-                                && !e.locked
-                                && super::scene_edit::can_pick_with(scenes_on, e)
-                                && !removed.contains(&e.id)
-                                && geometry::touches(&index, e, point, 10.0 / zoom)
-                        })
-                        .map(|e| e.id.clone())
-                    {
-                        removed.insert(id);
-                    }
-                }
+                erase_step(
+                    &self.store.document,
+                    scenes_on,
+                    *partial,
+                    point,
+                    path,
+                    removed,
+                );
             }
             Some(Gesture::Pan { last }) => {
                 let current = self.cursor.unwrap_or(*last);
@@ -1466,12 +1612,12 @@ impl AppState {
         live
     }
 
-    fn drag_up(&mut self, drag: &mut Drag, point: Point) {
-        self.drag_up_gesture(drag, point);
+    fn drag_up(&mut self, drag: &mut Drag, mods: rune::Mods, point: Point) {
+        self.drag_up_gesture(drag, mods, point);
         self.apply_pending_commits();
     }
 
-    fn drag_up_gesture(&mut self, drag: &mut Drag, point: Point) {
+    fn drag_up_gesture(&mut self, drag: &mut Drag, mods: rune::Mods, point: Point) {
         self.snap_guides.clear();
         self.camera.clear_snap_guides();
         self.camera.clear_drag_offset();
@@ -1528,6 +1674,7 @@ impl AppState {
                 partial,
                 path,
                 removed,
+                ..
             }) if !drag.cancelled() => {
                 self.finish_erase(before, partial, &path, removed);
             }
@@ -1560,62 +1707,8 @@ impl AppState {
             }
             Some(Gesture::Stroke(mut pen)) if !drag.cancelled() => {
                 // A release can be the first event at its final position.
-                pen.move_to(point, self.store.document.viewport.zoom);
-                let held = pen.held_at_end();
-                let was_highlighter = pen.highlighter;
-                // A tap is one point and still a stroke: it commits below as a one-point
-                // freehand (one undo step, like any stroke). Recognition needs at least six
-                // points, so a dot never converts, held or not. Hold-to-shape is opt-in and
-                // off by default, so a held stroke stays freehand unless it is turned on.
-                if !pen.points.is_empty() {
-                    let recognized = (self.hold_to_shape() && held)
-                        .then(|| recognize_shape(&pen.points))
-                        .flatten();
-                    let mut next = self.store.document.clone();
-                    let id = match recognized {
-                        Some(kind) => {
-                            let (x0, y0, x1, y1) = bounds_of(&pen.points);
-                            let mut e =
-                                self.defaults
-                                    .element(kind, (x0 + x1) / 2.0, (y0 + y1) / 2.0);
-                            e.x = x0;
-                            e.y = y0;
-                            e.w = (x1 - x0).max(12.0);
-                            e.h = (y1 - y0).max(12.0);
-                            if kind == "line" {
-                                e.points = vec![
-                                    [pen.points[0][0] - x0, pen.points[0][1] - y0],
-                                    [
-                                        pen.points[pen.points.len() - 1][0] - x0,
-                                        pen.points[pen.points.len() - 1][1] - y0,
-                                    ],
-                                ];
-                            }
-                            e.author = Some(Author::User);
-                            let id = e.id.clone();
-                            next.elements.push(e);
-                            id
-                        }
-                        None => {
-                            let e = pen.element(&self.defaults);
-                            let id = e.id.clone();
-                            next.elements.push(e);
-                            id
-                        }
-                    };
-                    annotate::adopt(&mut next, std::slice::from_ref(&id));
-                    self.commit(next);
-                    if recognized.is_some() {
-                        self.selected = vec![id];
-                        // Conversion must not strand the person on Select: the pen (or the
-                        // highlighter, for a highlighter stroke) is ready for the next mark.
-                        self.tool = if was_highlighter {
-                            Tool::Highlighter
-                        } else {
-                            Tool::Pen
-                        };
-                    }
-                }
+                pen.move_to(point, self.store.document.viewport.zoom, mods);
+                self.finish_stroke(pen, mods);
             }
             Some(Gesture::Connector {
                 kind,
@@ -2253,10 +2346,13 @@ impl AppState {
         }
     }
 
-    /// The points and timing of a pen stroke in progress, for the live ink-based preview.
-    pub fn gesture_pen(&self) -> Option<(&[Point], &[u32])> {
+    /// The points, timing, pressure and tilt of a pen stroke in progress, for the live ink-based preview.
+    #[allow(clippy::type_complexity)]
+    pub fn gesture_pen(&self) -> Option<(&[Point], &[u32], &[f32], &[[f32; 2]])> {
         match &self.gesture {
-            Some(Gesture::Stroke(pen)) => Some((&pen.points, &pen.time_ms)),
+            Some(Gesture::Stroke(pen)) => {
+                Some((&pen.points, &pen.time_ms, &pen.pressure, &pen.tilt))
+            }
             _ => None,
         }
     }
@@ -2265,6 +2361,27 @@ impl AppState {
     /// colour and width.
     pub fn gesture_highlighter(&self) -> bool {
         matches!(&self.gesture, Some(Gesture::Stroke(pen)) if pen.highlighter)
+    }
+
+    fn update_setting(
+        &mut self,
+        apply: impl FnOnce(&mut crate::ai::Settings),
+        status: impl Into<String>,
+    ) {
+        if self.snapshot_only || self.canvas_only {
+            apply(&mut self.settings);
+        } else {
+            let mut next = self.settings.clone();
+            apply(&mut next);
+            match next.save() {
+                Ok(()) => self.settings = next,
+                Err(error) => {
+                    self.error = Some(format!("Settings: {error}"));
+                    return;
+                }
+            }
+        }
+        self.status = status.into();
     }
 
     /// Whether hold-to-shape is on. This is the persisted `hold_to_shape` setting, off by
@@ -2279,52 +2396,451 @@ impl AppState {
         if self.settings.hold_to_shape == on {
             return;
         }
-        if self.snapshot_only || self.canvas_only {
-            self.settings.hold_to_shape = on;
-        } else {
-            let mut next = self.settings.clone();
-            next.hold_to_shape = on;
-            match next.save() {
-                Ok(()) => self.settings = next,
-                Err(error) => {
-                    self.error = Some(format!("Settings: {error}"));
-                    return;
-                }
-            }
-        }
-        self.status = if on {
-            "Hold to shape on".into()
-        } else {
-            "Hold to shape off".into()
-        };
+        self.update_setting(
+            |s| s.hold_to_shape = on,
+            if on {
+                "Hold to shape on"
+            } else {
+                "Hold to shape off"
+            },
+        );
     }
 
-    /// Toggles hold-to-shape. Bound to the Settings > Drawing & input switch.
+    /// Toggles hold-to-shape. Bound to the Settings > Drawing & input switch and `Alt+Shift+G`.
     pub fn toggle_hold_to_shape(&mut self) {
         let on = !self.settings.hold_to_shape;
         self.set_hold_to_shape(on);
     }
 
-    /// The shape the pen stroke in progress would become on release, for the canvas to
-    /// preview before the pointer lifts. `None` unless hold-to-shape is opted in, the
-    /// pointer has been held still at the end of the stroke for [`HOLD_MS`], and the
-    /// stroke recognises as a line, rectangle or ellipse — exactly the conditions under
-    /// which release converts, so the candidate never promises what release will not do.
-    pub fn hold_shape_candidate(&self) -> Option<HoldShapeCandidate> {
-        if !self.hold_to_shape() {
-            return None;
+    /// Whether stylus pressure & tilt recording is on. Default is `true`.
+    pub fn pen_pressure(&self) -> bool {
+        self.settings.pen_pressure
+    }
+
+    /// Turns stylus pressure & tilt recording on or off and persists it.
+    pub fn set_pen_pressure(&mut self, on: bool) {
+        if self.settings.pen_pressure == on {
+            return;
         }
+        self.update_setting(
+            |s| s.pen_pressure = on,
+            if on {
+                "Pen pressure on"
+            } else {
+                "Pen pressure off"
+            },
+        );
+    }
+
+    /// Toggles stylus pressure & tilt recording.
+    pub fn toggle_pen_pressure(&mut self) {
+        let on = !self.settings.pen_pressure;
+        self.set_pen_pressure(on);
+    }
+
+    /// Whether recorded freehand strokes are path-smoothed by default. Default is `true`.
+    pub fn stroke_smoothing(&self) -> bool {
+        self.settings.stroke_smoothing
+    }
+
+    /// Turns recorded freehand stroke smoothing on or off and persists it.
+    pub fn set_stroke_smoothing(&mut self, on: bool) {
+        if self.settings.stroke_smoothing == on {
+            return;
+        }
+        self.update_setting(
+            |s| s.stroke_smoothing = on,
+            if on {
+                "Stroke smoothing on"
+            } else {
+                "Stroke smoothing off"
+            },
+        );
+    }
+
+    /// Toggles recorded freehand stroke smoothing.
+    pub fn toggle_stroke_smoothing(&mut self) {
+        let on = !self.settings.stroke_smoothing;
+        self.set_stroke_smoothing(on);
+    }
+
+    /// Updates live modifier flags on an active stroke so Shift/Alt immediately affect the
+    /// before-release shape preview.
+    pub(super) fn update_gesture_mods(&mut self, mods: rune::Mods) {
+        if let Some(Gesture::Stroke(pen)) = &mut self.gesture {
+            pen.shift_held = mods.shift;
+            pen.alt_held = mods.alt;
+        }
+    }
+
+    /// Ends an active stylus stroke/erase if the window loses focus so nothing stays stuck down.
+    pub(super) fn end_stylus_on_focus_loss(&mut self) {
+        self.suppress_pointer_drag = false;
+        let is_stylus = matches!(
+            self.gesture,
+            Some(Gesture::Stroke(Pen {
+                source: StrokeSource::Stylus { .. },
+                ..
+            })) | Some(Gesture::Erase {
+                source: StrokeSource::Stylus { .. },
+                ..
+            })
+        );
+        if !is_stylus {
+            return;
+        }
+        match self.gesture.take() {
+            Some(Gesture::Stroke(pen)) => {
+                self.finish_stroke(pen, rune::Mods::default());
+                self.apply_pending_commits();
+            }
+            Some(Gesture::Erase {
+                before,
+                partial,
+                path,
+                removed,
+                ..
+            }) => {
+                self.finish_erase(before, partial, &path, removed);
+                self.apply_pending_commits();
+            }
+            _ => {}
+        }
+    }
+
+    fn finish_stroke(&mut self, pen: Pen, mods: rune::Mods) {
+        let was_highlighter = pen.highlighter;
+        if pen.points.is_empty() {
+            return;
+        }
+        let shift_snap = mods.shift && !mods.alt;
+        let hold_snap = self.hold_to_shape() && !mods.alt && pen.held_at_end();
+        let recognized = (shift_snap || hold_snap)
+            .then(|| recognize_shape(&pen.points))
+            .flatten();
+        let mut next = self.store.document.clone();
+        let id = match recognized {
+            Some(kind) => {
+                let (x0, y0, x1, y1) = bounds_of(&pen.points);
+                let mut e = self
+                    .defaults
+                    .element(kind, (x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                e.x = x0;
+                e.y = y0;
+                e.w = (x1 - x0).max(12.0);
+                e.h = (y1 - y0).max(12.0);
+                if kind == "line" {
+                    e.points = vec![
+                        [pen.points[0][0] - x0, pen.points[0][1] - y0],
+                        [
+                            pen.points[pen.points.len() - 1][0] - x0,
+                            pen.points[pen.points.len() - 1][1] - y0,
+                        ],
+                    ];
+                }
+                e.author = Some(Author::User);
+                let id = e.id.clone();
+                next.elements.push(e);
+                id
+            }
+            None => {
+                let e = pen.element(&self.defaults);
+                let id = e.id.clone();
+                next.elements.push(e);
+                id
+            }
+        };
+        annotate::adopt(&mut next, std::slice::from_ref(&id));
+        self.commit(next);
+        if recognized.is_some() {
+            self.selected = vec![id];
+            // Conversion must not strand the person on Select: the pen (or the
+            // highlighter, for a highlighter stroke) is ready for the next mark.
+            self.tool = if was_highlighter {
+                Tool::Highlighter
+            } else {
+                Tool::Pen
+            };
+        }
+    }
+
+    /// Drains coherent XInput2 stylus events and routes pen/eraser strokes directly.
+    /// Returns whether any UI state changed.
+    pub(super) fn drain_stylus_events(&mut self, tx: &mut rune::Tx) -> bool {
+        use crate::tablet::{StylusKind, ToolKind};
+
+        let events = crate::tablet::take_events();
+        if events.is_empty() {
+            return false;
+        }
+        let scale = self.display_scale.get();
+        let scale = if scale.is_finite() && scale > 0.01 {
+            scale
+        } else {
+            1.0
+        };
+        let mut changed = false;
+        for ev in events {
+            let screen = [(ev.x as f32) / scale, (ev.y as f32) / scale];
+            let mods = x11_mods(ev.mods);
+            let pressure = self.pen_pressure().then_some(ev.pressure).flatten();
+            let tilt = self.pen_pressure().then_some(ev.tilt).flatten();
+
+            if self.modal == Modal::Calibrate {
+                match ev.kind {
+                    StylusKind::Press { button: 1 } => {
+                        self.calibration.begin_with_pressure(screen, pressure);
+                        self.suppress_pointer_drag = true;
+                        changed = true;
+                    }
+                    StylusKind::Motion if ev.contact => {
+                        self.calibration.extend_with_pressure(screen, pressure);
+                        changed = true;
+                    }
+                    StylusKind::Release { button: 1 } | StylusKind::Leave => {
+                        if matches!(ev.kind, StylusKind::Release { button: 1 }) {
+                            self.calibration.extend_with_pressure(screen, pressure);
+                        }
+                        if self.calibration.end() {
+                            changed = true;
+                        }
+                    }
+                    _ => {}
+                }
+                continue;
+            }
+            if self.modal != Modal::None || self.presenting() {
+                continue;
+            }
+
+            let point = self.screen_to_world(screen[0], screen[1]);
+            match ev.kind {
+                StylusKind::Press { button: 1 } => {
+                    if self.space_held
+                        || self.popover.is_some()
+                        || self.point_over_chrome(screen[0], screen[1])
+                    {
+                        continue;
+                    }
+                    let is_eraser = ev.tool == ToolKind::Eraser || self.tool == Tool::Eraser;
+                    if !is_eraser && !self.tool.is_pen() {
+                        continue;
+                    }
+                    self.cursor = Some(screen);
+                    if drag_edits(self.tool, ev.tool == ToolKind::Eraser)
+                        && self.claim_message_at(point).is_some()
+                    {
+                        self.error = Some(super::jobs::GUARD_MESSAGE.to_owned());
+                        self.suppress_pointer_drag = true;
+                        changed = true;
+                        continue;
+                    }
+                    let smooth = self.stroke_smoothing();
+                    // Case B: Rune's emulated pointer Drag(Down) arrived just before XI2 Press.
+                    // Promote it in place to the coherent Stylus stream if it matches closely.
+                    let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) <= 12.0;
+                    let promoted = match &mut self.gesture {
+                        Some(Gesture::Stroke(pen))
+                            if pen.source == StrokeSource::Pointer
+                                && !is_eraser
+                                && pen.started.elapsed() <= Duration::from_millis(50)
+                                && near(pen.start_screen, screen) =>
+                        {
+                            *pen = Pen::start_stylus(
+                                point,
+                                screen,
+                                ev.device_id,
+                                ev.time_ms,
+                                pressure,
+                                tilt,
+                                self.tool == Tool::Highlighter,
+                                smooth,
+                                mods,
+                            );
+                            true
+                        }
+                        Some(Gesture::Erase {
+                            source,
+                            started,
+                            start_screen,
+                            partial,
+                            path,
+                            ..
+                        }) if *source == StrokeSource::Pointer
+                            && is_eraser
+                            && started.elapsed() <= Duration::from_millis(50)
+                            && near(*start_screen, screen) =>
+                        {
+                            *source = StrokeSource::Stylus {
+                                device_id: ev.device_id,
+                            };
+                            *partial = mods.shift;
+                            *path = vec![point];
+                            true
+                        }
+                        _ => false,
+                    };
+                    if !promoted {
+                        self.space_pan = None;
+                        self.camera.clear_drag_offset();
+                        if is_eraser {
+                            self.gesture = Some(Gesture::Erase {
+                                source: StrokeSource::Stylus {
+                                    device_id: ev.device_id,
+                                },
+                                started: Instant::now(),
+                                start_screen: screen,
+                                before: self.store.document.clone(),
+                                partial: mods.shift,
+                                path: vec![point],
+                                removed: std::collections::HashSet::new(),
+                            });
+                        } else {
+                            self.gesture = Some(Gesture::Stroke(Pen::start_stylus(
+                                point,
+                                screen,
+                                ev.device_id,
+                                ev.time_ms,
+                                pressure,
+                                tilt,
+                                self.tool == Tool::Highlighter,
+                                self.stroke_smoothing(),
+                                mods,
+                            )));
+                            if self.hold_to_shape() && !mods.alt {
+                                tx.wake_after(Duration::from_millis(u64::from(HOLD_MS) + 10));
+                            }
+                        }
+                    }
+                    self.suppress_pointer_drag = true;
+                    changed = true;
+                }
+                StylusKind::Motion if ev.contact => {
+                    self.cursor = Some(screen);
+                    match &mut self.gesture {
+                        Some(Gesture::Stroke(pen))
+                            if pen.source
+                                == StrokeSource::Stylus {
+                                    device_id: ev.device_id,
+                                } =>
+                        {
+                            if pen.move_stylus(
+                                point,
+                                self.store.document.viewport.zoom,
+                                ev.time_ms,
+                                pressure,
+                                tilt,
+                                mods,
+                            ) && self.hold_to_shape()
+                                && !mods.alt
+                            {
+                                tx.wake_after(Duration::from_millis(u64::from(HOLD_MS) + 10));
+                            }
+                            changed = true;
+                        }
+                        Some(Gesture::Erase {
+                            source,
+                            partial,
+                            path,
+                            removed,
+                            ..
+                        }) if *source
+                            == StrokeSource::Stylus {
+                                device_id: ev.device_id,
+                            } =>
+                        {
+                            erase_step(
+                                &self.store.document,
+                                self.scenes_layer,
+                                *partial,
+                                point,
+                                path,
+                                removed,
+                            );
+                            changed = true;
+                        }
+                        _ => {}
+                    }
+                }
+                StylusKind::Release { button: 1 } | StylusKind::Leave => {
+                    let matching = match &self.gesture {
+                        Some(Gesture::Stroke(pen)) => {
+                            pen.source
+                                == StrokeSource::Stylus {
+                                    device_id: ev.device_id,
+                                }
+                        }
+                        Some(Gesture::Erase { source, .. }) => {
+                            *source
+                                == StrokeSource::Stylus {
+                                    device_id: ev.device_id,
+                                }
+                        }
+                        _ => false,
+                    };
+                    if !matching {
+                        continue;
+                    }
+                    let is_release = matches!(ev.kind, StylusKind::Release { button: 1 });
+                    match self.gesture.take() {
+                        Some(Gesture::Stroke(mut pen)) => {
+                            if is_release {
+                                pen.move_stylus(
+                                    point,
+                                    self.store.document.viewport.zoom,
+                                    ev.time_ms,
+                                    pressure,
+                                    tilt,
+                                    mods,
+                                );
+                            }
+                            self.finish_stroke(pen, mods);
+                            self.apply_pending_commits();
+                            changed = true;
+                        }
+                        Some(Gesture::Erase {
+                            before,
+                            partial,
+                            mut path,
+                            removed,
+                            ..
+                        }) => {
+                            if is_release {
+                                path.push(point);
+                            }
+                            self.finish_erase(before, partial, &path, removed);
+                            self.apply_pending_commits();
+                            changed = true;
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+        changed
+    }
+
+    /// The shape the pen stroke in progress would become on release, for the canvas to
+    /// preview before the pointer lifts. `None` unless Shift is held (without Alt) or
+    /// hold-to-shape is opted in (without Alt) and the pointer has been held still for
+    /// [`HOLD_MS`], and the stroke recognises as a line, rectangle or ellipse.
+    pub fn hold_shape_candidate(&self) -> Option<HoldShapeCandidate> {
         let Some(Gesture::Stroke(pen)) = &self.gesture else {
             return None;
         };
-        if !pen.held_at_end() {
+        let active = (pen.shift_held && !pen.alt_held)
+            || (self.hold_to_shape() && !pen.alt_held && pen.held_at_end());
+        if !active {
             return None;
         }
         let kind = recognize_shape(&pen.points)?;
         let (x0, y0, x1, y1) = bounds_of(&pen.points);
+        let line = (kind == "line").then(|| [pen.points[0], pen.points[pen.points.len() - 1]]);
         Some(HoldShapeCandidate {
             kind,
             bounds: [x0, y0, x1, y1],
+            line,
         })
     }
 
@@ -2673,6 +3189,46 @@ fn angle(about: Point, p: Point) -> f32 {
     (p[1] - about[1]).atan2(p[0] - about[0])
 }
 
+fn erase_step(
+    document: &Document,
+    scenes_on: bool,
+    partial: bool,
+    point: Point,
+    path: &mut Vec<Point>,
+    removed: &mut std::collections::HashSet<String>,
+) {
+    path.push(point);
+    if !partial {
+        let zoom = document.viewport.zoom;
+        let index = geometry::Index::new(document);
+        if let Some(id) = geometry::draw_order(document)
+            .into_iter()
+            .rev()
+            .map(|i| &document.elements[i])
+            .find(|e| {
+                !e.hidden
+                    && !e.locked
+                    && super::scene_edit::can_pick_with(scenes_on, e)
+                    && !removed.contains(&e.id)
+                    && geometry::touches(&index, e, point, 10.0 / zoom)
+            })
+            .map(|e| e.id.clone())
+        {
+            removed.insert(id);
+        }
+    }
+}
+
+fn x11_mods(mask: u32) -> rune::Mods {
+    rune::Mods {
+        shift: mask & 1 != 0,
+        ctrl: mask & 4 != 0,
+        alt: mask & 8 != 0,
+        cmd: mask & 64 != 0,
+        ..Default::default()
+    }
+}
+
 fn bounds_of(points: &[Point]) -> (f32, f32, f32, f32) {
     let (mut x0, mut y0, mut x1, mut y1) = (
         f32::INFINITY,
@@ -2902,9 +3458,15 @@ mod stroke_default_tests {
     use super::*;
 
     fn pen(highlighter: bool) -> Pen {
-        let mut p = Pen::start([0.0, 0.0], highlighter);
-        p.move_to([10.0, 5.0], 1.0);
-        p.move_to([20.0, 10.0], 1.0);
+        let mut p = Pen::start(
+            [0.0, 0.0],
+            [0.0, 0.0],
+            highlighter,
+            true,
+            rune::Mods::default(),
+        );
+        p.move_to([10.0, 5.0], 1.0, rune::Mods::default());
+        p.move_to([20.0, 10.0], 1.0, rune::Mods::default());
         p
     }
 
@@ -3015,28 +3577,28 @@ mod stylus_gesture_tests {
     fn pen_point_filter_is_screen_space_not_world_space() {
         // At zoom 4 a 0.4-world-unit step is 1.6 screen points: kept, where the old
         // one-world-unit filter dropped it and lost tiny marks.
-        let mut zoomed = Pen::start([0.0, 0.0], false);
-        zoomed.move_to([0.4, 0.0], 4.0);
-        zoomed.move_to([0.8, 0.0], 4.0);
+        let mut zoomed = Pen::start([0.0, 0.0], [0.0, 0.0], false, true, rune::Mods::default());
+        zoomed.move_to([0.4, 0.0], 4.0, rune::Mods::default());
+        zoomed.move_to([0.8, 0.0], 4.0, rune::Mods::default());
         assert_eq!(zoomed.points.len(), 3);
         assert_eq!(zoomed.time_ms.len(), 3, "times stay aligned with points");
 
         // At zoom 1 the same steps are sub-screen and drop until they add up against the
         // last recorded point.
-        let mut plain = Pen::start([0.0, 0.0], false);
-        plain.move_to([0.4, 0.0], 1.0);
+        let mut plain = Pen::start([0.0, 0.0], [0.0, 0.0], false, true, rune::Mods::default());
+        plain.move_to([0.4, 0.0], 1.0, rune::Mods::default());
         assert_eq!(plain.points.len(), 1);
-        plain.move_to([1.2, 0.0], 1.0);
+        plain.move_to([1.2, 0.0], 1.0, rune::Mods::default());
         assert_eq!(plain.points.len(), 2);
 
         // A degenerate zoom falls back to zoom 1 instead of keeping or dropping everything.
-        plain.move_to([2.0, 0.0], 0.0);
+        plain.move_to([2.0, 0.0], 0.0, rune::Mods::default());
         assert_eq!(
             plain.points.len(),
             2,
             "0.8 screen points at the fallback zoom"
         );
-        plain.move_to([2.4, 0.0], f32::NAN);
+        plain.move_to([2.4, 0.0], f32::NAN, rune::Mods::default());
         assert_eq!(
             plain.points.len(),
             3,
@@ -3488,9 +4050,9 @@ mod family_default_tests {
             stroke: "auto".into(),
             ..Defaults::default()
         };
-        let mut p = Pen::start([0.0, 0.0], true);
-        p.move_to([10.0, 5.0], 1.0);
-        p.move_to([20.0, 10.0], 1.0);
+        let mut p = Pen::start([0.0, 0.0], [0.0, 0.0], true, true, rune::Mods::default());
+        p.move_to([10.0, 5.0], 1.0, rune::Mods::default());
+        p.move_to([20.0, 10.0], 1.0, rune::Mods::default());
         let drawn = p.element(&d);
         assert_eq!(drawn.style.stroke, "#f2c94c");
         assert_eq!(drawn.style.stroke_width, 18.0);
@@ -3792,5 +4354,465 @@ mod viewport_tests {
         s.focus_world([5000.0, 5000.0]);
         s.focus_world_rect([0.0, 0.0, 10.0, 10.0]);
         assert_eq!(s.store.document.viewport, before);
+    }
+}
+
+#[cfg(test)]
+mod stylus_and_modifier_tests {
+    use super::*;
+    use crate::app::tests::{rt_for, state};
+    use crate::tablet::{StylusEvent, StylusKind, ToolKind, push_event_for_test, take_events};
+    use rune::{Key, KeyEvent, Mods};
+
+    #[allow(clippy::too_many_arguments)]
+    fn ev(
+        seq: u64,
+        time_ms: u32,
+        tool: ToolKind,
+        kind: StylusKind,
+        x: f64,
+        y: f64,
+        pressure: Option<f32>,
+        tilt: Option<[f32; 2]>,
+        contact: bool,
+        mods: u32,
+    ) -> StylusEvent {
+        StylusEvent {
+            seq,
+            time_ms,
+            device_id: 7,
+            tool,
+            kind,
+            x,
+            y,
+            pressure,
+            tilt,
+            contact,
+            mods,
+        }
+    }
+
+    #[test]
+    fn stylus_stream_records_sparse_pressure_and_ignores_duplicate_pointer_drag() {
+        let _ = take_events();
+        let mut s = state();
+        s.tool = Tool::Pen;
+        let mut rt = rt_for(s);
+        let mut tx = rune::Tx::default();
+
+        // Press with None pressure; first Motion brings pressure 0.35 -> backfills point 0.
+        push_event_for_test(ev(
+            1,
+            100,
+            ToolKind::Tip,
+            StylusKind::Press { button: 1 },
+            100.0,
+            100.0,
+            None,
+            None,
+            true,
+            0,
+        ));
+        push_event_for_test(ev(
+            2,
+            116,
+            ToolKind::Tip,
+            StylusKind::Motion,
+            120.0,
+            100.0,
+            Some(0.35),
+            Some([0.1, -0.2]),
+            true,
+            0,
+        ));
+        // Sparse Motion with None pressure carries forward 0.35.
+        push_event_for_test(ev(
+            3,
+            132,
+            ToolKind::Tip,
+            StylusKind::Motion,
+            140.0,
+            100.0,
+            None,
+            None,
+            true,
+            0,
+        ));
+        assert!(rt.state.drain_stylus_events(&mut tx));
+
+        // Emulated Rune pointer Drag arriving after XI2 Press must not start a duplicate stroke.
+        rt.pointer_down(100.0, 100.0);
+        rt.frame(0.02);
+        rt.pointer_up(140.0, 100.0);
+        rt.frame(0.02);
+        assert_eq!(rt.state.store.document.elements.len(), 0);
+
+        push_event_for_test(ev(
+            4,
+            148,
+            ToolKind::Tip,
+            StylusKind::Release { button: 1 },
+            160.0,
+            100.0,
+            Some(0.8),
+            None,
+            false,
+            0,
+        ));
+        assert!(rt.state.drain_stylus_events(&mut tx));
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        let el = &rt.state.store.document.elements[0];
+        assert_eq!(el.points.len(), 4);
+        assert_eq!(el.pressure, vec![0.35, 0.35, 0.35, 0.8]);
+        assert_eq!(el.tilt.len(), 4);
+        assert_eq!(el.time_ms, vec![0, 16, 32, 48]);
+    }
+
+    #[test]
+    fn stylus_press_promotes_pointer_drag_if_pointer_arrived_first() {
+        let _ = take_events();
+        let mut s = state();
+        s.tool = Tool::Pen;
+        let mut rt = rt_for(s);
+        let mut tx = rune::Tx::default();
+
+        rt.pointer_down(400.0, 400.0);
+        rt.frame(0.02);
+
+        push_event_for_test(ev(
+            1,
+            500,
+            ToolKind::Tip,
+            StylusKind::Press { button: 1 },
+            401.0,
+            401.0,
+            Some(0.6),
+            None,
+            true,
+            0,
+        ));
+        push_event_for_test(ev(
+            2,
+            520,
+            ToolKind::Tip,
+            StylusKind::Motion,
+            430.0,
+            400.0,
+            Some(0.9),
+            None,
+            true,
+            0,
+        ));
+        push_event_for_test(ev(
+            3,
+            540,
+            ToolKind::Tip,
+            StylusKind::Release { button: 1 },
+            450.0,
+            400.0,
+            Some(0.9),
+            None,
+            false,
+            0,
+        ));
+        assert!(rt.state.drain_stylus_events(&mut tx));
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(
+            rt.state.store.document.elements[0].pressure,
+            vec![0.6, 0.9, 0.9]
+        );
+    }
+
+    #[test]
+    fn stylus_press_over_chrome_and_pen_pressure_off_behave_correctly() {
+        let _ = take_events();
+        let mut s = state();
+        s.tool = Tool::Pen;
+        s.chrome.replace(vec![[0.0, 0.0, 200.0, 80.0]]);
+        let mut tx = rune::Tx::default();
+
+        // Over chrome: ignored by stylus canvas handler.
+        push_event_for_test(ev(
+            1,
+            10,
+            ToolKind::Tip,
+            StylusKind::Press { button: 1 },
+            50.0,
+            40.0,
+            Some(0.5),
+            None,
+            true,
+            0,
+        ));
+        assert!(!s.drain_stylus_events(&mut tx));
+        assert!(s.gesture.is_none());
+
+        // With pen_pressure = false: stroke records empty pressure & tilt.
+        s.set_pen_pressure(false);
+        push_event_for_test(ev(
+            2,
+            20,
+            ToolKind::Tip,
+            StylusKind::Press { button: 1 },
+            300.0,
+            300.0,
+            Some(0.5),
+            Some([0.2, 0.2]),
+            true,
+            0,
+        ));
+        push_event_for_test(ev(
+            3,
+            40,
+            ToolKind::Tip,
+            StylusKind::Release { button: 1 },
+            340.0,
+            300.0,
+            Some(0.9),
+            Some([0.2, 0.2]),
+            false,
+            0,
+        ));
+        assert!(s.drain_stylus_events(&mut tx));
+        assert_eq!(s.store.document.elements.len(), 1);
+        assert!(s.store.document.elements[0].pressure.is_empty());
+        assert!(s.store.document.elements[0].tilt.is_empty());
+    }
+
+    #[test]
+    fn stylus_eraser_end_erases_without_changing_selected_tool() {
+        let _ = take_events();
+        let mut s = state();
+        let mut stroke = Element::new("freehand", 300.0, 400.0);
+        stroke.id = "a".into();
+        stroke.x = 300.0;
+        stroke.y = 400.0;
+        stroke.w = 120.0;
+        stroke.h = 40.0;
+        stroke.points = vec![[0.0, 0.0], [60.0, 0.0], [120.0, 0.0]];
+        s.store.document.elements.push(stroke);
+        s.tool = Tool::Pen;
+        let mut tx = rune::Tx::default();
+
+        push_event_for_test(ev(
+            1,
+            100,
+            ToolKind::Eraser,
+            StylusKind::Press { button: 1 },
+            350.0,
+            400.0,
+            Some(0.5),
+            None,
+            true,
+            0,
+        ));
+        push_event_for_test(ev(
+            2,
+            120,
+            ToolKind::Eraser,
+            StylusKind::Motion,
+            380.0,
+            400.0,
+            Some(0.5),
+            None,
+            true,
+            0,
+        ));
+        push_event_for_test(ev(
+            3,
+            140,
+            ToolKind::Eraser,
+            StylusKind::Release { button: 1 },
+            400.0,
+            400.0,
+            Some(0.0),
+            None,
+            false,
+            0,
+        ));
+        assert!(s.drain_stylus_events(&mut tx));
+        assert!(s.store.document.elements.is_empty());
+        assert_eq!(s.tool, Tool::Pen);
+    }
+
+    #[test]
+    fn shift_snaps_on_release_even_when_hold_to_shape_is_off_and_alt_suppresses_when_on() {
+        let _ = take_events();
+        // Off + Shift at release (X11 mask 1) -> immediate line conversion without waiting HOLD_MS.
+        let mut s = state();
+        s.tool = Tool::Pen;
+        assert!(!s.hold_to_shape());
+        let mut tx = rune::Tx::default();
+
+        push_event_for_test(ev(
+            1,
+            100,
+            ToolKind::Tip,
+            StylusKind::Press { button: 1 },
+            300.0,
+            300.0,
+            Some(0.5),
+            None,
+            true,
+            1,
+        ));
+        for (i, x) in [330.0, 360.0, 390.0, 420.0, 450.0, 480.0]
+            .into_iter()
+            .enumerate()
+        {
+            push_event_for_test(ev(
+                2 + i as u64,
+                110 + i as u32 * 10,
+                ToolKind::Tip,
+                StylusKind::Motion,
+                x,
+                300.0,
+                Some(0.5),
+                None,
+                true,
+                1,
+            ));
+        }
+        assert!(s.drain_stylus_events(&mut tx));
+        let cand = s.hold_shape_candidate().expect("shift shows candidate");
+        assert_eq!(cand.kind, "line");
+        assert!(cand.line.is_some());
+        push_event_for_test(ev(
+            9,
+            180,
+            ToolKind::Tip,
+            StylusKind::Release { button: 1 },
+            510.0,
+            300.0,
+            Some(0.5),
+            None,
+            false,
+            1,
+        ));
+        assert!(s.drain_stylus_events(&mut tx));
+        assert_eq!(s.store.document.elements[0].kind, "line");
+        assert_eq!(s.tool, Tool::Pen);
+
+        // On + Alt held at release (X11 mask 8) -> stays freehand even when held.
+        s.set_hold_to_shape(true);
+        push_event_for_test(ev(
+            10,
+            200,
+            ToolKind::Tip,
+            StylusKind::Press { button: 1 },
+            300.0,
+            400.0,
+            Some(0.5),
+            None,
+            true,
+            8,
+        ));
+        for (i, x) in [330.0, 360.0, 390.0, 420.0, 450.0, 480.0]
+            .into_iter()
+            .enumerate()
+        {
+            push_event_for_test(ev(
+                11 + i as u64,
+                210 + i as u32 * 10,
+                ToolKind::Tip,
+                StylusKind::Motion,
+                x,
+                400.0,
+                Some(0.5),
+                None,
+                true,
+                8,
+            ));
+        }
+        assert!(s.drain_stylus_events(&mut tx));
+        if let Some(Gesture::Stroke(pen)) = &mut s.gesture {
+            pen.started = Instant::now() - Duration::from_millis(1000);
+        }
+        assert!(s.hold_shape_candidate().is_none(), "Alt hides preview");
+        push_event_for_test(ev(
+            18,
+            280,
+            ToolKind::Tip,
+            StylusKind::Release { button: 1 },
+            510.0,
+            400.0,
+            Some(0.5),
+            None,
+            false,
+            8,
+        ));
+        assert!(s.drain_stylus_events(&mut tx));
+        assert_eq!(s.store.document.elements[1].kind, "freehand");
+    }
+
+    #[test]
+    fn alt_shift_g_toggles_hold_to_shape() {
+        let mut s = state();
+        assert!(!s.hold_to_shape());
+        let mut tx = rune::Tx::default();
+        let ev = KeyEvent {
+            key: Key::Text("G".into()),
+            mods: Mods {
+                alt: true,
+                shift: true,
+                ..Default::default()
+            },
+        };
+        assert!(crate::app::on_key(&mut s, &ev, &mut tx));
+        assert!(s.hold_to_shape());
+        assert!(crate::app::on_key(&mut s, &ev, &mut tx));
+        assert!(!s.hold_to_shape());
+    }
+
+    #[test]
+    fn stroke_smoothing_off_is_stored_on_the_stroke_and_on_stays_out_of_the_file() {
+        let mut s = state();
+        s.tool = Tool::Pen;
+        s.set_stroke_smoothing(false);
+        let mut rt = rt_for(s);
+        rt.pointer_down(100.0, 100.0);
+        rt.frame(0.02);
+        rt.pointer_move(200.0, 100.0);
+        rt.frame(0.02);
+        rt.pointer_up(200.0, 100.0);
+        rt.frame(0.02);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(
+            rt.state.store.document.elements[0].smooth,
+            Some(false),
+            "a stroke drawn with smoothing off says so"
+        );
+
+        // With the default on, the stroke keeps the legacy shape: no `smooth` key in the file.
+        rt.state.set_stroke_smoothing(true);
+        rt.pointer_down(100.0, 300.0);
+        rt.frame(0.02);
+        rt.pointer_move(200.0, 300.0);
+        rt.frame(0.02);
+        rt.pointer_up(200.0, 300.0);
+        rt.frame(0.02);
+        let second = &rt.state.store.document.elements[1];
+        assert_eq!(second.smooth, None);
+        let json = serde_json::to_string(second).expect("an element serialises");
+        assert!(!json.contains("\"smooth\""), "{json}");
+    }
+
+    #[test]
+    fn the_smoothing_choice_changes_selected_strokes_in_one_undoable_step() {
+        let mut s = state();
+        let mut stroke = Element::new("freehand", 0.0, 0.0);
+        stroke.id = "a".into();
+        stroke.points = vec![[0.0, 0.0], [60.0, 0.0], [120.0, 40.0]];
+        stroke.w = 120.0;
+        stroke.h = 40.0;
+        s.store.document.elements.push(stroke);
+        s.selected = vec!["a".into()];
+        s.set_smooth(false);
+        assert_eq!(s.store.document.elements[0].smooth, Some(false));
+        s.undo(false);
+        assert_eq!(
+            s.store.document.elements[0].smooth, None,
+            "one undo step restores the stroke's own smoothing"
+        );
     }
 }

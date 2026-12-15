@@ -67,6 +67,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Alt+Shift+X / Alt+Shift+Y | Distribute horizontally / vertically |
 | Alt+Shift+U / Alt+Shift+I / Alt+Shift+S / Alt+Shift+O | Boolean Union / Intersect / Subtract / XOR on selected closed shapes |
 | Alt+Shift+N | Toggle smart snapping guides |
+| Alt+Shift+G | Toggle hold-to-shape for pen strokes (while drawing: `Shift` snaps on release, `Alt` keeps freehand) |
 | Ctrl+Alt+W / Ctrl+Alt+H / Ctrl+Alt+M | Match width / height / size |
 | Alt+Enter / Alt+Shift+Enter | Insert swimlane after / before the selected lane |
 | Alt+Shift+C | Chart the selected table |
