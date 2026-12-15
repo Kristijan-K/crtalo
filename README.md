@@ -21,6 +21,7 @@ Crtalo is a local-first desktop drawing app for Linux, macOS and Windows, with a
 - Shapes, swimlanes, database cylinders, ERD and ordinary tables, timelines and charts. Arrows bind to shapes at their ends and follow them when they move.
 - Paste Mermaid diagrams, SQL DDL, docker-compose, OpenAPI, CSV or Markdown tables, Markdown, code, SVG and images; annotate pictures with crop, redaction, spotlight, pins and callouts; replay a drawing as MP4 or GIF, present it with scenes, and export PNG, SVG or PDF.
 - Optional AI: an in-app panel draws into the open window, and OpenCode chats draw through a local MCP service.
+- Live Share: host an open drawing and let others join it from their own Crtalo window, peer to peer, with a link and no setup; the drawing stays on your disk. See [Live Share](docs/features/live-share.md).
 
 A drawing stays editable after it is saved: a pasted Mermaid diagram becomes real shapes and bound arrows, a table becomes a grid you can edit, and a picture stays a separate picture that crop, redaction and spotlight change for the export without touching the source file.
 
@@ -97,7 +98,7 @@ You need Rust 1.99.1 (rustup reads `rust-toolchain.toml`), git, a C compiler and
 
 - [Installing](docs/install.md): install paths, Linux distributions, updates, rollback, uninstall.
 - [Getting started](docs/getting-started.md): the welcome tour, tutorial library and first-run setup.
-- [Feature tour](docs/features.md): drawing, diagrams, paste, images, slides, replay, themes.
+- [Feature tour](docs/features.md): drawing, diagrams, paste, images, slides, replay, themes, Live Share.
 - [Keyboard shortcuts](docs/keyboard-shortcuts.md): every tool, editing, view, file, AI and presentation key.
 - [Command line](docs/cli.md): flags, service commands, headless renders and exports.
 - [AI and agents](docs/agents.md): AI panel, OpenCode skill, MCP service and HTTP API.
