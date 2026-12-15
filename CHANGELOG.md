@@ -12,8 +12,9 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
+- **Merge drawings in the window.** **File → Merge drawing…** (and "Merge drawing" in the Command Palette) merges another drawing into the open one: an analysis line, then a review on the canvas with added, changed and deleted marks, a numbered box per conflict (Ours, Theirs, Both, Edit, Compare), a Merge panel, and **Apply merge** as one undo step. **File → Compare with…** is the same review, read-only. Dropping a drawing on the canvas asks Open or Merge. `crtalo --file OURS --merge THEIRS` opens straight into the review. Save as and Save local copy record where the copy came from, and new drawings get their id on first save. AI merge for a box is not connected yet, and Compare lists the versions as text. See [Merge drawings](docs/features/merge.md).
 - **Merging drawings: `crtalo merge OURS THEIRS`.** Merges another drawing into one. When the two share lineage, changes to different parts of an element combine and only the same part asks for a choice. Unrelated drawings are placed beside ours as one framed group, and drawings that match by content merge two-way. `--take ours` or `--take theirs` resolves every conflict, `--separate` forces the placement, `--base FILE` gives the base, `--out FILE` writes the result and `--json` prints the summary. Exit codes: 0 merged, 1 conflicts left (nothing written), 2 error. The merge window and the MCP functions come in later releases; see docs/next/merge-drawings.md.
-- **Lineage data in drawings.** `meta.lineage` (drawing id, fork record, base state, merge history) is part of the file format and is read and kept. Older files and older builds are unaffected; the app starts writing it with Save as in a later release.
+- **Lineage data in drawings.** `meta.lineage` (drawing id, fork record, base state, merge history) is part of the file format and is read and kept. Older files and older builds are unaffected; Save as and Save local copy write it (see the merge entry above).
 
 ### Changed
 

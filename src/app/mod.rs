@@ -30,11 +30,14 @@ pub mod inspect;
 mod keys;
 pub mod layoutui;
 mod lease;
+pub mod merge;
 pub mod palette;
 pub mod paste;
 mod present;
 pub(crate) mod presentation_motion;
 pub use present::HudClock;
+#[cfg(test)]
+pub(crate) mod merge_tests;
 pub(crate) mod recovery;
 pub mod region;
 mod replay_bar;
@@ -154,6 +157,10 @@ pub enum Modal {
     Setup,
     /// The command palette (Ctrl+Shift+P): searchable actions, Find & replace, templates.
     CommandPalette,
+    /// The analysis card of a merge (or compare): what would change, then Review. See merge.rs.
+    MergeStart,
+    /// A drawing dropped on the canvas: Open it, or Merge it into this one.
+    DropChoice,
 }
 
 /// A drawing is moved once per open or new document, so boxing its document would only add an
@@ -455,6 +462,12 @@ pub struct AppState {
     pub workspace_leases: workspace_leases::WorkspaceLeases,
     /// Zero-setup P2P Live Share session state (host or guest). See collab.rs.
     pub collab: collab::CollabState,
+    /// A merge in progress: the analysis card, then the review. See merge.rs.
+    pub merge: Option<merge::MergeReview>,
+    /// The elements of the hunk being edited by hand, as JSON. See merge.rs.
+    pub merge_text: rune::TextEdit,
+    /// A drawing dropped on the canvas, waiting for Open or Merge.
+    pub drop_path: Option<PathBuf>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
 }
@@ -780,6 +793,9 @@ impl AppState {
             lease_path_checked: None,
             workspace_leases: workspace_leases::WorkspaceLeases::new(),
             collab: collab::CollabState::default(),
+            merge: None,
+            merge_text: rune::TextEdit::new(""),
+            drop_path: None,
             persistence,
             tx,
             rx,
@@ -798,6 +814,16 @@ impl AppState {
             });
             if let Some(link) = join_link {
                 state.join_external_link(&link, None);
+            }
+        }
+        // --merge <file> with --file <ours> opens straight into the review (snapshots and CLI follow-ups).
+        if let Some(path) = arg_value("--merge") {
+            let path = PathBuf::from(path);
+            match crate::persistence::load(&path) {
+                Ok((theirs, _)) => {
+                    state.begin_merge(theirs, Some(path), false, merge::Stage::Reviewing);
+                }
+                Err(e) => state.error = Some(e),
             }
         }
         state
@@ -1090,6 +1116,11 @@ impl AppState {
 
     /// Commit `document` as one step. Returns whether it is now the current document.
     pub fn commit(&mut self, mut document: Document) -> bool {
+        // A merge under review changes nothing until Apply, which takes the review out first.
+        if self.merge.is_some() {
+            self.status = "Review the merge first: Apply merge or Cancel".into();
+            return false;
+        }
         // A drawing a newer build wrote is read-only: viewing and exporting still work.
         if let Some(message) = crate::scene::read_only_refusal(&self.store.document) {
             self.status = message;

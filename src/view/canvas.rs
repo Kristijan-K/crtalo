@@ -219,6 +219,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     overlays = marquee(overlays, s, p, w, h, &overlay_viewport);
     overlays = region(overlays, s, p, w, h, &overlay_viewport);
     overlays = claim_frames(overlays, s, p, w, h, &overlay_viewport);
+    overlays = super::merge::overlays(overlays, s, p, w, h, &overlay_viewport);
     overlays = lease_frames(overlays, s, p, w, h, &overlay_viewport);
     overlays = remote_presence(overlays, s, doc, p, w, h, &overlay_viewport);
     overlays = image_drag(overlays, s, p, &overlay_viewport);
@@ -487,7 +488,7 @@ fn marquee(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &V
     )
 }
 
-fn dashed_claim_box(
+pub(super) fn dashed_claim_box(
     mut root: El,
     key_prefix: &str,
     rect: Option<[f32; 4]>,
