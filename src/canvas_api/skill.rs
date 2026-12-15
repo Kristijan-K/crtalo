@@ -210,6 +210,10 @@ pub const FILES: &[File] = &[
         path: "examples/two-workspaces.json",
         text: include_str!("../../skills/crtalo/examples/two-workspaces.json"),
     },
+    File {
+        path: "examples/stamp-colours.json",
+        text: include_str!("../../skills/crtalo/examples/stamp-colours.json"),
+    },
 ];
 
 /// The file at this path inside the skill folder.

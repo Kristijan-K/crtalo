@@ -88,7 +88,7 @@ class ExamplesValidationTest(unittest.TestCase):
         "login-wireframe", "orders-erd", "presentation-five-slides", "sales-chart",
         "paused-run", "savepoint-search", "screenshot-pins-callouts", "script-restyle-existing",
         "script-rollback-recovery", "teapot-still-life", "timeline-milestones", "two-workspaces",
-        "workspace-commit",
+        "workspace-commit", "stamp-colours",
     }
 
     def test_all_shipped_examples_are_script_only_and_supply_folder(self):
