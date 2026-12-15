@@ -15,7 +15,7 @@ use crate::scene::{Document, Element, KNOWN_FEATURES};
 use iroh::endpoint::Connection;
 use iroh::{Endpoint, SecretKey, endpoint::presets};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::Duration;
 use tokio::sync::{mpsc as tokio_mpsc, oneshot};
@@ -523,6 +523,7 @@ async fn handle_connection(
             send,
             recv,
             secret,
+            Arc::clone(&room),
             asset_folders,
             primary_asset_folder,
             events_tx,
@@ -644,6 +645,7 @@ async fn handle_connection(
     // Spawn concurrent acceptor for parallel asset streams on the same QUIC connection.
     let asset_conn = conn.clone();
     let asset_task = tokio::spawn({
+        let room = Arc::clone(&room);
         let asset_folders = Arc::clone(&asset_folders);
         let primary_asset_folder = Arc::clone(&primary_asset_folder);
         let events_tx = events_tx.clone();
@@ -654,6 +656,7 @@ async fn handle_connection(
                 if r.read_exact(&mut b).await.is_err() || b[0] != STREAM_ASSET {
                     continue;
                 }
+                let room = Arc::clone(&room);
                 let asset_folders = Arc::clone(&asset_folders);
                 let primary_asset_folder = Arc::clone(&primary_asset_folder);
                 let events_tx = events_tx.clone();
@@ -662,6 +665,7 @@ async fn handle_connection(
                     s,
                     r,
                     secret,
+                    room,
                     asset_folders,
                     primary_asset_folder,
                     events_tx,
@@ -923,51 +927,86 @@ fn handle_peer_message(
     }
 }
 
+/// What a view-only room tells a guest who tries to add a file.
+const VIEW_ONLY_ASSET_MESSAGE: &str = "This room is view only: ask the host for edit access.";
+
+/// The room's access as it is now, read when a request arrives, so a switch to view only applies to
+/// the next request. A room that cannot be read is treated as view only.
+fn room_access(room: &Mutex<HostRoom>) -> AccessMode {
+    room.lock()
+        .map(|r| r.access)
+        .unwrap_or(AccessMode::ReadOnly)
+}
+
+/// Answers one asset request. Both kinds need the link's secret. A `Get` reads from the asset
+/// folders. A `Put` also needs a room that is not view only, and stores the file in the primary
+/// folder only when the bytes match their name; a refused `Put` writes nothing.
+fn answer_asset_request(
+    req: AssetReq,
+    secret: [u8; 16],
+    access: AccessMode,
+    folders: &[PathBuf],
+    primary: Option<&Path>,
+) -> AssetResp {
+    match req {
+        AssetReq::Get {
+            secret: given,
+            name,
+        } => {
+            if given != secret {
+                return AssetResp::Error("Unauthorized".into());
+            }
+            match assets::load_from(folders, &name) {
+                Ok(bytes) => AssetResp::Data(bytes),
+                Err(e) => AssetResp::Error(e),
+            }
+        }
+        AssetReq::Put {
+            secret: given,
+            name,
+            bytes,
+        } => {
+            if given != secret {
+                return AssetResp::Error("Unauthorized".into());
+            }
+            if access == AccessMode::ReadOnly {
+                return AssetResp::Error(VIEW_ONLY_ASSET_MESSAGE.into());
+            }
+            let Some(folder) = primary else {
+                return AssetResp::Error("Asset folder unavailable".into());
+            };
+            match store_validated_asset(folder, &name, &bytes) {
+                Ok(()) => AssetResp::Ok,
+                Err(e) => AssetResp::Error(e),
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn handle_asset_stream(
     mut send: iroh::endpoint::SendStream,
     mut recv: iroh::endpoint::RecvStream,
     secret: [u8; 16],
+    room: Arc<Mutex<HostRoom>>,
     asset_folders: Arc<RwLock<Vec<PathBuf>>>,
     primary_asset_folder: Arc<RwLock<PathBuf>>,
     events_tx: mpsc::Sender<HostEvent>,
     waker: SharedWake,
 ) {
     let resp = match read_json::<AssetReq>(&mut recv, MAX_ASSET_BYTES).await {
-        Ok(AssetReq::Get { secret: s, name }) => {
-            if s != secret {
-                AssetResp::Error("Unauthorized".into())
-            } else {
-                let folders = asset_folders.read().map(|f| f.clone()).unwrap_or_default();
-                match assets::load_from(&folders, &name) {
-                    Ok(bytes) => AssetResp::Data(bytes),
-                    Err(e) => AssetResp::Error(e),
-                }
-            }
-        }
-        Ok(AssetReq::Put {
-            secret: s,
-            name,
-            bytes,
-        }) => {
-            if s != secret {
-                AssetResp::Error("Unauthorized".into())
-            } else {
-                let folder = primary_asset_folder.read().map(|f| f.clone());
-                match folder {
-                    Ok(folder) => match store_validated_asset(&folder, &name, &bytes) {
-                        Ok(()) => {
-                            let _ = events_tx.send(HostEvent::AssetStored);
-                            wake(&waker);
-                            AssetResp::Ok
-                        }
-                        Err(e) => AssetResp::Error(e),
-                    },
-                    Err(_) => AssetResp::Error("Asset folder unavailable".into()),
-                }
-            }
+        Ok(req) => {
+            let access = room_access(&room);
+            let folders = asset_folders.read().map(|f| f.clone()).unwrap_or_default();
+            let primary = primary_asset_folder.read().map(|f| f.clone()).ok();
+            answer_asset_request(req, secret, access, &folders, primary.as_deref())
         }
         Err(e) => AssetResp::Error(e),
     };
+    if matches!(resp, AssetResp::Ok) {
+        let _ = events_tx.send(HostEvent::AssetStored);
+        wake(&waker);
+    }
     let _ = write_json(&mut send, &resp, MAX_ASSET_BYTES).await;
     let _ = send.finish();
 }
@@ -1049,5 +1088,141 @@ fn send_to_peer(
         && let Some(tx) = map.get(peer_id)
     {
         let _ = tx.send(msg);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Document;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    /// A 1x1 PNG, the same bytes the room test uses for its picture.
+    fn png() -> Vec<u8> {
+        STANDARD
+            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+            .unwrap()
+    }
+
+    /// A scratch folder for one test, removed when the guard drops.
+    struct ScratchDir(PathBuf);
+
+    impl ScratchDir {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "crtalo-asset-test-{}",
+                uuid::Uuid::new_v4().simple()
+            ));
+            Self(dir)
+        }
+    }
+
+    impl Drop for ScratchDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn put(secret: [u8; 16], bytes: Vec<u8>) -> (AssetReq, String) {
+        let name = assets::name_for(&bytes, "png");
+        (
+            AssetReq::Put {
+                secret,
+                name: name.clone(),
+                bytes,
+            },
+            name,
+        )
+    }
+
+    fn folder_is_empty(folder: &Path) -> bool {
+        std::fs::read_dir(folder).map_or(true, |mut d| d.next().is_none())
+    }
+
+    #[test]
+    fn a_put_in_a_view_only_room_is_refused_and_writes_nothing() {
+        let scratch = ScratchDir::new();
+        let folder = scratch.0.join("assets");
+        let secret = [7u8; 16];
+        let (req, name) = put(secret, png());
+
+        let resp = answer_asset_request(req, secret, AccessMode::ReadOnly, &[], Some(&folder));
+
+        match resp {
+            AssetResp::Error(message) => assert!(message.contains("view only"), "{message}"),
+            other => panic!("expected a refusal, got {other:?}"),
+        }
+        assert!(!folder.join(&name).exists());
+        assert!(folder_is_empty(&folder));
+    }
+
+    #[test]
+    fn a_put_in_a_read_write_room_with_the_secret_is_stored() {
+        let scratch = ScratchDir::new();
+        let folder = scratch.0.join("assets");
+        let secret = [7u8; 16];
+        let bytes = png();
+        let (req, name) = put(secret, bytes.clone());
+
+        let resp = answer_asset_request(req, secret, AccessMode::ReadWrite, &[], Some(&folder));
+
+        assert!(matches!(resp, AssetResp::Ok), "{resp:?}");
+        let stored = assets::load_from(std::slice::from_ref(&folder), &name).unwrap();
+        assert_eq!(stored, bytes);
+    }
+
+    #[test]
+    fn a_put_with_the_wrong_secret_is_refused_in_either_mode() {
+        let scratch = ScratchDir::new();
+        let folder = scratch.0.join("assets");
+        let (req, _) = put([9u8; 16], png());
+
+        for access in [AccessMode::ReadWrite, AccessMode::ReadOnly] {
+            let resp = answer_asset_request(req.clone(), [7u8; 16], access, &[], Some(&folder));
+            assert!(
+                matches!(resp, AssetResp::Error(ref m) if m == "Unauthorized"),
+                "{resp:?}"
+            );
+        }
+        assert!(folder_is_empty(&folder));
+    }
+
+    #[test]
+    fn a_get_is_still_answered_in_a_view_only_room() {
+        let scratch = ScratchDir::new();
+        let folder = scratch.0.join("assets");
+        let secret = [7u8; 16];
+        let bytes = png();
+        let (req, name) = put(secret, bytes.clone());
+        assert!(matches!(
+            answer_asset_request(req, secret, AccessMode::ReadWrite, &[], Some(&folder)),
+            AssetResp::Ok
+        ));
+
+        let get = AssetReq::Get {
+            secret,
+            name: name.clone(),
+        };
+        let resp = answer_asset_request(
+            get,
+            secret,
+            AccessMode::ReadOnly,
+            std::slice::from_ref(&folder),
+            None,
+        );
+        match resp {
+            AssetResp::Data(read) => assert_eq!(read, bytes),
+            other => panic!("expected the file, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn room_access_follows_a_switch_made_after_the_room_was_built() {
+        let room = Mutex::new(HostRoom::new(Document::default(), "Host".into()));
+        assert_eq!(room_access(&room), AccessMode::ReadWrite);
+        room.lock().unwrap().access = AccessMode::ReadOnly;
+        assert_eq!(room_access(&room), AccessMode::ReadOnly);
+        room.lock().unwrap().access = AccessMode::ReadWrite;
+        assert_eq!(room_access(&room), AccessMode::ReadWrite);
     }
 }

@@ -698,9 +698,7 @@ mod tests {
         let mut g2_got_asset = false;
         assert!(wait_until(&mut || {
             while let Some(ev) = g2.try_recv() {
-                if let ClientEvent::AssetReady { name } = ev
-                    && name == asset_name
-                {
+                if matches!(ev, ClientEvent::AssetReady) {
                     g2_got_asset = true;
                 }
             }

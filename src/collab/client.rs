@@ -76,9 +76,8 @@ pub enum ClientEvent {
     RoomJobSettled {
         job_id: String,
     },
-    AssetReady {
-        name: String,
-    },
+    /// A fetched asset was written to the primary folder.
+    AssetReady,
 }
 
 enum ClientCmd {
@@ -393,9 +392,7 @@ async fn run_guest(
                                         .await
                                         .is_ok()
                                 {
-                                    let _ = events_tx.send(ClientEvent::AssetReady {
-                                        name: asset_name.clone(),
-                                    });
+                                    let _ = events_tx.send(ClientEvent::AssetReady);
                                     crate::ai::wake(&waker);
                                 }
                                 if let Ok(mut set) = in_flight.lock() {

@@ -23,7 +23,7 @@ When the connection succeeds, the drawing opens in your window as a live session
 The host chooses the access for the whole room in the Share popover:
 
 - **Can edit** (the default): every guest can change the drawing.
-- **View only**: guests see the drawing, cursors and selections, but their edits are refused and they see the message "View-only live session: ask the host for edit access." Switching back to **Can edit** lets them edit again.
+- **View only**: guests see the drawing, cursors and selections, and can still look at its pictures. They cannot edit the drawing or add pictures to the host's folder: their edits are refused with the message "View-only live session: ask the host for edit access." Switching back to **Can edit** lets them edit again.
 
 A guest's window shows the same access, and it names a host switch as it happens.
 

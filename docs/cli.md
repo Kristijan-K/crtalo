@@ -9,6 +9,7 @@
 | `crtalo` | Start with a blank, unsaved drawing |
 | `crtalo --version` (or `-V`) | Print the version, commit and platform, then exit. No window opens |
 | `crtalo --file PATH` | Open a drawing |
+| `crtalo --join "crtalo://join/…"` | Open a window and join the Live Share room the link names (see [Live Share](features/live-share.md)). A `crtalo://join/…` argument does the same. Ignored with `--snap`, `--tree`, `--video`, `--script` and `--canvas-only` |
 | `crtalo annotate FILE` | Open a picture as a new untitled drawing. `-` reads the picture from standard input |
 | `crtalo --serve --token-file PATH [--port N] [--data-dir DIR] [--import-root DIR]` | Run the headless service. Default port 7332; default data folder `$XDG_DATA_HOME/crtalo/jobs`. `--import-root` allows `import_copy` to read from that one folder; without it importing is off |
 | `crtalo --smoke-ai` | Check the configured model. Calls the real model and can use credits |
