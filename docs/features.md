@@ -138,7 +138,7 @@ Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are r
 
 ## Templates
 
-The palette's **Templates** mode (Ctrl+Shift+P, then Tab) lists the built-in starters, your own templates in your data folder (**My templates**) and, in a project, the shared templates kept in `<project>/.crtalo/templates/`. Inserting one pastes fresh, editable copies. Saving a selection (or the whole drawing, when nothing is selected) makes the template self-contained, as a stamp is: component instances and named styles are saved as their plain resolved look, with no link to a master, a named style or a connector port, so the template can always be used. A project template that an older build saved with such links is listed greyed, with the reason; save the artwork again from a drawing to replace it. See [Project-shared templates](features/sharedtemplates.md).
+The palette's **Templates** mode (Ctrl+Shift+P, then Tab twice, or Shift+Tab once) lists the built-in starters, your own templates in your data folder (**My templates**) and, in a project, the shared templates kept in `<project>/.crtalo/templates/`. Inserting one pastes fresh, editable copies. Saving a selection (or the whole drawing, when nothing is selected) makes the template self-contained, as a stamp is: component instances and named styles are saved as their plain resolved look, with no link to a master, a named style or a connector port, so the template can always be used. A project template that an older build saved with such links is listed greyed, with the reason; save the artwork again from a drawing to replace it. See [Project-shared templates](features/sharedtemplates.md).
 
 ## Reusable components
 
