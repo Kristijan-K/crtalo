@@ -100,6 +100,7 @@ fn runs_as_service_level(s: &Service, arguments: &Value) {
         assert_eq!(answer["ok"], true, "{engine}: {answer}");
         assert_eq!(answer["value"], json!(42), "{engine}: {answer}");
         assert!(answer.get("revision").is_none(), "{engine}: {answer}");
+        assert_eq!(answer["engine_info"]["name"], engine, "{answer}");
     });
 }
 
@@ -246,6 +247,7 @@ fn the_placeholder_fields_are_absent_in_a_drawing_run_and_it_still_edits() {
         assert!(!error, "{engine}: {answer}");
         assert_eq!(answer["ok"], true, "{engine}: {answer}");
         assert_eq!(answer["value"], json!(["box"]), "{engine}: {answer}");
+        assert_eq!(answer["engine"], engine, "{answer}");
         assert!(
             answer["revision"].as_u64().unwrap() > revision,
             "{engine}: {answer}"
