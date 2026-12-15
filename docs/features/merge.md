@@ -25,10 +25,10 @@ You can also drop a `.rune-canvas.json` file on the canvas and choose **Open** o
   - **Ours** keeps your version.
   - **Theirs** takes their version.
   - **Both** keeps both, with theirs placed next to yours.
-  - **AI merge** asks for a merged version of the box (see the limits below).
-  - **Edit** lets you change the elements inside the box by hand. Done editing makes the result the box's choice.
-  - **Compare** shows the base, ours and theirs versions of the box in the Merge panel.
-- **Merge panel** (right): a summary, filters (All, Conflicts, Theirs, Ours), one row per conflict and per applied change. Clicking a conflict row brings its box into view. **Keep ours** on an applied change puts your version back.
+  - **AI merge** starts an AI job on the box. Its result is shown in the box as the **AI** choice, with its one-line explanation in the panel. Nothing is applied until you press Apply merge.
+  - **Edit** puts the box's elements on the canvas to change with the normal tools (select, move, resize, text, style). Everything else is locked, and nothing is recorded in the undo history until Apply. **Done** keeps the result as the box's choice (**edited**); **Cancel** restores the box.
+  - **Compare** shows the box's base (or "No shared history"), ours and theirs side by side, drawn at one scale beside the box. Press Compare again, or Escape, to close it.
+- **Merge panel** (right): a summary, filters (All, Conflicts, Theirs, Ours), one row per conflict and per applied change. Clicking a conflict row brings its box into view. The first view shows the first box and every marked change. **Keep ours** on an applied change puts your version back.
 - **Bottom bar:** **Take all theirs**, **Take all ours**, **Apply merge**. While a conflict has no choice, Apply reads **Apply and keep ours for N unresolved**.
 
 While the review is open, editing the drawing is paused. Apply or Cancel first.
@@ -48,7 +48,7 @@ In a live session the merged drawing is sent as one change, so the other people 
 ## Limits in this version
 
 - Merge one drawing at a time. Merge a second drawing after the first is applied.
-- **AI merge** is not connected yet: the button says so. Choose Ours, Theirs, Both or Edit for now.
-- **Compare** lists the three versions of a box as text, not as pictures.
+- **AI merge** needs an AI agent set up in Settings. Without one, the box says the AI is offline and nothing changes.
+- **Edit** changes the box's elements only; a change outside the box is refused with a message.
 - The merge is not yet shown in a live room to other people as a claimed area, and the command line does not open the review yet (`crtalo merge --review` comes later). The command line merge does work: see `crtalo merge --help`.
 - The history panel does not label the merge; the undo entry is the whole merge.

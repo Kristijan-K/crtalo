@@ -1,16 +1,23 @@
-//! The merge review: the analysis card, the drop card, the Merge panel on the right, and the change marks
-//! and conflict boxes drawn over the canvas. The state is in app/merge.rs.
+//! The merge review: the analysis card, the drop card, the Merge panel on the right, the change marks and
+//! conflict boxes over the canvas, the Compare pictures and the Edit bar. The state is in app/merge.rs.
 use super::{Palette, button, panel, scroll_body, small, title};
 use crate::app::AppState;
-use crate::app::merge::{Filter, MergeReview, Stage, analysis_line};
-use crate::merge::engine::{Choice, Hunk, HunkKind, What};
-use crate::scene::Viewport;
-use rune::{Color, El, col, el, row, text, text_input};
+use crate::app::merge::{
+    Filter, MergeReview, Stage, Tag, analysis_line, fit_viewport, panel_left, panel_width,
+};
+use crate::merge::engine::{Choice, Hunk, HunkKind, Kind, Sides, What};
+use crate::render::{self, RenderContext};
+use crate::scene::{Document, Element, Viewport};
+use rune::{Color, El, col, el, row, text};
 
 const ADDED: &str = "#2f9e44";
 const CHANGED: &str = "#1971c2";
 const DELETED: &str = "#e03131";
 const HUNK: &str = "#f08c00";
+const DECIDED: &str = "#495057";
+
+/// Which version of a box's elements a picture shows.
+type SideOf = fn(&Sides) -> &Option<Element>;
 
 fn colour(hex: &str, fallback: Color) -> Color {
     rune::color::hex(hex).unwrap_or(fallback)
@@ -94,20 +101,122 @@ pub(super) fn drop_card(body: El, s: &AppState, p: &Palette) -> El {
         )
 }
 
-/// What the Merge panel's rows and filters say about a hunk's choice.
+/// The label a box shows: its state in words ("conflict", or the choice made: "ours", "theirs", ...).
+fn choice_label(hunk: &Hunk, review: &MergeReview) -> &'static str {
+    match &hunk.choice {
+        None if hunk.kind == HunkKind::Conflict => "conflict",
+        None => "overlap",
+        Some(Choice::Ours) => "ours",
+        Some(Choice::Theirs) => "theirs",
+        Some(Choice::Both) => "both",
+        Some(Choice::Elements(_)) => match review.tags.get(&hunk.id) {
+            Some(Tag::Ai(_)) => "AI",
+            _ => "edited",
+        },
+    }
+}
+
+/// The key of the choice a box bar shows as selected.
 fn choice_key(hunk: &Hunk, review: &MergeReview) -> &'static str {
     match &hunk.choice {
         Some(Choice::Ours) => "ours",
         Some(Choice::Theirs) => "theirs",
         Some(Choice::Both) => "both",
-        Some(Choice::Elements(_)) if review.ai.contains_key(&hunk.id) => "ai",
-        Some(Choice::Elements(_)) => "edit",
+        Some(Choice::Elements(_)) => match review.tags.get(&hunk.id) {
+            Some(Tag::Ai(_)) => "ai",
+            _ => "edit",
+        },
         None => "",
     }
 }
 
-/// The conflict boxes, the change marks and the ghosts of deleted elements, over the canvas. The
-/// review draws nothing until it is in the Reviewing stage.
+/// A world rect as a screen rect [x, y, w, h] under a viewport.
+fn screen_rect(vp: &Viewport, [x, y, w, h]: [f32; 4]) -> (f32, f32, f32, f32) {
+    let x0 = x * vp.zoom + vp.pan_x;
+    let y0 = y * vp.zoom + vp.pan_y;
+    (x0, y0, w * vp.zoom, h * vp.zoom)
+}
+
+/// The bar under a box: its place on the window, kept above the bottom navigation bar.
+fn bar_top(y_bottom: f32, h: f32) -> f32 {
+    (y_bottom + 6.0).min(h - 110.0).max(8.0)
+}
+
+/// One side's elements of a box, drawn with the canvas renderer, fitted to the box.
+fn picture(
+    s: &AppState,
+    p: &Palette,
+    doc: &Document,
+    hunk: &Hunk,
+    side: SideOf,
+    size: [f32; 2],
+    key: String,
+) -> El {
+    let [pw, ph] = size;
+    let mut mini = doc.clone();
+    mini.elements = hunk
+        .members
+        .values()
+        .filter_map(|m| side(m).clone())
+        .collect();
+    let vp = fit_viewport(hunk.area, [6.0, 6.0, pw - 6.0, ph - 6.0]);
+    let context = RenderContext::new(&vp, [pw, ph], p.dark, &s.assets);
+    let root = el().key(key).size(pw, ph).fill(p.wash).radius(6.0);
+    render::document(root, &mini, &context)
+}
+
+/// The Compare card beside a box: Before (or no shared history), Ours and Theirs, drawn the same way and
+/// at the same scale, each with a caption.
+fn compare_card(
+    s: &AppState,
+    review: &MergeReview,
+    p: &Palette,
+    hunk: &Hunk,
+    doc: &Document,
+    at: [f32; 2],
+    window: [f32; 2],
+) -> El {
+    let (pw, ph, gap, pad) = (196.0, 146.0, 10.0, 8.0);
+    let card_w = 3.0 * pw + 2.0 * gap + 2.0 * pad;
+    let card_h = ph + 26.0 + 2.0 * pad;
+    let x = at[0].clamp(8.0, (window[0] - card_w - 8.0).max(8.0));
+    let y = at[1].clamp(8.0, (window[1] - card_h - 8.0).max(8.0));
+    let shared = review.result.kind == Kind::ThreeWay;
+    let before_label = if shared {
+        "Before"
+    } else {
+        "No shared history"
+    };
+    let columns: [(&str, SideOf); 3] = [
+        (before_label, |m: &Sides| &m.base),
+        ("Ours", |m: &Sides| &m.ours),
+        ("Theirs", |m: &Sides| &m.theirs),
+    ];
+    let mut card = panel(p)
+        .key(format!("merge-compare-{}", hunk.id))
+        .absolute(x, y)
+        .size(card_w, card_h)
+        .padding(pad);
+    for (i, (label, side)) in columns.into_iter().enumerate() {
+        let cx = pad + i as f32 * (pw + gap);
+        let key = format!("merge-compare-{}-{}", hunk.id, i);
+        card = card.child(el().absolute(cx, pad).child(small(p, label)));
+        let pic = if i == 0 && !shared {
+            el().key(key)
+                .absolute(cx, pad + 22.0)
+                .size(pw, ph)
+                .fill(p.wash)
+                .radius(6.0)
+        } else {
+            picture(s, p, doc, hunk, side, [pw, ph], key).absolute(cx, pad + 22.0)
+        };
+        card = card.child(pic);
+    }
+    card
+}
+
+/// The conflict boxes, change marks, ghosts of deleted elements, bars and Compare cards over the canvas;
+/// while Edit is open, the edited box's frame and its Done · Cancel bar. Nothing is drawn before Review.
 pub(super) fn overlays(
     mut root: El,
     s: &AppState,
@@ -122,26 +231,62 @@ pub(super) fn overlays(
     if review.stage != Stage::Reviewing {
         return root;
     }
+    let orange = colour(HUNK, p.accent);
+    if let Some(edit) = review.edit.as_ref() {
+        let Some(hunk) = review.hunk(&edit.hunk) else {
+            return root;
+        };
+        let (x0, y0, bw, bh) = screen_rect(viewport, hunk.area);
+        root = root.child(
+            el().key("merge-edit-frame")
+                .absolute(x0 - 3.0, y0 - 3.0)
+                .size(bw + 6.0, bh + 6.0)
+                .border(2.0, orange)
+                .radius(4.0),
+        );
+        root = root.child(
+            el().key("merge-edit-label")
+                .absolute(x0 + 4.0, y0 - 20.0)
+                .px(6.0)
+                .py(2.0)
+                .radius(5.0)
+                .fill(orange)
+                .child(
+                    text(format!("Editing {}", hunk.id))
+                        .font(rune::tok::type_::LABEL)
+                        .color(Color::WHITE),
+                ),
+        );
+        let bar = row()
+            .key("merge-edit-bar")
+            .absolute(x0.max(8.0), bar_top(y0 + bh, h))
+            .fill(p.panel)
+            .border(1.0, p.border)
+            .radius(p.sp(10.0).max(7.0))
+            .padding(4.0)
+            .gap(4.0)
+            .items_center()
+            .child(
+                button(p, "Done", true)
+                    .key("merge-edit-done")
+                    .on_press(|s: &mut AppState| s.merge_done_edit()),
+            )
+            .child(
+                button(p, "Cancel", false)
+                    .key("merge-edit-cancel")
+                    .on_press(|s: &mut AppState| s.merge_cancel_edit()),
+            );
+        return root.child(bar);
+    }
     let Some(doc) = s.preview.as_ref() else {
         return root;
-    };
-    let to_screen = |x: f32, y: f32| {
-        [
-            x * viewport.zoom + viewport.pan_x,
-            y * viewport.zoom + viewport.pan_y,
-        ]
-    };
-    let screen_rect = |[x, y, rw, rh]: [f32; 4]| {
-        let [x0, y0] = to_screen(x, y);
-        let [x1, y1] = to_screen(x + rw, y + rh);
-        (x0, y0, x1 - x0, y1 - y0)
     };
     let green = colour(ADDED, p.accent);
     let blue = colour(CHANGED, p.accent);
     let red = colour(DELETED, p.accent);
-    let orange = colour(HUNK, p.accent);
+    let decided = colour(DECIDED, p.accent);
 
-    // Change marks for what theirs changed and was applied without a choice.
+    // Change marks: what theirs changed and was applied without a choice.
     for change in &review.result.applied {
         if review.reverts.contains(&change.id) {
             continue;
@@ -152,7 +297,8 @@ pub(super) fn overlays(
                     continue;
                 };
                 let [x, y, rw, rh] = crate::canvas_api::geometry::element_bounds(doc, e);
-                let (x0, y0, rw, rh) = screen_rect([x, y, rw, rh]);
+                // A text or a point can have no size of its own: its mark still shows.
+                let (x0, y0, sw, sh) = screen_rect(viewport, [x, y, rw.max(12.0), rh.max(12.0)]);
                 let stroke = if change.what == What::Added {
                     green
                 } else {
@@ -160,8 +306,8 @@ pub(super) fn overlays(
                 };
                 root = root.child(
                     el().key(format!("merge-mark-{}", change.id))
-                        .absolute(x0 - 3.0, y0 - 3.0)
-                        .size(rw + 6.0, rh + 6.0)
+                        .absolute(x0 - 4.0, y0 - 4.0)
+                        .size(sw + 8.0, sh + 8.0)
                         .border(2.0, stroke)
                         .radius(4.0),
                 );
@@ -176,7 +322,7 @@ pub(super) fn overlays(
                 root = super::canvas::dashed_claim_box(
                     root,
                     &format!("merge-ghost-{}", change.id),
-                    Some([x, y, x + rw, y + rh]),
+                    Some([x, y, x + rw.max(12.0), y + rh.max(12.0)]),
                     red,
                     "deleted by them".into(),
                     [w, h],
@@ -186,22 +332,19 @@ pub(super) fn overlays(
         }
     }
 
-    // One box per conflict hunk (and per overlap), numbered, with its choice bar below.
+    // One box per conflict hunk (and per overlap): numbered and labelled with its choice, with the bar.
     for hunk in &review.result.hunks {
-        let [x, y, rw, rh] = hunk.area;
-        let (x0, y0, bw, bh) = screen_rect([x, y, rw, rh]);
-        let choice = choice_key(hunk, review);
-        let is_conflict = hunk.kind == HunkKind::Conflict;
-        let caption = if is_conflict {
-            format!("{} · conflict", hunk.id)
-        } else {
-            format!("{} · overlap", hunk.id)
-        };
+        let (x0, y0, bw, bh) = screen_rect(viewport, hunk.area);
+        let label = choice_label(hunk, review);
+        let key = choice_key(hunk, review);
+        let resolved = hunk.choice.is_some();
+        let label_fill = if resolved { decided } else { orange };
+        let working = review_working(s, &hunk.id);
         root = root.child(
             el().key(format!("merge-box-{}", hunk.id))
                 .absolute(x0, y0)
                 .size(bw, bh)
-                .border(2.0, orange)
+                .border(2.0, if resolved { decided } else { orange })
                 .radius(4.0),
         );
         root = root.child(
@@ -210,54 +353,86 @@ pub(super) fn overlays(
                 .px(6.0)
                 .py(2.0)
                 .radius(5.0)
-                .fill(orange)
+                .fill(label_fill)
                 .child(
-                    text(caption)
+                    text(format!("{} · {label}", hunk.id))
                         .font(rune::tok::type_::LABEL)
                         .color(Color::WHITE),
                 ),
         );
-        // Kept clear of the navigation bar along the bottom edge.
-        let bar_y = (y0 + bh + 6.0).min(h - 110.0).max(8.0);
+        let bar_y = bar_top(y0 + bh, h);
+        // The bar has its own panel behind it, so a box's outline never runs through a label.
         let mut bar = row()
             .key(format!("merge-bar-{}", hunk.id))
             .absolute(x0.max(8.0), bar_y)
+            .fill(p.panel)
+            .border(1.0, p.border)
+            .radius(p.sp(10.0).max(7.0))
+            .padding(4.0)
             .gap(4.0)
             .items_center();
-        for (label, side) in [("Ours", "ours"), ("Theirs", "theirs"), ("Both", "both")] {
+        for (text_label, side) in [("Ours", "ours"), ("Theirs", "theirs"), ("Both", "both")] {
             let id = hunk.id.clone();
-            let side = side.to_string();
             bar = bar.child(
-                button(p, label, choice == side)
-                    .key(format!("merge-{}-{}", hunk.id, side))
-                    .on_press(move |s: &mut AppState| s.merge_choose(&id, &side)),
+                button(p, text_label, key == side)
+                    .key(format!("merge-{}-{side}", hunk.id))
+                    .on_press(move |s: &mut AppState| s.merge_choose(&id, side)),
             );
         }
         let id = hunk.id.clone();
         bar = bar.child(
-            button(p, "AI merge", choice == "ai")
-                .key(format!("merge-{}-ai", hunk.id))
-                .on_press(move |s: &mut AppState| s.merge_ai_hunk(&id)),
+            button(
+                p,
+                if working { "AI working…" } else { "AI merge" },
+                key == "ai",
+            )
+            .key(format!("merge-{}-ai", hunk.id))
+            .on_press(move |s: &mut AppState| s.merge_ai_hunk(&id)),
         );
         let id = hunk.id.clone();
         bar = bar.child(
-            button(p, "Edit", choice == "edit")
+            button(p, "Edit", key == "edit")
                 .key(format!("merge-{}-edit", hunk.id))
                 .on_press(move |s: &mut AppState| s.merge_begin_edit(&id)),
         );
         let id = hunk.id.clone();
+        let comparing = review.compare_hunk.as_deref() == Some(hunk.id.as_str());
         bar = bar.child(
-            button(p, "Compare", false)
+            button(p, "Compare", comparing)
                 .key(format!("merge-{}-compare", hunk.id))
                 .on_press(move |s: &mut AppState| s.merge_toggle_compare(&id)),
         );
         root = root.child(bar);
+        if comparing {
+            root = root.child(compare_card(
+                s,
+                review,
+                p,
+                hunk,
+                doc,
+                [x0.max(8.0), bar_y + 40.0],
+                [panel_left(w) - 12.0, h],
+            ));
+        }
     }
     root
 }
 
-/// The Merge panel on the right: the summary, the filters, one row per hunk and change, the open
-/// hunk's text box (Edit) and its three versions (Compare), and the bottom bar.
+/// Whether an AI merge job is working on this box.
+fn review_working(s: &AppState, hunk: &str) -> bool {
+    s.merge_box_working(hunk)
+}
+
+/// What the Merge panel's rows say about a hunk's choice.
+fn row_state(hunk: &Hunk, review: &MergeReview) -> String {
+    match &hunk.choice {
+        None => "needs a choice".into(),
+        Some(_) => choice_label(hunk, review).into(),
+    }
+}
+
+/// The Merge panel on the right: the summary, the filters, one row per hunk and change, the open box's
+/// three versions (when Compare is open), and the bottom bar.
 pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let Some(review) = s.merge.as_ref() else {
         return root;
@@ -265,13 +440,14 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
     if review.stage != Stage::Reviewing {
         return root;
     }
-    let width = 320.0_f32.min((w * 0.42).max(260.0));
-    let left = (w - width - 12.0).max(0.0);
+    let width = panel_width(w);
+    let left = panel_left(w);
     let top = 72.0;
     // The bottom margin keeps the status pill and the navigation bar in view.
     let height = (h - top - 64.0).max(200.0);
     let open = review.open();
     let conflicts = review.conflicts();
+    let editing = review.edit.as_ref().map(|e| e.hunk.clone());
 
     let mut filters = row().w_full().gap(4.0).items_center();
     for (label, filter, key) in [
@@ -294,39 +470,33 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
     );
     let show_changes = matches!(review.filter, Filter::All | Filter::Theirs);
     for hunk in &review.result.hunks {
-        if review.filter == Filter::Ours && choice_key(hunk, review) != "ours" {
+        if !show_hunks || (review.filter == Filter::Ours && choice_key(hunk, review) != "ours") {
             continue;
         }
-        if !show_hunks {
-            continue;
-        }
-        let state = match choice_key(hunk, review) {
-            "" => "needs a choice".to_string(),
-            "ai" => format!(
-                "AI · {}",
-                review.ai.get(&hunk.id).cloned().unwrap_or_default()
-            ),
-            key => key.to_string(),
-        };
         let kind = if hunk.kind == HunkKind::Conflict {
             "Conflict"
         } else {
             "Overlap"
         };
         let id = hunk.id.clone();
-        rows = rows.child(
-            button(
-                p,
-                format!("{}  {kind} · {state}", hunk.id),
-                review.compare_hunk.as_deref() == Some(&hunk.id),
-            )
-            .key(format!("merge-row-{}", hunk.id))
-            .w_full()
-            .on_press(move |s: &mut AppState| {
-                s.merge_frame_hunk(&id);
-                s.merge_toggle_compare(&id);
-            }),
-        );
+        let frame = hunk.id.clone();
+        let line = button(
+            p,
+            format!("{}  {kind} · {}", hunk.id, row_state(hunk, review)),
+            review.compare_hunk.as_deref() == Some(&hunk.id),
+        )
+        .key(format!("merge-row-{}", hunk.id))
+        .w_full()
+        .on_press(move |s: &mut AppState| {
+            s.merge_frame_hunk(&frame);
+            s.merge_toggle_compare(&id);
+        });
+        // The AI explanation wraps under its row, so it never runs past the panel.
+        let mut item = col().w_full().gap(2.0).child(line);
+        if let Some(Tag::Ai(explanation)) = review.tags.get(&hunk.id) {
+            item = item.child(small(p, format!("AI: {explanation}")).wrap());
+        }
+        rows = rows.child(item);
     }
     if show_changes {
         for change in &review.result.applied {
@@ -356,103 +526,46 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
             );
         }
     }
-    if let Some(hunk) = review
-        .compare_hunk
-        .as_deref()
-        .and_then(|id| review.hunk(id))
-    {
-        let mut card = col()
-            .w_full()
-            .gap(3.0)
-            .padding(6.0)
-            .radius(6.0)
-            .fill(p.wash);
-        card = card.child(small(p, format!("BOX {} · base, ours, theirs", hunk.id)));
-        for (label, pick) in [("base", 0), ("ours", 1), ("theirs", 2)] {
-            for (id, sides) in &hunk.members {
-                let e = match pick {
-                    0 => &sides.base,
-                    1 => &sides.ours,
-                    _ => &sides.theirs,
-                };
-                let line = match e {
-                    Some(e) => format!("{label}  {id}  {}  at {:.0},{:.0}", e.kind, e.x, e.y),
-                    None => format!("{label}  {id}  (absent)"),
-                };
-                card = card.child(text(line).font(p.font_label()).color(p.muted).wrap());
-            }
-        }
-        rows = rows.child(card);
-    }
-    if let Some(hunk_id) = review.editing.as_deref() {
-        rows = rows.child(small(
-            p,
-            format!("EDITING BOX {hunk_id} · elements as JSON"),
-        ));
-        rows = rows.child(
-            col()
-                .w_full()
-                .min_h(140.0)
-                .max_h(240.0)
-                .radius(6.0)
-                .fill(p.wash)
-                .key("merge-edit-scroll")
-                .scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })
-                .child(
-                    text_input(&s.merge_text, p.font_label())
-                        .key("merge-edit-input")
-                        .label("Elements of this box")
-                        .on_edit(|s: &mut AppState| &mut s.merge_text),
-                ),
+
+    let mut footer = col().w_full().gap(6.0);
+    if let Some(hunk) = editing {
+        footer = footer.child(
+            small(
+                p,
+                format!("Editing box {hunk} on the canvas. Done or Cancel to continue."),
+            )
+            .wrap(),
         );
-        rows = rows.child(
+    } else {
+        footer = footer.child(
             row()
                 .w_full()
                 .gap(6.0)
                 .child(
-                    button(p, "Done editing", true)
-                        .key("merge-edit-done")
+                    button(p, "Take all theirs", false)
+                        .key("merge-all-theirs")
                         .grow(1.0)
-                        .on_press(|s: &mut AppState| s.merge_finish_edit()),
+                        .on_press(|s: &mut AppState| s.merge_take_all("theirs")),
                 )
                 .child(
-                    button(p, "Cancel edit", false)
-                        .key("merge-edit-cancel")
-                        .on_press(|s: &mut AppState| s.merge_cancel_edit()),
+                    button(p, "Take all ours", false)
+                        .key("merge-all-ours")
+                        .grow(1.0)
+                        .on_press(|s: &mut AppState| s.merge_take_all("ours")),
                 ),
         );
+        let apply_label = if open == 0 {
+            "Apply merge".to_string()
+        } else {
+            format!("Apply and keep ours for {open} unresolved")
+        };
+        footer = footer.child(
+            button(p, apply_label, true)
+                .key("merge-apply")
+                .w_full()
+                .on_press(move |s: &mut AppState| s.apply_merge(open > 0)),
+        );
     }
-
-    let apply_label = if open == 0 {
-        "Apply merge".to_string()
-    } else {
-        format!("Apply and keep ours for {open} unresolved")
-    };
-    let mut footer = col().w_full().gap(6.0);
-    footer = footer.child(
-        row()
-            .w_full()
-            .gap(6.0)
-            .child(
-                button(p, "Take all theirs", false)
-                    .key("merge-all-theirs")
-                    .grow(1.0)
-                    .on_press(|s: &mut AppState| s.merge_take_all("theirs")),
-            )
-            .child(
-                button(p, "Take all ours", false)
-                    .key("merge-all-ours")
-                    .grow(1.0)
-                    .on_press(|s: &mut AppState| s.merge_take_all("ours")),
-            ),
-    );
-    let apply = button(p, apply_label, true)
-        .key("merge-apply")
-        .w_full()
-        .on_press(move |s: &mut AppState| s.apply_merge(open > 0));
-    footer = footer.child(apply);
     footer = footer.child(
         button(p, "Cancel", false)
             .key("merge-bottom-cancel")
@@ -465,10 +578,18 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         .gap(2.0)
         .child(small(p, if review.compare { "COMPARE" } else { "MERGE" }))
         .child(
-            text(format!("Merging {}", review.name))
-                .font(p.font_heading())
-                .color(p.ink)
-                .wrap(),
+            text(format!(
+                "{} {}",
+                if review.compare {
+                    "Comparing with"
+                } else {
+                    "Merging"
+                },
+                review.name
+            ))
+            .font(p.font_heading())
+            .color(p.ink)
+            .wrap(),
         )
         .child(
             text(analysis_line(review))
@@ -485,6 +606,8 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
             small(p, "No conflicts")
         });
 
+    let mut filter_row = filters;
+    filter_row = filter_row.grow(0.0);
     let card = panel(p)
         .key("merge-panel")
         .absolute(left, top)
@@ -492,7 +615,7 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         .padding(12.0)
         .gap(8.0)
         .child(header)
-        .child(filters)
+        .child(filter_row)
         .child(scroll_body("merge-rows-scroll", rows).grow(1.0))
         .child(footer);
     root.child(card)

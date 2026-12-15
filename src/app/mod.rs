@@ -464,8 +464,6 @@ pub struct AppState {
     pub collab: collab::CollabState,
     /// A merge in progress: the analysis card, then the review. See merge.rs.
     pub merge: Option<merge::MergeReview>,
-    /// The elements of the hunk being edited by hand, as JSON. See merge.rs.
-    pub merge_text: rune::TextEdit,
     /// A drawing dropped on the canvas, waiting for Open or Merge.
     pub drop_path: Option<PathBuf>,
     tx: Sender<Event>,
@@ -794,7 +792,6 @@ impl AppState {
             workspace_leases: workspace_leases::WorkspaceLeases::new(),
             collab: collab::CollabState::default(),
             merge: None,
-            merge_text: rune::TextEdit::new(""),
             drop_path: None,
             persistence,
             tx,
@@ -822,6 +819,9 @@ impl AppState {
             match crate::persistence::load(&path) {
                 Ok((theirs, _)) => {
                     state.begin_merge(theirs, Some(path), false, merge::Stage::Reviewing);
+                    if let Some(what) = arg_value("--merge-show") {
+                        state.merge_show(&what);
+                    }
                 }
                 Err(e) => state.error = Some(e),
             }
@@ -933,7 +933,9 @@ impl AppState {
 
     /// Whether the minimap should be rendered in a window of height `h`.
     pub fn minimap_is_shown(&self, h: f32) -> bool {
-        if self.modal != Modal::None
+        // The Merge panel takes the bottom right corner while a review is open.
+        if self.merge.is_some()
+            || self.modal != Modal::None
             || self.presenting()
             || self.canvas_only
             || self.replay.is_some()
@@ -1116,6 +1118,10 @@ impl AppState {
 
     /// Commit `document` as one step. Returns whether it is now the current document.
     pub fn commit(&mut self, mut document: Document) -> bool {
+        // Edit on the canvas (merge.rs) holds the working copy; only what its box may hold can change.
+        if self.merge.as_ref().is_some_and(|r| r.edit.is_some()) {
+            return self.merge_edit_commit(document);
+        }
         // A merge under review changes nothing until Apply, which takes the review out first.
         if self.merge.is_some() {
             self.status = "Review the merge first: Apply merge or Cancel".into();

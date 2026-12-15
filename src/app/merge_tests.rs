@@ -1,9 +1,12 @@
 //! The merge window: the review, Apply and Cancel, Compare, read-only windows, the AI reply rules, and the
 //! lineage a Save as writes. The merge engine itself is tested in src/merge/tests.rs.
-use super::merge::{self, Stage, parse_ai_reply};
+use super::merge::{self, Stage};
 use super::tests::{rect_at, state};
 use super::{AppState, Modal};
+use crate::ai::Event;
+use crate::merge::engine::{Choice, Hunk};
 use crate::merge::lineage::{self, ForkHow};
+use crate::scene::Patch;
 use crate::scene::{Document, Element};
 
 /// A drawing with r1 and r2, then a copy of it made before either side changes. Ours is the original
@@ -221,30 +224,6 @@ fn a_dropped_drawing_asks_open_or_merge() {
 }
 
 #[test]
-fn ai_reply_must_stay_inside_the_box() {
-    let (s, _) = reviewing();
-    let review = s.merge.as_ref().unwrap();
-    let hunk = review.result.hunks[0].clone();
-    let doc = review.result.doc.clone();
-    let [x, y, w, h] = hunk.area;
-    let inside = serde_json::json!({
-        "elements": [{ "id": "r1", "kind": "rect", "x": x + 1.0, "y": y + 1.0, "w": 10.0, "h": 10.0 }],
-        "explanation": "kept the moved position"
-    });
-    let (elements, why) =
-        parse_ai_reply(&inside.to_string(), &hunk, &doc).expect("inside is accepted");
-    assert_eq!(elements.len(), 1);
-    assert_eq!(why, "kept the moved position");
-    let outside = serde_json::json!({
-        "elements": [{ "id": "r9", "kind": "rect", "x": x + w + 500.0, "y": y, "w": 10.0, "h": 10.0 }],
-        "explanation": "moved far away"
-    });
-    let err = parse_ai_reply(&outside.to_string(), &hunk, &doc).unwrap_err();
-    assert!(err.contains("outside its box"), "{err}");
-    let _ = h;
-}
-
-#[test]
 fn save_as_writes_the_fork_into_the_copy_and_not_the_original() {
     let dir = std::env::temp_dir().join(format!("crtalo-merge-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -351,4 +330,186 @@ fn write_a_visual_check_pair() {
         serde_json::to_string_pretty(&theirs).unwrap(),
     )
     .unwrap();
+}
+
+fn hunk_of(s: &AppState) -> Hunk {
+    s.merge.as_ref().unwrap().result.hunks[0].clone()
+}
+
+/// A patch as an AI job's finished run sends it.
+fn ai_patch(upsert: Vec<Element>, delete: Vec<String>, summary: &str) -> Patch {
+    Patch {
+        base_revision: 0,
+        operation_id: "ai_merge".into(),
+        summary: summary.into(),
+        delete_ids: delete,
+        upsert_elements: upsert,
+        components: None,
+        tokens: None,
+        named_styles: None,
+    }
+}
+
+#[test]
+fn an_ai_job_result_inside_its_box_becomes_the_ai_choice_with_its_explanation() {
+    let (mut s, _) = reviewing();
+    let hunk = hunk_of(&s);
+    let [x, y, _, _] = hunk.area;
+    let claim = crate::app::tests::start_job_in(
+        &mut s,
+        "ses_merge",
+        crate::claims::Area::Region([x, y, x + 400.0, y + 300.0]),
+    );
+    s.merge
+        .as_mut()
+        .unwrap()
+        .jobs
+        .insert(claim, hunk.id.clone());
+    let steps = s.store.history().count();
+    let mut rt = crate::app::tests::rt_for(s);
+    let inside = rect_at("r1", x + 20.0, y + 20.0);
+    rt.state
+        .tx
+        .send(Event::Finished {
+            session_id: "ses_merge".into(),
+            patch: Some(ai_patch(
+                vec![inside],
+                vec![],
+                "Kept theirs' move\nand ours' colour",
+            )),
+        })
+        .unwrap();
+    rt.update(|s, tx| {
+        s.poll(tx);
+    });
+    let review = rt.state.merge.as_ref().expect("the review stays open");
+    assert_eq!(review.open(), 0, "the box has a choice");
+    assert!(matches!(
+        review.result.hunks[0].choice,
+        Some(Choice::Elements(_))
+    ));
+    assert_eq!(
+        review.tags.get("1"),
+        Some(&merge::Tag::Ai("Kept theirs' move".into())),
+        "the explanation is the first line of the summary"
+    );
+    assert!(rt.state.error.is_none(), "{:?}", rt.state.error);
+    assert_eq!(
+        rt.state.store.history().count(),
+        steps,
+        "the AI result is not committed"
+    );
+    assert!(rt.state.jobs.iter().all(|j| !j.working()), "the job ended");
+}
+
+#[test]
+fn an_ai_job_result_outside_its_box_is_refused_and_changes_nothing() {
+    let (mut s, _) = reviewing();
+    let hunk = hunk_of(&s);
+    let [x, y, w, _] = hunk.area;
+    let claim = crate::app::tests::start_job_in(
+        &mut s,
+        "ses_refuse",
+        crate::claims::Area::Region([x, y, x + 400.0, y + 300.0]),
+    );
+    s.merge
+        .as_mut()
+        .unwrap()
+        .jobs
+        .insert(claim, hunk.id.clone());
+    let mut rt = crate::app::tests::rt_for(s);
+    let outside = rect_at("far", x + w + 500.0, y);
+    rt.state
+        .tx
+        .send(Event::Finished {
+            session_id: "ses_refuse".into(),
+            patch: Some(ai_patch(vec![outside], vec![], "Moved far away")),
+        })
+        .unwrap();
+    rt.update(|s, tx| {
+        s.poll(tx);
+    });
+    let review = rt.state.merge.as_ref().unwrap();
+    assert!(
+        review.result.hunks[0].choice.is_none(),
+        "the box keeps its conflict"
+    );
+    assert!(
+        rt.state
+            .error
+            .as_deref()
+            .unwrap_or("")
+            .contains("outside its box"),
+        "{:?}",
+        rt.state.error
+    );
+}
+
+#[test]
+fn edit_on_the_canvas_done_makes_an_edited_choice_with_no_history() {
+    let (mut s, before) = reviewing();
+    let steps = s.store.history().count();
+    s.merge_begin_edit("1");
+    assert!(s.merge.as_ref().unwrap().edit.is_some());
+    assert_eq!(s.store.history().count(), steps, "Edit writes no history");
+    // A normal edit inside the box goes through the same commit path a tool uses.
+    let mut edited = s.store.document.clone();
+    edited.elements.iter_mut().find(|e| e.id == "r1").unwrap().x += 10.0;
+    assert!(s.commit(edited), "an edit inside the box stands");
+    assert_eq!(s.store.history().count(), steps, "still no history");
+    s.merge_done_edit();
+    let review = s.merge.as_ref().unwrap();
+    assert!(review.edit.is_none());
+    assert_eq!(review.tags.get("1"), Some(&merge::Tag::Edited));
+    assert!(matches!(
+        review.result.hunks[0].choice,
+        Some(Choice::Elements(_))
+    ));
+    assert_eq!(
+        element(s.preview.as_ref().unwrap(), "r1").x,
+        310.0,
+        "the edit is shown"
+    );
+    assert_eq!(
+        s.store.document.elements, before.elements,
+        "the drawing itself is ours until Apply"
+    );
+    assert_eq!(s.store.history().count(), steps);
+}
+
+#[test]
+fn edit_refuses_a_change_outside_its_box_and_cancel_restores() {
+    let (mut s, before) = reviewing();
+    s.merge_begin_edit("1");
+    let mut outside = s.store.document.clone();
+    outside
+        .elements
+        .iter_mut()
+        .find(|e| e.id == "r2")
+        .unwrap()
+        .x += 5.0;
+    assert!(!s.commit(outside), "r2 is not in the box");
+    assert_eq!(s.status, "Only the elements in this box can change");
+    let mut moved = s.store.document.clone();
+    moved.elements.iter_mut().find(|e| e.id == "r1").unwrap().x += 10_000.0;
+    assert!(
+        !s.commit(moved),
+        "moving a box element out of the box is refused"
+    );
+    s.merge_cancel_edit();
+    assert!(s.merge.as_ref().unwrap().edit.is_none());
+    assert_eq!(
+        s.store.document.elements, before.elements,
+        "cancel restores the drawing"
+    );
+    assert!(s.merge.as_ref().unwrap().result.hunks[0].choice.is_none());
+}
+
+#[test]
+fn compare_opens_and_closes_beside_its_box() {
+    let (mut s, _) = reviewing();
+    s.merge_toggle_compare("1");
+    assert_eq!(s.merge.as_ref().unwrap().compare_hunk.as_deref(), Some("1"));
+    s.merge_close_compare();
+    assert!(s.merge.as_ref().unwrap().compare_hunk.is_none());
 }

@@ -176,7 +176,6 @@ pub(crate) fn state() -> AppState {
         persistence: None,
         collab: Default::default(),
         merge: None,
-        merge_text: rune::TextEdit::new(""),
         drop_path: None,
         tx,
         rx,

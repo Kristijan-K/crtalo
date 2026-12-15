@@ -168,6 +168,12 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::DropChoice => s.cancel_dropped_drawing(),
             Modal::Welcome => s.welcome_skip(),
             Modal::None if s.popover.take().is_some() => {}
+            Modal::None if s.merge.as_ref().is_some_and(|r| r.edit.is_some()) => {
+                s.merge_cancel_edit()
+            }
+            Modal::None if s.merge.as_ref().is_some_and(|r| r.compare_hunk.is_some()) => {
+                s.merge_close_compare()
+            }
             Modal::None if s.merge.is_some() => s.cancel_merge(),
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
             // Escape first drops a layout preview, then closes its panel.

@@ -1,17 +1,34 @@
-//! Merging another drawing into the open one: the analysis card, the review on the canvas, and Apply or
-//! Cancel. The engine is src/merge; this file keeps the window's review state. The Store is never
-//! changed during a review: the merged result is shown as the preview, Cancel drops it, and Apply makes
-//! one commit (one undo step) from the untouched drawing.
-use std::collections::{BTreeMap, BTreeSet};
+//! Merging another drawing into the open one: the analysis card, the review on the canvas, Edit, the AI
+//! merge job, and Apply or Cancel. The engine is src/merge; this file keeps the window's review state.
+//! The Store is not changed during a review: the merged result is the preview, Cancel drops it, and Apply
+//! makes one commit (one undo step) from the untouched drawing. Edit is the one exception: it holds the
+//! working copy in the Store without history, and Done or Cancel puts the drawing back.
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
+use super::jobs::JobState;
 use super::{AppState, Modal};
+use crate::ai;
 use crate::assets;
-use crate::merge::engine::{self, Choice, Hunk, HunkKind, MergeResult, Options, Side};
-use crate::merge::lineage;
+use crate::canvas_api::geometry::element_bounds;
+use crate::claims::Area;
+use crate::merge::engine::{self, Choice, Hunk, HunkKind, MergeResult, Options, Side, What};
+use crate::merge::lineage::{self, ForkHow};
 use crate::persistence;
-use crate::scene::{Document, Element, Viewport};
-use rune::TextEdit;
+use crate::scene::{Document, Element, Patch, Viewport};
+
+/// The gap between the Merge panel and the window's right edge.
+pub const PANEL_GAP: f32 = 12.0;
+
+/// The width of the Merge panel in a window of width `w`.
+pub fn panel_width(w: f32) -> f32 {
+    320.0_f32.min((w * 0.42).max(260.0))
+}
+
+/// The left edge of the Merge panel in a window of width `w`.
+pub fn panel_left(w: f32) -> f32 {
+    (w - panel_width(w) - PANEL_GAP).max(0.0)
+}
 
 /// The analysis card (before anything is shown on the canvas), or the review itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,6 +46,21 @@ pub enum Filter {
     Ours,
 }
 
+/// How a box was decided when it is not simply ours, theirs or both.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tag {
+    /// The AI merge job's answer, with its one-line explanation.
+    Ai(String),
+    /// Edited by hand on the canvas.
+    Edited,
+}
+
+/// Edit on the canvas: the box being edited, and the drawing as it was before Edit began.
+pub struct EditSession {
+    pub hunk: String,
+    pub ours: Document,
+}
+
 /// A merge in progress in this window.
 pub struct MergeReview {
     pub stage: Stage,
@@ -43,13 +75,15 @@ pub struct MergeReview {
     pub filter: Filter,
     /// Applied changes the person set back to ours ("Keep ours").
     pub reverts: BTreeSet<String>,
-    /// The hunk being edited by hand (its elements are the window's `merge_text`).
-    pub editing: Option<String>,
-    /// The hunk whose three versions the panel shows.
+    /// The box being edited on the canvas, while Edit is open.
+    pub edit: Option<EditSession>,
+    /// The box whose three versions are shown beside it.
     pub compare_hunk: Option<String>,
-    /// Hunks whose current choice came from AI merge, with its one-line explanation.
-    pub ai: BTreeMap<String, String>,
-    /// The drawing's view when the merge began: Cancel restores it, and Apply's undo step starts from it.
+    /// How the decided boxes were decided (AI, Edited); a plain side has no tag.
+    pub tags: BTreeMap<String, Tag>,
+    /// The AI merge jobs working on boxes: claim to box.
+    pub jobs: BTreeMap<u64, String>,
+    /// The drawing's view when the merge began: Cancel restores it.
     pub viewport_before: Viewport,
 }
 
@@ -132,10 +166,9 @@ fn origin_of(theirs: &Document) -> Option<String> {
         fork.by.clone()
     };
     let now = lineage::now_ms();
-    let then = fork.unix_ms;
     Some(format!(
         "{by}'s copy from {}",
-        crate::app::files::ago(then / 1000, now / 1000)
+        crate::app::files::ago(fork.unix_ms / 1000, now / 1000)
     ))
 }
 
@@ -197,9 +230,9 @@ pub fn apply_reverts(doc: &mut Document, ours: &Document, reverts: &BTreeSet<Str
 }
 
 /// The prompt for an AI merge of one hunk: its base, ours and theirs elements, the box, and what the
-/// answer must look like. The answer is read by parse_ai_reply, which refuses anything outside the box.
+/// answer must look like. The job's answer is read by merge_finish_ai, which refuses anything outside the box.
 pub fn ai_prompt(hunk: &Hunk) -> String {
-    let side = |pick: fn(&crate::merge::engine::Sides) -> &Option<Element>| {
+    let side = |pick: fn(&engine::Sides) -> &Option<Element>| {
         hunk.members
             .values()
             .filter_map(|m| pick(m).clone())
@@ -215,47 +248,125 @@ pub fn ai_prompt(hunk: &Hunk) -> String {
     });
     format!(
         "Merge one conflict in a drawing. Ours and theirs both changed the elements below from the base; \
-keep both sides' intent: positions from whoever moved them, text from whoever wrote it. Return JSON only: \
-{{\"elements\":[...complete merged elements...],\"explanation\":\"one line\"}}. Every element must lie \
-inside \"box\" [x, y, w, h]; anything outside is refused.\n{payload}"
+keep both sides' intent: positions from whoever moved them, text from whoever wrote it. Draw the merged \
+elements with the canvas tools, inside \"box\" [x, y, w, h] only, and finish with a one-line summary of \
+what you did. Anything outside the box is refused.\n{payload}"
     )
 }
 
-/// Reads an AI merge answer for a hunk: its elements, which must all lie inside the hunk's box, and the
-/// one-line explanation.
-#[allow(dead_code)] // The AI job hands its answer here; the job itself is not wired yet.
-pub fn parse_ai_reply(
-    text: &str,
+/// Whether an element lies inside the box (with half a unit of tolerance).
+pub fn inside_box(area: [f32; 4], doc: &Document, e: &Element) -> bool {
+    let [bx, by, bw, bh] = area;
+    let [x, y, w, h] = element_bounds(doc, e);
+    x >= bx - 0.5 && y >= by - 0.5 && x + w <= bx + bw + 0.5 && y + h <= by + bh + 0.5
+}
+
+/// The elements an AI job drew for a box, checked: every element inside the box, and nothing outside
+/// the box's decided elements changed. Returns the box's new elements.
+pub fn check_ai_patch(
+    patch: &Patch,
     hunk: &Hunk,
     doc: &Document,
-) -> Result<(Vec<Element>, String), String> {
-    let value: serde_json::Value =
-        serde_json::from_str(text.trim()).map_err(|e| format!("The AI answer is not JSON: {e}"))?;
-    let elements: Vec<Element> = serde_json::from_value(
-        value
-            .get("elements")
-            .cloned()
-            .ok_or("The AI answer has no elements")?,
-    )
-    .map_err(|e| format!("The AI elements are not drawing elements: {e}"))?;
-    let [bx, by, bw, bh] = hunk.area;
-    for e in &elements {
-        let [x, y, w, h] = crate::canvas_api::geometry::element_bounds(doc, e);
-        let inside =
-            x >= bx - 0.5 && y >= by - 0.5 && x + w <= bx + bw + 0.5 && y + h <= by + bh + 0.5;
-        if !inside {
+    result: &Document,
+) -> Result<Vec<Element>, String> {
+    if patch.components.is_some() || patch.tokens.is_some() || patch.named_styles.is_some() {
+        return Err("The AI changed the library; that is refused for a box".into());
+    }
+    for id in &patch.delete_ids {
+        if !hunk.ids.contains(id) {
             return Err(format!(
-                "The AI changed {} outside its box; the answer is refused",
+                "The AI removed {id}, which is outside its box; the answer is refused"
+            ));
+        }
+    }
+    for e in &patch.upsert_elements {
+        if !hunk.ids.contains(&e.id) && result.elements.iter().any(|r| r.id == e.id) {
+            return Err(format!(
+                "The AI changed {}, which is outside its box; the answer is refused",
+                e.id
+            ));
+        }
+        if !inside_box(hunk.area, doc, e) {
+            return Err(format!(
+                "The AI drew {} outside its box; the answer is refused",
                 e.id
             ));
         }
     }
-    let explanation = value
-        .get("explanation")
-        .and_then(|v| v.as_str())
-        .unwrap_or("AI merge")
-        .to_string();
-    Ok((elements, explanation))
+    Ok(patch.upsert_elements.clone())
+}
+
+/// The first line of a job's summary, as the box's explanation.
+fn one_line(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    if line.is_empty() {
+        "AI merge".into()
+    } else {
+        line.to_string()
+    }
+}
+
+/// The refusal for an edit on the canvas that touches anything outside the box, or moves an element out
+/// of it. None: the edit may stand.
+fn edit_refusal(before: &Document, after: &Document, hunk: &Hunk) -> Option<String> {
+    let outside = || Some("Only the elements in this box can change".to_string());
+    if before.meta != after.meta
+        || before.components != after.components
+        || before.tokens != after.tokens
+        || before.named_styles != after.named_styles
+    {
+        return outside();
+    }
+    for e in &before.elements {
+        if !hunk.ids.contains(&e.id) {
+            match after.elements.iter().find(|a| a.id == e.id) {
+                Some(a) if a == e => {}
+                _ => return outside(),
+            }
+        }
+    }
+    let before_ids: HashSet<&str> = before.elements.iter().map(|e| e.id.as_str()).collect();
+    for e in &after.elements {
+        let decided = hunk.ids.contains(&e.id) || !before_ids.contains(e.id.as_str());
+        if decided && !inside_box(hunk.area, after, e) {
+            return Some("Keep the edits inside the box".into());
+        }
+    }
+    None
+}
+
+/// The elements a finished Edit decides for its box: the box's own elements as they now stand, and any
+/// new element inside the box. A decided element that was deleted is simply absent.
+fn edited_elements(working: &Document, ours: &Document, hunk: &Hunk) -> Vec<Element> {
+    let ours_ids: HashSet<&str> = ours.elements.iter().map(|e| e.id.as_str()).collect();
+    working
+        .elements
+        .iter()
+        .filter(|e| {
+            hunk.ids.contains(&e.id)
+                || (!ours_ids.contains(e.id.as_str()) && inside_box(hunk.area, working, e))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The viewport that fits a world rect `[x, y, w, h]` into the screen rect `[left, top, right, bottom]`,
+/// zooming out when it must and never past 2.5x.
+pub fn fit_viewport(area: [f32; 4], rect: [f32; 4]) -> Viewport {
+    let [x, y, w, h] = area;
+    let [l, t, r, b] = rect;
+    let zoom = ((r - l) / w.max(1.0))
+        .min((b - t) / h.max(1.0))
+        .clamp(0.1, 2.5);
+    Viewport {
+        pan_x: (l + r) / 2.0 - (x + w / 2.0) * zoom,
+        pan_y: (t + b) / 2.0 - (y + h / 2.0) * zoom,
+        zoom,
+    }
 }
 
 impl AppState {
@@ -288,9 +399,10 @@ impl AppState {
             result,
             filter: Filter::All,
             reverts: BTreeSet::new(),
-            editing: None,
+            edit: None,
             compare_hunk: None,
-            ai: BTreeMap::new(),
+            tags: BTreeMap::new(),
+            jobs: BTreeMap::new(),
             viewport_before: self.store.document.viewport.clone(),
         };
         self.merge = Some(review);
@@ -318,33 +430,93 @@ impl AppState {
         self.frame_first_box();
     }
 
-    /// Brings the review's first box into view (the rows frame the others when pressed).
+    /// Brings the review into view when it opens: the first box and every change that is marked on the
+    /// canvas, so each applied change can be seen. Zooms out to fit them all.
     fn frame_first_box(&mut self) {
-        let first = self
-            .merge
-            .as_ref()
-            .and_then(|r| r.result.hunks.first().map(|h| h.id.clone()));
-        if let Some(id) = first {
-            self.merge_frame_hunk(&id);
+        if let Some(area) = self.overview_area() {
+            self.frame_area(area);
         }
     }
 
-    /// Brings a box into view (the Merge panel's rows do this when pressed).
+    /// The bounds of the first box and of every applied change that is marked (added and changed in the
+    /// result, deleted in ours), as [x, y, w, h].
+    fn overview_area(&self) -> Option<[f32; 4]> {
+        let review = self.merge.as_ref()?;
+        let mut rects: Vec<[f32; 4]> = review
+            .result
+            .hunks
+            .first()
+            .map(|h| h.area)
+            .into_iter()
+            .collect();
+        for change in &review.result.applied {
+            if review.reverts.contains(&change.id) {
+                continue;
+            }
+            let found = match change.what {
+                What::Added | What::Changed => review
+                    .result
+                    .doc
+                    .elements
+                    .iter()
+                    .find(|e| e.id == change.id)
+                    .map(|e| element_bounds(&review.result.doc, e)),
+                What::Deleted => self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == change.id)
+                    .map(|e| element_bounds(&self.store.document, e)),
+            };
+            if let Some([x, y, w, h]) = found {
+                rects.push([x, y, w.max(12.0), h.max(12.0)]);
+            }
+        }
+        let left = rects.iter().map(|r| r[0]).fold(f32::MAX, f32::min);
+        let top = rects.iter().map(|r| r[1]).fold(f32::MAX, f32::min);
+        let right = rects.iter().map(|r| r[0] + r[2]).fold(f32::MIN, f32::max);
+        let bottom = rects.iter().map(|r| r[1] + r[3]).fold(f32::MIN, f32::max);
+        (!rects.is_empty()).then_some([left, top, right - left, bottom - top])
+    }
+
+    /// Fits one box into the canvas left of the Merge panel (a row press does this).
     pub(crate) fn merge_frame_hunk(&mut self, hunk: &str) {
-        let Some([x, y, w, h]) = self
+        if let Some(area) = self
             .merge
             .as_ref()
             .and_then(|r| r.hunk(hunk))
             .map(|h| h.area)
-        else {
-            return;
+        {
+            self.frame_area(area);
+        }
+    }
+
+    /// Fits a world rect into the canvas left of the Merge panel, zooming out when it must.
+    fn frame_area(&mut self, area: [f32; 4]) {
+        let [w, h] = self.canvas_size;
+        let (w, h) = if w > 0.0 && h > 0.0 {
+            (w, h)
+        } else {
+            (1200.0, 800.0)
         };
-        self.focus_world_rect([x, y, x + w, y + h]);
-        // The canvas draws the preview, so the view it shows is the store's view copied onto it.
+        let left = 24.0;
+        let top = 96.0;
+        let right = (panel_left(w) - 24.0).max(left + 160.0);
+        let bottom = (h - 96.0).max(top + 160.0);
+        self.store.document.viewport = fit_viewport(area, [left, top, right, bottom]);
+        self.settle_view();
         self.sync_preview_view();
     }
 
-    /// The preview keeps the drawing's view (pan and zoom) so the review shows where the store is.
+    fn settle_view(&mut self) {
+        self.tiles.set_panning(false);
+        self.overview_tiles.set_panning(false);
+        self.overview_tiles.clear();
+        self.camera.snap_tile_zoom(&self.store.document.viewport);
+    }
+
+    /// The preview keeps the drawing's view (pan and zoom), so the review shows where the store is.
     fn sync_preview_view(&mut self) {
         let viewport = self.store.document.viewport.clone();
         if let Some(preview) = self.preview.as_mut() {
@@ -365,23 +537,31 @@ impl AppState {
 
     /// Shows the review's document on the canvas and the status of its open conflicts.
     pub(crate) fn show_merge(&mut self) {
-        let Some(review) = self.merge.as_ref() else {
+        let Some(review) = self.merge.as_mut() else {
             return;
         };
+        // Jobs that have ended no longer hold a box.
+        let working: Vec<u64> = self
+            .jobs
+            .iter()
+            .filter(|j| j.working())
+            .map(|j| j.claim)
+            .collect();
+        review.jobs.retain(|claim, _| working.contains(claim));
+        if review.edit.is_some() {
+            return;
+        }
         let mut doc = review_document(review, &self.store.document);
         doc.viewport = self.store.document.viewport.clone();
         let open = review.open();
+        let (name, compare) = (review.name.clone(), review.compare);
         self.preview = Some(doc);
-        self.status = if review.compare {
-            format!("Comparing with {} · nothing can be applied", review.name)
+        self.status = if compare {
+            format!("Comparing with {name} · nothing can be applied")
         } else if open > 0 {
-            format!(
-                "Merging {} · {open} conflict{} to choose",
-                review.name,
-                plural(open)
-            )
+            format!("Merging {name} · {open} conflict{} to choose", plural(open))
         } else {
-            format!("Merging {} · ready to apply", review.name)
+            format!("Merging {name} · ready to apply")
         };
     }
 
@@ -389,9 +569,11 @@ impl AppState {
         let doc = self
             .merge
             .as_ref()
+            .filter(|r| r.edit.is_none())
             .map(|r| review_document(r, &self.store.document));
-        if doc.is_some() {
-            self.preview = doc;
+        if let Some(mut doc) = doc {
+            doc.viewport = self.store.document.viewport.clone();
+            self.preview = Some(doc);
         }
     }
 
@@ -400,7 +582,7 @@ impl AppState {
         let Some(review) = self.merge.as_mut() else {
             return;
         };
-        if review.compare {
+        if review.compare || review.edit.is_some() {
             return;
         }
         let choice = match side {
@@ -408,7 +590,7 @@ impl AppState {
             "theirs" => Choice::Theirs,
             _ => Choice::Both,
         };
-        review.ai.remove(hunk);
+        review.tags.remove(hunk);
         if let Err(e) = engine::resolve(&mut review.result, hunk, choice) {
             self.error = Some(e);
             return;
@@ -417,10 +599,10 @@ impl AppState {
         self.show_merge();
     }
 
-    /// Chooses ours or theirs for every conflict hunk that has no choice yet (or all of them).
+    /// Chooses ours or theirs for every conflict hunk.
     pub(crate) fn merge_take_all(&mut self, side: &str) {
         let ids: Vec<String> = match self.merge.as_ref() {
-            Some(r) if !r.compare => r
+            Some(r) if !r.compare && r.edit.is_none() => r
                 .result
                 .hunks
                 .iter()
@@ -452,7 +634,7 @@ impl AppState {
         }
     }
 
-    /// Shows the three versions of a hunk (base, ours, theirs), or hides them when already shown.
+    /// Shows or hides the three versions of a box beside it.
     pub(crate) fn merge_toggle_compare(&mut self, hunk: &str) {
         if let Some(review) = self.merge.as_mut() {
             review.compare_hunk = if review.compare_hunk.as_deref() == Some(hunk) {
@@ -463,88 +645,229 @@ impl AppState {
         }
     }
 
-    /// Edit: the hunk's elements as JSON in a text box. Done takes them as the hunk's choice.
-    pub(crate) fn merge_begin_edit(&mut self, hunk: &str) {
-        let Some(review) = self.merge.as_mut() else {
-            return;
-        };
-        let Some(h) = review.result.hunks.iter().find(|h| h.id == hunk) else {
-            return;
-        };
-        let current = review_document(review, &self.store.document);
-        let elements: Vec<Element> = current
-            .elements
-            .iter()
-            .filter(|e| h.ids.contains(&e.id))
-            .cloned()
-            .collect();
-        let json = serde_json::to_string_pretty(&elements).unwrap_or_else(|_| "[]".into());
-        review.editing = Some(hunk.to_string());
-        self.merge_text = TextEdit::new(json);
-        self.status = "Edit the elements in this box, then Done editing".into();
+    /// Closes the box's Compare pictures.
+    pub(crate) fn merge_close_compare(&mut self) {
+        if let Some(review) = self.merge.as_mut() {
+            review.compare_hunk = None;
+        }
     }
 
-    /// Done editing: the JSON becomes the hunk's choice, if every element lies inside the box.
-    pub(crate) fn merge_finish_edit(&mut self) {
+    /// Whether an AI merge job is working on a box.
+    pub(crate) fn merge_box_working(&self, hunk: &str) -> bool {
+        self.merge.as_ref().is_some_and(|r| {
+            r.jobs.iter().any(|(claim, id)| {
+                id == hunk && self.jobs.iter().any(|j| j.claim == *claim && j.working())
+            })
+        })
+    }
+
+    /// Edit: the box's elements go on the canvas as the working drawing, with no history, so the normal
+    /// tools (select, move, resize, text, style) work on them. Done or Cancel ends it.
+    pub(crate) fn merge_begin_edit(&mut self, hunk: &str) {
         let Some(review) = self.merge.as_ref() else {
             return;
         };
-        let Some(hunk) = review.editing.clone() else {
+        if review.compare || review.edit.is_some() || review.stage != Stage::Reviewing {
             return;
-        };
-        let elements: Vec<Element> = match serde_json::from_str(&self.merge_text.text) {
-            Ok(elements) => elements,
-            Err(e) => {
-                self.error = Some(format!("The elements are not valid: {e}"));
-                return;
-            }
-        };
-        let Some(h) = review.hunk(&hunk).cloned() else {
-            return;
-        };
-        let [bx, by, bw, bh] = h.area;
-        let doc = review.result.doc.clone();
-        for e in &elements {
-            let [x, y, w, ht] = crate::canvas_api::geometry::element_bounds(&doc, e);
-            if x < bx - 0.5 || y < by - 0.5 || x + w > bx + bw + 0.5 || y + ht > by + bh + 0.5 {
-                self.error = Some(format!("{} lies outside its box", e.id));
-                return;
-            }
         }
+        if self.merge_box_working(hunk) {
+            self.error = Some(format!(
+                "The AI is working on box {hunk}: wait for it, or stop it first"
+            ));
+            return;
+        }
+        let Some(h) = review.hunk(hunk).cloned() else {
+            return;
+        };
+        let working = review_document(review, &self.store.document);
+        let ours = std::mem::replace(&mut self.store.document, working);
+        self.store.revision = self.store.revision.saturating_add(1);
+        self.preview = None;
+        self.selected.clear();
+        if let Some(review) = self.merge.as_mut() {
+            review.edit = Some(EditSession {
+                hunk: hunk.to_string(),
+                ours,
+            });
+            review.compare_hunk = None;
+        }
+        self.merge_frame_hunk(&h.id);
+        self.status = format!(
+            "Editing box {} on the canvas · Done keeps it, Cancel restores it",
+            h.id
+        );
+    }
+
+    /// Done: the box's elements as they stand become its choice, "Edited". The drawing goes back to ours.
+    pub(crate) fn merge_done_edit(&mut self) {
         let Some(review) = self.merge.as_mut() else {
             return;
         };
-        review.editing = None;
-        review.ai.remove(&hunk);
-        if let Err(e) = engine::resolve(&mut review.result, &hunk, Choice::Elements(elements)) {
+        let Some(session) = review.edit.take() else {
+            return;
+        };
+        let working = std::mem::replace(&mut self.store.document, session.ours);
+        self.store.revision = self.store.revision.saturating_add(1);
+        let Some(hunk) = review.hunk(&session.hunk).cloned() else {
+            return;
+        };
+        let elements = edited_elements(&working, &self.store.document, &hunk);
+        if let Err(e) = engine::resolve(&mut review.result, &hunk.id, Choice::Elements(elements)) {
             self.error = Some(e);
             return;
         }
+        review.tags.insert(hunk.id.clone(), Tag::Edited);
+        self.status = format!("Box {} edited by hand", hunk.id);
         self.refresh_merge_preview();
         self.show_merge();
     }
 
-    /// Takes an AI merge answer for a hunk as its choice. The answer is refused when it leaves the box.
-    #[allow(dead_code)] // Called when the AI job's answer arrives (not wired yet).
-    pub(crate) fn merge_accept_ai(&mut self, hunk: &str, reply: &str) -> Result<(), String> {
+    /// Cancel of an edit: the drawing goes back to ours, and the box keeps its choice.
+    pub(crate) fn merge_cancel_edit(&mut self) {
         let Some(review) = self.merge.as_mut() else {
-            return Err("No merge is open".into());
+            return;
         };
-        let h = review
-            .hunk(hunk)
-            .cloned()
-            .ok_or_else(|| format!("There is no box {hunk}"))?;
-        let doc = review.result.doc.clone();
-        let (elements, explanation) = parse_ai_reply(reply, &h, &doc)?;
-        engine::resolve(&mut review.result, hunk, Choice::Elements(elements))?;
-        review.ai.insert(hunk.to_string(), explanation);
-        self.refresh_merge_preview();
+        let Some(session) = review.edit.take() else {
+            return;
+        };
+        self.store.document = session.ours;
+        self.store.revision = self.store.revision.saturating_add(1);
+        self.status = "Edit cancelled".into();
         self.show_merge();
-        Ok(())
+    }
+
+    /// A commit while Edit is open: only what the box may hold can change. Returns whether it stood.
+    pub(crate) fn merge_edit_commit(&mut self, document: Document) -> bool {
+        let Some(review) = self.merge.as_ref() else {
+            return false;
+        };
+        let Some(session) = review.edit.as_ref() else {
+            return false;
+        };
+        let Some(hunk) = review.hunk(&session.hunk).cloned() else {
+            return false;
+        };
+        if let Some(message) = edit_refusal(&self.store.document, &document, &hunk) {
+            self.status = message;
+            return false;
+        }
+        self.store.document = document;
+        self.store.revision = self.store.revision.saturating_add(1);
+        true
+    }
+
+    /// AI merge for a box: an AI job works on the box's claim, and its result is delivered to the box as
+    /// the "AI" choice by merge_finish_ai.
+    pub(crate) fn merge_ai_hunk(&mut self, hunk: &str) {
+        let Some(review) = self.merge.as_ref() else {
+            return;
+        };
+        if review.compare || review.edit.is_some() || review.stage != Stage::Reviewing {
+            return;
+        }
+        if self.merge_box_working(hunk) {
+            self.status = format!("The AI is already working on box {hunk}");
+            return;
+        }
+        let Some(h) = review.hunk(hunk).cloned() else {
+            return;
+        };
+        let [x, y, w, height] = h.area;
+        let area = Area::Region([x, y, x + w, y + height]);
+        match self.queue_job(ai::Mode::Draw, ai_prompt(&h), area, String::new(), None) {
+            Some(claim) => {
+                if let Some(review) = self.merge.as_mut() {
+                    review.jobs.insert(claim, h.id.clone());
+                    review.tags.remove(&h.id);
+                }
+                self.status = format!("AI merge is working on box {}", h.id);
+            }
+            None => {
+                if self.error.is_none() {
+                    self.error = Some("The AI merge could not start".into());
+                }
+            }
+        }
+    }
+
+    /// Whether an AI job's claim belongs to this review.
+    pub(crate) fn merge_owns_claim(&self, claim: u64) -> bool {
+        self.merge
+            .as_ref()
+            .is_some_and(|r| r.jobs.contains_key(&claim))
+    }
+
+    /// An AI merge job finished: its elements, checked against the box, become the box's "AI" choice.
+    /// The job ends either way; a refused answer changes nothing.
+    pub(crate) fn merge_finish_ai(&mut self, claim: u64, patch: Option<Patch>) {
+        let now = std::time::Instant::now();
+        let Some(review) = self.merge.as_mut() else {
+            self.end_job(
+                claim,
+                JobState::Done {
+                    at: now,
+                    changed: false,
+                },
+            );
+            return;
+        };
+        let Some(hunk_id) = review.jobs.remove(&claim) else {
+            return;
+        };
+        let doc = review_document(review, &self.store.document);
+        let outcome = match (patch, review.hunk(&hunk_id).cloned()) {
+            (Some(patch), Some(hunk)) => check_ai_patch(&patch, &hunk, &doc, &review.result.doc)
+                .map(|elements| (elements, one_line(&patch.summary))),
+            (None, _) => Err(format!("The AI made no change to box {hunk_id}")),
+            (_, None) => Err(format!("There is no box {hunk_id}")),
+        };
+        match outcome {
+            Ok((elements, explanation)) => {
+                match engine::resolve(&mut review.result, &hunk_id, Choice::Elements(elements)) {
+                    Ok(()) => {
+                        review.tags.insert(hunk_id.clone(), Tag::Ai(explanation));
+                        self.status = format!("AI result for box {hunk_id}");
+                        self.error = None;
+                        self.refresh_merge_preview();
+                        self.show_merge();
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
+            Err(message) => self.error = Some(message),
+        }
+        self.end_job(
+            claim,
+            JobState::Done {
+                at: now,
+                changed: false,
+            },
+        );
+    }
+
+    /// Stops the AI merge jobs of this review (Cancel and Apply end them).
+    fn stop_merge_jobs(&mut self) {
+        let claims: Vec<u64> = match self.merge.as_ref() {
+            Some(r) => r.jobs.keys().copied().collect(),
+            None => return,
+        };
+        for claim in claims {
+            self.stop_job(claim);
+        }
+        if let Some(r) = self.merge.as_mut() {
+            r.jobs.clear();
+        }
     }
 
     /// Cancel: the drawing is left exactly as it was.
     pub(crate) fn cancel_merge(&mut self) {
+        if self.merge.as_ref().is_some_and(|r| r.edit.is_some()) {
+            self.merge_cancel_edit();
+        }
+        if self.merge.is_none() {
+            return;
+        }
+        self.stop_merge_jobs();
         if let Some(review) = self.merge.take() {
             self.store.document.viewport = review.viewport_before;
             self.preview = None;
@@ -566,6 +889,10 @@ impl AppState {
         if review.stage != Stage::Reviewing {
             return;
         }
+        if review.edit.is_some() {
+            self.status = "Finish editing the box first: Done or Cancel".into();
+            return;
+        }
         let open = review.open();
         if open > 0 && !keep_ours {
             self.status = format!(
@@ -575,7 +902,10 @@ impl AppState {
             );
             return;
         }
-        let review = self.merge.take().expect("checked above");
+        self.stop_merge_jobs();
+        let Some(review) = self.merge.take() else {
+            return;
+        };
         let mut finished = engine::finish(review.result.clone(), Side::Ours);
         apply_reverts(&mut finished, &self.store.document, &review.reverts);
         if let Err(message) = self.copy_merge_assets(&review.result, review.path.as_deref()) {
@@ -631,14 +961,14 @@ impl AppState {
 
     /// Opening a drawing (by file, recent or drop) ends a review: nothing of it is kept.
     pub(crate) fn drop_merge_for_document_action(&mut self) {
-        if self.merge.take().is_some() {
-            self.preview = None;
+        if self.merge.is_some() {
+            self.cancel_merge();
         }
     }
 
     /// Lineage for a copy about to be written: the fork and the base the copy starts from. The drawing
     /// keeps its id; the original file never gets a base of its own.
-    pub(crate) fn fork_for_copy(&mut self, how: lineage::ForkHow) -> Document {
+    pub(crate) fn fork_for_copy(&mut self, how: ForkHow) -> Document {
         lineage::ensure_drawing_id(&mut self.store.document);
         let by = self.collab_display_name();
         let mut source = self.store.document.clone();
@@ -657,31 +987,6 @@ impl AppState {
                 .clone()
                 .unwrap_or_else(|| "The merge did not start".into()))
         }
-    }
-}
-
-impl AppState {
-    /// The AI merge button. The job is not started yet: until it is, the box is chosen by hand.
-    pub(crate) fn merge_ai_hunk(&mut self, hunk: &str) {
-        let Some(review) = self.merge.as_ref() else {
-            return;
-        };
-        let Some(h) = review.hunk(hunk).cloned() else {
-            return;
-        };
-        // The prompt is what the job will send; the answer goes through merge_accept_ai.
-        let _prompt = ai_prompt(&h);
-        self.error = Some(format!(
-            "AI merge for box {hunk} is not connected yet: choose Ours, Theirs, Both or Edit"
-        ));
-    }
-
-    pub(crate) fn merge_cancel_edit(&mut self) {
-        if let Some(review) = self.merge.as_mut() {
-            review.editing = None;
-            self.status = "Edit cancelled".into();
-        }
-        self.show_merge();
     }
 
     /// The drop card's Open: the dropped drawing opens in this window, as a recent drawing does.
@@ -724,5 +1029,47 @@ impl AppState {
         self.drop_path = Some(path.clone());
         self.modal = Modal::DropChoice;
         true
+    }
+
+    /// Snapshot aid (the --merge-show flag): shows one of the review's states on the first box.
+    pub(crate) fn merge_show(&mut self, what: &str) {
+        let Some(first) = self
+            .merge
+            .as_ref()
+            .and_then(|r| r.result.hunks.first().map(|h| h.id.clone()))
+        else {
+            return;
+        };
+        match what {
+            "compare" => self.merge_toggle_compare(&first),
+            "edit" => self.merge_begin_edit(&first),
+            "ai" => {
+                // The result an AI merge job would deliver: theirs for the box, explained.
+                let elements = self
+                    .merge
+                    .as_ref()
+                    .and_then(|r| r.hunk(&first).cloned().map(|h| (r, h)))
+                    .map(|(r, h)| {
+                        r.result
+                            .doc
+                            .elements
+                            .iter()
+                            .filter(|e| h.ids.contains(&e.id))
+                            .cloned()
+                            .collect::<Vec<Element>>()
+                    })
+                    .unwrap_or_default();
+                if let Some(review) = self.merge.as_mut() {
+                    let _ = engine::resolve(&mut review.result, &first, Choice::Elements(elements));
+                    review.tags.insert(
+                        first.clone(),
+                        Tag::Ai("Kept theirs' move and ours' colour".into()),
+                    );
+                }
+                self.refresh_merge_preview();
+                self.show_merge();
+            }
+            _ => {}
+        }
     }
 }
