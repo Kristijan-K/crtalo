@@ -3691,3 +3691,101 @@ fn a_workspace_lease_is_framed_on_the_canvas_and_its_row_offers_release() {
     assert!(!has(&rt, &frame), "and so does its frame");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn share_button_starts_live_session_copies_link_and_opens_popover() {
+    let clipboard = rune::clipboard::memory();
+    let mut rt = rt_sized(state(), 1280.0, 800.0);
+    rt.poll = Some(crate::app::poll);
+    rt.use_clipboard(&clipboard);
+    assert!(has(&rt, "share-toggle"));
+    click(&mut rt, "share-toggle");
+    assert!(rt.state.is_collab_host(), "Share starts a HostSession");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline && rt.state.collab.share_link().is_none() {
+        rt.frame(0.02);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let copied = clipboard.text().expect("Share copied the join link");
+    assert!(
+        crate::collab::looks_like_share_link(&copied),
+        "copied link should be a crtalo://join/ ticket: {}",
+        copied.as_str()
+    );
+    assert!(has(&rt, "share-popover"), "Share popover opens");
+    assert!(has(&rt, "share-access-rw"));
+    assert!(has(&rt, "share-access-ro"));
+    click(&mut rt, "share-stop");
+    assert!(!rt.state.is_collab_host(), "Stop sharing ends the session");
+    assert!(!has(&rt, "share-popover"));
+}
+
+#[test]
+fn open_dialog_external_section_pastes_link_and_shows_connect() {
+    let mut rt = rt_sized(state(), 1280.0, 800.0);
+    click(&mut rt, "file-menu-trigger");
+    click(&mut rt, "menu-open");
+    assert!(has(&rt, "files-external"), "External sits in Open sidebar");
+    click(&mut rt, "files-external");
+    assert!(has(&rt, "files-external-pane"));
+    assert!(has(&rt, "files-external-link"));
+    assert!(has(&rt, "files-external-name"));
+    rt.paste_content(rune::ClipboardContent::new("crtalo://join/abc123"));
+    rt.frame(0.02);
+    let link_text = rt
+        .state
+        .files
+        .as_ref()
+        .map(|d| d.external_link.text.clone())
+        .unwrap_or_default();
+    assert_eq!(link_text, "crtalo://join/abc123");
+    let texts: Vec<String> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.text.clone())
+        .collect();
+    assert!(texts.iter().any(|t| t == "Connect"), "{texts:?}");
+}
+
+#[test]
+fn remote_ai_claim_frame_and_calm_human_presence_render_on_canvas_and_ai_panel() {
+    let mut s = state();
+    s.store
+        .document
+        .elements
+        .push(rect_at("box1", 120.0, 120.0));
+    s.collab.my_peer_id = "host".into();
+    s.collab.peers.push(crate::collab::PeerInfo {
+        id: "peer_alex".into(),
+        name: "Alex".into(),
+        color_index: 1,
+        is_host: false,
+        transport: crate::collab::LinkTransport::DirectP2p,
+        cursor: Some([220.0, 240.0]),
+        selected: vec!["box1".into()],
+        editing_text: true,
+        online: true,
+    });
+    s.collab.room_jobs.push(crate::collab::RoomAiJob {
+        job_id: "ai_alex_1".into(),
+        peer_id: "peer_alex".into(),
+        peer_name: "Alex".into(),
+        color_index: 1,
+        mode: crate::ai::Mode::Draw,
+        label: "Draw service box".into(),
+        area: crate::claims::Area::Region([80.0, 80.0, 340.0, 300.0]),
+        status: crate::collab::RemoteJobStatus::Running,
+        started_unix_ms: crate::collab::unix_now_ms(),
+        preview_elements: Vec::new(),
+        preview_removed: Vec::new(),
+    });
+    s.ai_panel.open = true;
+    let rt = rt_sized(s, 1280.0, 800.0);
+    assert!(has(&rt, "remote-claim-ai_alex_1-frame"));
+    assert!(has(&rt, "remote-claim-ai_alex_1-label"));
+    assert!(has(&rt, "peer-sel-peer_alex-box1"));
+    assert!(has(&rt, "peer-typing-peer_alex"));
+    assert!(has(&rt, "peer-cursor-arrow-peer_alex"));
+    assert!(has(&rt, "peer-cursor-name-peer_alex"));
+    assert!(has(&rt, "remote-job-ai_alex_1"));
+}

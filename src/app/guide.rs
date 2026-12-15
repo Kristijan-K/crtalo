@@ -259,9 +259,11 @@ pub fn scripted_invocation(args: &[String]) -> bool {
 /// existing business, not a first run.
 pub fn requests_document(args: &[String]) -> bool {
     args.iter().any(|arg| {
-        matches!(arg.as_str(), "--file" | "--headless-document")
+        matches!(arg.as_str(), "--file" | "--headless-document" | "--join")
             || arg.starts_with("--file=")
             || arg.starts_with("--headless-document=")
+            || arg.starts_with("--join=")
+            || crate::collab::looks_like_share_link(arg)
     })
 }
 

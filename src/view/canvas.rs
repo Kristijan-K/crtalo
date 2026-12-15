@@ -220,6 +220,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     overlays = region(overlays, s, p, w, h, &overlay_viewport);
     overlays = claim_frames(overlays, s, p, w, h, &overlay_viewport);
     overlays = lease_frames(overlays, s, p, w, h, &overlay_viewport);
+    overlays = remote_presence(overlays, s, doc, p, w, h, &overlay_viewport);
     overlays = image_drag(overlays, s, p, &overlay_viewport);
     overlays = snap_guides(overlays, s, p, w, h, &overlay_viewport);
     overlays = laser(overlays, s, p, w, h, &overlay_viewport);
@@ -486,8 +487,59 @@ fn marquee(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &V
     )
 }
 
-/// Each working AI job's claim: a dashed frame in the job's colour, with its caption at the
-/// top-left corner. A whole-drawing job frames the visible canvas edge.
+fn dashed_claim_box(
+    mut root: El,
+    key_prefix: &str,
+    rect: Option<[f32; 4]>,
+    colour: Color,
+    caption: String,
+    [w, h]: [f32; 2],
+    viewport: &Viewport,
+) -> El {
+    let (x0, y0, x1, y1) = match rect {
+        Some([left, top, right, bottom]) => {
+            let [x0, y0] = to_screen(viewport, left, top);
+            let [x1, y1] = to_screen(viewport, right, bottom);
+            (x0, y0, x1, y1)
+        }
+        None => (0.0, 0.0, w, h),
+    };
+    let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(w), y1.min(h));
+    if x1 <= x0 || y1 <= y0 {
+        return root;
+    }
+    let mut shape = Shape::new();
+    for (a, b) in [
+        ([x0, y0], [x1, y0]),
+        ([x1, y0], [x1, y1]),
+        ([x1, y1], [x0, y1]),
+        ([x0, y1], [x0, y0]),
+    ] {
+        shape = dash_line(shape, a, b, colour);
+    }
+    root = root.child(
+        canvas(shape)
+            .key(format!("{key_prefix}-frame"))
+            .size(w, h)
+            .absolute(0.0, 0.0),
+    );
+    root.child(
+        el().key(format!("{key_prefix}-label"))
+            .absolute(x0 + 6.0, y0 + 6.0)
+            .px(7.0)
+            .py(3.0)
+            .radius(6.0)
+            .fill(colour)
+            .child(
+                rune::text(caption)
+                    .font(rune::tok::type_::LABEL)
+                    .color(Color::WHITE),
+            ),
+    )
+}
+
+/// Each working AI job's claim (local and remote Live Share): a dashed frame in the job's colour,
+/// with its caption at the top-left corner. A whole-drawing job frames the visible canvas edge.
 fn claim_frames(
     mut root: El,
     s: &AppState,
@@ -498,46 +550,138 @@ fn claim_frames(
 ) -> El {
     for job in s.jobs.iter().filter(|j| j.working()) {
         let colour = rune::color::hex(job.hex()).unwrap_or(p.accent);
-        let (x0, y0, x1, y1) = match job.area.rect() {
-            Some([left, top, right, bottom]) => {
-                let [x0, y0] = to_screen(viewport, left, top);
-                let [x1, y1] = to_screen(viewport, right, bottom);
-                (x0, y0, x1, y1)
+        root = dashed_claim_box(
+            root,
+            &format!("claim-{}", job.claim),
+            job.area.rect(),
+            colour,
+            job.caption(),
+            [w, h],
+            viewport,
+        );
+    }
+    let now_ms = crate::collab::unix_now_ms();
+    for remote in s.collab.remote_working_jobs() {
+        let hex = crate::app::jobs::PALETTE[remote.color_index % crate::app::jobs::PALETTE_SIZE];
+        let colour = rune::color::hex(hex).unwrap_or(p.accent);
+        let caption = match remote.status {
+            crate::collab::RemoteJobStatus::Queued => {
+                format!("Queued · {} · AI {}", remote.peer_name, remote.mode.name())
             }
-            None => (0.0, 0.0, w, h),
+            _ => {
+                let secs = now_ms.saturating_sub(remote.started_unix_ms) / 1000;
+                format!(
+                    "⟳ {} · AI {} · {}:{:02}",
+                    remote.peer_name,
+                    remote.mode.name(),
+                    secs / 60,
+                    secs % 60
+                )
+            }
         };
-        let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(w), y1.min(h));
-        if x1 <= x0 || y1 <= y0 {
-            continue;
-        }
-        let mut shape = Shape::new();
-        for (a, b) in [
-            ([x0, y0], [x1, y0]),
-            ([x1, y0], [x1, y1]),
-            ([x1, y1], [x0, y1]),
-            ([x0, y1], [x0, y0]),
-        ] {
-            shape = dash_line(shape, a, b, colour);
-        }
-        root = root.child(
-            canvas(shape)
-                .key(format!("claim-frame-{}", job.claim))
-                .size(w, h)
-                .absolute(0.0, 0.0),
+        root = dashed_claim_box(
+            root,
+            &format!("remote-claim-{}", remote.job_id),
+            remote.area.rect(),
+            colour,
+            caption,
+            [w, h],
+            viewport,
         );
-        root = root.child(
-            el().key(format!("claim-label-{}", job.claim))
-                .absolute(x0 + 6.0, y0 + 6.0)
-                .px(7.0)
-                .py(3.0)
-                .radius(6.0)
-                .fill(colour)
-                .child(
-                    rune::text(job.caption())
-                        .font(rune::tok::type_::LABEL)
-                        .color(Color::WHITE),
-                ),
-        );
+    }
+    root
+}
+
+/// Calm human presence for Live Share peers: subtle coloured selection outlines, a tiny typing
+/// badge during inline text edits, and coloured cursors with name pills.
+fn remote_presence(
+    mut root: El,
+    s: &AppState,
+    doc: &Document,
+    p: &Palette,
+    w: f32,
+    h: f32,
+    viewport: &Viewport,
+) -> El {
+    let peers = s.collab.remote_peers();
+    if peers.is_empty() {
+        return root;
+    }
+    let index = Index::new(doc);
+    let zoom = viewport.zoom;
+    for peer in peers {
+        let hex = crate::app::jobs::PALETTE[peer.color_index % crate::app::jobs::PALETTE_SIZE];
+        let colour = rune::color::hex(hex).unwrap_or(p.accent);
+        if !peer.selected.is_empty() {
+            let chosen: HashSet<&str> = peer.selected.iter().map(String::as_str).collect();
+            let mut labeled_typing = false;
+            for element in &doc.elements {
+                if !chosen.contains(element.id.as_str()) {
+                    continue;
+                }
+                let [left, top, right, bottom] = geometry::bounds(&index, element);
+                let [x, y] = to_screen(viewport, left, top);
+                let width = (right - left) * zoom;
+                let height = (bottom - top) * zoom;
+                root = root.child(
+                    el().key(format!("peer-sel-{}-{}", peer.id, element.id))
+                        .absolute(x - 4.0, y - 4.0)
+                        .size((width + 8.0).max(8.0), (height + 8.0).max(8.0))
+                        .radius(4.0)
+                        .border(1.5, colour.alpha(0.65)),
+                );
+                if peer.editing_text && !labeled_typing {
+                    labeled_typing = true;
+                    root = root.child(
+                        el().key(format!("peer-typing-{}", peer.id))
+                            .absolute(x - 4.0, (y - 22.0).max(4.0))
+                            .px(6.0)
+                            .py(2.0)
+                            .radius(4.0)
+                            .fill(colour)
+                            .child(
+                                rune::text(format!("{} · typing", peer.name))
+                                    .font(rune::tok::type_::LABEL)
+                                    .color(Color::WHITE),
+                            ),
+                    );
+                }
+            }
+        }
+        if let Some([wx, wy]) = peer.cursor {
+            let [sx, sy] = to_screen(viewport, wx, wy);
+            if sx >= -40.0 && sx <= w + 40.0 && sy >= -40.0 && sy <= h + 40.0 {
+                let arrow = Shape::new().fill(
+                    vec![
+                        [sx, sy],
+                        [sx + 2.5, sy + 14.0],
+                        [sx + 6.5, sy + 10.5],
+                        [sx + 12.5, sy + 11.5],
+                    ],
+                    colour,
+                );
+                root = root
+                    .child(
+                        canvas(arrow)
+                            .key(format!("peer-cursor-arrow-{}", peer.id))
+                            .size(w, h)
+                            .absolute(0.0, 0.0),
+                    )
+                    .child(
+                        el().key(format!("peer-cursor-name-{}", peer.id))
+                            .absolute(sx + 12.0, sy + 12.0)
+                            .px(6.0)
+                            .py(2.0)
+                            .radius(5.0)
+                            .fill(colour)
+                            .child(
+                                rune::text(peer.name.clone())
+                                    .font(rune::tok::type_::LABEL)
+                                    .color(Color::WHITE),
+                            ),
+                    );
+            }
+        }
     }
     root
 }

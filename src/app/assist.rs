@@ -764,6 +764,9 @@ impl AppState {
                         let mut next = document;
                         next.viewport = self.store.document.viewport.clone();
                         self.commit_without_save(next);
+                        if let Some(super::collab::CollabRole::Host(host)) = &self.collab.role {
+                            host.submit_external_reload(self.store.document.clone());
+                        }
                         if let Some(p) = &self.persistence {
                             p.accept_external(self.store.revision);
                         }
@@ -808,6 +811,7 @@ fn claim_info(claim: &crate::claims::Claim) -> crate::canvas_api::live::ClaimInf
             Holder::Chat { client, .. } => client.clone(),
             Holder::Run { .. } => "AI run".to_owned(),
             Holder::Headless { .. } => "AI chat".to_owned(),
+            Holder::RemoteAi { peer_name, .. } => format!("{peer_name}'s AI"),
         },
         label: claim.label.clone(),
         rect: claim.area.rect().map(|[l, t, r, b]| [l, t, r - l, b - t]),

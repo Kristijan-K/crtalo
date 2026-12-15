@@ -47,6 +47,8 @@ pub const FILTER_KEY: &str = "files-filter";
 pub const NAME_KEY: &str = "files-name";
 pub const PATH_KEY: &str = "files-path-input";
 pub const NEW_FOLDER_KEY: &str = "files-new-folder-name";
+pub const EXTERNAL_LINK_KEY: &str = "files-external-link";
+pub const EXTERNAL_NAME_KEY: &str = "files-external-name";
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Recents {
@@ -240,6 +242,10 @@ pub struct FilesDialog {
     pub drawing_bytes: u64,
     pub image_bytes: u64,
     pub image_count: usize,
+    /// Open: true when "External" is chosen in the sidebar to join a Live Share link.
+    pub external_mode: bool,
+    pub external_link: TextEdit,
+    pub external_name: TextEdit,
     pub error: Option<String>,
 }
 
@@ -634,6 +640,9 @@ impl AppState {
             drawing_bytes: 0,
             image_bytes: 0,
             image_count: 0,
+            external_mode: false,
+            external_link: TextEdit::new(""),
+            external_name: TextEdit::new(self.collab_display_name()),
             error: None,
         };
         match mode {
@@ -959,10 +968,33 @@ impl AppState {
         }
     }
 
+    pub fn open_external_dialog(&mut self, tx: &mut Tx) {
+        self.open_files(FilesMode::Open, tx);
+        self.files_select_external(tx);
+    }
+
+    pub fn files_select_external(&mut self, tx: &mut Tx) {
+        if let Some(dialog) = &mut self.files
+            && dialog.mode == FilesMode::Open
+        {
+            dialog.external_mode = true;
+            dialog.path_edit = None;
+            dialog.new_folder = None;
+            dialog.error = None;
+            self.collab.external_error = None;
+            tx.focus(EXTERNAL_LINK_KEY, false);
+        }
+    }
+
+    pub fn files_paste_external_link(&mut self, tx: &mut Tx) {
+        tx.request_paste();
+    }
+
     pub fn files_go(&mut self, folder: PathBuf) {
         let Some(dialog) = &mut self.files else {
             return;
         };
+        dialog.external_mode = false;
         if dialog.folder != folder {
             let previous = std::mem::replace(&mut dialog.folder, folder);
             dialog.back.push(previous);
@@ -1036,6 +1068,15 @@ impl AppState {
         }
         match dialog.mode {
             FilesMode::Save => self.files_save(),
+            FilesMode::Open if dialog.external_mode => {
+                let link = dialog.external_link.text.trim().to_owned();
+                let name = dialog.external_name.text.trim().to_owned();
+                if link.is_empty() {
+                    self.files_error("Paste a crtalo://join/... share link.");
+                    return;
+                }
+                self.join_external_link(&link, (!name.is_empty()).then_some(name));
+            }
             FilesMode::Open => match dialog.selected.clone() {
                 Some(path) => self.files_activate(path),
                 None => self.files_error("Choose a drawing to open."),
@@ -1143,6 +1184,15 @@ impl AppState {
         else {
             return;
         };
+        if self
+            .files
+            .as_ref()
+            .is_some_and(|d| d.mode == FilesMode::Open)
+            && crate::collab::looks_like_share_link(&typed)
+        {
+            self.join_external_link(&typed, None);
+            return;
+        }
         let path = expand(&typed);
         if !path.is_absolute() {
             return self.files_error("Type a full path, starting with / or ~.");
@@ -1256,6 +1306,7 @@ impl AppState {
         };
         let typing_path = dialog.path_edit.is_some();
         let naming_folder = dialog.new_folder.is_some();
+        let external_mode = dialog.external_mode;
         let filter_empty = dialog.filter.text.is_empty();
         let mode = dialog.mode;
         match &ev.key {
@@ -1265,10 +1316,14 @@ impl AppState {
             Key::Enter => self.files_confirm(),
             Key::Up if ev.mods.alt => self.files_up(),
             Key::Left if ev.mods.alt => self.files_back(),
-            Key::Up if !typing_path && !naming_folder => self.files_step(-1),
-            Key::Down if !typing_path && !naming_folder => self.files_step(1),
+            Key::Up if !typing_path && !naming_folder && !external_mode => self.files_step(-1),
+            Key::Down if !typing_path && !naming_folder && !external_mode => self.files_step(1),
             Key::Backspace
-                if mode == FilesMode::Open && filter_empty && !typing_path && !naming_folder =>
+                if mode == FilesMode::Open
+                    && !external_mode
+                    && filter_empty
+                    && !typing_path
+                    && !naming_folder =>
             {
                 self.files_up()
             }

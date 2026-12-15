@@ -514,6 +514,9 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        if self.collab_undo(redo) {
+            return;
+        }
         // Moving through history may not change what an AI job owns or is working on (design §4).
         let target = if redo {
             self.store.redo_target()

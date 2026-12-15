@@ -174,6 +174,7 @@ pub(crate) fn state() -> AppState {
             )),
         ),
         persistence: None,
+        collab: Default::default(),
         tx,
         rx,
     }
