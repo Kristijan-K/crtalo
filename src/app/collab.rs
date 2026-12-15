@@ -622,13 +622,15 @@ impl AppState {
                     self.popover = None;
                 } else {
                     if let Some(doc) = snapshot {
-                        self.collab.confirmed_doc = Some(doc.clone());
-                        let mut live = doc;
-                        live.viewport = self.store.document.viewport.clone();
-                        self.commit_without_save(live);
+                        self.collab.confirmed_doc = Some(doc);
                     }
+                    // Catch-up acknowledges the edits the host committed before the drop.
                     for op in catchup {
                         self.handle_guest_op_commit(op);
+                    }
+                    self.resend_pending_ops();
+                    if self.gesture.is_none() && self.modal != Modal::Text {
+                        self.reconcile_guest_document();
                     }
                     self.status = "Reconnected live".into();
                 }
@@ -751,6 +753,30 @@ impl AppState {
             ClientEvent::AssetReady => {
                 self.preview_revision = None;
             }
+        }
+    }
+
+    /// Sends again every edit the host has not acknowledged, after a reconnect. The old
+    /// connection may have died with them in flight; the host applies each delta to its current
+    /// document, so an edit that did arrive is applied again unchanged.
+    fn resend_pending_ops(&self) {
+        let Some(CollabRole::Guest(guest)) = &self.collab.role else {
+            return;
+        };
+        if self.collab.read_only_refusal().is_some() {
+            return;
+        }
+        // An AI job's unacknowledged edit goes as a plain edit: the room settled the job when the
+        // old connection dropped. Its op id is kept, so the host's commit still acknowledges it.
+        for (op_id, delta) in &self.collab.pending_ops {
+            guest.send_with_assets(
+                self.collect_delta_assets(delta),
+                ControlMsg::OpSubmit {
+                    op_id: op_id.clone(),
+                    base_seq: self.collab.seq,
+                    delta: delta.clone(),
+                },
+            );
         }
     }
 
@@ -1355,5 +1381,104 @@ mod tests {
         guest_rt.state.stop_collab();
         host_rt.state.stop_collab();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An edit that died with the old connection reaches the host once the guest reconnects.
+    #[test]
+    fn a_reconnected_guest_resends_edits_the_host_never_acknowledged() {
+        use crate::collab::SyncDelta;
+        use crate::collab::client::ClientEvent;
+
+        let host_state = crate::app::tests::state();
+        let mut host_rt = rt_for(host_state);
+        host_rt.poll = Some(crate::app::poll);
+        let clipboard = rune::clipboard::memory();
+        host_rt.use_clipboard(&clipboard);
+        host_rt.update(|s, tx| s.start_share(tx));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline && host_rt.state.collab.share_link().is_none() {
+            host_rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let link = clipboard.text().expect("share copied link");
+
+        let mut guest_rt = rt_for(crate::app::tests::state());
+        guest_rt.poll = Some(crate::app::poll);
+        guest_rt.update(|s, _| s.join_external_link(&link, Some("Ana".into())));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline
+            && (guest_rt.state.collab.connecting || guest_rt.state.collab.my_peer_id.is_empty())
+        {
+            host_rt.frame(0.02);
+            guest_rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(guest_rt.state.is_collab_guest() && !guest_rt.state.collab.connecting);
+
+        // The stroke was drawn and queued, but the connection carrying it died: the host never
+        // saw it, and the guest still shows it.
+        let before = guest_rt.state.store.document.clone();
+        let mut after = before.clone();
+        after.elements.push(rect("lost_stroke", 200.0, 200.0));
+        let delta = SyncDelta::between(&before, &after);
+        guest_rt.state.commit_without_save(after);
+        guest_rt
+            .state
+            .collab
+            .pending_ops
+            .push_back(("op_lost".into(), delta));
+
+        // The client reconnects; the host has nothing new since the guest's last seq.
+        let peer_id = guest_rt.state.collab.my_peer_id.clone();
+        let seq = guest_rt.state.collab.seq;
+        let peers = guest_rt.state.collab.peers.clone();
+        guest_rt.update(|s, tx| {
+            s.handle_guest_event(
+                ClientEvent::Connected {
+                    peer_id,
+                    color_index: 1,
+                    seq,
+                    access: crate::collab::AccessMode::ReadWrite,
+                    read_only_reason: None,
+                    snapshot: None,
+                    catchup: Vec::new(),
+                    peers,
+                    jobs: Vec::new(),
+                    transport: crate::collab::LinkTransport::DirectP2p,
+                },
+                tx,
+            )
+        });
+        assert!(
+            guest_rt
+                .state
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == "lost_stroke"),
+            "the guest keeps its own stroke while it is resent"
+        );
+
+        let has = |doc: &crate::scene::Document| doc.elements.iter().any(|e| e.id == "lost_stroke");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline
+            && !(has(&host_rt.state.store.document) && guest_rt.state.collab.pending_ops.is_empty())
+        {
+            host_rt.frame(0.02);
+            guest_rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            has(&host_rt.state.store.document),
+            "the host got the stroke"
+        );
+        assert!(
+            guest_rt.state.collab.pending_ops.is_empty(),
+            "the host's commit acknowledged the resent edit"
+        );
+
+        guest_rt.state.stop_collab();
+        host_rt.state.stop_collab();
     }
 }

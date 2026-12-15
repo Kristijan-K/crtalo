@@ -42,7 +42,7 @@ An AI job started in the room takes a claim on its area for everyone, as a local
 
 ## When the connection drops
 
-If a guest's connection drops, the guest's window says it is reconnecting and retries every few seconds until it connects again or the guest disconnects. On reconnection it takes the host's current state. An edit made just before the drop may not have reached the host, so check it after reconnecting.
+If a guest's connection drops, the guest's window says it is reconnecting and retries every few seconds until it connects again or the guest disconnects. On reconnection it takes the host's current state and sends again any of its edits the host had not confirmed, so an edit made just before the drop is not lost.
 
 If the host stops sharing, or quits Crtalo cleanly, every guest's window leaves the room and shows "Host stopped sharing". The drawing stays open in the guest's window as the last state it synced; it is no longer live. Use **Save local copy…** to keep it. The host's file keeps the changes the host's window had applied.
 

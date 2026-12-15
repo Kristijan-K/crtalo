@@ -214,6 +214,32 @@ async fn read_frame(recv: &mut RecvStream, max_bytes: usize) -> Result<Vec<u8>, 
     Ok(buf)
 }
 
+/// Reads control messages from `recv` on a task of its own and hands each one over a channel.
+///
+/// `read_exact` on a QUIC stream is not cancel-safe: a `select!` that drops a half-finished read
+/// to send something loses the bytes already read, and the next read starts in the middle of a
+/// frame. Large frames (a long stroke) arrive in many packets, so a busy link (cursors moving)
+/// cut them every time. Receiving from the channel is cancel-safe. The channel yields one `Err`
+/// and closes when the stream ends; abort the returned task to stop reading early.
+pub fn spawn_control_reader(
+    mut recv: RecvStream,
+) -> (
+    tokio::sync::mpsc::UnboundedReceiver<Result<ControlMsg, String>>,
+    tokio::task::JoinHandle<()>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(async move {
+        loop {
+            let msg = read_json::<ControlMsg>(&mut recv, MAX_CONTROL_BYTES).await;
+            let failed = msg.is_err();
+            if tx.send(msg).is_err() || failed {
+                break;
+            }
+        }
+    });
+    (rx, task)
+}
+
 /// Reports whether a QUIC connection is currently routed directly over IP or through a relay.
 pub fn connection_transport(conn: &Connection) -> super::LinkTransport {
     let paths = conn.paths();

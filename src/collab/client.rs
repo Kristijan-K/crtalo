@@ -1,7 +1,8 @@
 //! Guest-side embedded `iroh` QUIC client for Live Share.
 use super::protocol::{
     AssetReq, AssetResp, ControlMsg, MAX_ASSET_BYTES, MAX_CONTROL_BYTES, STREAM_ASSET,
-    STREAM_CONTROL, connection_transport, read_json, store_validated_asset, write_json,
+    STREAM_CONTROL, connection_transport, read_json, spawn_control_reader, store_validated_asset,
+    write_json,
 };
 use super::{
     ALPN, AccessMode, CommittedOp, LinkTransport, PROTOCOL_VERSION, PeerInfo, RoomAiJob,
@@ -354,6 +355,9 @@ async fn run_guest(
         let mut last_transport = connection_transport(&conn);
         let mut tick = tokio::time::interval(Duration::from_secs(3));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let (mut inbound_rx, reader_task) = spawn_control_reader(recv);
+        // Stops the reader however this connection's loop ends, including `break 'reconnect`.
+        let _reader = AbortOnDrop(reader_task);
 
         let disconnected_reason: Option<String> = loop {
             tokio::select! {
@@ -409,7 +413,8 @@ async fn run_guest(
                         break Some("Connection lost".into());
                     }
                 }
-                inbound = read_json::<ControlMsg>(&mut recv, MAX_CONTROL_BYTES) => {
+                inbound = inbound_rx.recv() => {
+                    let inbound = inbound.unwrap_or_else(|| Err("Stream closed".into()));
                     match inbound {
                         Ok(ControlMsg::Ping) => {
                             let _ = write_json(&mut send, &ControlMsg::Pong, MAX_CONTROL_BYTES).await;
@@ -554,6 +559,15 @@ async fn download_asset(
         AssetResp::Data(bytes) => store_validated_asset(folder, name, &bytes),
         AssetResp::Error(e) => Err(e),
         AssetResp::Ok => Err("Unexpected asset response".into()),
+    }
+}
+
+/// Aborts a spawned task when dropped.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 
