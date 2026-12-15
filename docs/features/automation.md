@@ -17,23 +17,23 @@ panel, in this window only.
 > engine, recipes, internal commands and MCP/script tools are intact — set the
 > flag true to re-expose the UI.
 
-## Turning free scripts on (explicit opt-in)
+## Free-form scripts are on by default
 
-Free-form scripts run through the scoped runner, which is off unless this
-editor process was launched with CRTALO_SCRIPT=1:
+Free-form scripts run through the scoped runner. They are on unless this
+editor process was launched with `CRTALO_SCRIPT` set to an off value (`0`,
+`false`, `off` or `no`):
 
-    CRTALO_SCRIPT=1 crtalo
+    CRTALO_SCRIPT=0 crtalo
 
 - While off, the panel says so, Run refuses with that instruction in the
-  console, and nothing is claimed or changed.
-- Recipes (built-in and saved) do not need it and do not need the headless
-  service: Preview on canvas is itself the explicit opt-in for that one
-  resolved program. (The gates differ by surface: Ask AI agent scripts are on
-  by default unless `CRTALO_SCRIPT` is set to an off value in the editor
-  process — the panel's free scripts are the ones keeping this opt-in — and
-  the headless service keeps its own `CRTALO_SCRIPT=1` opt-in; see
+  console, and nothing is claimed or changed. Launch without the off value to
+  turn them on again.
+- Recipes (built-in and saved) do not need the setting and do not need the
+  headless service: Preview on canvas is itself the explicit action for that
+  one resolved program. Ask AI agent scripts and the headless service's
+  `script` tool follow the same `CRTALO_SCRIPT` setting; see
   docs/features/scoped.md. Settings → Scripting & Automation shows the
-  copyable opt-in instructions, which never enable anything by being copied.)
+  copyable instructions, which never change anything by being copied.
 
 ## Scopes: selection, region, whole
 

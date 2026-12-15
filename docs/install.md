@@ -167,13 +167,13 @@ Install it:
 crtalo update
 ```
 
-You can also choose **Settings > Check for updates** in the app. Crtalo also checks once a day when it opens, and again the first time it opens after an install or update; turn that off with the switch in Settings. It never installs anything without you.
+You can also choose **Settings > Check for updates** in the app. Crtalo also checks once a day when it opens, and again the first time it opens after an install or update; turn that off with the switch in Settings. An open window also checks again every six hours, quietly: a newer version only shows a pill in the top bar, and the Updates dialog never opens over a drawing. It never installs anything without you.
 
 What an update does:
 
 1. Finds the new version. A **stable** install takes the newest published release that has a package for your system, so a version is not offered until its release is up. Edge and checkout installs use the newest release tag, and its signature must match `release/allowed_signers`. Only code signed by a listed key is accepted.
 2. Gets the new version. Since 0.2.1, a **stable** install downloads the prebuilt archive for your platform and verifies its SHA-256 against `SHA256SUMS.txt`, so updating needs no Rust and no build. Edge and checkout installs still build the tag from source in a separate folder; the first build takes a while and needs about 5 GB free.
-3. Puts the new version in place. The version you had before is kept, so you can roll back.
+3. Puts the new version in place. The version you had before is kept, so you can roll back. Each kept build is in the `versions` folder under its version and commit, such as `0.12.0-e094d0c`; on Windows and macOS it is named the same way (`versions\0.12.0-e094d0c` on Windows).
 4. Updates your settings if the new version needs a change. Before it changes anything, it saves a copy of your settings in `backups` in the data folder.
 5. Restarts the background service, if you installed it.
 6. Tells you what is left to do. Open Crtalo windows keep running the old version until you restart them, and OpenCode chats need `/reload` if the tool list changed.

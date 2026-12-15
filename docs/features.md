@@ -6,7 +6,11 @@
 
 ![The fox drawing in the dark theme](../demo/fox-dark.png)
 
-Pick a tool with a single key (full list in [Keyboard shortcuts](keyboard-shortcuts.md)). The pen draws with three brushes (pencil, ink and marker) and four hands: clean, careful, sketch and loose. Each new pen stroke records its points and timing. Crtalo does not invent pressure when the device does not give it.
+Pick a tool with a single key (full list in [Keyboard shortcuts](keyboard-shortcuts.md)). The pen draws with three brushes (pencil, ink and marker) and four hands: clean, careful, sketch and loose. Each new pen stroke records its points and timing. A verified tablet pen's pressure varies the width of pen and highlighter strokes, both while the stroke is drawn and after it is committed. A firmer press makes a Pencil stroke darker, in the canvas, in exports and in replays, and tilt widens a Pencil stroke. The **Pen pressure** switch in Settings → Drawing & input turns that off, so strokes keep the tool's uniform width. Crtalo does not invent pressure when the device does not give it.
+
+**Stroke smoothing** decides whether a freehand pen stroke is path-smoothed. Its switch in Settings → Drawing & input, and in the Pen brush flyout, sets the default for new strokes. The style panel's SMOOTHING row changes the selected freehand strokes in one undo step; off keeps the recorded points and sharp corners.
+
+**Hold to shape** is off by default. Turn it on with `Alt+Shift+G`, the Command Palette's "Toggle hold to shape", or the Pen brush flyout. After a pen stroke has been held still for about 420 ms, a dimmed ghost of the line, rectangle or ellipse it would become appears before release. Holding **Shift** at release converts it at once, even when the setting is off; holding **Alt** at release keeps the stroke freehand.
 
 The **style panel** sets stroke, fill, width, opacity, dash and fill style for new and selected elements. It has palettes, a recent-colours row and a hex field. A **My hand** calibration (Settings) measures your own handwriting from six strokes. Choose the **Mine** hand to draw with it.
 
