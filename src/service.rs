@@ -434,16 +434,15 @@ pub fn run() -> Result<(), String> {
     if port == 0 {
         return Err("Use a fixed nonzero --port".into());
     }
-    let root = argument("--data-dir")
-        .map(PathBuf::from)
-        .unwrap_or_else(data_dir);
+    let explicit_data_dir = argument("--data-dir").map(PathBuf::from);
+    let root = explicit_data_dir.clone().unwrap_or_else(data_dir);
     private_dir(&root)?;
     let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
     let import_root = argument("--import-root")
         .map(|p| canvas_api::copy_import::import_root(&p).map(Arc::new))
         .transpose()?;
     let share = crate::collab::service_host::ServiceHost::new(
-        crate::collab::links::LinkStore::at(root.clone()),
+        share_store(explicit_data_dir.as_deref()),
         crate::file_lease::Registry::user(),
         Arc::default(),
     );
@@ -491,11 +490,55 @@ pub fn run() -> Result<(), String> {
             eprintln!("Crtalo service: persistent share links are off: {e}");
         }
         let listener = tokio::net::TcpListener::from_std(listener).map_err(|e| e.to_string())?;
-        axum::serve(listener, router(state).merge(share_router(share_api)))
+        let served = axum::serve(listener, router(state).merge(share_router(share_api)))
+            .with_graceful_shutdown(shutdown_signal())
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+        // Guests are told by the closed connection, not a message, and keep retrying; each room
+        // saves and releases its drawing before the process goes.
+        share.stop(SHARE_STOP_WITHIN).await;
+        served
     })
 }
+/// The store the service serves persistent links from. It is the folder the CLI fallback, the windows
+/// and `LinkStore::default_store()` all read. Only an explicit `--data-dir` (tests, sandboxes) moves
+/// it, and then it is that folder's `share` directory, not the jobs folder.
+fn share_store(explicit_data_dir: Option<&FsPath>) -> crate::collab::links::LinkStore {
+    match explicit_data_dir {
+        Some(dir) => crate::collab::links::LinkStore::at(dir),
+        None => crate::collab::links::LinkStore::default_store(),
+    }
+}
+
+/// How long the service gives its share rooms to save and release before it exits.
+const SHARE_STOP_WITHIN: Duration = Duration::from_secs(3);
+
+/// Resolves when the service is asked to stop: SIGTERM or SIGINT on unix, Ctrl+C elsewhere.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) {
+            (Ok(mut terminate), Ok(mut interrupt)) => {
+                tokio::select! {
+                    _ = terminate.recv() => {}
+                    _ = interrupt.recv() => {}
+                }
+            }
+            _ => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
 fn router(state: Service) -> Router {
     Router::new()
         .route("/mcp", post(mcp))

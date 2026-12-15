@@ -1620,7 +1620,9 @@ mod tests {
         host_rt.state.stop_collab();
         let took = started.elapsed();
         assert!(
-            took < Duration::from_millis(200),
+            // Well under the 2 s session-end grace the old code waited on this thread, with room
+            // for a loaded test machine.
+            took < Duration::from_secs(1),
             "stopping the share waited {took:?}; the UI thread must not wait"
         );
         settle(&mut host_rt, &mut guest_rt, |g| g.state.collab.is_ended());

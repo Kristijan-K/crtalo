@@ -194,6 +194,8 @@ pub async fn serve_admitted(
     let mut path_tick = tokio::time::interval(Duration::from_secs(3));
     path_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (mut inbound_rx, reader_task) = spawn_control_reader(recv);
+    // Set when the host ended the connection with a closing message.
+    let mut ended_by_host = false;
 
     loop {
         tokio::select! {
@@ -207,9 +209,7 @@ pub async fn serve_admitted(
                 }
                 if closing {
                     let _ = send.finish();
-                    // Keep the connection open until the guest closes it, so the notice reaches it
-                    // before the endpoint shuts down (see `HostSession::stop`).
-                    let _ = tokio::time::timeout(SESSION_END_GRACE, conn.closed()).await;
+                    ended_by_host = true;
                     break;
                 }
             }
@@ -245,6 +245,11 @@ pub async fn serve_admitted(
     asset_task.abort();
     reader_task.abort();
     leave(&io, &peer.id, &own_tx);
+    // The closing message is only delivered if the connection stays open until the guest has read
+    // it. Dropping the connection now can discard it, so wait for the guest to close (or a limit).
+    if ended_by_host {
+        let _ = tokio::time::timeout(SESSION_END_GRACE, conn.closed()).await;
+    }
 }
 
 /// Forgets a peer whose connection has ended. Only the sender this connection registered is removed,
@@ -333,6 +338,16 @@ fn handle_peer_message(peer_id: &str, msg: ControlMsg, io: &RoomIo) {
             base_seq: _,
             delta,
         } => {
+            // A guest that reconnected resends an edit it never saw confirmed. Answer with the
+            // commit it already has, to that guest only, instead of applying the edit twice.
+            let known = room
+                .lock()
+                .ok()
+                .and_then(|r| r.committed_op(peer_id, &op_id));
+            if let Some(op) = known {
+                send_to_peer(peers_tx, peer_id, ControlMsg::OpCommit(op));
+                return;
+            }
             let res = room
                 .lock()
                 .map_err(|_| "Room unavailable".to_owned())

@@ -62,6 +62,7 @@ impl Default for Timing {
 #[derive(Default)]
 pub struct FailureLog {
     entries: HashMap<EndpointId, Strikes>,
+    last_prune: Option<Instant>,
 }
 
 #[derive(Clone, Copy)]
@@ -85,8 +86,24 @@ impl FailureLog {
         }
     }
 
+    /// Forgets remotes whose refusal has lifted and whose failures are older than their window. Runs
+    /// at most once a minute, so the map stays the size of the recent failures.
+    fn prune(&mut self, now: Instant) {
+        self.last_prune = Some(now);
+        self.entries.retain(|_, strikes| {
+            strikes.blocked_until.is_some_and(|until| now < until)
+                || now.duration_since(strikes.window_start) <= Duration::from_secs(60)
+        });
+    }
+
     /// Counts one failed handshake from `remote`.
     pub fn failed(&mut self, remote: EndpointId, now: Instant) {
+        if self
+            .last_prune
+            .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(60))
+        {
+            self.prune(now);
+        }
         let entry = self.entries.entry(remote).or_insert(Strikes {
             window_start: now,
             count: 0,
@@ -208,6 +225,8 @@ struct Inner {
     endpoint: Option<Endpoint>,
     accept: Option<tokio::task::JoinHandle<()>>,
     failures: FailureLog,
+    /// The task of each loaded room, so `stop` can wait for them to save and release.
+    tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
 /// The service's side of persistent links. Create one with `ServiceHost::new` inside the service's
@@ -239,6 +258,11 @@ impl Drop for ConnectionGuard {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// The home relay of an endpoint address, the hint a ticket carries. None when no relay is known.
+pub fn relay_hint(addr: Option<&iroh::EndpointAddr>) -> Option<iroh::RelayUrl> {
+    addr.and_then(|addr| addr.relay_urls().next().cloned())
 }
 
 /// Whether a link is served by the endpoint: active and not yet expired.
@@ -370,7 +394,6 @@ impl ServiceHost {
     }
 
     /// The address the endpoint is reachable at now, when it is bound (tests dial it directly).
-    #[cfg(test)]
     pub fn endpoint_addr(&self) -> Option<iroh::EndpointAddr> {
         self.inner
             .lock()
@@ -378,9 +401,19 @@ impl ServiceHost {
             .and_then(|inner| inner.endpoint.as_ref().map(Endpoint::addr))
     }
 
-    /// The `crtalo://join/` link for a record (version 2, no addresses).
+    /// The `crtalo://join/` link for a record (version 2, no IP addresses). It names the endpoint's
+    /// home relay when the endpoint is bound and one is known; the link is valid without it.
     pub fn ticket(&self, record: &LinkRecord) -> Result<String, String> {
-        Ok(record.ticket(self.endpoint_id()?, None))
+        self.ticket_with(record, relay_hint(self.endpoint_addr().as_ref()))
+    }
+
+    /// The link for a record with `relay` as its hint.
+    pub fn ticket_with(
+        &self,
+        record: &LinkRecord,
+        relay: Option<iroh::RelayUrl>,
+    ) -> Result<String, String> {
+        Ok(record.ticket(self.endpoint_id()?, relay))
     }
 
     /// Every link with its status and who is connected.
@@ -523,28 +556,41 @@ impl ServiceHost {
         paused
     }
 
-    /// Stops serving: closes the endpoint, which ends every connection, and unloads each room (its
-    /// last changes are saved and its lease released). Tests use it to restart a service.
-    #[cfg(test)]
-    pub async fn shutdown(self: &Arc<Self>) {
-        let (endpoint, accept, rooms) = {
+    /// Stops the service's side of links, within `within`. The endpoint closes without a
+    /// `SessionEnded`, so guests see the connection drop and keep retrying. Each loaded room then
+    /// saves what changed, releases its drawing's lease and leaves. Used by the service on
+    /// SIGTERM, SIGINT and Ctrl+C, and by tests.
+    pub async fn stop(self: &Arc<Self>, within: Duration) {
+        let deadline = tokio::time::Instant::now() + within;
+        // The lock is released before the first await.
+        let (endpoint, accept, rooms, tasks) = {
             let Ok(mut inner) = self.inner.lock() else {
                 return;
             };
-            let rooms: Vec<Arc<LiveRoom>> = inner.rooms.values().cloned().collect();
-            for room in &rooms {
-                room.closing.store(true, Ordering::SeqCst);
-                room.stop.notify_one();
-            }
-            (inner.endpoint.take(), inner.accept.take(), rooms)
+            (
+                inner.endpoint.take(),
+                inner.accept.take(),
+                inner
+                    .rooms
+                    .values()
+                    .cloned()
+                    .collect::<Vec<Arc<LiveRoom>>>(),
+                std::mem::take(&mut inner.tasks),
+            )
         };
         if let Some(accept) = accept {
             accept.abort();
         }
         if let Some(endpoint) = endpoint {
-            endpoint.close().await;
+            let _ = tokio::time::timeout_at(deadline, endpoint.close()).await;
         }
-        let _ = rooms;
+        for room in &rooms {
+            room.closing.store(true, Ordering::SeqCst);
+            room.stop.notify_one();
+        }
+        for task in tasks {
+            let _ = tokio::time::timeout_at(deadline, task).await;
+        }
     }
 
     /// Removes one guest from a link's room. The guest is told it was removed by the owner.
@@ -625,13 +671,14 @@ impl ServiceHost {
             stop: Notify::new(),
         });
         inner.rooms.insert(record.id.clone(), Arc::clone(&live));
-        tokio::spawn(run_room(
+        inner.tasks.retain(|task| !task.is_finished());
+        inner.tasks.push(tokio::spawn(run_room(
             Arc::clone(self),
             Arc::clone(&live),
             persistence,
             lease,
             self.timing,
-        ));
+        )));
         Ok(Seat { live })
     }
 

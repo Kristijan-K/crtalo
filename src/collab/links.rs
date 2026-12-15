@@ -185,6 +185,11 @@ impl LinkStore {
         Self { root: root.into() }
     }
 
+    /// The folder this store keeps its `share` folder in.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// The store under the Crtalo data folder.
     pub fn default_store() -> Self {
         Self::at(crate::paths::data_dir())

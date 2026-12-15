@@ -67,6 +67,9 @@ already free of I/O.
 6. **Agents cannot mint, resume or widen links.** A link is a credential that opens the owner's
    computer to others. Scripts may list links (read-only) and see who is connected; creating,
    resuming, rotating or switching to *Can edit* needs a person in the app or the CLI.
+   The guard is the script surface: no script function creates, resumes, rotates or widens a link
+   (a test checks the function lists). The HTTP API is owner-local: it takes the service token, the
+   same file the owner's own tools use, so any process that can read that file is already the owner.
 
 ## 4. The link
 
@@ -126,6 +129,9 @@ share/
 - The secret itself is kept (not only a hash) so **Copy link** works at any time. The file is as
   sensitive as `~/.config/crtalo/service-token` and is protected the same way.
 - `owner_secret` never leaves the machine; the owner's window proves itself with it (§6).
+- The service serves links from the same `share/` folder as `LinkStore::default_store()` (the data
+  folder the CLI fallback and the windows read). Only an explicit `--data-dir`, for sandboxes and
+  tests, moves it, to that folder's `share/`. The jobs folder is never used for links.
 - `drawing` is the canonical path. If the file is missing or moved, the link shows **Drawing
   missing** and guests are refused with "The shared drawing is not available" until the owner
   re-points or revokes it.

@@ -1,6 +1,6 @@
 //! The loopback share API, over a real loopback socket: the token is required, and a browser's
 //! Origin is refused. Each test keeps its own folders and never touches the real data folder.
-use super::{ShareApi, share_router};
+use super::{ShareApi, share_router, share_store};
 use crate::collab::links::LinkStore;
 use crate::collab::service_host::ServiceHost;
 use crate::file_lease::Registry;
@@ -8,6 +8,7 @@ use crate::persistence;
 use crate::scene::Document;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
+use std::path::Path as FsPath;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -141,7 +142,7 @@ async fn the_share_api_requires_the_service_token_and_refuses_a_browser_origin()
             .0,
         200
     );
-    api.host.shutdown().await;
+    api.host.stop(std::time::Duration::from_secs(3)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -234,7 +235,7 @@ async fn the_share_api_creates_finds_pauses_and_revokes_a_link_without_showing_s
     .await;
     let remaining: Value = serde_json::from_str(&after).unwrap();
     assert_eq!(remaining["links"].as_array().unwrap().len(), 0, "{after}");
-    api.host.shutdown().await;
+    api.host.stop(std::time::Duration::from_secs(3)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -277,5 +278,41 @@ async fn the_share_api_refuses_a_bad_access_word_and_a_bad_state() {
     )
     .await;
     assert_eq!(status, 400);
-    api.host.shutdown().await;
+    api.host.stop(std::time::Duration::from_secs(3)).await;
+}
+
+/// The script surface is where a program can reach the service. No function there creates,
+/// resumes, rotates, renews or widens a link: those stay with the owner's HTTP API, which takes the
+/// service token (decision 6 in docs/next/persistent-share-links.md).
+#[test]
+fn the_script_surface_has_no_share_link_function() {
+    use crate::canvas_api::registry::{SCRIPT_FUNCTIONS, SERVICE_FUNCTIONS};
+    let names = SCRIPT_FUNCTIONS
+        .iter()
+        .map(|f| f.name)
+        .chain(SERVICE_FUNCTIONS.iter().map(|f| f.js));
+    for name in names {
+        let lower = name.to_ascii_lowercase();
+        assert!(
+            !lower.contains("share") && !lower.contains("link"),
+            "{name} would give a script a share link; links are made only over the owner's API"
+        );
+    }
+}
+
+/// The service must read the links every other part reads. A store moved away from the data folder
+/// (the bug this guards) would serve nothing that the CLI fallback or a window wrote.
+#[test]
+fn the_service_serves_the_links_the_cli_and_the_windows_use() {
+    use crate::collab::links::LinkStore;
+    assert_eq!(
+        share_store(None).root(),
+        LinkStore::default_store().root(),
+        "no --data-dir: the service and the CLI share one folder"
+    );
+    assert_eq!(
+        share_store(Some(FsPath::new("/sandbox/data"))).root(),
+        FsPath::new("/sandbox/data"),
+        "an explicit --data-dir moves the store (sandboxes and tests only)"
+    );
 }

@@ -1,11 +1,12 @@
 //! In-process tests for the service's persistent rooms. Each one uses its own temporary folder and
 //! its own endpoints; none touches the real data folder or the running service.
+use crate::collab::JoinTicket;
 use crate::collab::client::{ClientEvent, Dial, GuestSession};
 use crate::collab::links::{Lifetime, LinkRecord, LinkState, LinkStore};
 use crate::collab::protocol::{
     ControlMsg, MAX_CONTROL_BYTES, STREAM_CONTROL, read_json, write_json,
 };
-use crate::collab::service_host::{ServiceHost, Timing};
+use crate::collab::service_host::{FailureLog, ServiceHost, Timing, relay_hint};
 use crate::collab::{ALPN, AccessMode, PROTOCOL_VERSION, SyncDelta, unix_now_ms};
 use crate::file_lease::{Holder, Registry};
 use crate::persistence;
@@ -13,7 +14,10 @@ use crate::scene::{Document, Element, KNOWN_FEATURES};
 use iroh::{Endpoint, EndpointAddr, endpoint::presets};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// How long a test gives `stop` to finish.
+const STOP_WITHIN: Duration = Duration::from_secs(3);
 
 /// A link test's own folders, removed when the test ends.
 struct Fixture {
@@ -63,6 +67,16 @@ impl Fixture {
 
     fn host(&self) -> Arc<ServiceHost> {
         self.host_with(self.store.clone(), self.registry.clone())
+    }
+
+    /// A host whose room saves on `tick` and unloads after `unload_after`.
+    fn host_timed(&self, tick: Duration, unload_after: Duration) -> Arc<ServiceHost> {
+        ServiceHost::with_timing(
+            self.store.clone(),
+            self.registry.clone(),
+            Arc::default(),
+            Timing { unload_after, tick },
+        )
     }
 
     fn host_with(&self, store: LinkStore, registry: Registry) -> Arc<ServiceHost> {
@@ -234,7 +248,7 @@ async fn a_minted_link_joins_and_serves_the_saved_drawing() {
         "the saved shape arrives"
     );
     ana.disconnect();
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -270,7 +284,7 @@ async fn a_guest_edit_is_in_the_file_after_the_room_unloads() {
         saved.elements.iter().any(|e| e.id == "guest-edit"),
         "the edit is saved"
     );
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -303,7 +317,7 @@ async fn the_same_link_joins_a_restarted_service_with_the_saved_drawing() {
         .is_some()
     );
     ana.disconnect();
-    first.shutdown().await;
+    first.stop(STOP_WITHIN).await;
     eventually("the first service lets go of the drawing", || {
         first.live_room(&record.id).is_none()
     })
@@ -323,7 +337,7 @@ async fn the_same_link_joins_a_restarted_service_with_the_saved_drawing() {
     let doc = snapshot.expect("the whole drawing");
     assert!(doc.elements.iter().any(|e| e.id == "before-restart"));
     again.disconnect();
-    second.shutdown().await;
+    second.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -349,7 +363,7 @@ async fn revoking_a_link_drops_its_connected_guest_with_link_revoked() {
     );
     assert!(fixture.store.get(&record.id).is_err(), "the record is gone");
     ana.disconnect();
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -376,7 +390,7 @@ async fn a_paused_record_is_refused_at_the_next_hello() {
         Some("Link paused"),
         "{reply:?}"
     );
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -404,7 +418,7 @@ async fn an_expired_link_is_refused() {
         Some("Link expired"),
         "{reply:?}"
     );
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -431,7 +445,7 @@ async fn a_link_that_expires_while_guests_are_in_it_ends_them() {
         matches!(ended, Some(ClientEvent::SessionEnded { reason }) if reason == "Link expired")
     );
     ana.disconnect();
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -457,7 +471,7 @@ async fn a_wrong_secret_is_refused_and_repeated_failures_are_refused_without_a_r
         !matches!(sixth, Ok(ControlMsg::Welcome { .. })) && rejected_reason(&sixth).is_none(),
         "the sixth handshake is refused without a reply: {sixth:?}"
     );
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -480,7 +494,7 @@ async fn a_full_room_refuses_another_guest() {
     assert!(matches!(refused, Some(ClientEvent::Rejected { reason }) if reason == "Room is full"));
     ana.disconnect();
     ben.disconnect();
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -506,7 +520,7 @@ async fn a_window_holding_the_drawing_refuses_guests_until_it_lets_go() {
     drop(window);
     let free = raw_hello(&ep, addr, hello(&record.id, record.secret, None)).await;
     assert!(matches!(free, Ok(ControlMsg::Welcome { .. })), "{free:?}");
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -539,7 +553,7 @@ async fn a_paused_link_keeps_a_connected_guest_retrying_until_it_resumes() {
         Some(ClientEvent::Connected { .. })
     ));
     ana.disconnect();
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -609,7 +623,7 @@ async fn only_the_owner_may_change_access_or_kick() {
     boss.disconnect();
     ana.disconnect();
     ben.disconnect();
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -629,7 +643,7 @@ async fn an_unused_service_binds_nothing_and_a_link_binds_it() {
         host.endpoint_addr().is_none(),
         "revoking the last link unbinds it"
     );
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -660,7 +674,7 @@ async fn joins_are_logged_with_the_guest_and_the_time() {
     let fields: Vec<&str> = line.split('\t').collect();
     assert_eq!(fields.len(), 4, "time, name, endpoint and route: {line}");
     assert_eq!(fields[1], "Ana Tab", "tabs in a name are replaced");
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -764,7 +778,7 @@ async fn large_edits_arrive_in_both_directions_while_cursors_move_on_a_service_r
     }
     boss.disconnect();
     ana.disconnect();
-    host.shutdown().await;
+    host.stop(STOP_WITHIN).await;
 
     assert!(!dropped, "the link stayed up");
     assert_eq!(owner_got.len(), OPS, "the owner received every guest edit");
@@ -807,4 +821,230 @@ fn repeated_failed_handshakes_block_a_remote_for_ten_minutes() {
         slow.failed(other, start + Duration::from_secs(i * 61));
     }
     assert!(!slow.blocked(other, start + Duration::from_secs(700)));
+}
+
+/// The edit as a delta from an empty drawing, with one shape.
+fn shape_delta(id: &str) -> SyncDelta {
+    SyncDelta::between(
+        &Document::default(),
+        &Document {
+            elements: vec![shape(id)],
+            ..Default::default()
+        },
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stopping_the_service_saves_an_unsaved_edit_and_gives_the_drawing_back() {
+    let fixture = Fixture::new("stop");
+    let record = fixture.link(8);
+    // The room would save only once a minute, so the edit below is unsaved when the stop comes.
+    let host = fixture.host_timed(Duration::from_secs(60), Duration::from_secs(60));
+    host.start().await.unwrap();
+    let mut ana = guest(&host, &record, "Ana");
+    assert!(matches!(
+        connected(&ana).await,
+        Some(ClientEvent::Connected { .. })
+    ));
+    ana.send(ControlMsg::OpSubmit {
+        op_id: "unsaved-op".into(),
+        base_seq: 0,
+        delta: shape_delta("unsaved"),
+    });
+    assert!(
+        next_event(&ana, Duration::from_secs(10), |e| {
+            matches!(e, ClientEvent::OpCommit(op) if op.op_id == "unsaved-op")
+        })
+        .await
+        .is_some()
+    );
+
+    let (before, _) = persistence::load(&fixture.drawing).unwrap();
+    assert!(
+        !before.elements.iter().any(|e| e.id == "unsaved"),
+        "not saved yet"
+    );
+    assert!(
+        fixture.registry.current(&fixture.drawing).is_some(),
+        "the service holds the drawing"
+    );
+
+    host.stop(STOP_WITHIN).await;
+
+    let (saved, _) = persistence::load(&fixture.drawing).unwrap();
+    assert!(
+        saved.elements.iter().any(|e| e.id == "unsaved"),
+        "the edit is in the file"
+    );
+    assert!(
+        fixture.registry.current(&fixture.drawing).is_none(),
+        "the lease is released"
+    );
+    ana.disconnect();
+}
+
+/// Opens a guest's control stream on a persistent link and reads its Welcome.
+async fn open_session(
+    ep: &Endpoint,
+    addr: EndpointAddr,
+    record: &LinkRecord,
+    peer_id: &str,
+    last_seq: Option<u64>,
+) -> (
+    iroh::endpoint::Connection,
+    iroh::endpoint::SendStream,
+    iroh::endpoint::RecvStream,
+) {
+    let conn = ep
+        .connect(addr, ALPN)
+        .await
+        .expect("the service accepts the connection");
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    send.write_all(&[STREAM_CONTROL]).await.unwrap();
+    let hello = ControlMsg::Hello {
+        protocol_ver: PROTOCOL_VERSION,
+        secret: [0; 16],
+        peer_id: peer_id.into(),
+        name: "Ana".into(),
+        known_features: KNOWN_FEATURES.iter().map(|s| (*s).to_owned()).collect(),
+        last_seq,
+        link: Some(record.id.clone()),
+        owner_proof: None,
+        secret32: Some(record.secret),
+    };
+    write_json(&mut send, &hello, MAX_CONTROL_BYTES)
+        .await
+        .unwrap();
+    let reply = read_json::<ControlMsg>(&mut recv, MAX_CONTROL_BYTES)
+        .await
+        .unwrap();
+    assert!(matches!(reply, ControlMsg::Welcome { .. }), "{reply:?}");
+    (conn, send, recv)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resent_edit_lands_once_when_the_connection_dropped_before_the_host_confirmed() {
+    let fixture = Fixture::new("resend");
+    let record = fixture.link(8);
+    // The room stays loaded between the two connections, so the resend meets the same room.
+    let host = fixture.host_timed(Duration::from_millis(50), Duration::from_secs(60));
+    host.start().await.unwrap();
+    let addr = host.endpoint_addr().unwrap();
+    let ep = client_endpoint().await;
+    let edit = OpSubmitBody {
+        op_id: "edit-1".into(),
+        delta: shape_delta("dropped-edit"),
+    };
+
+    // The guest sends its edit, and the connection drops before any confirmation arrives.
+    let (conn, mut send, _recv) = open_session(&ep, addr.clone(), &record, "peer-ana", None).await;
+    write_json(
+        &mut send,
+        &ControlMsg::OpSubmit {
+            op_id: edit.op_id.clone(),
+            base_seq: 0,
+            delta: edit.delta.clone(),
+        },
+        MAX_CONTROL_BYTES,
+    )
+    .await
+    .unwrap();
+    conn.close(0u32.into(), b"dropped");
+
+    // It reconnects and resends the edit it never saw confirmed, under the same op id.
+    let (conn2, mut send2, mut recv2) = open_session(&ep, addr, &record, "peer-ana", Some(0)).await;
+    write_json(
+        &mut send2,
+        &ControlMsg::OpSubmit {
+            op_id: edit.op_id.clone(),
+            base_seq: 0,
+            delta: edit.delta.clone(),
+        },
+        MAX_CONTROL_BYTES,
+    )
+    .await
+    .unwrap();
+    let confirmed = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match read_json::<ControlMsg>(&mut recv2, MAX_CONTROL_BYTES).await {
+                Ok(ControlMsg::OpCommit(op)) if op.op_id == "edit-1" => return op,
+                Ok(_) => continue,
+                Err(e) => panic!("the connection ended before the confirmation: {e}"),
+            }
+        }
+    })
+    .await
+    .expect("the resent edit is confirmed");
+    assert_eq!(confirmed.op_id, "edit-1");
+
+    // A second commit would show up within a few room ticks; give it time to appear.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let live = host.live_room(&record.id).expect("the room is loaded");
+    {
+        let room = live.io.room.lock().unwrap();
+        let commits = room.catchup_since(Some(0)).1;
+        assert_eq!(commits.len(), 1, "the edit was committed once: {commits:?}");
+        assert_eq!(room.seq, 1);
+        assert_eq!(
+            room.doc
+                .elements
+                .iter()
+                .filter(|e| e.id == "dropped-edit")
+                .count(),
+            1,
+            "the shape is in the drawing once"
+        );
+    }
+    drop(live);
+    conn2.close(0u32.into(), b"done");
+    host.stop(STOP_WITHIN).await;
+}
+
+struct OpSubmitBody {
+    op_id: String,
+    delta: SyncDelta,
+}
+
+#[test]
+fn a_ticket_carries_the_relay_hint_when_one_is_known_and_is_valid_without() {
+    let fixture = Fixture::new("relay");
+    let host = fixture.host();
+    let record = fixture.link(8);
+    let relay: iroh::RelayUrl = "https://relay.example.invalid./".parse().unwrap();
+
+    let with = host.ticket_with(&record, Some(relay.clone())).unwrap();
+    match JoinTicket::decode(&with).unwrap() {
+        JoinTicket::Persistent(ticket) => assert_eq!(ticket.relay, Some(relay.clone())),
+        other => panic!("a persistent link: {other:?}"),
+    }
+    let without = host.ticket_with(&record, None).unwrap();
+    match JoinTicket::decode(&without).unwrap() {
+        JoinTicket::Persistent(ticket) => assert_eq!(ticket.relay, None),
+        other => panic!("a persistent link: {other:?}"),
+    }
+
+    // The hint comes from the bound endpoint's address; the plumbing takes it from there.
+    let id = host.endpoint_id().unwrap();
+    let addressed = iroh::EndpointAddr::new(id).with_relay_url(relay.clone());
+    assert_eq!(relay_hint(Some(&addressed)), Some(relay));
+    assert_eq!(relay_hint(Some(&iroh::EndpointAddr::new(id))), None);
+    assert_eq!(relay_hint(None), None);
+}
+
+#[test]
+fn the_failure_log_forgets_remotes_whose_window_has_passed() {
+    let start = Instant::now();
+    let mut log = FailureLog::default();
+    for _ in 0..50 {
+        log.failed(iroh::SecretKey::generate().public(), start);
+    }
+    assert_eq!(log.entries.len(), 50);
+    let later = iroh::SecretKey::generate().public();
+    log.failed(later, start + Duration::from_secs(61));
+    assert_eq!(
+        log.entries.len(),
+        1,
+        "the single failures from a minute ago are pruned"
+    );
+    assert!(log.entries.contains_key(&later));
 }

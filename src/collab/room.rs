@@ -221,6 +221,16 @@ impl HostRoom {
         self.commit_delta(author_id, op_id, delta)
     }
 
+    /// The commit a peer's op id already has, if the room still remembers it. A resent edit is
+    /// answered with this commit instead of being applied again.
+    pub fn committed_op(&self, author_id: &str, op_id: &str) -> Option<CommittedOp> {
+        self.op_log
+            .iter()
+            .rev()
+            .find(|op| op.op_id == op_id && op.author_id == author_id)
+            .cloned()
+    }
+
     fn commit_delta(
         &mut self,
         author_id: &str,
