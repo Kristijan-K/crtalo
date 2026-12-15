@@ -12,16 +12,32 @@ use super::persistence::{
     write_preview, write_review,
 };
 use super::service_calls;
-use crate::canvas_api::{Draft, Host, Picture, ToolResult, live, script, script_limits};
+use crate::canvas_api::{
+    Draft, Host, Picture, ToolResult, live, script, script_args, script_limits,
+};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
+/// The refusal for a drawing id that names no drawing: how to open one, and how to find the ones there are.
+fn unknown_drawing(id: &str, error: String) -> Value {
+    if error != "Unknown drawing" {
+        return failure(error);
+    }
+    failure(format!(
+        "Unknown drawing '{id}'. To open or create a drawing, call script without id: {{code: \"return crtalo.open({{...}})\"}}; then use the id it returns. To find the drawings that exist, call script without id: {{code: \"return crtalo.list()\"}}."
+    ))
+}
+
 /// The `script` tool. Its arguments route it: `cancel` stops a background run; no drawing `id` is a
 /// service-level run (service_calls.rs); an `id` is a drawing run, which is one program, one transaction
 /// and one save, or with `background: true` a background job (script_jobs.rs). Off unless CRTALO_SCRIPT is
 /// on (docs/next/script-tool.md).
 pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Value, Value> {
+    // A placeholder for an optional field is absent here, once, so every route below sees the same arguments
+    // (script_args.rs).
+    let normalised = script_args::normalise(args);
+    let args = &normalised;
     // `script {resume: run, answer}` continues a run that paused at crtalo.ask; it names no drawing and no program
     // (pause.rs).
     if args.get("resume").is_some_and(|value| !value.is_null()) {
@@ -115,6 +131,10 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
             }
         };
     }
+    // An id that names no drawing (and no open window) is refused here, with the way to open or find one.
+    if let Err(error) = dir(s, &id) {
+        return Err(unknown_drawing(&id, error));
+    }
     // Applying a preview through the script tool (the one tool every client has, so
     // apply_preview is a program call too): the token binds the revision, and nothing runs again.
     if let Some(token) = rest
@@ -205,7 +225,7 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
         Some(_) => return Err(failure("clear must be a list such as [\"memory\"]")),
     }
     let clear_library = clear.iter().any(|c| c == "library");
-    // A library given here replaces the drawing's; "" clears it. With a library, code may be left out.
+    // A library given here replaces the drawing's; clear: ["library"] drops it. With a library, code may be left out.
     let library = match rest.get("library") {
         None | Some(Value::Null) => None,
         Some(Value::String(text)) if text.chars().count() <= script::MAX_LIBRARY => {

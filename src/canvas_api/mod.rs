@@ -41,6 +41,7 @@ pub mod scenes;
 mod schema;
 pub mod scoped_script;
 pub mod script;
+pub(crate) mod script_args;
 mod script_checks;
 mod script_graph;
 pub(crate) mod script_layout;

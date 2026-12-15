@@ -41,6 +41,8 @@ Failure:
 
 Globals: `canvas`, `layout`, `memory` and `console`, plus the JavaScript supported by psychoscript. There are no ambient timers, network, files or external imports. Drawing tools retain their own documented capabilities (for example `place` can read an allowed image). End with `return` and a small object, for example the ids you made.
 
+Optional fields may be omitted or empty: an empty or blank string, an empty list or object, `false`, `null`, and `revision: 0` with no `id` all count as absent, so a call that fills them in runs as the call without them.
+
 ### canvas.<tool>(args)
 
 Each drawing tool is a function on `canvas`. Its arguments are the same as the MCP tool's, without `id` and `revision`. It returns the tool's result, the same JSON the tool returns. A tool error throws `Error("<tool>: <message>")`.
@@ -433,7 +435,7 @@ Three kinds of script state, three lifetimes (headless drawings):
 | State | Persists between calls | Survives `reset: true` | Cleared by `clear: [...]` | On the Rust engine |
 |---|---|---|---|---|
 | Top-level declarations (`let`/`const`/`function`/`class`) | TS only, per drawing | No - a fresh session starts and a saved `library` runs again | `"declarations"` | Nothing persists; every call is fresh |
-| `library` (saved helper source) | Runs when a session is built: first call, after `reset`, when replaced, and on every Rust call | Yes - it reruns | `"library"`, or sending `library: ""` | Runs every call, so helpers written for it work on both engines |
+| `library` (saved helper source) | Runs when a session is built: first call, after `reset`, when replaced, and on every Rust call | Yes - it reruns | `"library"` | Runs every call, so helpers written for it work on both engines |
 | `memory` (JSON, `memory.get/set/delete/all`, at most 256 KiB) | Both engines | Yes | `"memory"` | Same |
 
 Write programs that run on either engine unless you check `engine`/`session` first: a helper needed later belongs in `library`, data in `memory`, and only TS-only convenience state in declarations. `reset: true` is exactly `clear: ["declarations"]` - it keeps `memory` and the saved `library` (which reruns). All three follow the run's checkpoint: a successful or kept run saves them, a rolled-back run saves none of them, and an error inside `library` itself (`error.in: "library"`) rolls back.
@@ -442,7 +444,7 @@ Write programs that run on either engine unless you check `engine`/`session` fir
 
 Two more things are kept with the drawing whatever the engine:
 
-- **`library`**: send `{id, revision, library: "function brick(x, y) {...}"}` (with or without `code`). It starts a fresh session and runs first; it is kept with the drawing and runs again whenever a session has to be rebuilt. Send a new `library` to replace it, `""` to clear it. An error inside the library has `error.in: "library"`.
+- **`library`**: send `{id, revision, library: "function brick(x, y) {...}"}` (with or without `code`). It starts a fresh session and runs first; it is kept with the drawing and runs again whenever a session has to be rebuilt. Send a new `library` to replace it, or `clear: ["library"]` to drop it (an empty `library` is absent, so it leaves the saved one as it is). An error inside the library has `error.in: "library"`.
 - **`memory`**: `memory.set(key, value)`, `memory.get(key)` (`null` when missing), `memory.delete(key)`, `memory.all()`. Any JSON, up to 256 KB, kept with the drawing.
 - **`clear`**: `{clear: ["memory", "library", "declarations"]}` clears those saved pieces with the run's checkpoint (a rolled-back run clears nothing, and the answer echoes `clear_persisted`). Code may be omitted for a clear-only call. A run that changes only sidecars keeps the revision. An older preview refuses to apply once its library, memory or checklist has changed since; a changed session alone does not refuse it (the drawing keeps its newer session). A paused run merges its library, memory and checklist the same way (see *Pause and ask*).
 - **Failures keep their warnings**: a failed answer carries the run's `warnings` (tagged `when: "current"` for a kept or successful run, `"historical"` for a rolled-back one) and `caught_errors` for tool errors the program caught. Every answer carries `engine_info` (engine and API versions, run and queue durations, call counts, session and memory sizes, and every budget). At most the latest six `canvas.look` pictures are retained during a run.

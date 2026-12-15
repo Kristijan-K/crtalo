@@ -824,7 +824,7 @@ The only tool the server lists. Runs a JavaScript program against one drawing, w
 | `on_error` | `keep` (default) saves a consistent checkpoint when available; `rollback` makes a failed run all-or-nothing. |
 | `reset` | `true` starts a fresh session for this drawing. |
 | `clear` | A list naming saved pieces to clear with this run's checkpoint: `"memory"`, `"library"`, `"declarations"`. Code may be omitted for a clear-only call. A rolled-back run clears nothing; the answer echoes `clear` with `clear_persisted`. |
-| `library` | JavaScript helpers stored with the drawing and run when a session is built; an empty string clears them. |
+| `library` | JavaScript helpers stored with the drawing and run when a session is built. `clear: ["library"]` drops them; an empty string is absent and changes nothing. |
 | `recipe` | The name of a saved script recipe (`crtalo.recipes.save`) to run in place of `code`: its program runs with its parameters as the global `params`. Drawing and workspace runs; not with `code`. |
 | `params` | The recipe's parameter values by name; a parameter left out takes its default. An unknown or mistyped value is refused by name before anything runs. Only with `recipe`. |
 | `preview` | `true` dry-runs the program and saves nothing (requires `on_error: "rollback"`, the preview default). The answer adds `preview_token`/`commit_id`, `added`, `modified`, `deleted`, `before_revision`, `after_revision`, `before_image` and `after_image`; `revision` stays the current one. A failed previewed run reports the error with `rolled_back: true` and no token. |

@@ -73,6 +73,9 @@ mod project_tests;
 #[path = "headless/read_revision_tests.rs"]
 mod read_revision_tests;
 #[cfg(test)]
+#[path = "headless/script_args_tests.rs"]
+mod script_args_tests;
+#[cfg(test)]
 #[path = "headless/script_jobs_tests.rs"]
 mod script_jobs_tests;
 #[cfg(test)]
