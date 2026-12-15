@@ -38,6 +38,9 @@ pub enum HostEvent {
     AssetStored,
 }
 
+/// How long a host waits for a session-end notice to reach each guest before closing its endpoint.
+const SESSION_END_GRACE: Duration = Duration::from_secs(2);
+
 pub struct HostSession {
     room: Arc<Mutex<HostRoom>>,
     peers_tx: Arc<Mutex<HashMap<String, tokio_mpsc::UnboundedSender<ControlMsg>>>>,
@@ -375,6 +378,14 @@ impl HostSession {
             },
             None,
         );
+        // The endpoint closes with the host thread, which would cut the notice off mid-send. Wait
+        // until each peer task has sent it and closed its connection (they leave the map then).
+        let deadline = std::time::Instant::now() + SESSION_END_GRACE;
+        while std::time::Instant::now() < deadline
+            && self.peers_tx.lock().is_ok_and(|map| !map.is_empty())
+        {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
@@ -694,6 +705,9 @@ async fn handle_connection(
                 }
                 if closing {
                     let _ = send.finish();
+                    // Keep the connection open until the guest closes it, so the notice reaches it
+                    // before the endpoint shuts down (see `HostSession::stop`).
+                    let _ = tokio::time::timeout(SESSION_END_GRACE, conn.closed()).await;
                     break;
                 }
             }

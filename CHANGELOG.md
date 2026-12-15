@@ -10,6 +10,14 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## Unreleased
 
+### Changed
+
+- **Live Share: a guest's window is read-only once its session ends.** When the host stops sharing or removes the guest, the window keeps its last synced drawing and refuses edits until a local copy is saved ("Session ended · Save a local copy to keep editing"). **Save local copy…** writes a separate file; while the session is live Crtalo asks whether to open that copy or stay in the session.
+
+### Fixed
+
+- **Live Share: guests receive "Host stopped sharing".** The host closed its connections before the notice had been sent, so a guest could miss it and stay on a dead session.
+
 ## [0.13.1] - 2026-12-15
 
 ### Added

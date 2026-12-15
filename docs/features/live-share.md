@@ -16,7 +16,7 @@ Hosting works in an open window only. The headless service (`crtalo --serve`) do
 
 Open **Open → External** (the **External** entry in the Open dialog's sidebar), paste the `crtalo://join/…` link, and choose **Connect**. You can add a display name that others see; it is saved in your settings. You can also start Crtalo with the link on the command line, `crtalo --join "crtalo://join/…"`.
 
-When the connection succeeds, the drawing opens in your window as a live session, with the host's current state. Your window does not write to a drawing file of its own: **Save drawing** only confirms that the session is synced. Use **Save local copy…** in the Share popover to keep a copy you can open later.
+When the connection succeeds, the drawing opens in your window as a live session, with the host's current state. Your window does not write to a drawing file of its own: **Save drawing** only confirms that the session is synced. Use **Save local copy…** in the Share popover (or **Save copy…** in the top bar) to write the drawing to a file of your own. That copy is a separate file from the shared drawing, and it is never merged back automatically. While the session is live, Crtalo asks what to do with it: **Open the local copy** leaves the session and continues in the copy as an ordinary, editable drawing, and **Stay in the live session** saves the file and leaves it alone, so you stay in the session.
 
 ## Access
 
@@ -34,7 +34,7 @@ Each participant has a colour. Their cursor is shown on the canvas, and the thin
 - **Direct P2P**: the two computers talk to each other directly.
 - **Relayed (E2EE)**: the traffic passes through a relay server, but it is encrypted end to end. See [Privacy and security](../privacy.md).
 
-The host can **Kick** a participant from the list. A kicked guest's window shows "Removed by host" and stops syncing.
+The host can **Kick** a participant from the list. A kicked guest's session ends: see [When the connection drops](#when-the-connection-drops).
 
 ## AI in a shared room
 
@@ -44,7 +44,9 @@ An AI job started in the room takes a claim on its area for everyone, as a local
 
 If a guest's connection drops, the guest's window says it is reconnecting and retries every few seconds until it connects again or the guest disconnects. On reconnection it takes the host's current state and sends again any of its edits the host had not confirmed, so an edit made just before the drop is not lost.
 
-If the host stops sharing, or quits Crtalo cleanly, every guest's window leaves the room and shows "Host stopped sharing". The drawing stays open in the guest's window as the last state it synced; it is no longer live. Use **Save local copy…** to keep it. The host's file keeps the changes the host's window had applied.
+If the host stops sharing, quits Crtalo cleanly, or removes a guest with **Kick**, that guest's session ends. The guest's window keeps the last state it synced, but it becomes **read-only**: its edits are refused, and the top bar and Share popover show "Session ended · Save a local copy to keep editing". The popover also gives the reason, "Host stopped sharing" or "Removed by host". Use **Save local copy…** to keep the drawing in a file of your own; the copy opens at once as an editable drawing, because the session has already ended. Joining another session from an ended window is refused until you have saved a local copy. The host's file keeps the changes the host's window had applied.
+
+A window that is only reconnecting after a short drop is not ended. It keeps its edits, sends them again when the connection returns, and stays editable while it waits.
 
 When a guest disconnects or leaves, the others see them leave the participant list. Their cursor and selection disappear with them.
 

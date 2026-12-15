@@ -1430,7 +1430,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Send the link only to people you want in the drawing.",
             "They paste it under Open > External and choose Connect.",
             "Everyone sees each other's cursors; edits save to your file.",
-            "In the Share popover, pick Can edit or View only, or Stop sharing.",
+            "In the Share popover, pick Can edit or View only, or Stop sharing. Guests keep their last view, read-only, and can save their own copy.",
         ],
         video: None,
     },

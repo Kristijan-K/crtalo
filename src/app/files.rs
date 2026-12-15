@@ -1112,7 +1112,7 @@ impl AppState {
         }
     }
 
-    fn read_for_open(&mut self, path: &Path) -> Result<DocumentAction, String> {
+    pub(super) fn read_for_open(&mut self, path: &Path) -> Result<DocumentAction, String> {
         // Flush before reading, including when reopening the current file.
         if let Some(p) = &self.persistence {
             p.flush()
@@ -1148,8 +1148,14 @@ impl AppState {
         {
             return self.files_error(format!("Cannot make this folder: {e}"));
         }
-        match self.save_named(path) {
-            Ok(()) => self.close_files(),
+        match self.save_named(path.clone()) {
+            Ok(()) => {
+                self.close_files();
+                // A guest's save to a new file is a local copy, a separate file from the shared one.
+                if self.collab.is_guest_window() {
+                    self.local_copy_saved(path);
+                }
+            }
             Err(e) => self.files_error(e),
         }
     }
