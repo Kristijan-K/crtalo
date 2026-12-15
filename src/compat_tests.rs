@@ -158,6 +158,7 @@ fn kitchen_sink() -> Document {
     Document {
         version: 2,
         meta: Meta {
+            lineage: None,
             stamp: None,
             title: "Kitchen sink".into(),
             grid_size: 8.0,

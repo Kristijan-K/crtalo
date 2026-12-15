@@ -390,6 +390,10 @@ pub struct Meta {
     /// drawing and in stamps saved before kinds existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stamp: Option<crate::stamps::StampMeta>,
+    /// Where this drawing came from and what was merged into it (see crate::merge). Absent for a
+    /// drawing that was never copied or merged, so older files are unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<crate::merge::lineage::Lineage>,
 }
 
 fn grid_default() -> f32 {
@@ -418,6 +422,7 @@ impl Default for Document {
         Self {
             version: VERSION,
             meta: Meta {
+                lineage: None,
                 stamp: None,
                 title: "Untitled drawing".into(),
                 grid_size: 16.0,
@@ -2114,6 +2119,7 @@ mod timeline_serde_tests {
             named_styles: Vec::new(),
             version: VERSION,
             meta: Meta {
+                lineage: None,
                 stamp: None,
                 title: String::new(),
                 grid_size: 16.0,
