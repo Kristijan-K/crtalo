@@ -1146,18 +1146,9 @@ fn tool_call(s: &Service, params: &Value, client: &str) -> Value {
         .cloned()
         .unwrap_or_else(|| json!({}));
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-    // The script-only surface answers no direct tool, whatever the client cached (see registry::direct_refusal).
-    if let Some(message) = canvas_api::registry::direct_refusal(name) {
-        return tool_error(&message);
-    }
-    if let Some(result) = staged::tool_as(s, name, &args, client) {
-        return result;
-    }
-    match name {
-        "create_drawing" => create_drawing(s, &args),
-        "get_drawing" => job_status(s, &args),
-        _ => tool_error("Unknown tool"),
-    }
+    // The one tool is `script`; every other name, cached lists included, is refused by name (see
+    // registry::direct_refusal). The job and plan functions are crtalo.create_drawing and crtalo.job.
+    staged::tool_as(s, name, &args, client)
 }
 
 /// `create_drawing`: a structured plan becomes a job. Shared by the MCP tool and `crtalo.create_drawing`.
@@ -1329,152 +1320,111 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// The compact profile advertises exactly its surface, every advertised
-    /// tool routes, a non-compact tool is refused by name (not "Unknown"),
-    /// and `tool_reference` returns the full nested schemas on demand. The
-    /// session and job tools (stamps, import_copy, create_drawing,
-    /// get_drawing, apply_preview) and inspect are part of the compact
-    /// surface, so they route directly instead of being refused: compact
-    /// clients lose no headless functionality.
+    /// The one tool list is `script`, and a direct name is refused by name (never "Unknown tool"): the
+    /// refusal names the JavaScript form of the call, and every function a direct call used to reach is
+    /// a `canvas.<tool>` or `crtalo.<fn>` inside a program.
     #[cfg(unix)]
     #[test]
-    fn the_compact_profile_routes_and_refuses_by_name_through_the_protocol() {
-        let root = scratch("registry-compact");
+    fn the_one_tool_list_is_script_and_direct_names_are_refused_by_name() {
+        let root = scratch("registry-script-only");
         let service = protocol_service(&root);
         canvas_api::script::force_enabled(Some(true));
-        canvas_api::registry::force_compact(Some(true));
-        let listed = protocol_listed(&service);
-        assert_eq!(listed.len(), 15, "{listed:?}");
-        for name in [
-            "canvas_open",
-            "import_copy",
-            "get_state",
-            "script",
-            "look",
-            "stamps",
-            "inspect",
-            "finish",
-            "export",
-            "wait",
-            "list",
-            "open_in_editor",
-            "apply_preview",
-            "create_drawing",
-            "get_drawing",
-        ] {
-            assert!(listed.iter().any(|n| n == name), "{name} in {listed:?}");
-        }
-        for name in &listed {
-            let text = protocol_call(&service, name, json!({}));
-            assert!(!text.contains("Unknown tool"), "{name}: {text}");
-        }
-        let refused = protocol_call(&service, "draw", json!({}));
-        assert!(refused.contains("compact"), "{refused}");
-        // The newly compact tools validate their own arguments instead of
-        // being refused by the compact gate.
-        for name in [
-            "stamps",
-            "import_copy",
-            "create_drawing",
-            "get_drawing",
-            "apply_preview",
-            "inspect",
-        ] {
-            let text = protocol_call(&service, name, json!({}));
-            assert!(
-                !text.contains("not offered in the compact"),
-                "{name} must route in the compact profile: {text}"
-            );
-            assert!(!text.contains("Unknown tool"), "{name}: {text}");
-        }
-        assert!(
-            protocol_call(&service, "stamps", json!({})).contains("\"stamps\""),
-            "stamps answers its list in the compact profile"
-        );
-        // tool_reference is gone from the list: the compact client reads a tool's schema inside a program.
-        let gone = protocol_call(&service, "tool_reference", json!({"names":["draw"]}));
-        assert!(gone.contains("Unknown tool"), "{gone}");
-        canvas_api::registry::force_compact(None);
-        canvas_api::script::force_enabled(None);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    /// Without scripting the compact setting cannot strand a client with no
-    /// drawing tools: the protocol falls back to the full list (direct
-    /// inspect, stamps and the job tools included, no script/tool_reference).
-    #[cfg(unix)]
-    #[test]
-    fn compact_without_scripting_falls_back_to_full_through_the_protocol() {
-        let root = scratch("registry-compact-fallback");
-        let service = protocol_service(&root);
-        canvas_api::script::force_enabled(Some(false));
-        canvas_api::registry::force_compact(Some(true));
-        let listed = protocol_listed(&service);
+        assert_eq!(protocol_listed(&service), ["script"]);
         for name in [
             "draw",
+            "canvas_open",
+            "get_drawing",
+            "create_drawing",
+            "tool_reference",
             "inspect",
             "stamps",
-            "import_copy",
-            "create_drawing",
-            "get_drawing",
-            "apply_preview",
         ] {
-            assert!(listed.iter().any(|n| n == name), "{name} in {listed:?}");
+            let text = protocol_call(&service, name, json!({}));
+            assert!(text.contains("Crtalo is script-only"), "{name}: {text}");
+            assert!(!text.contains("Unknown tool"), "{name}: {text}");
         }
-        assert!(!listed.iter().any(|n| n == "script"), "{listed:?}");
-        assert!(!listed.iter().any(|n| n == "tool_reference"), "{listed:?}");
-        assert!(listed.len() > 16, "the full list, not compact: {listed:?}");
         let draw = protocol_call(&service, "draw", json!({}));
-        assert!(!draw.contains("Unknown tool"), "{draw}");
-        assert!(
-            !draw.contains("not offered in the compact"),
-            "full fallback must not refuse by the compact gate: {draw}"
-        );
-        canvas_api::registry::force_compact(None);
+        assert!(draw.contains("canvas.draw(args)"), "{draw}");
+        let open = protocol_call(&service, "canvas_open", json!({}));
+        assert!(open.contains("crtalo.open(args)"), "{open}");
+        // The service functions answer inside `script` (a service-level run, no id).
+        let stamps: Value = serde_json::from_str(&protocol_call(
+            &service,
+            "script",
+            json!({"code": "return crtalo.stamps()"}),
+        ))
+        .unwrap();
+        assert_eq!(stamps["ok"], true, "{stamps}");
         canvas_api::script::force_enabled(None);
         let _ = fs::remove_dir_all(&root);
     }
 
-    /// In the compact profile inspect answers directly with its real
-    /// findings, drawing edits go through script, and a program reaches the
-    /// same inspector as canvas.inspect (the Rust engine binding; the TS
-    /// engine gets the same binding from the tools list sent with each run,
-    /// covered in script-engine tests).
+    /// With scripting off the one tool is still listed, and every call to it fails with the off reason.
+    /// No direct tool is offered in its place.
     #[cfg(unix)]
     #[test]
-    fn compact_inspect_reports_findings_directly_and_inside_script() {
-        let root = scratch("registry-compact-inspect");
+    fn scripting_off_still_lists_script_and_fails_every_call_with_the_reason() {
+        let root = scratch("registry-script-off");
+        let service = protocol_service(&root);
+        canvas_api::script::force_enabled(Some(false));
+        assert_eq!(protocol_listed(&service), ["script"]);
+        let text = protocol_call(&service, "script", json!({"code": "return 1"}));
+        assert!(text.contains("CRTALO_SCRIPT"), "{text}");
+        assert!(!text.contains("Unknown tool"), "{text}");
+        let draw = protocol_call(&service, "draw", json!({}));
+        assert!(draw.contains("Crtalo is script-only"), "{draw}");
+        canvas_api::script::force_enabled(None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Inspect answers inside a program with its real findings, the same report the Rust engine binding
+    /// gives; the direct `inspect` name is refused.
+    #[cfg(unix)]
+    #[test]
+    fn inspect_reports_its_findings_inside_script() {
+        let root = scratch("registry-inspect");
         let service = protocol_service(&root);
         canvas_api::script::force_enabled(Some(true));
         canvas_api::script::force_engine(Some("rust"));
-        canvas_api::registry::force_compact(Some(true));
-        let opened: Value = serde_json::from_str(&protocol_call(
+        let made: Value = serde_json::from_str(&protocol_call(
             &service,
-            "canvas_open",
-            json!({"title": "Compact inspect", "mode": "diagram"}),
+            "script",
+            json!({"code": "return crtalo.open({title: 'Inspect', mode: 'diagram'})"}),
         ))
         .unwrap();
-        let id = opened["id"].as_str().unwrap().to_owned();
+        assert_eq!(made["ok"], true, "{made}");
+        let id = made["value"]["id"].as_str().unwrap().to_owned();
+        let revision = made["value"]["revision"].clone();
         let built: Value = serde_json::from_str(&protocol_call(
             &service,
             "script",
             json!({
                 "id": id,
-                "revision": opened["revision"],
+                "revision": revision,
                 "code": "canvas.shapes({shapes:[{id:'tiny',kind:'rect',at:[40,40],box:[160,30],label:'Quarterly results',font_size:40}]})"
             }),
         ))
         .unwrap();
         assert_eq!(built["ok"], true, "{built}");
         let revision = built["revision"].clone();
-        // Direct inspect in the compact profile: the actual finding, with
-        // the suggested fix a caller applies verbatim.
-        let report: Value = serde_json::from_str(&protocol_call(
+        let direct = protocol_call(
             &service,
             "inspect",
             json!({"id": id, "codes": ["text_clipped"]}),
+        );
+        assert!(direct.contains("Crtalo is script-only"), "{direct}");
+        let scripted: Value = serde_json::from_str(&protocol_call(
+            &service,
+            "script",
+            json!({
+                "id": id,
+                "revision": revision,
+                "code": "return canvas.inspect({codes:['text_clipped']})"
+            }),
         ))
         .unwrap();
+        assert_eq!(scripted["ok"], true, "{scripted}");
+        let report = &scripted["value"];
         assert_eq!(report["summary"]["total"], 1, "{report}");
         let finding = &report["findings"][0];
         assert_eq!(finding["code"], "text_clipped", "{finding}");
@@ -1487,32 +1437,6 @@ mod tests {
         );
         assert_eq!(report["summary"]["truncated"], false, "{report}");
         assert_eq!(report["summary"]["advisory_truncated"], false, "{report}");
-        // The same inspector inside a program, arguments minus id/revision.
-        let scripted: Value = serde_json::from_str(&protocol_call(
-            &service,
-            "script",
-            json!({
-                "id": id,
-                "revision": revision,
-                "code": "return canvas.inspect({codes:['text_clipped']})"
-            }),
-        ))
-        .unwrap();
-        assert_eq!(scripted["ok"], true, "{scripted}");
-        assert_eq!(
-            scripted["value"]["summary"]["total"], 1,
-            "canvas.inspect inside script: {scripted}"
-        );
-        assert_eq!(
-            scripted["value"]["findings"][0]["code"], "text_clipped",
-            "{scripted}"
-        );
-        assert_eq!(
-            scripted["value"]["findings"][0]["ids"],
-            json!(["tiny"]),
-            "{scripted}"
-        );
-        canvas_api::registry::force_compact(None);
         canvas_api::script::force_engine(None);
         canvas_api::script::force_enabled(None);
         let _ = fs::remove_dir_all(&root);

@@ -696,10 +696,9 @@ fn run_tool(
     tool: &str,
     arguments: &Value,
 ) -> Result<Value, String> {
-    // The script-only surface: a chat's direct tool call is refused in the window too (see registry::direct_refusal).
-    if let Some(message) = super::registry::direct_refusal(tool) {
-        return Ok(json!({"result":ToolResult::error(message).to_mcp()}));
-    }
+    // The window is reached only through the headless service (`live::call`), which has already refused
+    // every direct name at the MCP boundary (registry::direct_refusal); a drawing tool it delegates here
+    // (get_state, a script run) runs as it always did.
     const GONE: &str = "That live drawing has ended; open it again to continue";
     type Snapshot = (
         Draft,

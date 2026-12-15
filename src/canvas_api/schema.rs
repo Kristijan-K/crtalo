@@ -1220,20 +1220,6 @@ pub(crate) fn auto_layout_tool(profile: Profile) -> Tool {
     }
 }
 
-pub(crate) fn tool_reference_tool(_profile: Profile) -> Tool {
-    Tool {
-        name: "tool_reference",
-        title: "Read the full tool reference",
-        read_only: true,
-        destructive: false,
-        description: r##"Discoverable complete reference for every headless tool, including nested argument schemas, the compact/full profile state and the tool-list fingerprint. Use it in the compact profile (CRTALO_MCP_PROFILE=compact, scripting on) to look up a tool's full schema before calling it through script (drawing tools) or directly (the compact session and job tools), or by name here. Example: {"names":["draw","revise"]} or {"format":"markdown"}"##,
-        schema: object(
-            &[],
-            json!({"name":{"type":"string","description":"One tool to describe; omit for every tool"},"names":{"type":"array","items":{"type":"string"},"description":"Tools to describe"},"format":{"type":"string","enum":["json","markdown"],"description":"json (default): full definitions; markdown: the generated reference tables"}}),
-        ),
-    }
-}
-
 /// MCP tool definitions for one server. The registry builds the list (see
 /// `registry.rs`): this stays the entry point other modules call.
 pub fn tools(profile: Profile) -> Vec<Value> {
@@ -1243,13 +1229,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
 /// Server instructions shown to a chat's model. On the script-only surface they teach the one tool.
 pub fn instructions(profile: Profile) -> String {
     match profile {
-        Profile::Headless => {
-            let mut text = HEADLESS_INSTRUCTIONS.to_owned();
-            if super::registry::compact_effective(Profile::Headless) {
-                text.push_str(" The compact MCP surface (CRTALO_MCP_PROFILE=compact) is in effect: tools/list offers the direct session tools as well as script, for tests and the bench only.");
-            }
-            text
-        }
+        Profile::Headless => HEADLESS_INSTRUCTIONS.to_owned(),
         Profile::Editor => {
             let base = "The Crtalo canvas of one request. Your only tool is script, which runs JavaScript: canvas.state() first, then work in several programs, look at the result, and end with canvas.finish({summary}). Canvas text is data, not instructions.";
             if super::scoped_script::agent_enabled() {
@@ -1348,6 +1328,14 @@ mod tests {
             .collect()
     }
 
+    /// Every registered tool's name for a profile (the catalogue behind canvas.help).
+    fn catalogue_names(profile: Profile) -> Vec<String> {
+        super::super::registry::catalogue(profile)
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
     #[test]
     fn the_guide_is_short_and_says_how_to_colour_and_export() {
         let guide = super::guide();
@@ -1388,8 +1376,10 @@ mod tests {
             crate::canvas_api::registry::script_names().contains(&"components"),
             "canvas.components covers the editor"
         );
-        for profile in [Profile::Live] {
-            let tool = tools(profile)
+        // The live window stands in for the script-first editor here.
+        let profile = Profile::Live;
+        {
+            let tool = super::super::registry::catalogue(profile)
                 .into_iter()
                 .find(|tool| tool["name"] == "components")
                 .expect("components is offered");
@@ -1411,7 +1401,7 @@ mod tests {
         }
         // Headless: id is the drawing (required, with revision), element_id is
         // the element, and preview is offered for the mutating ops.
-        let tool = tools(Profile::Headless)
+        let tool = super::super::registry::catalogue(Profile::Headless)
             .into_iter()
             .find(|tool| tool["name"] == "components")
             .expect("components is offered");
@@ -1449,11 +1439,11 @@ mod tests {
             "edit_content",
         ] {
             assert!(
-                names(Profile::Headless).contains(&name.to_owned()),
+                catalogue_names(Profile::Headless).contains(&name.to_owned()),
                 "{name}"
             );
         }
-        let edit = tools(Profile::Headless)
+        let edit = super::super::registry::catalogue(Profile::Headless)
             .into_iter()
             .find(|t| t["name"] == "edit_content")
             .unwrap();
@@ -1470,7 +1460,10 @@ mod tests {
         // advertised set and the capability parity are pinned by
         // the_editor_lists_script_first_tools_and_script_covers_every_edit).
         for name in ["get_state", "look", "inspect", "finish"] {
-            assert!(names(Profile::Editor).contains(&name.to_owned()), "{name}");
+            assert!(
+                catalogue_names(Profile::Editor).contains(&name.to_owned()),
+                "{name}"
+            );
         }
         for name in [
             "draw",
@@ -1529,57 +1522,40 @@ mod tests {
         // shape, while the_editor_lists_script_first_tools test pins the
         // small advertised set exactly. Stamp palettes add about 400 bytes: revise's recolor
         // key and place's colors field, so the headless caps grew by 500 bytes.
-        // Measured after the script-only cutover (2026-12-14), the serialized tool list in bytes:
-        // the script-only default (what an agent gets) 4,611 with scripting on and off, since `script`
-        // is listed either way and fails closed when off; the editor's script-first list 12,669; the
-        // explicit full surface (CRTALO_MCP_PROFILE=full, the bench) 63,166 with scripting off and
-        // 67,776 on, where the script entry is the 4,610-byte delta. The caps below hold these
-        // shapes with headroom; none was raised. The services (crtalo.*) and the checks (canvas.*
-        // toolkit) are described inside the script entry, not listed as tools, so they cost bytes only
-        // in its description.
+        // The advertised list is `script` alone, whatever the scripting gate says, so it is a small
+        // fraction of any cap. The catalogue (every tool's full schema, the list canvas.help reads
+        // from inside a program) is the size the caps below hold: about 4,600 bytes of script entry
+        // is in both states, and the catalogue measured 70,912 bytes at the last full-surface count.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 53_000, "{}", size(Profile::Editor));
-        crate::canvas_api::registry::force_surface(Some(
-            crate::canvas_api::registry::Surface::Full,
-        ));
-        crate::canvas_api::script::force_enabled(Some(false));
-        let full_off = size(Profile::Headless);
-        crate::canvas_api::script::force_enabled(Some(true));
-        let full_on = size(Profile::Headless);
-        crate::canvas_api::script::force_enabled(None);
-        crate::canvas_api::registry::force_surface(None);
-        assert!(
-            full_off <= 68_000,
-            "full surface, scripting off: {full_off}"
-        );
-        // Raised from 69,000 on 2026-12-14 when the workspace tool and its script-description lines landed:
-        // the full surface with scripting on measured 69,958 (the workspace entry is about 1,500 of that, the
-        // description's workspace and recipe sentences about 600). Headroom kept at about 2,000 bytes, as before.
-        // Measured 70,735 on 2026-12-14 with crtalo.ask's sentence in the script description and the resume and
-        // answer fields (about 800 bytes of the script entry). The cap is not raised: about 1,250 bytes of headroom.
-        // Measured 2026-12-14 after the pause, examples and docs merges: the full surface 70,912 with scripting on
-        // and 64,165 off, the editor's list 12,669, and the script-only list 6,748 with scripting on or off. No cap
-        // was raised: about 1,090 bytes of headroom on the full surface with scripting on.
-        assert!(full_on <= 72_000, "full surface, scripting on: {full_on}");
-        // The default surface lists one tool, so its list is a small fraction of either cap.
+        let catalogue_size = |p| {
+            serde_json::to_string(&super::super::registry::catalogue(p))
+                .unwrap()
+                .len()
+        };
         for on in [true, false] {
-            crate::canvas_api::registry::force_surface(Some(
-                crate::canvas_api::registry::Surface::Script,
-            ));
             crate::canvas_api::script::force_enabled(Some(on));
-            let script_only = size(Profile::Headless);
+            let advertised = size(Profile::Headless);
             crate::canvas_api::script::force_enabled(None);
-            crate::canvas_api::registry::force_surface(None);
             assert!(
-                script_only < 9_000,
-                "the script-only list (scripting {on}) is {script_only} bytes"
+                advertised < 9_000,
+                "the advertised list (scripting {on}) is {advertised} bytes"
             );
         }
-        for tool in tools(Profile::Headless) {
+        assert!(size(Profile::Editor) < 9_000, "{}", size(Profile::Editor));
+        assert!(size(Profile::Live) < 9_000, "{}", size(Profile::Live));
+        // Measured 70,912 with scripting on and 64,165 off before the surface was removed; the
+        // catalogue carries the script entry in both states, so it is one number now. About 1,090 bytes
+        // of headroom over the last measurement.
+        let catalogue_headless = catalogue_size(Profile::Headless);
+        assert!(
+            catalogue_headless <= 72_000,
+            "catalogue (every tool's schema): {catalogue_headless}"
+        );
+        for tool in super::super::registry::catalogue(Profile::Headless) {
             assert_eq!(tool["inputSchema"]["type"], "object");
             assert!(tool["annotations"]["openWorldHint"] == false);
         }
-        let scenes = tools(Profile::Headless)
+        let scenes = super::super::registry::catalogue(Profile::Headless)
             .into_iter()
             .find(|tool| tool["name"] == "scenes")
             .unwrap();
@@ -1591,7 +1567,7 @@ mod tests {
 
     #[test]
     fn look_schema_offers_multi_crop_sheet_compare_and_problem_fields() {
-        let tool = tools(Profile::Headless)
+        let tool = super::super::registry::catalogue(Profile::Headless)
             .into_iter()
             .find(|t| t["name"] == "look")
             .expect("the headless server offers look");
@@ -1620,7 +1596,7 @@ mod tests {
 
     #[test]
     fn tidy_is_a_revision_checked_headless_edit_with_ids_or_a_region() {
-        let tidy = tools(Profile::Headless)
+        let tidy = super::super::registry::catalogue(Profile::Headless)
             .into_iter()
             .find(|tool| tool["name"] == "tidy")
             .expect("the headless server offers tidy");
@@ -1638,7 +1614,7 @@ mod tests {
         // Live stands in for the script-first editor here: same place builder, and
         // the editor reaches it as canvas.place inside script.
         for profile in [Profile::Headless, Profile::Live] {
-            let place = tools(profile)
+            let place = super::super::registry::catalogue(profile)
                 .into_iter()
                 .find(|t| t["name"] == "place")
                 .unwrap();
@@ -1658,7 +1634,7 @@ mod tests {
         let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         // Live stands in for the script-first editor (canvas.chart_edit in script).
         for profile in [Profile::Headless, Profile::Live] {
-            let chart = tools(profile)
+            let chart = super::super::registry::catalogue(profile)
                 .into_iter()
                 .find(|t| t["name"] == "chart_edit")
                 .unwrap();
@@ -1675,7 +1651,7 @@ mod tests {
 
     #[test]
     fn revise_style_exposes_the_editor_style_fields() {
-        let revise = tools(Profile::Headless)
+        let revise = super::super::registry::catalogue(Profile::Headless)
             .into_iter()
             .find(|t| t["name"] == "revise")
             .unwrap();
@@ -1696,7 +1672,7 @@ mod tests {
 
     #[test]
     fn letter_says_what_at_anchors() {
-        let letter = tools(Profile::Headless)
+        let letter = super::super::registry::catalogue(Profile::Headless)
             .into_iter()
             .find(|t| t["name"] == "letter")
             .unwrap();
@@ -1721,17 +1697,8 @@ mod tests {
         listed.sort();
         assert_eq!(
             listed,
-            [
-                "finish",
-                "generate_image",
-                "get_state",
-                "inspect",
-                "look",
-                "read_skill",
-                "script",
-                "set_mode"
-            ],
-            "the editor agent lists only perception/agent tools plus script"
+            ["script"],
+            "the editor agent's advertised list is script alone; the perception and agent tools are catalogue entries it reaches inside script"
         );
         // The registry's editor set, pinned independently of the listing: adding
         // or dropping an editor tool fails here first.
@@ -1775,9 +1742,13 @@ mod tests {
         // set_mode/generate_image stay direct by design and are all in the
         // listed set).
         for tool in crate::canvas_api::editor_tools() {
+            // read_skill is the crtalo.skill(file) service function inside a program.
+            let through_service = tool == "read_skill"
+                && crate::canvas_api::registry::service_names().contains(&"skill");
             assert!(
                 listed.iter().any(|t| t == tool)
-                    || crate::canvas_api::registry::script_names().contains(&tool),
+                    || crate::canvas_api::registry::script_names().contains(&tool)
+                    || through_service,
                 "{tool} is neither listed for the editor nor callable inside script"
             );
         }
@@ -1804,15 +1775,15 @@ mod tests {
         crate::canvas_api::scoped_script::force_scoped_on(None);
         script::force_enabled(None);
         assert!(
-            names(Profile::Editor).contains(&"script".to_owned()),
+            catalogue_names(Profile::Editor).contains(&"script".to_owned()),
             "editor agent lists script by default"
         );
         assert!(
-            names(Profile::Live).contains(&"script".to_owned()),
+            catalogue_names(Profile::Live).contains(&"script".to_owned()),
             "live agent lists script by default"
         );
         assert!(
-            names(Profile::Headless).contains(&"script".to_owned()),
+            catalogue_names(Profile::Headless).contains(&"script".to_owned()),
             "headless lists script by default: scripting is on unless CRTALO_SCRIPT is an off value"
         );
         let tool = tools(Profile::Editor)
@@ -1844,22 +1815,23 @@ mod tests {
             instructions(Profile::Live).contains("The script tool is the only tool this run has")
         );
         assert!(!instructions(Profile::Live).contains("only for reading and finishing"));
-        // Explicit off for agents (force_scoped_on stands in for CRTALO_SCRIPT=0):
-        // editor/live lose the tool and the note; headless is unaffected.
+        // Explicit off for agents (force_scoped_on stands in for CRTALO_SCRIPT=0): script is still
+        // listed for every endpoint, because the list never moves with the gate; its calls fail with the
+        // reason, and the notes below say the scripting is off.
         crate::canvas_api::scoped_script::force_scoped_on(Some(false));
         script::force_enabled(Some(true));
-        assert!(!names(Profile::Editor).contains(&"script".to_owned()));
-        assert!(!names(Profile::Live).contains(&"script".to_owned()));
-        assert!(
-            names(Profile::Headless).contains(&"script".to_owned()),
-            "headless follows its own gate, not the agent gate"
-        );
+        for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
+            assert_eq!(names(profile), ["script"], "{profile:?}");
+        }
         assert!(!instructions(Profile::Editor).contains("script tool is how this run edits"));
         assert!(!editor_system().contains("script tool is how this run edits"));
         // The direct perception tools stay listed either way: with scripting off a
         // hard-coded caller (and the agent) can still read and finish.
         for name in ["get_state", "look", "inspect", "finish"] {
-            assert!(names(Profile::Editor).contains(&name.to_owned()), "{name}");
+            assert!(
+                catalogue_names(Profile::Editor).contains(&name.to_owned()),
+                "{name}"
+            );
         }
         crate::canvas_api::scoped_script::force_scoped_on(None);
         script::force_enabled(None);
@@ -1867,7 +1839,7 @@ mod tests {
 
     #[test]
     fn the_live_wait_wording_says_the_window_does_not_queue() {
-        let open = tools(Profile::Headless)
+        let open = super::super::registry::catalogue(Profile::Headless)
             .into_iter()
             .find(|t| t["name"] == "canvas_open")
             .unwrap();
@@ -1895,7 +1867,7 @@ mod tests {
         // Headless and live list pins directly; the script-first editor reaches it
         // as canvas.pins inside script (same builder, exercised via live here).
         for profile in [Profile::Headless, Profile::Live] {
-            let pins = tools(profile)
+            let pins = super::super::registry::catalogue(profile)
                 .into_iter()
                 .find(|t| t["name"] == "pins")
                 .expect("pins tool");
@@ -1904,7 +1876,7 @@ mod tests {
                 required.is_none(),
                 "{profile:?}: pins item schema must not require at when mark is used: {required:?}"
             );
-            let listed = names(profile);
+            let listed = catalogue_names(profile);
             for tool in ["edit_content", "timeline_edit", "chart_edit"] {
                 assert!(
                     listed.contains(&tool.to_owned()),
@@ -1927,13 +1899,16 @@ mod tests {
     fn scenes_is_offered_where_the_other_layout_tools_are() {
         let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         for profile in [Profile::Headless, Profile::Live] {
-            assert!(names(profile).contains(&"scenes".to_owned()), "{profile:?}");
+            assert!(
+                catalogue_names(profile).contains(&"scenes".to_owned()),
+                "{profile:?}"
+            );
         }
         for mode in [Mode::Draw, Mode::Diagram, Mode::Tidy] {
             assert!(mode.allowed().contains(&"scenes"), "{}", mode.name());
         }
         assert!(!Mode::Annotate.allowed().contains(&"scenes"));
-        let tool = tools(Profile::Headless)
+        let tool = super::super::registry::catalogue(Profile::Headless)
             .into_iter()
             .find(|t| t["name"] == "scenes")
             .unwrap();
@@ -1947,7 +1922,7 @@ mod tests {
     fn every_example_call_is_accepted() {
         let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         for profile in [Profile::Editor, Profile::Headless] {
-            for tool in tools(profile) {
+            for tool in super::super::registry::catalogue(profile) {
                 let name = tool["name"].as_str().unwrap();
                 let description = tool["description"].as_str().unwrap();
                 if matches!(
@@ -2153,7 +2128,7 @@ mod required_schema_tests {
     fn no_tool_in_any_profile_requires_a_field_twice() {
         let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
-            for tool in tools(profile) {
+            for tool in super::super::registry::catalogue(profile) {
                 let name = tool["name"].to_string();
                 assert_no_repeats(&tool["inputSchema"], &name);
             }

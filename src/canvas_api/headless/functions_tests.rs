@@ -8,7 +8,7 @@ use super::super::{Service, private_dir};
 use super::dispatch::tool;
 use super::persistence::document_path;
 use crate::canvas_api::functions_doc::{self, Group, Operation};
-use crate::canvas_api::registry::{self, Surface};
+use crate::canvas_api::registry::{self};
 use crate::canvas_api::{script, script_ts};
 use serde_json::{Value, json};
 use std::{
@@ -256,7 +256,6 @@ fn check_example(engine: &str, op: &Operation) -> Result<(), String> {
 
 #[test]
 fn every_registry_operation_is_bound_documented_and_its_example_runs() {
-    let _surface = registry::pin_surface(Surface::Script);
     // The recipes folder and the stamps folder are the user's: the examples that save into them use test folders.
     let _recipes = super::service_recipes_tests::recipes_for_test("functions-parity");
     crate::stamps::set_test_dir(Some(
@@ -354,7 +353,6 @@ fn every_registry_operation_is_bound_documented_and_its_example_runs() {
 /// The committed sheet is the generator's output. With `CRTALO_REGEN_DOCS=1` the file is rewritten instead.
 #[test]
 fn functions_md_matches_the_registry() {
-    let _surface = registry::pin_surface(Surface::Script);
     let generated = functions_doc::markdown();
     if std::env::var("CRTALO_REGEN_DOCS").as_deref() == Ok("1") {
         fs::write(sheet_path(), &generated).expect("write functions.md");

@@ -4,7 +4,6 @@
 //! run the lifecycle flow (`script::force_engine`), so the TypeScript and the Rust engine are held
 //! to the same answers.
 use super::super::Service;
-use crate::canvas_api::registry::{self, Surface};
 use crate::canvas_api::{Profile, script};
 use serde_json::{Value, json};
 use std::fs;
@@ -104,18 +103,7 @@ fn on_each_engine(body: impl Fn(&str)) {
 }
 
 #[test]
-fn the_default_surface_is_script_only_and_only_explicit_values_change_it() {
-    assert_eq!(registry::surface_of(""), Surface::Script);
-    assert_eq!(registry::surface_of("  "), Surface::Script);
-    assert_eq!(registry::surface_of("script"), Surface::Script);
-    assert_eq!(registry::surface_of("bogus"), Surface::Script);
-    assert_eq!(registry::surface_of("FULL"), Surface::Full);
-    assert_eq!(registry::surface_of(" compact "), Surface::Compact);
-}
-
-#[test]
 fn the_script_only_surface_lists_one_tool_for_every_server_and_refuses_each_other_name() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("one-tool");
     let s = service_in(&root);
     for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
@@ -148,13 +136,11 @@ fn the_script_only_surface_lists_one_tool_for_every_server_and_refuses_each_othe
         );
         assert!(text.contains(expected), "{name} names {expected}: {text}");
     }
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_disabled_script_fails_closed_and_names_the_off_value() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("off");
     let s = service_in(&root);
     script::force_enabled(Some(false));
@@ -165,34 +151,11 @@ fn a_disabled_script_fails_closed_and_names_the_off_value() {
     let direct = call(&s, "draw", json!({"id": "x", "revision": 0}));
     assert!(direct.to_string().contains("script-only"), "{direct}");
     script::force_enabled(None);
-    registry::force_surface(None);
-    let _ = fs::remove_dir_all(&root);
-}
-
-#[test]
-fn an_explicit_full_or_compact_surface_still_routes_the_direct_tools() {
-    let root = scratch("opt-in");
-    let s = service_in(&root);
-    for surface in [Surface::Full, Surface::Compact] {
-        registry::force_surface(Some(surface));
-        let names: Vec<String> = crate::canvas_api::tools(Profile::Headless)
-            .iter()
-            .map(|t| t["name"].as_str().unwrap().to_owned())
-            .collect();
-        assert!(names.len() > 1, "{surface:?}: {names:?}");
-        let refused = call(&s, "get_state", json!({"id": "missing"}));
-        assert!(
-            !refused.to_string().contains("script-only"),
-            "{surface:?} routes direct tools: {refused}"
-        );
-    }
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_service_level_run_answers_its_value_and_no_revision_on_both_engines() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("service-run");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -218,13 +181,11 @@ fn a_service_level_run_answers_its_value_and_no_revision_on_both_engines() {
         assert_eq!(answer["engine_info"]["name"], engine, "{answer}");
         assert!(answer["engine_info"]["duration_ms"].is_number(), "{answer}");
     });
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_service_level_run_takes_code_only_and_names_what_needs_a_drawing() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("service-args");
     let s = service_in(&root);
     script::force_enabled(Some(true));
@@ -247,13 +208,11 @@ fn a_service_level_run_takes_code_only_and_names_what_needs_a_drawing() {
         "{answer}"
     );
     script::force_enabled(None);
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn the_open_edit_finish_export_flow_runs_through_script_alone_on_both_engines() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("flow");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -290,13 +249,11 @@ fn the_open_edit_finish_export_flow_runs_through_script_alone_on_both_engines() 
         let listed = value_of(&s, "return crtalo.list({query: 'Flow'})");
         assert!(listed.to_string().contains(&id), "{engine}: {listed}");
     });
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn outside_effects_are_refused_inside_a_drawing_run_and_read_only_functions_are_not() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("refusal");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -347,13 +304,11 @@ fn outside_effects_are_refused_inside_a_drawing_run_and_read_only_functions_are_
             "{engine}: nothing exported in a drawing run"
         );
     });
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_program_with_no_drawing_reads_a_skill_file_through_crtalo_skill() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("skill");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -368,13 +323,11 @@ fn a_program_with_no_drawing_reads_a_skill_file_through_crtalo_skill() {
             "{engine}: {refused}"
         );
     });
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn the_capabilities_list_the_javascript_functions_not_the_old_tools() {
-    registry::force_surface(Some(Surface::Script));
     let caps =
         crate::canvas_api::registry::capabilities(Profile::Headless, crate::canvas_api::Mode::Draw);
     assert_eq!(caps["mcp"]["profile"], "script", "{caps}");
@@ -409,12 +362,10 @@ fn the_capabilities_list_the_javascript_functions_not_the_old_tools() {
             .contains(&json!("row")),
         "{caps}"
     );
-    registry::force_surface(None);
 }
 
 #[test]
 fn after_a_stale_revision_reads_still_run_and_writes_and_saves_are_refused() {
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("stale");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -488,14 +439,12 @@ fn after_a_stale_revision_reads_still_run_and_writes_and_saves_are_refused() {
             "{engine}: {missing}"
         );
     });
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_service_level_run_takes_its_own_limit_and_refuses_a_background_job_on_both_engines() {
     // timeout_ms applies to service-level runs as well as drawing runs (script_limits.rs).
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("service-limits");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -525,7 +474,6 @@ fn a_service_level_run_takes_its_own_limit_and_refuses_a_background_job_on_both_
             "{engine}: {refused}"
         );
     });
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -533,7 +481,6 @@ fn a_service_level_run_takes_its_own_limit_and_refuses_a_background_job_on_both_
 fn a_background_job_is_started_and_polled_from_a_service_level_script_alone() {
     // The script-only agent's loop: start a job with a drawing run (background: true), then poll it from
     // a service-level run with crtalo.wait, which answers the job's record once it has finished.
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("service-poll");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -574,7 +521,6 @@ fn a_background_job_is_started_and_polled_from_a_service_level_script_alone() {
             "{engine}: crtalo.job reads the same record"
         );
     });
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -582,7 +528,6 @@ fn a_background_job_is_started_and_polled_from_a_service_level_script_alone() {
 fn a_script_finish_applies_the_saved_checklist_gate_on_both_engines() {
     // canvas.finish inside a program is the same finish as the tool's: the checklist it saved
     // refuses it with spec_failed until the checks pass (finish_warnings in script_spec.rs).
-    registry::force_surface(Some(Surface::Script));
     let root = scratch("finish-gate");
     let s = service_in(&root);
     on_each_engine(|engine| {
@@ -621,6 +566,5 @@ fn a_script_finish_applies_the_saved_checklist_gate_on_both_engines() {
             "{engine}: the passing checklist still gates: {second}"
         );
     });
-    registry::force_surface(None);
     let _ = fs::remove_dir_all(&root);
 }

@@ -144,8 +144,9 @@ mod tests {
                 assert!(crate::canvas_api::registry::script_names().contains(&"diagram"));
                 assert!(crate::canvas_api::registry::script_names().contains(&"shapes"));
             } else {
-                assert!(tools.iter().any(|t| t["name"] == "diagram"));
-                let shapes = tools.iter().find(|t| t["name"] == "shapes").unwrap();
+                let all = super::super::registry::catalogue(profile);
+                assert!(all.iter().any(|t| t["name"] == "diagram"));
+                let shapes = all.iter().find(|t| t["name"] == "shapes").unwrap();
                 assert!(shapes.to_string().contains("erd_table"));
             }
             for mode in [Mode::Diagram, Mode::Tidy] {
@@ -274,7 +275,7 @@ mod tests {
             } else {
                 profile
             };
-            let schema = super::super::tools(schema_profile);
+            let schema = super::super::registry::catalogue(schema_profile);
             let shapes = schema
                 .iter()
                 .find(|t| t["name"] == "shapes")

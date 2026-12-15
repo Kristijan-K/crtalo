@@ -37,12 +37,60 @@ pub(crate) fn payload(reply: Value) -> Result<Value, String> {
         .to_owned();
     let parsed = serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!(text));
     if reply["isError"] == true {
-        return Err(match parsed.get("error").and_then(Value::as_str) {
+        let mut message = match parsed.get("error").and_then(Value::as_str) {
             Some(message) => message.to_owned(),
             None => text,
-        });
+        };
+        // A refused plan or call lists each problem; a program needs them to fix the call, so they
+        // go into the message as the canvas bindings already print them (`path: problem; ...`).
+        let details: Vec<String> = parsed
+            .get("problems")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                Some(format!(
+                    "{}: {}",
+                    p["path"].as_str()?,
+                    p["problem"].as_str()?
+                ))
+            })
+            .collect();
+        if !details.is_empty() {
+            message = format!("{message} {}", details.join("; "));
+        }
+        return Err(message);
     }
     Ok(parsed)
+}
+
+#[cfg(test)]
+mod payload_tests {
+    use super::payload;
+    use serde_json::json;
+
+    #[test]
+    fn a_refused_call_throws_its_problems_as_well_as_its_summary() {
+        let refused = json!({"isError": true, "content": [{"type": "text", "text": json!({
+            "error": "2 problems; nothing was changed. Fix all of them and send the call again.",
+            "problems": [
+                {"path": "plan.elements[1].style.stroke_colr", "problem": "unknown field; did you mean `stroke`?"},
+                {"path": "plan.title", "problem": "required"}
+            ]
+        }).to_string()}]});
+        let message = payload(refused).unwrap_err();
+        assert!(
+            message.starts_with("2 problems; nothing was changed."),
+            "{message}"
+        );
+        assert!(
+            message.contains("plan.elements[1].style.stroke_colr: unknown field"),
+            "{message}"
+        );
+        assert!(message.contains("plan.title: required"), "{message}");
+        let plain = json!({"isError": true, "content": [{"type": "text", "text": json!({"error": "no drawing"}).to_string()}]});
+        assert_eq!(payload(plain).unwrap_err(), "no drawing");
+    }
 }
 
 /// `crtalo.skill(file)` or `crtalo.skill({file})`: one reference file of the crtalo skill.

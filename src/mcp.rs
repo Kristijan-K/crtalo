@@ -345,7 +345,20 @@ pub(crate) mod tests {
         (state, rx)
     }
 
+    /// The editor endpoint lists `script` alone, so a drawing call is the same program:
+    /// `canvas.<tool>(args)` (`script` itself passes through unchanged).
+    fn as_script(name: &str, arguments: Value) -> (&'static str, Value) {
+        if name == "script" {
+            return ("script", arguments);
+        }
+        (
+            "script",
+            json!({"code": format!("return canvas.{name}({arguments})")}),
+        )
+    }
+
     pub fn params(session: &str, name: &str, arguments: Value) -> Value {
+        let (name, arguments) = as_script(name, arguments);
         json!({"name":name,"arguments":arguments,"_meta":{"ai.opencode/sessionID":session}})
     }
 
@@ -354,11 +367,13 @@ pub(crate) mod tests {
     }
 
     fn bare(name: &str, arguments: Value) -> Value {
+        let (name, arguments) = as_script(name, arguments);
         json!({"name":name,"arguments":arguments})
     }
 
     #[test]
     fn a_run_path_names_the_run_without_opencode_metadata() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let (state, rx) = state(Document::default(), Mode::Draw);
         // Another agent sends no `_meta`; the path names the run.
         let reply = call_tool_in(&state, Some("ses_own"), &bare("draw", stroke()));
@@ -382,6 +397,7 @@ pub(crate) mod tests {
     /// finished run is refused, and a request without the token is turned away.
     #[test]
     fn the_run_endpoint_answers_over_http_with_the_token_only() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let port = {
             let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
             probe.local_addr().unwrap().port()
@@ -389,12 +405,13 @@ pub(crate) mod tests {
         let (state, rx) = state(Document::default(), Mode::Draw);
         listen(state, port).unwrap();
         let client = reqwest::blocking::Client::new();
+        let (name, arguments) = as_script("draw", stroke());
         let call = |path: &str, token: &str| {
             client
                 .post(format!("http://127.0.0.1:{port}{path}"))
                 .header("authorization", format!("Bearer {token}"))
                 .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
-                    "params":{"name":"draw","arguments":stroke()}}))
+                    "params":{"name":name,"arguments":arguments}}))
                 .send()
                 .unwrap()
         };
@@ -412,6 +429,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_late_call_on_a_path_cannot_reach_a_finished_run() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let (state, rx) = state(Document::default(), Mode::Draw);
         let control = state
             .active
@@ -436,6 +454,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_path_wins_over_opencode_metadata_and_the_opencode_path_still_works() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let (state, _rx) = state(Document::default(), Mode::Draw);
         // A metadata session that is not active does not matter when the path names the run.
         let mut request = params("ses_other", "draw", stroke());
@@ -447,31 +466,34 @@ pub(crate) mod tests {
 
     #[test]
     fn authentication_comparison() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         assert!(constant_time_equal(b"abc", b"abc"));
         assert!(!constant_time_equal(b"abc", b"abd"));
         assert!(!constant_time_equal(b"abc", b"ab"));
     }
 
     #[test]
-    fn patch_requires_the_active_session_and_is_idempotent() {
+    fn the_legacy_patch_name_is_refused_on_every_session_and_stages_nothing() {
+        // canvas_apply_patch has no script form (canvas.apply_patch is not bound), so the editor endpoint
+        // refuses the name by name for every session, and nothing is staged. The handler itself is covered
+        // by canvas_api::state's tests.
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let (state, rx) = state(Document::default(), Mode::Draw);
         let patch = json!({"base_revision":3,"operation_id":"once","summary":"Add","delete_ids":[],"upsert_elements":[Element::new("rect", 100.0, 100.0)]});
-        let request = |session: &str| params(session, "canvas_apply_patch", patch.clone());
-        assert_eq!(call_tool(&state, &request("ses_other"))["isError"], true);
+        let request = |session: &str| json!({"name":"canvas_apply_patch","arguments":patch.clone(),"_meta":{"ai.opencode/sessionID":session}});
+        for session in ["ses_other", "ses_own"] {
+            let reply = call_tool(&state, &request(session));
+            assert_eq!(reply["isError"], true, "{session}: {reply}");
+            assert!(reply.to_string().contains("script-only"), "{reply}");
+        }
         assert!(rx.try_recv().is_err());
-        assert!(call_tool(&state, &request("ses_own"))["isError"].is_null());
-        assert!(rx.try_iter().any(|e| matches!(e, Event::Preview { .. })));
-        assert!(call_tool(&state, &request("ses_own"))["isError"].is_null());
-        assert!(
-            rx.try_recv().is_err(),
-            "a retry must not stage another mutation"
-        );
         let guard = state.active.lock().unwrap();
         assert!(guard.get("ses_own").unwrap().draft.base.elements.is_empty());
     }
 
     #[test]
     fn calls_accumulate_and_are_announced_in_order() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let (state, rx) = state(Document::default(), Mode::Draw);
         assert!(call_tool(&state, &params("ses_own", "draw", stroke()))["isError"].is_null());
         let events: Vec<Event> = rx.try_iter().collect();
@@ -508,6 +530,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_cancelled_run_accepts_and_announces_nothing() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let (state, rx) = state(Document::default(), Mode::Draw);
         let control = state
             .active
@@ -532,6 +555,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_late_call_of_an_earlier_turn_cannot_reach_the_next() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let (state, _rx) = state(Document::default(), Mode::Draw);
         let old = state
             .active
@@ -724,6 +748,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_paused_run_tells_the_model_to_wait_and_changes_nothing() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let (state, rx) = state(Document::default(), Mode::Draw);
         let control = state
             .active

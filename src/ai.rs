@@ -2001,6 +2001,7 @@ mod tests {
 
     #[test]
     fn finish_now_keeps_only_the_accepted_strokes_and_stops_late_calls() {
+        let _pin = crate::canvas_api::scoped_script::pin_scoped_on(true);
         let (server, rx) = crate::mcp::tests::state(Document::default(), Mode::Draw);
         let client = Client {
             settings: Settings::default(),

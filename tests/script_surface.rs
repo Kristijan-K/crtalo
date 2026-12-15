@@ -39,9 +39,14 @@ fn free_port() -> u16 {
 }
 
 /// Starts the binary as the service on the named script engine (`ts` or `rust`), with scripting at its
-/// default (no CRTALO_SCRIPT) and the script-only surface (no CRTALO_MCP_PROFILE), and waits until it
-/// answers on its port.
+/// default (no CRTALO_SCRIPT), and waits until it answers on its port.
 fn start(engine: &str) -> Service {
+    start_with(engine, &[])
+}
+
+/// [`start`] with extra environment variables (the retired CRTALO_MCP_PROFILE is set this way, to show
+/// it changes nothing).
+fn start_with(engine: &str, extra_env: &[(&str, &str)]) -> Service {
     let root =
         std::env::temp_dir().join(format!("crtalo-script-surface-{}", Uuid::new_v4().simple()));
     let data = root.join("data");
@@ -72,6 +77,7 @@ fn start(engine: &str) -> Service {
         .env("CRTALO_SCRIPT_ENGINE", engine)
         .env_remove("CRTALO_SCRIPT")
         .env_remove("CRTALO_MCP_PROFILE")
+        .envs(extra_env.iter().copied())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -170,6 +176,33 @@ fn a_drawing_is_opened_edited_finished_and_exported_through_script_alone_on_the_
 #[test]
 fn a_drawing_is_opened_edited_finished_and_exported_through_script_alone_on_the_rust_engine() {
     flow("rust");
+}
+
+/// The retired `CRTALO_MCP_PROFILE` choice is ignored: whatever it is set to, `tools/list` is `script`
+/// alone, every direct name is refused by name, and a program still draws.
+#[test]
+fn the_retired_profile_variable_is_ignored_and_the_list_stays_one_tool() {
+    for profile in ["full", "compact"] {
+        let service = start_with("rust", &[("CRTALO_MCP_PROFILE", profile)]);
+        let listed = rpc(&service, "tools/list", json!({}));
+        let names: Vec<&str> = listed["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["script"], "CRTALO_MCP_PROFILE={profile}: {listed}");
+        let (text, error) = call(&service, "draw", json!({}));
+        assert!(
+            error && text.to_string().contains("script-only"),
+            "CRTALO_MCP_PROFILE={profile}: {text}"
+        );
+        let opened = run(
+            &service,
+            json!({"code": "return crtalo.open({title: 'Profile ignored', mode: 'draw'})"}),
+        );
+        assert_eq!(opened["ok"], true, "CRTALO_MCP_PROFILE={profile}: {opened}");
+    }
 }
 
 fn flow(engine: &str) {
@@ -281,7 +314,8 @@ fn a_disabled_script_fails_closed_with_the_reason_on_a_running_service() {
         .env("XDG_STATE_HOME", root.join("state"))
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("CRTALO_SCRIPT", "off")
-        .env_remove("CRTALO_MCP_PROFILE")
+        // The retired profile choice is set on purpose: it must not change the list or the off answer.
+        .env("CRTALO_MCP_PROFILE", "compact")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

@@ -115,8 +115,8 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
             }
         };
     }
-    // Applying a preview through the script tool (for compact clients that have no
-    // apply_preview tool): the token binds the revision, and nothing runs again.
+    // Applying a preview through the script tool (the one tool every client has, so
+    // apply_preview is a program call too): the token binds the revision, and nothing runs again.
     if let Some(token) = rest
         .get("apply_preview")
         .or_else(|| rest.get("preview_token"))

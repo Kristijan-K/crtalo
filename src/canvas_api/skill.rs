@@ -277,7 +277,7 @@ pub(crate) fn program_of(arguments: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::canvas_api::{Profile, instructions, tools};
+    use crate::canvas_api::{Profile, instructions};
     use std::path::{Path, PathBuf};
 
     fn folder() -> PathBuf {
@@ -287,10 +287,8 @@ mod tests {
     /// One headless tool's definition, with scripting forced on for this thread so the script definition is
     /// listed whatever the environment says. The examples are checked against the script tool's schema.
     fn headless_tool(name: &str) -> Option<Value> {
-        let _surface =
-            crate::canvas_api::registry::pin_surface(crate::canvas_api::registry::Surface::Full);
         crate::canvas_api::script::force_enabled(Some(true));
-        let found = tools(Profile::Headless)
+        let found = crate::canvas_api::registry::catalogue(Profile::Headless)
             .into_iter()
             .find(|tool| tool["name"] == name);
         crate::canvas_api::script::force_enabled(None);
@@ -496,14 +494,12 @@ mod tests {
 
     #[test]
     fn tools_md_documents_every_tool_and_argument() {
-        let _surface =
-            crate::canvas_api::registry::pin_surface(crate::canvas_api::registry::Surface::Full);
         let doc = file("tools.md").expect("tools.md").text;
         // Check the script tool's section too, even though a default server
         // (and a plain `cargo test`) runs with scripting off: force it on
         // for this thread so its arguments are documented either way.
         crate::canvas_api::script::force_enabled(Some(true));
-        for tool in tools(Profile::Headless) {
+        for tool in crate::canvas_api::registry::catalogue(Profile::Headless) {
             let name = tool["name"].as_str().expect("tool name");
             let heading = format!("### \u{60}{name}\u{60}");
             let start = doc

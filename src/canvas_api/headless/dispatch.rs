@@ -1,4 +1,4 @@
-//! Tool dispatch: the one tool_as entry the service routes through, and the shared
+//! Tool dispatch: the one MCP route (`tool_as`, which answers `script` alone), and the shared
 //! path for tools that act on one drawing. The routing table stays here so a new tool
 //! is a one-arm change; drawing work itself lives in the sibling modules.
 
@@ -13,46 +13,21 @@ use super::script_jobs;
 use super::script_tx::script_call;
 use crate::canvas_api::{self, live, script};
 use serde_json::{Value, json};
-/// Runs one tool. `client` names the agent making the call (see `agents::holder_label`): a chat
-/// that draws in a window is labelled with it.
-///
-/// Routing is the registry's: the entry for `name` says whether the call is a
-/// drawing call, a session action, the script tool, the reference tool, or
-/// served by `service.rs` itself. A tool the compact profile does not offer
-/// is refused here, by name, rather than reaching a handler the client was
-/// never shown.
-pub(crate) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Option<Value> {
-    // On the script-only surface every name but `script` is refused by name, cached lists included.
+/// Runs one direct MCP call. The server lists one tool, `script`: every other name is refused by
+/// name, cached lists included (`registry::direct_refusal`), and `script` runs its program through
+/// `script_call`. `client` names the agent making the call (see `agents::holder_label`): a chat that
+/// draws in a window is labelled with it.
+pub(crate) fn tool_as(s: &Service, name: &str, args: &Value, client: &str) -> Value {
     if let Some(message) = canvas_api::registry::direct_refusal(name) {
-        return Some(failure(message));
+        // Plain text, as the service has always answered a refused name: the model reads the sentence.
+        return json!({"isError": true, "content": [{"type": "text", "text": message}]});
     }
-    let entry = canvas_api::registry::find(name)?;
-    if !canvas_api::registry::advertised(entry, canvas_api::Profile::Headless) {
-        return None;
+    if script::enabled() {
+        result(script_call(s, args, client))
+    } else {
+        // Fails closed with the reason: the script tool stays listed, and no direct tool is offered instead.
+        result(Err(failure(SCRIPT_OFF)))
     }
-    if canvas_api::registry::compact_effective(canvas_api::Profile::Headless) && !entry.compact {
-        return Some(result(Err(failure(format!(
-            "{name} is not offered in the compact MCP profile; call it through script as canvas.{name}(...)"
-        )))));
-    }
-    Some(match entry.headless {
-        canvas_api::registry::HeadlessRoute::Session(kind) => {
-            result(session(s, kind, args, client))
-        }
-        canvas_api::registry::HeadlessRoute::Draft => result(drawing_call(s, name, args)),
-        canvas_api::registry::HeadlessRoute::Script => {
-            if script::enabled() {
-                result(script_call(s, args, client))
-            } else {
-                // Fails closed with the reason: the script tool stays listed, and no direct tool is offered instead.
-                result(Err(failure(SCRIPT_OFF)))
-            }
-        }
-        canvas_api::registry::HeadlessRoute::Reference => result(tool_reference(args)),
-        // Served by service.rs itself, or not a headless tool at all.
-        canvas_api::registry::HeadlessRoute::Service
-        | canvas_api::registry::HeadlessRoute::None => return None,
-    })
 }
 
 /// The answer of a script call while scripting is off in this process (CRTALO_SCRIPT is an off value).
@@ -80,43 +55,31 @@ pub(super) fn session(
     }
 }
 
-/// The `tool_reference` discovery tool: the registry's full reference,
-/// optionally narrowed to the tools named.
-fn tool_reference(args: &Value) -> Result<Value, Value> {
-    let mut problems = canvas_api::Problems::default();
-    let call = canvas_api::args::Object::read(
-        args,
-        "",
-        &[("name", &[]), ("names", &[]), ("format", &[])],
-        &mut problems,
-    );
-    let mut names = call.strings("names", 100, &mut problems);
-    if let Some(one) = call.text("name", 128, &mut problems) {
-        names.push(one);
-    }
-    let markdown = call
-        .one_of(
-            "format",
-            &["json", "markdown"],
-            |f| Some(f == "markdown"),
-            &[],
-            &mut problems,
-        )
-        .unwrap_or(false);
-    if let Err(problems) = problems.check() {
-        return Err(canvas_api::ToolResult::from(problems).to_mcp());
-    }
-    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    match canvas_api::registry::reference(&name_refs, markdown) {
-        Ok(answer) => Ok(canvas_api::ToolResult::ok(answer).to_mcp()),
-        Err(error) => Err(failure(error)),
-    }
-}
-
-/// The tool entry for callers that do not say which agent they are (tests).
+/// Tests: one tool through the internal route that `canvas.<tool>` and `crtalo.<fn>` reach (the
+/// registry's session, drawing and script routes), for callers that do not say which agent they are.
+/// It does not go through the MCP refusal: the server lists `script` alone, and a test of a tool's
+/// behaviour is a test of this route.
 #[cfg(test)]
 pub(crate) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
-    tool_as(s, name, args, &crate::agents::holder_label(None, None))
+    use canvas_api::registry::HeadlessRoute;
+    let client = crate::agents::holder_label(None, None);
+    let entry = canvas_api::registry::find(name)?;
+    if !canvas_api::registry::advertised(entry, canvas_api::Profile::Headless) {
+        return None;
+    }
+    Some(match entry.headless {
+        HeadlessRoute::Session(kind) => result(session(s, kind, args, &client)),
+        HeadlessRoute::Draft => result(drawing_call(s, name, args)),
+        HeadlessRoute::Script => {
+            if script::enabled() {
+                result(script_call(s, args, &client))
+            } else {
+                result(Err(failure(SCRIPT_OFF)))
+            }
+        }
+        // Served by service.rs itself, or not a headless tool at all.
+        HeadlessRoute::Service | HeadlessRoute::None => return None,
+    })
 }
 
 pub(super) fn split_id(args: &Value) -> Result<(String, Value), Value> {
