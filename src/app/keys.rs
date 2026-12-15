@@ -166,6 +166,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::CopyChoice => s.stay_in_live_session(),
             Modal::MergeStart => s.cancel_merge(),
             Modal::DropChoice => s.cancel_dropped_drawing(),
+            Modal::ShareChoice | Modal::PersistentLink | Modal::LiveConnections => {
+                s.modal = Modal::None
+            }
             Modal::Welcome => s.welcome_skip(),
             Modal::None if s.popover.take().is_some() => {}
             Modal::None if s.merge.as_ref().is_some_and(|r| r.edit.is_some()) => {

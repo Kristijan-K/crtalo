@@ -1,6 +1,6 @@
 # Persistent share links: design
 
-**Status: phase 1, service side built (2026-12-15).** Built: the shared connection module (`src/collab/serve.rs`), the service host (`src/collab/service_host.rs`: one endpoint, lazy rooms under the `Headless` lease, admission against the record on disk, rate limits, expiry, join log), ticket v2 and the guest join path, owner `SetAccess`/`Kick`, the loopback API (§9) and the `crtalo share` CLI through it. Not yet: the owner window as a participant and the Live connections dialog (the next track), phase 2 and 3 items. Builds on Live Share as shipped in 0.13.1
+**Status: phase 1, service side built (2026-12-15).** Built: the shared connection module (`src/collab/serve.rs`), the service host (`src/collab/service_host.rs`: one endpoint, lazy rooms under the `Headless` lease, admission against the record on disk, rate limits, expiry, join log), ticket v2 and the guest join path, owner `SetAccess`/`Kick`, the loopback API (§9) and the `crtalo share` CLI through it. Also built: the Share chooser, the persistent link form, File → Live connections (with Stop all and the Allow switch), the expiry notice and Renew, and the paused and revoked guest states. The owner window as a participant (§6) and the service-down handover (§8) are built too. Phase 2 and 3 items remain. Builds on Live Share as shipped in 0.13.1
 ([features/live-share.md](../features/live-share.md), code in `src/collab/`).
 
 ## 0. In short

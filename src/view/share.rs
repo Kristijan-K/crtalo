@@ -13,12 +13,17 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         .gap(p.sp(10.0).max(6.0));
 
     let is_host = s.is_collab_host();
-    let heading = if is_host {
+    let owner = s.collab.is_owner();
+    let heading = if owner {
+        "LIVE VIA CRTALO SERVICE"
+    } else if is_host {
         "LIVE SHARE"
     } else {
         "LIVE SESSION"
     };
-    let subtitle = if is_host {
+    let subtitle = if owner {
+        "Synced with the Crtalo service · closing this window leaves the room; guests stay"
+    } else if is_host {
         if s.file.is_some() {
             "File stays saved on your PC · Zero-setup P2P"
         } else {
@@ -36,6 +41,27 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
             .child(small(p, heading))
             .child(text(subtitle).font(p.font_label()).color(p.ink).wrap()),
     );
+
+    if let Some(expiring) = s.expiring_link() {
+        let id = expiring.id.clone();
+        let line = format!(
+            "{} · {}",
+            expiring.expiry_text(crate::app::share_links::now_ms()),
+            crate::app::share_links::date_text(expiring.expires_unix_ms)
+        );
+        card = card.child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(small(p, line).grow(1.0))
+                .child(button(p, "Renew", true).key("share-renew").on_press(
+                    move |s: &mut AppState| {
+                        s.share_links_run(crate::app::share_links::LinkOp::Renew(id.clone()))
+                    },
+                )),
+        );
+    }
 
     if let Some(link) = s.collab.share_link() {
         let preview: String = if link.chars().count() > 34 {
@@ -69,7 +95,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         card = card.child(small(p, "Starting P2P endpoint…"));
     }
 
-    if is_host {
+    if is_host || owner {
         let rw = s.collab.access == AccessMode::ReadWrite;
         card = card.child(
             row()
@@ -100,7 +126,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
 
     let mut peers_col = col().w_full().gap(6.0);
     for peer in &s.collab.peers {
-        peers_col = peers_col.child(peer_row(s, peer, is_host, p));
+        peers_col = peers_col.child(peer_row(s, peer, is_host || owner, p));
     }
     card = card.child(scroll_body("share-peers-scroll", peers_col).max_h((h * 0.32).max(110.0)));
 
@@ -121,7 +147,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                 .on_press_tx(|s: &mut AppState, tx| s.save_collab_copy(tx)),
         );
         // An ended session has nothing to disconnect from; its copy is the way on.
-        if !s.collab.is_ended() {
+        if !s.collab.is_ended() && !owner {
             footer = footer.child(
                 button(p, "Disconnect", false)
                     .key("share-disconnect")
@@ -129,6 +155,11 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
             );
         }
     }
+    footer = footer.child(
+        button(p, "Manage…", false)
+            .key("share-manage")
+            .on_press(|s: &mut AppState| s.open_live_connections()),
+    );
     footer = footer.child(button(p, "Close", false).key("share-close").on_press(
         |s: &mut AppState| {
             if s.popover == Some(Popover::Share) {

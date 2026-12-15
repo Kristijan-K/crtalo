@@ -18,6 +18,7 @@ pub(crate) fn state() -> AppState {
     let (tx, rx) = mpsc::channel();
     AppState {
         updates: crate::app::updates::UpdateState::offline(),
+        share_links: crate::app::share_links::fake::quiet(),
         store: Store::new(super::document::new_drawing()).unwrap(),
         camera: crate::camera::InteractiveCamera::new(),
         tiles: crate::render::tiles::TileSource::new(),

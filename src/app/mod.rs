@@ -13,6 +13,7 @@ pub mod command_palette;
 pub mod components;
 mod document;
 pub mod jobs;
+pub mod share_links;
 pub(crate) use document::app_data;
 #[cfg(test)]
 mod compat_tests;
@@ -145,6 +146,12 @@ pub enum Modal {
     ConfirmDiscard,
     /// A local copy was saved while the live session continues: open it, or stay in the session.
     CopyChoice,
+    /// The Share chooser: a quick link or a persistent one.
+    ShareChoice,
+    /// The persistent link form: name, access, lifetime and guests.
+    PersistentLink,
+    /// File → Live connections: quick and persistent links, who is connected, and Stop all.
+    LiveConnections,
     /// The replay bar is open; the canvas shows the replay and editing is off.
     Replay,
     /// The Export dialog is open; editing is off while its options are chosen.
@@ -287,6 +294,8 @@ pub struct AppState {
     pub default_model: Option<ai::Model>,
     pub model_message: String,
     pub settings: Settings,
+    /// Persistent Live Share links: the Share chooser, the link form and Live connections.
+    pub share_links: share_links::ShareLinks,
     /// Where stamps are kept; `None` uses `stamps::dir`.
     pub stamp_dir: Option<PathBuf>,
     /// The saved stamps, as last listed.
@@ -639,6 +648,7 @@ impl AppState {
         );
         let fit_pending = fits && file.is_some();
         let mut state = Self {
+            share_links: share_links::ShareLinks::default(),
             store: Store::new(document).expect("loaded documents have already been validated"),
             camera: crate::camera::InteractiveCamera::new(),
             tiles: crate::render::tiles::TileSource::new(),
@@ -1136,6 +1146,10 @@ impl AppState {
             self.status = message;
             return false;
         }
+        if let Some(message) = self.share_links_refusal() {
+            self.status = message;
+            return false;
+        }
         // A version being previewed is read-only until the preview is closed.
         if self.versions.preview.is_some() {
             self.status = "Close the version preview to edit".into();
@@ -1248,13 +1262,18 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let theme_changed = s.theme_tick(now, tx);
     let updates = s.poll_updates(now, tx);
     let collab = s.collab_poll(tx);
+    let shares = s.share_links_poll(tx);
     let previews = s.files_poll();
     // A presentation's auto-advance clock: wakes at its deadline rather than polling. See present.rs.
     let clock = s.tick_presentation(now);
     if let Some(wait) = clock.wake {
         tx.wake_after(wait);
     }
-    let changed = s.poll(tx) || expired || presenting || theme_changed || previews || clock.changed;
+    if let Some(wait) = s.share_links_wake() {
+        tx.wake_after(wait);
+    }
+    let changed =
+        s.poll(tx) || expired || presenting || theme_changed || previews || clock.changed || shares;
     // A laser trail fades over its lifetime, so it needs frames while any point remains; the
     // trail also clears itself here once the last point is older than LASER_LIFETIME.
     s.prune_laser();

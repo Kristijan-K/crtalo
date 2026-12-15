@@ -18,6 +18,7 @@ mod layers;
 mod layoutui;
 mod lease;
 mod merge;
+mod live_connections;
 mod minimap;
 mod modal;
 #[cfg(test)]
@@ -549,6 +550,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             root = root.child(share::popover(s, &p, w, h));
         }
         _ => {}
+    }
+    if let Some(banner) = live_connections::banner(s, w, &p) {
+        root = root.child(banner);
     }
     if let Some(point) = s.context_menu {
         root = root.child(

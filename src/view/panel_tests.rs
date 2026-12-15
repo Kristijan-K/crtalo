@@ -3700,7 +3700,16 @@ fn share_button_starts_live_session_copies_link_and_opens_popover() {
     rt.use_clipboard(&clipboard);
     assert!(has(&rt, "share-toggle"));
     click(&mut rt, "share-toggle");
-    assert!(rt.state.is_collab_host(), "Share starts a HostSession");
+    assert_eq!(
+        rt.state.modal,
+        Modal::ShareChoice,
+        "Share offers the chooser first"
+    );
+    click(&mut rt, "share-choice-quick");
+    assert!(
+        rt.state.is_collab_host(),
+        "A quick link starts a HostSession"
+    );
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while std::time::Instant::now() < deadline && rt.state.collab.share_link().is_none() {
         rt.frame(0.02);
@@ -3879,6 +3888,79 @@ fn cancel_in_the_review_keeps_the_drawing() {
     );
 }
 
+// ---- Persistent links: the Share chooser, the link form and Live connections (share_links.rs). ----
+
+fn links_rt(
+    fake: &std::sync::Arc<crate::app::share_links::fake::Fake>,
+    file: Option<std::path::PathBuf>,
+) -> Runtime<AppState> {
+    let mut s = state();
+    s.share_links = crate::app::share_links::fake::state(fake);
+    s.file = file;
+    let mut rt = rt_sized(s, 1280.0, 900.0);
+    rt.poll = Some(crate::app::poll);
+    rt
+}
+
+fn saved_drawing(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "crtalo-panel-links-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.rune-canvas.json"));
+    std::fs::write(&path, b"{}").unwrap();
+    std::fs::canonicalize(&path).unwrap()
+}
+
+const DAY_MS_TEST: u64 = 24 * 60 * 60 * 1000;
+
+#[test]
+fn the_share_chooser_offers_a_quick_or_a_persistent_link() {
+    let fake = crate::app::share_links::fake::Fake::new(true, Vec::new());
+    let mut rt = links_rt(&fake, None);
+    click(&mut rt, "share-toggle");
+    assert_eq!(rt.state.modal, Modal::ShareChoice);
+    assert!(has(&rt, "share-choice-quick"));
+    assert!(has(&rt, "share-choice-persistent"));
+    click(&mut rt, "share-choice-persistent");
+    assert_eq!(rt.state.modal, Modal::PersistentLink);
+    assert!(has(&rt, "share-link-create"));
+    click(&mut rt, "share-link-cancel");
+    assert_eq!(rt.state.modal, Modal::None);
+    assert!(!rt.state.is_collab_host(), "cancelling starts nothing");
+}
+
+#[test]
+fn the_persistent_form_defaults_to_can_edit_thirty_days_and_eight_guests() {
+    let fake = crate::app::share_links::fake::Fake::new(true, Vec::new());
+    let mut rt = links_rt(&fake, None);
+    rt.update(|s, _| s.open_persistent_form());
+    rt.frame(0.02);
+    assert!(has(&rt, "share-link-rw") && has(&rt, "share-life-30") && has(&rt, "share-guests-8"));
+    assert!(!rt.state.share_links.view_only);
+    assert_eq!(rt.state.share_links.lifetime.days(), 30);
+    assert_eq!(rt.state.share_links.max_guests, 8);
+}
+
+#[test]
+fn without_the_service_the_form_offers_to_install_it_and_creates_nothing() {
+    let fake = crate::app::share_links::fake::Fake::new(false, Vec::new());
+    let file = saved_drawing("offline");
+    let mut rt = links_rt(&fake, Some(file));
+    rt.update(|s, _| s.open_persistent_form());
+    rt.frame(0.02);
+    click(&mut rt, "share-link-create");
+    assert!(
+        has(&rt, "share-service-install"),
+        "the form offers to install and start the service"
+    );
+    assert!(
+        fake.ops().is_empty(),
+        "no link is created without the service"
+    );
+}
+
 #[test]
 fn compare_shows_the_review_without_an_apply_path() {
     let (_, ours, theirs) = crate::app::merge_tests::conflicting_pair();
@@ -3889,4 +3971,169 @@ fn compare_shows_the_review_without_an_apply_path() {
     assert!(has(&rt, "merge-panel"));
     assert!(has(&rt, "merge-apply"));
     assert!(rt.state.merge.as_ref().unwrap().compare);
+}
+
+#[test]
+fn live_connections_lists_each_persistent_link_with_its_state() {
+    let file = saved_drawing("list");
+    let far = u64::MAX / 2;
+    let past = 1_000;
+    let rows = vec![
+        crate::app::share_links::fake::link(
+            "lnk_active0001",
+            &file.to_string_lossy(),
+            "active",
+            "active",
+            far,
+        ),
+        crate::app::share_links::fake::link(
+            "lnk_paused0002",
+            "/gone/paused.json",
+            "paused",
+            "paused",
+            far,
+        ),
+        crate::app::share_links::fake::link(
+            "lnk_expired003",
+            "/gone/expired.json",
+            "active",
+            "expired",
+            past,
+        ),
+        crate::app::share_links::fake::link(
+            "lnk_missing004",
+            "/gone/missing.json",
+            "active",
+            "drawing missing",
+            far,
+        ),
+    ];
+    let fake = crate::app::share_links::fake::Fake::new(true, rows);
+    let mut rt = links_rt(&fake, None);
+    click(&mut rt, "share-toggle");
+    rt.update(|s, _| s.open_live_connections());
+    rt.frame(0.02);
+    for id in [
+        "lnk_active0001",
+        "lnk_paused0002",
+        "lnk_expired003",
+        "lnk_missing004",
+    ] {
+        assert!(has(&rt, &format!("live-row-{id}")), "{id} is listed");
+    }
+    let states: Vec<&str> = rt
+        .state
+        .share_links
+        .rows
+        .iter()
+        .map(|r| r.state_text(true))
+        .collect();
+    assert_eq!(states, ["Active", "Paused", "Expired", "Drawing missing"]);
+    assert!(has(&rt, "live-allow") && has(&rt, "live-stop-all"));
+}
+
+#[test]
+fn live_connections_shows_this_windows_quick_session_above_the_links() {
+    let fake = crate::app::share_links::fake::Fake::new(true, Vec::new());
+    let mut rt = links_rt(&fake, None);
+    rt.use_clipboard(&rune::clipboard::memory());
+    rt.update(|s, tx| s.start_quick_share(tx));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < deadline && rt.state.collab.share_link().is_none() {
+        rt.frame(0.02);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    rt.update(|s, _| s.open_live_connections());
+    rt.frame(0.02);
+    assert!(has(&rt, "live-quick-stop"), "the quick session is listed");
+    rt.update(|s, _| s.stop_collab());
+}
+
+#[test]
+fn revoke_asks_for_a_second_press_before_it_revokes() {
+    let file = saved_drawing("revoke");
+    let rows = vec![crate::app::share_links::fake::link(
+        "lnk_revoke0001",
+        &file.to_string_lossy(),
+        "active",
+        "active",
+        u64::MAX / 2,
+    )];
+    let fake = crate::app::share_links::fake::Fake::new(true, rows);
+    let mut rt = links_rt(&fake, None);
+    rt.update(|s, _| s.open_live_connections());
+    rt.frame(0.02);
+    click(&mut rt, "live-revoke-lnk_revoke0001");
+    assert_eq!(
+        rt.state.share_links.confirm_revoke.as_deref(),
+        Some("lnk_revoke0001")
+    );
+    assert!(fake.ops().is_empty(), "nothing is revoked yet");
+    click(&mut rt, "live-revoke-confirm-lnk_revoke0001");
+    rt.frame(0.02);
+    assert_eq!(
+        fake.ops(),
+        vec![crate::app::share_links::LinkOp::Revoke(
+            "lnk_revoke0001".into()
+        )]
+    );
+    assert!(
+        !has(&rt, "live-row-lnk_revoke0001"),
+        "the revoked link is gone"
+    );
+}
+
+#[test]
+fn renew_is_offered_within_three_days_of_the_end_and_the_share_popover_says_so() {
+    let file = saved_drawing("renew");
+    let soon = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 2 * DAY_MS_TEST;
+    let rows = vec![crate::app::share_links::fake::link(
+        "lnk_renew00001",
+        &file.to_string_lossy(),
+        "active",
+        "active",
+        soon,
+    )];
+    let fake = crate::app::share_links::fake::Fake::new(true, rows);
+    let mut rt = links_rt(&fake, Some(file));
+    rt.frame(0.02);
+    rt.update(|s, _| s.popover = Some(crate::app::Popover::Share));
+    rt.frame(0.02);
+    assert!(has(&rt, "share-renew"), "the popover offers Renew");
+    assert!(has(&rt, "share-manage"));
+    click(&mut rt, "share-renew");
+    rt.frame(0.02);
+    assert_eq!(
+        fake.ops(),
+        vec![crate::app::share_links::LinkOp::Renew(
+            "lnk_renew00001".into()
+        )]
+    );
+}
+
+#[test]
+fn stop_all_pauses_every_link_from_the_dialog() {
+    let file = saved_drawing("stopall");
+    let rows = vec![crate::app::share_links::fake::link(
+        "lnk_stopall001",
+        &file.to_string_lossy(),
+        "active",
+        "active",
+        u64::MAX / 2,
+    )];
+    let fake = crate::app::share_links::fake::Fake::new(true, rows);
+    let mut rt = links_rt(&fake, None);
+    rt.update(|s, _| s.open_live_connections());
+    rt.frame(0.02);
+    click(&mut rt, "live-stop-all");
+    rt.frame(0.02);
+    assert!(
+        fake.ops()
+            .contains(&crate::app::share_links::LinkOp::StopAll)
+    );
+    assert_eq!(rt.state.share_links.rows[0].state_text(true), "Paused");
 }
