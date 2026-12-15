@@ -367,7 +367,7 @@ mod tests {
         // exist, and every --agent slug it names must be one that Agent::ALL has.
         const SKILL: &str = include_str!("../release/skill.md");
         // The subcommands the skill may name.
-        const SUBCOMMANDS: [&str; 10] = [
+        const SUBCOMMANDS: [&str; 11] = [
             "install",
             "update",
             "rollback",

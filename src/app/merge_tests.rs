@@ -347,6 +347,7 @@ fn ai_patch(upsert: Vec<Element>, delete: Vec<String>, summary: &str) -> Patch {
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     }
 }
 

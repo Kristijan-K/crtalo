@@ -1620,6 +1620,7 @@ mod tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         };
         guest_rt
             .state
