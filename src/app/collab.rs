@@ -390,7 +390,12 @@ impl AppState {
             }
             Some(CollabRole::Guest(guest)) => {
                 let op_id = format!("op_{}", uuid::Uuid::new_v4().simple());
-                let assets = self.collect_delta_assets(&delta);
+                // A view-only guest's edit is refused by the host, so its pictures are not sent.
+                let assets = if self.collab.read_only_refusal().is_some() {
+                    Vec::new()
+                } else {
+                    self.collect_delta_assets(&delta)
+                };
                 self.collab
                     .pending_ops
                     .push_back((op_id.clone(), delta.clone()));
@@ -743,7 +748,7 @@ impl AppState {
                 self.sync_remote_ai_claims();
                 self.rebuild_preview();
             }
-            ClientEvent::AssetReady { .. } => {
+            ClientEvent::AssetReady => {
                 self.preview_revision = None;
             }
         }
@@ -1093,10 +1098,12 @@ impl AppState {
                 }
             }
             Some(CollabRole::Guest(guest)) => {
-                let assets = delta_opt
-                    .as_ref()
-                    .map(|d| self.collect_delta_assets(d))
-                    .unwrap_or_default();
+                let assets = match &delta_opt {
+                    Some(d) if self.collab.read_only_refusal().is_none() => {
+                        self.collect_delta_assets(d)
+                    }
+                    _ => Vec::new(),
+                };
                 if let Some(ref d) = delta_opt {
                     self.collab
                         .pending_ops
