@@ -1,6 +1,6 @@
 {
   "title": "Workspace: build a slice, check it, commit once",
-  "about": "A workspace is an uncommitted copy of one region of a drawing. The first calls open the drawing and begin a workspace over the top band; the next runs build a three-step flow in it and check it with a saved checklist. Its status shows the changed elements, and the commit applies all of them as one revision. The drawing file changes only at the commit, and the lock keeps other edits out of the band until then. Every call is a script: service-level runs (no id) begin, read and commit the workspace, drawing runs edit it. Needs CRTALO_SCRIPT=1 (the default).",
+  "about": "A workspace is an uncommitted copy of one region of a drawing. The first calls open the drawing and begin a workspace over the top band; the next runs build a three-step flow in it and check it with a saved checklist. Its status shows the changed elements, and the commit applies all of them as one revision. The drawing file changes only at the commit, and the lock keeps other edits out of the band until then. Every call is a script: service-level runs (no id) begin, read and commit the workspace, drawing runs edit it. Scripting is on by default.",
   "calls": [
     {
       "note": "Open a diagram canvas for the flow. Its id is in the answer.",

@@ -1,6 +1,6 @@
 {
   "title": "Checklist-gated finish",
-  "about": "The brief becomes a checklist saved with the drawing. The first finish refuses, naming the failed check, because the title does not say it is quarterly results yet. The title is corrected, the checklist passes, and the second finish marks the drawing finished. Needs CRTALO_SCRIPT=1 (the default).",
+  "about": "The brief becomes a checklist saved with the drawing. The first finish refuses, naming the failed check, because the title does not say it is quarterly results yet. The title is corrected, the checklist passes, and the second finish marks the drawing finished. Scripting is on by default.",
   "calls": [
     {
       "note": "Open a diagram canvas.",

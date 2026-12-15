@@ -168,9 +168,9 @@ thread.
 
 ## Limitations
 
-- Panel free scripts need CRTALO_SCRIPT=1 in the editor process (recipes do
-  not, and neither do Ask AI agent scripts, which are on unless the variable
-  is set to an off value); there is no in-window switch, by design (see
+- Panel free scripts are on unless the editor process has CRTALO_SCRIPT set to
+  an off value (`0`, `false`, `off` or `no`), the same rule as Ask AI agent
+  scripts; recipes need neither. There is no in-window switch, by design (see
   Settings).
 - Recipe thumbnails are tiles in the bundled SVG's colours, not re-renders
   of the current parameters; the canvas preview after Preview is the real

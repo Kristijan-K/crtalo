@@ -32,8 +32,9 @@ Expectations (examples) and fixtures may also declare:
   bench/fixtures/stage-app-screenshot.py).
 
 Script examples are recognised by their calls: the isolated service is
-started with CRTALO_SCRIPT=1 only for them (ordinary examples must pass
-with scripting off, as a default service runs), and the run fails if the
+started with CRTALO_SCRIPT=1 for them, and with CRTALO_SCRIPT=0 for the
+ordinary ones (so those pass with the script tool off, whatever the default
+is), and the run fails if the
 script tool is not listed when a script call needs it.
 """
 import collections
@@ -272,7 +273,7 @@ def _check_expectations(name, expect, record):
     needs_script = expect.get("requires_script") or any(r["tool"] == "script" for r in record["calls"])
     if needs_script and not meta.get("script_tool_listed"):
         failures.append("script tool not listed by the isolated service "
-                        "(script examples need CRTALO_SCRIPT=1 on the service)")
+                        "(script examples need scripting on: the service must not hold an off CRTALO_SCRIPT value)")
     engine = expect.get("engine")
     if engine in ("ts", "rust"):
         engines = meta.get("script_engines") or []
@@ -389,8 +390,8 @@ def _run_one(binary, spec, expect, run_root, skip_video, wait_timeout, engine=No
     image_path = _stage_example_image(expect, run_root)
     ctx = make_context(project, image_path)
     calls = spec.get("calls") or []
-    # Ordinary examples run against a scripting-off service, exactly as a
-    # default service behaves; only script examples opt in explicitly.
+    # Ordinary examples run against a service with scripting explicitly off
+    # (CRTALO_SCRIPT=0); only script examples set it on.
     needs_script = engine in ("ts", "rust") or any(c.get("tool") == "script" for c in calls)
     expected = set(_expected_failure_map(expect or {}))
     with Service(binary, run_root / "service", script_engine=engine, script=needs_script,

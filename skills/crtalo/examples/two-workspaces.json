@@ -1,6 +1,6 @@
 {
   "title": "Two workspaces on separate regions",
-  "about": "Two locked workspaces cover the left and the right half of one drawing. Each is built and committed on its own, and the second commit is rebased over the first, so both land. A third workspace that overlaps the first is refused by name while the two are open (its expected failure). Needs CRTALO_SCRIPT=1 (the default).",
+  "about": "Two locked workspaces cover the left and the right half of one drawing. Each is built and committed on its own, and the second commit is rebased over the first, so both land. A third workspace that overlaps the first is refused by name while the two are open (its expected failure). Scripting is on by default.",
   "calls": [
     {
       "note": "Open a diagram canvas.",

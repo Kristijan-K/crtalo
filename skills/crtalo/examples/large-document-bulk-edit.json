@@ -1,6 +1,6 @@
 {
   "title": "Large document: paged query and full bulk edit",
-  "about": "Builds a 384-task board whose saved document is well over the 120000-byte budget of a single get_state page, so a naive full listing would silently stop early. Shows the two safe readings side by side: ordinary get_state query paging (page.total counts every Pending match, page.next_offset walks the rest) and, in a portable script program, canvas.query returning all 288 Pending ids at once, chunked revise restyling every one, and follow-up queries proving none was missed and Done tasks were untouched. Requires the script tool (CRTALO_SCRIPT=1).",
+  "about": "Builds a 384-task board whose saved document is well over the 120000-byte budget of a single get_state page, so a naive full listing would silently stop early. Shows the two safe readings side by side: ordinary get_state query paging (page.total counts every Pending match, page.next_offset walks the rest) and, in a portable script program, canvas.query returning all 288 Pending ids at once, chunked revise restyling every one, and follow-up queries proving none was missed and Done tasks were untouched. Uses the script tool, which is on by default.",
   "calls": [
     {
       "note": "Open a diagram canvas for a large backlog board (384 tasks; the saved document passes the 120 KB page budget of one get_state answer)",
@@ -19,7 +19,7 @@
       }
     },
     {
-      "note": "Build the board in batches through one script program. Needs the script tool (CRTALO_SCRIPT=1); portable on both engines.",
+      "note": "Build the board in batches through one script program. Uses the script tool, which is on by default; portable on both engines.",
       "tool": "script",
       "arguments": {
         "id": "$drawing",

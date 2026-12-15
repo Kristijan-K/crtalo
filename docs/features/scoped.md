@@ -36,14 +36,13 @@ Two gates, because the two kinds of scoped session are not the same surface:
   dispatch accepts direct calls by name, but they are no longer advertised. The
   legacy `canvas_*` schemas are retired from every listing (dispatch still
   accepts the names).
-- **Plain sessions — the Automation panel's free scripts — keep the opt-in.**
-  `scoped_script::enabled()` is exactly `script::enabled()`: off unless the editor
-  process was launched with CRTALO_SCRIPT=1 (`CRTALO_SCRIPT=1 crtalo`). Defaulting
-  agents on must not reopen that surface: the panel stays hidden
-  (SHOW_AUTOMATION_UI), and its Run still refuses while the opt-in is absent.
-  Recipes never needed the variable.
-- **Headless stays opt-in** on the service (CRTALO_SCRIPT=1 lists its `script`
-  tool). A headless script call on a window drawing delegates to the window's
+- **Plain sessions — the Automation panel's free scripts — are on by default.**
+  `scoped_script::enabled()` is exactly `script::enabled()`: on unless the editor
+  process was launched with CRTALO_SCRIPT set to an off value (`0`, `false`, `off`
+  or `no`). The panel stays hidden (SHOW_AUTOMATION_UI) either way, and its Run
+  refuses while the variable holds an off value. Recipes never needed the variable.
+- **Headless is on by default** on the service: the `script` tool is listed unless
+  CRTALO_SCRIPT holds an off value. A headless script call on a window drawing delegates to the window's
   scoped runner, which rechecks the *agent* gate at call time: on by default,
   refused at once (never queued) when CRTALO_SCRIPT is set to an off value there.
 
@@ -164,7 +163,7 @@ Signatures:
     .run_console(&mut self, draft, code, host, console: &mut dyn FnMut(&str)) -> ScopedRun
          ScopedRun { result: ToolResult, ok: bool, kept: bool, logs: Vec<String> }
     .library() / .memory_keys() / .set_library(String) / .forget()
-    scoped_script::enabled() -> bool                 // plain gate: CRTALO_SCRIPT=1 opt-in
+    scoped_script::enabled() -> bool                 // plain gate: on unless CRTALO_SCRIPT is an off value
     scoped_script::agent_enabled() -> bool           // agent gate: on unless explicitly off
     scoped_script::run_scoped_script(&mut session, draft, arguments, host) -> ToolResult
     scoped_script::scoped_draft(document, revision, selection, owned, region) -> Draft
@@ -209,8 +208,7 @@ means the delegated call is refused there and the draft survives.
   default rollback (draft, session, announcements), on_error keep, scope/region/locks,
   stale revision, headless/finished refusal, recursion/finish/generate/export/open
   absence, file-path refusal, bad arguments, oversized memory, console helper,
-  agent sessions on by default while plain sessions still need the opt-in (and an
-  explicit off refusing agents), inspect/stamps/components inside a script.
+  agent and plain sessions are on by default, and an explicit off value refuses both, inspect/stamps/components inside a script.
 - src/mcp.rs (editor boundary): script draws and previews, finish commits as one undo
   step, disabled/failed/stale/recursive/out-of-scope/generation/file calls change and
   announce nothing.
@@ -226,5 +224,5 @@ means the delegated call is refused there and the draft survives.
   memory survive.
 - src/canvas_api/schema.rs: the editor lists exactly the script-first eight tools
   and every EDITOR_TOOLS capability is listed or callable inside script, the
-  scoped tool follows each profile's gate (agents on by default, headless opt-in),
+  scoped tool follows each profile's gate (on by default for agents and headless),
   no id field, honest wait wording.

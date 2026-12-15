@@ -113,7 +113,7 @@ examples resolve under `bench/references/`, fixtures under
 `examples`/`fixtures` compare renders unless `--skip-reference` is given
 (recorded as skipped, never silent). The shipped examples are script-only:
 every call is a `script` call, so the isolated service runs on the default
-surface (only `script` listed) with `CRTALO_SCRIPT=1`. Their assertions read
+surface (only `script` listed), with `CRTALO_SCRIPT=1` set by the harness. Their assertions read
 the script answers (`results[i].result.value...`, `results[i].result.status`
 for a needs_decision handoff, `results[i].error` for a declared failure), and
 `meta.script_looks` counts the pictures `canvas.look` returned. `code` may be
@@ -147,5 +147,5 @@ Same call format as `skills/crtalo/examples/*.json` (title/about/calls,
 - TS-engine examples/fixtures are reported as explicit SKIPs (counted in
   the summary, with the reason) when neither bun nor node is on PATH;
   they are never silently passed. The examples run with scripting on
-  (CRTALO_SCRIPT=1) on the default surface; the fixtures run the full
+  on the default surface (the harness sets CRTALO_SCRIPT=1; a default service is on without it); the fixtures run the full
   direct-tool surface.

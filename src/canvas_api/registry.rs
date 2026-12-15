@@ -1223,8 +1223,8 @@ const EDITOR_DIRECT: &[&str] = &[
 ];
 
 /// Whether the `script` tool is listed for this profile in this process:
-/// headless keeps its own opt-in; editor and live follow the agent gate (on
-/// by default, an explicit off value turns it off).
+/// headless and the editor and live agents each follow their own gate, and both are on by
+/// default: an explicit off value of CRTALO_SCRIPT turns them off.
 pub fn script_listed(profile: Profile) -> bool {
     match profile {
         Profile::Headless => super::script::enabled(),
