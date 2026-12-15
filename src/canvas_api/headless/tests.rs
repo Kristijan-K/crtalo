@@ -232,14 +232,9 @@ fn an_imported_legacy_sidecar_copy_is_written_embedded() {
     fs::remove_dir_all(&base).unwrap();
 }
 
-/// The temp folder, or /tmp when TMPDIR is inside a hidden folder: project folders there are
-/// refused, and the merge queue points TMPDIR at ~/dev/.mq-tmp.
+/// The first visible test base: project folders with a hidden name part are refused.
 fn visible_temp() -> PathBuf {
-    let base = std::env::temp_dir();
-    let hidden = base.components().any(
-        |c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().starts_with('.')),
-    );
-    if hidden { PathBuf::from("/tmp") } else { base }
+    crate::test_folders::visible_base()
 }
 
 /// A service rooted in `root`, with no import folder.
@@ -2444,17 +2439,8 @@ fn stamps_lists_the_library_and_takes_no_drawing_id() {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    // Hidden folders are refused, so the scratch folder must not be under one even when
-    // TMPDIR points into ~/.cache.
-    let base = std::env::temp_dir();
-    let base = if base.components().any(
-        |c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().starts_with('.')),
-    ) {
-        PathBuf::from("/tmp")
-    } else {
-        base
-    };
-    let root = base.join(format!("crtalo-export-{}-{name}", std::process::id()));
+    // Hidden folders are refused, so the scratch folder must not be under one.
+    let root = visible_temp().join(format!("crtalo-export-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     root

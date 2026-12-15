@@ -227,11 +227,9 @@ impl Ctx {
     }
 }
 
-/// The folder the replays work in: target/example-replay under the crate.
+/// The folder the replays work in: example-replay under the first visible test base (see test_folders).
 fn replay_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target")
-        .join("example-replay")
+    crate::test_folders::visible_root("example-replay")
 }
 
 /// Replays one example on one engine, returning every problem found.
