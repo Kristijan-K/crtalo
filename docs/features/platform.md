@@ -225,7 +225,7 @@ user's own service on port 7332 was not touched. Result: **8 passed, 0
 failed, 0 skipped**, the script check reporting `off: refused with the
 scripting-off reason; on (rust) and default (ts): crtalo.open and script
 returned ['rect', 1]; only 'script' listed and direct names refused in all
-three`. The kit has no negative check for `CRTALO_MCP_PROFILE` any more: the variable is ignored, and the service-level test `the_retired_profile_variable_is_ignored_and_the_list_stays_one_tool` pins that. `platform-smoke.ps1`
+three`. `platform-smoke.ps1`
 was not run that day (no PowerShell on this machine); it was reviewed against
 the bash kit line by line, and it still needs its first real run.
 
