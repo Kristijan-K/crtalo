@@ -4763,4 +4763,56 @@ mod stylus_and_modifier_tests {
         assert!(crate::app::on_key(&mut s, &ev, &mut tx));
         assert!(!s.hold_to_shape());
     }
+
+    #[test]
+    fn stroke_smoothing_off_is_stored_on_the_stroke_and_on_stays_out_of_the_file() {
+        let mut s = state();
+        s.tool = Tool::Pen;
+        s.set_stroke_smoothing(false);
+        let mut rt = rt_for(s);
+        rt.pointer_down(100.0, 100.0);
+        rt.frame(0.02);
+        rt.pointer_move(200.0, 100.0);
+        rt.frame(0.02);
+        rt.pointer_up(200.0, 100.0);
+        rt.frame(0.02);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(
+            rt.state.store.document.elements[0].smooth,
+            Some(false),
+            "a stroke drawn with smoothing off says so"
+        );
+
+        // With the default on, the stroke keeps the legacy shape: no `smooth` key in the file.
+        rt.state.set_stroke_smoothing(true);
+        rt.pointer_down(100.0, 300.0);
+        rt.frame(0.02);
+        rt.pointer_move(200.0, 300.0);
+        rt.frame(0.02);
+        rt.pointer_up(200.0, 300.0);
+        rt.frame(0.02);
+        let second = &rt.state.store.document.elements[1];
+        assert_eq!(second.smooth, None);
+        let json = serde_json::to_string(second).expect("an element serialises");
+        assert!(!json.contains("\"smooth\""), "{json}");
+    }
+
+    #[test]
+    fn the_smoothing_choice_changes_selected_strokes_in_one_undoable_step() {
+        let mut s = state();
+        let mut stroke = Element::new("freehand", 0.0, 0.0);
+        stroke.id = "a".into();
+        stroke.points = vec![[0.0, 0.0], [60.0, 0.0], [120.0, 40.0]];
+        stroke.w = 120.0;
+        stroke.h = 40.0;
+        s.store.document.elements.push(stroke);
+        s.selected = vec!["a".into()];
+        s.set_smooth(false);
+        assert_eq!(s.store.document.elements[0].smooth, Some(false));
+        s.undo(false);
+        assert_eq!(
+            s.store.document.elements[0].smooth, None,
+            "one undo step restores the stroke's own smoothing"
+        );
+    }
 }
