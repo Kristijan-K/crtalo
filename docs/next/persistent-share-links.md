@@ -129,6 +129,9 @@ share/
 - The secret itself is kept (not only a hash) so **Copy link** works at any time. The file is as
   sensitive as `~/.config/crtalo/service-token` and is protected the same way.
 - `owner_secret` never leaves the machine; the owner's window proves itself with it (§6).
+- The service serves links from the same `share/` folder as `LinkStore::default_store()` (the data
+  folder the CLI fallback and the windows read). Only an explicit `--data-dir`, for sandboxes and
+  tests, moves it, to that folder's `share/`. The jobs folder is never used for links.
 - `drawing` is the canonical path. If the file is missing or moved, the link shows **Drawing
   missing** and guests are refused with "The shared drawing is not available" until the owner
   re-points or revokes it.

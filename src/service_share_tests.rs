@@ -1,6 +1,6 @@
 //! The loopback share API, over a real loopback socket: the token is required, and a browser's
 //! Origin is refused. Each test keeps its own folders and never touches the real data folder.
-use super::{ShareApi, share_router};
+use super::{ShareApi, share_router, share_store};
 use crate::collab::links::LinkStore;
 use crate::collab::service_host::ServiceHost;
 use crate::file_lease::Registry;
@@ -8,6 +8,7 @@ use crate::persistence;
 use crate::scene::Document;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
+use std::path::Path as FsPath;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -297,4 +298,21 @@ fn the_script_surface_has_no_share_link_function() {
             "{name} would give a script a share link; links are made only over the owner's API"
         );
     }
+}
+
+/// The service must read the links every other part reads. A store moved away from the data folder
+/// (the bug this guards) would serve nothing that the CLI fallback or a window wrote.
+#[test]
+fn the_service_serves_the_links_the_cli_and_the_windows_use() {
+    use crate::collab::links::LinkStore;
+    assert_eq!(
+        share_store(None).root(),
+        LinkStore::default_store().root(),
+        "no --data-dir: the service and the CLI share one folder"
+    );
+    assert_eq!(
+        share_store(Some(FsPath::new("/sandbox/data"))).root(),
+        FsPath::new("/sandbox/data"),
+        "an explicit --data-dir moves the store (sandboxes and tests only)"
+    );
 }

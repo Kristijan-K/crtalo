@@ -191,6 +191,8 @@ pub async fn serve_admitted(
     let mut path_tick = tokio::time::interval(Duration::from_secs(3));
     path_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let (mut inbound_rx, reader_task) = spawn_control_reader(recv);
+    // Set when the host ended the connection with a closing message.
+    let mut ended_by_host = false;
 
     loop {
         tokio::select! {
@@ -204,6 +206,7 @@ pub async fn serve_admitted(
                 }
                 if closing {
                     let _ = send.finish();
+                    ended_by_host = true;
                     break;
                 }
             }
@@ -239,6 +242,11 @@ pub async fn serve_admitted(
     asset_task.abort();
     reader_task.abort();
     leave(&io, &peer.id, &own_tx);
+    // The closing message is only delivered if the connection stays open until the guest has read
+    // it. Dropping the connection now can discard it, so wait for the guest to close (or a limit).
+    if ended_by_host {
+        let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
+    }
 }
 
 /// Forgets a peer whose connection has ended. Only the sender this connection registered is removed,

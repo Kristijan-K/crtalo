@@ -434,16 +434,15 @@ pub fn run() -> Result<(), String> {
     if port == 0 {
         return Err("Use a fixed nonzero --port".into());
     }
-    let root = argument("--data-dir")
-        .map(PathBuf::from)
-        .unwrap_or_else(data_dir);
+    let explicit_data_dir = argument("--data-dir").map(PathBuf::from);
+    let root = explicit_data_dir.clone().unwrap_or_else(data_dir);
     private_dir(&root)?;
     let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
     let import_root = argument("--import-root")
         .map(|p| canvas_api::copy_import::import_root(&p).map(Arc::new))
         .transpose()?;
     let share = crate::collab::service_host::ServiceHost::new(
-        crate::collab::links::LinkStore::at(root.clone()),
+        share_store(explicit_data_dir.as_deref()),
         crate::file_lease::Registry::user(),
         Arc::default(),
     );
@@ -501,6 +500,16 @@ pub fn run() -> Result<(), String> {
         served
     })
 }
+/// The store the service serves persistent links from. It is the folder the CLI fallback, the windows
+/// and `LinkStore::default_store()` all read. Only an explicit `--data-dir` (tests, sandboxes) moves
+/// it, and then it is that folder's `share` directory, not the jobs folder.
+fn share_store(explicit_data_dir: Option<&FsPath>) -> crate::collab::links::LinkStore {
+    match explicit_data_dir {
+        Some(dir) => crate::collab::links::LinkStore::at(dir),
+        None => crate::collab::links::LinkStore::default_store(),
+    }
+}
+
 /// How long the service gives its share rooms to save and release before it exits.
 const SHARE_STOP_WITHIN: Duration = Duration::from_secs(3);
 
