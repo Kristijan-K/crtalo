@@ -12,11 +12,11 @@ including refusals, rollback, scope, locks, ids and validation errors.
   `Draft::checkpoint` (the small fields: revision, scope, selection, counters, the id
   counter, receipt, and so on). When a tool accepts a change, `Draft::accept` moves the
   pre-call document into a rollback slot instead of dropping it, so a failed call puts
-  that document back. Read-only calls (`get_state`, `look`, `stamps`, ...) clone no
+  that document back. Read-only calls (`canvas.get_state`, `canvas.look`, `canvas.stamps`, ...) clone no
   documents at all. Host side effects (files written, renders requested) are not undone,
   exactly as before.
 - **Indexed lookups inside batch operations.** `Draft::resolve` builds id/group indexes
-  once per call instead of rescanning per name. The `shapes` tool builds document and
+  once per call instead of rescanning per name. `canvas.shapes` builds document and
   batch indexes once: explicit-id checks, lane-parent checks, parent checks, ERD field
   anchors and arrow endpoint checks/placement are map lookups, not scans. Auto-generated
   ids are reserved in one pass (`Draft::reserve_ids`), which also avoids the explicit
@@ -82,7 +82,7 @@ same.
 ## Measuring
 
 Ignored regression harness in `src/canvas_api/draft.rs` (`perf_workloads`): builds the
-workload above through the `shapes` tool in batches of 200, then reads `get_state`,
+workload above through `canvas.shapes` in batches of 200, then reads `canvas.get_state`,
 printing `PERF ...` lines to stderr.
 
 ```sh
@@ -98,7 +98,7 @@ Before/after on this machine (debug build, same harness):
 | 1000 (1999) | 3,119 ms | 330 ms (9.5x) | 335 ms | 4.3 ms (78x) |
 | 5000 (9999) | 133,578 ms | 4,371 ms (31x) | 7,016 ms | 22.7 ms (309x) |
 
-Build is shapes batches + arrows batches through the `shapes` tool; get_state is one
+Build is shapes batches + arrows batches through `canvas.shapes`; get_state is one
 summary read. Remaining build cost at 5000 is dominated by cloning the document to
 stage each batch and by the per-batch index/diff passes in `accept`, which are linear
 in the document size; the quadratic terms (per-arrow index builds, per-element scans,

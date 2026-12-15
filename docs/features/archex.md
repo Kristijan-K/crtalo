@@ -2,7 +2,7 @@
 
 A shipped skill example
 ([auto-layout-diagram.json](../../skills/crtalo/examples/auto-layout-diagram.json)) showing
-the native `auto_layout` tool arranging a large, real editable architecture diagram. It is
+the native `canvas.auto_layout` function arranging a large, real editable architecture diagram. It is
 one of the 30 shipped skill examples ([examples](examples.md),
 [examples README](../../skills/crtalo/examples/README.md)); the other two
 API examples alongside it are `inspector-repair` and `component-library`.
@@ -14,7 +14,7 @@ A shop platform with 29 components (3 clients, CDN/WAF/gateway, 3 APIs, 6 core s
 colour-coded by layer. The components are created deliberately scrambled on a reversed grid, so
 the first `look` shows a tangle. Then:
 
-1. `auto_layout` with `"preview": true`, `kind: "flow"`, `direction: "tb"`,
+1. `canvas.auto_layout` with `"preview": true`, `kind: "flow"`, `direction: "tb"`,
    explicit `ids` (the 29 components only; title and tier labels stay put), `at: [160, 150]`,
    `h_gap: 48`, `v_gap: 52`, `route_connectors: true`. Preview changes nothing and spends
    no revision; it returns `positions`, `routes`, `moved`, `rerouted` and `changed`.
@@ -25,7 +25,7 @@ the first `look` shows a tangle. Then:
 
 Key actions in order: `crtalo.open` (diagram mode, `folder: "$folder"`) -> `canvas.shapes` -> `canvas.look` ->
 `canvas.auto_layout` preview -> `canvas.auto_layout` apply -> `canvas.look` -> `canvas.finish` -> `crtalo.export`. No keyboard
-shortcuts or editor-only actions are involved; this is the headless MCP surface documented in
+shortcuts or editor-only actions are involved; this is the headless script surface documented in
 `skills/crtalo/tools.md` under `auto_layout` and in `docs/features/layout.md`.
 
 ## Architecture of the graph

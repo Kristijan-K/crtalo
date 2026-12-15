@@ -118,11 +118,11 @@ before executing, so handlers still see a plain canvas.
 ## MCP and scripting
 
 The palette is an editor window feature; the headless service does not open it. The same
-registries are plain Rust data, so a later wave can expose them as tools directly:
-list_actions from action_registry::all_actions on a snapshot state, search_text via
-drawing_search::find_hits, and insert_template via templates::builtin_elements. Until then,
-scripts drive the canvas as before, and templates can be inserted through the ordinary paste
-path, since a template is just elements.
+registries are plain Rust data (list_actions from action_registry::all_actions on a snapshot
+state, search_text via drawing_search::find_hits, and insert_template via
+templates::builtin_elements), but no script function exposes them yet. Scripts drive the
+canvas through the `canvas.*` functions, and templates can be inserted through the ordinary
+paste path, since a template is just elements.
 
 ## Limitations
 

@@ -74,7 +74,7 @@ imported), and a Speaker notes button.
   Crtalo refuses to edit (and thus cannot silently drop the notes) instead of losing data.
   Viewing/exporting a notes file in an older build still works. This build knows the tag.
 
-## MCP (`scenes` tool)
+## Script (`canvas.scenes`)
 
 ```json
 {"set": [{"id": "intro", "label": "Opening", "notes": "Welcome, then the agenda"}]}

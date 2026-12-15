@@ -33,15 +33,15 @@ marks, connectors meeting at their bound ends or inside their own boxes, shared 
 and scrollable code/markdown cards (their clipped overflow is reachable by scrolling, by
 design).
 
-## The inspect tool
+## The inspect function
 
-Read-only; available in headless, editor and live runs, in every working mode, directly and (when scripting is on) as `canvas.inspect(args)` in a script, with the same arguments minus `id`/`revision` and no revision spent. `inspect` is also in the compact MCP profile's direct surface.
+Read-only; available in headless, editor and live runs, in every working mode, as `canvas.inspect(args)` in a script, with the arguments minus `id`/`revision` and no revision spent. Only with the operator's `CRTALO_MCP_PROFILE=compact` (or `full`) is it also listed as a direct tool.
 
-    inspect {}
-    inspect {"limit": 50, "offset": 50}
-    inspect {"codes": ["text_clipped", "shapes_overlap"]}
-    inspect {"min_severity": "blocking", "ids": ["title"]}
-    inspect {"region": [0, 0, 600, 400], "export_width": 1600}
+    canvas.inspect({})
+    canvas.inspect({limit: 50, offset: 50})
+    canvas.inspect({codes: ["text_clipped", "shapes_overlap"]})
+    canvas.inspect({min_severity: "blocking", ids: ["title"]})
+    canvas.inspect({region: [0, 0, 600, 400], export_width: 1600})
 
 Returns the page, export scale, element count, tallies by severity and code, and one page
 of findings (default 50, at most 200) with next_offset when more follow. Findings sort
@@ -50,16 +50,16 @@ ids, at, rect, say, fix and details. A fix is either a ready tool call
 ({a `canvas.revise(...)` call with the function's ordinary arguments, minus id and revision, or a scenes /
 layout_align call) or {"action": "..."} in words when no tool call expresses it.
 
-Inside a program inspect is a normal read-only tool call: `canvas.inspect({codes: ["text_clipped"]})` returns the same report the direct tool returns, for the drawing as the calls before it left it. It never changes the drawing and spends no revision; applying a finding's `fix` is a separate, explicit `revise` (or other) call, in or out of a program.
+Inside a program the inspect function is a normal read-only call: `canvas.inspect({codes: ["text_clipped"]})` returns the report for the drawing as the calls before it left it. It never changes the drawing and spends no revision; applying a finding's `fix` is a separate, explicit `revise` (or other) call, in or out of a program.
 
 ## finish
 
-finish revalidates the actual document through the inspector. Blocking findings keep a
+`canvas.finish` revalidates the actual document through the inspector. Blocking findings keep a
 drawing unfinished (headless: any final warning does, as before; editor/live: the look is
 asked once, then blocking findings refuse on every later call) until they are fixed or
 named in accept, e.g. finish {"accept": ["text_clipped", "off_canvas"]}. In an editor or
 live run only elements the run added or changed are finish-blocking, so pre-existing
-faults elsewhere do not block unrelated work; the inspect tool always reports the whole
+faults elsewhere do not block unrelated work; `canvas.inspect` always reports the whole
 document. A blank result blocks only a run that changed something (headless: always).
 
 ## Rust interface (for the editor UI panel and other callers)

@@ -74,8 +74,8 @@ segments ride a live shape instead of forcing view rebuilds.
   snap a recognised line, rectangle or ellipse immediately without waiting, or hold **Alt**
   at release to keep a held stroke freehand when the setting is on; conversion then returns
   to the Pen tool.
-- There is no MCP/API surface for this: it is editor pointer behaviour only. Headless
-  programmatic edits (shapes, revise moves, tidy) are unchanged.
+- There is no script or MCP surface for this: it is editor pointer behaviour only. Headless
+  programmatic edits (`canvas.shapes`, `canvas.revise` moves, `canvas.tidy`) are unchanged.
 
 Implementation: `src/app/snapping.rs` (candidates, reach, point snap, spacing, toggle),
 with hooks in `src/app/gesture.rs`, live guides in `src/camera.rs` / `src/view/canvas.rs`,

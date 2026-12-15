@@ -5,9 +5,8 @@ library panel are implemented in src/components.rs, src/app/components.rs
 and src/view/components_panel.rs (choose a master to insert, edit
 parameters, manage tokens, styles and the shared library), with the
 panel's usage contract and exact command/key names in
-docs/features/project.md. The headless `components` MCP tool and
-`canvas.components` in scripts drive the same callable Rust API below
-(see docs/features/projectapi.md). Instances are ordinary canvas
+docs/features/project.md. `canvas.components` in scripts (headless, editor and live) drives
+the same callable Rust API below (see docs/features/projectapi.md). Instances are ordinary canvas
 elements cloned from master templates, so rendering, hit-testing,
 export, replay, scenes and undo need no component awareness.
 
@@ -223,15 +222,15 @@ and set_selected_component_param — rather than a second model.
 - No scripts in user files are executed by any of this; library files are
   data-only JSON with size and asset-name checks.
 
-## MCP and script access
+## Script access
 
-The headless `components` tool wraps the same pure API (one op per
+`canvas.components({op, ...})` wraps the same pure API (one op per
 call; see docs/features/projectapi.md for the full contract and
 skills/crtalo/tools.md for every argument). Mutating ops accept
 `preview: true` on a headless drawing, so the exact result can be
-inspected and then applied with `crtalo.preview.apply`; `canvas.components`
-in scripts (both the TypeScript and Rust engines) calls the same ops
-with the same scope rules. For example:
+inspected and then applied with `crtalo.preview.apply`; the function
+(both the TypeScript and Rust engines) calls the same ops
+with the same scope rules. For example (each line is one call inside a program):
 
     components {op: "create", name: "Button", ids: ["bg", "txt"]}
     components {op: "insert", master: "Button", at: [400, 300],
@@ -241,8 +240,8 @@ with the same scope rules. For example:
     components {op: "detach", ids: ["bg3"]}
     components {op: "bind_port", element_id: "arr", end: "end", target: "bg3", port: "right"}
 
-One limit to plan around: MCP library JSON (`export_library` /
-`import_library`) carries master definitions and picture asset names,
+One limit to plan around: the library JSON (`export_library` /
+`import_library` ops) carries master definitions and picture asset names,
 not the picture bytes themselves. Moving a picture-bearing master to
 another drawing needs the editor's file library export/import, which
 carries the pictures in the sibling `.assets` folder (see Libraries).

@@ -66,6 +66,8 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Alt+Shift+H / Alt+Shift+V | Align centre (H) / middle (V) |
 | Alt+Shift+X / Alt+Shift+Y | Distribute horizontally / vertically |
 | Alt+Shift+U / Alt+Shift+I / Alt+Shift+S / Alt+Shift+O | Boolean Union / Intersect / Subtract / XOR on selected closed shapes |
+| Alt+Shift+L | Auto-layout panel (arrange flow, graph, tree or grid diagram layouts, with a preview) |
+| Alt+Shift+R | Reroute connectors around obstacles (orthogonal routing) |
 | Alt+Shift+N | Toggle smart snapping guides |
 | Alt+Shift+G | Toggle hold-to-shape for pen strokes (while drawing: `Shift` snaps on release, `Alt` keeps freehand) |
 | Ctrl+Alt+W / Ctrl+Alt+H / Ctrl+Alt+M | Match width / height / size |
@@ -86,6 +88,9 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | **View & panels** | |
 | Shift+1 | Fit all content |
 | Shift+2 | Fit the selection |
+| Alt+M | Show or hide the overview map (minimap) |
+| Alt+I | Quality inspector: check the drawing for clipped text, overlaps and contrast |
+| Alt+J / Alt+K | Jump to the next / previous finding (while the inspector is open) |
 | Ctrl+= (or `=` / `+`) / Ctrl+- (or `-`) | Zoom in / zoom out |
 | Ctrl+0 | Zoom to 100%, keeping the view centre |
 | Shift+L | Toggle Layers panel |
@@ -99,6 +104,9 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+R | Replay drawing |
 | Ctrl+H | Open History |
 | Ctrl+Shift+E | Export drawing |
+| Ctrl+F | Find and replace text, labels and notes |
+| Ctrl+Shift+P | Command palette: every command, searchable |
+| Alt+F | Open the File menu |
 | **AI** | |
 | Ctrl+K | Open the AI panel near the pointer |
 | Alt+D | Toggle AI changes overlay (when changes exist) |
@@ -113,10 +121,14 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | H | Cycle the presenter bar: full, pages only, hidden |
 | N | Toggle speaker notes overlay |
 | Esc | Leave presentation |
+| F5 | Start the presentation from the first slide |
+| Shift+F5 | Start the presentation from the selected scene (or from the first slide when none is selected) |
 | **Replay bar** | |
 | Space | Play or pause |
 | Esc | Close the replay |
 
 Component actions with no direct shortcut (use the Components & library panel or the right-click menu): Insert component, Update master from instance (adopt), and Reset component. Ctrl+Alt+Shift+L is the component panel; Alt+Shift+L alone is Auto-layout.
+
+The editor's Automation panel (Ctrl+Alt+A) is hidden in this build, so that key does nothing.
 
 Mouse and trackpad: scroll pans; Ctrl+scroll zooms at the pointer; the zoom buttons zoom around the view centre. Right-click opens a context menu.

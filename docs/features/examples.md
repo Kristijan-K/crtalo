@@ -1,7 +1,7 @@
 # Shipped examples and their reference testing
 
 Every `skills/crtalo/examples/*.json` file is a complete, runnable MCP
-call sequence for a finished picture (21 today). This page is the usage
+call sequence for a finished picture (30 today). This page is the usage
 contract for replaying them, regenerating their reference renders, and
 adding the next ones. The format itself lives in
 `skills/crtalo/examples/README.md`; how the harness scores runs is in
@@ -46,7 +46,7 @@ Fixtures in `bench/fixtures/` use the same fields plus their own
 ## Reference renders
 
 `bench/references/<example>.png` holds one compact render per example
-(all 21). Examples cap their PNG export with `width` so each reference
+(all 30). Examples cap their PNG export with `width` so each reference
 stays under 600000 bytes; `validate` enforces that cap and fails on a
 missing or non-PNG reference.
 

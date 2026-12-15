@@ -2,14 +2,14 @@
 
 Status: the components core (src/components.rs, src/app/components.rs), the
 boolean engine (src/boolean_ops.rs, src/app/boolean.rs), the editor
-Components & library panel, and the MCP surface are in place: one
-components tool for masters, instances, parameters, ports, tokens, named
+Components & library panel, and the script surface are in place: one
+`canvas.components` function for masters, instances, parameters, ports, tokens, named
 styles and the shared project library, and boolean shape operations as a
-revise step. The panel, the MCP tool and scripts all drive the same core
+revise step. The panel and scripts all drive the same core
 API documented in docs/features/components.md (panel contract in
 docs/features/project.md; boolean in docs/features/boolean.md).
 
-## The components tool
+## The components function
 
 One op per call. A failing op changes nothing and spends no revision; read ops
 (list, get, export_library) never spend one. Every mutating op clones the
@@ -69,7 +69,7 @@ Details:
   instance back into its master (and then updates every instance).
   Fields driven by a parameter or token still flow unless an override
   covers them; reset is the deliberate way to discard overrides and
-  explicit parameters. Placing a stamp (place with stamp) is not an
+  explicit parameters. Placing a stamp (`canvas.place({stamp})`) is not an
   insert: it is an independent snapshot with no master/style link, even
   when the stamp was saved from a component instance.
 - Ports: a master starts with right/left/top/bottom/centre on its root.
@@ -103,7 +103,7 @@ Details:
   adopt, port definitions, token and style definitions and changes,
   library import, update of every instance) need a whole-drawing claim;
   in a narrowed scope they are refused rather than widening it. Headless
-  drawings have no window claim, so the full tool applies subject to the
+  drawings have no window claim, so the full function applies subject to the
   same scope/lock accept check. A drawing written by a newer
   build (unknown feature tags) refuses edits but still answers list, get and
   export_library.
@@ -139,7 +139,7 @@ crate::boolean_ops::apply the step calls.
 
 - canvas.components({...}) is available in both script engines — the
   TypeScript engine and the Rust engine expose the same op with the same
-  arguments, scope and lock checks as the direct tool. Boolean needs no
+  arguments, scope and lock checks. Boolean needs no
   binding work in either engine: it is reachable as canvas.revise.
 - Live/editor commits carry the document-level library fields
   (components, tokens, named_styles) as well as elements, so a

@@ -41,7 +41,7 @@ Every `get_state` answer includes `capabilities`:
 
 ```json
 {
-  "version": "0.9.0",
+  "version": "0.12.0",
   "profile": "headless",
   "connection_profile": "headless",
   "mode": "draw",

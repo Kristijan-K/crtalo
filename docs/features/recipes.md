@@ -2,9 +2,10 @@
 
 A recipe is a named, reusable template that inserts a finished piece of drawing
 (architecture diagram, slide, dashboard, chart, timeline) in one script run.
-Crtalo includes eleven templates with thumbnails. Use the Automation panel
-to choose one or the `crtalo recipes` commands to check and resolve a recipe
-without running it.
+Crtalo includes eleven templates with thumbnails. A script runs one with
+`script {id, revision, recipe, params}` (or `crtalo.recipes.run` in a service-level run),
+and the `crtalo recipes` commands check and resolve a recipe without running it. The
+Automation panel that also lists them is hidden in this build.
 
 ## Safety contract
 
@@ -210,10 +211,11 @@ own. A build from before this field skips such a file with a warning.
 
 ## Using a recipe in the editor
 
-Choose a recipe in [Automation](automation.md), change its parameters and
-preview the result on your drawing. Apply the preview to keep the change as
-one undo step. To chart an existing table, select one ordinary table with
-numeric data before choosing the linked-chart recipe.
+The editor's Automation panel, where recipes can be previewed and applied, is
+hidden in this build (see [Automation](automation.md)). Recipes are run by scripts
+and the service, and a headless preview can be applied with `crtalo.preview.apply`
+(see [preview.md](preview.md)). The linked-chart recipe needs its table to be an
+ordinary table with numeric data in the same drawing.
 
 Validation errors name the field to correct. For example, `metrics[1].unit`
 means the unit on the second card: convert the values to a common unit

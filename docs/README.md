@@ -24,7 +24,11 @@ Every Crtalo page in one place. If you are new, start with [Installing Crtalo](i
 
 - [Privacy and security](privacy.md): what leaves your machine, how the service is protected, and what updates contact.
 - [Tutorial catalog](tutorials.md): the human-readable index of the in-app tutorial cards.
-- Feature deep dives (`docs/features/`): [auto-layout](features/layout.md), [boolean operations](features/boolean.md), [smart snapping](features/snap.md), [presentation settings](features/present.md), [viewport & settings](features/viewport.md), [query & paging](features/query.md), [recipes](features/recipes.md), [shipped examples](features/examples.md), [benchmark harness](features/bench.md), [platform release validation](features/platform.md).
+- Feature deep dives (`docs/features/`), one status page per area:
+  - Editor: [auto-layout](features/layout.md), [auto-layout panel](features/layoutui.md), [boolean operations](features/boolean.md), [smart snapping](features/snap.md), [components](features/components.md), [components & library panel](features/project.md), [project-shared templates](features/sharedtemplates.md), [command palette, find & replace](features/palette.md), [finding commands and reviewing drawings](features/editorstack.md), [presentation settings](features/present.md), [viewport & settings](features/viewport.md), [look crops and comparisons](features/look.md), [quality inspector](features/inspectui.md).
+  - Scripting and the headless service: [script engines](features/engine.md), [script layout helpers](features/jshelpers.md), [scoped scripting](features/scoped.md), [recipes](features/recipes.md), [automation panel](features/automation.md), [edit previews](features/preview.md), [tool registry](features/registry.md), [query & paging](features/query.md), [storage](features/storage.md), [project API](features/projectapi.md), [design guidance skill files](features/guides.md), [copy-on-write snapshots](features/snapshots.md), [performance](features/perf.md).
+  - Quality: [drawing quality inspection](features/quality.md), [inspector repair example](features/repair.md).
+  - Examples, tests and release: [shipped examples](features/examples.md), [example visual fixes](features/exvisual.md), [auto-layout diagram example](features/archex.md), [benchmark harness](features/bench.md), [platform release validation](features/platform.md), [module split](features/modules.md).
 
 ## Developing
 
