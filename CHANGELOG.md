@@ -64,6 +64,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Stamp colour names fit their swatches.** In the Colours and Stamp colours sections each name sits under its swatch in a fixed-width cell and is cut with an ellipsis when long, with the full name as its tooltip. Entries wrap onto new lines instead of crowding each other or running past the panel.
 - **Edit stamp colours shows each colour beside its hex field.** The swatch follows the colour as it is typed, and stays empty and outlined while the text is not a colour.
 - **A restored session keeps the time limit of the run that restores it.** psychoscript restored a saved session under the limit it was saved with, so a drawing whose session was first made under the 20-second default ignored a shorter `timeout_ms` on every later run. The engine now writes the run's limit into the saved state before it restores it, and a resumed run gets the limit it started with.
+- **Templates with components can be shared.** Saving a selection, or the whole drawing, as a project template kept its component instances, named-style references and connector ports. The file then listed as blocked and could not be copied to My templates, and the refusal wrongly asked for an update. Project templates are now self-contained, as stamps are: those links are stripped from the saved copies, and their resolved look, geometry, groups and connections stay. A template file that still carries such links is refused with the reason, which now says to save the artwork again from a drawing in this version.
 
 ### Upgrade notes
 
@@ -77,6 +78,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - Paused runs are kept beside each drawing (`paused/`, with the implicit workspaces of drawing runs). Nothing to migrate. A paused run that another build wrote (the script engine was updated since it paused) is swept when the service starts, and the service log names it: run the script again.
 - Read-only runs no longer move the drawing's revision, and neither does a run that changes only its library, memory, session or checklist. A revision now moves only when the drawing itself changes. A client that used the revision to notice another agent's read or sidecar save will see it stay put; compare the drawing's content, or re-read, instead.
 - Script recipes are kept in the recipes folder as recipe files with `program: true` and a `code` field. A build from before this version cannot read such a file (its recipe format rejects unknown fields), so it skips the file and reports it, never runs it, and keeps its other recipes. Nothing else changes; no recipe file is rewritten.
+- Project templates saved by earlier releases that contain component instances, named styles or connector ports are listed greyed. Save the same artwork again from a drawing in this version, under the same name, and confirm the replace. My templates and stamps are unaffected.
 
 ## [0.12.0] - 2026-12-13
 

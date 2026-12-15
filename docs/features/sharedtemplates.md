@@ -83,42 +83,28 @@ Reading a library is defensive, because a project folder may come from someone e
 - A template whose pictures cannot be read is refused whole: nothing is placed on
   the canvas with a broken picture standing in for the real one.
 
-## References that must not be dropped (components and friends)
+## Self-contained templates, and the links an old file may still carry
 
-The reader refuses, rather than strips, anything it cannot carry. A template file is
-listed greyed with the reason, and inserting it (or copying it to My templates) is
-refused with that reason, when it has:
+Saving makes a template self-contained, as a stamp is. Every save writes copies of the elements, to the project library and to My templates alike, with the component link (`component`), the named-style reference (`style_ref`) and the connector ports (`start_port`, `end_port`) removed. The resolved look (colours, stroke, font and so on), geometry, groups, parents, bindings and fractional anchors stay, so a placed copy looks the same and a connector still attaches at the same point. No master, token or named style is written with the template, and the file never gets a `components` tag in `requires`. The source drawing is not changed.
 
-- a key containing "component" at any depth, matched without regard to case: an
-  element's component link (`component`) or the drawing's component masters
-  (`components`);
-- a top-level key that is not a document field (`version`, `meta`, `viewport`,
-  `elements`, `embed_assets`, `embedded_assets`, `requires`), so design tokens
-  (`tokens`) and named styles (`named_styles`) are refused too;
-- an element key this reader does not list, such as `style_ref` (a named-style
-  reference);
-- a `requires` tag this build does not know. `components` is a known tag, so that tag
-  alone does not block a file.
+So a selection with component instances, named styles or connector ports saves as a template that lists as usable, copies to My templates and inserts as plain elements with the resolved look.
 
-Components have been in Crtalo since 0.9.0, so the first, second and third refusals
-apply to features this build already edits. The refusal text still says that this build
-does not understand the field and to update Crtalo. Updating Crtalo does not change this
-reader, so until the reader is extended a component or named-style template is refused
-in every build, and the fallback of inserting it in a newer build does not exist yet.
+Files saved before this fix, or by another build, can still carry such links. The reader refuses them rather than stripping them: the file is listed greyed with the reason, and inserting it (or copying it to My templates) is refused with that reason. A file is refused when it has:
 
-Saving does not apply these checks. Saving a selection that holds component instances or
-named-style references writes them as they are, and adds the `components` tag to the
-file's `requires`. The masters, tokens and named styles they use are not written with the
-template, so the saved links point at nothing. The file is then listed greyed, as above.
+- a key containing "component" at any depth, matched without regard to case: an element's `component` link, or a `components` list;
+- a `tokens` or `named_styles` list, an element's `style_ref`, or a connector's `start_port` or `end_port`;
+- a top-level key that is not a document field (`version`, `meta`, `viewport`, `elements`, `embed_assets`, `embedded_assets`, `requires`), or an element key this reader does not list.
 
-- Saving refuses a selection whose parents, connector bindings or chart tables
-  point outside the saved set. The status names the missing links; include those
-  elements, or save the whole drawing. Links inside the set (parents, bindings,
-  chart-to-table data links) are remapped to the fresh ids in the file.
-- Owning-build compatibility is recorded in the file's "requires" (for example for
-  slide settings), so an older build refuses to edit the template instead of losing
-  data when it writes it back. Otherwise a shared template is a version 2 document
-  and opens in older builds exactly like a stamp.
+The reason for a link says the file carries component or style links that templates cannot hold, and that saving the same artwork again from a drawing in this version makes a usable copy. The other refusals name the field the reader does not understand and say that inserting it would drop that data.
+
+A `requires` tag this build does not know means a newer Crtalo wrote the file, and that refusal says to update Crtalo. `components` is a known tag, so that tag alone does not block a file.
+
+To repair an old file, save the same artwork again from a drawing in this version, under the same name, and confirm the replace (see Overwrite rules). The new file takes the old one's place with its own pictures. If the drawing is gone, remake the artwork as plain elements.
+
+## What saving refuses, and what a file records
+
+- Saving refuses a selection whose parents, connector bindings or chart tables point outside the saved set. The status names the missing links; include those elements, or save the whole drawing. Links inside the set (parents, bindings, chart-to-table data links) are remapped to the fresh ids in the file.
+- Owning-build compatibility is recorded in the file's "requires" (for example for slide settings), so an older build refuses to edit the template instead of losing data when it writes it back. Otherwise a shared template is a version 2 document and opens in older builds exactly like a stamp.
 
 ## Rust API
 
