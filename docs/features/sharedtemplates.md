@@ -85,16 +85,32 @@ Reading a library is defensive, because a project folder may come from someone e
 
 ## References that must not be dropped (components and friends)
 
-Restoring old behaviour here matters most for files made with features this build
-does not know yet. This build therefore refuses, rather than strips, anything it cannot
-carry:
+The reader refuses, rather than strips, anything it cannot carry. A template file is
+listed greyed with the reason, and inserting it (or copying it to My templates) is
+refused with that reason, when it has:
 
-- A template file containing a field it does not understand (any key mentioning
-  "component" at any depth, an unknown document or element field, or an unknown
-  "requires" feature tag) is listed greyed with the reason, and inserting it is
-  refused with the same explanation. The fallback is to update Crtalo to a build
-  that understands the feature, insert it there, and either use it there or explode
-  it into ordinary elements and save that as the shared template.
+- a key containing "component" at any depth, matched without regard to case: an
+  element's component link (`component`) or the drawing's component masters
+  (`components`);
+- a top-level key that is not a document field (`version`, `meta`, `viewport`,
+  `elements`, `embed_assets`, `embedded_assets`, `requires`), so design tokens
+  (`tokens`) and named styles (`named_styles`) are refused too;
+- an element key this reader does not list, such as `style_ref` (a named-style
+  reference);
+- a `requires` tag this build does not know. `components` is a known tag, so that tag
+  alone does not block a file.
+
+Components have been in Crtalo since 0.9.0, so the first, second and third refusals
+apply to features this build already edits. The refusal text still says that this build
+does not understand the field and to update Crtalo. Updating Crtalo does not change this
+reader, so until the reader is extended a component or named-style template is refused
+in every build, and the fallback of inserting it in a newer build does not exist yet.
+
+Saving does not apply these checks. Saving a selection that holds component instances or
+named-style references writes them as they are, and adds the `components` tag to the
+file's `requires`. The masters, tokens and named styles they use are not written with the
+template, so the saved links point at nothing. The file is then listed greyed, as above.
+
 - Saving refuses a selection whose parents, connector bindings or chart tables
   point outside the saved set. The status names the missing links; include those
   elements, or save the whole drawing. Links inside the set (parents, bindings,
