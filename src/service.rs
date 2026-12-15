@@ -491,11 +491,45 @@ pub fn run() -> Result<(), String> {
             eprintln!("Crtalo service: persistent share links are off: {e}");
         }
         let listener = tokio::net::TcpListener::from_std(listener).map_err(|e| e.to_string())?;
-        axum::serve(listener, router(state).merge(share_router(share_api)))
+        let served = axum::serve(listener, router(state).merge(share_router(share_api)))
+            .with_graceful_shutdown(shutdown_signal())
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string());
+        // Guests are told by the closed connection, not a message, and keep retrying; each room
+        // saves and releases its drawing before the process goes.
+        share.stop(SHARE_STOP_WITHIN).await;
+        served
     })
 }
+/// How long the service gives its share rooms to save and release before it exits.
+const SHARE_STOP_WITHIN: Duration = Duration::from_secs(3);
+
+/// Resolves when the service is asked to stop: SIGTERM or SIGINT on unix, Ctrl+C elsewhere.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+        ) {
+            (Ok(mut terminate), Ok(mut interrupt)) => {
+                tokio::select! {
+                    _ = terminate.recv() => {}
+                    _ = interrupt.recv() => {}
+                }
+            }
+            _ => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
 fn router(state: Service) -> Router {
     Router::new()
         .route("/mcp", post(mcp))

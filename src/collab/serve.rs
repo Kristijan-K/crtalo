@@ -327,6 +327,16 @@ fn handle_peer_message(peer_id: &str, msg: ControlMsg, io: &RoomIo) {
             base_seq: _,
             delta,
         } => {
+            // A guest that reconnected resends an edit it never saw confirmed. Answer with the
+            // commit it already has, to that guest only, instead of applying the edit twice.
+            let known = room
+                .lock()
+                .ok()
+                .and_then(|r| r.committed_op(peer_id, &op_id));
+            if let Some(op) = known {
+                send_to_peer(peers_tx, peer_id, ControlMsg::OpCommit(op));
+                return;
+            }
             let res = room
                 .lock()
                 .map_err(|_| "Room unavailable".to_owned())

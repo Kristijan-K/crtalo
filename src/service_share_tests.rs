@@ -141,7 +141,7 @@ async fn the_share_api_requires_the_service_token_and_refuses_a_browser_origin()
             .0,
         200
     );
-    api.host.shutdown().await;
+    api.host.stop(std::time::Duration::from_secs(3)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -234,7 +234,7 @@ async fn the_share_api_creates_finds_pauses_and_revokes_a_link_without_showing_s
     .await;
     let remaining: Value = serde_json::from_str(&after).unwrap();
     assert_eq!(remaining["links"].as_array().unwrap().len(), 0, "{after}");
-    api.host.shutdown().await;
+    api.host.stop(std::time::Duration::from_secs(3)).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -277,5 +277,24 @@ async fn the_share_api_refuses_a_bad_access_word_and_a_bad_state() {
     )
     .await;
     assert_eq!(status, 400);
-    api.host.shutdown().await;
+    api.host.stop(std::time::Duration::from_secs(3)).await;
+}
+
+/// The script surface is where a program can reach the service. No function there creates,
+/// resumes, rotates, renews or widens a link: those stay with the owner's HTTP API, which takes the
+/// service token (decision 6 in docs/next/persistent-share-links.md).
+#[test]
+fn the_script_surface_has_no_share_link_function() {
+    use crate::canvas_api::registry::{SCRIPT_FUNCTIONS, SERVICE_FUNCTIONS};
+    let names = SCRIPT_FUNCTIONS
+        .iter()
+        .map(|f| f.name)
+        .chain(SERVICE_FUNCTIONS.iter().map(|f| f.js));
+    for name in names {
+        let lower = name.to_ascii_lowercase();
+        assert!(
+            !lower.contains("share") && !lower.contains("link"),
+            "{name} would give a script a share link; links are made only over the owner's API"
+        );
+    }
 }
