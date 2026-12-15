@@ -473,6 +473,7 @@ fn built_in(tutorial_id: &str) -> Document {
         "file-dialog" => file_dialog(tutorial_id),
         "history-versions" => history_versions(tutorial_id),
         "autosave-recovery" => autosave_recovery(tutorial_id),
+        "live-share" => live_share(tutorial_id),
         "chat-mcp" => chat_mcp(tutorial_id),
         "live-window" => live_window(tutorial_id),
         "workspace-leases" => workspace_leases(tutorial_id),
@@ -2465,6 +2466,71 @@ fn autosave_recovery(id: &str) -> Document {
         314.0,
         520.0,
         "A crash reopens the last autosaved state.",
+        13.0,
+    );
+    d
+}
+
+fn live_share(id: &str) -> Document {
+    let mut d = base("Share a drawing live");
+    frame(
+        &mut d,
+        &id_of(id, "host"),
+        60.0,
+        104.0,
+        240.0,
+        190.0,
+        "Your window",
+    );
+    frame(
+        &mut d,
+        &id_of(id, "guest"),
+        360.0,
+        104.0,
+        240.0,
+        190.0,
+        "Their window",
+    );
+    for (side, x) in [("host", 90.0), ("guest", 390.0)] {
+        boxed(
+            &mut d,
+            &id_of(id, &format!("{side}-box")),
+            x,
+            150.0,
+            110.0,
+            70.0,
+            "#e7f5ff",
+            "#1971c2",
+            "Shared",
+        );
+        stroke(
+            &mut d,
+            &id_of(id, &format!("{side}-stroke")),
+            &[
+                [x + 20.0, 250.0],
+                [x + 70.0, 232.0],
+                [x + 120.0, 262.0],
+                [x + 170.0, 240.0],
+            ],
+            Brush::Ink,
+            "#e8590c",
+            3.0,
+        );
+    }
+    arrow(
+        &mut d,
+        &id_of(id, "link"),
+        [306.0, 200.0],
+        [354.0, 200.0],
+        Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        60.0,
+        320.0,
+        540.0,
+        "Share copies a link; edits from either window show in both.",
         13.0,
     );
     d

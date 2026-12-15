@@ -77,6 +77,12 @@ pub const STEPS: &[Step] = &[
         requirement: Requirement::None,
     },
     Step {
+        title: "Share live",
+        body: "Click Share to copy a link; whoever opens it draws on this drawing with you.",
+        targets: &["share-toggle"],
+        requirement: Requirement::None,
+    },
+    Step {
         title: "Settings",
         body: "Unlike the AI panel, Settings (⚙) configures app preferences: theme, AI model, and OpenCode.",
         targets: &["settings"],
@@ -749,14 +755,14 @@ mod tests {
     }
 
     #[test]
-    fn the_tour_is_nine_short_steps_over_real_controls() {
-        assert_eq!(STEPS.len(), 9);
+    fn the_tour_is_ten_short_steps_over_real_controls() {
+        assert_eq!(STEPS.len(), 10);
         let targets: Vec<&str> = STEPS
             .iter()
             .flat_map(|step| step.targets.iter().copied())
             .collect();
         // Every control the user asked about is named somewhere on the tour, including the
-        // Layers/Scenes panel, the Scene tool, Ask AI, Settings and Help.
+        // Layers/Scenes panel, the Scene tool, Ask AI, Share, Settings and Help.
         for key in [
             "tool-pen",
             "tool-rect",
@@ -765,6 +771,7 @@ mod tests {
             "layers-toggle",
             "tool-scene",
             "open-ai",
+            "share-toggle",
             "settings",
             "help",
             "file-menu-trigger",
