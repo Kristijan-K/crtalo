@@ -13,10 +13,15 @@ use crate::collab::{
 use crate::scene::{Document, Element, Store};
 use rune::{ClipboardContent, Tx};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const PRESENCE_INTERVAL: Duration = Duration::from_millis(60);
 const AI_PREVIEW_INTERVAL: Duration = Duration::from_millis(150);
+
+/// Refusal for an edit in a window whose Live Share session ended: it keeps the last synced
+/// drawing read-only until a local copy is saved. It is also the window's status while ended.
+pub const SESSION_ENDED_REFUSAL: &str = "Session ended · Save a local copy to keep editing";
 
 type SentPresence = (Option<[f32; 2]>, Vec<String>, bool, Instant);
 
@@ -56,6 +61,11 @@ pub struct CollabState {
     pub last_ticket: Option<String>,
     /// Temporary assets folder prepared for an in-flight guest connection before `Connected` swaps it in.
     pub staging_assets: Option<Assets>,
+    /// Why the guest's session ended (the host stopped, kicked it, ...). The window keeps the last
+    /// synced drawing, read-only, until it saves a local copy. See `read_only_refusal`.
+    pub ended: Option<String>,
+    /// A local copy a live guest just saved, waiting on the "Open the local copy" choice.
+    pub copy_path: Option<PathBuf>,
 }
 
 impl CollabState {
@@ -69,6 +79,16 @@ impl CollabState {
 
     pub fn is_guest(&self) -> bool {
         matches!(self.role, Some(CollabRole::Guest(_)))
+    }
+
+    /// A window that joined someone else's drawing: live, or ended and kept read-only. Its saves
+    /// to a new file are local copies, separate from the shared drawing.
+    pub fn is_guest_window(&self) -> bool {
+        self.is_guest() || self.ended.is_some()
+    }
+
+    pub fn is_ended(&self) -> bool {
+        self.ended.is_some()
     }
 
     pub fn peer_count(&self) -> usize {
@@ -105,6 +125,9 @@ impl CollabState {
     }
 
     pub fn read_only_refusal(&self) -> Option<String> {
+        if self.ended.is_some() {
+            return Some(SESSION_ENDED_REFUSAL.into());
+        }
         if !self.is_guest() {
             return None;
         }
@@ -140,6 +163,8 @@ impl CollabState {
         self.disconnected_reason = None;
         self.external_error = None;
         self.staging_assets = None;
+        self.ended = None;
+        self.copy_path = None;
     }
 }
 
@@ -171,7 +196,8 @@ impl AppState {
         if self.gesture.is_some() {
             return;
         }
-        if self.collab.is_guest() {
+        // An ended window is a guest window too: its edits wait for a local copy, not a new room.
+        if self.collab.is_guest_window() {
             self.popover = Some(Popover::Share);
             return;
         }
@@ -272,6 +298,16 @@ impl AppState {
 
     /// Joins an external Live Share link from Open -> External, Ctrl+L, or CLI launch.
     pub fn join_external_link(&mut self, raw_link: &str, display_name: Option<String>) {
+        // Joining replaces the drawing in this window, so an ended window's copy comes first.
+        if self.collab.ended.is_some() {
+            let msg = "Save a local copy before joining another session.".to_owned();
+            if let Some(d) = &mut self.files {
+                d.error = Some(msg);
+            } else {
+                self.error = Some(msg);
+            }
+            return;
+        }
         let decoded = JoinTicket::decode(raw_link);
         let ticket = match decoded {
             Ok(t) => t,
@@ -455,12 +491,13 @@ impl AppState {
 
     /// Per-user undo/redo while in a Live Share room.
     pub(super) fn collab_undo(&mut self, redo: bool) -> bool {
-        if !self.collab.is_active() {
-            return false;
-        }
+        // An ended window has no room, but it is still read-only: refuse before the room check.
         if let Some(reason) = self.collab.read_only_refusal() {
             self.status = reason;
             return true;
+        }
+        if !self.collab.is_active() {
+            return false;
         }
         let delta = if redo {
             self.collab.history.pop_redo()
@@ -662,13 +699,20 @@ impl AppState {
                 }
             }
             ClientEvent::SessionEnded { reason } => {
+                // The window keeps its last synced drawing, read-only, until a local copy is saved.
                 self.collab.role = None;
                 self.collab.connecting = false;
-                self.collab.disconnected_reason = Some(reason.clone());
+                self.collab.ended = Some(reason.clone());
+                self.collab.disconnected_reason = Some(reason);
+                self.collab.pending_ops.clear();
                 self.release_remote_ai_claims();
                 self.collab.room_jobs.clear();
                 self.collab.peers.clear();
-                self.status = reason;
+                self.status = SESSION_ENDED_REFUSAL.into();
+                // A copy waiting on the live-session choice opens now: there is no session left.
+                if self.modal == Modal::CopyChoice {
+                    self.open_copy_from_choice();
+                }
             }
             ClientEvent::OpCommit(op) => {
                 self.collab.seq = self.collab.seq.max(op.seq);
@@ -1218,11 +1262,56 @@ impl AppState {
         self.popover = None;
         self.save_as(tx);
     }
+
+    /// Called once a guest window has written a local copy to a new file. While the session is
+    /// live the copy waits on the "Open the local copy" choice; once it has ended, the copy opens.
+    pub(super) fn local_copy_saved(&mut self, path: PathBuf) {
+        if self.collab.is_guest() {
+            self.collab.copy_path = Some(path);
+            self.modal = Modal::CopyChoice;
+        } else {
+            self.open_local_copy(path);
+        }
+    }
+
+    /// Opens a saved local copy as this window's own editable drawing. A live session is left
+    /// first (`perform_document_action` disconnects); the shared drawing is not touched.
+    pub(super) fn open_local_copy(&mut self, path: PathBuf) {
+        self.collab.copy_path = None;
+        let action = match self.read_for_open(&path) {
+            Ok(action) => action,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        match self.perform_document_action(action) {
+            Ok(()) => self.status = "Opened local copy".into(),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// "Open the local copy" in the choice: leave the live session and continue in the copy.
+    pub fn open_copy_from_choice(&mut self) {
+        let path = self.collab.copy_path.clone();
+        self.modal = Modal::None;
+        match path {
+            Some(path) => self.open_local_copy(path),
+            None => self.collab.copy_path = None,
+        }
+    }
+
+    /// "Stay in the live session" in the choice: the copy is saved and left alone.
+    pub fn stay_in_live_session(&mut self) {
+        self.collab.copy_path = None;
+        self.modal = Modal::None;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::app::tests::rt_for;
+    use crate::app::{AppState, Modal, collab::SESSION_ENDED_REFUSAL};
     use crate::persistence;
     use crate::scene::Element;
     use std::time::{Duration, Instant};
@@ -1489,5 +1578,336 @@ mod tests {
 
         guest_rt.state.stop_collab();
         host_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn stopping_a_share_returns_at_once_and_the_guest_still_gets_the_notice() {
+        let (mut host_rt, mut guest_rt) = live_pair();
+        // The guest is connected but not being polled, so it cannot answer the notice in time.
+        let started = Instant::now();
+        host_rt.state.stop_collab();
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_millis(200),
+            "stopping the share waited {took:?}; the UI thread must not wait"
+        );
+        settle(&mut host_rt, &mut guest_rt, |g| g.state.collab.is_ended());
+        assert_eq!(
+            guest_rt.state.collab.ended.as_deref(),
+            Some("Host stopped sharing")
+        );
+        guest_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn an_ai_result_for_an_ended_window_is_refused_and_the_drawing_stays() {
+        use crate::claims::Area;
+        use crate::scene::Patch;
+
+        let (mut host_rt, mut guest_rt) = live_pair();
+        // A job the guest started before the session ended, as a person's run would be.
+        let claim = crate::app::tests::start_job_in(&mut guest_rt.state, "ses_ai", Area::Whole);
+        host_rt.state.stop_collab();
+        settle(&mut host_rt, &mut guest_rt, |g| g.state.collab.is_ended());
+        let before = element_ids(&guest_rt.state.store.document);
+
+        let patch = Patch {
+            base_revision: 0,
+            operation_id: "ai_after_end".into(),
+            summary: "AI result".into(),
+            delete_ids: vec![],
+            upsert_elements: vec![rect("ai_after_end", 300.0, 120.0)],
+            components: None,
+            tokens: None,
+            named_styles: None,
+        };
+        guest_rt
+            .state
+            .tx
+            .send(crate::ai::Event::Finished {
+                session_id: "ses_ai".into(),
+                patch: Some(patch),
+            })
+            .unwrap();
+        guest_rt.update(|s, tx| {
+            s.poll(tx);
+        });
+
+        assert_eq!(
+            guest_rt.state.error.as_deref(),
+            Some(SESSION_ENDED_REFUSAL),
+            "the result is refused with the ended message"
+        );
+        assert_eq!(element_ids(&guest_rt.state.store.document), before);
+        assert!(
+            !guest_rt
+                .state
+                .jobs
+                .iter()
+                .any(|j| j.claim == claim && j.running()),
+            "the refused job is no longer running"
+        );
+        guest_rt.state.stop_collab();
+    }
+
+    /// A host with a room, and a guest joined to it and connected.
+    fn live_pair() -> (rune::Runtime<AppState>, rune::Runtime<AppState>) {
+        let mut host_rt = rt_for(crate::app::tests::state());
+        host_rt.poll = Some(crate::app::poll);
+        let clipboard = rune::clipboard::memory();
+        host_rt.use_clipboard(&clipboard);
+        host_rt.update(|s, tx| s.start_share(tx));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline && host_rt.state.collab.share_link().is_none() {
+            host_rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let link = clipboard.text().expect("share copied link");
+
+        let mut guest_rt = rt_for(crate::app::tests::state());
+        guest_rt.poll = Some(crate::app::poll);
+        guest_rt.update(|s, _| s.join_external_link(&link, Some("Ana".into())));
+        settle(&mut host_rt, &mut guest_rt, |g| {
+            g.state.is_collab_guest()
+                && !g.state.collab.connecting
+                && !g.state.collab.my_peer_id.is_empty()
+        });
+        assert!(guest_rt.state.is_collab_guest(), "the guest connected");
+        (host_rt, guest_rt)
+    }
+
+    /// Runs both windows until `done` holds for the guest, or ten seconds pass.
+    fn settle(
+        host_rt: &mut rune::Runtime<AppState>,
+        guest_rt: &mut rune::Runtime<AppState>,
+        done: impl Fn(&rune::Runtime<AppState>) -> bool,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline && !done(guest_rt) {
+            host_rt.frame(0.02);
+            guest_rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Saves the guest window's drawing to a new file in `dir` through the Save dialog.
+    fn save_guest_copy(
+        rt: &mut rune::Runtime<AppState>,
+        dir: &std::path::Path,
+    ) -> std::path::PathBuf {
+        rt.update(|s, tx| s.save_collab_copy(tx));
+        let dialog = rt.state.files.as_mut().expect("the Save dialog opens");
+        dialog.folder = dir.to_path_buf();
+        dialog.name = rune::TextEdit::new("local-copy");
+        let path = dialog.target().expect("a file name");
+        rt.update(|s, _| s.files_save());
+        path
+    }
+
+    fn element_ids(doc: &crate::scene::Document) -> Vec<String> {
+        doc.elements.iter().map(|e| e.id.clone()).collect()
+    }
+
+    #[test]
+    fn a_guest_edit_after_the_host_stops_is_refused_and_the_drawing_stays() {
+        let (mut host_rt, mut guest_rt) = live_pair();
+        host_rt.state.stop_collab();
+        settle(&mut host_rt, &mut guest_rt, |g| g.state.collab.is_ended());
+        assert_eq!(
+            guest_rt.state.collab.ended.as_deref(),
+            Some("Host stopped sharing")
+        );
+        assert!(!guest_rt.state.is_collab_guest());
+        let before = element_ids(&guest_rt.state.store.document);
+
+        let mut next = guest_rt.state.store.document.clone();
+        next.elements.push(rect("after_end", 300.0, 120.0));
+        assert!(
+            !guest_rt.state.commit(next),
+            "an ended window refuses edits"
+        );
+        assert_eq!(guest_rt.state.status, SESSION_ENDED_REFUSAL);
+        guest_rt.update(|s, _| s.undo(false));
+        assert_eq!(element_ids(&guest_rt.state.store.document), before);
+        assert!(guest_rt.state.collab.pending_ops.is_empty());
+
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn a_dropped_guest_keeps_editing_while_it_reconnects() {
+        use crate::collab::client::ClientEvent;
+
+        let (mut host_rt, mut guest_rt) = live_pair();
+        guest_rt.update(|s, tx| {
+            s.handle_guest_event(
+                ClientEvent::Reconnecting {
+                    reason: "Connection lost — retrying…".into(),
+                },
+                tx,
+            )
+        });
+        assert!(!guest_rt.state.collab.is_ended(), "a drop is not an end");
+        assert!(guest_rt.state.collab.read_only_refusal().is_none());
+
+        let mut next = guest_rt.state.store.document.clone();
+        next.elements.push(rect("dropped_edit", 300.0, 120.0));
+        assert!(
+            guest_rt.state.commit(next),
+            "edits are kept while reconnecting"
+        );
+        assert_eq!(guest_rt.state.collab.pending_ops.len(), 1);
+
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn a_live_guest_copy_offers_a_choice_and_opening_it_leaves_the_session() {
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-copy-open-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut host_rt, mut guest_rt) = live_pair();
+        let mut next = guest_rt.state.store.document.clone();
+        next.elements.push(rect("copy_box", 300.0, 120.0));
+        assert!(guest_rt.state.commit(next));
+
+        let copy = save_guest_copy(&mut guest_rt, &dir);
+        assert!(copy.exists(), "the copy is a file of its own");
+        assert_eq!(guest_rt.state.modal, Modal::CopyChoice);
+        assert!(
+            guest_rt.state.is_collab_guest(),
+            "the session goes on until a choice"
+        );
+        assert!(
+            guest_rt.state.file.is_none(),
+            "the shared drawing has no file here"
+        );
+
+        guest_rt.update(|s, _| s.open_copy_from_choice());
+        assert!(
+            !guest_rt.state.is_collab_guest(),
+            "opening the copy leaves the session"
+        );
+        assert!(!guest_rt.state.collab.is_ended());
+        assert_eq!(guest_rt.state.modal, Modal::None);
+        assert_eq!(guest_rt.state.file.as_ref(), Some(&copy));
+        assert!(
+            guest_rt
+                .state
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == "copy_box")
+        );
+
+        let mut edited = guest_rt.state.store.document.clone();
+        edited.elements.push(rect("after_open", 500.0, 120.0));
+        assert!(guest_rt.state.commit(edited), "the copy is editable");
+        guest_rt
+            .state
+            .persistence
+            .as_ref()
+            .unwrap()
+            .flush()
+            .unwrap();
+        let (on_disk, _) = persistence::load(&copy).unwrap();
+        assert!(on_disk.elements.iter().any(|e| e.id == "after_open"));
+        assert!(
+            host_rt.state.is_collab_host(),
+            "the host's room is unaffected"
+        );
+
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn staying_in_the_live_session_keeps_the_copy_as_its_own_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-copy-stay-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut host_rt, mut guest_rt) = live_pair();
+
+        let copy = save_guest_copy(&mut guest_rt, &dir);
+        assert_eq!(guest_rt.state.modal, Modal::CopyChoice);
+        guest_rt.update(|s, _| s.stay_in_live_session());
+        assert_eq!(guest_rt.state.modal, Modal::None);
+        assert!(copy.exists());
+        assert!(
+            guest_rt.state.is_collab_guest(),
+            "the window stays in the session"
+        );
+        assert!(guest_rt.state.file.is_none());
+        assert!(guest_rt.state.collab.copy_path.is_none());
+
+        let mut next = guest_rt.state.store.document.clone();
+        next.elements.push(rect("stay_box", 300.0, 120.0));
+        assert!(guest_rt.state.commit(next));
+        // The guest's edit is acknowledged, then the host applies it to its own drawing.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline
+            && !host_rt
+                .state
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == "stay_box")
+        {
+            host_rt.frame(0.02);
+            guest_rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            host_rt
+                .state
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == "stay_box"),
+            "the live session still takes edits"
+        );
+
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_a_copy_after_the_session_ended_opens_it_directly() {
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-copy-ended-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut host_rt, mut guest_rt) = live_pair();
+        host_rt.state.stop_collab();
+        settle(&mut host_rt, &mut guest_rt, |g| g.state.collab.is_ended());
+
+        let copy = save_guest_copy(&mut guest_rt, &dir);
+        assert!(copy.exists());
+        assert_eq!(guest_rt.state.modal, Modal::None, "no question once ended");
+        assert_eq!(guest_rt.state.file.as_ref(), Some(&copy));
+        assert!(
+            !guest_rt.state.collab.is_ended(),
+            "the copy is editable again"
+        );
+        assert!(guest_rt.state.collab.read_only_refusal().is_none());
+
+        let mut edited = guest_rt.state.store.document.clone();
+        edited.elements.push(rect("copy_after_end", 300.0, 120.0));
+        assert!(guest_rt.state.commit(edited));
+
+        guest_rt.state.stop_collab();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

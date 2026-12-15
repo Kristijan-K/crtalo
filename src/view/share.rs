@@ -114,18 +114,20 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                 .on_press(|s: &mut AppState| s.stop_collab()),
         );
     } else {
-        footer = footer
-            .child(
-                button(p, "Save local copy…", false)
-                    .key("share-save-copy")
-                    .grow(1.0)
-                    .on_press_tx(|s: &mut AppState, tx| s.save_collab_copy(tx)),
-            )
-            .child(
+        footer = footer.child(
+            button(p, "Save local copy…", false)
+                .key("share-save-copy")
+                .grow(1.0)
+                .on_press_tx(|s: &mut AppState, tx| s.save_collab_copy(tx)),
+        );
+        // An ended session has nothing to disconnect from; its copy is the way on.
+        if !s.collab.is_ended() {
+            footer = footer.child(
                 button(p, "Disconnect", false)
                     .key("share-disconnect")
                     .on_press(|s: &mut AppState| s.stop_collab()),
             );
+        }
     }
     footer = footer.child(button(p, "Close", false).key("share-close").on_press(
         |s: &mut AppState| {

@@ -973,19 +973,23 @@ impl AppState {
         // claim this window granted the job (its registry entry and retained
         // area), not on the scope the run carries: a scoped run that somehow
         // produced a library patch is refused whole, and lands nothing.
-        let result = match self.library_claim_refusal(pending.claim, &pending.patch, &pending.base)
-        {
-            Some(message) => Err(message),
-            None => match self.lease_refusal(&pending.patch) {
-                // A workspace lease granted after this job began holds part of its result's area.
+        // A read-only window (view-only, or a Live Share session that ended) keeps its drawing, so a
+        // result that started before the change is refused here too, as `commit` refuses an edit.
+        let result =
+            match self.collab.read_only_refusal().or_else(|| {
+                self.library_claim_refusal(pending.claim, &pending.patch, &pending.base)
+            }) {
                 Some(message) => Err(message),
-                None => {
-                    pending
-                        .scope
-                        .commit_rebased(&mut self.store, &pending.base, &pending.patch)
-                }
-            },
-        };
+                None => match self.lease_refusal(&pending.patch) {
+                    // A workspace lease granted after this job began holds part of its result's area.
+                    Some(message) => Err(message),
+                    None => {
+                        pending
+                            .scope
+                            .commit_rebased(&mut self.store, &pending.base, &pending.patch)
+                    }
+                },
+            };
         match result {
             Ok(changed) => {
                 if changed {

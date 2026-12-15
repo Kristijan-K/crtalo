@@ -140,6 +140,8 @@ pub enum Modal {
     /// The first-run welcome. See guide.rs.
     Welcome,
     ConfirmDiscard,
+    /// A local copy was saved while the live session continues: open it, or stay in the session.
+    CopyChoice,
     /// The replay bar is open; the canvas shows the replay and editing is off.
     Replay,
     /// The Export dialog is open; editing is off while its options are chosen.

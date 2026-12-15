@@ -163,6 +163,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Setup if s.model_picker_open => s.setup_toggle_model_picker(),
             Modal::Setup => s.close_setup_guide(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
+            Modal::CopyChoice => s.stay_in_live_session(),
             Modal::Welcome => s.welcome_skip(),
             Modal::None if s.popover.take().is_some() => {}
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
