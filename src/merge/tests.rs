@@ -263,6 +263,7 @@ fn a_fork_link_without_the_base_snapshot_conflicts_on_the_same_element() {
         base: Some(lineage::manifest(&base)),
         base_doc: None,
         merges: Vec::new(),
+        pending: None,
     });
     let r = engine::merge(&ours, &theirs, None);
     assert_eq!(r.kind, Kind::ThreeWay);

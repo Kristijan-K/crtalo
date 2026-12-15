@@ -26563,7 +26563,8 @@ var SERVICES = [
   "recipes.delete",
   "recipes.run",
   "ask",
-  "runs.list"
+  "runs.list",
+  "merge.analyze"
 ];
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
 var DEFAULT_TIMEOUT_MS = 20000;
@@ -27233,6 +27234,14 @@ function canvasGlobals(call, tools) {
     set: fn((args) => call("spec.set", { spec: args[0] ?? null })),
     get: fn(() => call("spec.get", {})),
     check: fn(() => call("spec.check", {}))
+  };
+  canvas.merge = {
+    begin: fn((args) => call("merge.begin", args[0] ?? {})),
+    look: fn((args) => call("merge.look", args[0] ?? {})),
+    resolve: fn((args) => call("merge.resolve", args[0] ?? {})),
+    status: fn(() => call("merge.status", {})),
+    apply: fn((args) => call("merge.apply", args[0] ?? {})),
+    abort: fn(() => call("merge.abort", {}))
   };
   return canvas;
 }

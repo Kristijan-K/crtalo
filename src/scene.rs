@@ -1200,6 +1200,10 @@ pub struct Patch {
     /// The named styles after this patch, or None to leave them unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub named_styles: Option<Vec<crate::components::NamedStyle>>,
+    /// The drawing's lineage after this patch (its pending merge and its merges), or None to leave it as it is.
+    /// The empty lineage is a drawing without any: it is saved as none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<crate::merge::lineage::Lineage>,
 }
 
 impl Patch {
@@ -1548,6 +1552,10 @@ pub fn apply_patch(
     if let Some(named_styles) = &patch.named_styles {
         next.named_styles = named_styles.clone();
     }
+    if let Some(lineage) = &patch.lineage {
+        let empty = crate::merge::lineage::Lineage::default();
+        next.meta.lineage = (*lineage != empty).then(|| lineage.clone());
+    }
     next.validate()?;
     Ok(next)
 }
@@ -1636,6 +1644,7 @@ mod tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         };
         assert!(store.patch(&patch, &[], true).unwrap());
         assert_eq!(store.document.elements.len(), 2);
@@ -1683,6 +1692,7 @@ mod tests {
             components: None,
             tokens,
             named_styles: None,
+            lineage: None,
         }
     }
 
@@ -1787,6 +1797,7 @@ mod tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         };
         assert!(patch.depends_on_library(&base));
         assert!(!patch.library_differs_from(&base));
@@ -1910,6 +1921,7 @@ mod tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         };
         assert!(apply_patch(&doc, &patch, &selected, false).is_err());
         assert_eq!(doc, original);
@@ -1945,6 +1957,7 @@ mod tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         };
         let next = apply_patch(&doc, &patch, &[], false).unwrap();
         let remaining = &next.elements[0];
@@ -1966,6 +1979,7 @@ mod tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         };
         assert!(apply_patch(&doc, &patch, &[a.id], false).is_err());
     }

@@ -966,6 +966,7 @@ mod tests {
             components: None,
             tokens: None,
             named_styles: None,
+            lineage: None,
         };
         let mut restored = traced.clone();
         restored.style.opacity = 1.0;

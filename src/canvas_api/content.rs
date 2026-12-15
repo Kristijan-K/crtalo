@@ -100,6 +100,7 @@ pub(super) fn edit_content(draft: &mut Draft, arguments: &Value, host: &mut dyn 
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     };
     if let Err(message) = draft.scope.check(&draft.base, &patch) {
         return Ok(ToolResult::error(message));

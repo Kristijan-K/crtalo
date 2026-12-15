@@ -120,6 +120,9 @@ pub(super) fn call(
         "handoff" => handoff(progress, draft, host, args),
         "validate" => validate(draft, host, args),
         "help" => help(args),
+        other if other.starts_with("merge.") => {
+            super::merge_calls::call(progress, draft, host, other, args)
+        }
         other => Err(format!("{other}: not a canvas function")),
     }
 }
@@ -562,6 +565,9 @@ fn listing() -> Vec<Value> {
 /// recipes) have their own line: the tool's first sentence would describe the whole script tool instead.
 pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
     let own = match function.js {
+        "merge.analyze" => {
+            "Says what a merge of two drawings would be (three-way, two-way, matched or unrelated) and how many changes apply and conflict; starts nothing."
+        }
         "jobs.script" => {
             "Starts a background script run of a drawing and answers {job, status}; the arguments go to script unchanged."
         }

@@ -88,6 +88,18 @@ impl<H: Host> Host for WithServices<'_, H> {
     fn service(&mut self, name: &str, args: &Value) -> Result<Value, String> {
         answer(self.service, name, args, self.client)
     }
+    fn import_root(&self) -> Option<PathBuf> {
+        self.service
+            .import_root
+            .as_deref()
+            .map(|root| root.to_path_buf())
+    }
+    fn merge_source(
+        &mut self,
+        id: &str,
+    ) -> Result<crate::canvas_api::merge_calls::MergeSource, String> {
+        super::merge::load_source(self.service, id)
+    }
 }
 
 /// One `crtalo.<name>` call, answered by the service: the tool's own handler, its MCP answer turned
@@ -123,6 +135,7 @@ fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, 
         "workspace.discard" => result(super::workspace::call(s, "discard", args)),
         "workspace.list" => result(super::workspace::call(s, "list", args)),
         "workspace.status" => result(super::workspace::call(s, "status", args)),
+        "merge.analyze" => return super::merge::analyze(s, args),
         "skill" => return script_service::skill(args),
         "jobs.script" => return service_jobs::script(s, args, client),
         "jobs.cancel" => return service_jobs::cancel(s, args, client),

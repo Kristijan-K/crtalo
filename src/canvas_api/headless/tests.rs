@@ -2152,6 +2152,7 @@ fn live_commit_stays_in_editor_if_headless_saves_first() {
         components: None,
         tokens: None,
         named_styles: None,
+        lineage: None,
     };
     assert!(
         crate::canvas_api::Scope::everything()

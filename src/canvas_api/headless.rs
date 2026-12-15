@@ -33,6 +33,8 @@ mod export_orch;
 mod leases;
 #[path = "headless/lifecycle.rs"]
 mod lifecycle;
+#[path = "headless/merge.rs"]
+mod merge;
 #[path = "headless/pause.rs"]
 mod pause;
 #[path = "headless/persistence.rs"]
@@ -97,3 +99,7 @@ pub(super) use workspace::sweep_all as sweep_workspaces;
 
 #[cfg(test)]
 pub(super) use dispatch::tool;
+
+#[cfg(test)]
+#[path = "headless/merge_tests.rs"]
+mod merge_tests;
