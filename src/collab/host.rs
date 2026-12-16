@@ -51,6 +51,29 @@ pub struct HostSession {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+#[cfg(test)]
+impl HostSession {
+    /// A session with no network behind it, plus the sender for its event channel, so
+    /// window tests can drive HostEvents through the real poll without a network.
+    pub(crate) fn detached_with_events(doc: Document) -> (Self, mpsc::Sender<HostEvent>) {
+        let (events_tx, events_rx) = mpsc::channel();
+        (
+            Self {
+                room: Arc::new(Mutex::new(HostRoom::new(doc, "Host".to_owned()))),
+                peers_tx: Arc::default(),
+                asset_folders: Arc::new(RwLock::new(Vec::new())),
+                primary_asset_folder: Arc::new(RwLock::new(PathBuf::new())),
+                events_rx,
+                events_tx: events_tx.clone(),
+                waker: Arc::default(),
+                shutdown_tx: None,
+                thread: None,
+            },
+            events_tx,
+        )
+    }
+}
+
 impl HostSession {
     /// Spawns the background `iroh::Endpoint` host without blocking the UI thread.
     /// Emits `HostEvent::Ready { link }` (or `HostEvent::Failed`) once bound.

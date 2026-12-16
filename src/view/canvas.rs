@@ -682,6 +682,14 @@ fn remote_caption(remote: &crate::collab::RoomAiJob, now_ms: u64) -> String {
 
 /// Calm human presence for Live Share peers: subtle coloured selection outlines, a tiny typing
 /// badge during inline text edits, and coloured cursors with name pills.
+///
+/// In the tiled editor the presence rides the camera: a world container at the overlays
+/// container's pan origin, scaled by the camera live scale, carries selection frames laid
+/// out in tile points, so a pan, a zoom and a rigid Move drag move them with no view
+/// commit. Cursor anchors and typing badges counter-scale by the camera inverse scale, so
+/// they follow the same camera while keeping a constant screen size. A cursor-only poll
+/// publishes into the bound anchor Live value (see app/collab/presence.rs). The non-tiled
+/// path (previews and headless pictures) keeps the plain screen-space drawing.
 fn remote_presence(
     mut root: El,
     s: &AppState,
@@ -695,24 +703,89 @@ fn remote_presence(
     if peers.is_empty() {
         return root;
     }
-    let index = Index::new(doc);
-    let zoom = viewport.zoom;
-    for peer in peers {
-        let hex = crate::app::jobs::PALETTE[peer.color_index % crate::app::jobs::PALETTE_SIZE];
-        let colour = rune::color::hex(hex).unwrap_or(p.accent);
-        if !peer.selected.is_empty() {
-            let chosen: HashSet<&str> = peer.selected.iter().map(String::as_str).collect();
-            let mut labeled_typing = false;
-            for element in &doc.elements {
-                if !chosen.contains(element.id.as_str()) {
+    let tiled = s.tiled_view();
+    // Resolve each peer's selection to world bounds through the shared document cache:
+    // one id lookup per selected element, never a scan per peer. During a rigid Move
+    // drag, the moving elements resolve against the drag-start document and ride the
+    // drag offset; dependent connectors and pins resolve live, like the selection.
+    let active = if tiled { s.active_move_indices() } else { None };
+    let mut moving_ids: HashSet<String> = HashSet::new();
+    let mut dependent_ids: HashSet<String> = HashSet::new();
+    let before_cache = match &active {
+        Some(mv) if !mv.alt_duplicate => {
+            moving_ids = mv
+                .moving_indices
+                .iter()
+                .filter_map(|&i| mv.before.elements.get(i))
+                .map(|e| e.id.clone())
+                .collect();
+            dependent_ids = mv
+                .dependent_indices
+                .iter()
+                .filter_map(|&i| mv.before.elements.get(i))
+                .map(|e| e.id.clone())
+                .collect();
+            Some(DocCache::cached(mv.before))
+        }
+        _ => None,
+    };
+    let cache = if peers.iter().any(|peer| !peer.selected.is_empty()) {
+        Some(DocCache::cached(doc))
+    } else {
+        None
+    };
+    // Per peer, in document order: (element id, world bounds, rides the rigid drag).
+    let resolved: Vec<Vec<(String, [f32; 4], bool)>> = peers
+        .iter()
+        .map(|peer| {
+            let mut seen: HashSet<&str> = HashSet::new();
+            let mut items: Vec<(usize, String, [f32; 4], bool)> = Vec::new();
+            for id in &peer.selected {
+                if !seen.insert(id.as_str()) {
                     continue;
                 }
-                let [left, top, right, bottom] = geometry::bounds(&index, element);
-                let [x, y] = to_screen(viewport, left, top);
-                let width = (right - left) * zoom;
-                let height = (bottom - top) * zoom;
+                let from_before = if moving_ids.contains(id) && !dependent_ids.contains(id) {
+                    before_cache
+                        .as_ref()
+                        .and_then(|c| c.index_of(id).map(|idx| (idx, c.bounds_of(idx))))
+                } else {
+                    None
+                };
+                if let Some((idx, bounds)) = from_before {
+                    items.push((idx, id.clone(), bounds, true));
+                    continue;
+                }
+                if let Some((idx, bounds)) = cache
+                    .as_ref()
+                    .and_then(|c| c.index_of(id).map(|idx| (idx, c.bounds_of(idx))))
+                {
+                    items.push((idx, id.clone(), bounds, false));
+                }
+            }
+            items.sort_by_key(|(idx, _, _, _)| *idx);
+            items
+                .into_iter()
+                .map(|(_, id, bounds, moving)| (id, bounds, moving))
+                .collect()
+        })
+        .collect();
+    if !tiled {
+        for peer in &peers {
+            if peer.cursor.is_some() {
+                s.collab.presence_live.mark_unbound(&peer.id);
+            }
+        }
+        let zoom = viewport.zoom;
+        for (peer, items) in peers.iter().zip(&resolved) {
+            let hex = crate::app::jobs::PALETTE[peer.color_index % crate::app::jobs::PALETTE_SIZE];
+            let colour = rune::color::hex(hex).unwrap_or(p.accent);
+            let mut labeled_typing = false;
+            for (element_id, [left, top, right, bottom], _) in items {
+                let [x, y] = to_screen(viewport, *left, *top);
+                let width = (*right - *left) * zoom;
+                let height = (*bottom - *top) * zoom;
                 root = root.child(
-                    el().key(format!("peer-sel-{}-{}", peer.id, element.id))
+                    el().key(format!("peer-sel-{}-{}", peer.id, element_id))
                         .absolute(x - 4.0, y - 4.0)
                         .size((width + 8.0).max(8.0), (height + 8.0).max(8.0))
                         .radius(4.0)
@@ -735,43 +808,151 @@ fn remote_presence(
                     );
                 }
             }
+            if let Some([wx, wy]) = peer.cursor {
+                let [sx, sy] = to_screen(viewport, wx, wy);
+                if sx >= -40.0 && sx <= w + 40.0 && sy >= -40.0 && sy <= h + 40.0 {
+                    let arrow = Shape::new().fill(
+                        vec![
+                            [sx, sy],
+                            [sx + 2.5, sy + 14.0],
+                            [sx + 6.5, sy + 10.5],
+                            [sx + 12.5, sy + 11.5],
+                        ],
+                        colour,
+                    );
+                    root = root
+                        .child(
+                            canvas(arrow)
+                                .key(format!("peer-cursor-arrow-{}", peer.id))
+                                .size(w, h)
+                                .absolute(0.0, 0.0),
+                        )
+                        .child(
+                            el().key(format!("peer-cursor-name-{}", peer.id))
+                                .absolute(sx + 12.0, sy + 12.0)
+                                .px(6.0)
+                                .py(2.0)
+                                .radius(5.0)
+                                .fill(colour)
+                                .child(
+                                    rune::text(peer.name.clone())
+                                        .font(rune::tok::type_::LABEL)
+                                        .color(Color::WHITE),
+                                ),
+                        );
+                }
+            }
         }
-        if let Some([wx, wy]) = peer.cursor {
-            let [sx, sy] = to_screen(viewport, wx, wy);
-            if sx >= -40.0 && sx <= w + 40.0 && sy >= -40.0 && sy <= h + 40.0 {
-                let arrow = Shape::new().fill(
-                    vec![
-                        [sx, sy],
-                        [sx + 2.5, sy + 14.0],
-                        [sx + 6.5, sy + 10.5],
-                        [sx + 12.5, sy + 11.5],
-                    ],
-                    colour,
-                );
-                root = root
+        return root;
+    }
+    let tile = s.camera.tile_zoom();
+    let [origin_x, origin_y] = s.camera.pan_origin();
+    let mut static_layer = el()
+        .key("remote-presence-static")
+        .absolute(0.0, 0.0)
+        .size(w, h);
+    let mut drag_layer = el()
+        .key("remote-presence-drag")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .live_offset(s.camera.drag_offset());
+    for (peer, items) in peers.iter().zip(&resolved) {
+        let hex = crate::app::jobs::PALETTE[peer.color_index % crate::app::jobs::PALETTE_SIZE];
+        let colour = rune::color::hex(hex).unwrap_or(p.accent);
+        let mut labeled_typing = false;
+        for (element_id, [left, top, right, bottom], moving) in items {
+            let frame = el()
+                .key(format!("peer-sel-{}-{}", peer.id, element_id))
+                .absolute(*left * tile - 4.0, *top * tile - 4.0)
+                .size(
+                    ((*right - *left) * tile + 8.0).max(8.0),
+                    ((*bottom - *top) * tile + 8.0).max(8.0),
+                )
+                .radius(4.0)
+                .border(1.5, colour.alpha(0.65));
+            if *moving {
+                drag_layer = drag_layer.child(frame);
+            } else {
+                static_layer = static_layer.child(frame);
+            }
+            if peer.editing_text && !labeled_typing {
+                labeled_typing = true;
+                let anchor = el()
+                    .key(format!("peer-typing-anchor-{}", peer.id))
+                    .absolute(*left * tile - 4.0, *top * tile - 4.0)
+                    .size(0.0, 0.0)
+                    .origin(0.0, 0.0)
+                    .live_scale(s.camera.inv_scale())
                     .child(
-                        canvas(arrow)
-                            .key(format!("peer-cursor-arrow-{}", peer.id))
-                            .size(w, h)
-                            .absolute(0.0, 0.0),
-                    )
-                    .child(
-                        el().key(format!("peer-cursor-name-{}", peer.id))
-                            .absolute(sx + 12.0, sy + 12.0)
+                        el().key(format!("peer-typing-{}", peer.id))
+                            .absolute(0.0, -22.0)
                             .px(6.0)
                             .py(2.0)
-                            .radius(5.0)
+                            .radius(4.0)
                             .fill(colour)
                             .child(
-                                rune::text(peer.name.clone())
+                                rune::text(format!("{} · typing", peer.name))
                                     .font(rune::tok::type_::LABEL)
                                     .color(Color::WHITE),
                             ),
                     );
+                if *moving {
+                    drag_layer = drag_layer.child(anchor);
+                } else {
+                    static_layer = static_layer.child(anchor);
+                }
             }
         }
+        match peer.cursor {
+            Some([wx, wy]) => {
+                let live = s
+                    .collab
+                    .presence_live
+                    .sync_from_view(&peer.id, [wx, wy], tile);
+                let arrow = Shape::new().fill(
+                    vec![[0.0, 0.0], [2.5, 14.0], [6.5, 10.5], [12.5, 11.5]],
+                    colour,
+                );
+                static_layer = static_layer.child(
+                    el().key(format!("peer-cursor-{}", peer.id))
+                        .absolute(0.0, 0.0)
+                        .size(0.0, 0.0)
+                        .origin(0.0, 0.0)
+                        .live_offset(live.offset())
+                        .live_scale(s.camera.inv_scale())
+                        .child(
+                            canvas(arrow)
+                                .key(format!("peer-cursor-arrow-{}", peer.id))
+                                .size(24.0, 24.0)
+                                .absolute(0.0, 0.0),
+                        )
+                        .child(
+                            el().key(format!("peer-cursor-name-{}", peer.id))
+                                .absolute(12.0, 12.0)
+                                .px(6.0)
+                                .py(2.0)
+                                .radius(5.0)
+                                .fill(colour)
+                                .child(
+                                    rune::text(peer.name.clone())
+                                        .font(rune::tok::type_::LABEL)
+                                        .color(Color::WHITE),
+                                ),
+                        ),
+                );
+            }
+            None => s.collab.presence_live.mark_unbound(&peer.id),
+        }
     }
-    root
+    root.child(
+        el().key("remote-presence-world")
+            .absolute(origin_x, origin_y)
+            .size(w, h)
+            .origin(0.0, 0.0)
+            .live_scale(s.camera.scale())
+            .child(static_layer)
+            .child(drag_layer),
+    )
 }
 
 /// Each workspace lease this window holds (workspace_leases.rs): a dashed frame in the lease colour, captioned with

@@ -779,6 +779,24 @@ impl GuestSession {
             thread: None,
         }
     }
+
+    /// A detached session plus the sender for its event channel, so window tests can
+    /// drive ClientEvents through the real poll without a network.
+    pub(crate) fn detached_with_events() -> (Self, mpsc::Sender<ClientEvent>) {
+        let (cmd_tx, _cmd_rx) = tokio_mpsc::unbounded_channel();
+        let (events_tx, events_rx) = mpsc::channel();
+        (
+            Self {
+                cmd_tx,
+                events_rx,
+                read_ahead: Mutex::default(),
+                primary_asset_folder: Arc::new(RwLock::new(PathBuf::new())),
+                in_flight_assets: Arc::default(),
+                thread: None,
+            },
+            events_tx,
+        )
+    }
 }
 
 #[cfg(test)]
