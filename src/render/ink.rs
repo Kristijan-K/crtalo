@@ -297,7 +297,7 @@ fn estimate_parts_bytes(parts: &[InkPart]) -> usize {
     const ENTRY_OVERHEAD: usize = 96;
     const AREA_OVERHEAD: usize = 96;
     const NODE_ESTIMATE: usize = 256;
-    let mut total = ENTRY_OVERHEAD + parts.len() * std::mem::size_of::<InkPart>();
+    let mut total = ENTRY_OVERHEAD + std::mem::size_of_val(parts);
     for part in parts {
         match part {
             InkPart::Direct { areas, tris, seams } => {
@@ -305,9 +305,8 @@ fn estimate_parts_bytes(parts: &[InkPart]) -> usize {
                     + seams.len() * std::mem::size_of::<SeamPiece>();
                 for piece in areas {
                     let (verts, tris) = piece.area.triangles();
-                    total += AREA_OVERHEAD
-                        + verts.len() * std::mem::size_of::<[f32; 2]>()
-                        + tris.len() * std::mem::size_of::<([usize; 3], u32)>();
+                    total +=
+                        AREA_OVERHEAD + std::mem::size_of_val(verts) + std::mem::size_of_val(tris);
                     for contour in piece.area.contours() {
                         total += contour.len() * std::mem::size_of::<[f32; 2]>()
                             + std::mem::size_of::<Vec<[f32; 2]>>();
@@ -1289,7 +1288,7 @@ impl InkPrewarmPlan {
                 }
                 let scanned = self.scan_next - scan_from;
                 if scanned >= PREWARM_SCAN_MIN
-                    && scanned % PREWARM_SCAN_CHECK == 0
+                    && scanned.is_multiple_of(PREWARM_SCAN_CHECK)
                     && start.elapsed() >= budget
                 {
                     return true;
@@ -1648,7 +1647,7 @@ mod ink_cache_prewarm_tests {
     #[test]
     fn ink_cache_evicts_lru_batch_past_entry_limit_instead_of_clearing_all() {
         for key in 0..INK_SHAPE_LIMIT as u64 {
-            let _ = cached_ink(key, || Vec::new());
+            let _ = cached_ink(key, Vec::new);
         }
         // Refreshing the oldest entry makes it the most recently used, so the batch the next
         // insert triggers must spare it (and keep the other 7/8) rather than clearing all.
@@ -1656,7 +1655,7 @@ mod ink_cache_prewarm_tests {
         let before = ink_builds();
         let _ = cached_ink(0, || panic!("a hit must not build"));
         assert_eq!(ink_builds(), before, "hits never rebuild");
-        let _ = cached_ink(INK_SHAPE_LIMIT as u64, || Vec::new());
+        let _ = cached_ink(INK_SHAPE_LIMIT as u64, Vec::new);
         let len = INK_SHAPES.with_borrow(|cache| cache.entries.len());
         assert_eq!(len, INK_SHAPE_LIMIT - INK_SHAPE_LIMIT / 8);
         assert!(ink_cache_peek(0), "touched entry survives eviction");
@@ -1808,7 +1807,7 @@ mod ink_cache_prewarm_tests {
     fn prewarm_plan_stops_at_soft_cap_without_scanning_when_oversize() {
         let theme = Theme::on_paper(None, true);
         for key in 0..INK_SHAPE_LIMIT as u64 {
-            let _ = cached_ink(50_000 + key, || Vec::new());
+            let _ = cached_ink(50_000 + key, Vec::new);
         }
         let mut doc = crate::scene::Document::default();
         for i in 0..5 {

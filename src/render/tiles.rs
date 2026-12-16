@@ -451,6 +451,12 @@ impl TileSource {
         state.last_sync_key = None;
         state.prewarm_key = None;
         state.prewarm_plan = None;
+        // The nav memos belong to the dropped snapshot: forget them with it, and report no
+        // entering work, so a later reader cannot budget a settle from the pre-clear crossing.
+        state.nav_entering_elements = 0;
+        state.nav_memo_gen = state.content_gen;
+        state.nav_empty.clear();
+        state.nav_prefetched.clear();
         state.overview = false;
         drop(guard);
         if had_keys {
@@ -633,16 +639,18 @@ impl TileSource {
                     if let Some(image) = &element.image {
                         let px = picture_pixels(element, tile_zoom);
                         let slot = picture_slot(image, px);
-                        if !pictures.contains_key(&slot) {
+                        if let std::collections::hash_map::Entry::Vacant(vacant) =
+                            pictures.entry(slot)
+                        {
                             let picture =
                                 context.assets.picture_as(&image.asset, &image.colors, px);
                             image_slots.push(ImageSlot {
                                 asset: image.asset.clone(),
                                 colors: image.colors.clone(),
                                 px,
-                                slot: slot.clone(),
+                                slot: vacant.key().clone(),
                             });
-                            pictures.insert(slot, picture);
+                            vacant.insert(picture);
                         }
                     }
                 }
@@ -2279,11 +2287,13 @@ mod scene_cache_tests {
 
     #[test]
     fn keyed_sync_reuses_snapshot_across_range_changes_and_skips_fingerprinting() {
-        let mut doc = Document::default();
-        doc.elements = vec![
-            node("ellipse", "a", 40.0, 40.0),
-            node("ellipse", "b", 1200.0, 40.0),
-        ];
+        let doc = Document {
+            elements: vec![
+                node("ellipse", "a", 40.0, 40.0),
+                node("ellipse", "b", 1200.0, 40.0),
+            ],
+            ..Default::default()
+        };
         let viewport = Viewport::default();
         let size = [600.0, 400.0];
         let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
@@ -2353,8 +2363,10 @@ mod scene_cache_tests {
 
     #[test]
     fn in_place_mutation_without_a_key_still_rebuilds() {
-        let mut doc = Document::default();
-        doc.elements = vec![node("ellipse", "a", 40.0, 40.0)];
+        let mut doc = Document {
+            elements: vec![node("ellipse", "a", 40.0, 40.0)],
+            ..Default::default()
+        };
         let viewport = Viewport::default();
         let size = [600.0, 400.0];
         let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
@@ -2450,8 +2462,10 @@ mod scene_cache_tests {
             natural: [30.0, 20.0],
             ..Default::default()
         });
-        let mut doc = Document::default();
-        doc.elements = vec![img, node("ellipse", "v", 200.0, 40.0)];
+        let doc = Document {
+            elements: vec![img, node("ellipse", "v", 200.0, 40.0)],
+            ..Default::default()
+        };
 
         let viewport = Viewport::default();
         let size = [600.0, 400.0];
@@ -2725,5 +2739,33 @@ mod nav_tests {
         assert!(source.sync_viewport_only(&away, size));
         assert_eq!(source.last_entering_elements(), 0);
         assert_eq!(source.mount_budget(), None);
+    }
+    #[test]
+    fn clear_resets_nav_stats_and_memos() {
+        let mut doc = Document::default();
+        for i in 0..10 {
+            doc.elements
+                .push(nav_rect(&format!("a{i}"), 20.0 + i as f32 * 40.0, 20.0));
+        }
+        let size = [900.0, 900.0];
+        let source = TileSource::new();
+        let viewport = Viewport::default();
+        sync(&source, &doc, &viewport, size);
+        let away = Viewport {
+            pan_x: -1100.0,
+            ..viewport.clone()
+        };
+        assert!(source.sync_viewport_only(&away, size));
+        assert!(!source.state.borrow().nav_empty.is_empty());
+        assert!(source.sync_viewport_only(&viewport, size));
+        assert_eq!(source.last_entering_elements(), 10);
+        source.clear();
+        assert_eq!(
+            source.last_entering_elements(),
+            0,
+            "no stale entering work after clear"
+        );
+        let state = source.state.borrow();
+        assert!(state.nav_empty.is_empty() && state.nav_prefetched.is_empty());
     }
 }

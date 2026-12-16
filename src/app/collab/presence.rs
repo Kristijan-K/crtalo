@@ -40,6 +40,7 @@ impl PeerCursorLive {
         &self.offset
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn is_bound(&self) -> bool {
         self.bound.get()
     }
@@ -256,27 +257,27 @@ mod tests {
 
         let appeared = peer("p1", Some([10.0, 20.0]), vec!["a".into()], false);
         let gone = peer("p1", None, vec!["a".into()], false);
-        assert!(classify_peers(&[appeared.clone()], &[gone]).structural);
+        assert!(classify_peers(std::slice::from_ref(&appeared), &[gone]).structural);
         let no_cursor = peer("p1", None, vec!["a".into()], false);
         assert!(classify_peers(&[no_cursor], &[appeared]).structural);
 
         let reselected = peer("p1", Some([10.0, 20.0]), vec!["b".into()], false);
-        assert!(classify_peers(&[base.clone()], &[reselected]).structural);
+        assert!(classify_peers(std::slice::from_ref(&base), &[reselected]).structural);
         let typing = peer("p1", Some([10.0, 20.0]), vec!["a".into()], true);
-        assert!(classify_peers(&[base.clone()], &[typing]).structural);
+        assert!(classify_peers(std::slice::from_ref(&base), &[typing]).structural);
         let mut renamed = base.clone();
         renamed.name = "Bo".into();
-        assert!(classify_peers(&[base.clone()], &[renamed]).structural);
+        assert!(classify_peers(std::slice::from_ref(&base), &[renamed]).structural);
         let mut rerouted = base.clone();
         rerouted.transport = LinkTransport::Relayed;
-        assert!(classify_peers(&[base.clone()], &[rerouted]).structural);
+        assert!(classify_peers(std::slice::from_ref(&base), &[rerouted]).structural);
 
         assert!(
-            classify_peers(&[base.clone()], &[]).structural,
+            classify_peers(std::slice::from_ref(&base), &[]).structural,
             "a peer left"
         );
         assert!(
-            classify_peers(&[], &[base.clone()]).structural,
+            classify_peers(&[], std::slice::from_ref(&base)).structural,
             "a peer joined"
         );
         let other = peer("p2", None, vec![], false);

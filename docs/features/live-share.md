@@ -29,7 +29,7 @@ A guest's window shows the same access, and it names a host switch as it happens
 
 ## What guests see
 
-Each participant has a colour. Their cursor is shown on the canvas, and the things they have selected get a subtle outline in their colour, so you can see what others are working on without the drawing being locked. The Share popover lists the participants, with the host marked and yourself marked as You. Each link shows whether it is connected:
+Each participant has a colour. Their cursor is shown on the canvas, and the things they have selected get a subtle outline in their colour, so you can see what others are working on without the drawing being locked. Cursors and selections ride your camera while you pan and zoom -- they stay glued to the drawing at a constant size, and moving one no longer pauses your own pan, zoom or drag to redraw the picture. Presence traffic is throttled with the latest sample held and sent when the interval elapses (moving your pointer out of the window clears your cursor instead of freezing it at the edge), duplicate samples are not broadcast, and a picture a guest is missing is fetched with a bounded retry backoff rather than on every poll. The Share popover lists the participants, with the host marked and yourself marked as You. Each link shows whether it is connected:
 
 - **Direct P2P**: the two computers talk to each other directly.
 - **Relayed (E2EE)**: the traffic passes through a relay server, but it is encrypted end to end. See [Privacy and security](../privacy.md).

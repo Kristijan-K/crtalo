@@ -183,7 +183,8 @@ fn presence_is_fresh_on_reconnect_even_when_unchanged() {
                 transport: LinkTransport::DirectP2p,
             },
             tx,
-        )
+            &mut Vec::new(),
+        );
     });
     assert!(
         rt.state.collab.last_presence.is_none(),

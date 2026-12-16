@@ -1425,14 +1425,12 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: 
                 continue;
             }
             let bounds = if manip.rigid_from_before {
-                manip.sel_bounds.get(&i).copied().unwrap_or_else(|| {
-                    [
-                        element.x,
-                        element.y,
-                        element.x + element.w,
-                        element.y + element.h,
-                    ]
-                })
+                manip.sel_bounds.get(&i).copied().unwrap_or([
+                    element.x,
+                    element.y,
+                    element.x + element.w,
+                    element.y + element.h,
+                ])
             } else if manip.affected_set.contains(&i) {
                 let idx = index.get_or_insert_with(|| Index::new(doc));
                 geometry::bounds(idx, element)

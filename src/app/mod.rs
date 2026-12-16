@@ -1017,6 +1017,7 @@ impl AppState {
     /// - a style slider drag mutates the selected elements in place until it commits on
     ///   release (style_drag holds the pre-drag document);
     /// - a replay writes successive frames into the store document.
+    ///
     /// Previews and replay/presentation frames draw a different document than the store's, so
     /// the pointer check excludes them (and their in-place changes) too. Commits, undo and redo
     /// move the store revision, and opening another drawing mints a new store identity, so a
@@ -1342,13 +1343,20 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_after(wait);
     }
     // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
-    // so the view reruns and the tiles rasterize at the new zoom. See `camera::ZOOM_SETTLE`.
+    // so the view reruns and the tiles rasterize at the new zoom. See
+    // `InteractiveCamera::zoom_settle_remaining`: wake at the remaining delay in force (the
+    // pressured one included), so the settle lands even when no gesture handler armed the wake.
     let settle_now = Instant::now();
     let settled = s.tiled_view()
         && s.camera
             .settle_if_due(&s.store.document.viewport, settle_now);
     if settled {
         s.overview_tiles.clear();
+    } else if s.tiled_view()
+        && let Some(remaining) = s.camera.zoom_settle_remaining(settle_now)
+        && remaining > Duration::ZERO
+    {
+        tx.wake_after(remaining);
     }
     let pan_settled =
         s.tiled_view() && !s.is_panning_gesture() && s.camera.settle_pan_if_due(settle_now);

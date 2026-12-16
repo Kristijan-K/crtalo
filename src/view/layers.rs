@@ -98,10 +98,12 @@ fn row_slots_doc(document: &crate::scene::Document) -> Vec<RowSlot> {
 /// What identifies the cached row order, decidable in O(1) on an unchanged commit.
 ///
 /// The slots are positional (an index and that index's number among its kind), and every
-/// structural change to the element list either bumps the store revision (commit, undo, redo,
-/// merge), replaces the elements allocation (opening a file, adopting an external document —
-/// the new allocation is made while the old one is still alive, so its address differs), or
-/// changes the length or capacity (a push during a gesture). The sampled id/kind pairs guard
+/// structural change to the element list either moves the store cache key (`Store::cache_key`:
+/// the store identity mixed with its revision, so a commit, undo, redo or merge moves it, and
+/// replacing the whole store -- opening a file, adopting an external document -- mints a new
+/// identity even at the same revision), replaces the elements allocation (the new allocation
+/// is made while the old one is still alive, so its address differs), or changes the length
+/// or capacity (a push during a gesture). The sampled id/kind pairs guard
 /// the remaining in-place replacements with the same shape. Name, lock, hide, pin and selection
 /// are deliberately not part of the key: they are read fresh for the visible rows on every
 /// build (see the memo version in layer_row), so an in-place edit to one of them — a gesture, a
@@ -112,7 +114,7 @@ struct RowsKey {
     elements: usize,
     len: usize,
     cap: usize,
-    revision: u64,
+    cache_key: u64,
     version: u32,
     samples: Vec<(String, String)>,
 }
@@ -131,13 +133,13 @@ fn sample_positions(len: usize) -> Vec<usize> {
     out
 }
 
-fn rows_key(editor: usize, document: &crate::scene::Document, revision: u64) -> RowsKey {
+fn rows_key(editor: usize, document: &crate::scene::Document, cache_key: u64) -> RowsKey {
     RowsKey {
         editor,
         elements: document.elements.as_ptr() as usize,
         len: document.elements.len(),
         cap: document.elements.capacity(),
-        revision,
+        cache_key,
         version: document.version,
         samples: sample_positions(document.elements.len())
             .into_iter()
@@ -153,13 +155,13 @@ fn rows_key_matches(
     key: &RowsKey,
     editor: usize,
     document: &crate::scene::Document,
-    revision: u64,
+    cache_key: u64,
 ) -> bool {
     if key.editor != editor
         || key.elements != document.elements.as_ptr() as usize
         || key.len != document.elements.len()
         || key.cap != document.elements.capacity()
-        || key.revision != revision
+        || key.cache_key != cache_key
         || key.version != document.version
     {
         return false;
@@ -175,7 +177,7 @@ fn rows_key_matches(
 /// A stable word for the current key, handed to Rune as the virtual rows' version: while it
 /// stays the same, layout skips calling the key closure for every row, so an unchanged commit
 /// costs O(1) in the row count however long the list is.
-fn rows_version(editor: usize, document: &crate::scene::Document, revision: u64) -> u64 {
+fn rows_version(editor: usize, document: &crate::scene::Document, cache_key: u64) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     let mut mix = |value: u64| {
         h = (h ^ value).wrapping_mul(0x0000_0100_0000_01b3);
@@ -185,7 +187,7 @@ fn rows_version(editor: usize, document: &crate::scene::Document, revision: u64)
     mix(document.elements.as_ptr() as u64);
     mix(document.elements.len() as u64);
     mix(document.elements.capacity() as u64);
-    mix(revision);
+    mix(cache_key);
     mix(document.version as u64);
     for i in sample_positions(document.elements.len()) {
         let e = &document.elements[i];
@@ -215,13 +217,13 @@ const ROW_CACHE_SLOTS: usize = 4;
 fn cached_rows_for(
     editor: usize,
     document: &crate::scene::Document,
-    revision: u64,
+    cache_key: u64,
 ) -> (std::rc::Rc<Vec<RowSlot>>, u64) {
-    let version = rows_version(editor, document, revision);
+    let version = rows_version(editor, document, cache_key);
     let hit = ROW_CACHE.with_borrow_mut(|entries| {
         entries
             .iter()
-            .position(|entry| rows_key_matches(&entry.key, editor, document, revision))
+            .position(|entry| rows_key_matches(&entry.key, editor, document, cache_key))
             .map(|at| {
                 let entry = entries.remove(at);
                 let rows = entry.rows.clone();
@@ -240,7 +242,7 @@ fn cached_rows_for(
         entries.insert(
             0,
             CachedRows {
-                key: rows_key(editor, document, revision),
+                key: rows_key(editor, document, cache_key),
                 rows: rows.clone(),
             },
         );
@@ -252,7 +254,7 @@ fn cached_rows(s: &AppState) -> (std::rc::Rc<Vec<RowSlot>>, u64) {
     cached_rows_for(
         std::ptr::from_ref(s) as usize,
         &s.store.document,
-        s.store.revision,
+        s.store.cache_key(),
     )
 }
 
@@ -543,9 +545,10 @@ mod cache_tests {
     }
 
     fn doc_with(elements: Vec<Element>) -> Document {
-        let mut d = Document::default();
-        d.elements = elements;
-        d
+        Document {
+            elements,
+            ..Default::default()
+        }
     }
 
     fn pairs(rows: &[RowSlot]) -> Vec<(usize, usize)> {

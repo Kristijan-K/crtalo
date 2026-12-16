@@ -762,6 +762,7 @@ impl InteractiveCamera {
     }
 
     /// Normalized measured pressure (1.0 at the enter threshold), for diagnostics/tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn nav_pressure(&self) -> f32 {
         (self.nav_work_ema.get() / NAV_WORK_ENTER)
             .max(self.nav_time_ema_ms.get() / NAV_TIME_ENTER_MS)
@@ -785,6 +786,22 @@ impl InteractiveCamera {
         } else {
             ZOOM_SETTLE
         }
+    }
+
+    /// How long until the zoom settle in force comes due at `now`, or None when no settle
+    /// is owed. Poll wakes at this remaining time, so a settle that began without a gesture
+    /// handler's wake (a programmatic zoom seen by a committed view) and a pressured settle
+    /// (220 ms, not the legacy 150 ms a wake armed from the constant would fire at, finding
+    /// nothing due and stranding the crisp rebuild until the next event) both land on time.
+    pub fn zoom_settle_remaining(&self, now: Instant) -> Option<Duration> {
+        let changed_at = self.zoom_changed_at.get()?;
+        if !self.is_zoom_settling() {
+            return None;
+        }
+        Some(
+            self.zoom_settle_delay()
+                .saturating_sub(now.duration_since(changed_at)),
+        )
     }
 
     /// The rebuild ratio in force: the wide pressured bound while a pressured zoom is
@@ -1932,5 +1949,31 @@ mod tests {
             508.0,
             10.0,
         ));
+    }
+    #[test]
+    fn zoom_settle_remaining_counts_down_the_delay_in_force() {
+        let cam = InteractiveCamera::new();
+        let mut viewport = camera_viewport(0.0, 0.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        let t0 = Instant::now();
+        cam.record_nav_work(3_000, Duration::from_millis(4), t0);
+        viewport.zoom = 2.0;
+        let changed = t0 + Duration::from_millis(16);
+        assert!(!cam.sync_live(&viewport, changed));
+        assert!(cam.is_zoom_settling());
+        // Pressured: the remaining time counts down from the pressured delay, not ZOOM_SETTLE.
+        assert_eq!(
+            cam.zoom_settle_remaining(changed + Duration::from_millis(100)),
+            Some(ZOOM_SETTLE_PRESSURE - Duration::from_millis(100))
+        );
+        assert_eq!(
+            cam.zoom_settle_remaining(changed + ZOOM_SETTLE_PRESSURE),
+            Some(Duration::ZERO)
+        );
+        assert!(cam.settle_if_due(&viewport, changed + ZOOM_SETTLE_PRESSURE));
+        assert_eq!(
+            cam.zoom_settle_remaining(changed + ZOOM_SETTLE_PRESSURE),
+            None
+        );
     }
 }
