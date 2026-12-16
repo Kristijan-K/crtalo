@@ -231,18 +231,20 @@ impl HostSession {
         selected: Vec<String>,
         editing_text: bool,
     ) {
-        if let Ok(mut room) = self.room.lock() {
-            room.update_presence(HOST_PEER_ID, cursor, selected.clone(), editing_text);
+        let changed = self.room.lock().is_ok_and(|mut room| {
+            room.update_presence(HOST_PEER_ID, cursor, selected.clone(), editing_text)
+        });
+        if changed {
+            self.broadcast_all(
+                &ControlMsg::PeerPresence {
+                    peer_id: HOST_PEER_ID.to_owned(),
+                    cursor,
+                    selected,
+                    editing_text,
+                },
+                None,
+            );
         }
-        self.broadcast_all(
-            &ControlMsg::PeerPresence {
-                peer_id: HOST_PEER_ID.to_owned(),
-                cursor,
-                selected,
-                editing_text,
-            },
-            None,
-        );
     }
 
     /// The host's own AI job, or (`merge`) its merge review, takes a room claim.

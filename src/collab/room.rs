@@ -131,18 +131,26 @@ impl HostRoom {
         }
     }
 
+    /// Records a peer's presence and returns whether it changed. An unchanged sample (a
+    /// legacy guest resending a stationary cursor) is a duplicate: callers skip the
+    /// broadcast and the peer-list event it would otherwise fan out to the whole room.
     pub fn update_presence(
         &mut self,
         peer_id: &str,
         cursor: Option<[f32; 2]>,
         selected: Vec<String>,
         editing_text: bool,
-    ) {
-        if let Some(peer) = self.peers.iter_mut().find(|p| p.id == peer_id) {
-            peer.cursor = cursor;
-            peer.selected = selected;
-            peer.editing_text = editing_text;
+    ) -> bool {
+        let Some(peer) = self.peers.iter_mut().find(|p| p.id == peer_id) else {
+            return false;
+        };
+        if peer.cursor == cursor && peer.selected == selected && peer.editing_text == editing_text {
+            return false;
         }
+        peer.cursor = cursor;
+        peer.selected = selected;
+        peer.editing_text = editing_text;
+        true
     }
 
     pub fn disconnect_peer(&mut self, peer_id: &str) -> Option<DisconnectOutcome> {
@@ -370,7 +378,9 @@ impl HostRoom {
         Ok(job)
     }
 
-    /// Updates live streamed preview elements for an active AI job.
+    /// Updates live streamed preview elements for an active AI job. Returns false when the
+    /// job is not this peer's, or the preview is identical to the one already held (a
+    /// duplicate from a legacy sender): callers broadcast only on true.
     pub fn update_ai_preview(
         &mut self,
         peer_id: &str,
@@ -382,6 +392,9 @@ impl HostRoom {
             return false;
         };
         if job.peer_id != peer_id {
+            return false;
+        }
+        if job.preview_elements == elements && job.preview_removed == removed_ids {
             return false;
         }
         job.preview_elements = elements;
@@ -663,5 +676,45 @@ mod tests {
             )
             .unwrap_err();
         assert!(ai_err.contains("View-only"));
+    }
+
+    #[test]
+    fn duplicate_presence_and_preview_samples_are_not_changes() {
+        let mut room = HostRoom::new(Document::default(), "Host".into());
+        let alex = room.register_peer(None, "Alex".into(), LinkTransport::DirectP2p);
+
+        // First sample, then the same sample again (a legacy stationary cursor): only the
+        // first is a change the room should broadcast.
+        assert!(room.update_presence(&alex.id, Some([10.0, 20.0]), vec!["a".into()], false));
+        assert!(!room.update_presence(&alex.id, Some([10.0, 20.0]), vec!["a".into()], false));
+        // Each field changing is a change; leaving (cursor None) is one too, once.
+        assert!(room.update_presence(&alex.id, Some([11.0, 20.0]), vec!["a".into()], false));
+        assert!(room.update_presence(&alex.id, Some([11.0, 20.0]), vec![], false));
+        assert!(room.update_presence(&alex.id, Some([11.0, 20.0]), vec![], true));
+        assert!(room.update_presence(&alex.id, None, vec![], true));
+        assert!(!room.update_presence(&alex.id, None, vec![], true));
+        assert_eq!(room.peer(&alex.id).unwrap().cursor, None);
+        assert!(!room.update_presence("nobody", Some([0.0, 0.0]), vec![], false));
+
+        // AI previews likewise: identical resends are dropped, real updates go through,
+        // and another peer's preview never applies.
+        let job = room
+            .request_ai_claim(
+                &alex.id,
+                "job_dup".into(),
+                AiMode::Draw,
+                "Draw".into(),
+                Area::Whole,
+            )
+            .unwrap();
+        assert!(room.update_ai_preview(&alex.id, &job.job_id, vec![rect("p", 0.0, 0.0)], vec![]));
+        assert!(!room.update_ai_preview(&alex.id, &job.job_id, vec![rect("p", 0.0, 0.0)], vec![]));
+        assert!(room.update_ai_preview(&alex.id, &job.job_id, vec![rect("p", 5.0, 0.0)], vec![]));
+        assert!(!room.update_ai_preview(
+            HOST_PEER_ID,
+            &job.job_id,
+            vec![rect("q", 9.0, 9.0)],
+            vec![]
+        ));
     }
 }

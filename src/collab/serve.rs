@@ -376,23 +376,25 @@ fn handle_peer_message(peer_id: &str, msg: ControlMsg, io: &RoomIo) {
             editing_text,
             ..
         } => {
+            // A duplicate sample (a legacy guest's stationary cursor) changes nothing:
+            // neither the broadcast nor the peer-list event goes out.
             let peers = if let Ok(mut r) = room.lock() {
-                r.update_presence(peer_id, cursor, selected.clone(), editing_text);
-                Some(r.peers.clone())
+                r.update_presence(peer_id, cursor, selected.clone(), editing_text)
+                    .then(|| r.peers.clone())
             } else {
                 None
             };
-            broadcast_map(
-                peers_tx,
-                &ControlMsg::PeerPresence {
-                    peer_id: peer_id.to_owned(),
-                    cursor,
-                    selected,
-                    editing_text,
-                },
-                Some(peer_id),
-            );
             if let Some(peers) = peers {
+                broadcast_map(
+                    peers_tx,
+                    &ControlMsg::PeerPresence {
+                        peer_id: peer_id.to_owned(),
+                        cursor,
+                        selected,
+                        editing_text,
+                    },
+                    Some(peer_id),
+                );
                 let _ = events_tx.send(HostEvent::PeersChanged(peers));
                 wake(waker);
             }

@@ -393,6 +393,15 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 tx.live_only();
             }
         })
+        .on_hover_change(|s: &mut AppState, inside, tx| {
+            // The pointer left the window's canvas: clear the tracked cursor so presence
+            // clears, and ask for a poll (live-only: nothing local redraws) to send that.
+            if !inside {
+                s.clear_canvas_cursor();
+                tx.live_only();
+                tx.request_poll();
+            }
+        })
         .on_drag(|s: &mut AppState, d, tx| s.drag_tx(d, tx))
         .on_key_up(|s: &mut AppState, e, _| {
             let was_panning = s.is_moving_or_panning();
