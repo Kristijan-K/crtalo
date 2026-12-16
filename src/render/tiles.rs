@@ -178,6 +178,18 @@ struct TileState {
     content_gen: u64,
     panning: bool,
     overview: bool,
+    /// Element-instances the last sync_viewport_only built for entering tiles. The gesture
+    /// layer measures pan/zoom pressure from this plus its own timing.
+    nav_entering_elements: usize,
+    /// Content generation the nav memos below belong to. Any snapshot replacement bumps
+    /// content_gen (both sync paths), which invalidates both memos at once.
+    nav_memo_gen: u64,
+    /// Tile coords proven empty for nav_memo_gen. Empty tiles have no by_tile entry, so
+    /// without this memo every boundary crossing re-queries and re-sorts them.
+    nav_empty: HashSet<(i32, i32)>,
+    /// Tile coords whose elements were already prepared by directional prefetch for
+    /// nav_memo_gen, so a continuing pan does not re-prepare the same ring every event.
+    nav_prefetched: HashSet<(i32, i32)>,
 }
 
 impl Default for TileState {
@@ -199,6 +211,10 @@ impl Default for TileState {
             content_gen: 0,
             panning: false,
             overview: false,
+            nav_entering_elements: 0,
+            nav_memo_gen: 0,
+            nav_empty: HashSet::new(),
+            nav_prefetched: HashSet::new(),
         }
     }
 }
@@ -329,6 +345,23 @@ impl TileSource {
             .snapshot
             .as_ref()
             .map_or(0, |s| s.document.elements.len())
+    }
+
+    /// Element-instances in the currently mounted slices (summed over slice element lists;
+    /// the slice map is bounded by the visible range, so this stays cheap per pan event).
+    /// This is the measured size of the set a pan crossing has to rasterize.
+    pub fn mounted_element_count(&self) -> usize {
+        self.state
+            .borrow()
+            .tiles
+            .values()
+            .map(|entry| entry.elements.len())
+            .sum()
+    }
+
+    /// Element-instances the most recent sync_viewport_only built for entering tiles.
+    pub fn last_entering_elements(&self) -> usize {
+        self.state.borrow().nav_entering_elements
     }
 
     /// Tell the tile source whether an interactive pan gesture is in flight. While panning,
@@ -680,22 +713,50 @@ impl TileSource {
         let center = viewport_center(viewport, size);
         if range == state.visible_range {
             state.viewport_center = center;
+            // No crossing, no work: report 0 entering elements rather than the last
+            // crossing value, or repeated cheap frames would re-record a heavy sample.
+            state.nav_entering_elements = 0;
             return false;
         }
         let [x0, y0, x1, y1] = range;
         let Some(snapshot) = state.snapshot.as_ref() else {
+            // No snapshot (never synced, or cleared): no entering work to report.
+            state.nav_entering_elements = 0;
             return false;
         };
         let next_sync_key = sync_key(snapshot.content_key, &snapshot.exclude, range);
+        // Invalidate the nav memos when the snapshot generation moved (checked here and in
+        // prefetch_direction, the only two readers).
+        if state.nav_memo_gen != state.content_gen {
+            state.nav_memo_gen = state.content_gen;
+            state.nav_empty.clear();
+            state.nav_prefetched.clear();
+        }
         let entering: Vec<(i32, i32)> = tile_coords(range)
             .into_iter()
-            .filter(|coord| !state.by_tile.contains_key(coord))
+            .filter(|coord| !state.by_tile.contains_key(coord) && !state.nav_empty.contains(coord))
             .collect();
+        // Entering work is reset every crossing, so a stale heavy value cannot budget the
+        // next settle's mounts; it is set again below when this call actually builds.
+        state.nav_entering_elements = 0;
         if !entering.is_empty() {
             // Elements already resolved for this content generation are shared, so entering tiles
             // do not resolve every pin, chart link and path in them again.
+            let attempted = entering.clone();
             let prepared = &mut state.prepared;
             let (tiles, by_tile) = build_tiles(snapshot, &entering, prepared);
+            state.nav_entering_elements = tiles.values().map(|entry| entry.elements.len()).sum();
+            // Coords that built nothing are empty for this snapshot: memoise them so a
+            // pan oscillating over sparse space does not re-query them on every crossing.
+            // The memo is capped so a sweep across a huge empty document cannot grow it
+            // without bound; clearing it only costs the queries it saved.
+            if state.nav_empty.len() < 4096 {
+                for coord in attempted {
+                    if !by_tile.contains_key(&coord) {
+                        state.nav_empty.insert(coord);
+                    }
+                }
+            }
             for (key, entry) in tiles {
                 state.tiles.insert(key, entry);
             }
@@ -737,6 +798,128 @@ impl TileSource {
         }
         true
     }
+
+    /// Prepare (resolve) the elements of the tiles just past the leading edge of the
+    /// visible range, in the direction the window centre is travelling in world units,
+    /// without mounting anything: no keys change, no version bumps, and Rune rasterizes
+    /// nothing. The expensive half of entering a tile — resolving pins, chart links and
+    /// stroke paths for elements the prepared cache has never seen — is spread over the
+    /// frames before the crossing; mounting the tile at the crossing then only groups and
+    /// hashes already-resolved elements. Bounded by max_tiles attempted coords and a soft
+    /// budget of newly prepared elements; empty coords are memoised (see nav_empty) and
+    /// already-prepared coords are skipped, so a reversing or oscillating pan neither
+    /// re-prepares the same ring nor mounts tiles it may never reach. Returns how many
+    /// elements were newly prepared.
+    pub fn prefetch_direction(
+        &self,
+        viewport: &Viewport,
+        size: [f32; 2],
+        world_direction: [f32; 2],
+        max_tiles: usize,
+        budget_elements: usize,
+    ) -> usize {
+        let len = (world_direction[0] * world_direction[0]
+            + world_direction[1] * world_direction[1])
+            .sqrt();
+        if !len.is_finite() || len <= 0.0 || max_tiles == 0 {
+            return 0;
+        }
+        let nx = world_direction[0] / len;
+        let ny = world_direction[1] / len;
+        let mut guard = self.state.borrow_mut();
+        // Through a &mut TileState (not the RefMut deref) the disjoint snapshot/prepared
+        // field borrows below are accepted, as in sync_viewport_only.
+        let state = &mut *guard;
+        if !state.has_range || state.snapshot.is_none() {
+            return 0;
+        }
+        if state.nav_memo_gen != state.content_gen {
+            state.nav_memo_gen = state.content_gen;
+            state.nav_empty.clear();
+            state.nav_prefetched.clear();
+        }
+        let range = range_for_state(
+            state.overview,
+            viewport,
+            size,
+            state.world_tile,
+            state.tile_zoom,
+        );
+        let [x0, y0, x1, y1] = range;
+        // Leading edge: the ring just outside the range on the side the window moves
+        // toward. A component under a quarter of the direction is treated as no travel
+        // on that axis, so a near-axis pan prefetches one column/row, not diagonals.
+        let lead_col = if nx > 0.25 {
+            Some(x1 + 1)
+        } else if nx < -0.25 {
+            Some(x0 - 1)
+        } else {
+            None
+        };
+        let lead_row = if ny > 0.25 {
+            Some(y1 + 1)
+        } else if ny < -0.25 {
+            Some(y0 - 1)
+        } else {
+            None
+        };
+        if lead_col.is_none() && lead_row.is_none() {
+            return 0;
+        }
+        let centre = ((x0 + x1) / 2, (y0 + y1) / 2);
+        let mut coords: Vec<(i32, i32)> = Vec::new();
+        if let Some(tx) = lead_col {
+            for ty in y0..=y1 {
+                coords.push((tx, ty));
+            }
+        }
+        if let Some(ty) = lead_row {
+            for tx in x0..=x1 {
+                coords.push((tx, ty));
+            }
+        }
+        if let (Some(tx), Some(ty)) = (lead_col, lead_row) {
+            coords.push((tx, ty));
+        }
+        // Centre-out, so a tight budget is spent on the tiles the eye reaches first.
+        coords.sort_unstable_by_key(|&(tx, ty)| {
+            let dx = tx - centre.0;
+            let dy = ty - centre.1;
+            dx * dx + dy * dy
+        });
+        coords.dedup();
+        let snapshot = state.snapshot.as_ref().expect("snapshot checked above");
+        let cache: &DocCache = &snapshot.doc_cache;
+        let mut index: Option<Index<'_>> = None;
+        let mut attempted = 0usize;
+        let mut prepared_new = 0usize;
+        for (tx, ty) in coords {
+            if attempted >= max_tiles || (attempted > 0 && prepared_new >= budget_elements) {
+                break;
+            }
+            let coord = (tx, ty);
+            if state.by_tile.contains_key(&coord)
+                || state.nav_empty.contains(&coord)
+                || state.nav_prefetched.contains(&coord)
+            {
+                continue;
+            }
+            attempted += 1;
+            let before = state.prepared.len();
+            match build_tile(snapshot, &mut index, &mut state.prepared, cache, tx, ty) {
+                None => {
+                    state.nav_empty.insert(coord);
+                }
+                Some(_) => {
+                    // Entries are deliberately dropped: prefetch warms the shared prepared
+                    // cache only. The crossing rebuilds this tile from it and mounts it.
+                    state.nav_prefetched.insert(coord);
+                    prepared_new += state.prepared.len().saturating_sub(before);
+                }
+            }
+        }
+        prepared_new
+    }
 }
 
 impl VirtualItems for TileSource {
@@ -768,6 +951,12 @@ impl VirtualItems for TileSource {
         let state = self.state.borrow();
         let keys = state.keys.len();
         if state.overview && keys > 4 {
+            return Some(4);
+        }
+        // A crisp crossing that just built a heavy entering set spreads its raster over
+        // frames instead of mounting every entering tile in the crossing frame. Light
+        // crossings (the overwhelmingly common case) keep the mount-everything fast path.
+        if !state.overview && state.nav_entering_elements >= 800 && keys > 4 {
             return Some(4);
         }
         (keys > MAX_LIVE_ZOOM_TILES).then_some(12)
@@ -1846,4 +2035,172 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
         );
     }
     container.children(children)
+}
+
+#[cfg(test)]
+mod nav_tests {
+    use super::*;
+    use crate::assets::Assets;
+    use crate::render::RenderContext;
+
+    fn nav_rect(id: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new("rect", x, y);
+        e.w = 18.0;
+        e.h = 14.0;
+        e.id = id.to_string();
+        e
+    }
+
+    fn sync(source: &TileSource, doc: &Document, viewport: &Viewport, size: [f32; 2]) {
+        let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
+        let context = RenderContext::new(viewport, size, false, &assets);
+        source.sync_content(doc, &context, 1.0, 1.0, &HashSet::new(), viewport, size);
+    }
+
+    #[test]
+    fn entering_work_is_measured_and_empty_tiles_are_memoised() {
+        // Ten rects in tile (0,0) only; the rest of the window is empty space.
+        let mut doc = Document::default();
+        for i in 0..10 {
+            doc.elements
+                .push(nav_rect(&format!("a{i}"), 20.0 + i as f32 * 40.0, 20.0));
+        }
+        let size = [900.0, 900.0];
+        let source = TileSource::new();
+        let viewport = Viewport::default();
+        sync(&source, &doc, &viewport, size);
+        assert_eq!(source.mounted_element_count(), 10);
+
+        // Cross into empty space: every entering tile builds nothing, and those coords
+        // are memoised so oscillating over sparse space does not re-query them.
+        let away = Viewport {
+            pan_x: -1100.0,
+            ..viewport.clone()
+        };
+        assert!(source.sync_viewport_only(&away, size));
+        assert_eq!(source.last_entering_elements(), 0);
+        assert_eq!(source.mounted_element_count(), 0);
+        assert!(source.state.borrow().nav_empty.contains(&(2, 0)));
+
+        // Crossing back rebuilds the real tile (10 element-instances) and skips every
+        // memoised empty coord.
+        assert!(source.sync_viewport_only(&viewport, size));
+        assert_eq!(source.last_entering_elements(), 10);
+        assert_eq!(source.mounted_element_count(), 10);
+
+        // A sync inside the same range reports no entering work (not the stale value).
+        let nudged = Viewport {
+            pan_x: -5.0,
+            ..viewport.clone()
+        };
+        assert!(!source.sync_viewport_only(&nudged, size));
+        assert_eq!(source.last_entering_elements(), 0);
+    }
+
+    #[test]
+    fn directional_prefetch_prepares_without_mounting_and_skips_seen_tiles() {
+        // 5 rects in tile (0,0), 7 in (2,0) (in range), 6 in (3,0) (just past the
+        // leading edge for +x travel).
+        let mut doc = Document::default();
+        for i in 0..5 {
+            doc.elements
+                .push(nav_rect(&format!("a{i}"), 20.0 + i as f32 * 40.0, 20.0));
+        }
+        for i in 0..7 {
+            doc.elements
+                .push(nav_rect(&format!("b{i}"), 1020.0 + i as f32 * 40.0, 20.0));
+        }
+        for i in 0..6 {
+            doc.elements
+                .push(nav_rect(&format!("c{i}"), 1530.0 + i as f32 * 30.0, 20.0));
+        }
+        let size = [900.0, 900.0];
+        let source = TileSource::new();
+        let viewport = Viewport::default();
+        sync(&source, &doc, &viewport, size);
+        assert_eq!(source.mounted_element_count(), 12);
+        let version = source.version();
+        let keys = source.slice_keys();
+        assert_eq!(source.state.borrow().prepared.len(), 12);
+
+        // Prefetch toward +x: prepares tile (3,0) centre-out, mounts nothing.
+        assert_eq!(
+            source.prefetch_direction(&viewport, size, [1.0, 0.0], 4, 800),
+            6
+        );
+        assert_eq!(source.version(), version, "prefetch mounts nothing");
+        assert_eq!(source.slice_keys(), keys);
+        assert_eq!(source.mounted_element_count(), 12);
+        assert_eq!(source.state.borrow().prepared.len(), 18);
+        assert!(source.state.borrow().nav_prefetched.contains(&(3, 0)));
+
+        // Repeating the same prefetch is a no-op (prepared and empty coords skipped).
+        assert_eq!(
+            source.prefetch_direction(&viewport, size, [1.0, 0.0], 4, 800),
+            0
+        );
+        // The trailing edge is empty space: memoised, never prepared repeatedly.
+        assert_eq!(
+            source.prefetch_direction(&viewport, size, [-1.0, 0.0], 4, 800),
+            0
+        );
+        assert!(source.state.borrow().nav_empty.contains(&(-2, 0)));
+        // No direction, no work.
+        assert_eq!(
+            source.prefetch_direction(&viewport, size, [0.0, 0.0], 4, 800),
+            0
+        );
+
+        // Crossing into tile (3,0) mounts exactly its six prepared elements.
+        let crossed = Viewport {
+            pan_x: -1600.0,
+            ..viewport.clone()
+        };
+        assert!(source.sync_viewport_only(&crossed, size));
+        assert_eq!(source.last_entering_elements(), 6);
+        assert_eq!(source.mounted_element_count(), 13);
+        assert!(source.slice_keys().iter().any(|k| k.contains(":3:0:")));
+    }
+
+    #[test]
+    fn heavy_crisp_crossings_spread_mounts_and_light_ones_do_not() {
+        // 900 rects packed in tile (0,0), plus one each in five neighbouring tiles.
+        let mut doc = Document::default();
+        for row in 0..30 {
+            for col in 0..30 {
+                let mut e = nav_rect(
+                    &format!("bulk-{row}-{col}"),
+                    8.0 + col as f32 * 16.0,
+                    8.0 + row as f32 * 16.0,
+                );
+                e.w = 8.0;
+                e.h = 8.0;
+                doc.elements.push(e);
+            }
+        }
+        doc.elements.push(nav_rect("east", 520.0, 20.0));
+        doc.elements.push(nav_rect("south", 20.0, 520.0));
+        doc.elements.push(nav_rect("north", 20.0, -100.0));
+        doc.elements.push(nav_rect("west", -100.0, 20.0));
+        doc.elements.push(nav_rect("s-east", 520.0, 520.0));
+        let size = [900.0, 900.0];
+        let source = TileSource::new();
+        // Start looking at the sparse east tiles (2 mounted slices, light budget).
+        let away = Viewport {
+            pan_x: -1100.0,
+            ..Viewport::default()
+        };
+        sync(&source, &doc, &away, size);
+        assert_eq!(source.mount_budget(), None);
+        // Cross into the dense tile: 903 entering element-instances over 6 slices, so
+        // Rune mounts a few per frame instead of rasterizing the bulk in one frame.
+        let home = Viewport::default();
+        assert!(source.sync_viewport_only(&home, size));
+        assert_eq!(source.last_entering_elements(), 903);
+        assert_eq!(source.mount_budget(), Some(4));
+        // Back to sparse space the entering work is 0 and mounting is immediate again.
+        assert!(source.sync_viewport_only(&away, size));
+        assert_eq!(source.last_entering_elements(), 0);
+        assert_eq!(source.mount_budget(), None);
+    }
 }

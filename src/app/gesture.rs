@@ -1879,9 +1879,15 @@ impl AppState {
 
     /// Update live camera bindings and tile sources during a pan step.
     ///
-    /// When zoomed in on a dense drawing or covering many crisp tiles, crossing a tile boundary
-    /// switches to coarse overview tiles at half resolution so long pans mount far fewer textures;
-    /// crisp tiles return on release or after `PAN_SETTLE`.
+    /// Quality is adaptive to measured work, not just the zoom: the camera keeps an EMA of
+    /// the element-instances and milliseconds each tile sync actually built (recorded below
+    /// from the tile source's own entering counters), and crossing into overview draft mode
+    /// follows crate::camera::pan_draft_reason — the legacy zoomed-in triggers, plus measured
+    /// heavy entering tiles (the dense low-zoom case: at 33% each world tile is huge, so one
+    /// entering column can build over a thousand element-instances while the static triggers
+    /// see nothing unusual), plus high measured pressure while actually moving. Crisp tiles
+    /// return on release or after PAN_SETTLE. Under sustained motion the tiles just past the
+    /// leading edge are also prepared ahead (prefetch_ahead), bounded and never mounted early.
     fn sync_pan_live(&mut self, now: Instant, schedule_settle: bool, tx: &mut rune::Tx) {
         self.camera.sync_live(&self.store.document.viewport, now);
         let tile_zoom = self.camera.tile_zoom();
@@ -1889,13 +1895,43 @@ impl AppState {
         let tile_px = self.tiles.tile_px().max(1.0);
         let crisp_visible =
             (self.canvas_size[0] / tile_px).ceil() * (self.canvas_size[1] / tile_px).ceil();
-        let want_draft =
-            (tile_zoom >= 2.0 && elem_count >= 500) || (crisp_visible >= 32.0 && elem_count >= 50);
+        let step = self.camera.last_pan_step();
+        let step_px = (step[0] * step[0] + step[1] * step[1]).sqrt();
+        let evidence = crate::camera::PanDraftEvidence {
+            tile_zoom,
+            element_count: elem_count,
+            crisp_visible_tiles: crisp_visible,
+            mounted_elements: self.tiles.mounted_element_count(),
+            last_entering_elements: self.tiles.last_entering_elements(),
+            pressure_high: self.camera.nav_pressure_high(),
+            pan_step_px: step_px,
+        };
+        let reason = crate::camera::pan_draft_reason(&evidence);
+        // Legacy reasons enter exactly as before. Measured reasons respect the re-entry
+        // cooldown after a draft exit, so a creep-pause-creep pan cannot flap between the
+        // overview build and the crisp rebuild on every pause.
+        let want_draft = match reason {
+            Some(crate::camera::PanDraftReason::Legacy) => true,
+            Some(_) => !self.camera.pan_draft_cooldown_blocks(
+                &self.store.document.viewport,
+                now,
+                tile_px,
+                step_px,
+            ),
+            None => false,
+        };
         if self.camera.is_pan_draft() {
             self.camera
                 .touch_pan_draft(&self.store.document.viewport, now);
+            let started = Instant::now();
             self.overview_tiles
                 .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+            self.camera.record_nav_work(
+                self.overview_tiles.last_entering_elements(),
+                started.elapsed(),
+                now,
+            );
+            self.prefetch_ahead(true);
             if schedule_settle {
                 tx.wake_after(crate::camera::PAN_SETTLE);
             }
@@ -1908,12 +1944,15 @@ impl AppState {
                 .camera
                 .enter_pan_draft(&self.store.document.viewport, now);
             self.overview_tiles.set_panning(true);
+            let started = Instant::now();
             self.overview_tiles.sync_overview_from(
                 &self.tiles,
                 oz,
                 &self.store.document.viewport,
                 self.canvas_size,
             );
+            let built = self.overview_tiles.mounted_element_count();
+            self.camera.record_nav_work(built, started.elapsed(), now);
             self.camera
                 .touch_pan_draft(&self.store.document.viewport, Instant::now());
             if schedule_settle {
@@ -1921,9 +1960,53 @@ impl AppState {
             }
         } else {
             self.tiles.set_panning(true);
+            let started = Instant::now();
             self.tiles
                 .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+            self.camera.record_nav_work(
+                self.tiles.last_entering_elements(),
+                started.elapsed(),
+                now,
+            );
+            self.prefetch_ahead(false);
         }
+    }
+
+    /// Warm the prepared elements of the tiles past the leading edge while the pan is
+    /// genuinely travelling (a substantial step this event, or a real measured speed),
+    /// on whichever source is showing. Bounded and mount-free (see
+    /// TileSource::prefetch_direction): at most four tiles and a soft element budget per
+    /// event, and coords already prepared or proven empty are skipped, so a light scene's
+    /// repeat calls resolve to a handful of memo hits.
+    fn prefetch_ahead(&mut self, overview: bool) {
+        let step = self.camera.last_pan_step();
+        let step_px = (step[0] * step[0] + step[1] * step[1]).sqrt();
+        if step_px < 48.0 && self.camera.pan_speed() < 300.0 {
+            return;
+        }
+        if step == [0.0, 0.0] {
+            return;
+        }
+        // The window centre travels opposite the pan delta, in world units.
+        let zoom = self.store.document.viewport.zoom.max(1e-4);
+        let direction = [-step[0] / zoom, -step[1] / zoom];
+        let budget = if self.camera.nav_pressure_high() {
+            400
+        } else {
+            800
+        };
+        let source = if overview {
+            &self.overview_tiles
+        } else {
+            &self.tiles
+        };
+        source.prefetch_direction(
+            &self.store.document.viewport,
+            self.canvas_size,
+            direction,
+            4,
+            budget,
+        );
     }
 
     /// A wheel event from the window, with the `Tx` its live frame reports through.
@@ -1940,20 +2023,33 @@ impl AppState {
         if e.mods.cmd || e.mods.ctrl {
             let zoom = self.store.document.viewport.zoom * (1.0 + e.dy * 0.003);
             self.zoom_about([e.x, e.y], zoom);
-            let snapped = self
-                .camera
-                .sync_live(&self.store.document.viewport, Instant::now());
+            let now = Instant::now();
+            let snapped = self.camera.sync_live(&self.store.document.viewport, now);
             if snapped {
                 self.tiles.set_panning(false);
                 self.overview_tiles.set_panning(false);
                 self.overview_tiles.clear();
             }
-            let version = self.tiles.version();
-            self.tiles
-                .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
-            let remounted = self.tiles.version() != version;
+            // When the zoom snapped, the commit this forces re-rasterizes at the new tile
+            // zoom anyway: building entering tiles at the old zoom first would be pure
+            // waste (and on a dense drawing, the costly part). Under measured pressure
+            // sync_live does not snap until the wide pressured ratio, so the live scale
+            // carries the gesture and no remount happens mid-gesture at all.
+            let mut remounted = false;
+            if !snapped {
+                let version = self.tiles.version();
+                let started = Instant::now();
+                self.tiles
+                    .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+                remounted = self.tiles.version() != version;
+                self.camera.record_nav_work(
+                    self.tiles.last_entering_elements(),
+                    started.elapsed(),
+                    now,
+                );
+            }
             if self.camera.is_zoom_settling() {
-                tx.wake_after(crate::camera::ZOOM_SETTLE);
+                tx.wake_after(self.camera.zoom_settle_delay());
             }
             // A zoom inside the cached range only scales the tiles. Stretching past the rebuild
             // ratio or mounting a slice that carries content commits.
@@ -2084,20 +2180,30 @@ impl AppState {
         self.store.document.viewport.zoom = new_zoom;
         self.store.document.viewport.pan_x = screen[0] - world[0] * new_zoom;
         self.store.document.viewport.pan_y = screen[1] - world[1] * new_zoom;
-        let snapped = self
-            .camera
-            .sync_live(&self.store.document.viewport, Instant::now());
+        let now = Instant::now();
+        let snapped = self.camera.sync_live(&self.store.document.viewport, now);
         if snapped {
             self.tiles.set_panning(false);
             self.overview_tiles.set_panning(false);
             self.overview_tiles.clear();
         }
-        let version = self.tiles.version();
-        self.tiles
-            .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
-        let remounted = self.tiles.version() != version;
+        // As in wheel_tx: a snap commits and re-rasterizes at the new zoom, so building
+        // entering tiles at the old zoom first would be wasted work.
+        let mut remounted = false;
+        if !snapped {
+            let version = self.tiles.version();
+            let started = Instant::now();
+            self.tiles
+                .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+            remounted = self.tiles.version() != version;
+            self.camera.record_nav_work(
+                self.tiles.last_entering_elements(),
+                started.elapsed(),
+                now,
+            );
+        }
         if self.camera.is_zoom_settling() {
-            tx.wake_after(crate::camera::ZOOM_SETTLE);
+            tx.wake_after(self.camera.zoom_settle_delay());
         }
         if !snapped && !remounted && self.can_live_only_zoom() {
             tx.live_only();
