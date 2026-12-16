@@ -34,6 +34,17 @@ review and does not resend; reconnect without overlap resends; Merge a copy… o
 
 ## Track B: lineage everywhere and engine gaps
 
+**Status (2026-12-16): built on `feat/lineage-gaps`, items 1–5.** Tests: `merge/track_b_tests.rs` (engine and CLI),
+`canvas_api/headless/merge_tests.rs` (import copy round trip, `from` in the apply record) and `app/merge_tests.rs`
+(the queue). Notes on what was decided:
+
+- Item 2: `from` is absent from the file when the other drawing has no id (null in the design); `label` is its title.
+- Item 3: a three-way merge drops `base_doc` from the result. The base manifest stays, so the record of the copy's origin is kept.
+- Item 4: the reference table already listed a chart's `data_from`. The merge now also ends a chart's link when a choice removes its table: the chart keeps the table's last rows (as deleting a table does). A master or named style removed on one side while elements on the other side still use it is a library conflict (kept by default); taking the removal detaches those elements.
+- Item 5: the command line stops at the first file with conflicts (nothing written); `--base` takes exactly two drawings. The window adds drawings with **Add to merge**, then **Merge** (double-click merges one).
+- Hashes (reported after item 5): an element hashed in memory differed from the same element read back from a file when it had the retired plan default fill, so an unchanged copy merged back with changes. Lineage now hashes each element in its loaded form (`scene::retire_default_fill`), in the manifest, the document hash and the embedded base. The pinned element hash changed (`ec1af2d8dc0e8060` to `616b4a686d439439`) because that element has the default fill, which a load retires: the canonical form changed on purpose. Lineage is unreleased, so no saved file carries the old hashes.
+- Limit: a copy made from a file with no drawing id cannot merge back three-way into that file, which never gets an id.
+
 1. **`crtalo.import_copy` writes a fork** (`how: ImportCopy`, base = the source file's content) so an
    imported copy can merge back three-way.
 2. **Merge records name their source**: `MergeRecord.from` = the other drawing's `drawing_id` (or

@@ -85,6 +85,10 @@ pub struct MergeReview {
     pub jobs: BTreeMap<u64, String>,
     /// The drawing's view when the merge began: Cancel restores it.
     pub viewport_before: Viewport,
+    /// The drawings still to review after this one, in order (Merge drawing… of several files).
+    pub queue: Vec<PathBuf>,
+    /// This drawing's place in the queue: (1-based index, total). None for a single merge.
+    pub position: Option<(usize, usize)>,
 }
 
 impl MergeReview {
@@ -404,6 +408,8 @@ impl AppState {
             tags: BTreeMap::new(),
             jobs: BTreeMap::new(),
             viewport_before: self.store.document.viewport.clone(),
+            queue: Vec::new(),
+            position: None,
         };
         self.merge = Some(review);
         self.error = None;
@@ -914,6 +920,7 @@ impl AppState {
             return;
         }
         let name = review.name.clone();
+        let (queue, position) = (review.queue.clone(), review.position);
         self.preview = None;
         // The commit is made from the drawing's own view, so undo returns to it exactly; the applied
         // document keeps the view the review framed.
@@ -925,6 +932,7 @@ impl AppState {
         let committed = self.commit(finished);
         if committed {
             self.status = format!("Merged {name}");
+            self.merge_next_in_queue(queue, position);
         } else {
             // The commit refused (a read-only window, say): the review stays as it was.
             self.store.document.viewport = framed;

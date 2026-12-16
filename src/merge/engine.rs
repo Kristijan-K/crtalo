@@ -14,6 +14,7 @@ use super::order;
 use super::references::{self, Field, IdMap};
 use super::rules::{self, Rule};
 use crate::canvas_api::geometry::{element_bounds, overlap_area, union_all};
+use crate::chart_source;
 use crate::components::{ComponentMaster, DesignToken, NamedStyle};
 use crate::scene::{Document, Element, Meta};
 
@@ -146,6 +147,8 @@ pub struct MergeResult {
     pub assets_copied: Vec<String>,
     /// The drawing id of theirs ("" when it had none).
     pub from: String,
+    /// The title of theirs ("" when it had none), recorded with the merge.
+    pub label: String,
     /// The document with every conflict at ours and every overlap kept.
     auto: Document,
     /// Theirs' element order, to place an element a choice brings back.
@@ -319,7 +322,8 @@ pub fn merge_with(
         }
     }
     let from = from_id(theirs);
-    match kind {
+    let label = theirs.meta.title.clone();
+    let mut result = match kind {
         Kind::Unrelated => {
             let placed = compose::place(ours, theirs, &mut taken);
             MergeResult {
@@ -331,6 +335,7 @@ pub fn merge_with(
                 assets_needed: placed.assets_needed,
                 assets_copied: placed.assets_copied,
                 from,
+                label: String::new(),
                 hint: Vec::new(),
                 taken,
             }
@@ -340,7 +345,9 @@ pub fn merge_with(
             run(ours, &renamed, None, kind, taken, from)
         }
         _ => run(ours, theirs, base.as_ref(), kind, taken, from),
-    }
+    };
+    result.label = label;
+    result
 }
 
 fn from_id(doc: &Document) -> String {
@@ -406,7 +413,8 @@ fn run(
     let mut built = elements(ours, &theirs, base);
     let mut applied = std::mem::take(&mut built.changes);
     let (meta, meta_changes, meta_extra) = meta_merge(ours, &theirs, base);
-    let (library, lib_changes, lib_extra) = library_merge(ours, &theirs, base);
+    let uses = library_uses(built.auto.values());
+    let (library, lib_changes, lib_extra) = library_merge(ours, &theirs, base, &uses);
     applied.extend(meta_changes);
     applied.extend(lib_changes);
     let (assets_needed, assets_copied) = compose::assets(ours, &theirs);
@@ -420,6 +428,7 @@ fn run(
         .collect();
     doc.requires = ours.requires.union(&theirs.requires).cloned().collect();
     rebuild_library(&mut doc, library);
+    repair_library_refs(&mut doc);
     compose::copy_assets(&mut doc, &theirs, &assets_copied);
 
     let mut extras = meta_extra;
@@ -437,6 +446,7 @@ fn run(
         from,
         hint: order_hint,
         taken,
+        label: String::new(),
     }
 }
 
@@ -815,10 +825,62 @@ fn library_entries(doc: &Document) -> Vec<(String, Value)> {
     out
 }
 
+/// The library keys ("component:<id>", "style:<id>") that some element of the result points at.
+fn library_uses<'a>(elements: impl Iterator<Item = &'a Element>) -> HashSet<String> {
+    let mut out = HashSet::new();
+    for e in elements {
+        for (field, target) in references::references(e) {
+            match field {
+                Field::ComponentMaster => {
+                    out.insert(format!("component:{target}"));
+                }
+                Field::StyleRef => {
+                    out.insert(format!("style:{target}"));
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// An element whose master or named style is no longer in the drawing keeps its look and loses the link
+/// (as deleting a master does). Only a master or style that a merge removed can reach this, and the
+/// library conflict says so (docs/next/collab-finish.md, Track B item 4).
+fn repair_library_refs(doc: &mut Document) {
+    let masters: HashSet<String> = doc.components.iter().map(|m| m.id.clone()).collect();
+    let styles: HashSet<String> = doc.named_styles.iter().map(|s| s.id.clone()).collect();
+    let mut detach = Vec::new();
+    let mut unstyle = Vec::new();
+    for e in &doc.elements {
+        if let Some(link) = &e.component
+            && !masters.contains(&link.master_id)
+        {
+            detach.push(e.id.clone());
+        }
+        if let Some(style) = &e.style_ref
+            && !styles.contains(style)
+        {
+            unstyle.push(e.id.clone());
+        }
+    }
+    for id in detach {
+        if crate::components::detach_instance(doc, &id).is_err()
+            && let Some(e) = doc.elements.iter_mut().find(|e| e.id == id)
+        {
+            e.component = None;
+        }
+    }
+    if !unstyle.is_empty() {
+        crate::components::clear_style_ref(doc, &unstyle);
+    }
+}
+
 fn library_merge(
     ours: &Document,
     theirs: &Document,
     base: Option<&Base>,
+    uses: &HashSet<String>,
 ) -> (Vec<(String, Value)>, Vec<Change>, Vec<Extra>) {
     let oe = library_entries(ours);
     let te = library_entries(theirs);
@@ -843,6 +905,14 @@ fn library_merge(
             Rule::Theirs => (t.cloned(), false),
             _ => (o.cloned(), true),
         };
+        // A master or style one side removed while elements still point at it is a conflict, kept by default.
+        let (chosen, conflict) =
+            if !conflict && chosen.is_none() && (o.is_some() || t.is_some()) && uses.contains(&key)
+            {
+                (o.cloned(), true)
+            } else {
+                (chosen, conflict)
+            };
         if conflict {
             extras.push(Extra {
                 key: key.clone(),
@@ -1265,7 +1335,41 @@ fn materialize(result: &MergeResult) -> Document {
             apply_choice(&mut doc, hunk, choice, &result.hint, &mut taken);
         }
     }
+    unlink_missing_tables(&mut doc, &result.hunks);
+    repair_library_refs(&mut doc);
     doc
+}
+
+/// A chart whose table the choices removed keeps the table's last rows as its own data, the way a delete
+/// unlinks it, so a merge never leaves a link to nothing (docs/next/collab-finish.md, Track B item 4). The
+/// rows are those the table had on our side, else theirs, else the base.
+fn unlink_missing_tables(doc: &mut Document, hunks: &[Hunk]) {
+    let present: HashSet<String> = doc.elements.iter().map(|e| e.id.clone()).collect();
+    let last_rows = |id: &str| -> Option<Vec<Vec<String>>> {
+        hunks
+            .iter()
+            .filter_map(|h| h.members.get(id))
+            .find_map(|s| {
+                [&s.ours, &s.theirs, &s.base]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|e| e.table.as_ref().map(|t| t.rows.clone()))
+            })
+    };
+    for e in doc.elements.iter_mut() {
+        let Some(target) = chart_source::linked_table(e) else {
+            continue;
+        };
+        if present.contains(&target) {
+            continue;
+        }
+        let rows = last_rows(&target).unwrap_or_default();
+        if let Some(data) = e.chart.as_mut()
+            && let Ok(text) = chart_source::unlink_text(&data.text, &rows)
+        {
+            data.text = text;
+        }
+    }
 }
 
 /// Chooses for one hunk and brings the document up to date.
@@ -1296,6 +1400,15 @@ pub fn finish(mut result: MergeResult, unresolved: Side) -> Document {
         .filter(|h| h.kind == HunkKind::Conflict)
         .count() as u32;
     let mut doc = materialize(&result);
-    lineage::record_merge(&mut doc, &result.from, conflicts, lineage::now_ms());
+    lineage::record_merge(
+        &mut doc,
+        &result.from,
+        &result.label,
+        conflicts,
+        lineage::now_ms(),
+    );
+    if result.kind == Kind::ThreeWay {
+        lineage::forget_base(&mut doc);
+    }
     doc
 }

@@ -32,6 +32,7 @@ mod keys;
 pub mod layoutui;
 mod lease;
 pub mod merge;
+pub mod merge_queue;
 pub mod palette;
 pub mod paste;
 mod present;
@@ -824,13 +825,24 @@ impl AppState {
             }
         }
         // --merge <file> with --file <ours> opens straight into the review (snapshots and CLI follow-ups).
-        if let Some(path) = arg_value("--merge") {
-            let path = PathBuf::from(path);
-            match crate::persistence::load(&path) {
-                Ok((theirs, _)) => {
-                    state.begin_merge(theirs, Some(path), false, merge::Stage::Reviewing);
+        // Several --merge files make a queue, reviewed one after another ("1 of 3").
+        let merge_paths: Vec<PathBuf> = std::env::args()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .filter(|a| a[0] == "--merge")
+            .map(|a| PathBuf::from(&a[1]))
+            .collect();
+        if !merge_paths.is_empty() {
+            match state.start_merge_queue(merge_paths, merge::Stage::Reviewing) {
+                Ok(()) => {
+                    // next: applies the review and opens the following drawing of the queue.
                     if let Some(what) = arg_value("--merge-show") {
-                        state.merge_show(&what);
+                        if what == "next" {
+                            state.apply_merge(true);
+                            state.review_merge();
+                        } else {
+                            state.merge_show(&what);
+                        }
                     }
                 }
                 Err(e) => state.error = Some(e),

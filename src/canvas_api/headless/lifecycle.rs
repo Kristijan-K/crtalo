@@ -536,7 +536,15 @@ fn write_copy(
     }
     let images = plan.images.len();
     // A copy is self-contained from the start: its images are embedded in the file it writes.
-    let mut document = plan.document;
+    // The copy is a fork of the file it was read from: its base is that file's content, so the copy
+    // can merge back three-way (docs/next/collab-finish.md, Track B item 1).
+    let mut source = plan.document;
+    let mut document = crate::merge::lineage::fork(
+        &mut source,
+        crate::merge::lineage::ForkHow::ImportCopy,
+        "",
+        crate::merge::lineage::now_ms(),
+    );
     document.embed_assets = true;
     let mut draft = Draft::new(document, 0, Profile::Headless, Mode::Draw);
     draft.canvas = crate::export::spec::default_page();

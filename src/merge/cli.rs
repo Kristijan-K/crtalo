@@ -1,6 +1,8 @@
-//! crtalo merge OURS THEIRS [--base FILE] [--out FILE] [--take ours|theirs] [--separate] [--json]
-//! Exit 0: merged (with --take, every conflict took that side). Exit 1: conflicts are left; nothing is
-//! written and the summary lists them. Exit 2: a usage or file error.
+//! crtalo merge OURS THEIRS... [--base FILE] [--out FILE] [--take ours|theirs] [--separate] [--json]
+//! Each THEIRS is merged into the result of the one before, in the order given (unrelated drawings land in a
+//! row beside ours). Exit 0: merged (with --take, every conflict took that side). Exit 1: conflicts are left at
+//! one of the files; the merge stops there and nothing is written, and the summary lists the files not merged.
+//! Exit 2: a usage or file error. With one THEIRS the output is the summary of that merge alone.
 use std::io::Write;
 
 use serde_json::{Value, json};
@@ -8,7 +10,7 @@ use serde_json::{Value, json};
 use super::engine::{self, MergeResult, Options, Side};
 use crate::scene::Document;
 
-const USAGE: &str = "usage: crtalo merge <ours> <theirs> [--base FILE] [--out FILE] [--take ours|theirs] [--separate] [--json]";
+const USAGE: &str = "usage: crtalo merge <ours> <theirs>... [--base FILE] [--out FILE] [--take ours|theirs] [--separate] [--json]";
 
 /// The "merge" subcommand. None when the arguments are another command.
 pub fn run(args: &[String]) -> Option<i32> {
@@ -58,8 +60,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
             _ => a.positional.push(arg.clone()),
         }
     }
-    if a.positional.len() != 2 {
-        return Err("give two drawings: ours, then theirs".into());
+    if a.positional.len() < 2 {
+        return Err("give two or more drawings: ours, then each theirs in turn".into());
+    }
+    if a.base.is_some() && a.positional.len() > 2 {
+        return Err("--base gives the base of one THEIRS, so it takes exactly two drawings".into());
     }
     Ok(a)
 }
@@ -153,9 +158,12 @@ pub fn run_with(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i3
             return 2;
         }
     };
-    let loaded = (|| -> Result<(Document, Document, Option<Document>), String> {
+    let loaded = (|| -> Result<(Document, Vec<Document>, Option<Document>), String> {
         let ours = load(&parsed.positional[0])?;
-        let theirs = load(&parsed.positional[1])?;
+        let theirs = parsed.positional[1..]
+            .iter()
+            .map(|path| load(path))
+            .collect::<Result<Vec<_>, _>>()?;
         let base = match parsed.base.as_deref() {
             Some(path) => Some(load(path)?),
             None => None,
@@ -170,68 +178,116 @@ pub fn run_with(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i3
         }
     };
 
-    let result = engine::merge_with(
-        &ours,
-        &theirs,
-        base.as_ref(),
-        Options {
-            separate: parsed.separate,
-        },
-    );
-    let open = result.open_conflicts();
-    let (status, code, merged) = match parsed.take {
-        Some(side) => {
-            let status = match side {
-                Side::Ours => "resolved: every conflict kept ours",
-                Side::Theirs => "resolved: every conflict took theirs",
-            };
-            let text = describe(&result, status);
-            let doc = engine::finish(result.clone(), side);
-            (status, 0, Some((doc, text, summary(&result, status))))
+    let many = theirs.len() > 1;
+    let mut current = ours;
+    let mut steps: Vec<Value> = Vec::new();
+    let mut texts: Vec<String> = Vec::new();
+    let mut stopped = None;
+    for (index, incoming) in theirs.iter().enumerate() {
+        let result = engine::merge_with(
+            &current,
+            incoming,
+            base.as_ref(),
+            Options {
+                separate: parsed.separate,
+            },
+        );
+        let (status, next) = match parsed.take {
+            Some(side) => {
+                let status = match side {
+                    Side::Ours => "resolved: every conflict kept ours",
+                    Side::Theirs => "resolved: every conflict took theirs",
+                };
+                (status, Some(engine::finish(result.clone(), side)))
+            }
+            None if result.open_conflicts() > 0 => ("conflicts left: nothing written", None),
+            None => ("merged", Some(engine::finish(result.clone(), Side::Ours))),
+        };
+        let mut text = describe(&result, status);
+        if many {
+            text = format!(
+                "== theirs {} of {}: {} ==\n{}",
+                index + 1,
+                theirs.len(),
+                parsed.positional[index + 1],
+                text
+            );
         }
-        None if open > 0 => {
-            let status = "conflicts left: nothing written";
-            (status, 1, None)
-        }
-        None => {
-            let status = "merged";
-            let text = describe(&result, status);
-            let doc = engine::finish(result.clone(), Side::Ours);
-            (status, 0, Some((doc, text, summary(&result, status))))
-        }
-    };
-    let (text, value) = match &merged {
-        Some((_, text, value)) => (text.clone(), value.clone()),
-        None => (describe(&result, status), summary(&result, status)),
-    };
-    if let Some((doc, _, _)) = &merged {
-        if let Err(e) = doc.validate() {
-            let _ = writeln!(err, "crtalo merge: the merged drawing is not valid: {e}");
-            return 2;
-        }
-        if let Some(path) = &parsed.out {
-            let mut json = match serde_json::to_string_pretty(doc) {
-                Ok(j) => j,
-                Err(e) => {
-                    let _ = writeln!(err, "crtalo merge: {e}");
+        texts.push(text);
+        steps.push(summary(&result, status));
+        match next {
+            Some(doc) => {
+                if let Err(e) = doc.validate() {
+                    let _ = writeln!(err, "crtalo merge: the merged drawing is not valid: {e}");
                     return 2;
                 }
-            };
-            json.push('\n');
-            if let Err(e) = std::fs::write(path, json) {
-                let _ = writeln!(err, "crtalo merge: {path}: {e}");
-                return 2;
+                current = doc;
+            }
+            None => {
+                stopped = Some(index);
+                break;
             }
         }
     }
-    if parsed.json {
+
+    let code = if stopped.is_some() { 1 } else { 0 };
+    let overall = match (stopped, parsed.take) {
+        (Some(_), _) => "conflicts left: nothing written",
+        (None, Some(Side::Ours)) => "resolved: every conflict kept ours",
+        (None, Some(Side::Theirs)) => "resolved: every conflict took theirs",
+        (None, None) => "merged",
+    };
+    if stopped.is_none()
+        && let Some(path) = &parsed.out
+    {
+        let mut json = match serde_json::to_string_pretty(&current) {
+            Ok(j) => j,
+            Err(e) => {
+                let _ = writeln!(err, "crtalo merge: {e}");
+                return 2;
+            }
+        };
+        json.push('\n');
+        if let Err(e) = std::fs::write(path, json) {
+            let _ = writeln!(err, "crtalo merge: {path}: {e}");
+            return 2;
+        }
+    }
+    let not_merged: Vec<&String> = match stopped {
+        Some(index) => parsed.positional[index + 2..].iter().collect(),
+        None => Vec::new(),
+    };
+    if !many {
+        let value = steps.remove(0);
+        if parsed.json {
+            let _ = writeln!(
+                out,
+                "{}",
+                serde_json::to_string_pretty(&value).unwrap_or_default()
+            );
+        } else {
+            let _ = write!(out, "{}", texts[0]);
+        }
+    } else if parsed.json {
+        let value = json!({
+            "status": overall,
+            "steps": steps,
+            "not_merged": not_merged,
+        });
         let _ = writeln!(
             out,
             "{}",
             serde_json::to_string_pretty(&value).unwrap_or_default()
         );
     } else {
-        let _ = write!(out, "{text}");
+        for text in &texts {
+            let _ = write!(out, "{text}");
+        }
+        if !not_merged.is_empty() {
+            let names: Vec<&str> = not_merged.iter().map(|s| s.as_str()).collect();
+            let _ = writeln!(out, "not merged: {}", names.join(", "));
+        }
+        let _ = writeln!(out, "status: {overall}");
     }
     code
 }
