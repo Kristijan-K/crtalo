@@ -27,8 +27,12 @@ use tokio::sync::mpsc as tokio_mpsc;
 /// Each connected peer's outbound channel. The map is what "connected" means in a room.
 pub type Peers = Arc<Mutex<HashMap<String, tokio_mpsc::UnboundedSender<ControlMsg>>>>;
 
-/// How long a host waits for a session-end notice to reach each guest before closing its endpoint.
+/// How long a host waits for a session-end notice to reach each guest when Crtalo quits: the quit
+/// waits for it, so it stays short.
 pub const SESSION_END_GRACE: Duration = Duration::from_secs(2);
+/// How long a host waits for the notice after Stop sharing. Nothing waits for it on the UI thread,
+/// so it allows a loaded machine time for the guest to read the notice and close.
+pub const SESSION_END_STOP_GRACE: Duration = Duration::from_secs(6);
 
 /// Everything a room's connections share: the room, who is connected, the picture folders and
 /// where events go. Cloning it clones handles, not the room.
@@ -242,14 +246,17 @@ pub async fn serve_admitted(
         }
     }
 
+    // The closing message is only delivered if the connection stays open until the guest has read
+    // it, so wait for the guest to close (or a limit) BEFORE leaving: a host that is stopping closes
+    // its endpoint as soon as no peer is left in the map, which would cut the message off. The
+    // reader keeps running meanwhile, so the guest's own writes (presence, pongs) do not fail and
+    // make it see a lost connection before it reads the notice.
+    if ended_by_host {
+        let _ = tokio::time::timeout(SESSION_END_STOP_GRACE, conn.closed()).await;
+    }
     asset_task.abort();
     reader_task.abort();
     leave(&io, &peer.id, &own_tx);
-    // The closing message is only delivered if the connection stays open until the guest has read
-    // it. Dropping the connection now can discard it, so wait for the guest to close (or a limit).
-    if ended_by_host {
-        let _ = tokio::time::timeout(SESSION_END_GRACE, conn.closed()).await;
-    }
 }
 
 /// Forgets a peer whose connection has ended. Only the sender this connection registered is removed,
