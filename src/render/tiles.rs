@@ -2290,7 +2290,7 @@ mod scene_cache_tests {
         let doc = Document {
             elements: vec![
                 node("ellipse", "a", 40.0, 40.0),
-                node("ellipse", "b", 1200.0, 40.0),
+                node("ellipse", "b", 2600.0, 40.0),
             ],
             ..Default::default()
         };
@@ -2328,7 +2328,7 @@ mod scene_cache_tests {
         // pan settles) shifts the mounted window incrementally: still no new snapshot and
         // no fingerprint, just the entering tile mounted.
         let panned = Viewport {
-            pan_x: -1100.0,
+            pan_x: -2400.0,
             pan_y: 0.0,
             zoom: 1.0,
         };
@@ -2581,9 +2581,9 @@ mod nav_tests {
     use crate::render::RenderContext;
 
     fn nav_rect(id: &str, x: f32, y: f32) -> Element {
+        // Element::new takes a centre; these helpers place by top-left, like rect_at.
         let mut e = Element::new("rect", x, y);
-        e.w = 18.0;
-        e.h = 14.0;
+        (e.x, e.y, e.w, e.h) = (x, y, 18.0, 14.0);
         e.id = id.to_string();
         e
     }

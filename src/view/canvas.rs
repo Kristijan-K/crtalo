@@ -164,7 +164,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
                 // bound drag that must commit every tick for its dependents no longer
                 // re-resolves every moving element on each frame.
                 let rigid = rune::memo(
-                    "active-rigid-layer-memo",
+                    "active-rigid-layer",
                     rigid_layer_version(s, mv.before, mv.before_key, context, mv.moving_indices),
                     || {
                         crate::render::tiles::active_rigid_layer(

@@ -963,10 +963,12 @@ mod tests {
         // are alive: a direct assignment swap at the same cache key must not be served the
         // first document's geometry.
         let mut a = Document::default();
-        a.elements.push(Element::new("rect", 10.0, 20.0));
+        let mut ra = Element::new("rect", 0.0, 0.0);
+        (ra.x, ra.y, ra.w, ra.h) = (10.0, 20.0, 100.0, 50.0);
+        a.elements.push(ra);
         let mut b = Document::default();
-        let mut moved = Element::new("rect", 10.0, 20.0);
-        moved.x = 999.0;
+        let mut moved = Element::new("rect", 0.0, 0.0);
+        (moved.x, moved.y, moved.w, moved.h) = (999.0, 20.0, 100.0, 50.0);
         b.elements.push(moved);
 
         let ca = DocCache::cached_for_key(&a, Some(4242));

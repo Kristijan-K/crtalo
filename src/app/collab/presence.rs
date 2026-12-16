@@ -474,11 +474,11 @@ mod tests {
         );
         let arrow = rect_of(&rt, "peer-cursor-arrow-guest1");
         assert!(
-            near2([arrow[0], arrow[1]], [730.0, 260.0]),
+            near2([arrow[0], arrow[1]], [670.0, 220.0]),
             "pan carries the cursor: {arrow:?}"
         );
         let sel = rect_of(&rt, "peer-sel-guest1-a");
-        assert!(near2([sel[0], sel[1]], [326.0, 316.0]), "{sel:?}");
+        assert!(near2([sel[0], sel[1]], [266.0, 276.0]), "{sel:?}");
 
         let mods = Mods {
             ctrl: true,

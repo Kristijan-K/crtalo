@@ -396,7 +396,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .on_hover_change(|s: &mut AppState, inside, tx| {
             // The pointer left the window's canvas: clear the tracked cursor so presence
             // clears, and ask for a poll (live-only: nothing local redraws) to send that.
-            if !inside {
+            if inside {
+                tx.live_only();
+            } else {
                 s.clear_canvas_cursor();
                 tx.live_only();
                 tx.request_poll();

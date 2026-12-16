@@ -5290,6 +5290,7 @@ mod active_manipulation_tests {
                 "the resize is live on step {step}"
             );
         }
+        let frozen_mounted = rt.state.tiles.mounted_element_count();
         rt.pointer_up(520.0, 440.0);
         settle(&mut rt);
         let target = elem(&rt, "target");
@@ -5308,9 +5309,18 @@ mod active_manipulation_tests {
             !on_screen(&rt, "active-edit-layer"),
             "the active layer is gone after release"
         );
-        assert!(
-            on_screen(&rt, "element-arrow"),
+        // The bound connector rejoins the tiles: it paints batched into the tile canvas
+        // (no element-arrow key at rest), so its return is the mounted instances coming
+        // back -- the arrow in tiles 0 and 1, and the resized target now crossing into
+        // tile 1 (300 + 220 > 508), four instances the frozen background did not have.
+        assert_eq!(
+            rt.state.tiles.mounted_element_count(),
+            frozen_mounted + 4,
             "the bound connector rejoins the tiles"
+        );
+        assert!(
+            on_screen(&rt, "element-target"),
+            "the target is drawn by the tiles"
         );
         rt.update(|s, tx| s.run(Command::Undo, tx));
         settle(&mut rt);
@@ -5408,7 +5418,7 @@ mod active_manipulation_tests {
                 "step {step}: the connector is drawn"
             );
         }
-        rt.state.cancel_gesture();
+        rt.update(|s, _tx| s.cancel_gesture());
         settle(&mut rt);
         let arrow = elem(&rt, "arrow");
         assert_eq!(
