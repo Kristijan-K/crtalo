@@ -810,6 +810,8 @@ fn one_id(rest: &[String]) -> Result<String, String> {
 }
 
 fn execute(command: Command) -> Result<(), String> {
+    // An invalid CRTALO_SERVICE_PORT is refused here, not quietly answered from the records on disk.
+    crate::bridge::service_port_override()?;
     match running_service() {
         Some(api) => execute_on_service(&api, command),
         None => execute_direct(command),
@@ -1604,5 +1606,25 @@ mod tests {
                 id: "lnk_ab12cd34ef56".into()
             }
         );
+    }
+
+    /// Visual check only (run with CRTALO_HOME set to a sandbox): creates one persistent link on the drawing
+    /// named by CRTALO_LINK_DRAWING, in the sandbox's own record store, for the Live connections snapshot.
+    #[test]
+    #[ignore]
+    fn write_a_visual_check_link() {
+        let drawing =
+            PathBuf::from(std::env::var("CRTALO_LINK_DRAWING").expect("CRTALO_LINK_DRAWING"));
+        let store = LinkStore::at(crate::paths::data_dir());
+        store
+            .create(
+                &drawing,
+                "Checkout link",
+                AccessMode::ReadWrite,
+                Lifetime::SevenDays,
+                8,
+                crate::collab::unix_now_ms(),
+            )
+            .expect("the sandbox link is created");
     }
 }

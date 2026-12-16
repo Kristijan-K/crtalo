@@ -75,9 +75,12 @@ pub struct Manifest {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MergeRecord {
-    /// The drawing id of the copy merged in ("" when it had none).
+    /// The drawing id of the copy merged in ("" when it had none; absent in the file, null in the design).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub from: String,
+    /// The title of the copy merged in ("" when it had none).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
     /// The content hash of the drawing after the merge.
     pub at: String,
     pub unix_ms: u64,
@@ -207,7 +210,11 @@ pub fn base_snapshot(lineage: &Lineage) -> Option<Document> {
         .ok()?;
     let json =
         miniz_oxide::inflate::decompress_to_vec_with_limit(&packed, 4 * SNAPSHOT_LIMIT).ok()?;
-    let doc: Document = serde_json::from_slice(&json).ok()?;
+    let mut doc: Document = serde_json::from_slice(&json).ok()?;
+    // The snapshot was written from memory; it is read as a file is, so it hashes as the manifest does.
+    for element in &mut doc.elements {
+        crate::scene::retire_default_fill(element);
+    }
     let expected = lineage.base.as_ref()?;
     (manifest(&doc) == *expected).then_some(doc)
 }
@@ -243,12 +250,22 @@ pub fn fork(source: &mut Document, how: ForkHow, by: &str, unix_ms: u64) -> Docu
     copy
 }
 
+/// Drops the embedded base state once a three-way merge has moved the drawing on from it (design section 3).
+/// The base manifest stays, so the record of where the drawing was copied from is kept; the next copy
+/// made from it records a fresh base.
+pub fn forget_base(doc: &mut Document) {
+    if let Some(lineage) = doc.meta.lineage.as_mut() {
+        lineage.base_doc = None;
+    }
+}
+
 /// Appends a merge to the drawing's history (the last MERGE_HISTORY are kept).
-pub fn record_merge(doc: &mut Document, from: &str, conflicts: u32, unix_ms: u64) {
+pub fn record_merge(doc: &mut Document, from: &str, label: &str, conflicts: u32, unix_ms: u64) {
     let at = hash::document(doc);
     let lineage = doc.meta.lineage.get_or_insert_with(Lineage::default);
     lineage.merges.push(MergeRecord {
         from: from.to_string(),
+        label: label.to_string(),
         at,
         unix_ms,
         conflicts,
@@ -293,7 +310,12 @@ mod tests {
         assert_eq!(fork.from, source_id);
         assert_eq!(fork.how, ForkHow::SaveAs);
         assert_eq!(fork.by, "Ana");
-        assert_eq!(base_snapshot(&copy_lineage), Some(sample()));
+        // The embedded base is read back as a file is, so its retired default fill is already dropped.
+        let mut loaded = sample();
+        for e in &mut loaded.elements {
+            crate::scene::retire_default_fill(e);
+        }
+        assert_eq!(base_snapshot(&copy_lineage), Some(loaded));
     }
 
     #[test]
@@ -309,7 +331,7 @@ mod tests {
     fn merge_history_keeps_the_last_twenty() {
         let mut doc = sample();
         for n in 0..25 {
-            record_merge(&mut doc, "d_x", n, 0);
+            record_merge(&mut doc, "d_x", "", n, 0);
         }
         let merges = &doc.meta.lineage.unwrap().merges;
         assert_eq!(merges.len(), MERGE_HISTORY);

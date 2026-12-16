@@ -65,8 +65,16 @@ pub fn of<T: Serialize>(item: &T) -> String {
     value(&serde_json::to_value(item).unwrap_or(Value::Null))
 }
 
+/// The element as a drawing holds it once read back from a file: the load-time migration is applied, so an
+/// element hashes the same in memory and after a save and read back.
+fn as_loaded(e: &Element) -> Element {
+    let mut loaded = e.clone();
+    crate::scene::retire_default_fill(&mut loaded);
+    loaded
+}
+
 pub fn element(e: &Element) -> String {
-    of(e)
+    of(&as_loaded(e))
 }
 
 /// The meta as JSON, without its lineage (lineage changes on every fork and merge, so it is not content).
@@ -84,7 +92,7 @@ pub fn meta(meta: &Meta) -> String {
 /// viewport and lineage are left out.
 pub fn document(doc: &Document) -> String {
     value(&serde_json::json!({
-        "elements": doc.elements,
+        "elements": doc.elements.iter().map(as_loaded).collect::<Vec<Element>>(),
         "meta": meta_value(&doc.meta),
         "components": doc.components,
         "tokens": doc.tokens,
@@ -110,7 +118,8 @@ mod tests {
 
     #[test]
     fn element_hash_is_pinned() {
-        // Pinned: a serde change that alters how an element is written changes every lineage hash.
+        // Pinned: a serde change that alters how an element is written changes every lineage hash. The element
+        // has the default fill, which a load retires, so it is pinned in the form it hashes as once read back.
         let e = Element {
             id: "rect-12".into(),
             kind: "rect".into(),
@@ -121,7 +130,7 @@ mod tests {
             label: Some("Gateway".into()),
             ..Default::default()
         };
-        assert_eq!(element(&e), "ec1af2d8dc0e8060");
+        assert_eq!(element(&e), "616b4a686d439439");
     }
 
     #[test]

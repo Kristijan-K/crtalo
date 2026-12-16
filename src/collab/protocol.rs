@@ -1,5 +1,5 @@
 //! Wire framing and protocol messages for Live Share over iroh QUIC streams.
-use super::{AccessMode, CommittedOp, PeerInfo, RemoteJobStatus, RoomAiJob, SyncDelta};
+use super::{AccessMode, CommittedOp, PeerInfo, RemoteJobStatus, RoomAiJob, SyncDelta, is_false};
 use crate::ai::Mode as AiMode;
 use crate::assets;
 use crate::claims::{Area, ClaimState};
@@ -98,6 +98,9 @@ pub enum ControlMsg {
         mode: AiMode,
         label: String,
         area: Area,
+        /// A merge review's claim (see `RoomAiJob.merge`). Older hosts ignore it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        merge: bool,
     },
     /// Host tells the requesting guest whether its AI job is Running or Queued (or later promoted).
     AiClaimState {

@@ -31,7 +31,7 @@ pub(super) fn chrome(
         n => format!("AI · {n}"),
     };
     let share_label = if s.is_collab_active() {
-        format!("Live · {}", s.collab.peer_count())
+        format!("Live · {}", s.people_count())
     } else if let Some(link) = s.expiring_link() {
         format!(
             "{} · Renew",

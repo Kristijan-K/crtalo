@@ -215,6 +215,8 @@ pub struct FilesDialog {
     pub mode: FilesMode,
     /// Set when the dialog chooses a drawing to merge (Some(compare)) rather than to open.
     pub merge_compare: Option<bool>,
+    /// Merge drawing… with several files: the drawings chosen with Add to merge, in order.
+    pub merge_picks: Vec<PathBuf>,
     pub folder: PathBuf,
     /// Folders visited before this one, for Back.
     pub back: Vec<PathBuf>,
@@ -637,6 +639,7 @@ impl AppState {
         let mut dialog = FilesDialog {
             mode,
             merge_compare: None,
+            merge_picks: Vec::new(),
             folder: folder.clone(),
             back: Vec::new(),
             entries: Vec::new(),
@@ -1092,6 +1095,12 @@ impl AppState {
                 }
                 self.join_external_link(&link, (!name.is_empty()).then_some(name));
             }
+            FilesMode::Open if dialog.merge_compare == Some(false) => {
+                match self.merge_from_dialog(None) {
+                    Ok(()) => self.close_files(),
+                    Err(e) => self.files_error(e),
+                }
+            }
             FilesMode::Open => match dialog.selected.clone() {
                 Some(path) => self.files_activate(path),
                 None => self.files_error("Choose a drawing to open."),
@@ -1108,7 +1117,12 @@ impl AppState {
     /// Reads the drawing and closes the dialog. An unsaved canvas still asks first.
     pub fn files_open(&mut self, path: PathBuf) {
         if let Some(compare) = self.files.as_ref().and_then(|d| d.merge_compare) {
-            match self.merge_file(path, compare) {
+            let started = if compare {
+                self.merge_file(path, true)
+            } else {
+                self.merge_from_dialog(Some(path))
+            };
+            match started {
                 Ok(()) => self.close_files(),
                 Err(e) => self.files_error(e),
             }

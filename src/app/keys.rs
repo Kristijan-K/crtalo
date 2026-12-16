@@ -164,6 +164,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Setup => s.close_setup_guide(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::CopyChoice => s.stay_in_live_session(),
+            Modal::DiscardEdits => s.keep_reviewing(),
             Modal::MergeStart => s.cancel_merge(),
             Modal::DropChoice => s.cancel_dropped_drawing(),
             Modal::ShareChoice | Modal::PersistentLink | Modal::LiveConnections => {

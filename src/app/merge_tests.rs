@@ -261,8 +261,12 @@ fn save_as_writes_the_fork_into_the_copy_and_not_the_original() {
 
 #[test]
 fn a_copy_merges_back_three_way_against_its_base() {
-    let (base, ours, theirs) = conflicting_pair();
+    let (mut base, ours, theirs) = conflicting_pair();
     let found = merge::merge_base(&ours, &theirs).expect("the base is found");
+    // The base is read back as a file is, so the retired default fill is already dropped.
+    for e in &mut base.elements {
+        crate::scene::retire_default_fill(e);
+    }
     assert_eq!(
         found.elements, base.elements,
         "the base is the state the copy was made from"
@@ -400,7 +404,13 @@ fn an_ai_job_result_inside_its_box_becomes_the_ai_choice_with_its_explanation() 
         steps,
         "the AI result is not committed"
     );
-    assert!(rt.state.jobs.iter().all(|j| !j.working()), "the job ended");
+    assert!(
+        rt.state
+            .jobs
+            .iter()
+            .all(|j| j.claim != claim || !j.working()),
+        "the AI job ended (the review's own claim is still held)"
+    );
 }
 
 #[test]
@@ -513,4 +523,161 @@ fn compare_opens_and_closes_beside_its_box() {
     assert_eq!(s.merge.as_ref().unwrap().compare_hunk.as_deref(), Some("1"));
     s.merge_close_compare();
     assert!(s.merge.as_ref().unwrap().compare_hunk.is_none());
+}
+
+#[test]
+fn a_merge_waits_behind_a_running_job_and_applies_when_it_runs() {
+    let (_, ours, theirs) = conflicting_pair();
+    let mut s = state();
+    s.store.document = ours;
+    // An AI job holds the whole drawing: the review's claim queues behind it.
+    let ai_claim = super::tests::start_job_in(&mut s, "ses_busy", crate::claims::Area::Whole);
+    s.begin_merge(theirs, None, false, Stage::Reviewing);
+    assert!(s.merge.is_some(), "{:?}", s.error);
+    assert!(
+        s.merge_waiting().is_some(),
+        "the review's claim waits for the AI job"
+    );
+    s.merge_choose("1", "theirs");
+    s.apply_merge(false);
+    assert!(
+        s.merge.is_some(),
+        "Apply does nothing while its claim waits"
+    );
+    assert!(s.status.starts_with("Waiting for "), "{}", s.status);
+
+    // The AI job ends: the waiting claim runs, and Apply goes through.
+    s.stop_job(ai_claim);
+    assert!(
+        s.merge_waiting().is_none(),
+        "the claim runs once the job ends"
+    );
+    s.apply_merge(false);
+    assert!(s.merge.is_none(), "{:?}", s.error);
+    assert_eq!(
+        element(&s.store.document, "r1").y,
+        300.0,
+        "theirs' move is applied"
+    );
+}
+
+#[test]
+fn an_ai_merge_on_a_box_is_not_held_up_by_the_review_own_claim() {
+    let (mut s, _) = reviewing();
+    assert!(
+        s.merge.as_ref().unwrap().claim.is_some(),
+        "the review holds its claim while it is open"
+    );
+    s.merge_ai_hunk("1");
+    // The box's AI job takes the box's claim. Had the review's claim stayed, the job would queue behind
+    // it for good; it starts (here it fails, offline), and the review takes its claim back afterwards.
+    let box_job = s
+        .jobs
+        .iter()
+        .find(|j| j.holder == super::jobs::JobHolder::Run)
+        .expect("the AI merge job exists");
+    assert_ne!(
+        box_job.state,
+        super::jobs::JobState::Queued,
+        "the AI merge is not stuck behind its own review"
+    );
+    assert!(
+        s.merge.as_ref().unwrap().claim.is_some(),
+        "the review holds its claim again once the box is done"
+    );
+    assert!(s.merge_waiting().is_none());
+}
+
+#[test]
+fn several_drawings_are_reviewed_one_after_another_and_cancel_stops_the_queue() {
+    let (_, ours, theirs) = conflicting_pair();
+    let dir = std::env::temp_dir().join(format!("crtalo-queue-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let first = dir.join("first.rune-canvas.json");
+    let second = dir.join("second.rune-canvas.json");
+    std::fs::write(&first, serde_json::to_string(&theirs).unwrap()).unwrap();
+    let mut other = crate::scene::Document::default();
+    other.meta.title = "Second".into();
+    other.elements = vec![rect_at("q1", 900.0, 900.0)];
+    std::fs::write(&second, serde_json::to_string(&other).unwrap()).unwrap();
+
+    // The first drawing is a conflict: ours takes its choice, and Apply moves on to the second ("2 of 3").
+    let mut s = state();
+    s.store.document = ours.clone();
+    s.start_merge_queue(vec![first.clone(), second.clone()], Stage::Reviewing)
+        .unwrap();
+    assert_eq!(s.merge.as_ref().unwrap().position, Some((1, 2)));
+    assert_eq!(s.merge.as_ref().unwrap().queue.len(), 1);
+    s.merge_take_all("ours");
+    s.apply_merge(false);
+    let next = s
+        .merge
+        .as_ref()
+        .expect("the second drawing is up for review");
+    assert_eq!(next.position, Some((2, 2)));
+    assert_eq!(next.name, "Second");
+    assert!(
+        matches!(next.stage, Stage::Analysis),
+        "the next drawing starts at the analysis card"
+    );
+    assert!(next.queue.is_empty());
+    s.review_merge();
+    s.apply_merge(false);
+    assert!(s.merge.is_none(), "the queue is finished");
+    let merged = &s.store.document;
+    assert!(
+        element_or_none(merged, "q1").is_some(),
+        "the second drawing is placed beside ours"
+    );
+    let merges = merged.meta.lineage.as_ref().unwrap().merges.clone();
+    assert_eq!(merges.len(), 2, "each merge is recorded");
+    assert!(!merges[0].from.is_empty(), "the first names its source");
+    assert_eq!(merges[1].label, "Second");
+
+    // Cancel stops the queue: the second drawing is not merged.
+    let mut s = state();
+    s.store.document = ours.clone();
+    s.start_merge_queue(vec![first, second], Stage::Reviewing)
+        .unwrap();
+    s.cancel_merge();
+    assert!(s.merge.is_none());
+    assert!(element_or_none(&s.store.document, "q1").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn element_or_none<'a>(doc: &'a Document, id: &str) -> Option<&'a Element> {
+    doc.elements.iter().find(|e| e.id == id)
+}
+
+#[test]
+fn the_open_drawing_cannot_be_merged_into_itself() {
+    let dir = std::env::temp_dir().join(format!(
+        "crtalo-self-merge-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ours = dir.join("ours.rune-canvas.json");
+    std::fs::write(&ours, serde_json::to_string(&Document::default()).unwrap()).unwrap();
+    let mut s = state();
+    s.file = Some(ours.clone());
+    let mut rt = crate::app::tests::rt_for(s);
+    rt.update(|s, tx| s.merge_drawing(tx, false));
+    rt.state
+        .files
+        .as_mut()
+        .expect("the Merge drawing dialog opens")
+        .selected = Some(ours.clone());
+    rt.update(|s, _| s.files_add_merge_pick());
+    assert_eq!(
+        rt.state.files.as_ref().unwrap().error.as_deref(),
+        Some(super::merge_queue::MERGE_INTO_ITSELF)
+    );
+    assert!(rt.state.files.as_ref().unwrap().merge_picks.is_empty());
+    let started = rt.state.merge_from_dialog(None);
+    assert_eq!(
+        started.err().as_deref(),
+        Some(super::merge_queue::MERGE_INTO_ITSELF)
+    );
+    assert!(rt.state.merge.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }

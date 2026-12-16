@@ -31,6 +31,8 @@ pub enum JobHolder {
     Run,
     /// An OpenCode chat drawing in this window.
     Chat,
+    /// A merge review's claim: it holds an area while the person decides, with no AI session.
+    Merge,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -97,6 +99,7 @@ impl Job {
         let label = match holder {
             JobHolder::Run => label_for(&prompt),
             JobHolder::Chat => crate::agents::Agent::chat_label(None),
+            JobHolder::Merge => String::new(),
         };
         Self {
             claim,
@@ -136,6 +139,7 @@ impl Job {
     pub fn mode_name(&self) -> &'static str {
         match self.holder {
             JobHolder::Chat => "Chat",
+            JobHolder::Merge => "Merge",
             JobHolder::Run => match self.mode {
                 ai::Mode::Draw => "Draw",
                 ai::Mode::Annotate => "Annotate",
@@ -158,16 +162,24 @@ impl Job {
         }
     }
 
+    /// What the job is called in its caption: a merge's own label ("Merging Ana's copy"), else its mode.
+    pub fn kind_name(&self) -> String {
+        match self.holder {
+            JobHolder::Merge => self.label.clone(),
+            _ => self.mode_name().to_owned(),
+        }
+    }
+
     /// The label drawn on the canvas beside the job's frame.
     pub fn caption(&self) -> String {
         match &self.state {
-            JobState::Queued => format!("Queued · {}", self.mode_name()),
+            JobState::Queued => format!("Queued · {}", self.kind_name()),
             JobState::Running => {
                 let secs = self.elapsed().unwrap_or_default().as_secs();
-                format!("⟳ {} · {}:{:02}", self.mode_name(), secs / 60, secs % 60)
+                format!("⟳ {} · {}:{:02}", self.kind_name(), secs / 60, secs % 60)
             }
-            JobState::Done { .. } => format!("✓ {} · done", self.mode_name()),
-            JobState::Failed { .. } => format!("✕ {} · failed", self.mode_name()),
+            JobState::Done { .. } => format!("✓ {} · done", self.kind_name()),
+            JobState::Failed { .. } => format!("✕ {} · failed", self.kind_name()),
         }
     }
 }
@@ -204,7 +216,7 @@ pub(super) fn apply_run_view(document: &Document, run: &RunView) -> Document {
 }
 
 /// The ids whose element differs between two documents: changed, added or removed.
-fn changed_ids(before: &Document, after: &Document) -> Vec<String> {
+pub(super) fn changed_ids(before: &Document, after: &Document) -> Vec<String> {
     let old: HashMap<&str, &Element> = before.elements.iter().map(|e| (e.id.as_str(), e)).collect();
     let mut ids: Vec<String> = Vec::new();
     for e in &after.elements {
@@ -223,7 +235,11 @@ fn changed_ids(before: &Document, after: &Document) -> Vec<String> {
 impl AppState {
     /// Jobs that hold or wait for a claim.
     pub fn working_jobs(&self) -> usize {
-        self.jobs.iter().filter(|j| j.working()).count()
+        // A merge review's claim is not an AI job: the AI counts, spinners and refusals leave it out.
+        self.jobs
+            .iter()
+            .filter(|j| j.working() && j.holder != JobHolder::Merge)
+            .count()
     }
 
     /// Total working AI jobs across the local window and any connected Live Share room.
@@ -385,6 +401,44 @@ impl AppState {
         Some(claim)
     }
 
+    /// Takes the claim of a merge review and queues it as an AI request is queued: the review's area is
+    /// held in the room too, and its job waits behind the claims it overlaps. None: the window refused it.
+    pub(super) fn queue_merge_claim(&mut self, name: &str, area: Area) -> Option<u64> {
+        if let Some(message) = self.collab.read_only_refusal() {
+            self.error = Some(message);
+            return None;
+        }
+        let label = format!("Merging {name}");
+        let claim = self
+            .claims
+            .request(
+                &self.store.document,
+                Holder::Merge {
+                    name: name.to_owned(),
+                },
+                area.clone(),
+                &label,
+                true,
+            )
+            .ok()?;
+        let running = self
+            .claims
+            .get(claim)
+            .is_some_and(|c| c.state == ClaimState::Running);
+        let mut job = Job::new(
+            claim,
+            JobHolder::Merge,
+            ai::Mode::Draw,
+            String::new(),
+            area.clone(),
+        );
+        job.label = label.clone();
+        job.state = JobState::Queued;
+        self.jobs.push(job);
+        self.begin_or_queue_job(claim, ai::Mode::Draw, label, area, running);
+        Some(claim)
+    }
+
     fn begin_or_queue_job(
         &mut self,
         claim: u64,
@@ -394,7 +448,10 @@ impl AppState {
         running: bool,
     ) {
         if self.is_collab_active() {
-            self.collab_register_local_job(claim, mode, label, area);
+            let merge = self
+                .job_by_claim(claim)
+                .is_some_and(|j| j.holder == JobHolder::Merge);
+            self.collab_register_local_job(claim, mode, label, area, merge);
             if self.is_collab_host() && running {
                 self.start_job(claim);
             } else {
@@ -417,6 +474,14 @@ impl AppState {
         let Some(index) = self.index_of(claim) else {
             return;
         };
+        if self.jobs[index].holder == JobHolder::Merge {
+            // A merge review has no AI session: it runs as soon as its claim does.
+            let job = &mut self.jobs[index];
+            job.state = JobState::Running;
+            job.started = Some(Instant::now());
+            job.progress = "Reviewing the merge".into();
+            return;
+        }
         let job = &self.jobs[index];
         let (mode, text, area, session, model, inspect_fix) = (
             job.mode,
@@ -519,6 +584,7 @@ impl AppState {
         }
         self.clear_stale_guard_warning();
         self.settle_preview();
+        self.reclaim_merge();
         // An inspector repair reports against its finding, not merely that
         // a job ended: resolved, still present, no change, or failed.
         if let Some(tag) = inspect_fix {
@@ -704,11 +770,26 @@ impl AppState {
 
     /// Stops a job and discards what it has drawn. A queued job just leaves the queue.
     pub fn stop_job(&mut self, claim: u64) {
+        // A merge's claim is its review: stopping it here is Cancel. The review gives its claim up first,
+        // so cancelling does not come back here.
+        if let Some(review) = self.merge.as_mut()
+            && review.claim == Some(claim)
+        {
+            review.claim = None;
+            self.cancel_merge();
+        }
+        // An AI job on a merge box: when it is stopped, the box is no longer with an AI job.
+        let box_job = self
+            .merge
+            .as_mut()
+            .and_then(|r| r.jobs.remove(&claim))
+            .is_some();
         let Some(index) = self.index_of(claim) else {
             return;
         };
         let job = &self.jobs[index];
         match job.holder {
+            JobHolder::Merge => {}
             JobHolder::Chat => {
                 if let Some(live) = &self.live {
                     live.end("Stopped in this window");
@@ -727,6 +808,9 @@ impl AppState {
         self.remove_job(index);
         if was_working {
             self.status = "AI stopped".into();
+        }
+        if box_job {
+            self.reclaim_merge();
         }
     }
 

@@ -32,6 +32,7 @@ mod keys;
 pub mod layoutui;
 mod lease;
 pub mod merge;
+pub mod merge_queue;
 pub mod palette;
 pub mod paste;
 mod present;
@@ -146,6 +147,8 @@ pub enum Modal {
     ConfirmDiscard,
     /// A local copy was saved while the live session continues: open it, or stay in the session.
     CopyChoice,
+    /// Cancel on a reconnect's review would drop the guest's unconfirmed edits: confirm first.
+    DiscardEdits,
     /// The Share chooser: a quick link or a persistent one.
     ShareChoice,
     /// The persistent link form: name, access, lifetime and guests.
@@ -813,7 +816,9 @@ impl AppState {
         }
         // The camera's cached tiles must agree with the view the document opened at.
         state.camera.snap_tile_zoom(&state.store.document.viewport);
-        if !snapshot_only && !canvas_only {
+        // A headless run (--snap, --script, ...) with a link joins too, and waits for the room to answer
+        // before its events run, so the picture shows the guest or owner window, not the empty start.
+        if !canvas_only {
             let join_link = arg_value("--join").or_else(|| {
                 std::env::args()
                     .skip(1)
@@ -821,16 +826,34 @@ impl AppState {
             });
             if let Some(link) = join_link {
                 state.join_external_link(&link, None);
+                if snapshot_only {
+                    state.wait_for_snapshot_join();
+                }
             }
         }
+        // Snapshot aid (like --merge-show): File → Live connections, open at once.
+        if arg_value("--live-show").is_some() {
+            state.open_live_connections();
+        }
         // --merge <file> with --file <ours> opens straight into the review (snapshots and CLI follow-ups).
-        if let Some(path) = arg_value("--merge") {
-            let path = PathBuf::from(path);
-            match crate::persistence::load(&path) {
-                Ok((theirs, _)) => {
-                    state.begin_merge(theirs, Some(path), false, merge::Stage::Reviewing);
+        // Several --merge files make a queue, reviewed one after another ("1 of 3").
+        let merge_paths: Vec<PathBuf> = std::env::args()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .filter(|a| a[0] == "--merge")
+            .map(|a| PathBuf::from(&a[1]))
+            .collect();
+        if !merge_paths.is_empty() {
+            match state.start_merge_queue(merge_paths, merge::Stage::Reviewing) {
+                Ok(()) => {
+                    // next: applies the review and opens the following drawing of the queue.
                     if let Some(what) = arg_value("--merge-show") {
-                        state.merge_show(&what);
+                        if what == "next" {
+                            state.apply_merge(true);
+                            state.review_merge();
+                        } else {
+                            state.merge_show(&what);
+                        }
                     }
                 }
                 Err(e) => state.error = Some(e),

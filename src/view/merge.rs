@@ -49,7 +49,14 @@ pub(super) fn start_card(body: El, s: &AppState, p: &Palette) -> El {
             .on_press(|s: &mut AppState| s.cancel_merge()),
     );
     body.child(small(p, heading))
-        .child(title(p, format!("With {}", review.name)))
+        .child(title(
+            p,
+            format!(
+                "With {}{}",
+                review.name,
+                crate::app::merge_queue::place_label(review)
+            ),
+        ))
         .child(
             text(analysis_line(review))
                 .font(p.font_body())
@@ -319,12 +326,16 @@ pub(super) fn overlays(
                 };
                 let [x, y, rw, rh] =
                     crate::canvas_api::geometry::element_bounds(&s.store.document, e);
-                root = super::canvas::dashed_claim_box(
+                // The tag sits above the ghost's corner, outside it, so it never covers content.
+                root = super::canvas::dashed_box(
                     root,
                     &format!("merge-ghost-{}", change.id),
                     Some([x, y, x + rw.max(12.0), y + rh.max(12.0)]),
                     red,
-                    "deleted by them".into(),
+                    (
+                        "deleted by them".into(),
+                        super::canvas::TagPlace::AboveCorner,
+                    ),
                     [w, h],
                     viewport,
                 );
@@ -554,23 +565,27 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                         .on_press(|s: &mut AppState| s.merge_take_all("ours")),
                 ),
         );
-        let apply_label = if open == 0 {
-            "Apply merge".to_string()
-        } else {
-            format!("Apply and keep ours for {open} unresolved")
+        // While the review's own claim waits behind a running job, Apply says what it waits for and is off.
+        let waiting = s.merge_waiting();
+        let apply_label = match (&waiting, open) {
+            (Some(job), _) => format!("Waiting for {job}"),
+            (None, 0) => "Apply merge".to_string(),
+            (None, n) => format!("Apply and keep ours for {n} unresolved"),
         };
-        footer = footer.child(
-            button(p, apply_label, true)
-                .key("merge-apply")
-                .w_full()
-                .on_press(move |s: &mut AppState| s.apply_merge(open > 0)),
-        );
+        let apply = button(p, apply_label, waiting.is_none())
+            .key("merge-apply")
+            .w_full();
+        footer = footer.child(if waiting.is_some() {
+            apply
+        } else {
+            apply.on_press(move |s: &mut AppState| s.apply_merge(open > 0))
+        });
     }
     footer = footer.child(
         button(p, "Cancel", false)
             .key("merge-bottom-cancel")
             .w_full()
-            .on_press(|s: &mut AppState| s.cancel_merge()),
+            .on_press(|s: &mut AppState| s.request_cancel_merge()),
     );
 
     let header = col()
@@ -578,15 +593,20 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         .gap(2.0)
         .child(small(p, if review.compare { "COMPARE" } else { "MERGE" }))
         .child(
-            text(format!(
-                "{} {}",
-                if review.compare {
-                    "Comparing with"
-                } else {
-                    "Merging"
-                },
-                review.name
-            ))
+            text(if review.reconnect.is_some() {
+                review.name.clone()
+            } else {
+                format!(
+                    "{} {}{}",
+                    if review.compare {
+                        "Comparing with"
+                    } else {
+                        "Merging"
+                    },
+                    review.name,
+                    crate::app::merge_queue::place_label(review)
+                )
+            })
             .font(p.font_heading())
             .color(p.ink)
             .wrap(),

@@ -46,9 +46,13 @@ If a guest's connection drops, the guest's window says it is reconnecting and re
 
 If the host stops sharing, quits Crtalo cleanly, or removes a guest with **Kick**, that guest's session ends. The guest's window keeps the last state it synced, but it becomes **read-only**: its edits are refused, and the top bar and Share popover show "Session ended · Save a local copy to keep editing". The popover also gives the reason, "Host stopped sharing" or "Removed by host". Use **Save local copy…** to keep the drawing in a file of your own; the copy opens at once as an editable drawing, because the session has already ended. Joining another session from an ended window is refused until you have saved a local copy. The host's file keeps the changes the host's window had applied.
 
-A window that is only reconnecting after a short drop is not ended. It keeps its edits, sends them again when the connection returns, and stays editable while it waits.
+A window that is only reconnecting after a short drop is not ended. It keeps its edits and stays editable while it waits. When the connection returns, Crtalo compares the room's changes with those edits. If nothing they touch overlaps, the edits are sent again as before. If the room changed an element your edits also change, the window does not resend them blindly. It opens the merge review **Your changes while reconnecting**: the room's drawing is ours, your window's drawing is theirs, and the last state the room confirmed is the base. Apply sends the result as one change. Cancel asks **Discard N changes?** first, and then drops the unconfirmed edits.
 
 When a guest disconnects or leaves, the others see them leave the participant list. Their cursor and selection disappear with them.
+
+## Merging into a shared drawing
+
+Anyone who can edit the room can merge a drawing into it (**File → Merge drawing…**). While the review is open, every other person sees a dashed frame labelled **Merging <their title>** over the area the merge touches. Their edits inside the frame are refused with "<name> is merging a copy there — wait for it to finish." until the merge is applied or cancelled. **Apply merge** sends the result as one change and releases the frame; **Cancel** releases it and changes nothing. A merge cannot start in a view-only or ended window; the window says why. If the frame has to wait behind an AI job or another frame, the review shows **Waiting for <job>** and Apply is off until the frame runs. Stopping the frame's job in the Jobs list cancels the review.
 
 ## Sharing links
 
@@ -70,6 +74,7 @@ A link expires unless you renew it. Three days before it ends, the Share button 
 - **Can edit** or **View only**, switchable at any time;
 - **Now**, the people connected (expand it to **Kick** one), **Join log** (who joined and when) and **Last used**;
 - its end date, with **Renew**;
+- **Merge a copy…**, which opens the link's drawing in this window (as its owner, for a persistent link) and then asks which copy to merge into it, as **Merge drawing…** does;
 - **Copy link**, **Pause** or **Resume**, **Rotate** (a new secret: the old link stops working and connected guests are removed), and **Revoke**, which asks for a second press and deletes the link and its join log.
 
 At the top, **Allow persistent links** turns the feature off: every link is paused and none can be created. **Stop all** pauses every link and disconnects every guest at once; the Command Palette has **Stop all live links** too. The dialog refreshes every two seconds while it is open.
@@ -86,3 +91,13 @@ A guest whose link is paused stays read-only and retries quietly; when the owner
 - Like the rest of Crtalo, Live Share is tested by hand on Linux only; macOS and Windows are unconfirmed (see [Current limitations](../limitations.md)).
 
 See [Privacy and security](../privacy.md) for what leaves your computer, and [Current limitations](../limitations.md) for what is not finished.
+
+## Checking it by hand
+
+The pictures of the Share popover (the owner's "Live via Crtalo service" with its participants) and of a guest window can be made in a sandbox, without the real service or your data folder. Use a spare port (7395 here) and a scratch `CRTALO_HOME` for each side:
+
+1. Make a token file of 48 or more printable characters at `$HOME_SANDBOX/host/config/service-token` (mode 600), then start the sandbox service in the background: `CRTALO_HOME=…/host crtalo --serve --port 7395 --token-file …/host/config/service-token`. Check it answers with `GET /share/links` and the token.
+2. Make a copy of a drawing and create a persistent link to it on the sandbox service: `CRTALO_HOME=…/host CRTALO_SERVICE_PORT=7395 crtalo share create <copy> --edit`. Keep the `crtalo://join/…` link.
+3. Start the guest first, from its own home, holding the window open for a minute of real time: `CRTALO_HOME=…/guest crtalo --join "<link>" --script hold.json --realtime --snap guest.png --size 1200x800 --at 60`, where `hold.json` has a mark at 0 and at 60 seconds. The guest connects before the script's events run, and its picture is taken at 60 seconds.
+4. While the guest is still in the room, take the owner's picture: `CRTALO_HOME=…/host CRTALO_SERVICE_PORT=7395 crtalo --file <copy> --script open-share.json --snap owner.png --size 1200x800 --at 3`, where `open-share.json` clicks the element `share-toggle` at 1 second. The popover then lists the guest as "Direct P2P" and the owner as "You".
+5. Stop the sandbox service (kill the process started in step 1), and check nothing listens on 7395. The real service on 7332 and `~/.local/share/crtalo` are never used by this check.

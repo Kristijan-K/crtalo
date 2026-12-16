@@ -46,7 +46,8 @@ pub struct HostSession {
     events_rx: mpsc::Receiver<HostEvent>,
     events_tx: mpsc::Sender<HostEvent>,
     waker: SharedWake,
-    shutdown_tx: Option<oneshot::Sender<()>>,
+    /// Ends the room; carries how long the host thread may wait for guests to read the notice.
+    shutdown_tx: Option<oneshot::Sender<Duration>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -86,7 +87,7 @@ impl HostSession {
         let (events_tx, events_rx) = mpsc::channel();
         let secret = *uuid::Uuid::new_v4().as_bytes();
 
-        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+        let (shutdown_tx, shutdown_rx) = oneshot::channel::<Duration>();
 
         let thread = std::thread::Builder::new()
             .name("crtalo-collab-host".into())
@@ -244,16 +245,18 @@ impl HostSession {
         );
     }
 
+    /// The host's own AI job, or (`merge`) its merge review, takes a room claim.
     pub fn request_local_ai_claim(
         &self,
         job_id: String,
         mode: AiMode,
         label: String,
         area: Area,
+        merge: bool,
     ) -> Result<RoomAiJob, String> {
         let (job, jobs) = {
             let mut room = self.room.lock().map_err(|_| "Room lock poisoned")?;
-            let job = room.request_ai_claim(HOST_PEER_ID, job_id, mode, label, area)?;
+            let job = room.request_claim(HOST_PEER_ID, job_id, mode, label, area, merge)?;
             (job, room.active_jobs())
         };
         self.broadcast_all(&ControlMsg::RoomJobUpdate(job.clone()), None);
@@ -359,7 +362,13 @@ impl HostSession {
             },
             None,
         );
-        let _ = tx.send(());
+        // Quit waits on this thread, so it keeps the short grace; Stop sharing never waits here.
+        let grace = if wait_for_close {
+            serve::SESSION_END_GRACE
+        } else {
+            serve::SESSION_END_STOP_GRACE
+        };
+        let _ = tx.send(grace);
         match self.thread.take() {
             // Quit: bounded by run_host's grace. Dropping the handle otherwise detaches the thread.
             Some(handle) if wait_for_close => {
@@ -400,7 +409,7 @@ async fn run_host(
     primary_asset_folder: Arc<RwLock<PathBuf>>,
     events_tx: mpsc::Sender<HostEvent>,
     waker: SharedWake,
-    mut shutdown_rx: oneshot::Receiver<()>,
+    mut shutdown_rx: oneshot::Receiver<Duration>,
     online_wait: Duration,
 ) {
     let key = SecretKey::generate();
@@ -448,9 +457,13 @@ async fn run_host(
         waker,
         closing: Arc::default(),
     };
+    let mut grace = serve::SESSION_END_GRACE;
     loop {
         tokio::select! {
-            _ = &mut shutdown_rx => {
+            ended = &mut shutdown_rx => {
+                if let Ok(wait) = ended {
+                    grace = wait;
+                }
                 break;
             }
             incoming = endpoint.accept() => {
@@ -468,7 +481,7 @@ async fn run_host(
     }
     // Give each peer task time to send the session-end notice and close its connection; the
     // peers leave the map when they do. The wait is bounded, and the UI thread never waits for it.
-    let deadline = tokio::time::Instant::now() + serve::SESSION_END_GRACE;
+    let deadline = tokio::time::Instant::now() + grace;
     while tokio::time::Instant::now() < deadline && io.peers.lock().is_ok_and(|map| !map.is_empty())
     {
         tokio::time::sleep(Duration::from_millis(10)).await;

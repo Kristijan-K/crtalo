@@ -68,7 +68,9 @@ struct Sandbox {
 
 impl Sandbox {
     fn new(engine: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("crtalo-merge-{}", Uuid::new_v4().simple()));
+        // A visible folder, as every test folder the service sees must be (see test_folders).
+        let root =
+            crate::test_folders::visible_root("merge").join(Uuid::new_v4().simple().to_string());
         private_dir(&root).unwrap();
         let root = fs::canonicalize(root).unwrap();
         let import = root.join("import");
@@ -383,5 +385,90 @@ fn an_unrelated_drawing_begins_beside_ours_without_conflicts() {
         );
         sb.draw(&ours, "return canvas.merge.abort()")
             .unwrap_or_else(|e| panic!("{engine}: abort failed: {e}"));
+    }
+}
+
+#[test]
+fn an_imported_copy_is_a_fork_that_merges_back_three_way_and_then_forgets_its_base() {
+    for engine in engines() {
+        let sb = Sandbox::new(engine);
+        let source_id = sb.drawing();
+        let mut source = sb.document(&source_id);
+        let drawing_id = lineage::ensure_drawing_id(&mut source);
+        let source_path = sb.import.join("source.rune-canvas.json");
+        write_document(&source_path, &source);
+        let imported = run(
+            &sb.service,
+            json!({"code": format!("return crtalo.import_copy({{path: '{}'}})", source_path.display())}),
+        )
+        .unwrap_or_else(|e| panic!("{engine}: import failed: {e}"));
+        let copy_id = imported["value"]["id"].as_str().unwrap().to_owned();
+
+        // The copy is a fork of the file it was read from, and carries that file's state as its base.
+        let copy = sb.document(&copy_id);
+        let copy_lineage = copy.meta.lineage.clone().expect("the copy has lineage");
+        let fork = copy_lineage
+            .fork
+            .clone()
+            .expect("the copy records its fork");
+        assert_eq!(fork.from, drawing_id, "{engine}");
+        assert_eq!(fork.how, ForkHow::ImportCopy, "{engine}");
+        assert!(
+            copy_lineage.base_doc.is_some(),
+            "{engine}: the copy embeds its base"
+        );
+
+        // The copy moves 'left'; the original moves 'right' on its own. Both sides merge without a conflict.
+        let mut theirs = source.clone();
+        theirs
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "right")
+            .unwrap()
+            .x += 30.0;
+        let theirs_path = sb.import.join("theirs.rune-canvas.json");
+        write_document(&theirs_path, &theirs);
+        let path = theirs_path.to_string_lossy().into_owned();
+        let begun = sb
+            .draw(
+                &copy_id,
+                &format!(
+                    "canvas.revise({{move: [{{ids: ['left'], by: [10, 0]}}]}}); return canvas.merge.begin({{from: {{path: '{path}'}}}})"
+                ),
+            )
+            .unwrap_or_else(|e| panic!("{engine}: begin failed: {e}"));
+        assert_eq!(begun["value"]["kind"], "three-way", "{engine}: {begun}");
+        assert_eq!(
+            begun["value"]["conflicts"].as_array().map(Vec::len),
+            Some(0),
+            "{engine}: {begun}"
+        );
+        sb.draw(&copy_id, "return canvas.merge.apply({})")
+            .unwrap_or_else(|e| panic!("{engine}: apply failed: {e}"));
+
+        // The record names the source, and the merged copy has let go of its base.
+        let merged = sb.document(&copy_id);
+        let merged_lineage = merged.meta.lineage.clone().expect("lineage kept");
+        let record = merged_lineage
+            .merges
+            .last()
+            .expect("one merge recorded")
+            .clone();
+        assert_eq!(record.from, drawing_id, "{engine}");
+        assert_eq!(record.label, "Merge", "{engine}");
+        assert!(
+            merged_lineage.base_doc.is_none(),
+            "{engine}: merged back, the base is forgotten"
+        );
+        let right = merged.elements.iter().find(|e| e.id == "right").unwrap().x;
+        assert_eq!(
+            right,
+            theirs.elements.iter().find(|e| e.id == "right").unwrap().x,
+            "{engine}"
+        );
+        assert!(
+            left_x(&merged) > left_x(&source),
+            "{engine}: ours' move is kept"
+        );
     }
 }

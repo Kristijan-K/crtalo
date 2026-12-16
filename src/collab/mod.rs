@@ -97,6 +97,14 @@ pub struct RoomAiJob {
     pub preview_elements: Vec<Element>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub preview_removed: Vec<String>,
+    /// A merge review's claim rather than an AI job: shown as its label, refused as "merging".
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub merge: bool,
+}
+
+/// The serde skip rule for flags that older builds never send.
+pub(crate) fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// One sequenced operation accepted by the host room.
@@ -797,6 +805,7 @@ mod tests {
             mode: crate::ai::Mode::Draw,
             label: "Sketch box".into(),
             area: crate::claims::Area::Region([0.0, 0.0, 200.0, 200.0]),
+            merge: false,
         });
         let mut g1_running = false;
         let mut g2_saw_job = false;
@@ -832,6 +841,7 @@ mod tests {
             mode: crate::ai::Mode::Draw,
             label: "Overlap box".into(),
             area: crate::claims::Area::Region([50.0, 50.0, 180.0, 180.0]),
+            merge: false,
         });
         let mut g2_saw_preview = false;
         let mut g2_queued = false;

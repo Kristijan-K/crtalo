@@ -1,5 +1,6 @@
 //! Editor integration for Live Share (`src/collab/`): Share link creation, Open -> External
 //! joining, optimistic guest sync/rebasing, per-user undo, calm presence, and room-wide AI claims.
+use super::jobs::changed_ids;
 use super::{AppState, Modal, Popover, Tool, UNSAVED_STATUS};
 use crate::assets::{self, Assets};
 use crate::claims::{Area, ClaimState, Holder};
@@ -244,6 +245,8 @@ impl AppState {
             return;
         }
         let host_name = self.collab_display_name();
+        // A drawing keeps its id from the first share on, so a copy made from the room can merge back.
+        crate::merge::lineage::ensure_drawing_id(&mut self.store.document);
         let doc = self.store.document.clone();
         match HostSession::start(
             doc.clone(),
@@ -331,6 +334,7 @@ impl AppState {
             Some(CollabRole::Guest(mut guest)) => guest.disconnect(),
             None => {}
         }
+        self.end_merge_with_session();
         self.release_remote_ai_claims();
         self.collab.reset();
         if self.popover == Some(Popover::Share) {
@@ -722,18 +726,7 @@ impl AppState {
                     self.close_files();
                     self.popover = None;
                 } else {
-                    if let Some(doc) = snapshot {
-                        self.collab.confirmed_doc = Some(doc);
-                    }
-                    // Catch-up acknowledges the edits the host committed before the drop.
-                    for op in catchup {
-                        self.handle_guest_op_commit(op);
-                    }
-                    self.resend_pending_ops();
-                    if self.gesture.is_none() && self.modal != Modal::Text {
-                        self.reconcile_guest_document();
-                    }
-                    self.status = "Reconnected live".into();
+                    self.resume_after_reconnect(snapshot, catchup);
                 }
                 self.sync_remote_ai_claims();
                 self.collab_request_missing_assets();
@@ -774,6 +767,7 @@ impl AppState {
                 self.release_remote_ai_claims();
                 self.collab.room_jobs.clear();
                 self.collab.peers.clear();
+                self.end_merge_with_session();
                 self.status = SESSION_ENDED_REFUSAL.into();
                 // A copy waiting on the live-session choice opens now: there is no session left.
                 if self.modal == Modal::CopyChoice {
@@ -897,6 +891,60 @@ impl AppState {
                 },
             );
         }
+    }
+
+    /// A guest reconnected to a room it was editing. If the room changed an element that the guest's
+    /// unconfirmed edits also touch, the guest does not resend them blindly: its window opens the merge
+    /// review (ours = the room, theirs = the guest's drawing, base = the last confirmed drawing), titled
+    /// "Your changes while reconnecting". Otherwise the edits are resent as they always were.
+    fn resume_after_reconnect(&mut self, snapshot: Option<Document>, catchup: Vec<CommittedOp>) {
+        let base = self.collab.confirmed_doc.clone();
+        // The guest's drawing as the drop left it: the last confirmed state with its unconfirmed edits on top.
+        let local = self.store.document.clone();
+        // An edit the host committed before the drop comes back in the catch-up under its op id: confirmed.
+        let committed: HashSet<String> = catchup.iter().map(|op| op.op_id.clone()).collect();
+        self.collab
+            .pending_ops
+            .retain(|(id, _)| !committed.contains(id));
+        let unconfirmed = self.collab.pending_ops.len();
+        let ours_touched: HashSet<String> = self
+            .collab
+            .pending_ops
+            .iter()
+            .flat_map(|(_, delta)| delta.touched_ids())
+            .collect();
+        let mut room_touched: HashSet<String> = HashSet::new();
+        if let (Some(base), Some(room)) = (&base, &snapshot) {
+            room_touched.extend(changed_ids(base, room));
+        }
+        for op in &catchup {
+            room_touched.extend(op.delta.touched_ids());
+        }
+        let overlap = !ours_touched.is_disjoint(&room_touched);
+
+        if let Some(doc) = snapshot {
+            self.collab.confirmed_doc = Some(doc);
+        }
+        // Catch-up brings the confirmed drawing up to the room's.
+        for op in catchup {
+            self.handle_guest_op_commit(op);
+        }
+        let can_review = overlap
+            && unconfirmed > 0
+            && self.gesture.is_none()
+            && self.modal != Modal::Text
+            && self.merge.is_none()
+            && self.collab.read_only_refusal().is_none();
+        if let Some(base) = base.filter(|_| can_review)
+            && self.open_reconnect_review(base, local, unconfirmed)
+        {
+            return;
+        }
+        self.resend_pending_ops();
+        if self.gesture.is_none() && self.modal != Modal::Text {
+            self.reconcile_guest_document();
+        }
+        self.status = "Reconnected live".into();
     }
 
     fn adopt_external_document(&mut self, document: Document) {
@@ -1152,6 +1200,7 @@ impl AppState {
                 peer_name: job.peer_name.clone(),
                 job_id: job.job_id.clone(),
                 color_index: job.color_index,
+                merge: job.merge,
             };
             if self.claims.by_holder(&holder).is_empty() {
                 let _ = self.claims.request(
@@ -1202,12 +1251,13 @@ impl AppState {
         mode: crate::ai::Mode,
         label: String,
         area: Area,
+        merge: bool,
     ) {
         let job_id = format!("ai_{}", uuid::Uuid::new_v4().simple());
         self.collab.local_job_ids.insert(claim, job_id.clone());
         match &self.collab.role {
             Some(CollabRole::Host(host)) => {
-                let _ = host.request_local_ai_claim(job_id, mode, label, area);
+                let _ = host.request_local_ai_claim(job_id, mode, label, area, merge);
             }
             Some(CollabRole::Guest(guest)) => {
                 guest.send(ControlMsg::AiClaimRequest {
@@ -1215,6 +1265,7 @@ impl AppState {
                     mode,
                     label,
                     area,
+                    merge,
                 });
             }
             None => {}
@@ -1327,6 +1378,7 @@ impl AppState {
                 message: reason,
             },
         );
+        self.merge_claim_refused(claim);
     }
 
     /// Saves a standalone local copy of the current live drawing without leaving the room.
@@ -2073,6 +2125,483 @@ mod tests {
         assert!(guest_rt.state.commit(edited));
 
         guest_rt.state.stop_collab();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A copy of `host` (a fork, so it merges back against it) with one element added.
+    fn copy_with_added(
+        host: &crate::scene::Document,
+        id: &str,
+        x: f32,
+        y: f32,
+    ) -> crate::scene::Document {
+        let mut source = host.clone();
+        let mut copy = crate::merge::lineage::fork(
+            &mut source,
+            crate::merge::lineage::ForkHow::LiveCopy,
+            "Ana",
+            crate::merge::lineage::now_ms(),
+        );
+        copy.meta.title = "Ana's copy".into();
+        copy.elements.push(rect(id, x, y));
+        copy
+    }
+
+    /// Runs both windows for a fixed number of frames (for checks that wait on nothing).
+    fn run_frames(
+        host_rt: &mut rune::Runtime<AppState>,
+        guest_rt: &mut rune::Runtime<AppState>,
+        n: usize,
+    ) {
+        for _ in 0..n {
+            host_rt.frame(0.02);
+            guest_rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn has_element(rt: &rune::Runtime<AppState>, id: &str) -> bool {
+        rt.state.store.document.elements.iter().any(|e| e.id == id)
+    }
+
+    fn element_x(rt: &rune::Runtime<AppState>, id: &str) -> Option<f32> {
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.x)
+    }
+
+    #[test]
+    fn a_merge_holds_the_room_claim_until_it_is_cancelled() {
+        let (mut host_rt, mut guest_rt) = live_pair();
+        let theirs = copy_with_added(&host_rt.state.store.document, "copy_box", 400.0, 40.0);
+        host_rt
+            .update(|s, _| s.begin_merge(theirs, None, false, crate::app::merge::Stage::Reviewing));
+        assert!(host_rt.state.merge.is_some(), "{:?}", host_rt.state.error);
+        assert!(host_rt.state.merge.as_ref().unwrap().claim.is_some());
+
+        settle(&mut host_rt, &mut guest_rt, |g| {
+            !g.state.collab.remote_working_jobs().is_empty()
+        });
+        let job = guest_rt.state.collab.remote_working_jobs()[0].clone();
+        assert!(job.merge, "the room sees a merge, not an AI job");
+        assert_eq!(job.label, "Merging Ana's copy");
+        assert!(
+            guest_rt
+                .state
+                .claims
+                .iter()
+                .any(|c| c.label == "Merging Ana's copy"),
+            "the guest holds the frame locally too"
+        );
+
+        host_rt.update(|s, _| s.cancel_merge());
+        assert!(host_rt.state.merge.is_none());
+        settle(&mut host_rt, &mut guest_rt, |g| {
+            g.state.collab.remote_working_jobs().is_empty()
+        });
+        assert!(
+            guest_rt.state.collab.remote_working_jobs().is_empty(),
+            "Cancel releases the claim"
+        );
+        assert!(
+            !guest_rt
+                .state
+                .claims
+                .iter()
+                .any(|c| c.label.starts_with("Merging"))
+        );
+        assert!(
+            !has_element(&guest_rt, "copy_box"),
+            "Cancel applies nothing"
+        );
+
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn applying_a_merge_sends_one_op_and_releases_the_claim() {
+        let (mut host_rt, mut guest_rt) = live_pair();
+        let theirs = copy_with_added(&host_rt.state.store.document, "copy_box", 400.0, 40.0);
+        host_rt
+            .update(|s, _| s.begin_merge(theirs, None, false, crate::app::merge::Stage::Reviewing));
+        settle(&mut host_rt, &mut guest_rt, |g| {
+            !g.state.collab.remote_working_jobs().is_empty()
+        });
+
+        host_rt.update(|s, _| s.apply_merge(false));
+        assert!(host_rt.state.merge.is_none(), "{:?}", host_rt.state.error);
+        assert!(has_element(&host_rt, "copy_box"));
+        settle(&mut host_rt, &mut guest_rt, |g| {
+            g.state
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == "copy_box")
+                && g.state.collab.remote_working_jobs().is_empty()
+        });
+        assert!(
+            has_element(&guest_rt, "copy_box"),
+            "the room received the result"
+        );
+        assert!(
+            guest_rt.state.collab.remote_working_jobs().is_empty(),
+            "Apply releases the claim"
+        );
+
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn a_peer_edit_inside_the_merge_claim_is_refused() {
+        let (mut host_rt, mut guest_rt) = live_pair();
+        let theirs = copy_with_added(&host_rt.state.store.document, "copy_box", 400.0, 40.0);
+        host_rt
+            .update(|s, _| s.begin_merge(theirs, None, false, crate::app::merge::Stage::Reviewing));
+        settle(&mut host_rt, &mut guest_rt, |g| {
+            !g.state.collab.remote_working_jobs().is_empty()
+        });
+
+        let mut inside = guest_rt.state.store.document.clone();
+        inside.elements.push(rect("guest_inside", 420.0, 60.0));
+        assert!(
+            !guest_rt.state.commit(inside),
+            "an edit inside the merge's area is refused"
+        );
+        let message = guest_rt.state.error.clone().unwrap_or_default();
+        assert!(
+            message.contains("merging a copy"),
+            "the refusal says why: {message}"
+        );
+        assert!(!has_element(&guest_rt, "guest_inside"));
+
+        let mut outside = guest_rt.state.store.document.clone();
+        outside.elements.push(rect("guest_outside", 900.0, 600.0));
+        assert!(
+            guest_rt.state.commit(outside),
+            "edits outside the claim go ahead"
+        );
+
+        host_rt.update(|s, _| s.cancel_merge());
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn a_merge_is_refused_in_a_view_only_or_ended_window() {
+        use crate::collab::AccessMode;
+        let (mut host_rt, mut guest_rt) = live_pair();
+        host_rt.update(|s, _| s.set_collab_access(AccessMode::ReadOnly));
+        settle(&mut host_rt, &mut guest_rt, |g| {
+            g.state.collab.access == AccessMode::ReadOnly
+        });
+        let theirs = copy_with_added(&host_rt.state.store.document, "copy_box", 400.0, 40.0);
+
+        guest_rt.update(|s, _| {
+            s.begin_merge(
+                theirs.clone(),
+                None,
+                false,
+                crate::app::merge::Stage::Reviewing,
+            )
+        });
+        assert!(
+            guest_rt.state.merge.is_none(),
+            "a view-only window cannot merge"
+        );
+        assert!(
+            guest_rt
+                .state
+                .error
+                .clone()
+                .unwrap_or_default()
+                .contains("View-only"),
+            "{:?}",
+            guest_rt.state.error
+        );
+        guest_rt.update(|s, _| {
+            s.begin_merge(
+                theirs.clone(),
+                None,
+                true,
+                crate::app::merge::Stage::Reviewing,
+            )
+        });
+        assert!(
+            guest_rt
+                .state
+                .merge
+                .as_ref()
+                .is_some_and(|r| r.compare && r.claim.is_none()),
+            "Compare only reads, so it takes no claim"
+        );
+        guest_rt.update(|s, _| s.cancel_merge());
+
+        host_rt.update(|s, _| s.set_collab_access(AccessMode::ReadWrite));
+        host_rt.update(|s, _| s.stop_collab());
+        settle(&mut host_rt, &mut guest_rt, |g| g.state.collab.is_ended());
+        assert!(guest_rt.state.collab.is_ended());
+        guest_rt
+            .update(|s, _| s.begin_merge(theirs, None, false, crate::app::merge::Stage::Reviewing));
+        assert!(
+            guest_rt.state.merge.is_none(),
+            "an ended window cannot merge"
+        );
+        assert_eq!(guest_rt.state.error.as_deref(), Some(SESSION_ENDED_REFUSAL));
+        guest_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn a_live_copy_records_the_room_state_and_merges_back_three_way() {
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-copy-base-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (mut host_rt, mut guest_rt) = live_pair();
+        let mut with_room = host_rt.state.store.document.clone();
+        with_room.elements.push(rect("room_box", 40.0, 40.0));
+        assert!(host_rt.state.commit(with_room));
+        settle(&mut host_rt, &mut guest_rt, |g| has_element(g, "room_box"));
+
+        // The guest's window holds an element the room does not have yet.
+        let mut local = guest_rt.state.store.document.clone();
+        local.elements.push(rect("guest_only", 300.0, 120.0));
+        guest_rt.state.commit_without_save(local);
+
+        let copy = save_guest_copy(&mut guest_rt, &dir);
+        let (copy_doc, _) = persistence::load(&copy).unwrap();
+        let lineage = copy_doc
+            .meta
+            .lineage
+            .as_ref()
+            .expect("the copy has lineage");
+        let fork = lineage.fork.as_ref().expect("the copy is a fork");
+        assert_eq!(fork.how, crate::merge::lineage::ForkHow::LiveCopy);
+        let base = crate::merge::lineage::base_snapshot(lineage).expect("the copy has a base");
+        let room_ids = element_ids(&host_rt.state.store.document);
+        assert_eq!(
+            element_ids(&base),
+            room_ids,
+            "the base is the room's state, not the guest's own edits"
+        );
+        assert!(
+            copy_doc.elements.iter().any(|e| e.id == "guest_only"),
+            "the copy keeps its edits"
+        );
+
+        let mut opened = Ok(());
+        host_rt.update(|s, _| opened = s.merge_file(copy.clone(), false));
+        opened.expect("the copy opens for a merge");
+        let review = host_rt
+            .state
+            .merge
+            .as_ref()
+            .expect("the copy merges into the room's drawing");
+        assert_eq!(review.result.kind, crate::merge::engine::Kind::ThreeWay);
+        assert!(review.result.applied.iter().any(|c| c.id == "guest_only"));
+
+        host_rt.update(|s, _| s.cancel_merge());
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The host shares `shared` (at x 40); the guest's window has moved it to x 300 while the connection
+    /// was down, unconfirmed, and the room has moved it to x 10 meanwhile.
+    fn reconnect_setup(
+        extra_guest_box: bool,
+    ) -> (rune::Runtime<AppState>, rune::Runtime<AppState>) {
+        let (mut host_rt, mut guest_rt) = live_pair();
+        let mut with_shared = host_rt.state.store.document.clone();
+        with_shared.elements.push(rect("shared", 40.0, 40.0));
+        assert!(host_rt.state.commit(with_shared));
+        settle(&mut host_rt, &mut guest_rt, |g| has_element(g, "shared"));
+        let before = guest_rt.state.store.document.clone();
+        let mut moved = before.clone();
+        if extra_guest_box {
+            moved.elements.push(rect("guest_box", 600.0, 300.0));
+        } else {
+            moved
+                .elements
+                .iter_mut()
+                .find(|e| e.id == "shared")
+                .unwrap()
+                .x = 300.0;
+        }
+        let delta = crate::collab::SyncDelta::between(&before, &moved);
+        guest_rt.state.commit_without_save(moved);
+        guest_rt
+            .state
+            .collab
+            .pending_ops
+            .push_back(("op_unconfirmed".into(), delta));
+        (host_rt, guest_rt)
+    }
+
+    /// The guest's connection comes back with the room's `snapshot` (the room moved on meanwhile).
+    fn reconnect(guest_rt: &mut rune::Runtime<AppState>, snapshot: crate::scene::Document) {
+        use crate::collab::client::ClientEvent;
+        let peer_id = guest_rt.state.collab.my_peer_id.clone();
+        let seq = guest_rt.state.collab.seq;
+        let peers = guest_rt.state.collab.peers.clone();
+        guest_rt.update(|s, tx| {
+            s.handle_guest_event(
+                ClientEvent::Connected {
+                    peer_id,
+                    color_index: 1,
+                    seq,
+                    access: crate::collab::AccessMode::ReadWrite,
+                    read_only_reason: None,
+                    snapshot: Some(snapshot),
+                    catchup: Vec::new(),
+                    peers,
+                    jobs: Vec::new(),
+                    transport: crate::collab::LinkTransport::DirectP2p,
+                },
+                tx,
+            )
+        });
+    }
+
+    #[test]
+    fn a_reconnect_with_overlapping_edits_opens_the_review_and_does_not_resend() {
+        let (mut host_rt, mut guest_rt) = reconnect_setup(false);
+        let mut room = guest_rt.state.collab.confirmed_doc.clone().unwrap();
+        room.elements
+            .iter_mut()
+            .find(|e| e.id == "shared")
+            .unwrap()
+            .x = 10.0;
+        reconnect(&mut guest_rt, room);
+
+        let review = guest_rt
+            .state
+            .merge
+            .as_ref()
+            .expect("the reconnect opens the review");
+        assert_eq!(review.name, crate::app::merge::RECONNECT_TITLE);
+        assert_eq!(review.reconnect, Some(1));
+        assert_eq!(
+            review.conflicts(),
+            1,
+            "the same element moved on both sides"
+        );
+        assert!(
+            guest_rt.state.collab.pending_ops.is_empty(),
+            "the edit is not resent"
+        );
+        assert_eq!(
+            element_x(&guest_rt, "shared"),
+            Some(10.0),
+            "the window shows the room's drawing as ours"
+        );
+
+        run_frames(&mut host_rt, &mut guest_rt, 40);
+        assert_eq!(
+            element_x(&host_rt, "shared"),
+            Some(40.0),
+            "the room never got the unconfirmed edit"
+        );
+
+        guest_rt.update(|s, _| s.request_cancel_merge());
+        assert_eq!(
+            guest_rt.state.modal,
+            Modal::DiscardEdits,
+            "Cancel asks before it drops edits"
+        );
+        assert!(guest_rt.state.merge.is_some());
+        guest_rt.update(|s, _| s.keep_reviewing());
+        assert!(guest_rt.state.merge.is_some(), "Keep reviewing goes on");
+        guest_rt.update(|s, _| s.request_cancel_merge());
+        guest_rt.update(|s, _| s.discard_reconnect_edits());
+        assert!(guest_rt.state.merge.is_none());
+        assert_eq!(element_x(&guest_rt, "shared"), Some(10.0));
+        assert!(!has_element(&host_rt, "guest_box"));
+
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn a_reconnect_without_overlap_resends_the_unconfirmed_edits() {
+        let (mut host_rt, mut guest_rt) = reconnect_setup(true);
+        let mut room = guest_rt.state.collab.confirmed_doc.clone().unwrap();
+        room.elements
+            .iter_mut()
+            .find(|e| e.id == "shared")
+            .unwrap()
+            .x = 10.0;
+        reconnect(&mut guest_rt, room);
+
+        assert!(
+            guest_rt.state.merge.is_none(),
+            "nothing overlaps, so there is no review"
+        );
+        assert_eq!(
+            guest_rt.state.collab.pending_ops.len(),
+            1,
+            "the edit waits for the room's ack"
+        );
+        // The host stores the edit on its next frame, after the guest's ack: wait for both.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline
+            && !(has_element(&host_rt, "guest_box") && guest_rt.state.collab.pending_ops.is_empty())
+        {
+            host_rt.frame(0.02);
+            guest_rt.frame(0.02);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            has_element(&host_rt, "guest_box"),
+            "the room got the resent edit"
+        );
+        assert!(guest_rt.state.collab.pending_ops.is_empty());
+
+        host_rt.state.stop_collab();
+        guest_rt.state.stop_collab();
+    }
+
+    #[test]
+    fn merge_a_copy_opens_the_file_chooser_then_the_review() {
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-merge-copy-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ours_path = dir.join("ours.rune-canvas.json");
+        let copy_path = dir.join("copy.rune-canvas.json");
+        let mut ours = crate::app::document::new_drawing();
+        ours.meta.title = "Ours".into();
+        ours.elements.push(rect("ours_box", 40.0, 40.0));
+        persistence::create_new(&ours_path, &ours).unwrap();
+        persistence::create_new(&copy_path, &copy_with_added(&ours, "copy_box", 400.0, 40.0))
+            .unwrap();
+
+        let mut rt = rt_for(crate::app::tests::state());
+        rt.state.files_open(ours_path.clone());
+        rt.update(|s, tx| s.merge_a_copy_into_link(tx, ours_path.clone()));
+        assert_eq!(
+            rt.state.files.as_ref().and_then(|d| d.merge_compare),
+            Some(false),
+            "the file chooser opens to merge"
+        );
+        rt.update(|s, _| s.files_open(copy_path.clone()));
+        let review = rt.state.merge.as_ref().expect("the copy's review opens");
+        assert_eq!(review.stage, crate::app::merge::Stage::Analysis);
+        rt.update(|s, _| s.review_merge());
+        assert_eq!(
+            rt.state.merge.as_ref().unwrap().stage,
+            crate::app::merge::Stage::Reviewing
+        );
+
+        rt.update(|s, _| s.cancel_merge());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

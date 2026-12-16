@@ -363,6 +363,49 @@ pub fn join_side_by_side(left: &RgbaImage, right: &RgbaImage, gap: u32) -> RgbaI
     out
 }
 
+/// The height in pixels of the caption bar above each panel of a captioned row.
+pub const CAPTION_H: u32 = 30;
+
+/// Puts each picture under its caption bar, side by side with `gap` paper between them. The bar
+/// takes the sheet's bar colour and the caption is drawn in white; a caption too long for its panel
+/// is truncated with an ellipsis.
+pub fn captioned_row(images: &[RgbaImage], captions: &[&str], gap: u32) -> RgbaImage {
+    let picture_w: u32 = images.iter().map(|i| i.width()).sum();
+    let width = picture_w + gap * (images.len().max(1) as u32 - 1);
+    let picture_h = images.iter().map(|i| i.height()).max().unwrap_or(0);
+    let mut out = RgbaImage::from_pixel(
+        width.max(1),
+        (picture_h + CAPTION_H).max(1),
+        Rgba([255, 255, 255, 255]),
+    );
+    let font_px = (CAPTION_H as f32 * 0.6).max(10.0);
+    let pad = 8u32;
+    let mut x = 0u32;
+    for (i, image) in images.iter().enumerate() {
+        let w = image.width();
+        for py in 0..CAPTION_H {
+            for px in x..(x + w).min(out.width()) {
+                if let Some(p) = out.get_pixel_mut_checked(px, py) {
+                    *p = SHEET_BAR_COLOR;
+                }
+            }
+        }
+        let caption = captions.get(i).copied().unwrap_or("");
+        let (drawn, _) = fit_label(caption, w.saturating_sub(pad * 2) as f32, font_px);
+        let text_y = ((CAPTION_H as f32 - font_px).max(0.0) / 2.0) as u32;
+        draw_text(
+            &mut out,
+            &drawn,
+            [x + pad, text_y],
+            font_px,
+            Rgba([255, 255, 255, 255]),
+        );
+        image::imageops::overlay(&mut out, image, i64::from(x), i64::from(CAPTION_H));
+        x += w + gap;
+    }
+    out
+}
+
 fn dims(image: &RgbaImage) -> [u32; 2] {
     [image.width(), image.height()]
 }
@@ -549,6 +592,31 @@ mod tests {
         let one = sheet_layout(1, None, [800, 600], 2.0);
         assert_eq!(one.columns, 1);
         assert_eq!(one.rows, 1);
+    }
+
+    #[test]
+    fn a_captioned_row_puts_each_picture_under_its_bar_with_the_gap_between() {
+        let red = RgbaImage::from_pixel(40, 20, Rgba([255, 0, 0, 255]));
+        let blue = RgbaImage::from_pixel(30, 24, Rgba([0, 0, 255, 255]));
+        let row = captioned_row(&[red, blue], &["No shared history", "Theirs"], 5);
+        // Width: both pictures and one gap; height: the tallest picture under one caption bar.
+        assert_eq!(row.dimensions(), (40 + 5 + 30, 24 + CAPTION_H));
+        // The caption bar is the sheet's bar colour, the picture sits below it, the gap is paper.
+        assert_eq!(*row.get_pixel(0, 0), SHEET_BAR_COLOR);
+        assert_eq!(*row.get_pixel(0, CAPTION_H), Rgba([255, 0, 0, 255]));
+        assert_eq!(
+            *row.get_pixel(41, CAPTION_H + 1),
+            Rgba([255, 255, 255, 255])
+        );
+        assert_eq!(*row.get_pixel(45, CAPTION_H + 5), Rgba([0, 0, 255, 255]));
+        // A caption too long for its panel is drawn truncated, not over the next panel.
+        let narrow = RgbaImage::from_pixel(60, 10, Rgba([0, 0, 0, 255]));
+        let long = captioned_row(
+            &[narrow.clone(), narrow],
+            &["a caption far too long for its panel to hold whole", "x"],
+            0,
+        );
+        assert_eq!(long.width(), 120);
     }
 
     #[test]

@@ -11,11 +11,15 @@ use super::{AppState, Modal};
 use crate::ai;
 use crate::assets;
 use crate::canvas_api::geometry::element_bounds;
-use crate::claims::Area;
+use crate::claims::{Area, ClaimState, touches};
 use crate::merge::engine::{self, Choice, Hunk, HunkKind, MergeResult, Options, Side, What};
 use crate::merge::lineage::{self, ForkHow};
 use crate::persistence;
 use crate::scene::{Document, Element, Patch, Viewport};
+use rune::Tx;
+
+/// The title of a review that merges the unconfirmed edits of a reconnecting guest (see collab.rs).
+pub const RECONNECT_TITLE: &str = "Your changes while reconnecting";
 
 /// The gap between the Merge panel and the window's right edge.
 pub const PANEL_GAP: f32 = 12.0;
@@ -85,6 +89,18 @@ pub struct MergeReview {
     pub jobs: BTreeMap<u64, String>,
     /// The drawing's view when the merge began: Cancel restores it.
     pub viewport_before: Viewport,
+    /// The review's claim: one area, held in this window and in a live room, while the review is open.
+    /// None for Compare, or when nothing on the canvas changes.
+    pub claim: Option<u64>,
+    /// A review opened by a reconnect: how many unconfirmed edits Cancel would drop.
+    pub reconnect: Option<usize>,
+    /// The claim is given up while an AI merge works on a box (its own claim would block it), and taken
+    /// again when no box is left with an AI job.
+    pub paused: bool,
+    /// The drawings still to review after this one, in order (Merge drawing… of several files).
+    pub queue: Vec<PathBuf>,
+    /// This drawing's place in the queue: (1-based index, total). None for a single merge.
+    pub position: Option<(usize, usize)>,
 }
 
 impl MergeReview {
@@ -379,6 +395,20 @@ impl AppState {
         compare: bool,
         stage: Stage,
     ) {
+        self.begin_merge_as(theirs, path, compare, stage, None, None);
+    }
+
+    /// begin_merge with the title and the base chosen by the caller. A reconnect's review is titled, and
+    /// based, on the room's last confirmed drawing rather than on the drawing's own lineage.
+    pub(super) fn begin_merge_as(
+        &mut self,
+        theirs: Document,
+        path: Option<PathBuf>,
+        compare: bool,
+        stage: Stage,
+        title: Option<&str>,
+        base: Option<Document>,
+    ) {
         if self.merge.is_some() {
             self.error = Some("Finish the merge in progress first: Apply merge or Cancel".into());
             return;
@@ -387,13 +417,20 @@ impl AppState {
             self.error = Some(message);
             return;
         }
+        // A merge changes the drawing, so a view-only or ended live window refuses it. Compare only reads.
+        if !compare && let Some(message) = self.collab.read_only_refusal() {
+            self.error = Some(message);
+            return;
+        }
         let ours = self.store.document.clone();
-        let base = merge_base(&ours, &theirs);
+        let base = base.or_else(|| merge_base(&ours, &theirs));
         let result = engine::merge_with(&ours, &theirs, base.as_ref(), Options::default());
         let review = MergeReview {
             stage,
             compare,
-            name: name_of(&theirs, path.as_deref()),
+            name: title
+                .map(str::to_owned)
+                .unwrap_or_else(|| name_of(&theirs, path.as_deref())),
             path,
             theirs,
             result,
@@ -404,6 +441,11 @@ impl AppState {
             tags: BTreeMap::new(),
             jobs: BTreeMap::new(),
             viewport_before: self.store.document.viewport.clone(),
+            claim: None,
+            reconnect: None,
+            paused: false,
+            queue: Vec::new(),
+            position: None,
         };
         self.merge = Some(review);
         self.error = None;
@@ -415,6 +457,7 @@ impl AppState {
             Stage::Reviewing => {
                 self.show_merge();
                 self.frame_first_box();
+                self.claim_merge();
             }
         }
     }
@@ -428,6 +471,7 @@ impl AppState {
         self.modal = Modal::None;
         self.show_merge();
         self.frame_first_box();
+        self.claim_merge();
     }
 
     /// Brings the review into view when it opens: the first box and every change that is marked on the
@@ -556,12 +600,18 @@ impl AppState {
         let open = review.open();
         let (name, compare) = (review.name.clone(), review.compare);
         self.preview = Some(doc);
+        // A reconnect's review is named by its title, not "Merging …".
+        let lead = if review.reconnect.is_some() {
+            ""
+        } else {
+            "Merging "
+        };
         self.status = if compare {
             format!("Comparing with {name} · nothing can be applied")
         } else if open > 0 {
-            format!("Merging {name} · {open} conflict{} to choose", plural(open))
+            format!("{lead}{name} · {open} conflict{} to choose", plural(open))
         } else {
-            format!("Merging {name} · ready to apply")
+            format!("{lead}{name} · ready to apply")
         };
     }
 
@@ -772,6 +822,9 @@ impl AppState {
         let Some(h) = review.hunk(hunk).cloned() else {
             return;
         };
+        // The box's AI job takes the box's claim, which the review's own claim would block: the review
+        // gives its claim up for as long as a box is worked on (reclaim_merge takes it again).
+        self.release_merge_claim();
         let [x, y, w, height] = h.area;
         let area = Area::Region([x, y, x + w, y + height]);
         match self.queue_job(ai::Mode::Draw, ai_prompt(&h), area, String::new(), None) {
@@ -847,15 +900,20 @@ impl AppState {
 
     /// Stops the AI merge jobs of this review (Cancel and Apply end them).
     fn stop_merge_jobs(&mut self) {
-        let claims: Vec<u64> = match self.merge.as_ref() {
-            Some(r) => r.jobs.keys().copied().collect(),
+        // The review gives its own claim up first, so stopping it does not cancel the review again, and
+        // nothing is taken again while it closes.
+        let claims: Vec<u64> = match self.merge.as_mut() {
+            Some(r) => {
+                let mut claims: Vec<u64> = r.jobs.keys().copied().collect();
+                claims.extend(r.claim.take());
+                r.jobs.clear();
+                r.paused = false;
+                claims
+            }
             None => return,
         };
         for claim in claims {
             self.stop_job(claim);
-        }
-        if let Some(r) = self.merge.as_mut() {
-            r.jobs.clear();
         }
     }
 
@@ -893,6 +951,11 @@ impl AppState {
             self.status = "Finish editing the box first: Done or Cancel".into();
             return;
         }
+        if let Some(waiting) = self.merge_waiting() {
+            self.status =
+                format!("Waiting for {waiting} to finish: Apply merge is on once it runs");
+            return;
+        }
         let open = review.open();
         if open > 0 && !keep_ours {
             self.status = format!(
@@ -914,6 +977,7 @@ impl AppState {
             return;
         }
         let name = review.name.clone();
+        let (queue, position) = (review.queue.clone(), review.position);
         self.preview = None;
         // The commit is made from the drawing's own view, so undo returns to it exactly; the applied
         // document keeps the view the review framed.
@@ -925,6 +989,7 @@ impl AppState {
         let committed = self.commit(finished);
         if committed {
             self.status = format!("Merged {name}");
+            self.merge_next_in_queue(queue, position);
         } else {
             // The commit refused (a read-only window, say): the review stays as it was.
             self.store.document.viewport = framed;
@@ -972,7 +1037,20 @@ impl AppState {
         lineage::ensure_drawing_id(&mut self.store.document);
         let by = self.collab_display_name();
         let mut source = self.store.document.clone();
-        lineage::fork(&mut source, how, &by, lineage::now_ms())
+        let mut copy = lineage::fork(&mut source, how, &by, lineage::now_ms());
+        // A copy saved from a live window starts from the room's last confirmed drawing, not from this
+        // window's unconfirmed edits: that is the state a three-way merge back works against.
+        if how == ForkHow::LiveCopy
+            && let Some(room) = self.collab.confirmed_doc.clone()
+            && let Some(lineage) = copy.meta.lineage.as_mut()
+        {
+            lineage.base = Some(lineage::manifest(&room));
+            lineage.base_doc = lineage::snapshot(&room);
+            if let Some(fork) = lineage.fork.as_mut() {
+                fork.at = crate::merge::hash::document(&room);
+            }
+        }
+        copy
     }
 
     /// Reads a drawing for a merge (File dialog, drop or the --merge flag).
@@ -1031,6 +1109,239 @@ impl AppState {
         true
     }
 
+    /// The area one merge claims, as [left, top, right, bottom]: every box and every applied change, on
+    /// both sides. None when the review changes nothing on the canvas.
+    fn merge_claim_rect(&self) -> Option<[f32; 4]> {
+        let review = self.merge.as_ref()?;
+        let mut rects: Vec<[f32; 4]> = review.result.hunks.iter().map(|h| h.area).collect();
+        for change in &review.result.applied {
+            let found = match change.what {
+                What::Added | What::Changed => review
+                    .result
+                    .doc
+                    .elements
+                    .iter()
+                    .find(|e| e.id == change.id)
+                    .map(|e| element_bounds(&review.result.doc, e)),
+                What::Deleted => self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == change.id)
+                    .map(|e| element_bounds(&self.store.document, e)),
+            };
+            if let Some([x, y, w, h]) = found {
+                rects.push([x, y, w.max(12.0), h.max(12.0)]);
+            }
+        }
+        if rects.is_empty() {
+            return None;
+        }
+        let left = rects.iter().map(|r| r[0]).fold(f32::MAX, f32::min);
+        let top = rects.iter().map(|r| r[1]).fold(f32::MAX, f32::min);
+        let right = rects.iter().map(|r| r[0] + r[2]).fold(f32::MIN, f32::max);
+        let bottom = rects.iter().map(|r| r[1] + r[3]).fold(f32::MIN, f32::max);
+        Some([left, top, right, bottom])
+    }
+
+    /// A review that shows its result takes its claim: one area over every box and change, labelled
+    /// "Merging <their title>", through the same claim path an AI job uses. Compare takes none.
+    fn claim_merge(&mut self) {
+        let Some(review) = self.merge.as_ref() else {
+            return;
+        };
+        if review.compare || review.claim.is_some() {
+            return;
+        }
+        let Some(rect) = self.merge_claim_rect() else {
+            return;
+        };
+        let name = review.name.clone();
+        match self.queue_merge_claim(&name, Area::Region(rect)) {
+            Some(claim) => {
+                if let Some(review) = self.merge.as_mut() {
+                    review.claim = Some(claim);
+                }
+            }
+            // The window refused the claim (its message is the error): the review does not stand without it.
+            None => self.cancel_merge(),
+        }
+    }
+
+    /// The label of the claim this review waits for, while its own claim is queued behind a running one.
+    /// Apply waits on it; None once the review's claim runs, or when it has none.
+    pub(crate) fn merge_waiting(&self) -> Option<String> {
+        let claim = self.merge.as_ref()?.claim?;
+        let job = self.job_by_claim(claim)?;
+        if job.state != JobState::Queued {
+            return None;
+        }
+        let rect = job.area.rect()?;
+        let blocking = self
+            .claims
+            .iter()
+            .find(|c| {
+                c.id != claim
+                    && c.state == ClaimState::Running
+                    && c.area.rect().is_none_or(|theirs| touches(theirs, rect))
+            })
+            .map(|c| c.label.clone());
+        Some(blocking.unwrap_or_else(|| "another job".into()))
+    }
+
+    /// The room refused this review's claim (the view turned read-only, say): the review ends, and the
+    /// refusal stays as the error.
+    pub(super) fn merge_claim_refused(&mut self, claim: u64) {
+        if self.merge.as_ref().is_some_and(|r| r.claim == Some(claim)) {
+            let message = self.error.clone();
+            self.cancel_merge();
+            self.error = message;
+        }
+    }
+
+    /// The live session ended under an open review (stopped, kicked, link ended): its claim went with the
+    /// room, so the review is cancelled and the drawing is left as the room last had it.
+    pub(super) fn end_merge_with_session(&mut self) {
+        if self.merge.as_ref().is_some_and(|r| r.claim.is_some()) {
+            self.cancel_merge();
+        }
+    }
+
+    /// Cancel on the review. A reconnect's review asks first when it would drop unconfirmed edits.
+    pub(crate) fn request_cancel_merge(&mut self) {
+        let unconfirmed = self
+            .merge
+            .as_ref()
+            .filter(|r| r.edit.is_none())
+            .and_then(|r| r.reconnect)
+            .unwrap_or(0);
+        if unconfirmed > 0 {
+            self.modal = Modal::DiscardEdits;
+        } else {
+            self.cancel_merge();
+        }
+    }
+
+    /// "Keep reviewing": the confirm closes and the review goes on.
+    pub(crate) fn keep_reviewing(&mut self) {
+        self.modal = Modal::None;
+    }
+
+    /// "Discard N changes": the unconfirmed edits go, and the review ends with the room's drawing.
+    pub(crate) fn discard_reconnect_edits(&mut self) {
+        let unconfirmed = self.merge.as_ref().and_then(|r| r.reconnect).unwrap_or(0);
+        self.modal = Modal::None;
+        self.cancel_merge();
+        self.status = format!(
+            "Discarded {unconfirmed} unconfirmed change{}",
+            plural(unconfirmed)
+        );
+    }
+
+    /// A reconnecting guest's review: the room's drawing is ours, the guest's drawing (with its unconfirmed
+    /// edits) is theirs, and the last confirmed drawing is the base. The unconfirmed edits are no longer
+    /// pending; Apply sends the one result, Cancel drops them. False (the review did not start) leaves the
+    /// window as it was, so the caller resends.
+    pub(super) fn open_reconnect_review(
+        &mut self,
+        base: Document,
+        theirs: Document,
+        unconfirmed: usize,
+    ) -> bool {
+        let Some(room) = self.collab.confirmed_doc.clone() else {
+            return false;
+        };
+        let prior = self.store.document.clone();
+        let prior_pending = std::mem::take(&mut self.collab.pending_ops);
+        let mut ours = room;
+        ours.viewport = prior.viewport.clone();
+        self.commit_without_save(ours);
+        self.begin_merge_as(
+            theirs,
+            None,
+            false,
+            Stage::Reviewing,
+            Some(RECONNECT_TITLE),
+            Some(base),
+        );
+        match self.merge.as_mut() {
+            Some(review) => {
+                review.reconnect = Some(unconfirmed);
+                true
+            }
+            None => {
+                self.commit_without_save(prior);
+                self.collab.pending_ops = prior_pending;
+                false
+            }
+        }
+    }
+
+    /// File → Live connections → Merge a copy…: the link's drawing opens in this window (as its owner, for
+    /// a persistent link), then the file chooser asks which copy to merge into it.
+    pub(crate) fn merge_a_copy_into_link(&mut self, tx: &mut Tx, drawing: PathBuf) {
+        self.modal = Modal::None;
+        if !drawing.exists() {
+            self.error = Some(format!("The drawing is missing: {}", drawing.display()));
+            return;
+        }
+        if self.file.as_ref() != Some(&drawing) {
+            let action = match self.read_for_open(&drawing) {
+                Ok(action) => action,
+                Err(e) => {
+                    self.error = Some(e);
+                    return;
+                }
+            };
+            self.request_document_action(action);
+            if self.file.as_ref() != Some(&drawing) {
+                // The window asked something first (unsaved changes): the drawing is not open yet.
+                return;
+            }
+        }
+        self.merge_drawing(tx, false);
+    }
+
+    /// An AI merge job is about to take a box: the review's claim is released, and stays released while
+    /// a box is with an AI job.
+    fn release_merge_claim(&mut self) {
+        let Some(claim) = self.merge.as_mut().and_then(|r| r.claim.take()) else {
+            return;
+        };
+        if let Some(review) = self.merge.as_mut() {
+            review.paused = true;
+        }
+        self.stop_job(claim);
+    }
+
+    /// Once no box is with an AI job any more, the review holds its area again, as it did when it opened.
+    /// The claim queues if another job still overlaps it.
+    pub(super) fn reclaim_merge(&mut self) {
+        let Some(review) = self.merge.as_ref() else {
+            return;
+        };
+        if !review.paused
+            || review.claim.is_some()
+            || review.compare
+            || review.stage != Stage::Reviewing
+            || review.edit.is_some()
+        {
+            return;
+        }
+        let boxes_working = review
+            .jobs
+            .keys()
+            .any(|claim| self.job_by_claim(*claim).is_some_and(|j| j.working()));
+        if boxes_working {
+            return;
+        }
+        if let Some(review) = self.merge.as_mut() {
+            review.paused = false;
+        }
+        self.claim_merge();
+    }
+
     /// Snapshot aid (the --merge-show flag): shows one of the review's states on the first box.
     pub(crate) fn merge_show(&mut self, what: &str) {
         let Some(first) = self
@@ -1042,6 +1353,14 @@ impl AppState {
         };
         match what {
             "compare" => self.merge_toggle_compare(&first),
+            // A reconnect's review, as a reconnecting guest sees it (its title and Cancel's confirm).
+            "reconnect" => {
+                if let Some(review) = self.merge.as_mut() {
+                    review.name = RECONNECT_TITLE.to_owned();
+                    review.reconnect = Some(1);
+                }
+                self.show_merge();
+            }
             "edit" => self.merge_begin_edit(&first),
             "ai" => {
                 // The result an AI merge job would deliver: theirs for the box, explained.

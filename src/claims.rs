@@ -62,12 +62,18 @@ pub enum Holder {
     Headless {
         job: String,
     },
-    /// A long-running AI session started by a collaborator in a Live Share room.
+    /// A long-running AI session started by a collaborator in a Live Share room. `merge` marks a
+    /// merge review's claim instead: the same area, another message and caption.
     RemoteAi {
         peer_id: String,
         peer_name: String,
         job_id: String,
         color_index: usize,
+        merge: bool,
+    },
+    /// This window's own merge review: it holds the area until the review is applied or cancelled.
+    Merge {
+        name: String,
     },
 }
 

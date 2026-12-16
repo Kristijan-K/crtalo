@@ -42,7 +42,15 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
             col()
                 .grow(1.0)
                 .gap(2.0)
-                .child(small(p, if open { "OPEN" } else { "SAVE AS" }))
+                .child(small(
+                    p,
+                    match (open, d.merge_compare) {
+                        (true, Some(true)) => "COMPARE",
+                        (true, Some(false)) => "MERGE",
+                        (true, None) => "OPEN",
+                        (false, _) => "SAVE AS",
+                    },
+                ))
                 .child(title(
                     p,
                     if open {
@@ -819,6 +827,15 @@ fn footer(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
     }
     let hint = if open && d.external_mode {
         "Paste a crtalo://join/... share link and press Connect".into()
+    } else if open && d.merge_compare == Some(false) && !d.merge_picks.is_empty() {
+        format!(
+            "To merge, in order: {}",
+            d.merge_picks
+                .iter()
+                .map(|path| files::display(path))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        )
     } else if open {
         match &d.selected {
             Some(path) => files::display(path),
@@ -846,12 +863,20 @@ fn footer(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
     } else {
         "Save"
     };
+    let mut actions = row()
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .child(small(p, hint).truncate_head().grow(1.0));
+    if open && d.merge_compare == Some(false) {
+        actions = actions.child(
+            button(p, "Add to merge", false)
+                .key("files-add-merge")
+                .on_press(|s: &mut AppState| s.files_add_merge_pick()),
+        );
+    }
     out.child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(8.0)
-            .child(small(p, hint).truncate_head().grow(1.0))
+        actions
             .child(
                 button(p, "Cancel", false)
                     .key("files-cancel")

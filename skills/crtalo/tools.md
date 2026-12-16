@@ -802,7 +802,7 @@ Answer: the job, as for `crtalo.wait`, and the picture when asked for.
 
 Service-level run: `crtalo.import_copy(args)`.
 
-Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the operator started the service with (`--import-root`). Without that flag the tool refuses. The original is only read: it is never written, moved or replaced, and the copy has no link to it. Images stay embedded in the copy. For a legacy version 2 drawing, linked images are copied from `<stem>.assets`. The answer gives the new `id`, `revision` 0, `title`, `document_path`, `source` (`copy`) and how many `elements` and `images` it kept.
+Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the operator started the service with (`--import-root`). Without that flag the tool refuses. The original is only read: it is never written, moved or replaced, and the copy has no link to it, but it is a fork of that file (its drawing id and content as its base), so it can merge back three-way. Images stay embedded in the copy. For a legacy version 2 drawing, linked images are copied from `<stem>.assets`. The answer gives the new `id`, `revision` 0, `title`, `document_path`, `source` (`copy`) and how many `elements` and `images` it kept.
 
 | Argument | Meaning |
 |---|---|
