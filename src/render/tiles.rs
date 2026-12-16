@@ -23,8 +23,8 @@
 
 use super::{
     RenderContext, Theme, append_batched_vector_clipped, can_batch_vector, element_fingerprint,
-    is_pixels_element, paint_order, picture_pixels, picture_slot, render_element_into_tile,
-    render_element_into_tile_clipped,
+    is_pixels_element, is_wash, paint_order, picture_pixels, picture_slot,
+    render_element_into_tile, render_element_into_tile_clipped, replay_cursor,
 };
 use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
@@ -113,6 +113,16 @@ struct Prepared {
     fingerprint: u64,
 }
 
+/// One distinct picture a snapshot draws: its asset, colour swaps and raster size, and the
+/// slot key it is held under in Snapshot::pictures.
+#[derive(Clone)]
+struct ImageSlot {
+    asset: String,
+    colors: Vec<crate::scene::ColorSwap>,
+    px: u32,
+    slot: String,
+}
+
 /// A document snapshot every tile of one content generation is built from.
 ///
 /// It is replaced only when the document, theme, zoom at which tiles are rasterized, scroll,
@@ -128,6 +138,13 @@ struct Snapshot {
     exclude: HashSet<String>,
     /// Every image the document refers to, looked up once per snapshot.
     pictures: HashMap<String, Picture>,
+    /// The distinct picture slots above, with what to ask Assets for each: the fast gate
+    /// re-asks only these (never a scan of every element) to learn whether a picture that
+    /// was still decoding has landed since this snapshot was taken.
+    image_slots: Vec<ImageSlot>,
+    /// Whether the caller passed a scroll map at all (an empty one draws the same as none,
+    /// but the content word distinguishes them, so the snapshot must too).
+    scroll_given: bool,
     /// The zoom tiles are rasterized at. The camera scales them live from here.
     tile_zoom: f32,
     /// The side of one tile in that rasterized space, in points.
@@ -473,26 +490,116 @@ impl TileSource {
         let world_tile = tile_px / tile_zoom;
         let range = live_range(viewport, size, world_tile, tile_zoom);
         let theme = Theme::new(document, context);
-        // The images this document draws, looked up once: their load state is part of what the
-        // tiles show, so a picture that finishes decoding rebuilds the tiles that hold it.
-        let mut pictures = HashMap::new();
-        for element in &document.elements {
-            if element.kind != "image" {
-                continue;
-            }
-            if let Some(image) = &element.image {
-                let px = picture_pixels(element, tile_zoom);
-                pictures
-                    .entry(picture_slot(image, px))
-                    .or_insert_with(|| context.assets.picture_as(&image.asset, &image.colors, px));
+        let doc_cache = DocCache::cached_for_key(document, doc_key);
+
+        // Fast path. When the spatial cache is the very build the current snapshot was made
+        // from and every rasterization input (theme, tile zoom and size, hand, scroll,
+        // filter, excluded ids) is unchanged, the mounted tiles are already right except
+        // possibly for the range and for pictures still decoding when the snapshot was
+        // taken. Three things are deliberately not done here, because each is a
+        // whole-document cost on every view commit of a 10k-element drawing: re-fingerprinting
+        // (the keyed cache above already skipped it), scanning every element for images
+        // (only the snapshot's distinct picture slots are re-asked, so a finished decode
+        // still rebuilds), and cloning the document or recomputing paint ranks (the
+        // snapshot's Rc and ranks are reused below). A range-only change shifts the mounted
+        // window incrementally, building just the entering tiles.
+        let mut refreshed: Option<(HashMap<String, Picture>, Vec<ImageSlot>)> = None;
+        {
+            let mut state = self.state.borrow_mut();
+            let matches = !state.overview
+                && state.has_range
+                && state.snapshot.as_ref().is_some_and(|snap| {
+                    Rc::ptr_eq(&snap.doc_cache, &doc_cache)
+                        && snap.tile_zoom.to_bits() == tile_zoom.to_bits()
+                        && snap.tile_px.to_bits() == tile_px.to_bits()
+                        && snap.theme == theme
+                        && snap.mine == context.mine.copied()
+                        && snap.scroll_given == context.scroll.is_some()
+                        && only_eq(snap.only.as_ref(), context.only)
+                        && scroll_eq(&snap.scroll, context.scroll)
+                        && snap.exclude == *exclude
+                });
+            if matches {
+                let (content, slots, old_words) = {
+                    let snap = state.snapshot.as_ref().expect("matches checked");
+                    (
+                        snap.content_key,
+                        snap.image_slots.clone(),
+                        snap.image_slots
+                            .iter()
+                            .map(|slot| snap.pictures.get(&slot.slot).map_or(0, picture_word))
+                            .collect::<Vec<u64>>(),
+                    )
+                };
+                let mut pictures = HashMap::with_capacity(slots.len());
+                let mut changed = false;
+                for (slot, old) in slots.iter().zip(&old_words) {
+                    let picture = context
+                        .assets
+                        .picture_as(&slot.asset, &slot.colors, slot.px);
+                    if picture_word(&picture) != *old {
+                        changed = true;
+                    }
+                    pictures.insert(slot.slot.clone(), picture);
+                }
+                if !changed {
+                    let center = viewport_center(viewport, size);
+                    if range == state.visible_range {
+                        state.viewport_center = center;
+                        let key = sync_key(content, exclude, range);
+                        if state.last_sync_key != Some(key) {
+                            state.last_sync_key = Some(key);
+                        }
+                        return;
+                    }
+                    let changed_keys = Self::shift_mounted_range(&mut state, range, center);
+                    state.last_sync_key = Some(sync_key(content, exclude, range));
+                    drop(state);
+                    if changed_keys {
+                        self.version.set(self.version.get().wrapping_add(1));
+                    }
+                    return;
+                }
+                refreshed = Some((pictures, slots));
             }
         }
+
+        // The images this document draws, looked up once: their load state is part of what the
+        // tiles show, so a picture that finishes decoding rebuilds the tiles that hold it.
+        // (Skipped when the fast path already re-asked every distinct slot and found a change.)
+        let (pictures, image_slots) = match refreshed {
+            Some(pair) => pair,
+            None => {
+                let mut pictures = HashMap::new();
+                let mut image_slots = Vec::new();
+                for element in &document.elements {
+                    if element.kind != "image" {
+                        continue;
+                    }
+                    if let Some(image) = &element.image {
+                        let px = picture_pixels(element, tile_zoom);
+                        let slot = picture_slot(image, px);
+                        if !pictures.contains_key(&slot) {
+                            let picture =
+                                context.assets.picture_as(&image.asset, &image.colors, px);
+                            image_slots.push(ImageSlot {
+                                asset: image.asset.clone(),
+                                colors: image.colors.clone(),
+                                px,
+                                slot: slot.clone(),
+                            });
+                            pictures.insert(slot, picture);
+                        }
+                    }
+                }
+                (pictures, image_slots)
+            }
+        };
         // The gate. Most commits during a gesture re-send exactly what the last one did: a rigid
         // drag keeps the drag-start document and the same excluded ids, a snap-guide frame only
         // adds a line to the overlay, and a click elsewhere leaves the drawing alone. Comparing
         // one word for all of it returns before any of the work below: no document clone, no
         // element resolved, and no mounted key touched.
-        let doc_cache = DocCache::cached_for_key(document, doc_key);
         let content = content_key(
             doc_cache.fingerprint(),
             context,
@@ -510,16 +617,49 @@ impl TileSource {
                 return;
             }
         }
-        let paint_rank = Rc::new(paint_ranks(document));
+        // Reuse the previous snapshot's document and paint ranks when the spatial cache is
+        // the same build: a zoom settle or a theme change re-rasterizes the visible tiles
+        // but the document underneath did not change, and cloning 10k elements (points,
+        // strings and all) plus recomputing ranks on every settle was a large slice of the
+        // zoom frame. The document Rc is reused only when it is provably the same elements
+        // (same buffer, length, version and paper); otherwise the passed document is cloned
+        // as before, so a changed document can never be served the old one's pixels.
+        let (document_rc, paint_rank) = {
+            let state = self.state.borrow();
+            let snap = state.snapshot.as_ref();
+            let same_cache = snap.is_some_and(|snap| Rc::ptr_eq(&snap.doc_cache, &doc_cache));
+            let ranks = snap
+                .filter(|_| same_cache)
+                .map(|snap| Rc::clone(&snap.paint_rank));
+            let same_document = snap.is_some_and(|snap| {
+                same_cache
+                    && snap.document.elements.as_ptr() == document.elements.as_ptr()
+                    && snap.document.elements.len() == document.elements.len()
+                    && snap.document.version == document.version
+                    && snap.document.meta.paper == document.meta.paper
+            });
+            (
+                match snap.filter(|_| same_document) {
+                    Some(snap) => Rc::clone(&snap.document),
+                    None => Rc::new(document.clone()),
+                },
+                match ranks {
+                    Some(ranks) => ranks,
+                    None => Rc::new(paint_ranks(document, &doc_cache)),
+                },
+            )
+        };
         let snapshot = Snapshot {
-            document: Rc::new(document.clone()),
+            document: document_rc,
             doc_cache,
             theme,
             mine: context.mine.copied(),
             scroll: context.scroll.cloned().unwrap_or_default(),
+            scroll_given: context.scroll.is_some(),
             only: context.only.cloned(),
             exclude: exclude.clone(),
             pictures,
+            image_slots,
             tile_zoom,
             tile_px,
             world_tile,
@@ -606,9 +746,11 @@ impl TileSource {
                 theme: crisp_snap.theme,
                 mine: crisp_snap.mine,
                 scroll: crisp_snap.scroll.clone(),
+                scroll_given: crisp_snap.scroll_given,
                 only: crisp_snap.only.clone(),
                 exclude: crisp_snap.exclude.clone(),
                 pictures: crisp_snap.pictures.clone(),
+                image_slots: crisp_snap.image_slots.clone(),
                 tile_zoom: overview_zoom,
                 tile_px,
                 world_tile,
@@ -658,42 +800,24 @@ impl TileSource {
         }
     }
 
-    /// Move the mounted window after a pan, without rebuilding any tile that stays.
-    ///
-    /// This is the fast path for a pan handler: if the visible tile range is unchanged (most
-    /// frames) it reads a few numbers and returns `false`. Only when the pan crosses a tile
-    /// boundary does it build the entering tiles from the cached snapshot and bump the version.
-    /// Returns whether the range changed.
-    pub fn sync_viewport_only(&self, viewport: &Viewport, size: [f32; 2]) -> bool {
-        let mut guard = self.state.borrow_mut();
-        let state = &mut *guard;
-        if !state.has_range {
-            return false;
-        }
-        let range = range_for_state(
-            state.overview,
-            viewport,
-            size,
-            state.world_tile,
-            state.tile_zoom,
-        );
-        let center = viewport_center(viewport, size);
-        if range == state.visible_range {
-            state.viewport_center = center;
-            return false;
-        }
+    /// Shift the mounted window to `range`, building only the entering tiles from the
+    /// snapshot and pruning the leaving ones (with the one-tile hysteresis pad while
+    /// panning). Shared by sync_viewport_only and by sync_content_with_key when only the
+    /// range changed, so a view commit after a pan settle mounts entering tiles
+    /// incrementally instead of rebuilding every visible tile. Returns whether the
+    /// mounted keys changed; the caller bumps the version and aligns last_sync_key.
+    fn shift_mounted_range(state: &mut TileState, range: [i32; 4], center: [f32; 2]) -> bool {
         let [x0, y0, x1, y1] = range;
         let Some(snapshot) = state.snapshot.as_ref() else {
             return false;
         };
-        let next_sync_key = sync_key(snapshot.content_key, &snapshot.exclude, range);
         let entering: Vec<(i32, i32)> = tile_coords(range)
             .into_iter()
             .filter(|coord| !state.by_tile.contains_key(coord))
             .collect();
         if !entering.is_empty() {
-            // Elements already resolved for this content generation are shared, so entering tiles
-            // do not resolve every pin, chart link and path in them again.
+            // Elements already resolved for this content generation are shared, so entering
+            // tiles do not resolve every pin, chart link and path in them again.
             let prepared = &mut state.prepared;
             let (tiles, by_tile) = build_tiles(snapshot, &entering, prepared);
             for (key, entry) in tiles {
@@ -728,7 +852,39 @@ impl TileSource {
         state.keys = keys;
         state.visible_range = range;
         state.viewport_center = center;
-        // Keep the sync gate aligned with the mounted range so a subsequent `sync_content` with
+        changed
+    }
+
+    /// Move the mounted window after a pan, without rebuilding any tile that stays.
+    ///
+    /// This is the fast path for a pan handler: if the visible tile range is unchanged (most
+    /// frames) it reads a few numbers and returns `false`. Only when the pan crosses a tile
+    /// boundary does it build the entering tiles from the cached snapshot and bump the version.
+    /// Returns whether the range changed.
+    pub fn sync_viewport_only(&self, viewport: &Viewport, size: [f32; 2]) -> bool {
+        let mut guard = self.state.borrow_mut();
+        let state = &mut *guard;
+        if !state.has_range {
+            return false;
+        }
+        let range = range_for_state(
+            state.overview,
+            viewport,
+            size,
+            state.world_tile,
+            state.tile_zoom,
+        );
+        let center = viewport_center(viewport, size);
+        if range == state.visible_range {
+            state.viewport_center = center;
+            return false;
+        }
+        let Some(snapshot) = state.snapshot.as_ref() else {
+            return false;
+        };
+        let next_sync_key = sync_key(snapshot.content_key, &snapshot.exclude, range);
+        let changed = Self::shift_mounted_range(state, range, center);
+        // Keep the sync gate aligned with the mounted range so a subsequent sync_content with
         // unchanged content and range early-outs without cloning or rebuilding.
         state.last_sync_key = Some(next_sync_key);
         drop(guard);
@@ -1371,10 +1527,40 @@ fn shown(element: &Element, only: Option<&HashSet<String>>) -> bool {
     only.contains(&element.id) || cursor || replay.is_some_and(|source| only.contains(&source.text))
 }
 
-fn paint_ranks(document: &Document) -> Vec<usize> {
+/// Paint ranks from the cache's draw order: the same order paint_order builds, but without
+/// recomputing geometry::draw_order (the cache already holds it) and without rescanning the
+/// whole document for every wash to learn whether it sits in a frame (one frame-id set
+/// built once). Washes go first, then everything else, then replay cursors, each group in
+/// draw order -- exactly paint_order's back/front/cursor concatenation.
+fn paint_ranks(document: &Document, cache: &DocCache) -> Vec<usize> {
+    let frames: HashSet<&str> = document
+        .elements
+        .iter()
+        .filter(|e| e.kind == "frame")
+        .map(|e| e.id.as_str())
+        .collect();
+    let group = |i: usize| -> u8 {
+        let e = &document.elements[i];
+        if replay_cursor(e) {
+            2
+        } else if e.kind != "frame"
+            && is_wash(e)
+            && !e.parent.as_deref().is_some_and(|p| frames.contains(p))
+        {
+            0
+        } else {
+            1
+        }
+    };
     let mut ranks = vec![0usize; document.elements.len()];
-    for (rank, &i) in paint_order(document).iter().enumerate() {
-        ranks[i] = rank;
+    let mut rank = 0usize;
+    for wanted in 0..3u8 {
+        for &i in cache.draw_order() {
+            if group(i) == wanted {
+                ranks[i] = rank;
+                rank += 1;
+            }
+        }
     }
     ranks
 }
@@ -1585,6 +1771,24 @@ fn sync_key(content: u64, exclude: &HashSet<String>, range: [i32; 4]) -> u64 {
     hash_names(exclude, &mut key);
     range.hash(&mut key);
     key.finish()
+}
+
+/// Whether a snapshot's stored filter is the caller's filter, without cloning either.
+fn only_eq(stored: Option<&HashSet<String>>, given: Option<&HashSet<String>>) -> bool {
+    match (stored, given) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Whether a snapshot's stored card scrolls are the caller's, without cloning either. The
+/// caller passes no map at all outside the live window; the snapshot stores an empty map then.
+fn scroll_eq(stored: &HashMap<String, f32>, given: Option<&HashMap<String, f32>>) -> bool {
+    match given {
+        None => stored.is_empty(),
+        Some(scroll) => stored == scroll,
+    }
 }
 
 /// Hash a set of names in sorted order, so a set's iteration order cannot change the word.
@@ -1846,4 +2050,230 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
         );
     }
     container.children(children)
+}
+
+#[cfg(test)]
+mod scene_cache_tests {
+    use super::*;
+    use crate::spatial::DocCache;
+
+    fn node(kind: &str, id: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new(kind, 0.0, 0.0);
+        (e.x, e.y, e.w, e.h) = (x, y, 60.0, 40.0);
+        e.id = id.into();
+        e.style.fill = "#4c6ef5".into();
+        e.style.stroke = "#1c3faa".into();
+        e
+    }
+
+    #[test]
+    fn keyed_sync_reuses_snapshot_across_range_changes_and_skips_fingerprinting() {
+        let mut doc = Document::default();
+        doc.elements = vec![
+            node("ellipse", "a", 40.0, 40.0),
+            node("ellipse", "b", 1200.0, 40.0),
+        ];
+        let viewport = Viewport::default();
+        let size = [600.0, 400.0];
+        let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
+        let source = TileSource::new();
+        let none = HashSet::new();
+        let key = Some(9_001u64);
+        {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, key);
+        }
+        assert_eq!(source.content_gen(), 1);
+        let version = source.version();
+        let keys = source.slice_keys();
+        assert_eq!(keys.len(), 1, "{keys:?}");
+        let prints = DocCache::fingerprint_builds();
+
+        // Identical repeats: no new snapshot, no remount, and no structural fingerprint --
+        // the keyed cache answered in O(1).
+        for _ in 0..3 {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, key);
+        }
+        assert_eq!(source.content_gen(), 1, "repeats take no snapshot");
+        assert_eq!(source.version(), version, "repeats remount nothing");
+        assert_eq!(
+            DocCache::fingerprint_builds(),
+            prints,
+            "keyed repeats must not re-fingerprint the document"
+        );
+
+        // A range-only change arriving through sync_content (the view-commit path after a
+        // pan settles) shifts the mounted window incrementally: still no new snapshot and
+        // no fingerprint, just the entering tile mounted.
+        let panned = Viewport {
+            pan_x: -1100.0,
+            pan_y: 0.0,
+            zoom: 1.0,
+        };
+        {
+            let context = RenderContext::new(&panned, size, false, &assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &panned, size, key);
+        }
+        assert_eq!(
+            source.content_gen(),
+            1,
+            "range-only change takes no snapshot"
+        );
+        assert_eq!(DocCache::fingerprint_builds(), prints);
+        let panned_keys = source.slice_keys();
+        assert_eq!(panned_keys.len(), 1, "{panned_keys:?}");
+        assert_ne!(panned_keys, keys, "the entering tile mounted");
+
+        // A zoom settle re-rasterizes at the new tile zoom: exactly one new snapshot, and
+        // still no fingerprint, because the spatial cache is keyed.
+        {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content_with_key(&doc, &context, 0.5, 1.0, &none, &viewport, size, key);
+        }
+        assert_eq!(source.content_gen(), 2, "zoom settle takes one snapshot");
+        assert_eq!(
+            DocCache::fingerprint_builds(),
+            prints,
+            "zoom settle must not re-fingerprint either"
+        );
+        assert_ne!(source.slice_keys(), panned_keys);
+    }
+
+    #[test]
+    fn in_place_mutation_without_a_key_still_rebuilds() {
+        let mut doc = Document::default();
+        doc.elements = vec![node("ellipse", "a", 40.0, 40.0)];
+        let viewport = Viewport::default();
+        let size = [600.0, 400.0];
+        let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
+        let source = TileSource::new();
+        let none = HashSet::new();
+        {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content(&doc, &context, 1.0, 1.0, &none, &viewport, size);
+        }
+        assert_eq!(source.content_gen(), 1);
+        let version = source.version();
+        let keys = source.slice_keys();
+
+        // No key, no version bump: the fingerprint path is the only thing that can see this
+        // edit, and it must -- the fast gate keys on the cache build, which changed.
+        doc.elements[0].style.fill = "#e8590c".into();
+        {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content(&doc, &context, 1.0, 1.0, &none, &viewport, size);
+        }
+        assert_eq!(source.content_gen(), 2, "the in-place edit rebuilds");
+        assert_ne!(source.version(), version);
+        assert_ne!(source.slice_keys(), keys, "the edited tile re-keys");
+    }
+
+    #[test]
+    fn paint_ranks_from_cache_matches_paint_order() {
+        let mut doc = Document::default();
+        let mut frame = Element::new("frame", 0.0, 0.0);
+        frame.id = "f".into();
+        (frame.w, frame.h) = (400.0, 400.0);
+        let mut wash_in_frame = node("ellipse", "win", 10.0, 10.0);
+        wash_in_frame.parent = Some("f".into());
+        wash_in_frame.style.fill_style = crate::scene::FillStyle::Hatch;
+        let mut wash_out = node("ellipse", "wout", 500.0, 10.0);
+        wash_out.style.fill_style = crate::scene::FillStyle::Hatch;
+        let plain = node("rect", "p", 600.0, 10.0);
+        let mut cursor = node("freehand", "c", 700.0, 10.0);
+        cursor.source = Some(crate::scene::SourceData {
+            format: "crtalo-replay-cursor".into(),
+            text: String::new(),
+        });
+        doc.elements = vec![frame, wash_in_frame, wash_out, plain, cursor];
+
+        let cache = DocCache::cached(&doc);
+        let from_cache = paint_ranks(&doc, &cache);
+        let mut expected = vec![0usize; doc.elements.len()];
+        for (rank, &i) in paint_order(&doc).iter().enumerate() {
+            expected[i] = rank;
+        }
+        assert_eq!(from_cache, expected);
+        // The classification really is exercised: the free wash paints under the plain
+        // shape, the in-frame wash does not, and the cursor paints last.
+        assert!(
+            from_cache[2] < from_cache[3],
+            "free wash first: {from_cache:?}"
+        );
+        assert!(
+            from_cache[1] > from_cache[2],
+            "in-frame wash stays in place: {from_cache:?}"
+        );
+        assert_eq!(from_cache[4], 4, "cursor last: {from_cache:?}");
+    }
+
+    fn tiny_png() -> Vec<u8> {
+        use std::io::Cursor;
+        let picture = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(30, 20, |x, y| {
+            image::Rgb([x as u8, y as u8, 90])
+        }));
+        let mut bytes = Cursor::new(Vec::new());
+        picture
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn a_picture_landing_after_the_snapshot_rebuilds_its_tiles() {
+        let root = std::env::temp_dir().join(format!(
+            "crtalo-scene-cache-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(root.join("a.assets")).unwrap();
+        std::fs::create_dir_all(root.join("b.assets")).unwrap();
+        let asset = format!("sha256-{}.png", "0".repeat(64));
+        std::fs::write(root.join("b.assets").join(&asset), tiny_png()).unwrap();
+
+        let mut img = Element::new("image", 0.0, 0.0);
+        (img.x, img.y, img.w, img.h) = (40.0, 40.0, 80.0, 60.0);
+        img.id = "img".into();
+        img.image = Some(crate::scene::ImageData {
+            asset: asset.clone(),
+            natural: [30.0, 20.0],
+            ..Default::default()
+        });
+        let mut doc = Document::default();
+        doc.elements = vec![img, node("ellipse", "v", 200.0, 40.0)];
+
+        let viewport = Viewport::default();
+        let size = [600.0, 400.0];
+        // Two asset folders stand in for one folder before and after a decode lands: the
+        // document, key, zoom and range are identical, only the picture state moves.
+        let missing = Assets::at(root.join("a.assets")).blocking();
+        let present = Assets::at(root.join("b.assets")).blocking();
+        let source = TileSource::new();
+        let none = HashSet::new();
+        let key = Some(9_002u64);
+        let sync = |assets: &Assets| {
+            let context = RenderContext::new(&viewport, size, false, assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, key);
+        };
+        sync(&missing);
+        assert_eq!(source.content_gen(), 1);
+        let broken_keys = source.slice_keys();
+        assert!(!broken_keys.is_empty(), "{broken_keys:?}");
+
+        sync(&missing);
+        assert_eq!(
+            source.content_gen(),
+            1,
+            "a stable broken picture rebuilds nothing"
+        );
+
+        sync(&present);
+        assert_eq!(source.content_gen(), 2, "the landed picture rebuilds");
+        assert_ne!(source.slice_keys(), broken_keys, "the image tile re-keys");
+
+        sync(&present);
+        assert_eq!(source.content_gen(), 2, "and then it is stable again");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
