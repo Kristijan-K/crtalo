@@ -9,7 +9,7 @@
 | `crtalo` | Start with a blank, unsaved drawing |
 | `crtalo --version` (or `-V`) | Print the version, commit and platform, then exit. No window opens |
 | `crtalo --file PATH` | Open a drawing |
-| `crtalo --join "crtalo://join/…"` | Open a window and join the Live Share room the link names (see [Live Share](features/live-share.md)). A `crtalo://join/…` argument does the same. Ignored with `--snap`, `--tree`, `--video`, `--script` and `--canvas-only` |
+| `crtalo --join "crtalo://join/…"` | Open a window and join the Live Share room the link names (see [Live Share](features/live-share.md)). A `crtalo://join/…` argument does the same. With `--snap`, `--tree`, `--video` or `--script` the window waits up to 30 s for the room to connect or refuse before its events run, so the picture shows the joined window; a refusal or a timeout is shown in the picture. Ignored with `--canvas-only` |
 | `crtalo annotate FILE` | Open a picture as a new untitled drawing. `-` reads the picture from standard input |
 | `crtalo --serve --token-file PATH [--port N] [--data-dir DIR] [--import-root DIR]` | Run the headless service. Default port 7332; default data folder `$XDG_DATA_HOME/crtalo/jobs`. `--import-root` allows `import_copy` to read from that one folder; without it importing is off |
 | `crtalo --smoke-ai` | Check the configured model. Calls the real model and can use credits |
@@ -22,6 +22,7 @@ Environment variables:
 | `CRTALO_BACKEND=x11` | Force XWayland (or X11) |
 | `CRTALO_BACKEND=wayland` | Keep native Wayland |
 | `CRTALO_PRESSURE=0` | Turn the stylus backend off (`false`, `no` or `off` do the same). By default a verified pen on XWayland (or X11) is picked up automatically: its pressure varies pen and highlighter stroke width, a firmer press makes a Pencil stroke darker, tilt widens Pencil, and the eraser end erases. The **Pen pressure** switch in Settings → Drawing & input drops pressure and tilt from new strokes, so they keep the tool's uniform width; the backend keeps running |
+| `CRTALO_SERVICE_PORT=N` | The port of the Crtalo service for `crtalo share`, `crtalo mcp`, `crtalo selftest` and the Share window. The order is `--port` (where a command takes it), then this variable, then the installed service's port, then 7332. A value that is not a port from 1 to 65535 is refused with a message that names it (the window reports it on stderr and uses the records on disk). Use it with a sandbox `CRTALO_HOME` and a spare port to run a second service; the real service is not touched |
 | `CRTALO_SCRIPT=0` | Turn scripting off. Scripting is on by default; the off values are `0`, `false`, `off` and `no`. With it off the headless `script` tool still lists, and every call fails with that reason: nothing falls back to direct tools. Ask AI's `script` tool follows the same setting (the editor's Automation panel is hidden in this build) |
 | `CRTALO_SCRIPT_ENGINE=ts\|rust` | Select the script engine explicitly (default: TS sidecar if Bun 1.4+ or Node 24+ is found, else Rust) |
 | `CRTALO_SCRIPT_RUNTIME=PATH` | Override the JS runtime executable used for the TS script engine |

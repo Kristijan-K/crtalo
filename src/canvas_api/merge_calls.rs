@@ -12,6 +12,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value, json};
 
 use super::look::{self, FrameRender};
+use super::look_views;
 use super::script::{MAX_PICTURES, Progress};
 use super::{Draft, Host, Picture};
 use crate::merge::engine::{self, Choice, Hunk, HunkKind, MergeResult, Options, Side};
@@ -315,15 +316,13 @@ fn look_hunk(
                 .to_rgba8(),
         );
     }
-    let width: u32 =
-        images.iter().map(|i| i.width()).sum::<u32>() + GAP * (images.len() as u32 - 1);
-    let height = images.iter().map(|i| i.height()).max().unwrap_or(0);
-    let mut sheet = image::RgbaImage::from_pixel(width, height, image::Rgba([255, 255, 255, 255]));
-    let mut x = 0i64;
-    for image in &images {
-        image::imageops::overlay(&mut sheet, image, x, 0);
-        x += i64::from(image.width() + GAP);
-    }
+    // Each panel is captioned: Before (or "No shared history" when nothing is shared), Ours, Theirs.
+    let before = if pending.base.is_some() {
+        "Before"
+    } else {
+        "No shared history"
+    };
+    let sheet = look_views::captioned_row(&images, &[before, "Ours", "Theirs"], GAP);
     let mut png = Vec::new();
     image::DynamicImage::ImageRgba8(sheet)
         .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)

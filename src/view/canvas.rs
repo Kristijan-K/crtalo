@@ -489,11 +489,45 @@ fn marquee(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &V
 }
 
 pub(super) fn dashed_claim_box(
-    mut root: El,
+    root: El,
     key_prefix: &str,
     rect: Option<[f32; 4]>,
     colour: Color,
     caption: String,
+    size: [f32; 2],
+    viewport: &Viewport,
+) -> El {
+    dashed_box(
+        root,
+        key_prefix,
+        rect,
+        colour,
+        (caption, TagPlace::Inside),
+        size,
+        viewport,
+    )
+}
+
+/// Where a dashed box's caption sits: inside its top-left corner (claims), or outside it, above
+/// the corner, so the caption never covers the content it frames (merge's "deleted by them").
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TagPlace {
+    Inside,
+    AboveCorner,
+}
+
+/// The height of a caption tag, and the gap between it and the frame it labels.
+const TAG_H: f32 = 22.0;
+const TAG_GAP: f32 = 4.0;
+
+/// `dashed_claim_box` with its caption and where the caption goes. An outside caption goes below the
+/// frame when there is no room above it on the canvas.
+pub(super) fn dashed_box(
+    mut root: El,
+    key_prefix: &str,
+    rect: Option<[f32; 4]>,
+    colour: Color,
+    (caption, place): (String, TagPlace),
     [w, h]: [f32; 2],
     viewport: &Viewport,
 ) -> El {
@@ -505,6 +539,7 @@ pub(super) fn dashed_claim_box(
         }
         None => (0.0, 0.0, w, h),
     };
+    let (raw_x0, raw_y0, raw_y1) = (x0, y0, y1);
     let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(w), y1.min(h));
     if x1 <= x0 || y1 <= y0 {
         return root;
@@ -524,9 +559,10 @@ pub(super) fn dashed_claim_box(
             .size(w, h)
             .absolute(0.0, 0.0),
     );
+    let (tag_x, tag_y) = tag_origin(place, [raw_x0, raw_y0, raw_y1], [x0, y0], h);
     root.child(
         el().key(format!("{key_prefix}-label"))
-            .absolute(x0 + 6.0, y0 + 6.0)
+            .absolute(tag_x, tag_y)
             .px(7.0)
             .py(3.0)
             .radius(6.0)
@@ -537,6 +573,51 @@ pub(super) fn dashed_claim_box(
                     .color(Color::WHITE),
             ),
     )
+}
+
+/// Where a caption's top-left corner goes. `raw` is the frame's unclamped [left, top, bottom] on
+/// screen and `corner` its visible top-left. An outside tag sits above the frame, or below it when the
+/// canvas has no room above.
+fn tag_origin(place: TagPlace, raw: [f32; 3], corner: [f32; 2], canvas_h: f32) -> (f32, f32) {
+    let [raw_x0, raw_y0, raw_y1] = raw;
+    match place {
+        TagPlace::Inside => (corner[0] + 6.0, corner[1] + 6.0),
+        TagPlace::AboveCorner if raw_y0 - TAG_H - TAG_GAP >= 0.0 => {
+            (raw_x0.max(0.0), raw_y0 - TAG_H - TAG_GAP)
+        }
+        TagPlace::AboveCorner => (raw_x0.max(0.0), raw_y1.min(canvas_h) + TAG_GAP),
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+
+    #[test]
+    fn an_outside_tag_sits_above_the_corner_and_never_inside_the_frame() {
+        // A frame well inside the canvas: the tag is above its top-left corner, clear of the frame.
+        let (x, y) = tag_origin(
+            TagPlace::AboveCorner,
+            [120.0, 200.0, 300.0],
+            [120.0, 200.0],
+            800.0,
+        );
+        assert_eq!((x, y), (120.0, 200.0 - TAG_H - TAG_GAP));
+        assert!(y + TAG_H <= 200.0, "the tag ends above the frame");
+        // A frame at the top edge has no room above: the tag goes under the frame instead.
+        let (_, y) = tag_origin(
+            TagPlace::AboveCorner,
+            [120.0, 2.0, 300.0],
+            [120.0, 2.0],
+            800.0,
+        );
+        assert_eq!(y, 300.0 + TAG_GAP);
+        // The AI claim tag stays inside its frame's corner, as before.
+        assert_eq!(
+            tag_origin(TagPlace::Inside, [0.0, 0.0, 0.0], [10.0, 20.0], 800.0),
+            (16.0, 26.0)
+        );
+    }
 }
 
 /// Each working AI job's claim (local and remote Live Share): a dashed frame in the job's colour,

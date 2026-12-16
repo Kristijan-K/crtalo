@@ -4138,3 +4138,93 @@ fn stop_all_pauses_every_link_from_the_dialog() {
     );
     assert_eq!(rt.state.share_links.rows[0].state_text(true), "Paused");
 }
+
+/// A room member as the service or a guest sees it.
+fn member(id: &str, name: &str, is_host: bool) -> crate::collab::PeerInfo {
+    crate::collab::PeerInfo {
+        id: id.into(),
+        name: name.into(),
+        color_index: 0,
+        is_host,
+        transport: crate::collab::LinkTransport::DirectP2p,
+        cursor: None,
+        selected: Vec::new(),
+        editing_text: false,
+        online: true,
+    }
+}
+
+/// A window in a room with the Share popover open. `owner` makes it the owner of a persistent link.
+fn room_window(owner: bool, me: &str, peers: Vec<crate::collab::PeerInfo>) -> Runtime<AppState> {
+    let mut rt = rt_sized(state(), 1280.0, 800.0);
+    rt.update(move |s, _| {
+        s.collab.role = Some(crate::app::collab::CollabRole::Guest(
+            crate::collab::client::GuestSession::detached(),
+        ));
+        s.collab.owner = owner;
+        s.collab.my_peer_id = me.into();
+        s.collab.peers = peers;
+        s.popover = Some(crate::app::Popover::Share);
+    });
+    rt.frame(0.02);
+    rt
+}
+
+fn texts_of(rt: &Runtime<AppState>) -> Vec<String> {
+    rt.elements()
+        .iter()
+        .filter_map(|e| e.text.clone())
+        .collect()
+}
+
+#[test]
+fn a_persistent_room_lists_people_only_and_counts_them() {
+    // The service's room peer is host but no person: it is not listed, not counted, not kicked.
+    let rt = room_window(
+        true,
+        "me",
+        vec![
+            member(crate::collab::HOST_PEER_ID, "Host", true),
+            member("me", "kkosu", false),
+            member("ana", "Ana", false),
+        ],
+    );
+    assert!(has(&rt, "share-popover"));
+    assert!(
+        !has(&rt, &format!("share-peer-{}", crate::collab::HOST_PEER_ID)),
+        "no service row"
+    );
+    let texts = texts_of(&rt);
+    assert!(texts.iter().any(|t| t == "PARTICIPANTS (2)"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Live · 2"), "{texts:?}");
+    assert!(
+        texts.iter().any(|t| t == "kkosu — Owner · You"),
+        "{texts:?}"
+    );
+    assert!(has(&rt, "share-peer-ana"));
+    assert!(has(&rt, "share-kick-ana"), "the owner can kick a guest");
+    assert!(
+        !has(&rt, "share-kick-me"),
+        "the owner never offers Kick on its own row"
+    );
+}
+
+#[test]
+fn a_quick_room_still_lists_its_host_and_counts_it() {
+    let rt = room_window(
+        false,
+        "me",
+        vec![
+            member(crate::collab::HOST_PEER_ID, "Kristijan", true),
+            member("me", "Ana", false),
+        ],
+    );
+    assert!(
+        has(&rt, &format!("share-peer-{}", crate::collab::HOST_PEER_ID)),
+        "the quick host is a person"
+    );
+    let texts = texts_of(&rt);
+    assert!(texts.iter().any(|t| t == "PARTICIPANTS (2)"), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Live · 2"), "{texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("Owner")), "{texts:?}");
+}

@@ -25,6 +25,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Live Share: Share offers a choice of link.** Share now asks for a **Quick link** (this window, as before) or a **Persistent link…** (name, Can edit or View only, 1, 7 or 30 days, guest limit). **File → Live connections…** lists the quick session and every persistent link with its state, people, join log and expiry, and has Pause, Rotate, Revoke, Renew, **Stop all** and an **Allow persistent links** switch. A link expiring within three days shows **Renew** on the Share button. A guest whose persistent link is paused stays read-only and becomes editable when the link resumes. A window that opens a linked drawing joins the service's room as its owner, so the service is the one writer of the file; without the service it edits locally and hands over when the service starts.
 - **Persistent Live Share links.** A persistent link lets guests join a drawing whenever the Crtalo service runs, with no window open. `crtalo share create|list|link|pause|resume|renew|rotate|revoke|stop-all` manages them (through the running service when it is up, so live connections end at once). Links expire unless renewed (1, 7 or 30 days; 30 by default). The service keeps one endpoint for all active links and holds each linked drawing only while someone is connected. Window sharing (quick links) is unchanged. See `docs/cli.md` and `docs/next/persistent-share-links.md`.
 - **Merging several drawings.** `crtalo merge OURS THEIRS...` merges each drawing in turn, and **File → Merge drawing…** takes several drawings (**Add to merge**, then **Merge**) and reviews them one after another, shown as "2 of 3". **Cancel** stops the rest. Exit 1 names the files not merged.
+- **Service port for sandboxes: `CRTALO_SERVICE_PORT`.** The port of the Crtalo service for `crtalo share`, `crtalo mcp`, `crtalo selftest` and the Share window. It comes after `--port` and before the installed service's port; an invalid value is refused with a message. See `docs/cli.md`.
 
 ### Changed
 
@@ -34,14 +35,19 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - **Live Share: a guest's window is read-only once its session ends.** When the host stops sharing or removes the guest, the window keeps its last synced drawing and refuses edits until a local copy is saved ("Session ended · Save a local copy to keep editing"). **Save local copy…** writes a separate file; while the session is live Crtalo asks whether to open that copy or stay in the session.
 
+- **`--snap`, `--tree`, `--video` and `--script` honour `--join`.** A headless run with a Live Share link (quick or persistent) waits up to 30 s for the room to connect or refuse before its events run; a refusal or a timeout is the picture's error.
+- **`canvas.merge.look` captions each panel**: **Before** (or **No shared history** when nothing is shared), **Ours**, **Theirs**, drawn into the picture.
+
 ### Fixed
 
 - **Live Share: a guest no longer misses "Host stopped sharing" on a busy computer.** The host stopped reading from a guest as soon as it sent the notice, so the guest's next cursor or heartbeat write failed and, half the time, it took that for a lost connection and kept retrying an editable session. The host now keeps the connection read until the guest has the notice (Stop sharing waits for it in the background, up to 6 s; a quit still waits at most 2 s), and a guest whose write fails reads any notice already queued before it reconnects.
 - **Merge hashes are stable across save and load.** An element that is read back from a file drops the retired plan default fill, so an unchanged element used to hash differently in memory and on disk and merged back as a change or conflict. Lineage now hashes elements in their loaded form, so a copy saved and merged back with no edits applies nothing.
 - **A reference to a deleted table, component or style is a conflict.** When the other side deleted a table a chart reads, the merge asks instead of keeping a link to nothing; taking that side keeps the chart with the table's last rows, as deleting a table does. A component or named style that one side removed while the other side's elements still use it is a library conflict, kept by default; taking the removal detaches those elements, keeping their look.
 
+- **Share popover in a persistent room lists people only.** The service's own room peer is no longer a participant, and "Live · N" and PARTICIPANTS count people. The owner's row reads "<name> — Owner · You" and never offers Kick. Quick rooms are unchanged.
 - **Live Share: guests receive "Host stopped sharing".** The host closed its connections before the notice had been sent, so a guest could miss it and stay on a dead session.
 - **Persistent Live Share links.** A persistent link lets guests join a drawing whenever the Crtalo service runs, with no window open. `crtalo share create|list|link|pause|resume|renew|rotate|revoke|stop-all` manages them (through the running service when it is up, so live connections end at once). Links expire unless renewed (1, 7 or 30 days; 30 by default). The service keeps one endpoint for all active links and holds each linked drawing only while someone is connected. Window sharing (quick links) is unchanged. See `docs/cli.md` and `docs/next/persistent-share-links.md`.
+- **Merge: "deleted by them" sits above the ghost's top-left corner**, outside the box, so it never covers content. Other change tags are unchanged.
 
 ## [0.13.1] - 2026-12-15
 

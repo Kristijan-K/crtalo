@@ -10,12 +10,12 @@ use super::collab::CollabRole;
 use super::{AppState, Modal};
 use crate::assets::Assets;
 use crate::collab::AccessMode;
-use crate::collab::JoinTicket;
 use crate::collab::client::{Dial, GuestSession};
 use crate::collab::links::{
     Lifetime, LinkRecord, LinkState, LinkStore, ServiceApi, running_service,
 };
 use crate::collab::service_host::access_name;
+use crate::collab::{JoinTicket, PeerInfo};
 use crate::service_manager;
 use rune::{ClipboardContent, TextEdit, Tx};
 use serde_json::{Value, json};
@@ -488,6 +488,8 @@ pub struct ShareLinks {
     pub watch: Watch,
     /// Reads a drawing's links from the records on disk, before the service is asked.
     pub local: LocalRows,
+    /// Runs `crtalo service ...` for the Install and Start buttons. Tests put a fake here.
+    pub service: ServiceCommand,
     pending: usize,
     refresh_now: bool,
     last_refresh: Option<Instant>,
@@ -501,9 +503,17 @@ impl Default for ShareLinks {
     }
 }
 
+/// How long a headless run (`--snap`, `--script`, ...) waits for a `--join` to be connected or refused
+/// before its events run. A room that does not answer in time is reported as the run's error.
+pub const SNAPSHOT_JOIN_WAIT: Duration = Duration::from_secs(30);
+
 /// The real connector: the running service if it answers, else the records on disk.
 pub fn default_connector() -> Connector {
     Arc::new(|| -> Arc<dyn LinkBackend> {
+        // An invalid CRTALO_SERVICE_PORT is said on stderr; the records on disk answer instead.
+        if let Err(message) = crate::bridge::service_port_override() {
+            eprintln!("Crtalo: {message}");
+        }
         match running_service() {
             Some(api) => Arc::new(ServiceBackend { api }),
             None => Arc::new(StoreBackend {
@@ -539,6 +549,7 @@ impl ShareLinks {
             max_guests: DEFAULT_MAX_GUESTS,
             watch: Watch::default(),
             local: Arc::new(|path| local_rows(&LinkStore::default_store(), path)),
+            service: Arc::new(service_command),
             pending: 0,
             refresh_now: false,
             last_refresh: None,
@@ -558,9 +569,10 @@ impl ShareLinks {
         self.pending += 1;
         let connect = self.connect.clone();
         let installed = self.installed;
+        let service = Arc::clone(&self.service);
         let tx = self.tx.clone();
         let work = move || {
-            let done = execute(&connect, installed, job);
+            let done = execute(&connect, installed, &service, job);
             let _ = tx.send(done);
         };
         if self.inline {
@@ -571,7 +583,12 @@ impl ShareLinks {
     }
 }
 
-fn execute(connect: &Connector, installed: fn() -> bool, job: Job) -> Done {
+fn execute(
+    connect: &Connector,
+    installed: fn() -> bool,
+    service: &ServiceCommand,
+    job: Job,
+) -> Done {
     match job {
         Job::Refresh { drawing, logs } => {
             let backend = connect();
@@ -643,14 +660,14 @@ fn execute(connect: &Connector, installed: fn() -> bool, job: Job) -> Done {
                 .unwrap_or(Ok(Linked::Offline(label)));
             Done::Checked { path, result }
         }
-        Job::InstallService => match service_command(&["install", "--create-token"]) {
+        Job::InstallService => match service(&["install", "--create-token"]) {
             Ok(text) => Done::Applied(first_line(
                 &text,
                 "The Crtalo service is installed and running.",
             )),
             Err(e) => Done::Failed(e),
         },
-        Job::StartService => match service_command(&["start"]) {
+        Job::StartService => match service(&["start"]) {
             Ok(text) => Done::Applied(first_line(&text, "The Crtalo service is running.")),
             Err(e) => Done::Failed(e),
         },
@@ -688,6 +705,9 @@ fn service_installed() -> bool {
         service_manager::Status::Installed { .. }
     )
 }
+
+/// Runs `crtalo service <args>`: the Install and Start buttons, and their text or error.
+pub type ServiceCommand = Arc<dyn Fn(&[&str]) -> Result<String, String> + Send + Sync>;
 
 /// Runs `crtalo service <args>` with this program, so the install uses the CLI's own defaults.
 fn service_command(args: &[&str]) -> Result<String, String> {
@@ -831,6 +851,18 @@ impl AppState {
     }
 
     /// Runs one link op in the background. The result is shown when it lands.
+    /// A headless run with `--join` waits here, before its events run, until the room connects or
+    /// refuses the guest. A refusal or a timeout is left as the run's error, so the picture says why.
+    pub(crate) fn wait_for_snapshot_join(&mut self) {
+        let outcome = match &self.collab.role {
+            Some(CollabRole::Guest(guest)) => guest.wait_for_join(SNAPSHOT_JOIN_WAIT),
+            _ => return,
+        };
+        if let Err(message) = outcome {
+            self.error = Some(message);
+        }
+    }
+
     pub fn share_links_run(&mut self, op: LinkOp) {
         self.share_links.error = None;
         self.share_links.message = None;
@@ -847,6 +879,39 @@ impl AppState {
             Job::StartService
         };
         self.share_links.run(job);
+    }
+
+    /// Whether this window is in a persistent room: it owns a linked drawing, or it joined by a
+    /// persistent link. In such a room the service's own room peer is not a person.
+    pub fn in_persistent_room(&self) -> bool {
+        self.collab.owner
+            || self
+                .collab
+                .last_ticket
+                .as_deref()
+                .is_some_and(|raw| matches!(JoinTicket::decode(raw), Ok(JoinTicket::Persistent(_))))
+    }
+
+    /// The room's participants as the Share popover lists them. In a persistent room the service's
+    /// room peer (the host, but no person) is left out; a quick room lists its host as before.
+    pub fn room_people(&self) -> Vec<&PeerInfo> {
+        let persistent = self.in_persistent_room();
+        self.collab
+            .peers
+            .iter()
+            .filter(|peer| !(persistent && peer.is_host && peer.id != self.collab.my_peer_id))
+            .collect()
+    }
+
+    /// How many people are in the room: what the Live button and PARTICIPANTS count.
+    pub fn people_count(&self) -> usize {
+        if self.in_persistent_room() {
+            self.room_people()
+                .len()
+                .max(usize::from(self.collab.is_active()))
+        } else {
+            self.collab.peer_count()
+        }
     }
 
     /// Pauses or resumes persistent links as a whole. Off pauses every link and refuses new ones.
@@ -1022,8 +1087,9 @@ impl AppState {
         let local = Arc::clone(&self.share_links.local);
         let connect = Arc::clone(&self.share_links.connect);
         let installed = self.share_links.installed;
+        let service = Arc::clone(&self.share_links.service);
         if let Done::Checked { path, result } =
-            execute(&connect, installed, Job::Check { path, local })
+            execute(&connect, installed, &service, Job::Check { path, local })
         {
             self.share_links_checked(path, result);
         }
@@ -2129,5 +2195,120 @@ mod owner_tests {
             .filter(|e| e.id == "offline-edit")
             .count();
         assert_eq!(copies, 1, "the edit lands exactly once");
+    }
+}
+
+#[cfg(test)]
+mod service_button_tests {
+    use super::*;
+    use crate::app::tests::{rt_for, state};
+    use rune::Runtime;
+    use std::sync::Mutex as StdMutex;
+    use std::time::Instant;
+
+    /// A service that is down: links cannot be created, so the window asks for the service.
+    struct Offline;
+
+    impl LinkBackend for Offline {
+        fn online(&self) -> bool {
+            false
+        }
+        fn list(&self) -> Result<Vec<Value>, String> {
+            Ok(Vec::new())
+        }
+        fn apply(&self, _op: &LinkOp) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn join_log(&self, _id: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn owner_dial(&self, _id: &str) -> Result<Dial, String> {
+            Err("The service is down".into())
+        }
+    }
+
+    /// A window whose service commands go to `reply` and are recorded, with the service not installed.
+    fn window(
+        reply: fn(&[&str]) -> Result<String, String>,
+    ) -> (Runtime<AppState>, Arc<StdMutex<Vec<String>>>) {
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let mut s = state();
+        let connect: Connector = Arc::new(|| Arc::new(Offline) as Arc<dyn LinkBackend>);
+        s.share_links = ShareLinks::with_connector(connect);
+        s.share_links.inline = true;
+        s.share_links.installed = || false;
+        let recorder = Arc::clone(&seen);
+        s.share_links.service = Arc::new(move |args: &[&str]| {
+            recorder.lock().unwrap().push(args.join(" "));
+            reply(args)
+        });
+        let mut rt = rt_for(s);
+        rt.poll = Some(crate::app::poll);
+        (rt, seen)
+    }
+
+    /// Frames the window until `done` holds, or gives up after 15 s.
+    fn settled(rt: &mut Runtime<AppState>, done: impl Fn(&AppState) -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            rt.frame(0.02);
+            if done(&rt.state) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn install_and_start_run_the_service_command_and_show_what_it_said() {
+        let (mut rt, seen) = window(|_| Ok("Service installed and running\nmore detail".into()));
+        rt.update(|s, _| s.share_links_service(true));
+        assert!(settled(&mut rt, |s| s.share_links.message.is_some()));
+        assert_eq!(
+            rt.state.share_links.message.as_deref(),
+            Some("Service installed and running")
+        );
+        assert!(rt.state.share_links.error.is_none());
+        rt.update(|s, _| s.share_links_service(false));
+        assert!(settled(&mut rt, |_| seen.lock().unwrap().len() == 2));
+        assert_eq!(*seen.lock().unwrap(), ["install --create-token", "start"]);
+    }
+
+    #[test]
+    fn a_failed_service_command_is_the_window_error_and_nothing_else_runs() {
+        let (mut rt, seen) = window(|_| Err("Cannot register the service".into()));
+        rt.update(|s, _| s.share_links_service(false));
+        assert!(settled(&mut rt, |s| s.share_links.error.is_some()));
+        assert_eq!(
+            rt.state.share_links.error.as_deref(),
+            Some("Cannot register the service")
+        );
+        assert!(rt.state.share_links.message.is_none());
+        assert_eq!(*seen.lock().unwrap(), ["start"]);
+    }
+
+    #[test]
+    fn a_persistent_link_with_the_service_down_offers_install_and_then_start_runs_it() {
+        let (mut rt, seen) = window(|_| Ok("Service started".into()));
+        rt.update(|s, _| {
+            s.share_links_run(LinkOp::Create {
+                drawing: PathBuf::from("none.crtalo"),
+                label: "Test".into(),
+                view_only: false,
+                lifetime: Lifetime::default(),
+                max_guests: DEFAULT_MAX_GUESTS,
+            });
+        });
+        assert!(settled(&mut rt, |s| s.share_links.service_need == Some(false)));
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "nothing runs until the person asks"
+        );
+        rt.update(|s, _| s.share_links_service(false));
+        assert!(settled(&mut rt, |s| s.share_links.message.is_some()));
+        assert_eq!(*seen.lock().unwrap(), ["start"]);
     }
 }

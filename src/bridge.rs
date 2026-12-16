@@ -246,16 +246,45 @@ pub fn parse(args: &[String]) -> Result<Target, String> {
     target(port, token_file)
 }
 
-/// The target from an optional port and token file. The installed service's port and the service's
-/// own token file are the defaults. Shared with `crtalo selftest`.
+/// The target from an optional port and token file. The port is the first of: `port` (a `--port`),
+/// `CRTALO_SERVICE_PORT`, the installed service's port, then 7332. The token file is the service's own
+/// file in this folder set (so `CRTALO_HOME` moves it too). Shared with `crtalo selftest`.
 pub(crate) fn target(port: Option<u16>, token_file: Option<PathBuf>) -> Result<Target, String> {
     let dirs = paths::try_current()?;
+    let env = service_port_override()?;
+    let installed = service_manager::installed_port(&dirs);
     Ok(Target {
-        port: port
-            .or_else(|| service_manager::installed_port(&dirs))
-            .unwrap_or(DEFAULT_EXTERNAL_PORT),
+        port: pick_port(port, env, installed),
         token_file: token_file.unwrap_or_else(|| dirs.config.join(TOKEN_FILE_NAME)),
     })
+}
+
+/// The first port that is given: explicit, from the environment, installed, else the default.
+fn pick_port(explicit: Option<u16>, env: Option<u16>, installed: Option<u16>) -> u16 {
+    explicit
+        .or(env)
+        .or(installed)
+        .unwrap_or(DEFAULT_EXTERNAL_PORT)
+}
+
+/// The port named by `CRTALO_SERVICE_PORT`, read from the environment. Unset or blank means no override.
+/// A value that is not a port from 1 to 65535 is refused with a message that names it.
+pub fn service_port_override() -> Result<Option<u16>, String> {
+    service_port_from(std::env::var("CRTALO_SERVICE_PORT").ok().as_deref())
+}
+
+/// The override for one value of `CRTALO_SERVICE_PORT` (None when it is not set).
+pub(crate) fn service_port_from(value: Option<&str>) -> Result<Option<u16>, String> {
+    let Some(text) = value.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    text.parse::<u16>()
+        .ok()
+        .filter(|port| *port != 0)
+        .map(Some)
+        .ok_or_else(|| {
+            format!("CRTALO_SERVICE_PORT must be a port number from 1 to 65535, not {text:?}.")
+        })
 }
 
 #[cfg(test)]
@@ -560,5 +589,49 @@ mod tests {
         assert_eq!(*writer.1.borrow(), 2);
         let text = String::from_utf8(writer.0.into_inner()).unwrap();
         assert_eq!(text.lines().count(), 2);
+    }
+}
+
+#[cfg(test)]
+mod port_tests {
+    use super::*;
+
+    #[test]
+    fn the_port_precedence_is_explicit_then_environment_then_installed_then_default() {
+        assert_eq!(pick_port(Some(1), Some(2), Some(3)), 1, "--port wins");
+        assert_eq!(
+            pick_port(None, Some(2), Some(3)),
+            2,
+            "CRTALO_SERVICE_PORT beats the installed port"
+        );
+        assert_eq!(
+            pick_port(None, None, Some(3)),
+            3,
+            "the installed port beats the default"
+        );
+        assert_eq!(pick_port(None, None, None), DEFAULT_EXTERNAL_PORT);
+    }
+
+    #[test]
+    fn the_environment_port_is_read_and_invalid_values_are_refused_by_name() {
+        assert_eq!(service_port_from(None), Ok(None));
+        assert_eq!(
+            service_port_from(Some("  ")),
+            Ok(None),
+            "blank means no override"
+        );
+        assert_eq!(service_port_from(Some("7395")), Ok(Some(7395)));
+        assert_eq!(service_port_from(Some(" 65535 ")), Ok(Some(65535)));
+        for bad in ["0", "65536", "-1", "seven", "7395x", "1.5"] {
+            let error = service_port_from(Some(bad)).expect_err(bad);
+            assert!(
+                error.starts_with("CRTALO_SERVICE_PORT must be a port number from 1 to 65535"),
+                "{error}"
+            );
+            assert!(
+                error.contains(&format!("{bad:?}")),
+                "the message names the value: {error}"
+            );
+        }
     }
 }

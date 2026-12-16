@@ -119,13 +119,10 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     }
 
     card = card.child(el().w_full().h(1.0).fill(p.border));
-    card = card.child(small(
-        p,
-        format!("PARTICIPANTS ({})", s.collab.peer_count()),
-    ));
+    card = card.child(small(p, format!("PARTICIPANTS ({})", s.people_count())));
 
     let mut peers_col = col().w_full().gap(6.0);
-    for peer in &s.collab.peers {
+    for peer in s.room_people() {
         peers_col = peers_col.child(peer_row(s, peer, is_host || owner, p));
     }
     card = card.child(scroll_body("share-peers-scroll", peers_col).max_h((h * 0.32).max(110.0)));
@@ -197,7 +194,18 @@ fn peer_row(s: &AppState, peer: &PeerInfo, is_host_view: bool, p: &Palette) -> E
     if ai_running {
         tags.push("AI working");
     }
-    let meta = tags.join(" · ");
+    // The owner's own row reads "<name> — Owner · You" and has no Kick: the owner cannot remove itself.
+    let owner_me = is_me && s.collab.is_owner();
+    let meta = if owner_me {
+        String::new()
+    } else {
+        tags.join(" · ")
+    };
+    let name = if owner_me {
+        format!("{} — Owner · You", peer.name)
+    } else {
+        peer.name.clone()
+    };
 
     let mut line = row()
         .key(format!("share-peer-{}", peer.id))
@@ -209,16 +217,11 @@ fn peer_row(s: &AppState, peer: &PeerInfo, is_host_view: bool, p: &Palette) -> E
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(
-                    text(peer.name.clone())
-                        .font(p.font_body())
-                        .color(p.ink)
-                        .truncate(),
-                )
+                .child(text(name).font(p.font_body()).color(p.ink).truncate())
                 .child(small(p, meta).truncate()),
         );
 
-    if is_host_view && !peer.is_host {
+    if is_host_view && !peer.is_host && !is_me {
         let pid = peer.id.clone();
         line = line.child(
             button(p, "Kick", false)
