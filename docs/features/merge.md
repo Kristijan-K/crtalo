@@ -61,6 +61,6 @@ A copy forgets its embedded base once it has been merged back. The next copy mad
 
 - **AI merge** needs an AI agent set up in Settings. Without one, the box says the AI is offline and nothing changes.
 - **Edit** changes the box's elements only; a change outside the box is refused with a message.
-- The merge is not yet shown in a live room to other people as a claimed area, and the command line does not open the review yet (`crtalo merge --review` comes later). The command line merge does work: see `crtalo merge --help`.
+- In a live room the review's claimed area is built (see "Live Share and read-only windows" above). The command line does not open the review yet (`crtalo merge --review` is not built); the command line merge itself does work: see `crtalo merge --help`.
 - The history panel does not label the merge; the undo entry is the whole merge.
 - A copy made by **Import copy** from a file without a drawing id cannot merge back three-way into that file, because the file never gets an id.

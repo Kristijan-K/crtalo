@@ -85,8 +85,8 @@ A guest whose link is paused stays read-only and retries quietly; when the owner
 
 ## Limits
 
-- Only open windows host and join. The headless service and agent chats do not take part.
-- Both sides need this version or later. A guest on an older build cannot join, and a host refuses a guest whose protocol version differs, with a "Protocol version mismatch" message.
+- Quick links are hosted and joined by open windows only; agent chats do not take part. Persistent links are hosted by the Crtalo service instead (see above), so guests can join with no window open on the owner's computer; the headless service still does not join a room as a guest.
+- A persistent link needs Crtalo 0.14.0 or later on the guest's computer; older builds refuse ticket version 2. The quick-link protocol is unchanged, so a guest on 0.13.x can still join a quick link, but merging inside a room, the reconnect review and the presence fixes need this version on both sides. A host refuses a guest whose protocol version differs, with a "Protocol version mismatch" message.
 - Connections need a network path. Direct connections work where the network lets two computers reach each other; otherwise traffic is relayed, which needs outbound connections to the relay servers.
 - Like the rest of Crtalo, Live Share is tested by hand on Linux only; macOS and Windows are unconfirmed (see [Current limitations](../limitations.md)).
 
