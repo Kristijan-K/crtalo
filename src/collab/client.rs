@@ -13,10 +13,11 @@ use crate::claims::ClaimState;
 use crate::scene::{Document, Element, KNOWN_FEATURES};
 use iroh::endpoint::Connection;
 use iroh::{Endpoint, endpoint::presets};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, RwLock, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc as tokio_mpsc;
 
 #[derive(Debug)]
@@ -146,6 +147,8 @@ fn retry_message(reason: &str) -> String {
 pub struct GuestSession {
     cmd_tx: tokio_mpsc::UnboundedSender<ClientCmd>,
     events_rx: mpsc::Receiver<ClientEvent>,
+    /// Events that `wait_for_join` read ahead of `try_recv`, oldest first. They are handed out first.
+    read_ahead: Mutex<VecDeque<ClientEvent>>,
     primary_asset_folder: Arc<RwLock<PathBuf>>,
     in_flight_assets: Arc<Mutex<HashSet<String>>>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -218,6 +221,7 @@ impl GuestSession {
         Ok(Self {
             cmd_tx,
             events_rx,
+            read_ahead: Mutex::default(),
             primary_asset_folder,
             in_flight_assets,
             thread: Some(thread),
@@ -225,7 +229,50 @@ impl GuestSession {
     }
 
     pub fn try_recv(&self) -> Option<ClientEvent> {
-        self.events_rx.try_recv().ok()
+        let ahead = self
+            .read_ahead
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pop_front();
+        ahead.or_else(|| self.events_rx.try_recv().ok())
+    }
+
+    /// Waits up to `timeout` for the room to answer the join: `Ok` once it is `Connected`, `Err` with
+    /// the reason when it is `Rejected` or the session ends first, and `Err` when nothing comes in time.
+    /// Every event read on the way, including the answer, stays queued for `try_recv`, in order, so the
+    /// window handles it exactly as if it had been read in its own frame.
+    pub fn wait_for_join(&self, timeout: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "The room did not answer within {} s. Check the link, and that the Crtalo service is running.",
+                    timeout.as_secs_f32()
+                ));
+            }
+            let event = match self.events_rx.recv_timeout(remaining) {
+                Ok(event) => event,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("The join ended before the room answered.".into());
+                }
+            };
+            let verdict = match &event {
+                ClientEvent::Connected { .. } => Some(Ok(())),
+                ClientEvent::Rejected { reason } | ClientEvent::SessionEnded { reason } => {
+                    Some(Err(reason.clone()))
+                }
+                _ => None,
+            };
+            self.read_ahead
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push_back(event);
+            if let Some(verdict) = verdict {
+                return verdict;
+            }
+        }
     }
 
     pub fn update_primary_asset_folder(&self, folder: PathBuf) {
@@ -682,5 +729,96 @@ async fn wait_or_disconnect(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::*;
+
+    /// A session with no network behind it: the test sends the events itself.
+    fn session() -> (GuestSession, mpsc::Sender<ClientEvent>) {
+        let (cmd_tx, _cmd_rx) = tokio_mpsc::unbounded_channel();
+        let (events_tx, events_rx) = mpsc::channel();
+        let guest = GuestSession {
+            cmd_tx,
+            events_rx,
+            read_ahead: Mutex::default(),
+            primary_asset_folder: Arc::new(RwLock::new(PathBuf::new())),
+            in_flight_assets: Arc::default(),
+            thread: None,
+        };
+        (guest, events_tx)
+    }
+
+    fn connected() -> ClientEvent {
+        ClientEvent::Connected {
+            peer_id: "peer".into(),
+            color_index: 0,
+            seq: 0,
+            access: AccessMode::ReadWrite,
+            read_only_reason: None,
+            snapshot: None,
+            catchup: Vec::new(),
+            peers: Vec::new(),
+            jobs: Vec::new(),
+            transport: LinkTransport::Connecting,
+        }
+    }
+
+    #[test]
+    fn a_connected_answer_ends_the_wait_and_every_event_read_on_the_way_is_kept_in_order() {
+        let (guest, events) = session();
+        events
+            .send(ClientEvent::Reconnecting {
+                reason: "first try".into(),
+            })
+            .unwrap();
+        events.send(connected()).unwrap();
+        assert_eq!(guest.wait_for_join(Duration::from_secs(5)), Ok(()));
+        assert!(matches!(
+            guest.try_recv(),
+            Some(ClientEvent::Reconnecting { .. })
+        ));
+        assert!(matches!(
+            guest.try_recv(),
+            Some(ClientEvent::Connected { .. })
+        ));
+        assert!(guest.try_recv().is_none());
+    }
+
+    #[test]
+    fn a_rejection_ends_the_wait_with_its_reason_and_the_window_still_receives_it() {
+        let (guest, events) = session();
+        events
+            .send(ClientEvent::Rejected {
+                reason: "Wrong link".into(),
+            })
+            .unwrap();
+        assert_eq!(
+            guest.wait_for_join(Duration::from_secs(5)),
+            Err("Wrong link".into())
+        );
+        assert!(matches!(
+            guest.try_recv(),
+            Some(ClientEvent::Rejected { .. })
+        ));
+    }
+
+    #[test]
+    fn silence_past_the_limit_is_a_clear_error_that_names_the_wait() {
+        let (guest, _events) = session();
+        let error = guest.wait_for_join(Duration::from_millis(30)).unwrap_err();
+        assert!(error.contains("did not answer within 0.03 s"), "{error}");
+    }
+
+    #[test]
+    fn a_session_that_closes_before_answering_says_so() {
+        let (guest, events) = session();
+        drop(events);
+        assert_eq!(
+            guest.wait_for_join(Duration::from_secs(5)).unwrap_err(),
+            "The join ended before the room answered."
+        );
     }
 }

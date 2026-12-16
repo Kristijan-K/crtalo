@@ -810,6 +810,8 @@ fn one_id(rest: &[String]) -> Result<String, String> {
 }
 
 fn execute(command: Command) -> Result<(), String> {
+    // An invalid CRTALO_SERVICE_PORT is refused here, not quietly answered from the records on disk.
+    crate::bridge::service_port_override()?;
     match running_service() {
         Some(api) => execute_on_service(&api, command),
         None => execute_direct(command),

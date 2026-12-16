@@ -813,7 +813,9 @@ impl AppState {
         }
         // The camera's cached tiles must agree with the view the document opened at.
         state.camera.snap_tile_zoom(&state.store.document.viewport);
-        if !snapshot_only && !canvas_only {
+        // A headless run (--snap, --script, ...) with a link joins too, and waits for the room to answer
+        // before its events run, so the picture shows the guest or owner window, not the empty start.
+        if !canvas_only {
             let join_link = arg_value("--join").or_else(|| {
                 std::env::args()
                     .skip(1)
@@ -821,6 +823,9 @@ impl AppState {
             });
             if let Some(link) = join_link {
                 state.join_external_link(&link, None);
+                if snapshot_only {
+                    state.wait_for_snapshot_join();
+                }
             }
         }
         // --merge <file> with --file <ours> opens straight into the review (snapshots and CLI follow-ups).

@@ -86,3 +86,13 @@ A guest whose link is paused stays read-only and retries quietly; when the owner
 - Like the rest of Crtalo, Live Share is tested by hand on Linux only; macOS and Windows are unconfirmed (see [Current limitations](../limitations.md)).
 
 See [Privacy and security](../privacy.md) for what leaves your computer, and [Current limitations](../limitations.md) for what is not finished.
+
+## Checking it by hand
+
+The pictures of the Share popover (the owner's "Live via Crtalo service" with its participants) and of a guest window can be made in a sandbox, without the real service or your data folder. Use a spare port (7395 here) and a scratch `CRTALO_HOME` for each side:
+
+1. Make a token file of 48 or more printable characters at `$HOME_SANDBOX/host/config/service-token` (mode 600), then start the sandbox service in the background: `CRTALO_HOME=…/host crtalo --serve --port 7395 --token-file …/host/config/service-token`. Check it answers with `GET /share/links` and the token.
+2. Make a copy of a drawing and create a persistent link to it on the sandbox service: `CRTALO_HOME=…/host CRTALO_SERVICE_PORT=7395 crtalo share create <copy> --edit`. Keep the `crtalo://join/…` link.
+3. Start the guest first, from its own home, holding the window open for a minute of real time: `CRTALO_HOME=…/guest crtalo --join "<link>" --script hold.json --realtime --snap guest.png --size 1200x800 --at 60`, where `hold.json` has a mark at 0 and at 60 seconds. The guest connects before the script's events run, and its picture is taken at 60 seconds.
+4. While the guest is still in the room, take the owner's picture: `CRTALO_HOME=…/host CRTALO_SERVICE_PORT=7395 crtalo --file <copy> --script open-share.json --snap owner.png --size 1200x800 --at 3`, where `open-share.json` clicks the element `share-toggle` at 1 second. The popover then lists the guest as "Direct P2P" and the owner as "You".
+5. Stop the sandbox service (kill the process started in step 1), and check nothing listens on 7395. The real service on 7332 and `~/.local/share/crtalo` are never used by this check.

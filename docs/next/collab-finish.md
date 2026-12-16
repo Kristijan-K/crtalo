@@ -53,6 +53,9 @@ two files.
 
 ## Track C: polish and test gaps
 
+**Status (2026-12-16, branch feat/polish): built; items 1–6 done.** Item 5 differs from the plan: the window's Install and Start buttons run `crtalo service install|start` through an injectable `ServiceCommand` (`src/app/share_links.rs`), and the tests use a fake for it. They do not go through `service_manager`'s `Runner` trait. Item 6 was checked by hand in a sandbox (pictures in `target/sandbox/`, see `docs/features/live-share.md`, "Checking it by hand").
+
+
 1. **"deleted by them" tag** sits above the ghost's top-left corner (outside it), never over content;
    same for other change tags.
 2. **`canvas.merge.look` captions**: each panel captioned **Before** (or "No shared history") · **Ours** ·

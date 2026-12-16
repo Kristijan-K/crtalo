@@ -319,12 +319,16 @@ pub(super) fn overlays(
                 };
                 let [x, y, rw, rh] =
                     crate::canvas_api::geometry::element_bounds(&s.store.document, e);
-                root = super::canvas::dashed_claim_box(
+                // The tag sits above the ghost's corner, outside it, so it never covers content.
+                root = super::canvas::dashed_box(
                     root,
                     &format!("merge-ghost-{}", change.id),
                     Some([x, y, x + rw.max(12.0), y + rh.max(12.0)]),
                     red,
-                    "deleted by them".into(),
+                    (
+                        "deleted by them".into(),
+                        super::canvas::TagPlace::AboveCorner,
+                    ),
                     [w, h],
                     viewport,
                 );
