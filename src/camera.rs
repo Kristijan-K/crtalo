@@ -291,15 +291,12 @@ const NAV_TIME_EXIT_MS: f32 = 16.0;
 /// How long measured pressure may idle before it is forgotten at the next live event, so a
 /// heavy scene left alone does not pin the policy to the pressured branch forever.
 const NAV_PRESSURE_IDLE: Duration = Duration::from_secs(3);
-/// How long after leaving pan-draft mode a measured (non-legacy) reason may not re-enter
-/// it for a small move. Re-entering rebuilds the overview set and leaving it rebuilds the
-/// crisp set; a creep-pause-creep pan must not pay both on every pause.
-const PAN_DRAFT_REENTRY_QUIET: Duration = Duration::from_millis(400);
-
-/// What a pan step measured about the scene it is crossing, fed to pan_draft_reason.
-/// Every field is a measurement from the tile sources or the camera, never a guess from the
-/// zoom alone: zoom enters only through the two legacy triggers, kept so the established
-/// zoomed-in behaviour (and its tests) is unchanged.
+/// What a pan step shows about the scene it is crossing, fed to pan_draft_reason.
+/// Only the two established static triggers remain: zoomed in on a big drawing, or a
+/// window covering very many crisp tiles. Measured work and pressure never draft a pan:
+/// the adaptive entry regressed panning a dense low-zoom view (10k elements at 33%
+/// spent the whole gesture on half-resolution overview tiles) and is removed, while
+/// measured pressure still steers the zoom quality policy (see record_nav_work).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PanDraftEvidence {
     /// The zoom the crisp tiles are rasterized at.
@@ -308,49 +305,16 @@ pub struct PanDraftEvidence {
     pub element_count: usize,
     /// Crisp tiles the window covers (the legacy canvas / tile_px estimate).
     pub crisp_visible_tiles: f32,
-    /// Element-instances in the currently mounted crisp slices.
-    pub mounted_elements: usize,
-    /// Element-instances the last crisp sync built for entering tiles.
-    pub last_entering_elements: usize,
-    /// Measured navigation pressure is currently high.
-    pub pressure_high: bool,
-    /// Window points the pan moved since the previous pan step.
-    pub pan_step_px: f32,
 }
 
-/// Why a pan should use overview draft tiles, if it should.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PanDraftReason {
-    /// The established static triggers: zoomed in on a big drawing, or a window covering
-    /// very many crisp tiles. These are never cooldown-blocked.
-    Legacy,
-    /// Measured work: one entering tile column built hundreds of element-instances, or the
-    /// mounted crisp set already holds thousands — the 33%-zoom case the static triggers
-    /// miss, where each world tile is huge and dense even though the zoom is low.
-    Measured,
-    /// Measured pressure is high and the pan is actually moving this step.
-    Pressure,
-}
-
-/// Decide whether a pan step belongs in overview draft mode from measured evidence. Light
-/// scenes never draft: below 50 elements nothing here fires, exactly as before.
-pub fn pan_draft_reason(ev: &PanDraftEvidence) -> Option<PanDraftReason> {
+/// Decide whether a pan step belongs in overview draft mode. Light scenes never draft:
+/// below 50 elements nothing here fires, exactly as before.
+pub fn pan_draft_reason(ev: &PanDraftEvidence) -> bool {
     if ev.element_count < 50 {
-        return None;
+        return false;
     }
-    if (ev.tile_zoom >= 2.0 && ev.element_count >= 500)
+    (ev.tile_zoom >= 2.0 && ev.element_count >= 500)
         || (ev.crisp_visible_tiles >= 32.0 && ev.element_count >= 50)
-    {
-        return Some(PanDraftReason::Legacy);
-    }
-    if ev.element_count >= 500 && (ev.last_entering_elements >= 500 || ev.mounted_elements >= 3000)
-    {
-        return Some(PanDraftReason::Measured);
-    }
-    if ev.pressure_high && ev.element_count >= 500 && ev.pan_step_px >= 24.0 {
-        return Some(PanDraftReason::Pressure);
-    }
-    None
 }
 
 /// The spacing, in world points, of the tiled dot grid at `zoom`. The floor keeps the dots
@@ -465,9 +429,8 @@ pub struct InteractiveCamera {
     last_pan_step: Cell<[f32; 2]>,
     /// EMA of pan speed in window points per second over honest (>=2 ms) intervals.
     pan_speed_ema: Cell<f32>,
-    /// When pan-draft mode last ended and where the pan was then (re-entry cooldown).
-    draft_exit_at: Cell<Option<Instant>>,
-    draft_exit_pan: Cell<[f32; 2]>,
+    // No re-entry cooldown fields: with only the static draft triggers left, a draft
+    // exit needs no quiet window before the next entry.
     /// Live window-space offset `[x, 0.0]` of the vertical snap guide line.
     snap_v_offset: Live<[f32; 2]>,
     /// Live opacity of the vertical snap guide line (`1.0` when active, `0.0` when hidden).
@@ -530,8 +493,7 @@ impl InteractiveCamera {
             last_live_at: Cell::new(None),
             last_pan_step: Cell::new([0.0, 0.0]),
             pan_speed_ema: Cell::new(0.0),
-            draft_exit_at: Cell::new(None),
-            draft_exit_pan: Cell::new([0.0, 0.0]),
+            // No draft-exit stamp: see the field note above.
             snap_v_offset: Live::new([0.0, 0.0]),
             snap_v_opacity: Live::new(0.0),
             snap_h_offset: Live::new([0.0, 0.0]),
@@ -814,28 +776,6 @@ impl InteractiveCamera {
         }
     }
 
-    /// Whether a measured (non-legacy) draft reason is cooldown-blocked right now: within
-    /// PAN_DRAFT_REENTRY_QUIET of the last draft exit, moved less than one tile screen-side
-    /// since, and not flinging (a >=128 px step overrides). Legacy reasons never call this.
-    pub fn pan_draft_cooldown_blocks(
-        &self,
-        viewport: &Viewport,
-        now: Instant,
-        tile_screen_px: f32,
-        pan_step_px: f32,
-    ) -> bool {
-        let Some(at) = self.draft_exit_at.get() else {
-            return false;
-        };
-        if now.duration_since(at) >= PAN_DRAFT_REENTRY_QUIET || pan_step_px >= 128.0 {
-            return false;
-        }
-        let exit = self.draft_exit_pan.get();
-        let dx = viewport.pan_x - exit[0];
-        let dy = viewport.pan_y - exit[1];
-        (dx * dx + dy * dy).sqrt() < tile_screen_px.max(1.0)
-    }
-
     /// Track pan step and speed for one live sync. Intervals under 2 ms (burst events and
     /// test loops calling with a fresh clock) carry no honest speed and are skipped; the
     /// step distance itself is always exact and is what directional prefetch keys on.
@@ -892,10 +832,6 @@ impl InteractiveCamera {
             return false;
         }
         self.pan_draft.set(false);
-        // Stamp the exit for the measured-reason re-entry cooldown. The live pan is the
-        // pan the draft was showing, whatever path ended it (release, settle, snap).
-        self.draft_exit_at.set(Some(Instant::now()));
-        self.draft_exit_pan.set(self.pan.get());
         self.pan_moved_at.set(None);
         self.crisp_opacity.set(1.0);
         self.overview_opacity.set(0.0);
@@ -1761,22 +1697,18 @@ mod tests {
     }
 
     #[test]
-    fn measured_evidence_drafts_the_dense_low_zoom_pan_the_static_triggers_miss() {
-        // 10k scene at 33%: the static triggers see neither zoom >= 2 nor 32 tiles, but
-        // one entering column built 1350 element-instances and the mounted set holds 6000.
+    fn only_the_static_triggers_draft_a_pan() {
+        // Regression: a 10k scene at 33% must stay crisp. The old adaptive entry
+        // drafted this exact view on measured entering work and spent the whole
+        // pan on half-resolution overview tiles (p95 26 -> 42 ms paired).
         let dense_low = PanDraftEvidence {
             tile_zoom: 0.33,
             element_count: 10_000,
             crisp_visible_tiles: 8.0,
-            mounted_elements: 6_000,
-            last_entering_elements: 1_350,
-            pressure_high: false,
-            pan_step_px: 120.0,
         };
-        assert_eq!(
-            pan_draft_reason(&dense_low),
-            Some(PanDraftReason::Measured),
-            "dense 33% pan drafts on measured work"
+        assert!(
+            !pan_draft_reason(&dense_low),
+            "dense 33% pan stays crisp without a static trigger"
         );
         // The established triggers are unchanged.
         let zoomed_in = PanDraftEvidence {
@@ -1784,48 +1716,26 @@ mod tests {
             element_count: 1_000,
             ..dense_low
         };
-        assert_eq!(pan_draft_reason(&zoomed_in), Some(PanDraftReason::Legacy));
+        assert!(pan_draft_reason(&zoomed_in));
         let wide = PanDraftEvidence {
             crisp_visible_tiles: 32.0,
             element_count: 50,
             ..dense_low
         };
-        assert_eq!(pan_draft_reason(&wide), Some(PanDraftReason::Legacy));
-        // A light scene at 100% (the thousand-element pan) never drafts on measurements.
+        assert!(pan_draft_reason(&wide));
+        // A thousand-element pan at 100% never drafts.
         let light = PanDraftEvidence {
             tile_zoom: 1.0,
             element_count: 1_000,
             crisp_visible_tiles: 6.0,
-            mounted_elements: 300,
-            last_entering_elements: 150,
-            pressure_high: false,
-            pan_step_px: 140.0,
         };
-        assert_eq!(pan_draft_reason(&light), None);
-        // Pressure alone needs motion: a pressured but stationary view stays crisp.
-        let pressured_still = PanDraftEvidence {
-            pan_step_px: 0.0,
-            pressure_high: true,
-            ..light
-        };
-        assert_eq!(pan_draft_reason(&pressured_still), None);
-        let pressured_moving = PanDraftEvidence {
-            pressure_high: true,
-            ..light
-        };
-        assert_eq!(
-            pan_draft_reason(&pressured_moving),
-            Some(PanDraftReason::Pressure)
-        );
-        // Tiny scenes never draft whatever was measured.
+        assert!(!pan_draft_reason(&light));
+        // Tiny scenes never draft.
         let tiny = PanDraftEvidence {
             element_count: 49,
-            mounted_elements: 9_999,
-            last_entering_elements: 9_999,
-            pressure_high: true,
             ..light
         };
-        assert_eq!(pan_draft_reason(&tiny), None);
+        assert!(!pan_draft_reason(&tiny));
     }
 
     #[test]
@@ -1927,29 +1837,6 @@ mod tests {
         assert_eq!(cam.pan_speed(), speed);
     }
 
-    #[test]
-    fn draft_reentry_cooldown_blocks_small_measured_reentry_only() {
-        let cam = InteractiveCamera::new();
-        let viewport = camera_viewport(100.0, 50.0, 1.0);
-        cam.snap_tile_zoom(&viewport);
-        cam.enter_pan_draft(&viewport, Instant::now());
-        assert!(cam.end_pan_draft());
-        let now = Instant::now();
-        // Same pan, small step: blocked.
-        assert!(cam.pan_draft_cooldown_blocks(&viewport, now, 508.0, 10.0));
-        // Moved a full tile since the exit: allowed.
-        let moved = camera_viewport(700.0, 50.0, 1.0);
-        assert!(!cam.pan_draft_cooldown_blocks(&moved, now, 508.0, 10.0));
-        // A fling step overrides the quiet window at the same pan.
-        assert!(!cam.pan_draft_cooldown_blocks(&viewport, now, 508.0, 200.0));
-        // And the window expires.
-        assert!(!cam.pan_draft_cooldown_blocks(
-            &viewport,
-            now + PAN_DRAFT_REENTRY_QUIET + Duration::from_millis(1),
-            508.0,
-            10.0,
-        ));
-    }
     #[test]
     fn zoom_settle_remaining_counts_down_the_delay_in_force() {
         let cam = InteractiveCamera::new();
