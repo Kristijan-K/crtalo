@@ -1,6 +1,6 @@
 # Merge drawings: design
 
-**Status: proposal (2026-12-15). Nothing built.** Sits beside Live Share
+**Status: built for 0.14.0 (2026-12-16), phases 1–5 in §11; the git merge driver (§10, phase 6) is not built.** The body below is the 2026-12-15 proposal as decided, kept as the design record; §11 is the plan as written, not a status report. Sits beside Live Share
 ([features/live-share.md](../features/live-share.md)) and persistent links
 ([persistent-share-links.md](persistent-share-links.md)).
 

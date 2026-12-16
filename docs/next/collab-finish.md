@@ -1,8 +1,8 @@
 # Finishing Live Share, persistent links and merge: design
 
-**Status: proposal (2026-12-16).** Follows [persistent-share-links.md](persistent-share-links.md) and
+**Status: built for 0.14.0 (2026-12-16); Tracks A–C below are integrated.** Follows [persistent-share-links.md](persistent-share-links.md) and
 [merge-drawings.md](merge-drawings.md), which are built on `main` (fb3d940) with the gaps listed here.
-Three tracks, split so they touch different files where possible.
+Three tracks, split so they touch different files where possible. The per-track status notes below record what was built on each branch.
 
 ## Track A: merge inside live sessions
 
