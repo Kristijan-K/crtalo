@@ -539,6 +539,38 @@ async fn run_guest(
             }
         };
 
+        // A failed write can win the race against a session-end notice the reader has already
+        // read (select! picks among ready branches at random), so read what is still queued
+        // before treating the drop as a disconnect.
+        let mut disconnected_reason = disconnected_reason;
+        if disconnected_reason.is_some() {
+            while let Ok(Some(queued)) =
+                tokio::time::timeout(Duration::from_millis(500), inbound_rx.recv()).await
+            {
+                match queued {
+                    Ok(ControlMsg::SessionEnded { reason }) if reason == LINK_PAUSED => {
+                        disconnected_reason = Some(reason);
+                        break;
+                    }
+                    Ok(ControlMsg::Kicked { reason }) | Ok(ControlMsg::SessionEnded { reason }) => {
+                        let _ = events_tx.send(ClientEvent::SessionEnded { reason });
+                        crate::ai::wake(&waker);
+                        break 'reconnect;
+                    }
+                    Ok(msg) => {
+                        if let ControlMsg::OpCommit(ref op) = msg {
+                            last_seq = Some(op.seq);
+                        }
+                        if let Some(ev) = map_inbound(msg) {
+                            let _ = events_tx.send(ev);
+                            crate::ai::wake(&waker);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+
         if let Some(reason) = disconnected_reason {
             let _ = events_tx.send(ClientEvent::Reconnecting {
                 reason: retry_message(&reason),

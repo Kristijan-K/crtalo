@@ -28,6 +28,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Fixed
 
+- **Live Share: a guest no longer misses "Host stopped sharing" on a busy computer.** The host stopped reading from a guest as soon as it sent the notice, so the guest's next cursor or heartbeat write failed and, half the time, it took that for a lost connection and kept retrying an editable session. The host now keeps the connection read until the guest has the notice (Stop sharing waits for it in the background, up to 6 s; a quit still waits at most 2 s), and a guest whose write fails reads any notice already queued before it reconnects.
+
 - **Live Share: guests receive "Host stopped sharing".** The host closed its connections before the notice had been sent, so a guest could miss it and stay on a dead session.
 - **Persistent Live Share links.** A persistent link lets guests join a drawing whenever the Crtalo service runs, with no window open. `crtalo share create|list|link|pause|resume|renew|rotate|revoke|stop-all` manages them (through the running service when it is up, so live connections end at once). Links expire unless renewed (1, 7 or 30 days; 30 by default). The service keeps one endpoint for all active links and holds each linked drawing only while someone is connected. Window sharing (quick links) is unchanged. See `docs/cli.md` and `docs/next/persistent-share-links.md`.
 
