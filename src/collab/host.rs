@@ -244,16 +244,18 @@ impl HostSession {
         );
     }
 
+    /// The host's own AI job, or (`merge`) its merge review, takes a room claim.
     pub fn request_local_ai_claim(
         &self,
         job_id: String,
         mode: AiMode,
         label: String,
         area: Area,
+        merge: bool,
     ) -> Result<RoomAiJob, String> {
         let (job, jobs) = {
             let mut room = self.room.lock().map_err(|_| "Room lock poisoned")?;
-            let job = room.request_ai_claim(HOST_PEER_ID, job_id, mode, label, area)?;
+            let job = room.request_claim(HOST_PEER_ID, job_id, mode, label, area, merge)?;
             (job, room.active_jobs())
         };
         self.broadcast_all(&ControlMsg::RoomJobUpdate(job.clone()), None);

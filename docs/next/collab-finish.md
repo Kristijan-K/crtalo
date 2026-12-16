@@ -6,6 +6,8 @@ Three tracks, split so they touch different files where possible.
 
 ## Track A: merge inside live sessions
 
+**Status (2026-12-16, `feat/live-merge`): done.** Items 1–4 are implemented and every test listed under Track A exists and passes. Not done: a picture of a second peer's window with the claim frame (no offscreen path joins a room), so the frame was checked on the merging window only. Two choices made while building it: a reconnect's review holds its claim with the name "Merging Your changes while reconnecting"; and stopping the review's job in the Jobs list cancels the review. A merge's AI box temporarily releases the review's claim and takes it again after (`reclaim_merge`), because the box's job would otherwise queue behind its own review.
+
 1. **Others see a merge in progress.** While a person reviews a merge in a quick room or a persistent
    link room (host, owner or editing guest), the review takes one room claim: an `Area::Region` that is
    the union of the review's changed areas (all hunk boxes and applied changes), labelled

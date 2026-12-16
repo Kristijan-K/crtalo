@@ -289,7 +289,8 @@ impl HostRoom {
         None
     }
 
-    /// Requests a room-wide AI claim for a host or guest AI job.
+    /// Requests a room-wide AI claim for a host or guest AI job (the tests' shorthand).
+    #[cfg(test)]
     pub fn request_ai_claim(
         &mut self,
         peer_id: &str,
@@ -297,6 +298,20 @@ impl HostRoom {
         mode: AiMode,
         label: String,
         area: Area,
+    ) -> Result<RoomAiJob, String> {
+        self.request_claim(peer_id, job_id, mode, label, area, false)
+    }
+
+    /// Requests a room-wide claim: an AI job, or (`merge`) a merge review that holds its area while the
+    /// person decides. Both queue, promote and release the same way.
+    pub fn request_claim(
+        &mut self,
+        peer_id: &str,
+        job_id: String,
+        mode: AiMode,
+        label: String,
+        area: Area,
+        merge: bool,
     ) -> Result<RoomAiJob, String> {
         let is_host = peer_id == HOST_PEER_ID;
         if !is_host && self.access != AccessMode::ReadWrite {
@@ -309,7 +324,8 @@ impl HostRoom {
             .peer(peer_id)
             .map(|p| (p.name.clone(), p.color_index))
             .unwrap_or_else(|| ("Peer".to_owned(), 0));
-        let holder = if is_host {
+        // A host's AI job is the host's own run; a host's merge is held like a peer's, under its name.
+        let holder = if is_host && !merge {
             Holder::Run {
                 session: job_id.clone(),
             }
@@ -319,6 +335,7 @@ impl HostRoom {
                 peer_name: peer_name.clone(),
                 job_id: job_id.clone(),
                 color_index,
+                merge,
             }
         };
         let claim_id = self
@@ -345,6 +362,7 @@ impl HostRoom {
             started_unix_ms: unix_now_ms(),
             preview_elements: Vec::new(),
             preview_removed: Vec::new(),
+            merge,
         };
         self.jobs.insert(job_id.clone(), job.clone());
         self.claim_to_job.insert(claim_id, job_id.clone());
@@ -475,6 +493,11 @@ impl HostRoom {
 
 fn claim_message(claim: &Claim) -> String {
     match &claim.holder {
+        Holder::RemoteAi {
+            peer_name,
+            merge: true,
+            ..
+        } => format!("{peer_name} is merging a copy there — wait for it to finish."),
         Holder::RemoteAi { peer_name, .. } => {
             format!("{peer_name}'s AI is working there — wait for it to finish.")
         }
@@ -482,7 +505,7 @@ fn claim_message(claim: &Claim) -> String {
             "Workspace {} holds this area: wait for it to finish.",
             crate::service::window_leases::short_id(job)
         ),
-        Holder::Run { .. } | Holder::Chat { .. } => {
+        Holder::Run { .. } | Holder::Chat { .. } | Holder::Merge { .. } => {
             "Host AI is working there — wait for it to finish.".to_owned()
         }
     }

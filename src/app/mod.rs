@@ -146,6 +146,8 @@ pub enum Modal {
     ConfirmDiscard,
     /// A local copy was saved while the live session continues: open it, or stay in the session.
     CopyChoice,
+    /// Cancel on a reconnect's review would drop the guest's unconfirmed edits: confirm first.
+    DiscardEdits,
     /// The Share chooser: a quick link or a persistent one.
     ShareChoice,
     /// The persistent link form: name, access, lifetime and guests.
@@ -822,6 +824,10 @@ impl AppState {
             if let Some(link) = join_link {
                 state.join_external_link(&link, None);
             }
+        }
+        // Snapshot aid (like --merge-show): File → Live connections, open at once.
+        if arg_value("--live-show").is_some() {
+            state.open_live_connections();
         }
         // --merge <file> with --file <ours> opens straight into the review (snapshots and CLI follow-ups).
         if let Some(path) = arg_value("--merge") {

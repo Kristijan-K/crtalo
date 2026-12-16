@@ -46,9 +46,13 @@ If a guest's connection drops, the guest's window says it is reconnecting and re
 
 If the host stops sharing, quits Crtalo cleanly, or removes a guest with **Kick**, that guest's session ends. The guest's window keeps the last state it synced, but it becomes **read-only**: its edits are refused, and the top bar and Share popover show "Session ended · Save a local copy to keep editing". The popover also gives the reason, "Host stopped sharing" or "Removed by host". Use **Save local copy…** to keep the drawing in a file of your own; the copy opens at once as an editable drawing, because the session has already ended. Joining another session from an ended window is refused until you have saved a local copy. The host's file keeps the changes the host's window had applied.
 
-A window that is only reconnecting after a short drop is not ended. It keeps its edits, sends them again when the connection returns, and stays editable while it waits.
+A window that is only reconnecting after a short drop is not ended. It keeps its edits and stays editable while it waits. When the connection returns, Crtalo compares the room's changes with those edits. If nothing they touch overlaps, the edits are sent again as before. If the room changed an element your edits also change, the window does not resend them blindly. It opens the merge review **Your changes while reconnecting**: the room's drawing is ours, your window's drawing is theirs, and the last state the room confirmed is the base. Apply sends the result as one change. Cancel asks **Discard N changes?** first, and then drops the unconfirmed edits.
 
 When a guest disconnects or leaves, the others see them leave the participant list. Their cursor and selection disappear with them.
+
+## Merging into a shared drawing
+
+Anyone who can edit the room can merge a drawing into it (**File → Merge drawing…**). While the review is open, every other person sees a dashed frame labelled **Merging <their title>** over the area the merge touches. Their edits inside the frame are refused with "<name> is merging a copy there — wait for it to finish." until the merge is applied or cancelled. **Apply merge** sends the result as one change and releases the frame; **Cancel** releases it and changes nothing. A merge cannot start in a view-only or ended window; the window says why. If the frame has to wait behind an AI job or another frame, the review shows **Waiting for <job>** and Apply is off until the frame runs. Stopping the frame's job in the Jobs list cancels the review.
 
 ## Sharing links
 
@@ -70,6 +74,7 @@ A link expires unless you renew it. Three days before it ends, the Share button 
 - **Can edit** or **View only**, switchable at any time;
 - **Now**, the people connected (expand it to **Kick** one), **Join log** (who joined and when) and **Last used**;
 - its end date, with **Renew**;
+- **Merge a copy…**, which opens the link's drawing in this window (as its owner, for a persistent link) and then asks which copy to merge into it, as **Merge drawing…** does;
 - **Copy link**, **Pause** or **Resume**, **Rotate** (a new secret: the old link stops working and connected guests are removed), and **Revoke**, which asks for a second press and deletes the link and its join log.
 
 At the top, **Allow persistent links** turns the feature off: every link is paused and none can be created. **Stop all** pauses every link and disconnects every guest at once; the Command Palette has **Stop all live links** too. The dialog refreshes every two seconds while it is open.

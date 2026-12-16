@@ -400,7 +400,13 @@ fn an_ai_job_result_inside_its_box_becomes_the_ai_choice_with_its_explanation() 
         steps,
         "the AI result is not committed"
     );
-    assert!(rt.state.jobs.iter().all(|j| !j.working()), "the job ended");
+    assert!(
+        rt.state
+            .jobs
+            .iter()
+            .all(|j| j.claim != claim || !j.working()),
+        "the AI job ended (the review's own claim is still held)"
+    );
 }
 
 #[test]
@@ -513,4 +519,67 @@ fn compare_opens_and_closes_beside_its_box() {
     assert_eq!(s.merge.as_ref().unwrap().compare_hunk.as_deref(), Some("1"));
     s.merge_close_compare();
     assert!(s.merge.as_ref().unwrap().compare_hunk.is_none());
+}
+
+#[test]
+fn a_merge_waits_behind_a_running_job_and_applies_when_it_runs() {
+    let (_, ours, theirs) = conflicting_pair();
+    let mut s = state();
+    s.store.document = ours;
+    // An AI job holds the whole drawing: the review's claim queues behind it.
+    let ai_claim = super::tests::start_job_in(&mut s, "ses_busy", crate::claims::Area::Whole);
+    s.begin_merge(theirs, None, false, Stage::Reviewing);
+    assert!(s.merge.is_some(), "{:?}", s.error);
+    assert!(
+        s.merge_waiting().is_some(),
+        "the review's claim waits for the AI job"
+    );
+    s.merge_choose("1", "theirs");
+    s.apply_merge(false);
+    assert!(
+        s.merge.is_some(),
+        "Apply does nothing while its claim waits"
+    );
+    assert!(s.status.starts_with("Waiting for "), "{}", s.status);
+
+    // The AI job ends: the waiting claim runs, and Apply goes through.
+    s.stop_job(ai_claim);
+    assert!(
+        s.merge_waiting().is_none(),
+        "the claim runs once the job ends"
+    );
+    s.apply_merge(false);
+    assert!(s.merge.is_none(), "{:?}", s.error);
+    assert_eq!(
+        element(&s.store.document, "r1").y,
+        300.0,
+        "theirs' move is applied"
+    );
+}
+
+#[test]
+fn an_ai_merge_on_a_box_is_not_held_up_by_the_review_own_claim() {
+    let (mut s, _) = reviewing();
+    assert!(
+        s.merge.as_ref().unwrap().claim.is_some(),
+        "the review holds its claim while it is open"
+    );
+    s.merge_ai_hunk("1");
+    // The box's AI job takes the box's claim. Had the review's claim stayed, the job would queue behind
+    // it for good; it starts (here it fails, offline), and the review takes its claim back afterwards.
+    let box_job = s
+        .jobs
+        .iter()
+        .find(|j| j.holder == super::jobs::JobHolder::Run)
+        .expect("the AI merge job exists");
+    assert_ne!(
+        box_job.state,
+        super::jobs::JobState::Queued,
+        "the AI merge is not stuck behind its own review"
+    );
+    assert!(
+        s.merge.as_ref().unwrap().claim.is_some(),
+        "the review holds its claim again once the box is done"
+    );
+    assert!(s.merge_waiting().is_none());
 }

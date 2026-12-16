@@ -311,6 +311,7 @@ fn link_card(s: &AppState, r: &LinkRow, now: u64, online: bool, p: &Palette) -> 
     let now_open = links.expanded.contains(&format!("now:{id}"));
     let log_open = links.expanded.contains(&format!("log:{id}"));
     let drawing = std::path::PathBuf::from(&r.drawing);
+    let merge_drawing = drawing.clone();
 
     let mut card = col()
         .key(format!("live-row-{id}"))
@@ -482,6 +483,13 @@ fn link_card(s: &AppState, r: &LinkRow, now: u64, online: bool, p: &Palette) -> 
                 false,
                 LinkOp::Ticket(id.clone()),
             ))
+            .child(
+                button(p, "Merge a copy…", false)
+                    .key(format!("live-merge-{id}"))
+                    .on_press_tx(move |s: &mut AppState, tx| {
+                        s.merge_a_copy_into_link(tx, merge_drawing.clone())
+                    }),
+            )
             .child(if r.paused() {
                 op_button(
                     p,
