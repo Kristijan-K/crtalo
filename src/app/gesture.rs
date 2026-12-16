@@ -2083,47 +2083,24 @@ impl AppState {
 
     /// Update live camera bindings and tile sources during a pan step.
     ///
-    /// Quality is adaptive to measured work, not just the zoom: the camera keeps an EMA of
-    /// the element-instances and milliseconds each tile sync actually built (recorded below
-    /// from the tile source's own entering counters), and crossing into overview draft mode
-    /// follows crate::camera::pan_draft_reason — the legacy zoomed-in triggers, plus measured
-    /// heavy entering tiles (the dense low-zoom case: at 33% each world tile is huge, so one
-    /// entering column can build over a thousand element-instances while the static triggers
-    /// see nothing unusual), plus high measured pressure while actually moving. Crisp tiles
-    /// return on release or after PAN_SETTLE. Under sustained motion the tiles just past the
-    /// leading edge are also prepared ahead (prefetch_ahead), bounded and never mounted early.
+    /// Crossing into overview draft mode follows crate::camera::pan_draft_reason — the
+    /// two established static triggers only (zoomed in on a big drawing, or a window
+    /// covering very many crisp tiles). Measured work and pressure never draft a pan:
+    /// the adaptive entry kept a dense low-zoom pan on half-resolution overview tiles
+    /// for the whole gesture. The tile syncs below still record their work for the
+    /// zoom quality policy (see record_nav_work). Crisp tiles return on release or
+    /// after PAN_SETTLE. Under sustained motion the tiles just past the leading edge
+    /// are also prepared ahead (prefetch_ahead), bounded and never mounted early.
     fn sync_pan_live(&mut self, now: Instant, schedule_settle: bool, tx: &mut rune::Tx) {
         self.camera.sync_live(&self.store.document.viewport, now);
-        let tile_zoom = self.camera.tile_zoom();
-        let elem_count = self.tiles.element_count();
         let tile_px = self.tiles.tile_px().max(1.0);
-        let crisp_visible =
-            (self.canvas_size[0] / tile_px).ceil() * (self.canvas_size[1] / tile_px).ceil();
-        let step = self.camera.last_pan_step();
-        let step_px = (step[0] * step[0] + step[1] * step[1]).sqrt();
         let evidence = crate::camera::PanDraftEvidence {
-            tile_zoom,
-            element_count: elem_count,
-            crisp_visible_tiles: crisp_visible,
-            mounted_elements: self.tiles.mounted_element_count(),
-            last_entering_elements: self.tiles.last_entering_elements(),
-            pressure_high: self.camera.nav_pressure_high(),
-            pan_step_px: step_px,
+            tile_zoom: self.camera.tile_zoom(),
+            element_count: self.tiles.element_count(),
+            crisp_visible_tiles: (self.canvas_size[0] / tile_px).ceil()
+                * (self.canvas_size[1] / tile_px).ceil(),
         };
-        let reason = crate::camera::pan_draft_reason(&evidence);
-        // Legacy reasons enter exactly as before. Measured reasons respect the re-entry
-        // cooldown after a draft exit, so a creep-pause-creep pan cannot flap between the
-        // overview build and the crisp rebuild on every pause.
-        let want_draft = match reason {
-            Some(crate::camera::PanDraftReason::Legacy) => true,
-            Some(_) => !self.camera.pan_draft_cooldown_blocks(
-                &self.store.document.viewport,
-                now,
-                tile_px,
-                step_px,
-            ),
-            None => false,
-        };
+        let want_draft = crate::camera::pan_draft_reason(&evidence);
         if self.camera.is_pan_draft() {
             self.camera
                 .touch_pan_draft(&self.store.document.viewport, now);

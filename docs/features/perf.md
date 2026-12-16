@@ -59,11 +59,14 @@ The window itself stays cheap on a drawing with thousands of elements:
   (a pointer gesture, a style-slider drag, a replay, a preview) still takes the
   fingerprint path, so an uncommitted edit is never served stale geometry.
 - **Navigation adapts to measured work, not zoom alone.** The tile layer records how
-  many element-instances each pan/zoom sync built and how long it took. A pan over
-  dense space (including a low-zoom view whose world tiles are huge) drafts on the
-  coarse overview tiles, tiles just past the leading edge are prepared ahead of the
-  crossing, and empty tiles are remembered so oscillating over sparse space does not
-  re-query them. A pressured zoom keeps stretching the cached tiles further
+  many element-instances each pan/zoom sync built and how long it took. A pan drafts
+  on the coarse overview tiles only on the two established static triggers (zoomed
+  in on a big drawing, or a window covering very many crisp tiles): measured work
+  never drafts a pan, because drafting a dense low-zoom view spent the whole
+  gesture on half-resolution tiles. Tiles just past the leading edge are prepared
+  ahead of the crossing, and empty tiles are remembered so oscillating over sparse
+  space does not re-query them. A pressured zoom keeps stretching the cached tiles
+  further
   (a wider rebuild ratio, latched for the gesture) and rests a little longer before
   the crisp rebuild, so a wheel burst that resumes in time never pays for the rebuild
   it skipped; light scenes keep the established ratios exactly.
