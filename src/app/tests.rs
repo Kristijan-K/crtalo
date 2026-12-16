@@ -23,7 +23,6 @@ pub(crate) fn state() -> AppState {
         camera: crate::camera::InteractiveCamera::new(),
         tiles: crate::render::tiles::TileSource::new(),
         overview_tiles: crate::render::tiles::TileSource::new(),
-        next_snapshot_key: 1,
         dot_grid: std::cell::RefCell::new(crate::render::tiles::DotGrid::new()),
         display_scale: Cell::new(1.0),
         selected: Vec::new(),

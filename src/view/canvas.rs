@@ -64,9 +64,15 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
         // A Move drag draws its own elements; the tiles keep the frozen background. The
         // document the drag started from never changes, so untouched tiles keep their keys.
         let active = s.active_move_indices();
+        // A Move drag tiles its frozen drag-start document under that snapshot's unique key.
+        // Otherwise the committed document goes under its store cache key when nothing is
+        // mutating it in place (render_doc_key), so a view commit -- a zoom settle, a resize,
+        // a selection change -- reuses the spatial cache and the tile snapshot instead of
+        // re-fingerprinting every point of a 10k-element drawing. Previews draw a different
+        // document than the store's and get None (the fingerprint path) from the helper.
         let (base, doc_key) = match &active {
             Some(mv) => (mv.before, Some(mv.before_key)),
-            None => (doc, None),
+            None => (doc, s.render_doc_key()),
         };
         if active.is_some() {
             exclude = s.active_move_excludes();

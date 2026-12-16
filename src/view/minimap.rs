@@ -51,8 +51,10 @@ pub(super) fn view(
         return root;
     }
     let doc = s.drawn_document();
-    let doc_key = (!s.is_gesture_active() && std::ptr::eq(doc, &s.store.document))
-        .then_some(s.store.revision);
+    // The store cache key (identity + revision), only while the drawn document is the
+    // committed store document and nothing mutates it in place -- the same guard the tiles
+    // use. The bare revision alone collided across editors and across a same-revision swap.
+    let doc_key = s.render_doc_key();
     let cache = DocCache::cached_for_key(doc, doc_key);
     let content_bounds = content_bounds_from_cache(doc, &cache, s.scenes_layer);
     let bounds = content_bounds.unwrap_or_else(|| [0.0, 0.0, w.max(1.0), h.max(1.0)]);
