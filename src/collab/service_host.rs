@@ -234,7 +234,6 @@ struct Inner {
 
 /// The service's side of persistent links. Create one with `ServiceHost::new` inside the service's
 /// runtime and call `start`.
-
 pub struct ServiceHost {
     store: LinkStore,
     registry: Registry,
