@@ -10,12 +10,12 @@ use super::collab::CollabRole;
 use super::{AppState, Modal};
 use crate::assets::Assets;
 use crate::collab::AccessMode;
-use crate::collab::JoinTicket;
 use crate::collab::client::{Dial, GuestSession};
 use crate::collab::links::{
     Lifetime, LinkRecord, LinkState, LinkStore, ServiceApi, running_service,
 };
 use crate::collab::service_host::access_name;
+use crate::collab::{JoinTicket, PeerInfo};
 use crate::service_manager;
 use rune::{ClipboardContent, TextEdit, Tx};
 use serde_json::{Value, json};
@@ -879,6 +879,39 @@ impl AppState {
             Job::StartService
         };
         self.share_links.run(job);
+    }
+
+    /// Whether this window is in a persistent room: it owns a linked drawing, or it joined by a
+    /// persistent link. In such a room the service's own room peer is not a person.
+    pub fn in_persistent_room(&self) -> bool {
+        self.collab.owner
+            || self
+                .collab
+                .last_ticket
+                .as_deref()
+                .is_some_and(|raw| matches!(JoinTicket::decode(raw), Ok(JoinTicket::Persistent(_))))
+    }
+
+    /// The room's participants as the Share popover lists them. In a persistent room the service's
+    /// room peer (the host, but no person) is left out; a quick room lists its host as before.
+    pub fn room_people(&self) -> Vec<&PeerInfo> {
+        let persistent = self.in_persistent_room();
+        self.collab
+            .peers
+            .iter()
+            .filter(|peer| !(persistent && peer.is_host && peer.id != self.collab.my_peer_id))
+            .collect()
+    }
+
+    /// How many people are in the room: what the Live button and PARTICIPANTS count.
+    pub fn people_count(&self) -> usize {
+        if self.in_persistent_room() {
+            self.room_people()
+                .len()
+                .max(usize::from(self.collab.is_active()))
+        } else {
+            self.collab.peer_count()
+        }
     }
 
     /// Pauses or resumes persistent links as a whole. Off pauses every link and refuses new ones.

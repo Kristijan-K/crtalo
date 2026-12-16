@@ -219,10 +219,7 @@ fn live_connections(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .child(
                     small(
                         p,
-                        format!(
-                            "This window's quick link · {} connected",
-                            s.collab.peer_count()
-                        ),
+                        format!("This window's quick link · {} connected", s.people_count()),
                     )
                     .grow(1.0),
                 )

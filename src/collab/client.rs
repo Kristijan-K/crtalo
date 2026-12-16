@@ -733,6 +733,23 @@ async fn wait_or_disconnect(
 }
 
 #[cfg(test)]
+impl GuestSession {
+    /// A session with no network behind it, for window tests. It never answers, and nothing is read.
+    pub(crate) fn detached() -> Self {
+        let (cmd_tx, _cmd_rx) = tokio_mpsc::unbounded_channel();
+        let (_events_tx, events_rx) = mpsc::channel();
+        Self {
+            cmd_tx,
+            events_rx,
+            read_ahead: Mutex::default(),
+            primary_asset_folder: Arc::new(RwLock::new(PathBuf::new())),
+            in_flight_assets: Arc::default(),
+            thread: None,
+        }
+    }
+}
+
+#[cfg(test)]
 mod join_tests {
     use super::*;
 

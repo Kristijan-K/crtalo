@@ -32,6 +32,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Fixed
 
+- **Share popover in a persistent room lists people only.** The service's own room peer is no longer a participant, and "Live · N" and PARTICIPANTS count people. The owner's row reads "<name> — Owner · You" and never offers Kick. Quick rooms are unchanged.
 - **Live Share: guests receive "Host stopped sharing".** The host closed its connections before the notice had been sent, so a guest could miss it and stay on a dead session.
 - **Persistent Live Share links.** A persistent link lets guests join a drawing whenever the Crtalo service runs, with no window open. `crtalo share create|list|link|pause|resume|renew|rotate|revoke|stop-all` manages them (through the running service when it is up, so live connections end at once). Links expire unless renewed (1, 7 or 30 days; 30 by default). The service keeps one endpoint for all active links and holds each linked drawing only while someone is connected. Window sharing (quick links) is unchanged. See `docs/cli.md` and `docs/next/persistent-share-links.md`.
 - **Merge: "deleted by them" sits above the ghost's top-left corner**, outside the box, so it never covers content. Other change tags are unchanged.
