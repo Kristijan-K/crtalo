@@ -47,6 +47,8 @@ pub struct Timing {
     pub unload_after: Duration,
     /// How often a room checks for changes to save and for expiry.
     pub tick: Duration,
+    /// How often the service reads the link records again (see `ServiceHost::start`).
+    pub records_recheck: Duration,
 }
 
 impl Default for Timing {
@@ -54,6 +56,7 @@ impl Default for Timing {
         Self {
             unload_after: Duration::from_secs(120),
             tick: Duration::from_secs(1),
+            records_recheck: Duration::from_secs(15),
         }
     }
 }
@@ -231,6 +234,7 @@ struct Inner {
 
 /// The service's side of persistent links. Create one with `ServiceHost::new` inside the service's
 /// runtime and call `start`.
+
 pub struct ServiceHost {
     store: LinkStore,
     registry: Registry,
@@ -334,6 +338,18 @@ impl ServiceHost {
                     eprintln!("Crtalo service: cannot purge expired share links: {e}");
                 }
                 tokio::time::sleep(Duration::from_secs(24 * 60 * 60)).await;
+            }
+        });
+        // Records can change without the API: the window and `crtalo share` write them directly when
+        // they cannot reach the service, and a resumed or created link must then come online. Read
+        // the records again now and then, so the endpoint binds (or closes) without a restart.
+        let host = Arc::clone(self);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(host.timing.records_recheck).await;
+                if let Err(e) = host.refresh().await {
+                    eprintln!("Crtalo service: cannot read the share links: {e}");
+                }
             }
         });
         self.refresh().await

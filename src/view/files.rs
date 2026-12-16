@@ -42,7 +42,15 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
             col()
                 .grow(1.0)
                 .gap(2.0)
-                .child(small(p, if open { "OPEN" } else { "SAVE AS" }))
+                .child(small(
+                    p,
+                    match (open, d.merge_compare) {
+                        (true, Some(true)) => "COMPARE",
+                        (true, Some(false)) => "MERGE",
+                        (true, None) => "OPEN",
+                        (false, _) => "SAVE AS",
+                    },
+                ))
                 .child(title(
                     p,
                     if open {

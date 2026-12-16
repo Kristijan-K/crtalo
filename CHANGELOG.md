@@ -38,6 +38,9 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Fixed
 
+- **Persistent links written while the service runs come online.** A link created or resumed while the window or `crtalo share` could not reach the service (they then write the record directly) stayed unreachable until the service restarted. The service now reads the records again every 15 seconds.
+- **Merge drawing… refuses the open drawing.** Choosing the drawing you are merging into is refused with a message, and the dialog is headed MERGE or COMPARE instead of OPEN.
+
 - **Live Share: a guest no longer misses "Host stopped sharing" on a busy computer.** The host stopped reading from a guest as soon as it sent the notice, so the guest's next cursor or heartbeat write failed and, half the time, it took that for a lost connection and kept retrying an editable session. The host now keeps the connection read until the guest has the notice (Stop sharing waits for it in the background, up to 6 s; a quit still waits at most 2 s), and a guest whose write fails reads any notice already queued before it reconnects.
 - **Merge hashes are stable across save and load.** An element that is read back from a file drops the retired plan default fill, so an unchanged element used to hash differently in memory and on disk and merged back as a change or conflict. Lineage now hashes elements in their loaded form, so a copy saved and merged back with no edits applies nothing.
 - **A reference to a deleted table, component or style is a conflict.** When the other side deleted a table a chart reads, the merge asks instead of keeping a link to nothing; taking that side keeps the chart with the table's last rows, as deleting a table does. A component or named style that one side removed while the other side's elements still use it is a library conflict, kept by default; taking the removal detaches those elements, keeping their look.

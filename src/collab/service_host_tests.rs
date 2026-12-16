@@ -75,7 +75,11 @@ impl Fixture {
             self.store.clone(),
             self.registry.clone(),
             Arc::default(),
-            Timing { unload_after, tick },
+            Timing {
+                unload_after,
+                tick,
+                records_recheck: Duration::from_millis(200),
+            },
         )
     }
 
@@ -87,6 +91,7 @@ impl Fixture {
             Timing {
                 unload_after: Duration::from_millis(300),
                 tick: Duration::from_millis(50),
+                records_recheck: Duration::from_millis(200),
             },
         )
     }
@@ -1047,4 +1052,23 @@ fn the_failure_log_forgets_remotes_whose_window_has_passed() {
         "the single failures from a minute ago are pruned"
     );
     assert!(log.entries.contains_key(&later));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_link_written_while_the_service_runs_comes_online_without_a_restart() {
+    let fixture = Fixture::new("recheck");
+    let host = fixture.host();
+    host.start().await.unwrap();
+    assert!(host.endpoint_addr().is_none(), "no link, no endpoint");
+
+    // Written straight to the records, as the window or the CLI do when the API is out of reach.
+    let record = fixture.link(8);
+    eventually("the endpoint binds", || host.endpoint_addr().is_some()).await;
+    let mut ana = guest(&host, &record, "Ana");
+    assert!(matches!(
+        connected(&ana).await,
+        Some(ClientEvent::Connected { .. })
+    ));
+    ana.disconnect();
+    host.stop(STOP_WITHIN).await;
 }

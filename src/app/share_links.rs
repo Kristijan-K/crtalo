@@ -1577,6 +1577,7 @@ mod owner_tests {
                 Timing {
                     unload_after: Duration::from_millis(300),
                     tick: Duration::from_millis(50),
+                    records_recheck: Duration::from_millis(200),
                 },
             );
             Self {
@@ -2176,6 +2177,7 @@ mod owner_tests {
             Timing {
                 unload_after: Duration::from_millis(300),
                 tick: Duration::from_millis(50),
+                records_recheck: Duration::from_millis(200),
             },
         );
         world.runtime.block_on(successor.start()).unwrap();

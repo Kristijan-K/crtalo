@@ -648,3 +648,36 @@ fn several_drawings_are_reviewed_one_after_another_and_cancel_stops_the_queue() 
 fn element_or_none<'a>(doc: &'a Document, id: &str) -> Option<&'a Element> {
     doc.elements.iter().find(|e| e.id == id)
 }
+
+#[test]
+fn the_open_drawing_cannot_be_merged_into_itself() {
+    let dir = std::env::temp_dir().join(format!(
+        "crtalo-self-merge-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ours = dir.join("ours.rune-canvas.json");
+    std::fs::write(&ours, serde_json::to_string(&Document::default()).unwrap()).unwrap();
+    let mut s = state();
+    s.file = Some(ours.clone());
+    let mut rt = crate::app::tests::rt_for(s);
+    rt.update(|s, tx| s.merge_drawing(tx, false));
+    rt.state
+        .files
+        .as_mut()
+        .expect("the Merge drawing dialog opens")
+        .selected = Some(ours.clone());
+    rt.update(|s, _| s.files_add_merge_pick());
+    assert_eq!(
+        rt.state.files.as_ref().unwrap().error.as_deref(),
+        Some(super::merge_queue::MERGE_INTO_ITSELF)
+    );
+    assert!(rt.state.files.as_ref().unwrap().merge_picks.is_empty());
+    let started = rt.state.merge_from_dialog(None);
+    assert_eq!(
+        started.err().as_deref(),
+        Some(super::merge_queue::MERGE_INTO_ITSELF)
+    );
+    assert!(rt.state.merge.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

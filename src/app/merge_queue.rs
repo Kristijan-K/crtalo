@@ -8,6 +8,10 @@ use super::merge::{MergeReview, Stage};
 use crate::persistence;
 
 /// " · 2 of 3" for a drawing reviewed in a queue of several, "" for a single merge.
+/// Refused when the chosen drawing is the one the window has open.
+pub(crate) const MERGE_INTO_ITSELF: &str =
+    "That is the drawing you are merging into: choose another one.";
+
 pub(crate) fn place_label(review: &MergeReview) -> String {
     match review.position {
         Some((index, total)) => format!(" · {index} of {total}"),
@@ -16,6 +20,16 @@ pub(crate) fn place_label(review: &MergeReview) -> String {
 }
 
 impl AppState {
+    /// Whether `path` is the drawing this window has open (compared by canonical path).
+    pub(crate) fn is_open_drawing(&self, path: &std::path::Path) -> bool {
+        let Some(open) = self.file.as_ref() else {
+            return false;
+        };
+        let canon =
+            |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        canon(open) == canon(path)
+    }
+
     /// Starts the review of the first of `paths`; the rest wait in the review, in order.
     pub(crate) fn start_merge_queue(
         &mut self,
@@ -77,6 +91,9 @@ impl AppState {
                 paths.push(path);
             }
         }
+        if paths.iter().any(|p| self.is_open_drawing(p)) {
+            return Err(MERGE_INTO_ITSELF.into());
+        }
         self.start_merge_queue(paths, Stage::Analysis)
     }
 
@@ -86,10 +103,19 @@ impl AppState {
         let Some(dialog) = self.files.as_mut() else {
             return;
         };
-        let Some(path) = dialog.selected.take() else {
+        let Some(path) = dialog.selected.clone() else {
             dialog.error = Some("Choose a drawing to add.".into());
             return;
         };
+        let itself = self.is_open_drawing(&path);
+        let Some(dialog) = self.files.as_mut() else {
+            return;
+        };
+        if itself {
+            dialog.error = Some(MERGE_INTO_ITSELF.into());
+            return;
+        }
+        dialog.selected = None;
         if !dialog.merge_picks.contains(&path) {
             dialog.merge_picks.push(path);
         }
