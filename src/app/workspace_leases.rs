@@ -81,8 +81,16 @@ pub(super) fn message_for(claim: &Claim) -> String {
             "Workspace {} holds this area: a headless script is working there. Wait for it to commit, be discarded or expire, or Release its lease in the AI panel.",
             window_leases::short_id(job)
         ),
+        Holder::RemoteAi {
+            peer_name,
+            merge: true,
+            ..
+        } => format!("{peer_name} is merging a copy there — wait for it to finish."),
         Holder::RemoteAi { peer_name, .. } => {
             format!("{peer_name}'s AI is working there — wait for it to finish.")
+        }
+        Holder::Merge { name } => {
+            format!("Merging {name} is working there — finish or cancel the merge first.")
         }
         Holder::Run { .. } | Holder::Chat { .. } => GUARD_MESSAGE.to_owned(),
     }

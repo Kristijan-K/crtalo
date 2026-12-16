@@ -412,12 +412,13 @@ fn handle_peer_message(peer_id: &str, msg: ControlMsg, io: &RoomIo) {
             mode,
             label,
             area,
+            merge,
         } => {
             let res = room
                 .lock()
                 .map_err(|_| "Room unavailable".to_owned())
                 .and_then(|mut r| {
-                    let job = r.request_ai_claim(peer_id, job_id.clone(), mode, label, area)?;
+                    let job = r.request_claim(peer_id, job_id.clone(), mode, label, area, merge)?;
                     Ok((job, r.active_jobs()))
                 });
             match res {

@@ -416,6 +416,35 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         Modal::MergeStart => super::merge::start_card(body, s, p),
         Modal::DropChoice => super::merge::drop_card(body, s, p),
         Modal::ShareChoice | Modal::PersistentLink | Modal::LiveConnections => body,
+        Modal::DiscardEdits => {
+            let unconfirmed = s.merge.as_ref().and_then(|r| r.reconnect).unwrap_or(0);
+            body.child(small(p, "RECONNECTED"))
+                .child(title(
+                    p,
+                    format!(
+                        "Discard {unconfirmed} unconfirmed change{}?",
+                        if unconfirmed == 1 { "" } else { "s" }
+                    ),
+                ))
+                .child(small(
+                    p,
+                    "These edits were made while the connection was down and are not in the shared drawing yet.",
+                ))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(
+                            button(p, "Keep reviewing", false)
+                                .key("merge-discard-keep")
+                                .on_press(|s: &mut AppState| s.keep_reviewing()),
+                        )
+                        .child(
+                            button(p, format!("Discard {unconfirmed}"), true)
+                                .key("merge-discard-confirm")
+                                .on_press(|s: &mut AppState| s.discard_reconnect_edits()),
+                        ),
+                )
+        }
         Modal::CopyChoice => body
             .child(small(p, "LOCAL COPY SAVED"))
             .child(title(p, "Open the local copy?"))

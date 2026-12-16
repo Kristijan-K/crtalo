@@ -565,21 +565,7 @@ fn claim_frames(
     for remote in s.collab.remote_working_jobs() {
         let hex = crate::app::jobs::PALETTE[remote.color_index % crate::app::jobs::PALETTE_SIZE];
         let colour = rune::color::hex(hex).unwrap_or(p.accent);
-        let caption = match remote.status {
-            crate::collab::RemoteJobStatus::Queued => {
-                format!("Queued · {} · AI {}", remote.peer_name, remote.mode.name())
-            }
-            _ => {
-                let secs = now_ms.saturating_sub(remote.started_unix_ms) / 1000;
-                format!(
-                    "⟳ {} · AI {} · {}:{:02}",
-                    remote.peer_name,
-                    remote.mode.name(),
-                    secs / 60,
-                    secs % 60
-                )
-            }
-        };
+        let caption = remote_caption(remote, now_ms);
         root = dashed_claim_box(
             root,
             &format!("remote-claim-{}", remote.job_id),
@@ -591,6 +577,26 @@ fn claim_frames(
         );
     }
     root
+}
+
+/// The caption of a peer's claim: an AI job names its peer and mode; a merge review shows its own label
+/// ("Merging Ana's copy"), since the merge is what holds the area.
+fn remote_caption(remote: &crate::collab::RoomAiJob, now_ms: u64) -> String {
+    let secs = now_ms.saturating_sub(remote.started_unix_ms) / 1000;
+    match (remote.merge, remote.status) {
+        (true, crate::collab::RemoteJobStatus::Queued) => format!("Queued · {}", remote.label),
+        (true, _) => format!("⟳ {} · {}:{:02}", remote.label, secs / 60, secs % 60),
+        (false, crate::collab::RemoteJobStatus::Queued) => {
+            format!("Queued · {} · AI {}", remote.peer_name, remote.mode.name())
+        }
+        (false, _) => format!(
+            "⟳ {} · AI {} · {}:{:02}",
+            remote.peer_name,
+            remote.mode.name(),
+            secs / 60,
+            secs % 60
+        ),
+    }
 }
 
 /// Calm human presence for Live Share peers: subtle coloured selection outlines, a tiny typing

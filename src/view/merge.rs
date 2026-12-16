@@ -554,23 +554,27 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                         .on_press(|s: &mut AppState| s.merge_take_all("ours")),
                 ),
         );
-        let apply_label = if open == 0 {
-            "Apply merge".to_string()
-        } else {
-            format!("Apply and keep ours for {open} unresolved")
+        // While the review's own claim waits behind a running job, Apply says what it waits for and is off.
+        let waiting = s.merge_waiting();
+        let apply_label = match (&waiting, open) {
+            (Some(job), _) => format!("Waiting for {job}"),
+            (None, 0) => "Apply merge".to_string(),
+            (None, n) => format!("Apply and keep ours for {n} unresolved"),
         };
-        footer = footer.child(
-            button(p, apply_label, true)
-                .key("merge-apply")
-                .w_full()
-                .on_press(move |s: &mut AppState| s.apply_merge(open > 0)),
-        );
+        let apply = button(p, apply_label, waiting.is_none())
+            .key("merge-apply")
+            .w_full();
+        footer = footer.child(if waiting.is_some() {
+            apply
+        } else {
+            apply.on_press(move |s: &mut AppState| s.apply_merge(open > 0))
+        });
     }
     footer = footer.child(
         button(p, "Cancel", false)
             .key("merge-bottom-cancel")
             .w_full()
-            .on_press(|s: &mut AppState| s.cancel_merge()),
+            .on_press(|s: &mut AppState| s.request_cancel_merge()),
     );
 
     let header = col()
@@ -578,15 +582,19 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         .gap(2.0)
         .child(small(p, if review.compare { "COMPARE" } else { "MERGE" }))
         .child(
-            text(format!(
-                "{} {}",
-                if review.compare {
-                    "Comparing with"
-                } else {
-                    "Merging"
-                },
-                review.name
-            ))
+            text(if review.reconnect.is_some() {
+                review.name.clone()
+            } else {
+                format!(
+                    "{} {}",
+                    if review.compare {
+                        "Comparing with"
+                    } else {
+                        "Merging"
+                    },
+                    review.name
+                )
+            })
             .font(p.font_heading())
             .color(p.ink)
             .wrap(),

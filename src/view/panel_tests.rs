@@ -3822,6 +3822,7 @@ fn remote_ai_claim_frame_and_calm_human_presence_render_on_canvas_and_ai_panel()
         started_unix_ms: crate::collab::unix_now_ms(),
         preview_elements: Vec::new(),
         preview_removed: Vec::new(),
+        merge: false,
     });
     s.ai_panel.open = true;
     let rt = rt_sized(s, 1280.0, 800.0);

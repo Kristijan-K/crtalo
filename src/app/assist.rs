@@ -817,7 +817,13 @@ fn claim_info(claim: &crate::claims::Claim) -> crate::canvas_api::live::ClaimInf
             Holder::Chat { client, .. } => client.clone(),
             Holder::Run { .. } => "AI run".to_owned(),
             Holder::Headless { .. } => "AI chat".to_owned(),
-            Holder::RemoteAi { peer_name, .. } => format!("{peer_name}'s AI"),
+            Holder::RemoteAi {
+                peer_name,
+                merge: false,
+                ..
+            } => format!("{peer_name}'s AI"),
+            Holder::RemoteAi { peer_name, .. } => format!("{peer_name}'s merge"),
+            Holder::Merge { name } => format!("{name} merge"),
         },
         label: claim.label.clone(),
         rect: claim.area.rect().map(|[l, t, r, b]| [l, t, r - l, b - t]),

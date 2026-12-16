@@ -39,11 +39,15 @@ Pictures the other drawing uses are copied into this drawing's picture folder, a
 
 ## Live Share and read-only windows
 
-In a live session the merged drawing is sent as one change, so the other people see one edit. A window whose session has ended is read-only, so Apply is refused with the window's message ("Session ended · Save a local copy to keep editing"), and the review stays open. Save a local copy first, then merge into that copy.
+In a live session the merged drawing is sent as one change, so the other people see one edit. While the review is open it holds its area in the room: the others see a dashed frame "Merging <their title>" and their edits inside it wait until Apply or Cancel. A window that is view-only or whose session has ended cannot start a merge; the window says why. A window whose session has ended is read-only, so Apply is refused with the window's message ("Session ended · Save a local copy to keep editing"), and the review stays open. Save a local copy first, then merge into that copy.
+
+**Live connections → Merge a copy…** does the same for a persistent link: it opens the linked drawing in the window (as its owner) and asks which copy to merge in.
+
+If the connection drops and comes back while the room has changed an element your unconfirmed edits also change, the window opens **Your changes while reconnecting** instead of sending them again: the room's drawing is ours, your drawing is theirs, and the last confirmed state is the base. Cancel asks before it drops the edits.
 
 ## Copies keep where they came from
 
-**Save as** and **Save local copy** in a live session write a *copy* that remembers the drawing it came from and the state it was copied at. That is what lets a later merge tell the two apart and combine their changes instead of asking about every element. The original file is not changed by Save as. A drawing gets its id the first time it is saved.
+**Save as** and **Save local copy** in a live session write a *copy* that remembers the drawing it came from and the state it was copied at. A local copy of a live session records the room's last confirmed state as its base, not the window's own unconfirmed edits, so it merges back three-way. That is what lets a later merge tell the two apart and combine their changes instead of asking about every element. The original file is not changed by Save as. A drawing gets its id the first time it is saved.
 
 ## Limits in this version
 
