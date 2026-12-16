@@ -551,10 +551,23 @@ impl DocCache {
         };
         let len = document.elements.len();
         let version = document.version;
+        // The elements buffer identity is part of the hit: a document swapped in at the same
+        // key, length and version (a direct assignment, which no revision bump announces) was
+        // allocated while the old buffer was still alive, so its pointer differs and misses.
+        // An in-place push that reallocates misses on capacity; one that does not is the
+        // caller's contract to exclude by passing None (see above).
+        let elements_ptr = document.elements.as_ptr() as usize;
+        let elements_cap = document.elements.capacity();
         let hit = KEY_CACHED.with_borrow_mut(|entries| {
             entries
                 .iter()
-                .position(|entry| entry.key == key && entry.len == len && entry.version == version)
+                .position(|entry| {
+                    entry.key == key
+                        && entry.len == len
+                        && entry.version == version
+                        && entry.elements_ptr == elements_ptr
+                        && entry.elements_cap == elements_cap
+                })
                 .map(|at| {
                     let entry = entries.remove(at);
                     let cache = Rc::clone(&entry.cache);
@@ -576,11 +589,20 @@ impl DocCache {
                     key,
                     len,
                     version,
+                    elements_ptr,
+                    elements_cap,
                     cache: Rc::clone(&cache),
                 },
             );
         });
         cache
+    }
+
+    /// How many structural fingerprints this thread has computed (tests only): a keyed hit
+    /// must not move this count.
+    #[cfg(test)]
+    pub(crate) fn fingerprint_builds() -> usize {
+        FINGERPRINTS.with(|n| n.get())
     }
 
     /// Run f with the index for document, reusing a cached build when the document has not
@@ -677,6 +699,8 @@ struct KeyCached {
     key: u64,
     len: usize,
     version: u32,
+    elements_ptr: usize,
+    elements_cap: usize,
     cache: Rc<DocCache>,
 }
 
@@ -931,5 +955,33 @@ mod tests {
             mutated(|d| d.elements[1].markdown.as_mut().unwrap().plain = true),
             base_fp
         );
+    }
+
+    #[test]
+    fn cached_for_key_misses_a_same_key_document_swapped_at_same_len_and_version() {
+        // Two different documents with the same element count and version, built while both
+        // are alive: a direct assignment swap at the same cache key must not be served the
+        // first document's geometry.
+        let mut a = Document::default();
+        let mut ra = Element::new("rect", 0.0, 0.0);
+        (ra.x, ra.y, ra.w, ra.h) = (10.0, 20.0, 100.0, 50.0);
+        a.elements.push(ra);
+        let mut b = Document::default();
+        let mut moved = Element::new("rect", 0.0, 0.0);
+        (moved.x, moved.y, moved.w, moved.h) = (999.0, 20.0, 100.0, 50.0);
+        b.elements.push(moved);
+
+        let ca = DocCache::cached_for_key(&a, Some(4242));
+        let cb = DocCache::cached_for_key(&b, Some(4242));
+        assert!(
+            !Rc::ptr_eq(&ca, &cb),
+            "swapped document must miss the key cache"
+        );
+        assert_eq!(ca.bounds_of(0)[0], 10.0);
+        assert_eq!(cb.bounds_of(0)[0], 999.0);
+
+        // And the first document still hits its own entry afterwards.
+        let ca2 = DocCache::cached_for_key(&a, Some(4242));
+        assert!(Rc::ptr_eq(&ca, &ca2));
     }
 }

@@ -1275,9 +1275,17 @@ fn element_uses_library(element: &Element) -> bool {
 pub struct Store {
     pub document: Document,
     pub revision: u64,
+    /// Unique per Store instance, handed out by Store::new: two editors (or one editor
+    /// that opened a different drawing, resetting revision to 0) never share an identity, so a
+    /// render-cache key built from it cannot collide across a same-revision document swap.
+    identity: u64,
     undo: Vec<Document>,
     redo: Vec<Document>,
 }
+
+/// Handed out once per Store::new. A process-wide counter (not per-editor) is what makes the
+/// identity unique across editors sharing one thread's caches.
+static NEXT_STORE_IDENTITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Store {
     pub fn new(document: Document) -> Result<Self, String> {
@@ -1285,9 +1293,28 @@ impl Store {
         Ok(Self {
             document,
             revision: 0,
+            identity: NEXT_STORE_IDENTITY.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             undo: Vec::new(),
             redo: Vec::new(),
         })
+    }
+
+    /// A key identifying the document as committed right now: (identity, revision), mixed
+    /// into one word with the high bit clear (so it never collides with the high-bit snapshot
+    /// keys DocCache::cached_for_key also accepts). Every commit, undo and redo bumps revision;
+    /// replacing the whole store (open, new, a shared room's document) mints a new identity even
+    /// at the same revision. Callers must still pass None -- the structural fingerprint decides
+    /// -- whenever the document may have been mutated in place since the last commit, because no
+    /// key can see an in-place edit.
+    pub fn cache_key(&self) -> u64 {
+        let key = self
+            .identity
+            .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            .rotate_left(23)
+            ^ self.revision.wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+            ^ 0x7374_6f72_656b_6579;
+        let key = key & !(1u64 << 63);
+        if key == 0 { 1 } else { key }
     }
 
     /// Every document undo and redo can reach.
@@ -1658,6 +1685,38 @@ mod tests {
         assert!(store.document.elements.is_empty());
         assert!(store.redo());
         assert_eq!(store.document.elements.len(), 2);
+    }
+
+    #[test]
+    fn cache_key_tracks_revision_and_store_identity() {
+        let mut store = Store::new(Document::default()).unwrap();
+        let k0 = store.cache_key();
+        assert_ne!(
+            k0 & (1u64 << 63),
+            1u64 << 63,
+            "store keys keep the high bit clear"
+        );
+        assert_ne!(k0, 0);
+
+        // A commit moves the key; undo moves it again (even though undo restores the first
+        // document, its revision never returns to 0, so no stale hit is possible).
+        let mut next = Document::default();
+        next.elements.push(Element::new("rect", 10.0, 10.0));
+        assert!(store.commit(next).unwrap());
+        let k1 = store.cache_key();
+        assert_ne!(k1, k0);
+        assert!(store.undo());
+        let k2 = store.cache_key();
+        assert_ne!(k2, k1);
+        assert_ne!(k2, k0, "undo must not resurrect the pre-commit key");
+        assert!(store.redo());
+        assert_ne!(store.cache_key(), k2);
+
+        // A second store -- another editor, or the same editor after opening a different
+        // drawing (revision back at 0) -- never shares the first store's key.
+        let other = Store::new(Document::default()).unwrap();
+        assert_ne!(other.cache_key(), k0);
+        assert_ne!(other.cache_key(), 0);
     }
 
     fn token(name: &str, value: &str) -> crate::components::DesignToken {

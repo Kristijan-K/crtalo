@@ -51,10 +51,12 @@ pub(super) fn view(
         return root;
     }
     let doc = s.drawn_document();
-    let doc_key = (!s.is_gesture_active() && std::ptr::eq(doc, &s.store.document))
-        .then_some(s.store.revision);
+    // The store cache key (identity + revision), only while the drawn document is the
+    // committed store document and nothing mutates it in place -- the same guard the tiles
+    // use. The bare revision alone collided across editors and across a same-revision swap.
+    let doc_key = s.render_doc_key();
     let cache = DocCache::cached_for_key(doc, doc_key);
-    let content_bounds = content_bounds_from_cache(doc, &cache, s.scenes_layer);
+    let content_bounds = cached_content_bounds(doc, &cache, s.scenes_layer);
     let bounds = content_bounds.unwrap_or_else(|| [0.0, 0.0, w.max(1.0), h.max(1.0)]);
 
     let tf = MinimapTransform::from_bounds(bounds, [MAP_W, MAP_H], MARGIN_FRAC);
@@ -173,6 +175,94 @@ pub(crate) fn content_bounds_from_cache(
         any = true;
     }
     any.then_some([l, t, r, b])
+}
+
+/// Bounds cached by the identity of the DocCache they were read from, plus the scenes
+/// visibility they were read under. The cache object is the actual geometry: a committed,
+/// undone, hidden or replaced document arrives with a different DocCache (the doc_key that
+/// produced it is the scene cache's business), and a gesture or AI preview document arrives
+/// with its own. Holding the Rc in the entry keeps its address ours alone, so a later cache
+/// can never recycle the address and hit a stale entry. The elements allocation and length
+/// are in the key too, so the same cache paired with a different element list (a preview
+/// built over another document) recomputes.
+struct BoundsKey {
+    cache: usize,
+    elements: usize,
+    len: usize,
+    scenes_on: bool,
+}
+
+struct CachedBounds {
+    key: BoundsKey,
+    // Held so the cache object's address cannot be recycled by a later cache while this
+    // entry lives; never read directly.
+    #[allow(dead_code)]
+    cache: std::rc::Rc<DocCache>,
+    bounds: Option<[f32; 4]>,
+}
+
+thread_local! {
+    static BOUNDS_CACHE: std::cell::RefCell<Vec<CachedBounds>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+const BOUNDS_CACHE_SLOTS: usize = 4;
+
+#[cfg(test)]
+thread_local! {
+    static BOUNDS_COMPUTATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The union of painted bounds for the visible elements, reused while the DocCache and the
+/// scenes visibility are the ones it was computed from.
+fn cached_content_bounds(
+    doc: &Document,
+    cache: &std::rc::Rc<DocCache>,
+    scenes_on: bool,
+) -> Option<[f32; 4]> {
+    let key = BoundsKey {
+        cache: std::rc::Rc::as_ptr(cache) as usize,
+        elements: doc.elements.as_ptr() as usize,
+        len: doc.elements.len(),
+        scenes_on,
+    };
+    let hit = BOUNDS_CACHE.with_borrow_mut(|entries| {
+        entries
+            .iter()
+            .position(|entry| {
+                entry.key.cache == key.cache
+                    && entry.key.elements == key.elements
+                    && entry.key.len == key.len
+                    && entry.key.scenes_on == key.scenes_on
+            })
+            .map(|at| {
+                let entry = entries.remove(at);
+                let bounds = entry.bounds;
+                entries.insert(0, entry);
+                bounds
+            })
+    });
+    if let Some(bounds) = hit {
+        // A hit whose bounds is None (nothing visible) still counts: the entry's presence,
+        // not the value, stopped the rescan for an all-hidden board too.
+        return bounds;
+    }
+    #[cfg(test)]
+    BOUNDS_COMPUTATIONS.with(|n| n.set(n.get() + 1));
+    let bounds = content_bounds_from_cache(doc, cache, scenes_on);
+    BOUNDS_CACHE.with_borrow_mut(|entries| {
+        if entries.len() >= BOUNDS_CACHE_SLOTS {
+            entries.truncate(BOUNDS_CACHE_SLOTS - 1);
+        }
+        entries.insert(
+            0,
+            CachedBounds {
+                key,
+                cache: cache.clone(),
+                bounds,
+            },
+        );
+    });
+    bounds
 }
 
 fn color_bits(c: Color) -> [u32; 4] {
@@ -639,5 +729,90 @@ mod tests {
         assert_eq!(shape.ops.len(), 2);
         let sel_color = element_color(&doc.elements[0], true, &p);
         assert_eq!(sel_color, p.accent.alpha(0.92));
+    }
+}
+
+#[cfg(test)]
+mod bounds_cache_tests {
+    use super::*;
+    use std::rc::Rc;
+
+    fn computations() -> usize {
+        BOUNDS_COMPUTATIONS.with(|n| n.get())
+    }
+
+    fn box_at(id: &str, kind: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new(kind, x, y);
+        e.id = id.to_owned();
+        e.w = 100.0;
+        e.h = 50.0;
+        e
+    }
+
+    #[test]
+    fn bounds_reuse_until_the_cache_or_scenes_visibility_changes() {
+        let mut doc = Document::default();
+        doc.elements.push(box_at("a", "rect", 0.0, 0.0));
+        doc.elements.push(box_at("s", "scene", 1_000.0, 0.0));
+        let cache = Rc::new(DocCache::build(&doc));
+
+        let before = computations();
+        let off = cached_content_bounds(&doc, &cache, false);
+        let again = cached_content_bounds(&doc, &cache, false);
+        assert_eq!(off, again);
+        assert_eq!(
+            computations(),
+            before + 1,
+            "an unchanged cache reuses the union"
+        );
+
+        // Showing scenes is a different union over the same geometry: it recomputes and widens.
+        let on = cached_content_bounds(&doc, &cache, true);
+        assert_eq!(
+            computations(),
+            before + 2,
+            "scenes visibility is part of the key"
+        );
+        assert!(
+            on.unwrap()[2] > off.unwrap()[2],
+            "the scene at x=1000 joins the bounds"
+        );
+
+        // Hiding the only non-scene element arrives with a fresh DocCache (its fingerprint
+        // includes visibility): the bounds follow, and the empty result is cached too.
+        doc.elements[0].hidden = true;
+        let hidden_cache = Rc::new(DocCache::build(&doc));
+        assert_eq!(cached_content_bounds(&doc, &hidden_cache, false), None);
+        assert_eq!(computations(), before + 3);
+        assert_eq!(cached_content_bounds(&doc, &hidden_cache, false), None);
+        assert_eq!(
+            computations(),
+            before + 3,
+            "an all-hidden board does not rescan per frame"
+        );
+    }
+
+    #[test]
+    fn bounds_follow_a_moved_element_under_a_fresh_cache() {
+        // A gesture or preview document carries its own cache: moving the element and
+        // rebuilding it (what DocCache::cached does for a mutated preview) moves the bounds.
+        let mut doc = Document::default();
+        doc.elements.push(box_at("a", "rect", 0.0, 0.0));
+        let cache = Rc::new(DocCache::build(&doc));
+        let before = computations();
+        let first = cached_content_bounds(&doc, &cache, false).unwrap();
+
+        doc.elements[0].x = 5_000.0;
+        let moved = Rc::new(DocCache::build(&doc));
+        let second = cached_content_bounds(&doc, &moved, false).unwrap();
+        assert_eq!(computations(), before + 2);
+        assert!(
+            second[0] > first[0] + 4_000.0,
+            "bounds followed the move: {first:?} -> {second:?}"
+        );
+        assert!(
+            (second[2] - second[0] - (first[2] - first[0])).abs() < 0.01,
+            "same box, moved"
+        );
     }
 }

@@ -51,6 +51,29 @@ pub struct HostSession {
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
+#[cfg(test)]
+impl HostSession {
+    /// A session with no network behind it, plus the sender for its event channel, so
+    /// window tests can drive HostEvents through the real poll without a network.
+    pub(crate) fn detached_with_events(doc: Document) -> (Self, mpsc::Sender<HostEvent>) {
+        let (events_tx, events_rx) = mpsc::channel();
+        (
+            Self {
+                room: Arc::new(Mutex::new(HostRoom::new(doc, "Host".to_owned()))),
+                peers_tx: Arc::default(),
+                asset_folders: Arc::new(RwLock::new(Vec::new())),
+                primary_asset_folder: Arc::new(RwLock::new(PathBuf::new())),
+                events_rx,
+                events_tx: events_tx.clone(),
+                waker: Arc::default(),
+                shutdown_tx: None,
+                thread: None,
+            },
+            events_tx,
+        )
+    }
+}
+
 impl HostSession {
     /// Spawns the background `iroh::Endpoint` host without blocking the UI thread.
     /// Emits `HostEvent::Ready { link }` (or `HostEvent::Failed`) once bound.
@@ -231,18 +254,20 @@ impl HostSession {
         selected: Vec<String>,
         editing_text: bool,
     ) {
-        if let Ok(mut room) = self.room.lock() {
-            room.update_presence(HOST_PEER_ID, cursor, selected.clone(), editing_text);
+        let changed = self.room.lock().is_ok_and(|mut room| {
+            room.update_presence(HOST_PEER_ID, cursor, selected.clone(), editing_text)
+        });
+        if changed {
+            self.broadcast_all(
+                &ControlMsg::PeerPresence {
+                    peer_id: HOST_PEER_ID.to_owned(),
+                    cursor,
+                    selected,
+                    editing_text,
+                },
+                None,
+            );
         }
-        self.broadcast_all(
-            &ControlMsg::PeerPresence {
-                peer_id: HOST_PEER_ID.to_owned(),
-                cursor,
-                selected,
-                editing_text,
-            },
-            None,
-        );
     }
 
     /// The host's own AI job, or (`merge`) its merge review, takes a room claim.

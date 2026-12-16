@@ -17,14 +17,38 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod presence;
+
+use presence::{PresenceLive, classify_peers};
+
 const PRESENCE_INTERVAL: Duration = Duration::from_millis(60);
 const AI_PREVIEW_INTERVAL: Duration = Duration::from_millis(150);
+/// First retry delay for a missing asset whose download failed, doubling to the cap below.
+const ASSET_RETRY_BASE: Duration = Duration::from_millis(250);
+const ASSET_RETRY_MAX: Duration = Duration::from_secs(30);
+
+#[cfg(test)]
+mod traffic_tests;
 
 /// Refusal for an edit in a window whose Live Share session ended: it keeps the last synced
 /// drawing read-only until a local copy is saved. It is also the window's status while ended.
 pub const SESSION_ENDED_REFUSAL: &str = "Session ended · Save a local copy to keep editing";
 
 type SentPresence = (Option<[f32; 2]>, Vec<String>, bool, Instant);
+type PendingPresence = (Option<[f32; 2]>, Vec<String>, bool);
+
+/// One missing asset's fetch backoff: how many downloads were tried and when the next is due.
+#[derive(Clone, Copy)]
+pub struct AssetRetry {
+    pub attempts: u32,
+    pub next_at: Instant,
+}
+
+/// Bounded exponential backoff for a missing asset: 250ms, 500ms, 1s, ... capped at 30s.
+fn asset_retry_delay(attempts: u32) -> Duration {
+    let shift = attempts.saturating_sub(1).min(7);
+    (ASSET_RETRY_BASE * (1u32 << shift)).min(ASSET_RETRY_MAX)
+}
 
 pub enum CollabRole {
     Host(HostSession),
@@ -54,6 +78,19 @@ pub struct CollabState {
     /// Maps local `Job.claim` ID -> room `job_id` for AI jobs coordinated through the room.
     pub local_job_ids: HashMap<u64, String>,
     pub last_presence: Option<SentPresence>,
+    /// Latest presence sample held back by the throttle; a wake is scheduled to send it.
+    pub pending_presence: Option<PendingPresence>,
+    /// Referenced assets and folders at the last missing-asset scan.
+    pub asset_refs: HashSet<String>,
+    pub asset_folders: Vec<PathBuf>,
+    pub asset_primary_folder: PathBuf,
+    pub asset_scan_revision: Option<u64>,
+    /// Assets the last scan found missing.
+    pub asset_missing: Vec<String>,
+    /// Per-asset fetch backoff for assets still missing.
+    pub asset_retries: HashMap<String, AssetRetry>,
+    /// Join/reconnect sets this: the next missing-asset check rescans and retries at once.
+    pub asset_scan_dirty: bool,
     pub last_ai_preview: HashMap<String, Instant>,
     pub connecting: bool,
     pub disconnected_reason: Option<String>,
@@ -69,6 +106,9 @@ pub struct CollabState {
     pub copy_path: Option<PathBuf>,
     /// This window owns a linked drawing: it joined the service's room, which writes the drawing.
     pub owner: bool,
+    /// Per-peer live cursor offsets bound by the presented presence anchors. A
+    /// cursor-only poll publishes here instead of committing the view.
+    pub(crate) presence_live: PresenceLive,
 }
 
 impl CollabState {
@@ -123,12 +163,21 @@ impl CollabState {
             .collect()
     }
 
+    /// Whether remote overlays that cannot ride the live camera are on screen. A remote
+    /// AI job claim frame is laid out in screen space (dashed box and caption sized for the
+    /// window), so it still blocks live pan, zoom and rigid moves; peer cursor and selection
+    /// presence now rides the camera pan, scale and inverse-scale Lives (see presence.rs
+    /// and view/canvas.rs remote_presence) and no longer blocks them.
     pub fn has_screen_overlays(&self) -> bool {
         !self.remote_working_jobs().is_empty()
-            || self
-                .remote_peers()
-                .iter()
-                .any(|p| p.cursor.is_some() || !p.selected.is_empty())
+    }
+
+    /// Whether every remote peer cursor on screen is bound to its live anchor, so the
+    /// live camera can carry presence without a commit. False until a committed view has
+    /// built the anchors (a newly appeared cursor, or the non-tiled path).
+    pub fn presence_live_ready(&self) -> bool {
+        let peers = self.remote_peers();
+        self.presence_live.ready(&peers)
     }
 
     pub fn read_only_refusal(&self) -> Option<String> {
@@ -172,6 +221,14 @@ impl CollabState {
         self.history.clear();
         self.local_job_ids.clear();
         self.last_presence = None;
+        self.pending_presence = None;
+        self.asset_refs.clear();
+        self.asset_folders.clear();
+        self.asset_primary_folder.clear();
+        self.asset_scan_revision = None;
+        self.asset_missing.clear();
+        self.asset_retries.clear();
+        self.asset_scan_dirty = false;
         self.last_ai_preview.clear();
         self.connecting = false;
         self.disconnected_reason = None;
@@ -180,6 +237,39 @@ impl CollabState {
         self.ended = None;
         self.copy_path = None;
         self.owner = false;
+        self.presence_live.clear();
+    }
+}
+
+/// What the presence throttle decides for one sample: send it now, drop it as a repeat of
+/// the last sent sample, or hold the latest sample until the interval elapses.
+enum PresenceDecision {
+    Send,
+    Unchanged,
+    Defer(Duration),
+}
+
+fn presence_decision(
+    last: Option<&SentPresence>,
+    cursor: Option<[f32; 2]>,
+    selected: &[String],
+    editing_text: bool,
+    now: Instant,
+) -> PresenceDecision {
+    let Some((last_cursor, last_selected, last_editing, at)) = last else {
+        return PresenceDecision::Send;
+    };
+    if *last_cursor == cursor
+        && last_selected.as_slice() == selected
+        && *last_editing == editing_text
+    {
+        return PresenceDecision::Unchanged;
+    }
+    let elapsed = now.saturating_duration_since(*at);
+    if elapsed >= PRESENCE_INTERVAL {
+        PresenceDecision::Send
+    } else {
+        PresenceDecision::Defer(PRESENCE_INTERVAL - elapsed)
     }
 }
 
@@ -592,16 +682,20 @@ impl AppState {
     }
 
     /// Drains Host or Guest network events, syncs room-wide AI claims, downloads missing assets,
-    /// and sends throttled presence and live AI stroke previews.
+    /// and sends throttled presence and live AI stroke previews. Cursor-only presence updates
+    /// publish into the live anchors and return false (no view commit); every other event is
+    /// structural and returns true. Events apply in order; cursor publishes coalesce to the
+    /// latest position per peer at the end of the batch.
     pub(super) fn collab_poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
+        let mut cursor_dirty: Vec<String> = Vec::new();
         if let Some(CollabRole::Host(host)) = &self.collab.role {
             let mut events = Vec::new();
             while let Some(ev) = host.try_recv() {
                 events.push(ev);
             }
             for ev in events {
-                changed = true;
+                let mut structural = true;
                 match ev {
                     HostEvent::Ready { link } => {
                         self.collab.link = Some(link.clone());
@@ -625,6 +719,13 @@ impl AppState {
                         self.queue_or_apply_remote_op(op);
                     }
                     HostEvent::PeersChanged(peers) => {
+                        let change = classify_peers(&self.collab.peers, &peers);
+                        structural = change.structural;
+                        for id in change.cursor_dirty {
+                            if !cursor_dirty.contains(&id) {
+                                cursor_dirty.push(id);
+                            }
+                        }
                         self.collab.peers = peers;
                     }
                     HostEvent::RoomJobsChanged(jobs) => {
@@ -656,6 +757,7 @@ impl AppState {
                         self.preview_revision = None;
                     }
                 }
+                changed |= structural;
             }
         } else if let Some(CollabRole::Guest(guest)) = &self.collab.role {
             let mut events = Vec::new();
@@ -663,8 +765,7 @@ impl AppState {
                 events.push(ev);
             }
             for ev in events {
-                changed = true;
-                self.handle_guest_event(ev, tx);
+                changed |= self.handle_guest_event(ev, tx, &mut cursor_dirty);
             }
         }
 
@@ -679,18 +780,83 @@ impl AppState {
             changed = true;
         }
 
+        // Cursor-only updates publish into the live anchors and need no commit; anything
+        // structural in this batch already asked for one, and the view re-syncs anchors
+        // from the same latest peer state. Only the latest cursor per peer is published,
+        // after every event (and deferred edit) in the batch has been applied in order.
+        if self.publish_cursor_dirty(&cursor_dirty) {
+            changed = true;
+        }
+        if changed {
+            self.collab.presence_live.prune(&self.collab.peers);
+        }
+
         if self.collab.is_active() {
-            self.collab_tick_presence();
+            self.collab_tick_presence(tx);
             self.collab_tick_ai_previews();
             if self.collab.is_guest() {
                 self.collab_request_missing_assets();
+                if let Some(wait) = self.collab_asset_retry_wait() {
+                    tx.wake_after(wait);
+                }
             }
         }
 
         changed
     }
 
-    fn handle_guest_event(&mut self, ev: ClientEvent, _tx: &mut Tx) {
+    /// Publishes the latest cursor position of each dirty peer into its live anchor.
+    /// Returns true when a peer has no bound anchor yet, so the caller commits and the
+    /// view binds it (first appearance is structural and already classified as such).
+    fn publish_cursor_dirty(&mut self, dirty: &[String]) -> bool {
+        if dirty.is_empty() {
+            return false;
+        }
+        let tile_zoom = self.camera.tile_zoom();
+        let mut structural = false;
+        for peer_id in dirty {
+            if peer_id == &self.collab.my_peer_id {
+                continue;
+            }
+            let cursor = self
+                .collab
+                .peers
+                .iter()
+                .find(|p| &p.id == peer_id)
+                .and_then(|p| p.cursor);
+            let Some(cursor) = cursor else { continue };
+            if !self
+                .collab
+                .presence_live
+                .publish(peer_id, cursor, tile_zoom)
+            {
+                structural = true;
+            }
+        }
+        structural
+    }
+
+    fn handle_guest_event(
+        &mut self,
+        ev: ClientEvent,
+        _tx: &mut Tx,
+        cursor_dirty: &mut Vec<String>,
+    ) -> bool {
+        if let ClientEvent::PeerPresence {
+            peer_id,
+            cursor,
+            selected,
+            editing_text,
+        } = &ev
+        {
+            return self.apply_peer_presence(
+                peer_id,
+                *cursor,
+                selected.clone(),
+                *editing_text,
+                cursor_dirty,
+            );
+        }
         match ev {
             ClientEvent::Connected {
                 peer_id,
@@ -711,6 +877,11 @@ impl AppState {
                 self.collab.connecting = false;
                 self.collab.disconnected_reason = None;
                 self.collab.external_error = None;
+                // Fresh presence and asset discovery on this (re)connection: samples sent on
+                // the dead connection may never have arrived, so do not suppress as duplicates.
+                self.collab.last_presence = None;
+                self.collab.pending_presence = None;
+                self.collab.asset_scan_dirty = true;
                 self.collab.my_peer_id = peer_id;
                 self.collab.my_color_index = color_index;
                 self.collab.seq = seq;
@@ -804,17 +975,8 @@ impl AppState {
                 self.sync_remote_ai_claims();
                 self.rebuild_preview();
             }
-            ClientEvent::PeerPresence {
-                peer_id,
-                cursor,
-                selected,
-                editing_text,
-            } => {
-                if let Some(peer) = self.collab.peers.iter_mut().find(|p| p.id == peer_id) {
-                    peer.cursor = cursor;
-                    peer.selected = selected;
-                    peer.editing_text = editing_text;
-                }
+            ClientEvent::PeerPresence { .. } => {
+                // Handled above, before the match.
             }
             ClientEvent::TransportChanged(transport) => {
                 self.collab.transport = transport;
@@ -867,6 +1029,39 @@ impl AppState {
                 self.preview_revision = None;
             }
         }
+        true
+    }
+
+    /// Applies one PeerPresence update. Returns whether it changed anything the
+    /// committed view built (selection, typing flag, or a cursor appearing or
+    /// disappearing); a coordinates-only move just records the peer as cursor-dirty
+    /// for the poll to publish into its live anchor. A presence for an unknown peer
+    /// changes nothing.
+    fn apply_peer_presence(
+        &mut self,
+        peer_id: &str,
+        cursor: Option<[f32; 2]>,
+        selected: Vec<String>,
+        editing_text: bool,
+        cursor_dirty: &mut Vec<String>,
+    ) -> bool {
+        let Some(peer) = self.collab.peers.iter_mut().find(|p| p.id == peer_id) else {
+            return false;
+        };
+        let mut structural = peer.selected != selected || peer.editing_text != editing_text;
+        match (peer.cursor, cursor) {
+            (Some(a), Some(b)) if a != b => {
+                if !cursor_dirty.iter().any(|id| id == peer_id) {
+                    cursor_dirty.push(peer_id.to_owned());
+                }
+            }
+            (a, b) if a.is_some() != b.is_some() => structural = true,
+            _ => {}
+        }
+        peer.cursor = cursor;
+        peer.selected = selected;
+        peer.editing_text = editing_text;
+        structural
     }
 
     /// Sends again every edit the host has not acknowledged, after a reconnect. The old
@@ -1080,47 +1275,139 @@ impl AppState {
         }
     }
 
-    fn collab_request_missing_assets(&self) {
-        let Some(CollabRole::Guest(guest)) = &self.collab.role else {
+    /// Fetch assets the drawing references but this window does not have, without scanning
+    /// the folders on every poll: a scan (the filesystem stats in missing_in) runs only when
+    /// the referenced set or the folders changed since the last scan, on join/reconnect, after
+    /// a deferred op lands (it changes the document, so the revision moves), or when a failed
+    /// download's bounded backoff comes due — that scan also notices an asset that arrived
+    /// meanwhile and drops it instead of fetching it again.
+    fn collab_request_missing_assets(&mut self) {
+        if !self.collab.is_guest() {
             return;
-        };
-        for name in assets::missing_in(&self.store.document, &self.assets.folders()) {
-            guest.fetch_asset(name.to_owned());
+        }
+        let now = Instant::now();
+        let dirty = self.collab.asset_scan_dirty;
+        let primary_changed = self.assets.folder() != self.collab.asset_primary_folder.as_path();
+        let revision_changed = self.collab.asset_scan_revision != Some(self.store.revision);
+        let retry_due = self
+            .collab
+            .asset_retries
+            .values()
+            .any(|retry| retry.next_at <= now);
+        if !dirty && !primary_changed && !revision_changed && !retry_due {
+            return;
+        }
+        let folders = self.assets.folders();
+        let refs: HashSet<String> = assets::referenced(&self.store.document)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let folders_changed = folders != self.collab.asset_folders;
+        if !dirty && !folders_changed && refs == self.collab.asset_refs && !retry_due {
+            // An edit that kept the same pictures: remember the revision and stop. No stats.
+            self.collab.asset_scan_revision = Some(self.store.revision);
+            self.collab.asset_scan_dirty = false;
+            return;
+        }
+        if dirty || folders_changed {
+            self.collab.asset_retries.clear();
+        }
+        let missing: Vec<String> = assets::missing_in(&self.store.document, &folders)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        self.collab
+            .asset_retries
+            .retain(|name, _| missing.contains(name));
+        let mut due: Vec<String> = Vec::new();
+        for name in &missing {
+            let retry = self
+                .collab
+                .asset_retries
+                .entry(name.clone())
+                .or_insert(AssetRetry {
+                    attempts: 0,
+                    next_at: now,
+                });
+            if retry.next_at <= now {
+                retry.attempts = retry.attempts.saturating_add(1);
+                retry.next_at = now + asset_retry_delay(retry.attempts);
+                due.push(name.clone());
+            }
+        }
+        self.collab.asset_missing = missing;
+        self.collab.asset_refs = refs;
+        self.collab.asset_folders = folders;
+        self.collab.asset_primary_folder = self.assets.folder().to_path_buf();
+        self.collab.asset_scan_revision = Some(self.store.revision);
+        self.collab.asset_scan_dirty = false;
+        if let Some(CollabRole::Guest(guest)) = &self.collab.role {
+            for name in due {
+                guest.fetch_asset(name);
+            }
         }
     }
 
-    fn collab_tick_presence(&mut self) {
+    /// How long until the earliest missing-asset retry, so collab_poll can wake for it.
+    fn collab_asset_retry_wait(&self) -> Option<Duration> {
+        self.collab
+            .asset_retries
+            .values()
+            .map(|retry| retry.next_at)
+            .min()
+            .map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
+    fn collab_tick_presence(&mut self, tx: &mut Tx) {
         let cursor = self.cursor.map(|[sx, sy]| self.screen_to_world(sx, sy));
-        let selected = self.selected.clone();
         let editing_text = self.modal == Modal::Text;
         let now = Instant::now();
-        if let Some((lc, ls, lt, at)) = &self.collab.last_presence
-            && *lc == cursor
-            && *ls == selected
-            && *lt == editing_text
-            && now.saturating_duration_since(*at) < PRESENCE_INTERVAL
-        {
-            return;
-        }
-        if let Some((_, _, _, at)) = &self.collab.last_presence
-            && now.saturating_duration_since(*at) < PRESENCE_INTERVAL
-        {
-            return;
-        }
-        self.collab.last_presence = Some((cursor, selected.clone(), editing_text, now));
-        match &self.collab.role {
-            Some(CollabRole::Host(host)) => {
-                host.update_local_presence(cursor, selected, editing_text);
+        match presence_decision(
+            self.collab.last_presence.as_ref(),
+            cursor,
+            &self.selected,
+            editing_text,
+            now,
+        ) {
+            PresenceDecision::Unchanged => {
+                self.collab.pending_presence = None;
             }
-            Some(CollabRole::Guest(guest)) => {
-                guest.send(ControlMsg::PeerPresence {
-                    peer_id: self.collab.my_peer_id.clone(),
-                    cursor,
-                    selected,
-                    editing_text,
-                });
+            PresenceDecision::Defer(wait) => {
+                // Throttled: keep the latest sample and wake when the interval elapses, so
+                // the last sample is sent even if the pointer then stops moving. The clone
+                // is skipped while the kept sample already is this one.
+                let kept = matches!(
+                    &self.collab.pending_presence,
+                    Some((kept_cursor, kept_selected, kept_editing))
+                        if *kept_cursor == cursor
+                            && kept_selected.as_slice() == self.selected.as_slice()
+                            && *kept_editing == editing_text
+                );
+                if !kept {
+                    self.collab.pending_presence =
+                        Some((cursor, self.selected.clone(), editing_text));
+                }
+                tx.wake_after(wait);
             }
-            None => {}
+            PresenceDecision::Send => {
+                let selected = self.selected.clone();
+                self.collab.pending_presence = None;
+                self.collab.last_presence = Some((cursor, selected.clone(), editing_text, now));
+                match &self.collab.role {
+                    Some(CollabRole::Host(host)) => {
+                        host.update_local_presence(cursor, selected, editing_text);
+                    }
+                    Some(CollabRole::Guest(guest)) => {
+                        guest.send(ControlMsg::PeerPresence {
+                            peer_id: self.collab.my_peer_id.clone(),
+                            cursor,
+                            selected,
+                            editing_text,
+                        });
+                    }
+                    None => {}
+                }
+            }
         }
     }
 
@@ -1669,7 +1956,8 @@ mod tests {
                     transport: crate::collab::LinkTransport::DirectP2p,
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
         assert!(
             guest_rt
@@ -1790,7 +2078,8 @@ mod tests {
                     reason: format!("{} — retrying…", crate::collab::LINK_PAUSED),
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
         assert!(
             guest_rt.state.collab.is_ended(),
@@ -1820,7 +2109,8 @@ mod tests {
                     transport: crate::collab::LinkTransport::DirectP2p,
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
         assert!(
             !guest_rt.state.collab.is_ended(),
@@ -1850,7 +2140,8 @@ mod tests {
                     reason: crate::collab::service_host::REASON_REVOKED.to_owned(),
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
         assert_eq!(
             guest_rt.state.collab.ended.as_deref(),
@@ -1963,7 +2254,8 @@ mod tests {
                     reason: "Connection lost — retrying…".into(),
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
         assert!(!guest_rt.state.collab.is_ended(), "a drop is not an end");
         assert!(guest_rt.state.collab.read_only_refusal().is_none());
@@ -2466,7 +2758,8 @@ mod tests {
                     transport: crate::collab::LinkTransport::DirectP2p,
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
     }
 

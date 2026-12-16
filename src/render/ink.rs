@@ -20,8 +20,22 @@ use std::rc::Rc;
 /// One entry is one freehand stroke or one hand-drawn shape: its already painted, already
 /// triangulated parts in the element's own wrapper. The same entry serves every tile the element
 /// crosses, every later frame and, for a drawing that does not depend on the zoom, every zoom in
-/// its LOD tier. Sized for 1,800+ item boards across both full and coarse LOD tiers.
+/// its LOD tier. Sized for 1,800+ item boards across both full and coarse LOD tiers. The entry
+/// count alone does not bound memory (one giant stroke can triangulate to megabytes), so the
+/// estimated byte total below bounds it too; `InkCache::evict_down` keeps both under their
+/// limits by evicting least-recently-used entries in batches rather than clearing everything.
 const INK_SHAPE_LIMIT: usize = 8192;
+
+/// Most estimated ink-geometry bytes kept at once across all `INK_SHAPES` entries. Sized above
+/// what the entry limit holds for an ordinary stroke (a few KiB of triangles), so the count
+/// limit binds first on normal boards and the byte limit only reins in pathological ones.
+const INK_SHAPE_BYTES_LIMIT: usize = 48 * 1024 * 1024;
+
+/// Elements a pre-warm plan examines before it first honours an expired budget, so even a zero
+/// budget makes progress on every tick instead of spinning.
+const PREWARM_SCAN_MIN: usize = 32;
+/// Interval, in elements examined, between budget checks while a pre-warm plan scans.
+const PREWARM_SCAN_CHECK: usize = 16;
 
 /// Zoom at or below which marker and hatch fills collapse to a lightweight solid wash.
 pub(super) const FILL_LOD_ZOOM: f32 = 0.45;
@@ -179,22 +193,169 @@ fn materialize(local: &Local, parts: &[InkPart]) -> Vec<El> {
     out
 }
 
+/// One cached ink drawing and the bookkeeping its eviction needs.
+struct InkCacheEntry {
+    parts: Rc<Vec<InkPart>>,
+    /// Estimated bytes this entry owns, taken at insert time.
+    bytes: usize,
+    /// The cache clock tick of its last use: larger is more recent.
+    last_used: u64,
+}
+
+/// Ink drawings by input key, as pre-triangulated parts, bounded by entry count and estimated
+/// bytes. Recency is a per-entry tick from one monotonic clock, so a hit is O(1) and eviction
+/// is an exact least-recently-used prefix: when a bound is crossed the batch below sorts the
+/// ticks once and drops the oldest entries down to 7/8 of both bounds, leaving the rest (and
+/// the just-built entry, which the caller is about to draw) resident instead of clearing all.
+#[derive(Default)]
+struct InkCache {
+    entries: HashMap<u64, InkCacheEntry>,
+    bytes: usize,
+    clock: u64,
+}
+
+impl InkCache {
+    /// Whether `key` is resident, without refreshing its recency. Pre-warm planning peeks at
+    /// thousands of keys; touching them would pin entries nobody drew.
+    fn peek(&self, key: u64) -> bool {
+        self.entries.contains_key(&key)
+    }
+
+    /// The resident drawing under `key`, marked most-recently-used.
+    fn get_touch(&mut self, key: u64) -> Option<Rc<Vec<InkPart>>> {
+        let entry = self.entries.get_mut(&key)?;
+        self.clock = self.clock.wrapping_add(1);
+        entry.last_used = self.clock;
+        Some(entry.parts.clone())
+    }
+
+    /// Insert a freshly built drawing and evict one LRU batch if a bound was crossed.
+    fn insert_built(&mut self, key: u64, parts: Rc<Vec<InkPart>>) {
+        let bytes = estimate_parts_bytes(&parts);
+        self.clock = self.clock.wrapping_add(1);
+        let tick = self.clock;
+        if let Some(old) = self.entries.insert(
+            key,
+            InkCacheEntry {
+                parts,
+                bytes,
+                last_used: tick,
+            },
+        ) {
+            self.bytes -= old.bytes;
+        }
+        self.bytes += bytes;
+        if self.entries.len() > INK_SHAPE_LIMIT || self.bytes > INK_SHAPE_BYTES_LIMIT {
+            // The entry just built is the caller's imminent draw: never evict it in its own
+            // batch (a lone entry bigger than the whole byte budget stays until a later
+            // insert makes it the least-recently-used again).
+            self.evict_down(Some(key));
+        }
+    }
+
+    /// Drop least-recently-used entries (except `protect`) until both bounds sit at 7/8 of
+    /// their limits, so eviction runs in amortized batches instead of per insert.
+    fn evict_down(&mut self, protect: Option<u64>) {
+        let len_target = INK_SHAPE_LIMIT - INK_SHAPE_LIMIT / 8;
+        let bytes_target = INK_SHAPE_BYTES_LIMIT - INK_SHAPE_BYTES_LIMIT / 8;
+        if self.entries.len() <= len_target && self.bytes <= bytes_target {
+            return;
+        }
+        let mut order: Vec<(u64, u64)> = self
+            .entries
+            .iter()
+            .map(|(key, entry)| (entry.last_used, *key))
+            .collect();
+        order.sort_unstable();
+        for (_, key) in order {
+            if self.entries.len() <= len_target && self.bytes <= bytes_target {
+                break;
+            }
+            if Some(key) == protect {
+                continue;
+            }
+            if let Some(evicted) = self.entries.remove(&key) {
+                self.bytes = self.bytes.saturating_sub(evicted.bytes);
+            }
+        }
+    }
+
+    /// Whether pre-warming should stop here: the cache is within a small margin of a bound, so
+    /// more pre-built entries would only evict other entries (often the nearer ones just
+    /// built) instead of staying resident. Rendering still builds on demand past this point.
+    fn soft_full(&self) -> bool {
+        self.entries.len() + 64 >= INK_SHAPE_LIMIT
+            || self.bytes >= INK_SHAPE_BYTES_LIMIT - INK_SHAPE_BYTES_LIMIT / 16
+    }
+}
+
+/// Estimated bytes one cached drawing owns: its containers plus, per `Area`, the vertices,
+/// triangles and source contours the shared `Arc` holds, and per triangle soup its points.
+/// `Node` fallbacks are tree `El`s the cache cannot introspect cheaply, so they take a fixed
+/// conservative estimate; overestimating only evicts sooner, never changes the drawing.
+fn estimate_parts_bytes(parts: &[InkPart]) -> usize {
+    const ENTRY_OVERHEAD: usize = 96;
+    const AREA_OVERHEAD: usize = 96;
+    const NODE_ESTIMATE: usize = 256;
+    let mut total = ENTRY_OVERHEAD + std::mem::size_of_val(parts);
+    for part in parts {
+        match part {
+            InkPart::Direct { areas, tris, seams } => {
+                total += areas.len() * std::mem::size_of::<AreaPiece>()
+                    + seams.len() * std::mem::size_of::<SeamPiece>();
+                for piece in areas {
+                    let (verts, tris) = piece.area.triangles();
+                    total +=
+                        AREA_OVERHEAD + std::mem::size_of_val(verts) + std::mem::size_of_val(tris);
+                    for contour in piece.area.contours() {
+                        total += contour.len() * std::mem::size_of::<[f32; 2]>()
+                            + std::mem::size_of::<Vec<[f32; 2]>>();
+                    }
+                }
+                for soup in tris {
+                    total += std::mem::size_of::<TrisPiece>()
+                        + soup.points.len() * std::mem::size_of::<Point>();
+                }
+            }
+            InkPart::Node(_) => total += NODE_ESTIMATE,
+        }
+    }
+    total
+}
+
 thread_local! {
     /// Ink drawings by input key, as pre-triangulated parts. Emitting for a tile shares the
     /// `Arc`-backed `Area`s and culls off-tile pieces without redrawing or re-triangulating.
-    static INK_SHAPES: RefCell<HashMap<u64, Rc<Vec<InkPart>>>> = RefCell::default();
+    static INK_SHAPES: RefCell<InkCache> = RefCell::default();
 }
 
 #[cfg(test)]
 thread_local! {
     /// Drawings built rather than reused, so a test can prove the cache is hit.
     static INK_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Pre-warm plans created, so a test can prove planning happens once per content key.
+    static INK_PREWARM_PLANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Document elements examined while scanning for a pre-warm plan, so a test can prove no
+    /// tick ever re-scans elements an earlier tick already examined.
+    static INK_PREWARM_SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// How many ink drawings have actually been drawn since the process started. Tests only.
 #[cfg(test)]
 pub(crate) fn ink_builds() -> usize {
     INK_BUILDS.with(std::cell::Cell::get)
+}
+
+/// How many pre-warm plans have been created on this thread. Tests only.
+#[cfg(test)]
+pub(crate) fn ink_prewarm_plans() -> usize {
+    INK_PREWARM_PLANS.with(std::cell::Cell::get)
+}
+
+/// How many document elements pre-warm planning has examined on this thread. Tests only.
+#[cfg(test)]
+pub(crate) fn ink_prewarm_scanned() -> usize {
+    INK_PREWARM_SCANNED.with(std::cell::Cell::get)
 }
 
 /// The key an ink drawing is cached under: the element's own fields, the theme, the zoom and LOD
@@ -243,21 +404,31 @@ fn ink_key_parts(
     key.finish()
 }
 
-/// The cached drawing under the key, built once by the closure.
+/// The cached drawing under the key, built once by the closure. A hit refreshes the entry's
+/// recency; a miss builds, inserts, and (past a bound) evicts the least-recently-used batch.
+/// Eviction only ever drops entries that rebuild identically on their next miss, so the drawn
+/// output and the key it is stored under are exactly what they were before.
 fn cached_ink(key: u64, build: impl FnOnce() -> Vec<InkPart>) -> Rc<Vec<InkPart>> {
     INK_SHAPES.with_borrow_mut(|cache| {
-        if let Some(found) = cache.get(&key) {
-            return found.clone();
-        }
-        if cache.len() >= INK_SHAPE_LIMIT {
-            cache.clear();
+        if let Some(found) = cache.get_touch(key) {
+            return found;
         }
         #[cfg(test)]
         INK_BUILDS.with(|n| n.set(n.get() + 1));
         let built = Rc::new(build());
-        cache.insert(key, built.clone());
+        cache.insert_built(key, built.clone());
         built
     })
+}
+
+/// Whether `key` is resident, without refreshing its recency (see `InkCache::peek`).
+fn ink_cache_peek(key: u64) -> bool {
+    INK_SHAPES.with_borrow(|cache| cache.peek(key))
+}
+
+/// Whether the cache is at the margin where pre-warming stops (see `InkCache::soft_full`).
+fn ink_cache_soft_full() -> bool {
+    INK_SHAPES.with_borrow(|cache| cache.soft_full())
 }
 
 /// Whether a freehand element says enough about how it was drawn to go through the ink engine.
@@ -1002,8 +1173,206 @@ fn is_prewarmable_ink(e: &Element) -> bool {
     ) && wants_hand_shape(e)
 }
 
+/// One element a pre-warm plan intends to build: its document index, the exact `ink_key` tile
+/// rendering will look up for it, and its squared distance from the centre captured when the
+/// plan started scanning.
+#[derive(Clone, Copy)]
+struct PrewarmCandidate {
+    idx: usize,
+    key: u64,
+    dist_sq: f32,
+}
+
+/// An incremental pre-warm plan for one tile content snapshot: the nearest-first list of cold
+/// ink entries that snapshot needs, planned once and then walked within per-tick budgets.
+///
+/// Planning and building are separate phases, both resumable across ticks:
+///
+/// * Scanning examines each document element at most once, in budgeted chunks, collecting the
+///   pre-warmable elements whose exact `ink_key` is not yet resident. A later pan moves the
+///   viewport centre but never rescans: ordering stays as planned at scan start.
+/// * Sorting runs once, when the scan completes, ordering candidates nearest-first (document
+///   index breaks ties, so the order is deterministic).
+/// * Building walks the sorted candidates, skipping any that rendering warmed meanwhile
+///   (peeked by their planned key, without touching recency), and builds the rest at the exact
+///   `ink_key` rendering computes. Each tick builds at least one cold entry before honouring
+///   its budget, so a zero budget still progresses; when the cache reaches its soft cap the
+///   plan stops and reports done instead of looping over an oversize document, leaving the
+///   remaining entries to build on demand through the bounded LRU cache.
+pub(crate) struct InkPrewarmPlan {
+    /// Whether the zoom was captured. An unstarted plan over a soft-full cache reports done
+    /// without scanning at all.
+    started: bool,
+    /// The rasterization zoom the planned keys belong to, captured on the first advance.
+    zoom: f32,
+    lod: u8,
+    /// Next document element index the scan will examine.
+    scan_next: usize,
+    /// Cold candidates collected so far; sorted in place once the scan completes.
+    candidates: Vec<PrewarmCandidate>,
+    sorted: bool,
+    /// Next candidate the building phase will consider.
+    cursor: usize,
+}
+
+impl InkPrewarmPlan {
+    pub(crate) fn new() -> Self {
+        #[cfg(test)]
+        INK_PREWARM_PLANS.with(|n| n.set(n.get() + 1));
+        Self {
+            started: false,
+            zoom: 1.0,
+            lod: 0,
+            scan_next: 0,
+            candidates: Vec::new(),
+            sorted: false,
+            cursor: 0,
+        }
+    }
+
+    /// Advance planning or building within `budget`, returning `true` while more planned work
+    /// remains for a later tick. Every `true` return has made progress (scanned elements,
+    /// sorted once, or consumed at least one candidate), so polling cannot spin.
+    pub(crate) fn advance(
+        &mut self,
+        document: &crate::scene::Document,
+        center: Point,
+        theme: &Theme,
+        mine: Option<&HandProfile>,
+        zoom: f32,
+        budget: std::time::Duration,
+    ) -> bool {
+        if !self.started {
+            // A full cache has no room for pre-built entries to stay resident; report done
+            // without spending a scan. Rendering evictions may drain it later, but this
+            // snapshot's remaining entries then simply build on demand.
+            if ink_cache_soft_full() {
+                return false;
+            }
+            self.started = true;
+            self.zoom = if zoom.is_finite() && zoom > 0.0 {
+                zoom
+            } else {
+                1.0
+            };
+            self.lod = ink_lod(self.zoom);
+        }
+        let start = std::time::Instant::now();
+        let empty_doc = crate::scene::Document::default();
+        let empty_index = geometry::Index::new(&empty_doc);
+        if !self.sorted {
+            let scan_from = self.scan_next;
+            while self.scan_next < document.elements.len() {
+                let idx = self.scan_next;
+                self.scan_next += 1;
+                #[cfg(test)]
+                INK_PREWARM_SCANNED.with(|n| n.set(n.get() + 1));
+                let e = &document.elements[idx];
+                if is_prewarmable_ink(e) {
+                    let key = self.scan_key(e, &empty_index, theme, mine);
+                    if !ink_cache_peek(key) {
+                        let c = geometry::centre(e);
+                        let dx = c[0] - center[0];
+                        let dy = c[1] - center[1];
+                        let dist_sq = dx * dx + dy * dy;
+                        self.candidates.push(PrewarmCandidate {
+                            idx,
+                            key,
+                            dist_sq: if dist_sq.is_finite() {
+                                dist_sq
+                            } else {
+                                f32::MAX
+                            },
+                        });
+                    }
+                }
+                let scanned = self.scan_next - scan_from;
+                if scanned >= PREWARM_SCAN_MIN
+                    && scanned.is_multiple_of(PREWARM_SCAN_CHECK)
+                    && start.elapsed() >= budget
+                {
+                    return true;
+                }
+            }
+            self.candidates.sort_unstable_by(|a, b| {
+                a.dist_sq
+                    .total_cmp(&b.dist_sq)
+                    .then_with(|| a.idx.cmp(&b.idx))
+            });
+            self.sorted = true;
+        }
+        let mut built_any = false;
+        while self.cursor < self.candidates.len() {
+            let candidate = self.candidates[self.cursor];
+            if ink_cache_peek(candidate.key) {
+                self.cursor += 1;
+                continue;
+            }
+            if built_any && start.elapsed() >= budget {
+                return true;
+            }
+            if ink_cache_soft_full() {
+                return false;
+            }
+            let Some(e) = document.elements.get(candidate.idx) else {
+                self.cursor += 1;
+                continue;
+            };
+            let strokes = if e.kind == "freehand" {
+                geometry::paths(&empty_index, e)
+            } else {
+                Vec::new()
+            };
+            let local = super::ink_local(e, &strokes, self.zoom);
+            // Recompute the key at build time exactly as tile rendering does; it equals the
+            // planned key for the snapshot this plan was made from, and stays correct even if
+            // the document moved under the plan.
+            let key = ink_key(e, &local, theme, mine);
+            if !ink_cache_peek(key) {
+                let _ = cached_ink(key, || {
+                    if e.kind == "freehand" {
+                        freehand_parts(&local, e, theme, mine)
+                    } else {
+                        hand_shape_parts(&local, e, theme, mine)
+                    }
+                });
+            }
+            self.cursor += 1;
+            built_any = true;
+            if start.elapsed() >= budget {
+                return self.cursor < self.candidates.len() && !ink_cache_soft_full();
+            }
+        }
+        false
+    }
+
+    /// The exact `ink_key` tile rendering will look up for `e` at this plan's zoom. Zoom-free
+    /// drawings skip the local transform: `ink_local` marks them unit, draws them at zoom 1,
+    /// and their size and origin do not enter the key, so the parts key is the same word.
+    fn scan_key(
+        &self,
+        e: &Element,
+        empty_index: &geometry::Index,
+        theme: &Theme,
+        mine: Option<&HandProfile>,
+    ) -> u64 {
+        if zoom_free(e) {
+            return ink_key_parts(e, true, 1.0, self.lod, [0.0, 0.0], [0.0, 0.0], theme, mine);
+        }
+        let strokes = if e.kind == "freehand" {
+            geometry::paths(empty_index, e)
+        } else {
+            Vec::new()
+        };
+        let local = super::ink_local(e, &strokes, self.zoom);
+        ink_key(e, &local, theme, mine)
+    }
+}
+
 /// Pre-build cold `INK_SHAPES` entries nearest `center` at `zoom = 1.0` within `budget`, returning
-/// `true` if more cold ink elements remain in `document`.
+/// `true` if more cold ink elements remain in `document`. One-shot wrapper over `InkPrewarmPlan`:
+/// callers that poll on an idle tick should keep a plan instead (`TileSource::prewarm_ink` does),
+/// so planning is not repeated per tick.
 #[allow(dead_code)]
 pub(crate) fn prewarm_ink_step(
     document: &crate::scene::Document,
@@ -1017,7 +1386,7 @@ pub(crate) fn prewarm_ink_step(
 
 /// Like [`prewarm_ink_step`], warming `INK_SHAPES` for `zoom` (matching the exact `ink_key` that
 /// `render_element_into_tile_clipped` looks up at that tile zoom). Returns `true` if more cold ink
-/// elements remain.
+/// elements remain within `budget`.
 pub(crate) fn prewarm_ink_step_at_zoom(
     document: &crate::scene::Document,
     center: Point,
@@ -1026,83 +1395,7 @@ pub(crate) fn prewarm_ink_step_at_zoom(
     zoom: f32,
     budget: std::time::Duration,
 ) -> bool {
-    // Stop prewarming before we would trigger a full cache clear and thrash on giant documents.
-    if INK_SHAPES.with_borrow(|c| c.len() + 64 >= INK_SHAPE_LIMIT) {
-        return false;
-    }
-    let zoom = if zoom.is_finite() && zoom > 0.0 {
-        zoom
-    } else {
-        1.0
-    };
-    let lod = ink_lod(zoom);
-    let mut candidates: Vec<(f32, usize)> = Vec::new();
-    INK_SHAPES.with_borrow(|cache| {
-        for (idx, e) in document.elements.iter().enumerate() {
-            if !is_prewarmable_ink(e) {
-                continue;
-            }
-            if zoom_free(e) {
-                let key = ink_key_parts(e, true, 1.0, lod, [0.0, 0.0], [0.0, 0.0], theme, mine);
-                if cache.contains_key(&key) {
-                    continue;
-                }
-            }
-            let c = geometry::centre(e);
-            let dx = c[0] - center[0];
-            let dy = c[1] - center[1];
-            let dist_sq = dx * dx + dy * dy;
-            candidates.push((
-                if dist_sq.is_finite() {
-                    dist_sq
-                } else {
-                    f32::MAX
-                },
-                idx,
-            ));
-        }
-    });
-    if candidates.is_empty() {
-        return false;
-    }
-    candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-
-    let empty_doc = crate::scene::Document::default();
-    let empty_index = geometry::Index::new(&empty_doc);
-    let start = std::time::Instant::now();
-    let mut built_any = false;
-
-    for (pos, &(_, idx)) in candidates.iter().enumerate() {
-        if INK_SHAPES.with_borrow(|c| c.len() + 64 >= INK_SHAPE_LIMIT) {
-            return false;
-        }
-        let e = &document.elements[idx];
-        let strokes = if e.kind == "freehand" {
-            geometry::paths(&empty_index, e)
-        } else {
-            Vec::new()
-        };
-        let local = super::ink_local(e, &strokes, zoom);
-        let key = ink_key(e, &local, theme, mine);
-        if INK_SHAPES.with_borrow(|c| c.contains_key(&key)) {
-            continue;
-        }
-        if built_any && start.elapsed() >= budget {
-            return true;
-        }
-        let _ = cached_ink(key, || {
-            if e.kind == "freehand" {
-                freehand_parts(&local, e, theme, mine)
-            } else {
-                hand_shape_parts(&local, e, theme, mine)
-            }
-        });
-        built_any = true;
-        if start.elapsed() >= budget && pos + 1 < candidates.len() {
-            return true;
-        }
-    }
-    false
+    InkPrewarmPlan::new().advance(document, center, theme, mine, zoom, budget)
 }
 
 /// Inspect cached ink areas and triangles for a freehand element at `zoom` (with optional
@@ -1320,5 +1613,222 @@ mod hand_tests {
         };
         assert_eq!(poly(None), poly(Some(true)));
         assert_ne!(poly(Some(false)), poly(Some(true)));
+    }
+}
+
+#[cfg(test)]
+mod ink_cache_prewarm_tests {
+    use super::*;
+
+    fn freehand(id: &str, x: f32) -> Element {
+        let mut e = Element::new("freehand", x, 0.0);
+        e.id = id.into();
+        (e.w, e.h) = (50.0, 20.0);
+        e.points = vec![[0.0, 0.0], [10.0, 5.0], [20.0, 0.0]];
+        e.brush = Some(Brush::Ink);
+        e.hand = Some(Hand::Sketch);
+        e.style.stroke_width = 3.0;
+        e
+    }
+
+    /// The key tile rendering computes for `e` at `zoom`, through the shared `ink_local`.
+    fn render_key(e: &Element, zoom: f32, theme: &Theme) -> u64 {
+        let empty_doc = crate::scene::Document::default();
+        let empty_index = geometry::Index::new(&empty_doc);
+        let strokes = if e.kind == "freehand" {
+            geometry::paths(&empty_index, e)
+        } else {
+            Vec::new()
+        };
+        let local = super::super::ink_local(e, &strokes, zoom);
+        ink_key(e, &local, theme, None)
+    }
+
+    #[test]
+    fn ink_cache_evicts_lru_batch_past_entry_limit_instead_of_clearing_all() {
+        for key in 0..INK_SHAPE_LIMIT as u64 {
+            let _ = cached_ink(key, Vec::new);
+        }
+        // Refreshing the oldest entry makes it the most recently used, so the batch the next
+        // insert triggers must spare it (and keep the other 7/8) rather than clearing all.
+        let _ = cached_ink(0, || panic!("a hit must not build"));
+        let before = ink_builds();
+        let _ = cached_ink(0, || panic!("a hit must not build"));
+        assert_eq!(ink_builds(), before, "hits never rebuild");
+        let _ = cached_ink(INK_SHAPE_LIMIT as u64, Vec::new);
+        let len = INK_SHAPES.with_borrow(|cache| cache.entries.len());
+        assert_eq!(len, INK_SHAPE_LIMIT - INK_SHAPE_LIMIT / 8);
+        assert!(ink_cache_peek(0), "touched entry survives eviction");
+        assert!(
+            ink_cache_peek(INK_SHAPE_LIMIT as u64),
+            "just-built entry survives"
+        );
+        assert!(
+            !ink_cache_peek(1),
+            "least-recently-used entry is evicted first"
+        );
+    }
+
+    #[test]
+    fn ink_cache_evicts_by_estimated_bytes_before_the_entry_limit() {
+        // One entry owns ~300k soup points (~2.4 MB estimated), so the byte bound binds with
+        // only a few dozen entries resident, long before the 8192 entry limit.
+        let big_parts = || {
+            vec![InkPart::Direct {
+                areas: Vec::new(),
+                tris: vec![TrisPiece {
+                    points: vec![[0.0, 0.0]; 300_000],
+                    bounds: [0.0, 0.0, 1.0, 1.0],
+                    color: Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 1.0,
+                    },
+                }],
+                seams: Vec::new(),
+            }]
+        };
+        for key in 0..30_u64 {
+            let _ = cached_ink(10_000 + key, big_parts);
+        }
+        let (len, bytes) = INK_SHAPES.with_borrow(|cache| (cache.entries.len(), cache.bytes));
+        assert!(
+            bytes <= INK_SHAPE_BYTES_LIMIT,
+            "estimated bytes stay bounded: {bytes}"
+        );
+        assert!(
+            len < 64,
+            "byte bound binds far below the entry limit: {len}"
+        );
+        assert!(
+            bytes > INK_SHAPE_BYTES_LIMIT * 3 / 4,
+            "eviction keeps a resident batch instead of clearing to empty: {bytes}"
+        );
+        assert!(!ink_cache_peek(10_000), "oldest big entry evicted");
+        assert!(ink_cache_peek(10_029), "newest big entry kept");
+    }
+
+    #[test]
+    fn prewarm_plan_scans_once_orders_nearest_first_and_progresses_on_zero_budget() {
+        let theme = Theme::on_paper(None, true);
+        // Ordering: the first entry a zero-budget plan builds is the nearest element's.
+        let mut ordered = crate::scene::Document::default();
+        for i in 0..40 {
+            ordered
+                .elements
+                .push(freehand(&format!("plan-ord-{i}"), i as f32 * 200.0));
+        }
+        let builds0 = ink_builds();
+        let mut plan = InkPrewarmPlan::new();
+        for _ in 0..10 {
+            plan.advance(
+                &ordered,
+                [0.0, 0.0],
+                &theme,
+                None,
+                1.0,
+                std::time::Duration::ZERO,
+            );
+            if ink_builds() > builds0 {
+                break;
+            }
+        }
+        assert!(ink_builds() > builds0, "zero budget still builds");
+        assert!(
+            ink_cache_peek(render_key(&ordered.elements[0], 1.0, &theme)),
+            "nearest element built first"
+        );
+        assert!(
+            !ink_cache_peek(render_key(&ordered.elements[39], 1.0, &theme)),
+            "farthest element not built yet"
+        );
+
+        // Completeness over many zero-budget ticks, including a non-zoom-free marker fill and
+        // a hand shape (whose planned keys go through `ink_local`, exactly as rendering does).
+        let mut doc = crate::scene::Document::default();
+        for i in 0..40 {
+            doc.elements
+                .push(freehand(&format!("plan-full-{i}"), i as f32 * 200.0));
+        }
+        let mut marker = Element::new("freehand", 300.0, 80.0);
+        marker.id = "plan-marker".into();
+        (marker.w, marker.h) = (160.0, 120.0);
+        marker.points = vec![
+            [0.0, 0.0],
+            [160.0, 0.0],
+            [160.0, 120.0],
+            [0.0, 120.0],
+            [0.0, 0.0],
+        ];
+        marker.closed = true;
+        marker.brush = Some(Brush::Ink);
+        marker.hand = Some(Hand::Sketch);
+        marker.style.fill = "#ef7f27".into();
+        marker.style.fill_style = FillStyle::Marker;
+        doc.elements.push(marker);
+        let mut hand_rect = Element::new("rect", 620.0, 80.0);
+        hand_rect.id = "plan-hand-rect".into();
+        (hand_rect.w, hand_rect.h) = (160.0, 90.0);
+        hand_rect.hand = Some(Hand::Sketch);
+        hand_rect.style.fill = "#f2e8d5".into();
+        hand_rect.style.stroke = "#3a241a".into();
+        doc.elements.push(hand_rect);
+
+        let scanned0 = ink_prewarm_scanned();
+        let mut plan = InkPrewarmPlan::new();
+        let mut ticks = 0usize;
+        while plan.advance(
+            &doc,
+            [0.0, 0.0],
+            &theme,
+            None,
+            1.0,
+            std::time::Duration::ZERO,
+        ) {
+            ticks += 1;
+            assert!(ticks < 250, "zero-budget ticks must progress and terminate");
+        }
+        assert_eq!(
+            ink_prewarm_scanned() - scanned0,
+            doc.elements.len(),
+            "each element scanned exactly once across all ticks"
+        );
+        for e in &doc.elements {
+            assert!(
+                ink_cache_peek(render_key(e, 1.0, &theme)),
+                "planned key for {} is resident at its render key",
+                e.id
+            );
+        }
+    }
+
+    #[test]
+    fn prewarm_plan_stops_at_soft_cap_without_scanning_when_oversize() {
+        let theme = Theme::on_paper(None, true);
+        for key in 0..INK_SHAPE_LIMIT as u64 {
+            let _ = cached_ink(50_000 + key, Vec::new);
+        }
+        let mut doc = crate::scene::Document::default();
+        for i in 0..5 {
+            doc.elements
+                .push(freehand(&format!("plan-soft-{i}"), i as f32 * 100.0));
+        }
+        let scanned0 = ink_prewarm_scanned();
+        let builds0 = ink_builds();
+        let mut plan = InkPrewarmPlan::new();
+        assert!(
+            !plan.advance(
+                &doc,
+                [0.0, 0.0],
+                &theme,
+                None,
+                1.0,
+                std::time::Duration::from_secs(5),
+            ),
+            "oversize cache reports done immediately instead of looping"
+        );
+        assert_eq!(ink_prewarm_scanned(), scanned0, "no scan spent at the cap");
+        assert_eq!(ink_builds(), builds0, "no entry built at the cap");
     }
 }

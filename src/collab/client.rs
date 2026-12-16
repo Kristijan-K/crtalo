@@ -301,7 +301,16 @@ impl GuestSession {
         {
             return;
         }
-        let _ = self.cmd_tx.send(ClientCmd::FetchAsset(name));
+        if self
+            .cmd_tx
+            .send(ClientCmd::FetchAsset(name.clone()))
+            .is_err()
+            && let Ok(mut set) = self.in_flight_assets.lock()
+        {
+            // The command never reached the session loop: unmark the asset or no later
+            // retry could ever fetch it.
+            set.remove(&name);
+        }
     }
 
     pub fn disconnect(&mut self) {
@@ -779,6 +788,24 @@ impl GuestSession {
             thread: None,
         }
     }
+
+    /// A detached session plus the sender for its event channel, so window tests can
+    /// drive ClientEvents through the real poll without a network.
+    pub(crate) fn detached_with_events() -> (Self, mpsc::Sender<ClientEvent>) {
+        let (cmd_tx, _cmd_rx) = tokio_mpsc::unbounded_channel();
+        let (events_tx, events_rx) = mpsc::channel();
+        (
+            Self {
+                cmd_tx,
+                events_rx,
+                read_ahead: Mutex::default(),
+                primary_asset_folder: Arc::new(RwLock::new(PathBuf::new())),
+                in_flight_assets: Arc::default(),
+                thread: None,
+            },
+            events_tx,
+        )
+    }
 }
 
 #[cfg(test)]
@@ -859,6 +886,17 @@ mod join_tests {
         let (guest, _events) = session();
         let error = guest.wait_for_join(Duration::from_millis(30)).unwrap_err();
         assert!(error.contains("did not answer within 0.03 s"), "{error}");
+    }
+
+    #[test]
+    fn a_fetch_that_never_reaches_the_session_loop_is_not_stuck_in_flight() {
+        // session()'s command receiver is already dropped, so every send fails: the asset
+        // must not stay marked in flight, or no later retry could ever fetch it.
+        let (guest, _events) = session();
+        guest.fetch_asset("asset-a".into());
+        assert!(guest.in_flight_assets.lock().unwrap().is_empty());
+        guest.fetch_asset("asset-a".into());
+        assert!(guest.in_flight_assets.lock().unwrap().is_empty());
     }
 
     #[test]

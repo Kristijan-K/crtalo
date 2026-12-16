@@ -43,6 +43,8 @@ pub(crate) mod merge_tests;
 pub(crate) mod recovery;
 pub mod region;
 mod replay_bar;
+#[cfg(test)]
+pub(crate) mod scene_cache_tests;
 mod scene_edit;
 mod selection;
 mod setup;
@@ -194,8 +196,6 @@ pub struct AppState {
     pub tiles: std::rc::Rc<crate::render::tiles::TileSource>,
     /// Coarse overview tiles shown during fast or zoomed-in pans until motion settles.
     pub overview_tiles: std::rc::Rc<crate::render::tiles::TileSource>,
-    /// Monotonic id generator for immutable drag-start document snapshots (`DocCache::cached_for_key`).
-    next_snapshot_key: u64,
     /// The tiled dot grid: one cached cell, reused for every dot.
     pub dot_grid: std::cell::RefCell<crate::render::tiles::DotGrid>,
     /// The window's device scale as the last view saw it, so tiles stay a constant size in
@@ -656,7 +656,6 @@ impl AppState {
             camera: crate::camera::InteractiveCamera::new(),
             tiles: crate::render::tiles::TileSource::new(),
             overview_tiles: crate::render::tiles::TileSource::new(),
-            next_snapshot_key: 1,
             dot_grid: std::cell::RefCell::new(crate::render::tiles::DotGrid::new()),
             display_scale: Cell::new(1.0),
             selected: Vec::new(),
@@ -998,12 +997,39 @@ impl AppState {
         self.gesture.is_some()
     }
 
-    /// Allocate a unique snapshot key (high bit set so it never collides with store revisions)
-    /// for an immutable drag-start `Document` snapshot.
+    /// Allocate a unique snapshot key (high bit set so it never collides with store cache keys)
+    /// for an immutable drag-start Document snapshot. The counter is process-wide, not
+    /// per-editor: two editors on one thread must never mint the same key for different
+    /// snapshots, or the thread-local DocCache would hand one editor the other's geometry.
     pub(super) fn alloc_snapshot_key(&mut self) -> u64 {
-        let key = self.next_snapshot_key;
-        self.next_snapshot_key = self.next_snapshot_key.wrapping_add(1).max(1);
-        (1u64 << 63) | key
+        static NEXT_SNAPSHOT_KEY: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(1);
+        let key = NEXT_SNAPSHOT_KEY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        (1u64 << 63) | (key & !(1u64 << 63))
+    }
+
+    /// The key under which the tiles and the minimap may reuse the last DocCache build for
+    /// what is drawn right now, skipping the O(total points) structural fingerprint of the
+    /// whole document on every view commit. Some only while the drawn document is the
+    /// committed store document itself and nothing may be mutating it in place:
+    /// - a pointer gesture rewrites the working document as it drags (a Move drag is the
+    ///   exception the canvas handles by keying its frozen drag-start snapshot instead);
+    /// - a style slider drag mutates the selected elements in place until it commits on
+    ///   release (style_drag holds the pre-drag document);
+    /// - a replay writes successive frames into the store document.
+    ///
+    /// Previews and replay/presentation frames draw a different document than the store's, so
+    /// the pointer check excludes them (and their in-place changes) too. Commits, undo and redo
+    /// move the store revision, and opening another drawing mints a new store identity, so a
+    /// Some here can never name different committed content. None falls back to fingerprinting.
+    pub(crate) fn render_doc_key(&self) -> Option<u64> {
+        if self.gesture.is_some() || self.style_drag.is_some() || self.replay.is_some() {
+            return None;
+        }
+        if !std::ptr::eq(self.drawn_document(), &self.store.document) {
+            return None;
+        }
+        Some(self.store.cache_key())
     }
 
     /// Whether the overlays and chrome are free of anything that places itself from the live
@@ -1032,6 +1058,10 @@ impl AppState {
             // An AI job's claim frame is drawn where its area lands on screen.
             && self.working_jobs() == 0
             && !self.collab.has_screen_overlays()
+            // Peer cursors and selections ride the camera Lives, so they stay live
+            // under pan, zoom and rigid moves; this only blocks the frame until a
+            // committed view has bound their anchors.
+            && self.collab.presence_live_ready()
             // A live frame is only possible once the tiles have a snapshot to shift.
             && self.tiles.visible_range().is_some()
     }
@@ -1064,7 +1094,9 @@ impl AppState {
 
     /// Whether a zoom can be drawn by scaling the camera's cached tiles alone. Selection handles,
     /// scene badges, change outlines and the region frame have screen-space sizes read from the
-    /// zoom, so every one of them must be hidden for the deferred view to match.
+    /// zoom, so every one of them must be hidden for the deferred view to match. Peer
+    /// selection frames scale with the camera and peer cursors and typing badges
+    /// counter-scale, so presence does not block the zoom.
     pub fn can_live_only_zoom(&self) -> bool {
         self.can_live_only_pan()
             && self.selected.is_empty()
@@ -1311,13 +1343,20 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_after(wait);
     }
     // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
-    // so the view reruns and the tiles rasterize at the new zoom. See `camera::ZOOM_SETTLE`.
+    // so the view reruns and the tiles rasterize at the new zoom. See
+    // `InteractiveCamera::zoom_settle_remaining`: wake at the remaining delay in force (the
+    // pressured one included), so the settle lands even when no gesture handler armed the wake.
     let settle_now = Instant::now();
     let settled = s.tiled_view()
         && s.camera
             .settle_if_due(&s.store.document.viewport, settle_now);
     if settled {
         s.overview_tiles.clear();
+    } else if s.tiled_view()
+        && let Some(remaining) = s.camera.zoom_settle_remaining(settle_now)
+        && remaining > Duration::ZERO
+    {
+        tx.wake_after(remaining);
     }
     let pan_settled =
         s.tiled_view() && !s.is_panning_gesture() && s.camera.settle_pan_if_due(settle_now);

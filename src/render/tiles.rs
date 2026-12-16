@@ -23,8 +23,8 @@
 
 use super::{
     RenderContext, Theme, append_batched_vector_clipped, can_batch_vector, element_fingerprint,
-    is_pixels_element, paint_order, picture_pixels, picture_slot, render_element_into_tile,
-    render_element_into_tile_clipped,
+    is_pixels_element, is_wash, paint_order, picture_pixels, picture_slot,
+    render_element_into_tile, render_element_into_tile_clipped, replay_cursor,
 };
 use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
@@ -113,6 +113,16 @@ struct Prepared {
     fingerprint: u64,
 }
 
+/// One distinct picture a snapshot draws: its asset, colour swaps and raster size, and the
+/// slot key it is held under in Snapshot::pictures.
+#[derive(Clone)]
+struct ImageSlot {
+    asset: String,
+    colors: Vec<crate::scene::ColorSwap>,
+    px: u32,
+    slot: String,
+}
+
 /// A document snapshot every tile of one content generation is built from.
 ///
 /// It is replaced only when the document, theme, zoom at which tiles are rasterized, scroll,
@@ -128,6 +138,13 @@ struct Snapshot {
     exclude: HashSet<String>,
     /// Every image the document refers to, looked up once per snapshot.
     pictures: HashMap<String, Picture>,
+    /// The distinct picture slots above, with what to ask Assets for each: the fast gate
+    /// re-asks only these (never a scan of every element) to learn whether a picture that
+    /// was still decoding has landed since this snapshot was taken.
+    image_slots: Vec<ImageSlot>,
+    /// Whether the caller passed a scroll map at all (an empty one draws the same as none,
+    /// but the content word distinguishes them, so the snapshot must too).
+    scroll_given: bool,
     /// The zoom tiles are rasterized at. The camera scales them live from here.
     tile_zoom: f32,
     /// The side of one tile in that rasterized space, in points.
@@ -171,13 +188,30 @@ struct TileState {
     /// The inputs of the last `sync_content`, as one word. A commit that sends the same inputs
     /// again returns before rebuilding anything.
     last_sync_key: Option<u64>,
-    /// The `content_key` for which all eligible `INK_SHAPES` entries have been pre-warmed.
-    prewarm_done_key: Option<u64>,
+    /// The `content_key` the incremental ink pre-warm belongs to. `Some(key)` with no plan
+    /// means that snapshot is already warm (or over the ink cache's soft cap) and pre-warming
+    /// short-circuits in O(1) until the content changes.
+    prewarm_key: Option<u64>,
+    /// The in-progress pre-warm plan for `prewarm_key`, taken out while it advances so no tile
+    /// state is borrowed across a build.
+    prewarm_plan: Option<super::ink::InkPrewarmPlan>,
     visible_range: [i32; 4],
     has_range: bool,
     content_gen: u64,
     panning: bool,
     overview: bool,
+    /// Element-instances the last sync_viewport_only built for entering tiles. The gesture
+    /// layer measures pan/zoom pressure from this plus its own timing.
+    nav_entering_elements: usize,
+    /// Content generation the nav memos below belong to. Any snapshot replacement bumps
+    /// content_gen (both sync paths), which invalidates both memos at once.
+    nav_memo_gen: u64,
+    /// Tile coords proven empty for nav_memo_gen. Empty tiles have no by_tile entry, so
+    /// without this memo every boundary crossing re-queries and re-sorts them.
+    nav_empty: HashSet<(i32, i32)>,
+    /// Tile coords whose elements were already prepared by directional prefetch for
+    /// nav_memo_gen, so a continuing pan does not re-prepare the same ring every event.
+    nav_prefetched: HashSet<(i32, i32)>,
 }
 
 impl Default for TileState {
@@ -193,12 +227,17 @@ impl Default for TileState {
             snapshot: None,
             prepared: HashMap::new(),
             last_sync_key: None,
-            prewarm_done_key: None,
+            prewarm_key: None,
+            prewarm_plan: None,
             visible_range: [0; 4],
             has_range: false,
             content_gen: 0,
             panning: false,
             overview: false,
+            nav_entering_elements: 0,
+            nav_memo_gen: 0,
+            nav_empty: HashSet::new(),
+            nav_prefetched: HashSet::new(),
         }
     }
 }
@@ -285,9 +324,12 @@ impl TileSource {
         ) != state.visible_range
     }
 
-    /// Pre-build cold `INK_SHAPES` entries nearest the current viewport centre for the active
-    /// snapshot within `budget`. Returns `true` while more cold entries remain (so an idle poll
-    /// can schedule another tick), and returns `false` in O(1) once the snapshot is warm.
+    /// Advance the incremental `INK_SHAPES` pre-warm for the active snapshot within `budget`:
+    /// cold entries nearest the viewport centre captured when this content snapshot was first
+    /// planned. The plan is built once per `content_key` (scanning and sorting are budgeted
+    /// across ticks, never repeated per tick) and then walked a tick at a time. Returns `true`
+    /// while more planned work remains (so an idle poll can schedule another tick), and returns
+    /// `false` in O(1) once the snapshot is warm or the ink cache is at its soft cap.
     #[allow(dead_code)]
     pub fn prewarm_ink(&self, budget: std::time::Duration) -> bool {
         let (doc, center, theme, mine, tile_zoom, content_key) = {
@@ -295,7 +337,7 @@ impl TileSource {
             let Some(snapshot) = state.snapshot.as_ref() else {
                 return false;
             };
-            if state.prewarm_done_key == Some(snapshot.content_key) {
+            if state.prewarm_key == Some(snapshot.content_key) && state.prewarm_plan.is_none() {
                 return false;
             }
             (
@@ -307,17 +349,28 @@ impl TileSource {
                 snapshot.content_key,
             )
         };
-        let more =
-            super::prewarm_ink_step_at_zoom(&doc, center, &theme, mine.as_ref(), tile_zoom, budget);
-        if !more {
+        let mut plan = {
             let mut state = self.state.borrow_mut();
-            if state
+            if state.prewarm_key != Some(content_key) {
+                state.prewarm_key = Some(content_key);
+                state.prewarm_plan = Some(super::ink::InkPrewarmPlan::new());
+            }
+            match state.prewarm_plan.take() {
+                Some(plan) => plan,
+                None => return false,
+            }
+        };
+        let more = plan.advance(&doc, center, &theme, mine.as_ref(), tile_zoom, budget);
+        let mut state = self.state.borrow_mut();
+        if state.prewarm_key == Some(content_key)
+            && state
                 .snapshot
                 .as_ref()
                 .is_some_and(|s| s.content_key == content_key)
-            {
-                state.prewarm_done_key = Some(content_key);
-            }
+        {
+            // Keep `prewarm_key` either way: with the plan it resumes next tick, without it the
+            // snapshot is warm and later calls short-circuit above until the content changes.
+            state.prewarm_plan = if more { Some(plan) } else { None };
         }
         more
     }
@@ -329,6 +382,23 @@ impl TileSource {
             .snapshot
             .as_ref()
             .map_or(0, |s| s.document.elements.len())
+    }
+
+    /// Element-instances in the currently mounted slices (summed over slice element lists;
+    /// the slice map is bounded by the visible range, so this stays cheap per pan event).
+    /// This is the measured size of the set a pan crossing has to rasterize.
+    pub fn mounted_element_count(&self) -> usize {
+        self.state
+            .borrow()
+            .tiles
+            .values()
+            .map(|entry| entry.elements.len())
+            .sum()
+    }
+
+    /// Element-instances the most recent sync_viewport_only built for entering tiles.
+    pub fn last_entering_elements(&self) -> usize {
+        self.state.borrow().nav_entering_elements
     }
 
     /// Tell the tile source whether an interactive pan gesture is in flight. While panning,
@@ -379,7 +449,14 @@ impl TileSource {
         state.visible_range = [0; 4];
         state.has_range = false;
         state.last_sync_key = None;
-        state.prewarm_done_key = None;
+        state.prewarm_key = None;
+        state.prewarm_plan = None;
+        // The nav memos belong to the dropped snapshot: forget them with it, and report no
+        // entering work, so a later reader cannot budget a settle from the pre-clear crossing.
+        state.nav_entering_elements = 0;
+        state.nav_memo_gen = state.content_gen;
+        state.nav_empty.clear();
+        state.nav_prefetched.clear();
         state.overview = false;
         drop(guard);
         if had_keys {
@@ -473,26 +550,118 @@ impl TileSource {
         let world_tile = tile_px / tile_zoom;
         let range = live_range(viewport, size, world_tile, tile_zoom);
         let theme = Theme::new(document, context);
-        // The images this document draws, looked up once: their load state is part of what the
-        // tiles show, so a picture that finishes decoding rebuilds the tiles that hold it.
-        let mut pictures = HashMap::new();
-        for element in &document.elements {
-            if element.kind != "image" {
-                continue;
-            }
-            if let Some(image) = &element.image {
-                let px = picture_pixels(element, tile_zoom);
-                pictures
-                    .entry(picture_slot(image, px))
-                    .or_insert_with(|| context.assets.picture_as(&image.asset, &image.colors, px));
+        let doc_cache = DocCache::cached_for_key(document, doc_key);
+
+        // Fast path. When the spatial cache is the very build the current snapshot was made
+        // from and every rasterization input (theme, tile zoom and size, hand, scroll,
+        // filter, excluded ids) is unchanged, the mounted tiles are already right except
+        // possibly for the range and for pictures still decoding when the snapshot was
+        // taken. Three things are deliberately not done here, because each is a
+        // whole-document cost on every view commit of a 10k-element drawing: re-fingerprinting
+        // (the keyed cache above already skipped it), scanning every element for images
+        // (only the snapshot's distinct picture slots are re-asked, so a finished decode
+        // still rebuilds), and cloning the document or recomputing paint ranks (the
+        // snapshot's Rc and ranks are reused below). A range-only change shifts the mounted
+        // window incrementally, building just the entering tiles.
+        let mut refreshed: Option<(HashMap<String, Picture>, Vec<ImageSlot>)> = None;
+        {
+            let mut state = self.state.borrow_mut();
+            let matches = !state.overview
+                && state.has_range
+                && state.snapshot.as_ref().is_some_and(|snap| {
+                    Rc::ptr_eq(&snap.doc_cache, &doc_cache)
+                        && snap.tile_zoom.to_bits() == tile_zoom.to_bits()
+                        && snap.tile_px.to_bits() == tile_px.to_bits()
+                        && snap.theme == theme
+                        && snap.mine == context.mine.copied()
+                        && snap.scroll_given == context.scroll.is_some()
+                        && only_eq(snap.only.as_ref(), context.only)
+                        && scroll_eq(&snap.scroll, context.scroll)
+                        && snap.exclude == *exclude
+                });
+            if matches {
+                let (content, slots, old_words) = {
+                    let snap = state.snapshot.as_ref().expect("matches checked");
+                    (
+                        snap.content_key,
+                        snap.image_slots.clone(),
+                        snap.image_slots
+                            .iter()
+                            .map(|slot| snap.pictures.get(&slot.slot).map_or(0, picture_word))
+                            .collect::<Vec<u64>>(),
+                    )
+                };
+                let mut pictures = HashMap::with_capacity(slots.len());
+                let mut changed = false;
+                for (slot, old) in slots.iter().zip(&old_words) {
+                    let picture = context
+                        .assets
+                        .picture_as(&slot.asset, &slot.colors, slot.px);
+                    if picture_word(&picture) != *old {
+                        changed = true;
+                    }
+                    pictures.insert(slot.slot.clone(), picture);
+                }
+                if !changed {
+                    let center = viewport_center(viewport, size);
+                    if range == state.visible_range {
+                        state.viewport_center = center;
+                        let key = sync_key(content, exclude, range);
+                        if state.last_sync_key != Some(key) {
+                            state.last_sync_key = Some(key);
+                        }
+                        return;
+                    }
+                    let changed_keys = Self::shift_mounted_range(&mut state, range, center);
+                    state.last_sync_key = Some(sync_key(content, exclude, range));
+                    drop(state);
+                    if changed_keys {
+                        self.version.set(self.version.get().wrapping_add(1));
+                    }
+                    return;
+                }
+                refreshed = Some((pictures, slots));
             }
         }
+
+        // The images this document draws, looked up once: their load state is part of what the
+        // tiles show, so a picture that finishes decoding rebuilds the tiles that hold it.
+        // (Skipped when the fast path already re-asked every distinct slot and found a change.)
+        let (pictures, image_slots) = match refreshed {
+            Some(pair) => pair,
+            None => {
+                let mut pictures = HashMap::new();
+                let mut image_slots = Vec::new();
+                for element in &document.elements {
+                    if element.kind != "image" {
+                        continue;
+                    }
+                    if let Some(image) = &element.image {
+                        let px = picture_pixels(element, tile_zoom);
+                        let slot = picture_slot(image, px);
+                        if let std::collections::hash_map::Entry::Vacant(vacant) =
+                            pictures.entry(slot)
+                        {
+                            let picture =
+                                context.assets.picture_as(&image.asset, &image.colors, px);
+                            image_slots.push(ImageSlot {
+                                asset: image.asset.clone(),
+                                colors: image.colors.clone(),
+                                px,
+                                slot: vacant.key().clone(),
+                            });
+                            vacant.insert(picture);
+                        }
+                    }
+                }
+                (pictures, image_slots)
+            }
+        };
         // The gate. Most commits during a gesture re-send exactly what the last one did: a rigid
         // drag keeps the drag-start document and the same excluded ids, a snap-guide frame only
         // adds a line to the overlay, and a click elsewhere leaves the drawing alone. Comparing
         // one word for all of it returns before any of the work below: no document clone, no
         // element resolved, and no mounted key touched.
-        let doc_cache = DocCache::cached_for_key(document, doc_key);
         let content = content_key(
             doc_cache.fingerprint(),
             context,
@@ -510,16 +679,49 @@ impl TileSource {
                 return;
             }
         }
-        let paint_rank = Rc::new(paint_ranks(document));
+        // Reuse the previous snapshot's document and paint ranks when the spatial cache is
+        // the same build: a zoom settle or a theme change re-rasterizes the visible tiles
+        // but the document underneath did not change, and cloning 10k elements (points,
+        // strings and all) plus recomputing ranks on every settle was a large slice of the
+        // zoom frame. The document Rc is reused only when it is provably the same elements
+        // (same buffer, length, version and paper); otherwise the passed document is cloned
+        // as before, so a changed document can never be served the old one's pixels.
+        let (document_rc, paint_rank) = {
+            let state = self.state.borrow();
+            let snap = state.snapshot.as_ref();
+            let same_cache = snap.is_some_and(|snap| Rc::ptr_eq(&snap.doc_cache, &doc_cache));
+            let ranks = snap
+                .filter(|_| same_cache)
+                .map(|snap| Rc::clone(&snap.paint_rank));
+            let same_document = snap.is_some_and(|snap| {
+                same_cache
+                    && snap.document.elements.as_ptr() == document.elements.as_ptr()
+                    && snap.document.elements.len() == document.elements.len()
+                    && snap.document.version == document.version
+                    && snap.document.meta.paper == document.meta.paper
+            });
+            (
+                match snap.filter(|_| same_document) {
+                    Some(snap) => Rc::clone(&snap.document),
+                    None => Rc::new(document.clone()),
+                },
+                match ranks {
+                    Some(ranks) => ranks,
+                    None => Rc::new(paint_ranks(document, &doc_cache)),
+                },
+            )
+        };
         let snapshot = Snapshot {
-            document: Rc::new(document.clone()),
+            document: document_rc,
             doc_cache,
             theme,
             mine: context.mine.copied(),
             scroll: context.scroll.cloned().unwrap_or_default(),
+            scroll_given: context.scroll.is_some(),
             only: context.only.cloned(),
             exclude: exclude.clone(),
             pictures,
+            image_slots,
             tile_zoom,
             tile_px,
             world_tile,
@@ -606,9 +808,11 @@ impl TileSource {
                 theme: crisp_snap.theme,
                 mine: crisp_snap.mine,
                 scroll: crisp_snap.scroll.clone(),
+                scroll_given: crisp_snap.scroll_given,
                 only: crisp_snap.only.clone(),
                 exclude: crisp_snap.exclude.clone(),
                 pictures: crisp_snap.pictures.clone(),
+                image_slots: crisp_snap.image_slots.clone(),
                 tile_zoom: overview_zoom,
                 tile_px,
                 world_tile,
@@ -658,44 +862,51 @@ impl TileSource {
         }
     }
 
-    /// Move the mounted window after a pan, without rebuilding any tile that stays.
-    ///
-    /// This is the fast path for a pan handler: if the visible tile range is unchanged (most
-    /// frames) it reads a few numbers and returns `false`. Only when the pan crosses a tile
-    /// boundary does it build the entering tiles from the cached snapshot and bump the version.
-    /// Returns whether the range changed.
-    pub fn sync_viewport_only(&self, viewport: &Viewport, size: [f32; 2]) -> bool {
-        let mut guard = self.state.borrow_mut();
-        let state = &mut *guard;
-        if !state.has_range {
-            return false;
-        }
-        let range = range_for_state(
-            state.overview,
-            viewport,
-            size,
-            state.world_tile,
-            state.tile_zoom,
-        );
-        let center = viewport_center(viewport, size);
-        if range == state.visible_range {
-            state.viewport_center = center;
-            return false;
-        }
+    /// Shift the mounted window to `range`, building only the entering tiles from the
+    /// snapshot and pruning the leaving ones (with the one-tile hysteresis pad while
+    /// panning). Shared by sync_viewport_only and by sync_content_with_key when only the
+    /// range changed, so a view commit after a pan settle mounts entering tiles
+    /// incrementally instead of rebuilding every visible tile. Returns whether the
+    /// mounted keys changed; the caller bumps the version and aligns last_sync_key.
+    fn shift_mounted_range(state: &mut TileState, range: [i32; 4], center: [f32; 2]) -> bool {
         let [x0, y0, x1, y1] = range;
         let Some(snapshot) = state.snapshot.as_ref() else {
+            // No snapshot (never synced, or cleared): no entering work to report.
+            state.nav_entering_elements = 0;
             return false;
         };
-        let next_sync_key = sync_key(snapshot.content_key, &snapshot.exclude, range);
+        // Invalidate the nav memos when the snapshot generation moved (checked here and in
+        // prefetch_direction, the only two readers).
+        if state.nav_memo_gen != state.content_gen {
+            state.nav_memo_gen = state.content_gen;
+            state.nav_empty.clear();
+            state.nav_prefetched.clear();
+        }
         let entering: Vec<(i32, i32)> = tile_coords(range)
             .into_iter()
-            .filter(|coord| !state.by_tile.contains_key(coord))
+            .filter(|coord| !state.by_tile.contains_key(coord) && !state.nav_empty.contains(coord))
             .collect();
+        // Entering work is reset every crossing, so a stale heavy value cannot budget the
+        // next settle's mounts; it is set again below when this call actually builds.
+        state.nav_entering_elements = 0;
         if !entering.is_empty() {
             // Elements already resolved for this content generation are shared, so entering tiles
             // do not resolve every pin, chart link and path in them again.
+            let attempted = entering.clone();
             let prepared = &mut state.prepared;
             let (tiles, by_tile) = build_tiles(snapshot, &entering, prepared);
+            state.nav_entering_elements = tiles.values().map(|entry| entry.elements.len()).sum();
+            // Coords that built nothing are empty for this snapshot: memoise them so a
+            // pan oscillating over sparse space does not re-query them on every crossing.
+            // The memo is capped so a sweep across a huge empty document cannot grow it
+            // without bound; clearing it only costs the queries it saved.
+            if state.nav_empty.len() < 4096 {
+                for coord in attempted {
+                    if !by_tile.contains_key(&coord) {
+                        state.nav_empty.insert(coord);
+                    }
+                }
+            }
             for (key, entry) in tiles {
                 state.tiles.insert(key, entry);
             }
@@ -728,7 +939,43 @@ impl TileSource {
         state.keys = keys;
         state.visible_range = range;
         state.viewport_center = center;
-        // Keep the sync gate aligned with the mounted range so a subsequent `sync_content` with
+        changed
+    }
+
+    /// Move the mounted window after a pan, without rebuilding any tile that stays.
+    ///
+    /// This is the fast path for a pan handler: if the visible tile range is unchanged (most
+    /// frames) it reads a few numbers and returns `false`. Only when the pan crosses a tile
+    /// boundary does it build the entering tiles from the cached snapshot and bump the version.
+    /// Returns whether the range changed.
+    pub fn sync_viewport_only(&self, viewport: &Viewport, size: [f32; 2]) -> bool {
+        let mut guard = self.state.borrow_mut();
+        let state = &mut *guard;
+        if !state.has_range {
+            return false;
+        }
+        let range = range_for_state(
+            state.overview,
+            viewport,
+            size,
+            state.world_tile,
+            state.tile_zoom,
+        );
+        let center = viewport_center(viewport, size);
+        if range == state.visible_range {
+            state.viewport_center = center;
+            // No crossing, no work: report 0 entering elements rather than the last
+            // crossing value, or repeated cheap frames would re-record a heavy sample.
+            state.nav_entering_elements = 0;
+            return false;
+        }
+        let Some(snapshot) = state.snapshot.as_ref() else {
+            state.nav_entering_elements = 0;
+            return false;
+        };
+        let next_sync_key = sync_key(snapshot.content_key, &snapshot.exclude, range);
+        let changed = Self::shift_mounted_range(state, range, center);
+        // Keep the sync gate aligned with the mounted range so a subsequent sync_content with
         // unchanged content and range early-outs without cloning or rebuilding.
         state.last_sync_key = Some(next_sync_key);
         drop(guard);
@@ -736,6 +983,128 @@ impl TileSource {
             self.version.set(self.version.get().wrapping_add(1));
         }
         true
+    }
+
+    /// Prepare (resolve) the elements of the tiles just past the leading edge of the
+    /// visible range, in the direction the window centre is travelling in world units,
+    /// without mounting anything: no keys change, no version bumps, and Rune rasterizes
+    /// nothing. The expensive half of entering a tile — resolving pins, chart links and
+    /// stroke paths for elements the prepared cache has never seen — is spread over the
+    /// frames before the crossing; mounting the tile at the crossing then only groups and
+    /// hashes already-resolved elements. Bounded by max_tiles attempted coords and a soft
+    /// budget of newly prepared elements; empty coords are memoised (see nav_empty) and
+    /// already-prepared coords are skipped, so a reversing or oscillating pan neither
+    /// re-prepares the same ring nor mounts tiles it may never reach. Returns how many
+    /// elements were newly prepared.
+    pub fn prefetch_direction(
+        &self,
+        viewport: &Viewport,
+        size: [f32; 2],
+        world_direction: [f32; 2],
+        max_tiles: usize,
+        budget_elements: usize,
+    ) -> usize {
+        let len = (world_direction[0] * world_direction[0]
+            + world_direction[1] * world_direction[1])
+            .sqrt();
+        if !len.is_finite() || len <= 0.0 || max_tiles == 0 {
+            return 0;
+        }
+        let nx = world_direction[0] / len;
+        let ny = world_direction[1] / len;
+        let mut guard = self.state.borrow_mut();
+        // Through a &mut TileState (not the RefMut deref) the disjoint snapshot/prepared
+        // field borrows below are accepted, as in sync_viewport_only.
+        let state = &mut *guard;
+        if !state.has_range || state.snapshot.is_none() {
+            return 0;
+        }
+        if state.nav_memo_gen != state.content_gen {
+            state.nav_memo_gen = state.content_gen;
+            state.nav_empty.clear();
+            state.nav_prefetched.clear();
+        }
+        let range = range_for_state(
+            state.overview,
+            viewport,
+            size,
+            state.world_tile,
+            state.tile_zoom,
+        );
+        let [x0, y0, x1, y1] = range;
+        // Leading edge: the ring just outside the range on the side the window moves
+        // toward. A component under a quarter of the direction is treated as no travel
+        // on that axis, so a near-axis pan prefetches one column/row, not diagonals.
+        let lead_col = if nx > 0.25 {
+            Some(x1 + 1)
+        } else if nx < -0.25 {
+            Some(x0 - 1)
+        } else {
+            None
+        };
+        let lead_row = if ny > 0.25 {
+            Some(y1 + 1)
+        } else if ny < -0.25 {
+            Some(y0 - 1)
+        } else {
+            None
+        };
+        if lead_col.is_none() && lead_row.is_none() {
+            return 0;
+        }
+        let centre = ((x0 + x1) / 2, (y0 + y1) / 2);
+        let mut coords: Vec<(i32, i32)> = Vec::new();
+        if let Some(tx) = lead_col {
+            for ty in y0..=y1 {
+                coords.push((tx, ty));
+            }
+        }
+        if let Some(ty) = lead_row {
+            for tx in x0..=x1 {
+                coords.push((tx, ty));
+            }
+        }
+        if let (Some(tx), Some(ty)) = (lead_col, lead_row) {
+            coords.push((tx, ty));
+        }
+        // Centre-out, so a tight budget is spent on the tiles the eye reaches first.
+        coords.sort_unstable_by_key(|&(tx, ty)| {
+            let dx = tx - centre.0;
+            let dy = ty - centre.1;
+            dx * dx + dy * dy
+        });
+        coords.dedup();
+        let snapshot = state.snapshot.as_ref().expect("snapshot checked above");
+        let cache: &DocCache = &snapshot.doc_cache;
+        let mut index: Option<Index<'_>> = None;
+        let mut attempted = 0usize;
+        let mut prepared_new = 0usize;
+        for (tx, ty) in coords {
+            if attempted >= max_tiles || (attempted > 0 && prepared_new >= budget_elements) {
+                break;
+            }
+            let coord = (tx, ty);
+            if state.by_tile.contains_key(&coord)
+                || state.nav_empty.contains(&coord)
+                || state.nav_prefetched.contains(&coord)
+            {
+                continue;
+            }
+            attempted += 1;
+            let before = state.prepared.len();
+            match build_tile(snapshot, &mut index, &mut state.prepared, cache, tx, ty) {
+                None => {
+                    state.nav_empty.insert(coord);
+                }
+                Some(_) => {
+                    // Entries are deliberately dropped: prefetch warms the shared prepared
+                    // cache only. The crossing rebuilds this tile from it and mounts it.
+                    state.nav_prefetched.insert(coord);
+                    prepared_new += state.prepared.len().saturating_sub(before);
+                }
+            }
+        }
+        prepared_new
     }
 }
 
@@ -768,6 +1137,12 @@ impl VirtualItems for TileSource {
         let state = self.state.borrow();
         let keys = state.keys.len();
         if state.overview && keys > 4 {
+            return Some(4);
+        }
+        // A crisp crossing that just built a heavy entering set spreads its raster over
+        // frames instead of mounting every entering tile in the crossing frame. Light
+        // crossings (the overwhelmingly common case) keep the mount-everything fast path.
+        if !state.overview && state.nav_entering_elements >= 800 && keys > 4 {
             return Some(4);
         }
         (keys > MAX_LIVE_ZOOM_TILES).then_some(12)
@@ -1371,10 +1746,40 @@ fn shown(element: &Element, only: Option<&HashSet<String>>) -> bool {
     only.contains(&element.id) || cursor || replay.is_some_and(|source| only.contains(&source.text))
 }
 
-fn paint_ranks(document: &Document) -> Vec<usize> {
+/// Paint ranks from the cache's draw order: the same order paint_order builds, but without
+/// recomputing geometry::draw_order (the cache already holds it) and without rescanning the
+/// whole document for every wash to learn whether it sits in a frame (one frame-id set
+/// built once). Washes go first, then everything else, then replay cursors, each group in
+/// draw order -- exactly paint_order's back/front/cursor concatenation.
+fn paint_ranks(document: &Document, cache: &DocCache) -> Vec<usize> {
+    let frames: HashSet<&str> = document
+        .elements
+        .iter()
+        .filter(|e| e.kind == "frame")
+        .map(|e| e.id.as_str())
+        .collect();
+    let group = |i: usize| -> u8 {
+        let e = &document.elements[i];
+        if replay_cursor(e) {
+            2
+        } else if e.kind != "frame"
+            && is_wash(e)
+            && !e.parent.as_deref().is_some_and(|p| frames.contains(p))
+        {
+            0
+        } else {
+            1
+        }
+    };
     let mut ranks = vec![0usize; document.elements.len()];
-    for (rank, &i) in paint_order(document).iter().enumerate() {
-        ranks[i] = rank;
+    let mut rank = 0usize;
+    for wanted in 0..3u8 {
+        for &i in cache.draw_order() {
+            if group(i) == wanted {
+                ranks[i] = rank;
+                rank += 1;
+            }
+        }
     }
     ranks
 }
@@ -1585,6 +1990,24 @@ fn sync_key(content: u64, exclude: &HashSet<String>, range: [i32; 4]) -> u64 {
     hash_names(exclude, &mut key);
     range.hash(&mut key);
     key.finish()
+}
+
+/// Whether a snapshot's stored filter is the caller's filter, without cloning either.
+fn only_eq(stored: Option<&HashSet<String>>, given: Option<&HashSet<String>>) -> bool {
+    match (stored, given) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Whether a snapshot's stored card scrolls are the caller's, without cloning either. The
+/// caller passes no map at all outside the live window; the snapshot stores an empty map then.
+fn scroll_eq(stored: &HashMap<String, f32>, given: Option<&HashMap<String, f32>>) -> bool {
+    match given {
+        None => stored.is_empty(),
+        Some(scroll) => stored == scroll,
+    }
 }
 
 /// Hash a set of names in sorted order, so a set's iteration order cannot change the word.
@@ -1846,4 +2269,503 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
         );
     }
     container.children(children)
+}
+
+#[cfg(test)]
+mod scene_cache_tests {
+    use super::*;
+    use crate::spatial::DocCache;
+
+    fn node(kind: &str, id: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new(kind, 0.0, 0.0);
+        (e.x, e.y, e.w, e.h) = (x, y, 60.0, 40.0);
+        e.id = id.into();
+        e.style.fill = "#4c6ef5".into();
+        e.style.stroke = "#1c3faa".into();
+        e
+    }
+
+    #[test]
+    fn keyed_sync_reuses_snapshot_across_range_changes_and_skips_fingerprinting() {
+        let doc = Document {
+            elements: vec![
+                node("ellipse", "a", 40.0, 40.0),
+                node("ellipse", "b", 2600.0, 40.0),
+            ],
+            ..Default::default()
+        };
+        let viewport = Viewport::default();
+        let size = [600.0, 400.0];
+        let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
+        let source = TileSource::new();
+        let none = HashSet::new();
+        let key = Some(9_001u64);
+        {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, key);
+        }
+        assert_eq!(source.content_gen(), 1);
+        let version = source.version();
+        let keys = source.slice_keys();
+        assert_eq!(keys.len(), 1, "{keys:?}");
+        let prints = DocCache::fingerprint_builds();
+
+        // Identical repeats: no new snapshot, no remount, and no structural fingerprint --
+        // the keyed cache answered in O(1).
+        for _ in 0..3 {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, key);
+        }
+        assert_eq!(source.content_gen(), 1, "repeats take no snapshot");
+        assert_eq!(source.version(), version, "repeats remount nothing");
+        assert_eq!(
+            DocCache::fingerprint_builds(),
+            prints,
+            "keyed repeats must not re-fingerprint the document"
+        );
+
+        // A range-only change arriving through sync_content (the view-commit path after a
+        // pan settles) shifts the mounted window incrementally: still no new snapshot and
+        // no fingerprint, just the entering tile mounted.
+        let panned = Viewport {
+            pan_x: -2400.0,
+            pan_y: 0.0,
+            zoom: 1.0,
+        };
+        {
+            let context = RenderContext::new(&panned, size, false, &assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &panned, size, key);
+        }
+        assert_eq!(
+            source.content_gen(),
+            1,
+            "range-only change takes no snapshot"
+        );
+        assert_eq!(DocCache::fingerprint_builds(), prints);
+        let panned_keys = source.slice_keys();
+        assert_eq!(panned_keys.len(), 1, "{panned_keys:?}");
+        assert_ne!(panned_keys, keys, "the entering tile mounted");
+
+        // A zoom settle re-rasterizes at the new tile zoom: exactly one new snapshot, and
+        // still no fingerprint, because the spatial cache is keyed.
+        {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content_with_key(&doc, &context, 0.5, 1.0, &none, &viewport, size, key);
+        }
+        assert_eq!(source.content_gen(), 2, "zoom settle takes one snapshot");
+        assert_eq!(
+            DocCache::fingerprint_builds(),
+            prints,
+            "zoom settle must not re-fingerprint either"
+        );
+        assert_ne!(source.slice_keys(), panned_keys);
+    }
+
+    #[test]
+    fn in_place_mutation_without_a_key_still_rebuilds() {
+        let mut doc = Document {
+            elements: vec![node("ellipse", "a", 40.0, 40.0)],
+            ..Default::default()
+        };
+        let viewport = Viewport::default();
+        let size = [600.0, 400.0];
+        let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
+        let source = TileSource::new();
+        let none = HashSet::new();
+        {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content(&doc, &context, 1.0, 1.0, &none, &viewport, size);
+        }
+        assert_eq!(source.content_gen(), 1);
+        let version = source.version();
+        let keys = source.slice_keys();
+
+        // No key, no version bump: the fingerprint path is the only thing that can see this
+        // edit, and it must -- the fast gate keys on the cache build, which changed.
+        doc.elements[0].style.fill = "#e8590c".into();
+        {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content(&doc, &context, 1.0, 1.0, &none, &viewport, size);
+        }
+        assert_eq!(source.content_gen(), 2, "the in-place edit rebuilds");
+        assert_ne!(source.version(), version);
+        assert_ne!(source.slice_keys(), keys, "the edited tile re-keys");
+    }
+
+    #[test]
+    fn paint_ranks_from_cache_matches_paint_order() {
+        let mut doc = Document::default();
+        let mut frame = Element::new("frame", 0.0, 0.0);
+        frame.id = "f".into();
+        (frame.w, frame.h) = (400.0, 400.0);
+        let mut wash_in_frame = node("ellipse", "win", 10.0, 10.0);
+        wash_in_frame.parent = Some("f".into());
+        wash_in_frame.style.fill_style = crate::scene::FillStyle::Hatch;
+        let mut wash_out = node("ellipse", "wout", 500.0, 10.0);
+        wash_out.style.fill_style = crate::scene::FillStyle::Hatch;
+        let plain = node("rect", "p", 600.0, 10.0);
+        let mut cursor = node("freehand", "c", 700.0, 10.0);
+        cursor.source = Some(crate::scene::SourceData {
+            format: "crtalo-replay-cursor".into(),
+            text: String::new(),
+        });
+        doc.elements = vec![frame, wash_in_frame, wash_out, plain, cursor];
+
+        let cache = DocCache::cached(&doc);
+        let from_cache = paint_ranks(&doc, &cache);
+        let mut expected = vec![0usize; doc.elements.len()];
+        for (rank, &i) in paint_order(&doc).iter().enumerate() {
+            expected[i] = rank;
+        }
+        assert_eq!(from_cache, expected);
+        // The classification really is exercised: the free wash paints under the plain
+        // shape, the in-frame wash does not, and the cursor paints last.
+        assert!(
+            from_cache[2] < from_cache[3],
+            "free wash first: {from_cache:?}"
+        );
+        assert!(
+            from_cache[1] > from_cache[2],
+            "in-frame wash stays in place: {from_cache:?}"
+        );
+        assert_eq!(from_cache[4], 4, "cursor last: {from_cache:?}");
+    }
+
+    fn tiny_png() -> Vec<u8> {
+        use std::io::Cursor;
+        let picture = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(30, 20, |x, y| {
+            image::Rgb([x as u8, y as u8, 90])
+        }));
+        let mut bytes = Cursor::new(Vec::new());
+        picture
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn a_picture_landing_after_the_snapshot_rebuilds_its_tiles() {
+        let root = std::env::temp_dir().join(format!(
+            "crtalo-scene-cache-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(root.join("a.assets")).unwrap();
+        std::fs::create_dir_all(root.join("b.assets")).unwrap();
+        let asset = format!("sha256-{}.png", "0".repeat(64));
+        std::fs::write(root.join("b.assets").join(&asset), tiny_png()).unwrap();
+
+        let mut img = Element::new("image", 0.0, 0.0);
+        (img.x, img.y, img.w, img.h) = (40.0, 40.0, 80.0, 60.0);
+        img.id = "img".into();
+        img.image = Some(crate::scene::ImageData {
+            asset: asset.clone(),
+            natural: [30.0, 20.0],
+            ..Default::default()
+        });
+        let doc = Document {
+            elements: vec![img, node("ellipse", "v", 200.0, 40.0)],
+            ..Default::default()
+        };
+
+        let viewport = Viewport::default();
+        let size = [600.0, 400.0];
+        // Two asset folders stand in for one folder before and after a decode lands: the
+        // document, key, zoom and range are identical, only the picture state moves.
+        let missing = Assets::at(root.join("a.assets")).blocking();
+        let present = Assets::at(root.join("b.assets")).blocking();
+        let source = TileSource::new();
+        let none = HashSet::new();
+        let key = Some(9_002u64);
+        let sync = |assets: &Assets| {
+            let context = RenderContext::new(&viewport, size, false, assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, key);
+        };
+        sync(&missing);
+        assert_eq!(source.content_gen(), 1);
+        let broken_keys = source.slice_keys();
+        assert!(!broken_keys.is_empty(), "{broken_keys:?}");
+
+        sync(&missing);
+        assert_eq!(
+            source.content_gen(),
+            1,
+            "a stable broken picture rebuilds nothing"
+        );
+
+        sync(&present);
+        assert_eq!(source.content_gen(), 2, "the landed picture rebuilds");
+        assert_ne!(source.slice_keys(), broken_keys, "the image tile re-keys");
+
+        sync(&present);
+        assert_eq!(source.content_gen(), 2, "and then it is stable again");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod ink_prewarm_tests {
+    use super::*;
+    use crate::scene::{Brush, Hand};
+
+    fn plan_doc(count: usize) -> Document {
+        let mut doc = Document::default();
+        for i in 0..count {
+            let mut e = Element::new("freehand", i as f32 * 200.0, 0.0);
+            e.id = format!("tiles-plan-{i}");
+            (e.w, e.h) = (50.0, 20.0);
+            e.points = vec![[0.0, 0.0], [10.0, 5.0], [20.0, 0.0]];
+            e.brush = Some(Brush::Ink);
+            e.hand = Some(Hand::Sketch);
+            e.style.stroke_width = 3.0;
+            doc.elements.push(e);
+        }
+        doc
+    }
+
+    #[test]
+    fn ink_prewarm_plans_once_per_content_key_and_progresses_on_zero_budget() {
+        let viewport = Viewport {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            zoom: 1.0,
+        };
+        let size = [800.0, 600.0];
+        let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
+        let source = TileSource::new();
+        let mut doc = plan_doc(40);
+        let sync = |doc: &Document| {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content(doc, &context, 1.0, 1.0, &HashSet::new(), &viewport, size);
+        };
+        sync(&doc);
+        let plans0 = super::super::ink::ink_prewarm_plans();
+        let scanned0 = super::super::ink::ink_prewarm_scanned();
+        let mut ticks = 0usize;
+        while source.prewarm_ink(std::time::Duration::ZERO) {
+            ticks += 1;
+            assert!(ticks < 250, "zero-budget prewarm ticks must terminate");
+        }
+        assert_eq!(
+            super::super::ink::ink_prewarm_plans() - plans0,
+            1,
+            "one plan for this content key across all ticks"
+        );
+        assert_eq!(
+            super::super::ink::ink_prewarm_scanned() - scanned0,
+            40,
+            "each element scanned once across all ticks"
+        );
+        // A warm snapshot short-circuits without replanning, even after a redundant sync.
+        assert!(!source.prewarm_ink(std::time::Duration::from_secs(5)));
+        sync(&doc);
+        assert!(!source.prewarm_ink(std::time::Duration::ZERO));
+        assert_eq!(super::super::ink::ink_prewarm_plans() - plans0, 1);
+        // A content change plans exactly once more.
+        doc.elements[0].points.push([30.0, 2.0]);
+        sync(&doc);
+        let mut ticks = 0usize;
+        while source.prewarm_ink(std::time::Duration::ZERO) {
+            ticks += 1;
+            assert!(ticks < 250, "zero-budget prewarm ticks must terminate");
+        }
+        assert_eq!(super::super::ink::ink_prewarm_plans() - plans0, 2);
+        assert_eq!(super::super::ink::ink_prewarm_scanned() - scanned0, 80);
+    }
+}
+
+#[cfg(test)]
+mod nav_tests {
+    use super::*;
+    use crate::assets::Assets;
+    use crate::render::RenderContext;
+
+    fn nav_rect(id: &str, x: f32, y: f32) -> Element {
+        // Element::new takes a centre; these helpers place by top-left, like rect_at.
+        let mut e = Element::new("rect", x, y);
+        (e.x, e.y, e.w, e.h) = (x, y, 18.0, 14.0);
+        e.id = id.to_string();
+        e
+    }
+
+    fn sync(source: &TileSource, doc: &Document, viewport: &Viewport, size: [f32; 2]) {
+        let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
+        let context = RenderContext::new(viewport, size, false, &assets);
+        source.sync_content(doc, &context, 1.0, 1.0, &HashSet::new(), viewport, size);
+    }
+
+    #[test]
+    fn entering_work_is_measured_and_empty_tiles_are_memoised() {
+        // Ten rects in tile (0,0) only; the rest of the window is empty space.
+        let mut doc = Document::default();
+        for i in 0..10 {
+            doc.elements
+                .push(nav_rect(&format!("a{i}"), 20.0 + i as f32 * 40.0, 20.0));
+        }
+        let size = [900.0, 900.0];
+        let source = TileSource::new();
+        let viewport = Viewport::default();
+        sync(&source, &doc, &viewport, size);
+        assert_eq!(source.mounted_element_count(), 10);
+
+        // Cross into empty space: every entering tile builds nothing, and those coords
+        // are memoised so oscillating over sparse space does not re-query them.
+        let away = Viewport {
+            pan_x: -1100.0,
+            ..viewport.clone()
+        };
+        assert!(source.sync_viewport_only(&away, size));
+        assert_eq!(source.last_entering_elements(), 0);
+        assert_eq!(source.mounted_element_count(), 0);
+        assert!(source.state.borrow().nav_empty.contains(&(2, 0)));
+
+        // Crossing back rebuilds the real tile (10 element-instances) and skips every
+        // memoised empty coord.
+        assert!(source.sync_viewport_only(&viewport, size));
+        assert_eq!(source.last_entering_elements(), 10);
+        assert_eq!(source.mounted_element_count(), 10);
+
+        // A sync inside the same range reports no entering work (not the stale value).
+        let nudged = Viewport {
+            pan_x: -5.0,
+            ..viewport.clone()
+        };
+        assert!(!source.sync_viewport_only(&nudged, size));
+        assert_eq!(source.last_entering_elements(), 0);
+    }
+
+    #[test]
+    fn directional_prefetch_prepares_without_mounting_and_skips_seen_tiles() {
+        // 5 rects in tile (0,0), 7 in (2,0) (in range), 6 in (3,0) (just past the
+        // leading edge for +x travel).
+        let mut doc = Document::default();
+        for i in 0..5 {
+            doc.elements
+                .push(nav_rect(&format!("a{i}"), 20.0 + i as f32 * 40.0, 20.0));
+        }
+        for i in 0..7 {
+            doc.elements
+                .push(nav_rect(&format!("b{i}"), 1020.0 + i as f32 * 40.0, 20.0));
+        }
+        for i in 0..6 {
+            doc.elements
+                .push(nav_rect(&format!("c{i}"), 1530.0 + i as f32 * 30.0, 20.0));
+        }
+        let size = [900.0, 900.0];
+        let source = TileSource::new();
+        let viewport = Viewport::default();
+        sync(&source, &doc, &viewport, size);
+        assert_eq!(source.mounted_element_count(), 12);
+        let version = source.version();
+        let keys = source.slice_keys();
+        assert_eq!(source.state.borrow().prepared.len(), 12);
+
+        // Prefetch toward +x: prepares tile (3,0) centre-out, mounts nothing.
+        assert_eq!(
+            source.prefetch_direction(&viewport, size, [1.0, 0.0], 4, 800),
+            6
+        );
+        assert_eq!(source.version(), version, "prefetch mounts nothing");
+        assert_eq!(source.slice_keys(), keys);
+        assert_eq!(source.mounted_element_count(), 12);
+        assert_eq!(source.state.borrow().prepared.len(), 18);
+        assert!(source.state.borrow().nav_prefetched.contains(&(3, 0)));
+
+        // Repeating the same prefetch is a no-op (prepared and empty coords skipped).
+        assert_eq!(
+            source.prefetch_direction(&viewport, size, [1.0, 0.0], 4, 800),
+            0
+        );
+        // The trailing edge is empty space: memoised, never prepared repeatedly.
+        assert_eq!(
+            source.prefetch_direction(&viewport, size, [-1.0, 0.0], 4, 800),
+            0
+        );
+        assert!(source.state.borrow().nav_empty.contains(&(-2, 0)));
+        // No direction, no work.
+        assert_eq!(
+            source.prefetch_direction(&viewport, size, [0.0, 0.0], 4, 800),
+            0
+        );
+
+        // Crossing into tile (3,0) mounts exactly its six prepared elements.
+        let crossed = Viewport {
+            pan_x: -1600.0,
+            ..viewport.clone()
+        };
+        assert!(source.sync_viewport_only(&crossed, size));
+        assert_eq!(source.last_entering_elements(), 6);
+        assert_eq!(source.mounted_element_count(), 13);
+        assert!(source.slice_keys().iter().any(|k| k.contains(":3:0:")));
+    }
+
+    #[test]
+    fn heavy_crisp_crossings_spread_mounts_and_light_ones_do_not() {
+        // 900 rects packed in tile (0,0), plus one each in five neighbouring tiles.
+        let mut doc = Document::default();
+        for row in 0..30 {
+            for col in 0..30 {
+                let mut e = nav_rect(
+                    &format!("bulk-{row}-{col}"),
+                    8.0 + col as f32 * 16.0,
+                    8.0 + row as f32 * 16.0,
+                );
+                e.w = 8.0;
+                e.h = 8.0;
+                doc.elements.push(e);
+            }
+        }
+        doc.elements.push(nav_rect("east", 520.0, 20.0));
+        doc.elements.push(nav_rect("south", 20.0, 520.0));
+        doc.elements.push(nav_rect("north", 20.0, -100.0));
+        doc.elements.push(nav_rect("west", -100.0, 20.0));
+        doc.elements.push(nav_rect("s-east", 520.0, 520.0));
+        let size = [900.0, 900.0];
+        let source = TileSource::new();
+        // Start looking at the sparse east tiles (2 mounted slices, light budget).
+        let away = Viewport {
+            pan_x: -1100.0,
+            ..Viewport::default()
+        };
+        sync(&source, &doc, &away, size);
+        assert_eq!(source.mount_budget(), None);
+        // Cross into the dense tile: 903 entering element-instances over 6 slices, so
+        // Rune mounts a few per frame instead of rasterizing the bulk in one frame.
+        let home = Viewport::default();
+        assert!(source.sync_viewport_only(&home, size));
+        assert_eq!(source.last_entering_elements(), 903);
+        assert_eq!(source.mount_budget(), Some(4));
+        // Back to sparse space the entering work is 0 and mounting is immediate again.
+        assert!(source.sync_viewport_only(&away, size));
+        assert_eq!(source.last_entering_elements(), 0);
+        assert_eq!(source.mount_budget(), None);
+    }
+    #[test]
+    fn clear_resets_nav_stats_and_memos() {
+        let mut doc = Document::default();
+        for i in 0..10 {
+            doc.elements
+                .push(nav_rect(&format!("a{i}"), 20.0 + i as f32 * 40.0, 20.0));
+        }
+        let size = [900.0, 900.0];
+        let source = TileSource::new();
+        let viewport = Viewport::default();
+        sync(&source, &doc, &viewport, size);
+        let away = Viewport {
+            pan_x: -1100.0,
+            ..viewport.clone()
+        };
+        assert!(source.sync_viewport_only(&away, size));
+        assert!(!source.state.borrow().nav_empty.is_empty());
+        assert!(source.sync_viewport_only(&viewport, size));
+        assert_eq!(source.last_entering_elements(), 10);
+        source.clear();
+        assert_eq!(
+            source.last_entering_elements(),
+            0,
+            "no stale entering work after clear"
+        );
+        let state = source.state.borrow();
+        assert!(state.nav_empty.is_empty() && state.nav_prefetched.is_empty());
+    }
 }

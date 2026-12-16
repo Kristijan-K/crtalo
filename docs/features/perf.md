@@ -47,6 +47,44 @@ including refusals, rollback, scope, locks, ids and validation errors.
   and reuse them instead of routing every arrow again (the query beforehand built
   a fresh whole-document index per element).
 
+## Interaction on large drawings (pan, zoom, drag)
+
+The window itself stays cheap on a drawing with thousands of elements:
+
+- **Tiles and the spatial cache are keyed by the committed document.** A view commit
+  that changes only the selection, the window size or the zoom reuses the tile snapshot
+  and the spatial index under the store's cache key (its identity plus revision)
+  instead of re-fingerprinting every point of the drawing; a plain pan settle mounts
+  only the tiles entering the window. Anything that may mutate the document in place
+  (a pointer gesture, a style-slider drag, a replay, a preview) still takes the
+  fingerprint path, so an uncommitted edit is never served stale geometry.
+- **Navigation adapts to measured work, not zoom alone.** The tile layer records how
+  many element-instances each pan/zoom sync built and how long it took. A pan over
+  dense space (including a low-zoom view whose world tiles are huge) drafts on the
+  coarse overview tiles, tiles just past the leading edge are prepared ahead of the
+  crossing, and empty tiles are remembered so oscillating over sparse space does not
+  re-query them. A pressured zoom keeps stretching the cached tiles further
+  (a wider rebuild ratio, latched for the gesture) and rests a little longer before
+  the crisp rebuild, so a wheel burst that resumes in time never pays for the rebuild
+  it skipped; light scenes keep the established ratios exactly.
+- **Drags freeze the background.** Move, resize, rotate, connector-endpoint and
+  new-shape drags tile the drag-start document and redraw only the affected elements
+  (the ones being dragged plus the bound connectors and pins that reshape with them)
+  from the live document, so untouched tiles keep their keys for the whole drag and
+  no frame rebuilds the background. A rigid Move's layer is built once per drag.
+- **Ink is a bounded cache with a budgeted pre-warm.** Prepared ink shapes live in an
+  LRU cache with a soft cap, and the idle pre-warm plans nearest-first once per
+  content snapshot, walking the plan a budgeted tick at a time instead of rescanning
+  the drawing every idle frame.
+- **The layers panel and the minimap reuse their scans.** Layer rows are cached under
+  the store cache key (plus the element list's shape), so an unchanged commit costs
+  O(1) in the row count; the minimap's content bounds are cached by the identity of
+  the spatial cache they were read from. In-place edits (a rename, a hide toggle)
+  still read fresh on every build.
+
+No document format, protocol or API changes: the same drawings, edits and undo
+behaviour, with the same rendered result once a gesture settles.
+
 ## Limits
 
 - Tools construct the next document by cloning the current one and `accept` replaces it;

@@ -261,6 +261,98 @@ pub const OVERVIEW_RATIO: f32 = 0.5;
 /// zoom-out snaps to a new tile zoom before the cache is flooded.
 pub const ZOOM_REBUILD_RATIO: f32 = 1.8;
 
+/// How long a pressured zoom may rest before its crisp rebuild, instead of ZOOM_SETTLE.
+/// Zooming a heavy drawing rebuilds every visible tile at the new zoom — on a 10k-element
+/// drawing that one settle frame dwarfs the whole gesture — so when measured navigation work
+/// is high the rest period stretches a little (still inside the ~150-250 ms crisp-settle
+/// window): a wheel burst that resumes inside it never pays for the rebuild it skipped, and
+/// the stretch is latched per gesture (see InteractiveCamera::record_nav_work), so it
+/// cannot flap between the two values mid-gesture.
+pub const ZOOM_SETTLE_PRESSURE: Duration = Duration::from_millis(220);
+
+/// The most the live zoom may stretch a cached tile before it is rebuilt at once while
+/// measured navigation pressure is high, instead of ZOOM_REBUILD_RATIO. Stretching the
+/// cached tiles further is soft but free; snapping mid-gesture re-rasterizes every visible
+/// tile and remounts every texture (the p95 zoom spike on dense drawings). The bound still
+/// applies so a long pressured zoom cannot stretch a tile to absurdity — at the settle the
+/// crisp rebuild lands anyway, and zooming out stays inside the live tile cap meanwhile.
+pub const ZOOM_REBUILD_RATIO_PRESSURE: f32 = 3.2;
+
+/// Measured per-event tile work (element-instances built by one pan/zoom sync) at which
+/// navigation counts as pressured. Hysteresis: pressure turns on at this EMA level and off
+/// only below half of it, so a borderline scene cannot oscillate the quality policy.
+const NAV_WORK_ENTER: f32 = 1200.0;
+/// EMA level below which measured pressure turns back off (half of NAV_WORK_ENTER).
+const NAV_WORK_EXIT: f32 = 600.0;
+/// Measured per-event sync time, in milliseconds, that also counts as pressure on its own
+/// (few but expensive elements: images, charts). Same 2:1 hysteresis as the work counts.
+const NAV_TIME_ENTER_MS: f32 = 32.0;
+const NAV_TIME_EXIT_MS: f32 = 16.0;
+/// How long measured pressure may idle before it is forgotten at the next live event, so a
+/// heavy scene left alone does not pin the policy to the pressured branch forever.
+const NAV_PRESSURE_IDLE: Duration = Duration::from_secs(3);
+/// How long after leaving pan-draft mode a measured (non-legacy) reason may not re-enter
+/// it for a small move. Re-entering rebuilds the overview set and leaving it rebuilds the
+/// crisp set; a creep-pause-creep pan must not pay both on every pause.
+const PAN_DRAFT_REENTRY_QUIET: Duration = Duration::from_millis(400);
+
+/// What a pan step measured about the scene it is crossing, fed to pan_draft_reason.
+/// Every field is a measurement from the tile sources or the camera, never a guess from the
+/// zoom alone: zoom enters only through the two legacy triggers, kept so the established
+/// zoomed-in behaviour (and its tests) is unchanged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanDraftEvidence {
+    /// The zoom the crisp tiles are rasterized at.
+    pub tile_zoom: f32,
+    /// Elements in the tile snapshot.
+    pub element_count: usize,
+    /// Crisp tiles the window covers (the legacy canvas / tile_px estimate).
+    pub crisp_visible_tiles: f32,
+    /// Element-instances in the currently mounted crisp slices.
+    pub mounted_elements: usize,
+    /// Element-instances the last crisp sync built for entering tiles.
+    pub last_entering_elements: usize,
+    /// Measured navigation pressure is currently high.
+    pub pressure_high: bool,
+    /// Window points the pan moved since the previous pan step.
+    pub pan_step_px: f32,
+}
+
+/// Why a pan should use overview draft tiles, if it should.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanDraftReason {
+    /// The established static triggers: zoomed in on a big drawing, or a window covering
+    /// very many crisp tiles. These are never cooldown-blocked.
+    Legacy,
+    /// Measured work: one entering tile column built hundreds of element-instances, or the
+    /// mounted crisp set already holds thousands — the 33%-zoom case the static triggers
+    /// miss, where each world tile is huge and dense even though the zoom is low.
+    Measured,
+    /// Measured pressure is high and the pan is actually moving this step.
+    Pressure,
+}
+
+/// Decide whether a pan step belongs in overview draft mode from measured evidence. Light
+/// scenes never draft: below 50 elements nothing here fires, exactly as before.
+pub fn pan_draft_reason(ev: &PanDraftEvidence) -> Option<PanDraftReason> {
+    if ev.element_count < 50 {
+        return None;
+    }
+    if (ev.tile_zoom >= 2.0 && ev.element_count >= 500)
+        || (ev.crisp_visible_tiles >= 32.0 && ev.element_count >= 50)
+    {
+        return Some(PanDraftReason::Legacy);
+    }
+    if ev.element_count >= 500 && (ev.last_entering_elements >= 500 || ev.mounted_elements >= 3000)
+    {
+        return Some(PanDraftReason::Measured);
+    }
+    if ev.pressure_high && ev.element_count >= 500 && ev.pan_step_px >= 24.0 {
+        return Some(PanDraftReason::Pressure);
+    }
+    None
+}
+
 /// The spacing, in world points, of the tiled dot grid at `zoom`. The floor keeps the dots
 /// apart when the drawing is zoomed far out.
 pub fn grid_spacing(zoom: f32) -> f32 {
@@ -313,6 +405,7 @@ pub struct InteractiveCamera {
     pan: Live<[f32; 2]>,
     /// Live `zoom / tile_zoom`: how far the cached tiles are scaled.
     scale: Live<f32>,
+    inv_scale: Live<f32>,
     /// Live offset of the tiled dot grid inside the window.
     grid_offset: Live<[f32; 2]>,
     /// Live offset of the active-drag overlay, in camera-local points.
@@ -352,6 +445,29 @@ pub struct InteractiveCamera {
     /// How long a draft pan rests before it settles: [`PAN_SETTLE`], except where a test holds
     /// it open so wall-clock delays on a busy machine cannot settle a pan mid-gesture.
     pan_settle: Cell<Duration>,
+    /// EMA of element-instances built per tile-building navigation event. The measured
+    /// work signal behind the adaptive quality policy; see record_nav_work.
+    nav_work_ema: Cell<f32>,
+    /// EMA of the wall time those builds took, in milliseconds (few-but-expensive work).
+    nav_time_ema_ms: Cell<f32>,
+    /// When the last nav work sample was recorded; pressure idles out from here.
+    nav_work_at: Cell<Option<Instant>>,
+    /// Measured pressure is high (hysteresis in record_nav_work).
+    nav_pressure_high: Cell<bool>,
+    /// A zoom gesture that departed the tile zoom while pressure was high. Latched until
+    /// the tiles align again, so the rebuild ratio and settle cannot flap mid-gesture.
+    zoom_pressured: Cell<bool>,
+    /// Pan at the previous live sync, for step/speed measurement.
+    last_live_pan: Cell<[f32; 2]>,
+    /// When the previous live sync ran; None right after a snap (no honest dt yet).
+    last_live_at: Cell<Option<Instant>>,
+    /// Window points moved by the most recent live sync step.
+    last_pan_step: Cell<[f32; 2]>,
+    /// EMA of pan speed in window points per second over honest (>=2 ms) intervals.
+    pan_speed_ema: Cell<f32>,
+    /// When pan-draft mode last ended and where the pan was then (re-entry cooldown).
+    draft_exit_at: Cell<Option<Instant>>,
+    draft_exit_pan: Cell<[f32; 2]>,
     /// Live window-space offset `[x, 0.0]` of the vertical snap guide line.
     snap_v_offset: Live<[f32; 2]>,
     /// Live opacity of the vertical snap guide line (`1.0` when active, `0.0` when hidden).
@@ -386,6 +502,7 @@ impl InteractiveCamera {
         Self {
             pan: Live::new([0.0, 0.0]),
             scale: Live::new(1.0),
+            inv_scale: Live::new(1.0),
             grid_offset: Live::new(grid_offset_for(0.0, 0.0, grid_spacing(tile_zoom))),
             drag_offset: Live::new([0.0, 0.0]),
             drag_screen: Live::new([0.0, 0.0]),
@@ -404,6 +521,17 @@ impl InteractiveCamera {
             pan_draft: Cell::new(false),
             pan_moved_at: Cell::new(None),
             pan_settle: Cell::new(PAN_SETTLE),
+            nav_work_ema: Cell::new(0.0),
+            nav_time_ema_ms: Cell::new(0.0),
+            nav_work_at: Cell::new(None),
+            nav_pressure_high: Cell::new(false),
+            zoom_pressured: Cell::new(false),
+            last_live_pan: Cell::new([0.0, 0.0]),
+            last_live_at: Cell::new(None),
+            last_pan_step: Cell::new([0.0, 0.0]),
+            pan_speed_ema: Cell::new(0.0),
+            draft_exit_at: Cell::new(None),
+            draft_exit_pan: Cell::new([0.0, 0.0]),
             snap_v_offset: Live::new([0.0, 0.0]),
             snap_v_opacity: Live::new(0.0),
             snap_h_offset: Live::new([0.0, 0.0]),
@@ -424,6 +552,23 @@ impl InteractiveCamera {
     /// The live `zoom / tile_zoom` applied to the world camera container.
     pub fn scale(&self) -> &Live<f32> {
         &self.scale
+    }
+
+    /// The live reciprocal of scale: tile_zoom / zoom. An overlay nested inside a scaled
+    /// camera container counter-scales by this to keep a constant screen size while its
+    /// anchor follows the camera (Live Share cursors and typing badges).
+    pub fn inv_scale(&self) -> &Live<f32> {
+        &self.inv_scale
+    }
+
+    fn set_scale(&self, scale: f32) {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        self.scale.set(scale);
+        self.inv_scale.set(1.0 / scale);
     }
 
     /// The live offset of the tiled dot grid inside the window.
@@ -558,6 +703,161 @@ impl InteractiveCamera {
         (self.live_zoom.get() - self.tile_zoom.get()).abs() > 1e-5
     }
 
+    /// Record one measured navigation-work sample: element-instances a tile sync built and
+    /// how long it took. The gesture paths feed this after every pan/zoom tile sync, so the
+    /// quality policy below follows the scene that is actually being crossed (a dense 33% view
+    /// whose world tiles are huge) instead of the zoom or the element count alone. Samples
+    /// rise fast and decay slowly, and pressure itself uses 2:1 hysteresis, so a scene near a
+    /// threshold cannot oscillate the policy between branches.
+    pub fn record_nav_work(&self, built_elements: usize, elapsed: Duration, now: Instant) {
+        let built = built_elements as f32;
+        let ms = elapsed.as_secs_f32() * 1000.0;
+        let first = self.nav_work_at.get().is_none();
+        // A sample that built something (or took real time) is news; an empty sync between
+        // tile crossings is only weak evidence the scene got cheaper.
+        let alpha = if first || built > 0.0 || ms >= 1.0 {
+            0.45
+        } else {
+            0.08
+        };
+        let work = if first {
+            built
+        } else {
+            self.nav_work_ema.get() + (built - self.nav_work_ema.get()) * alpha
+        };
+        let time = if first {
+            ms
+        } else {
+            self.nav_time_ema_ms.get() + (ms - self.nav_time_ema_ms.get()) * alpha
+        };
+        self.nav_work_ema.set(work);
+        self.nav_time_ema_ms.set(time);
+        self.nav_work_at.set(Some(now));
+        let high = self.nav_pressure_high.get();
+        let next = if high {
+            work >= NAV_WORK_EXIT || time >= NAV_TIME_EXIT_MS
+        } else {
+            work >= NAV_WORK_ENTER || time >= NAV_TIME_ENTER_MS
+        };
+        self.nav_pressure_high.set(next);
+    }
+
+    /// Forget measured pressure that has idled past NAV_PRESSURE_IDLE, so returning to a
+    /// heavy scene does not start from a stale verdict. Called from sync_live, which has an
+    /// honest clock; a no-op in between.
+    fn refresh_nav_pressure(&self, now: Instant) {
+        let Some(at) = self.nav_work_at.get() else {
+            return;
+        };
+        if now.duration_since(at) >= NAV_PRESSURE_IDLE {
+            self.nav_pressure_high.set(false);
+            self.nav_work_ema.set(self.nav_work_ema.get() * 0.25);
+            self.nav_time_ema_ms.set(self.nav_time_ema_ms.get() * 0.25);
+        }
+    }
+
+    /// Whether measured navigation pressure is currently high.
+    pub fn nav_pressure_high(&self) -> bool {
+        self.nav_pressure_high.get()
+    }
+
+    /// Normalized measured pressure (1.0 at the enter threshold), for diagnostics/tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn nav_pressure(&self) -> f32 {
+        (self.nav_work_ema.get() / NAV_WORK_ENTER)
+            .max(self.nav_time_ema_ms.get() / NAV_TIME_ENTER_MS)
+    }
+
+    /// Pan speed in window points per second, EMA over honest intervals (0.0 before any).
+    pub fn pan_speed(&self) -> f32 {
+        self.pan_speed_ema.get()
+    }
+
+    /// Window-point pan delta of the most recent live sync step (direction of travel).
+    pub fn last_pan_step(&self) -> [f32; 2] {
+        self.last_pan_step.get()
+    }
+
+    /// How long a zoom must rest before its crisp settle: ZOOM_SETTLE normally,
+    /// ZOOM_SETTLE_PRESSURE for a pressured (latched) gesture. Callers wake at this delay.
+    pub fn zoom_settle_delay(&self) -> Duration {
+        if self.zoom_pressured.get() || self.nav_pressure_high.get() {
+            ZOOM_SETTLE_PRESSURE
+        } else {
+            ZOOM_SETTLE
+        }
+    }
+
+    /// How long until the zoom settle in force comes due at `now`, or None when no settle
+    /// is owed. Poll wakes at this remaining time, so a settle that began without a gesture
+    /// handler's wake (a programmatic zoom seen by a committed view) and a pressured settle
+    /// (220 ms, not the legacy 150 ms a wake armed from the constant would fire at, finding
+    /// nothing due and stranding the crisp rebuild until the next event) both land on time.
+    pub fn zoom_settle_remaining(&self, now: Instant) -> Option<Duration> {
+        let changed_at = self.zoom_changed_at.get()?;
+        if !self.is_zoom_settling() {
+            return None;
+        }
+        Some(
+            self.zoom_settle_delay()
+                .saturating_sub(now.duration_since(changed_at)),
+        )
+    }
+
+    /// The rebuild ratio in force: the wide pressured bound while a pressured zoom is
+    /// latched (or pressure is high), the tight legacy bound otherwise.
+    fn zoom_rebuild_ratio(&self) -> f32 {
+        if self.zoom_pressured.get() || self.nav_pressure_high.get() {
+            ZOOM_REBUILD_RATIO_PRESSURE
+        } else {
+            ZOOM_REBUILD_RATIO
+        }
+    }
+
+    /// Whether a measured (non-legacy) draft reason is cooldown-blocked right now: within
+    /// PAN_DRAFT_REENTRY_QUIET of the last draft exit, moved less than one tile screen-side
+    /// since, and not flinging (a >=128 px step overrides). Legacy reasons never call this.
+    pub fn pan_draft_cooldown_blocks(
+        &self,
+        viewport: &Viewport,
+        now: Instant,
+        tile_screen_px: f32,
+        pan_step_px: f32,
+    ) -> bool {
+        let Some(at) = self.draft_exit_at.get() else {
+            return false;
+        };
+        if now.duration_since(at) >= PAN_DRAFT_REENTRY_QUIET || pan_step_px >= 128.0 {
+            return false;
+        }
+        let exit = self.draft_exit_pan.get();
+        let dx = viewport.pan_x - exit[0];
+        let dy = viewport.pan_y - exit[1];
+        (dx * dx + dy * dy).sqrt() < tile_screen_px.max(1.0)
+    }
+
+    /// Track pan step and speed for one live sync. Intervals under 2 ms (burst events and
+    /// test loops calling with a fresh clock) carry no honest speed and are skipped; the
+    /// step distance itself is always exact and is what directional prefetch keys on.
+    fn track_live_motion(&self, pan: [f32; 2], now: Instant) {
+        let prev = self.last_live_pan.get();
+        let step = [pan[0] - prev[0], pan[1] - prev[1]];
+        self.last_pan_step.set(step);
+        if let Some(at) = self.last_live_at.get() {
+            let dt = now.duration_since(at);
+            if dt >= Duration::from_millis(2) && dt <= Duration::from_secs(2) {
+                let dist = (step[0] * step[0] + step[1] * step[1]).sqrt();
+                let speed = (dist / dt.as_secs_f32()).min(20_000.0);
+                let ema = self.pan_speed_ema.get();
+                self.pan_speed_ema.set(ema + (speed - ema) * 0.35);
+            } else if dt > Duration::from_secs(2) {
+                self.pan_speed_ema.set(0.0);
+            }
+        }
+        self.last_live_pan.set(pan);
+        self.last_live_at.set(Some(now));
+    }
+
     /// Switch to the lower-resolution overview tile layer while panning, returning the overview
     /// tile zoom. If already in pan draft mode, keeps the current overview zoom so repeated pan
     /// steps do not halve it again, and refreshes the scale and settle deadline.
@@ -592,6 +892,10 @@ impl InteractiveCamera {
             return false;
         }
         self.pan_draft.set(false);
+        // Stamp the exit for the measured-reason re-entry cooldown. The live pan is the
+        // pan the draft was showing, whatever path ended it (release, settle, snap).
+        self.draft_exit_at.set(Some(Instant::now()));
+        self.draft_exit_pan.set(self.pan.get());
         self.pan_moved_at.set(None);
         self.crisp_opacity.set(1.0);
         self.overview_opacity.set(0.0);
@@ -633,6 +937,9 @@ impl InteractiveCamera {
     pub fn sync_live(&self, viewport: &Viewport, now: Instant) -> bool {
         let zoom = sane_zoom(viewport.zoom);
         let pan = [viewport.pan_x, viewport.pan_y];
+        self.refresh_nav_pressure(now);
+        self.track_live_motion(pan, now);
+        let was_settling = self.is_zoom_settling();
         let origin = self.pan_origin.get();
         self.pan.set(pan);
         self.pan_delta.set([pan[0] - origin[0], pan[1] - origin[1]]);
@@ -644,13 +951,20 @@ impl InteractiveCamera {
         if zoom != self.live_zoom.get() {
             self.live_zoom.set(zoom);
             self.zoom_changed_at.set(Some(now));
+            // Latch pressure at the moment the zoom departs the tile zoom. From here the
+            // wide rebuild ratio and the longer settle hold for the whole gesture, even
+            // if individual frames between tile crossings sample cheap and the EMA decays.
+            if !was_settling && self.nav_pressure_high.get() {
+                self.zoom_pressured.set(true);
+            }
         }
-        if zoom > tile_zoom * ZOOM_REBUILD_RATIO || zoom < tile_zoom / ZOOM_REBUILD_RATIO {
+        let ratio = self.zoom_rebuild_ratio();
+        if zoom > tile_zoom * ratio || zoom < tile_zoom / ratio {
             // Too far to keep stretching the cache: the tiles move to the new zoom at once.
             self.align_tiles(zoom, pan);
             return true;
         }
-        self.scale.set(zoom / tile_zoom);
+        self.set_scale(zoom / tile_zoom);
         if self.pan_draft.get() {
             self.overview_scale
                 .set(zoom / self.overview_zoom.get().max(1e-4));
@@ -658,7 +972,8 @@ impl InteractiveCamera {
         if (zoom - tile_zoom).abs() <= 1e-5 {
             // Back on the tile zoom: there is nothing left to settle.
             self.zoom_changed_at.set(None);
-            self.scale.set(1.0);
+            self.zoom_pressured.set(false);
+            self.set_scale(1.0);
         }
         false
     }
@@ -670,7 +985,7 @@ impl InteractiveCamera {
         let Some(changed_at) = self.zoom_changed_at.get() else {
             return false;
         };
-        if !self.is_zoom_settling() || now.duration_since(changed_at) < ZOOM_SETTLE {
+        if !self.is_zoom_settling() || now.duration_since(changed_at) < self.zoom_settle_delay() {
             return false;
         }
         let pan = [viewport.pan_x, viewport.pan_y];
@@ -687,6 +1002,9 @@ impl InteractiveCamera {
         self.pan.set(pan);
         self.pan_origin.set(pan);
         self.pan_delta.set([0.0, 0.0]);
+        self.last_live_pan.set(pan);
+        self.last_live_at.set(None);
+        self.last_pan_step.set([0.0, 0.0]);
         self.publish_label(zoom);
         self.end_pan_draft();
         self.align_tiles(zoom, pan);
@@ -713,6 +1031,9 @@ impl InteractiveCamera {
             pan[1] - self.pan_origin.get()[1],
         ]);
         self.pan.set(pan);
+        // A committed view re-bases motion measurement at its pan, with no honest dt yet.
+        self.last_live_pan.set(pan);
+        self.last_live_at.set(None);
         self.publish_label(zoom);
         let tile_zoom = self.tile_zoom.get();
         self.grid_offset
@@ -724,10 +1045,11 @@ impl InteractiveCamera {
             self.live_zoom.set(zoom);
             self.zoom_changed_at.set(Some(Instant::now()));
         }
-        if zoom > tile_zoom * ZOOM_REBUILD_RATIO || zoom < tile_zoom / ZOOM_REBUILD_RATIO {
+        let ratio = self.zoom_rebuild_ratio();
+        if zoom > tile_zoom * ratio || zoom < tile_zoom / ratio {
             self.align_tiles(zoom, pan);
         } else {
-            self.scale.set(zoom / tile_zoom);
+            self.set_scale(zoom / tile_zoom);
             if self.pan_draft.get() {
                 self.overview_scale
                     .set(zoom / self.overview_zoom.get().max(1e-4));
@@ -856,7 +1178,8 @@ impl InteractiveCamera {
         self.tile_zoom.set(zoom);
         self.live_zoom.set(zoom);
         self.zoom_changed_at.set(None);
-        self.scale.set(1.0);
+        self.zoom_pressured.set(false);
+        self.set_scale(1.0);
         self.grid_offset
             .set(grid_offset_for(pan[0], pan[1], grid_spacing(zoom)));
     }
@@ -1435,5 +1758,222 @@ mod tests {
         assert_eq!(cam.drag_offset().get(), [0.0, 0.0]);
         assert!(near(cam.snap_v_opacity().get(), 0.0));
         assert!(near(cam.snap_h_opacity().get(), 0.0));
+    }
+
+    #[test]
+    fn measured_evidence_drafts_the_dense_low_zoom_pan_the_static_triggers_miss() {
+        // 10k scene at 33%: the static triggers see neither zoom >= 2 nor 32 tiles, but
+        // one entering column built 1350 element-instances and the mounted set holds 6000.
+        let dense_low = PanDraftEvidence {
+            tile_zoom: 0.33,
+            element_count: 10_000,
+            crisp_visible_tiles: 8.0,
+            mounted_elements: 6_000,
+            last_entering_elements: 1_350,
+            pressure_high: false,
+            pan_step_px: 120.0,
+        };
+        assert_eq!(
+            pan_draft_reason(&dense_low),
+            Some(PanDraftReason::Measured),
+            "dense 33% pan drafts on measured work"
+        );
+        // The established triggers are unchanged.
+        let zoomed_in = PanDraftEvidence {
+            tile_zoom: 2.0,
+            element_count: 1_000,
+            ..dense_low
+        };
+        assert_eq!(pan_draft_reason(&zoomed_in), Some(PanDraftReason::Legacy));
+        let wide = PanDraftEvidence {
+            crisp_visible_tiles: 32.0,
+            element_count: 50,
+            ..dense_low
+        };
+        assert_eq!(pan_draft_reason(&wide), Some(PanDraftReason::Legacy));
+        // A light scene at 100% (the thousand-element pan) never drafts on measurements.
+        let light = PanDraftEvidence {
+            tile_zoom: 1.0,
+            element_count: 1_000,
+            crisp_visible_tiles: 6.0,
+            mounted_elements: 300,
+            last_entering_elements: 150,
+            pressure_high: false,
+            pan_step_px: 140.0,
+        };
+        assert_eq!(pan_draft_reason(&light), None);
+        // Pressure alone needs motion: a pressured but stationary view stays crisp.
+        let pressured_still = PanDraftEvidence {
+            pan_step_px: 0.0,
+            pressure_high: true,
+            ..light
+        };
+        assert_eq!(pan_draft_reason(&pressured_still), None);
+        let pressured_moving = PanDraftEvidence {
+            pressure_high: true,
+            ..light
+        };
+        assert_eq!(
+            pan_draft_reason(&pressured_moving),
+            Some(PanDraftReason::Pressure)
+        );
+        // Tiny scenes never draft whatever was measured.
+        let tiny = PanDraftEvidence {
+            element_count: 49,
+            mounted_elements: 9_999,
+            last_entering_elements: 9_999,
+            pressure_high: true,
+            ..light
+        };
+        assert_eq!(pan_draft_reason(&tiny), None);
+    }
+
+    #[test]
+    fn pressured_zoom_latches_past_the_legacy_ratio_and_settles_later() {
+        let cam = InteractiveCamera::new();
+        let mut viewport = camera_viewport(0.0, 0.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        let t0 = Instant::now();
+        // One heavy measured sample (3000 built) turns pressure on at once.
+        cam.record_nav_work(3_000, Duration::from_millis(4), t0);
+        assert!(cam.nav_pressure_high());
+        assert!(cam.nav_pressure() >= 1.0);
+        // Zooming to 2.5x would snap at the legacy 1.8 ratio; pressured, the cached tiles
+        // scale instead and nothing remounts mid-gesture.
+        viewport.zoom = 2.5;
+        assert!(!cam.sync_live(&viewport, t0 + Duration::from_millis(16)));
+        assert!(near(cam.tile_zoom(), 1.0) && near(cam.scale().get(), 2.5));
+        assert!(cam.is_zoom_settling());
+        // The crisp settle waits the pressured delay, not the legacy one.
+        assert_eq!(cam.zoom_settle_delay(), ZOOM_SETTLE_PRESSURE);
+        assert!(!cam.settle_if_due(&viewport, t0 + Duration::from_millis(16) + ZOOM_SETTLE));
+        assert!(cam.settle_if_due(
+            &viewport,
+            t0 + Duration::from_millis(16) + ZOOM_SETTLE_PRESSURE,
+        ));
+        assert!(near(cam.tile_zoom(), 2.5) && near(cam.scale().get(), 1.0));
+        assert!(!cam.is_zoom_settling());
+    }
+
+    #[test]
+    fn light_zoom_keeps_the_legacy_ratio_and_settle() {
+        let cam = InteractiveCamera::new();
+        let mut viewport = camera_viewport(0.0, 0.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        let t0 = Instant::now();
+        cam.record_nav_work(40, Duration::from_millis(1), t0);
+        assert!(!cam.nav_pressure_high());
+        assert_eq!(cam.zoom_settle_delay(), ZOOM_SETTLE);
+        viewport.zoom = 1.81;
+        assert!(
+            cam.sync_live(&viewport, t0 + Duration::from_millis(16)),
+            "light scenes still snap at the legacy ratio"
+        );
+        assert!(near(cam.tile_zoom(), 1.81));
+    }
+
+    #[test]
+    fn pressure_hysteresis_holds_then_releases_and_idles_out() {
+        let cam = InteractiveCamera::new();
+        let t0 = Instant::now();
+        cam.record_nav_work(3_000, Duration::ZERO, t0);
+        assert!(cam.nav_pressure_high());
+        // Empty syncs between crossings decay the EMA slowly (alpha 0.08): still high.
+        for i in 1..=3 {
+            cam.record_nav_work(0, Duration::ZERO, t0 + Duration::from_millis(i * 16));
+        }
+        assert!(
+            cam.nav_pressure_high(),
+            "3000 * 0.92^3 stays far above the exit level"
+        );
+        // Sustained cheap work releases pressure at the exit level, not the enter level.
+        for i in 4..40 {
+            cam.record_nav_work(0, Duration::ZERO, t0 + Duration::from_millis(i * 16));
+        }
+        assert!(!cam.nav_pressure_high());
+        // Pressure also idles out: a heavy sample, then a live sync 10 s later at the
+        // same zoom, comes back not-pressured.
+        let cam2 = InteractiveCamera::new();
+        let viewport = camera_viewport(0.0, 0.0, 1.0);
+        cam2.snap_tile_zoom(&viewport);
+        cam2.record_nav_work(3_000, Duration::ZERO, t0);
+        assert!(cam2.nav_pressure_high());
+        assert!(!cam2.sync_live(&viewport, t0 + Duration::from_secs(10)));
+        assert!(!cam2.nav_pressure_high());
+    }
+
+    #[test]
+    fn live_motion_tracks_step_always_and_speed_only_over_honest_intervals() {
+        let cam = InteractiveCamera::new();
+        let t0 = Instant::now();
+        cam.snap_tile_zoom(&camera_viewport(0.0, 0.0, 1.0));
+        // First step after a snap: distance exact, no honest dt yet so speed stays 0.
+        assert!(!cam.sync_live(&camera_viewport(100.0, 0.0, 1.0), t0));
+        assert_eq!(cam.last_pan_step(), [100.0, 0.0]);
+        assert_eq!(cam.pan_speed(), 0.0);
+        // 100 px in 20 ms is 5000 px/s; the EMA takes 35% of it.
+        assert!(!cam.sync_live(
+            &camera_viewport(200.0, 0.0, 1.0),
+            t0 + Duration::from_millis(20),
+        ));
+        assert!(cam.pan_speed() > 1_000.0, "speed {}", cam.pan_speed());
+        let speed = cam.pan_speed();
+        // A burst inside 2 ms still reports its step but must not poison the speed.
+        assert!(!cam.sync_live(
+            &camera_viewport(320.0, 0.0, 1.0),
+            t0 + Duration::from_millis(20) + Duration::from_micros(500),
+        ));
+        assert_eq!(cam.last_pan_step(), [120.0, 0.0]);
+        assert_eq!(cam.pan_speed(), speed);
+    }
+
+    #[test]
+    fn draft_reentry_cooldown_blocks_small_measured_reentry_only() {
+        let cam = InteractiveCamera::new();
+        let viewport = camera_viewport(100.0, 50.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        cam.enter_pan_draft(&viewport, Instant::now());
+        assert!(cam.end_pan_draft());
+        let now = Instant::now();
+        // Same pan, small step: blocked.
+        assert!(cam.pan_draft_cooldown_blocks(&viewport, now, 508.0, 10.0));
+        // Moved a full tile since the exit: allowed.
+        let moved = camera_viewport(700.0, 50.0, 1.0);
+        assert!(!cam.pan_draft_cooldown_blocks(&moved, now, 508.0, 10.0));
+        // A fling step overrides the quiet window at the same pan.
+        assert!(!cam.pan_draft_cooldown_blocks(&viewport, now, 508.0, 200.0));
+        // And the window expires.
+        assert!(!cam.pan_draft_cooldown_blocks(
+            &viewport,
+            now + PAN_DRAFT_REENTRY_QUIET + Duration::from_millis(1),
+            508.0,
+            10.0,
+        ));
+    }
+    #[test]
+    fn zoom_settle_remaining_counts_down_the_delay_in_force() {
+        let cam = InteractiveCamera::new();
+        let mut viewport = camera_viewport(0.0, 0.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        let t0 = Instant::now();
+        cam.record_nav_work(3_000, Duration::from_millis(4), t0);
+        viewport.zoom = 2.0;
+        let changed = t0 + Duration::from_millis(16);
+        assert!(!cam.sync_live(&viewport, changed));
+        assert!(cam.is_zoom_settling());
+        // Pressured: the remaining time counts down from the pressured delay, not ZOOM_SETTLE.
+        assert_eq!(
+            cam.zoom_settle_remaining(changed + Duration::from_millis(100)),
+            Some(ZOOM_SETTLE_PRESSURE - Duration::from_millis(100))
+        );
+        assert_eq!(
+            cam.zoom_settle_remaining(changed + ZOOM_SETTLE_PRESSURE),
+            Some(Duration::ZERO)
+        );
+        assert!(cam.settle_if_due(&viewport, changed + ZOOM_SETTLE_PRESSURE));
+        assert_eq!(
+            cam.zoom_settle_remaining(changed + ZOOM_SETTLE_PRESSURE),
+            None
+        );
     }
 }
