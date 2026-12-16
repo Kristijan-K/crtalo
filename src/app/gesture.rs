@@ -933,6 +933,13 @@ impl AppState {
             .any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
     }
 
+    /// The pointer left the canvas: forget its last canvas position, so Live Share presence
+    /// clears instead of freezing at the edge. Commands fall back to the canvas centre, as
+    /// they do before the pointer first moves.
+    pub fn clear_canvas_cursor(&mut self) {
+        self.cursor = None;
+    }
+
     pub fn track_canvas_cursor(&mut self, x: f32, y: f32) {
         if self.modal != Modal::None || self.popover.is_some() {
             return;
