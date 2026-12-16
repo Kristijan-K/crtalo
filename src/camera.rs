@@ -405,6 +405,7 @@ pub struct InteractiveCamera {
     pan: Live<[f32; 2]>,
     /// Live `zoom / tile_zoom`: how far the cached tiles are scaled.
     scale: Live<f32>,
+    inv_scale: Live<f32>,
     /// Live offset of the tiled dot grid inside the window.
     grid_offset: Live<[f32; 2]>,
     /// Live offset of the active-drag overlay, in camera-local points.
@@ -501,6 +502,7 @@ impl InteractiveCamera {
         Self {
             pan: Live::new([0.0, 0.0]),
             scale: Live::new(1.0),
+            inv_scale: Live::new(1.0),
             grid_offset: Live::new(grid_offset_for(0.0, 0.0, grid_spacing(tile_zoom))),
             drag_offset: Live::new([0.0, 0.0]),
             drag_screen: Live::new([0.0, 0.0]),
@@ -550,6 +552,23 @@ impl InteractiveCamera {
     /// The live `zoom / tile_zoom` applied to the world camera container.
     pub fn scale(&self) -> &Live<f32> {
         &self.scale
+    }
+
+    /// The live reciprocal of scale: tile_zoom / zoom. An overlay nested inside a scaled
+    /// camera container counter-scales by this to keep a constant screen size while its
+    /// anchor follows the camera (Live Share cursors and typing badges).
+    pub fn inv_scale(&self) -> &Live<f32> {
+        &self.inv_scale
+    }
+
+    fn set_scale(&self, scale: f32) {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        self.scale.set(scale);
+        self.inv_scale.set(1.0 / scale);
     }
 
     /// The live offset of the tiled dot grid inside the window.
@@ -928,7 +947,7 @@ impl InteractiveCamera {
             self.align_tiles(zoom, pan);
             return true;
         }
-        self.scale.set(zoom / tile_zoom);
+        self.set_scale(zoom / tile_zoom);
         if self.pan_draft.get() {
             self.overview_scale
                 .set(zoom / self.overview_zoom.get().max(1e-4));
@@ -937,7 +956,7 @@ impl InteractiveCamera {
             // Back on the tile zoom: there is nothing left to settle.
             self.zoom_changed_at.set(None);
             self.zoom_pressured.set(false);
-            self.scale.set(1.0);
+            self.set_scale(1.0);
         }
         false
     }
@@ -1013,7 +1032,7 @@ impl InteractiveCamera {
         if zoom > tile_zoom * ratio || zoom < tile_zoom / ratio {
             self.align_tiles(zoom, pan);
         } else {
-            self.scale.set(zoom / tile_zoom);
+            self.set_scale(zoom / tile_zoom);
             if self.pan_draft.get() {
                 self.overview_scale
                     .set(zoom / self.overview_zoom.get().max(1e-4));
@@ -1143,7 +1162,7 @@ impl InteractiveCamera {
         self.live_zoom.set(zoom);
         self.zoom_changed_at.set(None);
         self.zoom_pressured.set(false);
-        self.scale.set(1.0);
+        self.set_scale(1.0);
         self.grid_offset
             .set(grid_offset_for(pan[0], pan[1], grid_spacing(zoom)));
     }

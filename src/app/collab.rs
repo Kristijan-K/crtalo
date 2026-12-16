@@ -17,6 +17,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod presence;
+
+use presence::{PresenceLive, classify_peers};
+
 const PRESENCE_INTERVAL: Duration = Duration::from_millis(60);
 const AI_PREVIEW_INTERVAL: Duration = Duration::from_millis(150);
 /// First retry delay for a missing asset whose download failed, doubling to the cap below.
@@ -102,6 +106,9 @@ pub struct CollabState {
     pub copy_path: Option<PathBuf>,
     /// This window owns a linked drawing: it joined the service's room, which writes the drawing.
     pub owner: bool,
+    /// Per-peer live cursor offsets bound by the presented presence anchors. A
+    /// cursor-only poll publishes here instead of committing the view.
+    pub(crate) presence_live: PresenceLive,
 }
 
 impl CollabState {
@@ -156,12 +163,21 @@ impl CollabState {
             .collect()
     }
 
+    /// Whether remote overlays that cannot ride the live camera are on screen. A remote
+    /// AI job claim frame is laid out in screen space (dashed box and caption sized for the
+    /// window), so it still blocks live pan, zoom and rigid moves; peer cursor and selection
+    /// presence now rides the camera pan, scale and inverse-scale Lives (see presence.rs
+    /// and view/canvas.rs remote_presence) and no longer blocks them.
     pub fn has_screen_overlays(&self) -> bool {
         !self.remote_working_jobs().is_empty()
-            || self
-                .remote_peers()
-                .iter()
-                .any(|p| p.cursor.is_some() || !p.selected.is_empty())
+    }
+
+    /// Whether every remote peer cursor on screen is bound to its live anchor, so the
+    /// live camera can carry presence without a commit. False until a committed view has
+    /// built the anchors (a newly appeared cursor, or the non-tiled path).
+    pub fn presence_live_ready(&self) -> bool {
+        let peers = self.remote_peers();
+        self.presence_live.ready(&peers)
     }
 
     pub fn read_only_refusal(&self) -> Option<String> {
@@ -221,6 +237,7 @@ impl CollabState {
         self.ended = None;
         self.copy_path = None;
         self.owner = false;
+        self.presence_live.clear();
     }
 }
 
@@ -665,16 +682,20 @@ impl AppState {
     }
 
     /// Drains Host or Guest network events, syncs room-wide AI claims, downloads missing assets,
-    /// and sends throttled presence and live AI stroke previews.
+    /// and sends throttled presence and live AI stroke previews. Cursor-only presence updates
+    /// publish into the live anchors and return false (no view commit); every other event is
+    /// structural and returns true. Events apply in order; cursor publishes coalesce to the
+    /// latest position per peer at the end of the batch.
     pub(super) fn collab_poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
+        let mut cursor_dirty: Vec<String> = Vec::new();
         if let Some(CollabRole::Host(host)) = &self.collab.role {
             let mut events = Vec::new();
             while let Some(ev) = host.try_recv() {
                 events.push(ev);
             }
             for ev in events {
-                changed = true;
+                let mut structural = true;
                 match ev {
                     HostEvent::Ready { link } => {
                         self.collab.link = Some(link.clone());
@@ -698,6 +719,13 @@ impl AppState {
                         self.queue_or_apply_remote_op(op);
                     }
                     HostEvent::PeersChanged(peers) => {
+                        let change = classify_peers(&self.collab.peers, &peers);
+                        structural = change.structural;
+                        for id in change.cursor_dirty {
+                            if !cursor_dirty.contains(&id) {
+                                cursor_dirty.push(id);
+                            }
+                        }
                         self.collab.peers = peers;
                     }
                     HostEvent::RoomJobsChanged(jobs) => {
@@ -729,6 +757,7 @@ impl AppState {
                         self.preview_revision = None;
                     }
                 }
+                changed |= structural;
             }
         } else if let Some(CollabRole::Guest(guest)) = &self.collab.role {
             let mut events = Vec::new();
@@ -736,8 +765,7 @@ impl AppState {
                 events.push(ev);
             }
             for ev in events {
-                changed = true;
-                self.handle_guest_event(ev, tx);
+                changed |= self.handle_guest_event(ev, tx, &mut cursor_dirty);
             }
         }
 
@@ -750,6 +778,17 @@ impl AppState {
                 self.apply_remote_op_now(op);
             }
             changed = true;
+        }
+
+        // Cursor-only updates publish into the live anchors and need no commit; anything
+        // structural in this batch already asked for one, and the view re-syncs anchors
+        // from the same latest peer state. Only the latest cursor per peer is published,
+        // after every event (and deferred edit) in the batch has been applied in order.
+        if self.publish_cursor_dirty(&cursor_dirty) {
+            changed = true;
+        }
+        if changed {
+            self.collab.presence_live.prune(&self.collab.peers);
         }
 
         if self.collab.is_active() {
@@ -766,7 +805,58 @@ impl AppState {
         changed
     }
 
-    fn handle_guest_event(&mut self, ev: ClientEvent, _tx: &mut Tx) {
+    /// Publishes the latest cursor position of each dirty peer into its live anchor.
+    /// Returns true when a peer has no bound anchor yet, so the caller commits and the
+    /// view binds it (first appearance is structural and already classified as such).
+    fn publish_cursor_dirty(&mut self, dirty: &[String]) -> bool {
+        if dirty.is_empty() {
+            return false;
+        }
+        let tile_zoom = self.camera.tile_zoom();
+        let mut structural = false;
+        for peer_id in dirty {
+            if peer_id == &self.collab.my_peer_id {
+                continue;
+            }
+            let cursor = self
+                .collab
+                .peers
+                .iter()
+                .find(|p| &p.id == peer_id)
+                .and_then(|p| p.cursor);
+            let Some(cursor) = cursor else { continue };
+            if !self
+                .collab
+                .presence_live
+                .publish(peer_id, cursor, tile_zoom)
+            {
+                structural = true;
+            }
+        }
+        structural
+    }
+
+    fn handle_guest_event(
+        &mut self,
+        ev: ClientEvent,
+        _tx: &mut Tx,
+        cursor_dirty: &mut Vec<String>,
+    ) -> bool {
+        if let ClientEvent::PeerPresence {
+            peer_id,
+            cursor,
+            selected,
+            editing_text,
+        } = &ev
+        {
+            return self.apply_peer_presence(
+                peer_id,
+                *cursor,
+                selected.clone(),
+                *editing_text,
+                cursor_dirty,
+            );
+        }
         match ev {
             ClientEvent::Connected {
                 peer_id,
@@ -885,17 +975,8 @@ impl AppState {
                 self.sync_remote_ai_claims();
                 self.rebuild_preview();
             }
-            ClientEvent::PeerPresence {
-                peer_id,
-                cursor,
-                selected,
-                editing_text,
-            } => {
-                if let Some(peer) = self.collab.peers.iter_mut().find(|p| p.id == peer_id) {
-                    peer.cursor = cursor;
-                    peer.selected = selected;
-                    peer.editing_text = editing_text;
-                }
+            ClientEvent::PeerPresence { .. } => {
+                // Handled above, before the match.
             }
             ClientEvent::TransportChanged(transport) => {
                 self.collab.transport = transport;
@@ -948,6 +1029,39 @@ impl AppState {
                 self.preview_revision = None;
             }
         }
+        true
+    }
+
+    /// Applies one PeerPresence update. Returns whether it changed anything the
+    /// committed view built (selection, typing flag, or a cursor appearing or
+    /// disappearing); a coordinates-only move just records the peer as cursor-dirty
+    /// for the poll to publish into its live anchor. A presence for an unknown peer
+    /// changes nothing.
+    fn apply_peer_presence(
+        &mut self,
+        peer_id: &str,
+        cursor: Option<[f32; 2]>,
+        selected: Vec<String>,
+        editing_text: bool,
+        cursor_dirty: &mut Vec<String>,
+    ) -> bool {
+        let Some(peer) = self.collab.peers.iter_mut().find(|p| p.id == peer_id) else {
+            return false;
+        };
+        let mut structural = peer.selected != selected || peer.editing_text != editing_text;
+        match (peer.cursor, cursor) {
+            (Some(a), Some(b)) if a != b => {
+                if !cursor_dirty.iter().any(|id| id == peer_id) {
+                    cursor_dirty.push(peer_id.to_owned());
+                }
+            }
+            (a, b) if a.is_some() != b.is_some() => structural = true,
+            _ => {}
+        }
+        peer.cursor = cursor;
+        peer.selected = selected;
+        peer.editing_text = editing_text;
+        structural
     }
 
     /// Sends again every edit the host has not acknowledged, after a reconnect. The old
@@ -1842,7 +1956,8 @@ mod tests {
                     transport: crate::collab::LinkTransport::DirectP2p,
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
         assert!(
             guest_rt
@@ -1963,7 +2078,8 @@ mod tests {
                     reason: format!("{} — retrying…", crate::collab::LINK_PAUSED),
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
         assert!(
             guest_rt.state.collab.is_ended(),
@@ -1993,7 +2109,8 @@ mod tests {
                     transport: crate::collab::LinkTransport::DirectP2p,
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
         assert!(
             !guest_rt.state.collab.is_ended(),
@@ -2023,7 +2140,8 @@ mod tests {
                     reason: crate::collab::service_host::REASON_REVOKED.to_owned(),
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
         assert_eq!(
             guest_rt.state.collab.ended.as_deref(),
@@ -2136,7 +2254,8 @@ mod tests {
                     reason: "Connection lost — retrying…".into(),
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
         assert!(!guest_rt.state.collab.is_ended(), "a drop is not an end");
         assert!(guest_rt.state.collab.read_only_refusal().is_none());
@@ -2639,7 +2758,8 @@ mod tests {
                     transport: crate::collab::LinkTransport::DirectP2p,
                 },
                 tx,
-            )
+                &mut Vec::new(),
+            );
         });
     }
 

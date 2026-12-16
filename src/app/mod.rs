@@ -1057,6 +1057,10 @@ impl AppState {
             // An AI job's claim frame is drawn where its area lands on screen.
             && self.working_jobs() == 0
             && !self.collab.has_screen_overlays()
+            // Peer cursors and selections ride the camera Lives, so they stay live
+            // under pan, zoom and rigid moves; this only blocks the frame until a
+            // committed view has bound their anchors.
+            && self.collab.presence_live_ready()
             // A live frame is only possible once the tiles have a snapshot to shift.
             && self.tiles.visible_range().is_some()
     }
@@ -1089,7 +1093,9 @@ impl AppState {
 
     /// Whether a zoom can be drawn by scaling the camera's cached tiles alone. Selection handles,
     /// scene badges, change outlines and the region frame have screen-space sizes read from the
-    /// zoom, so every one of them must be hidden for the deferred view to match.
+    /// zoom, so every one of them must be hidden for the deferred view to match. Peer
+    /// selection frames scale with the camera and peer cursors and typing badges
+    /// counter-scale, so presence does not block the zoom.
     pub fn can_live_only_zoom(&self) -> bool {
         self.can_live_only_pan()
             && self.selected.is_empty()
