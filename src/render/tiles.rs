@@ -171,8 +171,13 @@ struct TileState {
     /// The inputs of the last `sync_content`, as one word. A commit that sends the same inputs
     /// again returns before rebuilding anything.
     last_sync_key: Option<u64>,
-    /// The `content_key` for which all eligible `INK_SHAPES` entries have been pre-warmed.
-    prewarm_done_key: Option<u64>,
+    /// The `content_key` the incremental ink pre-warm belongs to. `Some(key)` with no plan
+    /// means that snapshot is already warm (or over the ink cache's soft cap) and pre-warming
+    /// short-circuits in O(1) until the content changes.
+    prewarm_key: Option<u64>,
+    /// The in-progress pre-warm plan for `prewarm_key`, taken out while it advances so no tile
+    /// state is borrowed across a build.
+    prewarm_plan: Option<super::ink::InkPrewarmPlan>,
     visible_range: [i32; 4],
     has_range: bool,
     content_gen: u64,
@@ -193,7 +198,8 @@ impl Default for TileState {
             snapshot: None,
             prepared: HashMap::new(),
             last_sync_key: None,
-            prewarm_done_key: None,
+            prewarm_key: None,
+            prewarm_plan: None,
             visible_range: [0; 4],
             has_range: false,
             content_gen: 0,
@@ -285,9 +291,12 @@ impl TileSource {
         ) != state.visible_range
     }
 
-    /// Pre-build cold `INK_SHAPES` entries nearest the current viewport centre for the active
-    /// snapshot within `budget`. Returns `true` while more cold entries remain (so an idle poll
-    /// can schedule another tick), and returns `false` in O(1) once the snapshot is warm.
+    /// Advance the incremental `INK_SHAPES` pre-warm for the active snapshot within `budget`:
+    /// cold entries nearest the viewport centre captured when this content snapshot was first
+    /// planned. The plan is built once per `content_key` (scanning and sorting are budgeted
+    /// across ticks, never repeated per tick) and then walked a tick at a time. Returns `true`
+    /// while more planned work remains (so an idle poll can schedule another tick), and returns
+    /// `false` in O(1) once the snapshot is warm or the ink cache is at its soft cap.
     #[allow(dead_code)]
     pub fn prewarm_ink(&self, budget: std::time::Duration) -> bool {
         let (doc, center, theme, mine, tile_zoom, content_key) = {
@@ -295,7 +304,7 @@ impl TileSource {
             let Some(snapshot) = state.snapshot.as_ref() else {
                 return false;
             };
-            if state.prewarm_done_key == Some(snapshot.content_key) {
+            if state.prewarm_key == Some(snapshot.content_key) && state.prewarm_plan.is_none() {
                 return false;
             }
             (
@@ -307,17 +316,28 @@ impl TileSource {
                 snapshot.content_key,
             )
         };
-        let more =
-            super::prewarm_ink_step_at_zoom(&doc, center, &theme, mine.as_ref(), tile_zoom, budget);
-        if !more {
+        let mut plan = {
             let mut state = self.state.borrow_mut();
-            if state
+            if state.prewarm_key != Some(content_key) {
+                state.prewarm_key = Some(content_key);
+                state.prewarm_plan = Some(super::ink::InkPrewarmPlan::new());
+            }
+            match state.prewarm_plan.take() {
+                Some(plan) => plan,
+                None => return false,
+            }
+        };
+        let more = plan.advance(&doc, center, &theme, mine.as_ref(), tile_zoom, budget);
+        let mut state = self.state.borrow_mut();
+        if state.prewarm_key == Some(content_key)
+            && state
                 .snapshot
                 .as_ref()
                 .is_some_and(|s| s.content_key == content_key)
-            {
-                state.prewarm_done_key = Some(content_key);
-            }
+        {
+            // Keep `prewarm_key` either way: with the plan it resumes next tick, without it the
+            // snapshot is warm and later calls short-circuit above until the content changes.
+            state.prewarm_plan = if more { Some(plan) } else { None };
         }
         more
     }
@@ -379,7 +399,8 @@ impl TileSource {
         state.visible_range = [0; 4];
         state.has_range = false;
         state.last_sync_key = None;
-        state.prewarm_done_key = None;
+        state.prewarm_key = None;
+        state.prewarm_plan = None;
         state.overview = false;
         drop(guard);
         if had_keys {
@@ -1846,4 +1867,75 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
         );
     }
     container.children(children)
+}
+
+#[cfg(test)]
+mod ink_prewarm_tests {
+    use super::*;
+    use crate::scene::{Brush, Hand};
+
+    fn plan_doc(count: usize) -> Document {
+        let mut doc = Document::default();
+        for i in 0..count {
+            let mut e = Element::new("freehand", i as f32 * 200.0, 0.0);
+            e.id = format!("tiles-plan-{i}");
+            (e.w, e.h) = (50.0, 20.0);
+            e.points = vec![[0.0, 0.0], [10.0, 5.0], [20.0, 0.0]];
+            e.brush = Some(Brush::Ink);
+            e.hand = Some(Hand::Sketch);
+            e.style.stroke_width = 3.0;
+            doc.elements.push(e);
+        }
+        doc
+    }
+
+    #[test]
+    fn ink_prewarm_plans_once_per_content_key_and_progresses_on_zero_budget() {
+        let viewport = Viewport {
+            pan_x: 0.0,
+            pan_y: 0.0,
+            zoom: 1.0,
+        };
+        let size = [800.0, 600.0];
+        let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
+        let source = TileSource::new();
+        let mut doc = plan_doc(40);
+        let sync = |doc: &Document| {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content(doc, &context, 1.0, 1.0, &HashSet::new(), &viewport, size);
+        };
+        sync(&doc);
+        let plans0 = super::super::ink::ink_prewarm_plans();
+        let scanned0 = super::super::ink::ink_prewarm_scanned();
+        let mut ticks = 0usize;
+        while source.prewarm_ink(std::time::Duration::ZERO) {
+            ticks += 1;
+            assert!(ticks < 250, "zero-budget prewarm ticks must terminate");
+        }
+        assert_eq!(
+            super::super::ink::ink_prewarm_plans() - plans0,
+            1,
+            "one plan for this content key across all ticks"
+        );
+        assert_eq!(
+            super::super::ink::ink_prewarm_scanned() - scanned0,
+            40,
+            "each element scanned once across all ticks"
+        );
+        // A warm snapshot short-circuits without replanning, even after a redundant sync.
+        assert!(!source.prewarm_ink(std::time::Duration::from_secs(5)));
+        sync(&doc);
+        assert!(!source.prewarm_ink(std::time::Duration::ZERO));
+        assert_eq!(super::super::ink::ink_prewarm_plans() - plans0, 1);
+        // A content change plans exactly once more.
+        doc.elements[0].points.push([30.0, 2.0]);
+        sync(&doc);
+        let mut ticks = 0usize;
+        while source.prewarm_ink(std::time::Duration::ZERO) {
+            ticks += 1;
+            assert!(ticks < 250, "zero-budget prewarm ticks must terminate");
+        }
+        assert_eq!(super::super::ink::ink_prewarm_plans() - plans0, 2);
+        assert_eq!(super::super::ink::ink_prewarm_scanned() - scanned0, 80);
+    }
 }
