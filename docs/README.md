@@ -48,4 +48,5 @@ Every Crtalo page in one place. If you are new, start with [Installing Crtalo](i
 - [replay-scenes.md](next/replay-scenes.md): the replay camera and scenes proposal.
 - [scene-slides.md](next/scene-slides.md): scenes without the pen, and a PDF page per scene.
 - [persistent-share-links.md](next/persistent-share-links.md): Live Share links the service keeps open after the window closes, and File → Live connections to manage and stop them.
+- [collab-finish.md](next/collab-finish.md): the remaining Live Share, persistent link and merge work, in three tracks.
 - [merge-drawings.md](next/merge-drawings.md): merge another drawing or a copy into the open one, with lineage, three-way rules and a visual conflict review.
