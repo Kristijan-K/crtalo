@@ -9,7 +9,7 @@ use crate::geometry::{self, Point};
 use crate::scene::{Author, Bindings, Brush, Document, Element, Viewport};
 use crate::spatial::DocCache;
 use rune::{Cursor, Drag, Phase, WheelEvent};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// How close, in world units, an arrow end must be to a timeline milestone to snap to it.
@@ -104,6 +104,13 @@ pub(super) struct MoveCache {
     /// Unique snapshot key (with high bit set) identifying the immutable `before` document for
     /// O(1) `DocCache::cached_for_key` lookups during the drag.
     before_key: u64,
+    /// Start bounds of the selected elements, by index into the document this cache was
+    /// built from, for the selection outlines: reading them is O(1) per selected element
+    /// instead of resolving every bound through a fresh index each frame.
+    sel_bounds: HashMap<usize, [f32; 4]>,
+    /// Moving and dependent indices as one set, for the same per-element membership
+    /// questions in the selection outlines.
+    affected_set: HashSet<usize>,
 }
 
 impl MoveCache {
@@ -153,28 +160,18 @@ impl MoveCache {
             [l, t, r, b]
         };
         let mut moving_indices = Vec::with_capacity(moving.len());
-        let mut dependent_indices = Vec::new();
         for i in crate::render::paint_order(document) {
-            let e = &document.elements[i];
-            if moving_ids.contains(e.id.as_str()) {
+            if moving_ids.contains(document.elements[i].id.as_str()) {
                 moving_indices.push(i);
-            } else {
-                let bound = e.bindings.as_ref().is_some_and(|bindings| {
-                    bindings
-                        .start_id
-                        .as_deref()
-                        .is_some_and(|id| moving_ids.contains(id))
-                        || bindings
-                            .end_id
-                            .as_deref()
-                            .is_some_and(|id| moving_ids.contains(id))
-                });
-                if bound && (geometry::is_connector(e) || e.pin) {
-                    dependent_indices.push(i);
-                }
             }
         }
+        let dependent_indices = dependent_indices(document, &moving_ids);
         let dependents = !dependent_indices.is_empty();
+        let affected_set: HashSet<usize> = moving_indices
+            .iter()
+            .copied()
+            .chain(dependent_indices.iter().copied())
+            .collect();
         let boxes = if let Some(rect) = visible_world {
             let query_rect = if moving.is_empty() {
                 rect
@@ -210,10 +207,162 @@ impl MoveCache {
             selected_has_connector,
             alt_duplicate: false,
             before_key,
+            sel_bounds: sel_bounds_for(document, (before_key != 0).then_some(before_key), selected),
+            affected_set,
         }
     }
 }
 
+/// The indices, in paint order, of the connectors and pins bound to one of 'anchor_ids'
+/// that are not themselves anchors: they reshape as their host moves, so a manipulation
+/// redraws them itself instead of leaving them in the frozen tiles.
+fn dependent_indices(document: &Document, anchor_ids: &HashSet<&str>) -> Vec<usize> {
+    let mut out = Vec::new();
+    for i in crate::render::paint_order(document) {
+        let e = &document.elements[i];
+        if anchor_ids.contains(e.id.as_str()) {
+            continue;
+        }
+        let bound = e.bindings.as_ref().is_some_and(|bindings| {
+            bindings
+                .start_id
+                .as_deref()
+                .is_some_and(|id| anchor_ids.contains(id))
+                || bindings
+                    .end_id
+                    .as_deref()
+                    .is_some_and(|id| anchor_ids.contains(id))
+        });
+        if bound && (geometry::is_connector(e) || e.pin) {
+            out.push(i);
+        }
+    }
+    out
+}
+
+/// Start bounds of 'selected' in 'document', by index: painted bounds for path elements
+/// from the cached spatial index, the plain box for everything else — exactly what the
+/// selection outlines draw at rest. Built once at drag start so no drag frame resolves
+/// bounds for elements the gesture does not touch.
+fn sel_bounds_for(
+    document: &Document,
+    before_key: Option<u64>,
+    selected: &[String],
+) -> HashMap<usize, [f32; 4]> {
+    let mut out = HashMap::new();
+    if selected.is_empty() {
+        return out;
+    }
+    let chosen: HashSet<&str> = selected.iter().map(String::as_str).collect();
+    let cache = DocCache::cached_for_key(document, before_key);
+    for (index, e) in document.elements.iter().enumerate() {
+        if !chosen.contains(e.id.as_str()) {
+            continue;
+        }
+        let bounds = if geometry::is_path(e) {
+            cache.bounds_of(index)
+        } else {
+            [e.x, e.y, e.x + e.w, e.y + e.h]
+        };
+        out.insert(index, bounds);
+    }
+    out
+}
+
+/// Drag-start facts for a non-Move manipulation (resize, rotate, connector-endpoint drag,
+/// new-shape drag): the tiles keep the immutable 'before' document under its unique
+/// snapshot key, and only 'affected' elements — the ones being edited plus the bound
+/// connectors and pins that reshape with them — are redrawn each frame. Unchanged
+/// background tiles therefore keep their keys across the whole drag, whichever gesture
+/// is running; only the affected set is re-rendered per tick.
+pub(super) struct ActiveEdit {
+    /// Unique snapshot key (with high bit set) identifying 'before' for
+    /// 'DocCache::cached_for_key' and the tiles' content gate.
+    before_key: u64,
+    /// Paint-ordered indices into the live document drawn by the active layer. Indices
+    /// address 'before' and the live document alike (manipulations mutate in place),
+    /// except a ShapeDrag's sole index, which addresses the appended live element.
+    affected: Vec<usize>,
+    /// The affected ids that exist in 'before': excluded from the frozen tiles. A
+    /// ShapeDrag's new element is absent from 'before', so it never appears here.
+    exclude_ids: Vec<String>,
+    /// 'affected' as a set, for per-element membership questions in the selection outlines.
+    affected_set: HashSet<usize>,
+    /// Start bounds of the selected elements, by index (see 'sel_bounds_for').
+    sel_bounds: HashMap<usize, [f32; 4]>,
+}
+
+impl ActiveEdit {
+    /// The edit for elements 'edited_ids' of 'before' plus every connector or pin bound
+    /// to one of them, in paint order.
+    fn for_edited(
+        before: &Document,
+        before_key: u64,
+        edited_ids: &HashSet<String>,
+        selected: &[String],
+    ) -> Self {
+        let edited: HashSet<&str> = edited_ids.iter().map(String::as_str).collect();
+        let mut affected: Vec<usize> = before
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| edited.contains(e.id.as_str()))
+            .map(|(i, _)| i)
+            .collect();
+        affected.extend(dependent_indices(before, &edited));
+        // Descendants (a frame's children, marks over a card) are not edited, but they
+        // paint above their edited ancestor: redrawn with it, in paint order, they keep
+        // their place over its new box instead of staying frozen underneath it.
+        let descendant_ids: HashSet<String> =
+            selection::with_descendants(before, &edited_ids.iter().cloned().collect::<Vec<_>>())
+                .into_iter()
+                .collect();
+        let taken: HashSet<usize> = affected.iter().copied().collect();
+        affected.extend(
+            before
+                .elements
+                .iter()
+                .enumerate()
+                .filter(|(i, e)| descendant_ids.contains(&e.id) && !taken.contains(i))
+                .map(|(i, _)| i),
+        );
+        let rank: HashMap<usize, usize> = crate::render::paint_order(before)
+            .into_iter()
+            .enumerate()
+            .map(|(rank, i)| (i, rank))
+            .collect();
+        affected.sort_unstable_by_key(|&i| rank.get(&i).copied().unwrap_or(usize::MAX));
+        let exclude_ids = affected
+            .iter()
+            .filter_map(|&i| before.elements.get(i).map(|e| e.id.clone()))
+            .collect();
+        let affected_set = affected.iter().copied().collect();
+        Self {
+            before_key,
+            affected,
+            exclude_ids,
+            affected_set,
+            sel_bounds: sel_bounds_for(before, Some(before_key), selected),
+        }
+    }
+
+    /// The edit for a shape being created: it exists only in the live document, so the
+    /// frozen background needs no exclusions and the layer draws its one index.
+    fn for_new_shape(
+        before: &Document,
+        before_key: u64,
+        live_index: usize,
+        selected: &[String],
+    ) -> Self {
+        Self {
+            before_key,
+            affected: vec![live_index],
+            exclude_ids: Vec::new(),
+            affected_set: HashSet::from([live_index]),
+            sel_bounds: sel_bounds_for(before, Some(before_key), selected),
+        }
+    }
+}
 /// One axis of a move's snap targets: every neighbour's start, centre and end, sorted and
 /// deduplicated. Each coordinate keeps the place of the first neighbour that supplied it, so a
 /// tie between two equally close targets still picks the one the old scan over every element did.
@@ -318,6 +467,7 @@ pub(super) enum Gesture {
     },
     Resize {
         before: Document,
+        active: ActiveEdit,
         snap_x: SnapAxis,
         snap_y: SnapAxis,
         /// The elements to rescale, by index, with the copy each frame starts from.
@@ -328,6 +478,7 @@ pub(super) enum Gesture {
     },
     Rotate {
         before: Document,
+        active: ActiveEdit,
         /// The elements to turn, by index, with the copy each frame starts from.
         moving: Vec<(usize, Element)>,
         pivot: [f32; 2],
@@ -335,6 +486,7 @@ pub(super) enum Gesture {
     },
     ConnectorPoint {
         before: Document,
+        active: ActiveEdit,
         id: String,
         end: bool,
     },
@@ -347,6 +499,7 @@ pub(super) enum Gesture {
     },
     ShapeDrag {
         before: Document,
+        active: ActiveEdit,
         id: String,
         start: [f32; 2],
         snap_x: SnapAxis,
@@ -692,6 +845,22 @@ fn shoelace(points: &[Point]) -> f32 {
 }
 
 /// What the canvas view needs to draw a Move drag without scanning the document.
+/// What the canvas needs to draw and outline a running manipulation without scanning
+/// the document (see 'AppState::active_manipulation').
+pub struct ActiveManipulation<'a> {
+    pub affected_set: &'a HashSet<usize>,
+    pub sel_bounds: &'a HashMap<usize, [f32; 4]>,
+    pub rigid_from_before: bool,
+}
+
+/// What the canvas needs to freeze the tiles and redraw the affected elements of a
+/// running non-Move manipulation (see 'AppState::active_edit').
+pub struct ActiveEditView<'a> {
+    pub before: &'a Document,
+    pub before_key: u64,
+    pub affected: &'a [usize],
+    pub exclude_ids: &'a [String],
+}
 pub struct ActiveMove<'a> {
     pub before: &'a Document,
     pub before_key: u64,
@@ -1116,8 +1285,16 @@ impl AppState {
             element.author = Some(Author::User);
             let id = element.id.clone();
             self.store.document.elements.push(element);
+            let before_key = self.alloc_snapshot_key();
+            let active = ActiveEdit::for_new_shape(
+                &before,
+                before_key,
+                self.store.document.elements.len() - 1,
+                &self.selected,
+            );
             self.gesture = Some(Gesture::ShapeDrag {
                 before,
+                active,
                 id,
                 start: point,
                 snap_x,
@@ -1136,9 +1313,16 @@ impl AppState {
                 let pivot = set.centre();
                 let start_angle = angle(pivot, point);
                 let before = self.store.document.clone();
+                let moving = moving_elements(&before, &ids);
+                let edited_ids: HashSet<String> =
+                    moving.iter().map(|(_, e)| e.id.clone()).collect();
+                let before_key = self.alloc_snapshot_key();
+                let active =
+                    ActiveEdit::for_edited(&before, before_key, &edited_ids, &self.selected);
                 self.gesture = Some(Gesture::Rotate {
-                    moving: moving_elements(&before, &ids),
+                    moving,
                     before,
+                    active,
                     pivot,
                     start_angle,
                 });
@@ -1149,9 +1333,16 @@ impl AppState {
                 let boxes = self.snap_boxes_for(&before, Some(set.bounds), &excluded);
                 let snap_x = SnapAxis::from_boxes(&boxes, false);
                 let snap_y = SnapAxis::from_boxes(&boxes, true);
+                let moving = moving_elements(&before, &ids);
+                let edited_ids: HashSet<String> =
+                    moving.iter().map(|(_, e)| e.id.clone()).collect();
+                let before_key = self.alloc_snapshot_key();
+                let active =
+                    ActiveEdit::for_edited(&before, before_key, &edited_ids, &self.selected);
                 self.gesture = Some(Gesture::Resize {
-                    moving: moving_elements(&before, &ids),
+                    moving,
                     before,
+                    active,
                     snap_x,
                     snap_y,
                     handle,
@@ -1162,9 +1353,15 @@ impl AppState {
             return;
         }
         if let Some(end) = self.connector_endpoint_at(point) {
+            let before = self.store.document.clone();
+            let id = self.selected[0].clone();
+            let edited_ids: HashSet<String> = HashSet::from([id.clone()]);
+            let before_key = self.alloc_snapshot_key();
+            let active = ActiveEdit::for_edited(&before, before_key, &edited_ids, &self.selected);
             self.gesture = Some(Gesture::ConnectorPoint {
-                before: self.store.document.clone(),
-                id: self.selected[0].clone(),
+                before,
+                active,
+                id,
                 end,
             });
             return;
@@ -2955,6 +3152,47 @@ impl AppState {
         }
     }
 
+    /// What the canvas needs to draw the running manipulation (Move, Resize, Rotate,
+    /// ConnectorPoint or ShapeDrag) without scanning the document: the frozen drag-start
+    /// document and its unique snapshot key, the affected indices, and the selection's
+    /// start bounds. 'rigid_from_before' is the Move case whose selection rides the drag
+    /// offset from 'before', so its start bounds are exact for every selected element.
+    pub fn active_manipulation(&self) -> Option<ActiveManipulation<'_>> {
+        match &self.gesture {
+            Some(Gesture::Move { cache, .. }) => Some(ActiveManipulation {
+                affected_set: &cache.affected_set,
+                sel_bounds: &cache.sel_bounds,
+                rigid_from_before: !cache.alt_duplicate && !cache.selected_has_connector,
+            }),
+            Some(Gesture::Resize { active, .. })
+            | Some(Gesture::Rotate { active, .. })
+            | Some(Gesture::ConnectorPoint { active, .. })
+            | Some(Gesture::ShapeDrag { active, .. }) => Some(ActiveManipulation {
+                affected_set: &active.affected_set,
+                sel_bounds: &active.sel_bounds,
+                rigid_from_before: false,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The non-Move manipulation in flight (Resize, Rotate, ConnectorPoint, ShapeDrag),
+    /// for freezing the tiles on its drag-start document and redrawing only its affected
+    /// elements. 'None' during a Move (see 'active_move_indices') and when idle.
+    pub fn active_edit(&self) -> Option<ActiveEditView<'_>> {
+        match &self.gesture {
+            Some(Gesture::Resize { before, active, .. })
+            | Some(Gesture::Rotate { before, active, .. })
+            | Some(Gesture::ConnectorPoint { before, active, .. })
+            | Some(Gesture::ShapeDrag { before, active, .. }) => Some(ActiveEditView {
+                before,
+                before_key: active.before_key,
+                affected: &active.affected,
+                exclude_ids: &active.exclude_ids,
+            }),
+            _ => None,
+        }
+    }
     /// Moves a Space pan whose drag ended early to the pointer at window point (x, y), while Space
     /// and a mouse button (`pressing`) are still down; otherwise ends it. Returns whether the view
     /// moved.
@@ -4816,6 +5054,369 @@ mod stylus_and_modifier_tests {
         assert_eq!(
             s.store.document.elements[0].smooth, None,
             "one undo step restores the stroke's own smoothing"
+        );
+    }
+}
+
+/// Active manipulation: resize, rotate, connector-endpoint and new-shape drags freeze
+/// the tiles on their drag-start document and redraw only the affected elements, the
+/// same contract a Move drag already had. A manipulation must not take a new tile
+/// snapshot or change a background tile key on any tick, and release/cancel are exact.
+#[cfg(test)]
+mod active_manipulation_tests {
+    use super::*;
+    use crate::app::command::{Command, Tool};
+    use crate::app::tests::{rect_at, rt_for, state};
+    use crate::scene::{Bindings, Document, Element, Store};
+    use rune::Runtime;
+
+    fn settle(rt: &mut Runtime<AppState>) {
+        for _ in 0..600 {
+            if !rt.frame(1.0 / 120.0) && !rt.has_pending_input() {
+                return;
+            }
+        }
+        panic!("the window never settled");
+    }
+
+    fn editor(mut s: AppState) -> Runtime<AppState> {
+        s.snapshot_only = false;
+        let mut rt = rt_for(s);
+        rt.poll = Some(crate::app::poll);
+        settle(&mut rt);
+        rt
+    }
+
+    fn on_screen(rt: &Runtime<AppState>, key: &str) -> bool {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    }
+
+    fn elem(rt: &Runtime<AppState>, id: &str) -> Element {
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap_or_else(|| panic!("{id} is in the document"))
+            .clone()
+    }
+
+    /// A target and a mate with a bound arrow, over five hundred background boxes kept
+    /// clear of the target, so the tiles span several tiles and snapping stays away.
+    fn crowded() -> AppState {
+        let mut s = state();
+        let mut doc = Document::default();
+        doc.elements.push(rect_at("target", 300.0, 300.0));
+        doc.elements.push(rect_at("mate", 900.0, 300.0));
+        let mut arrow = Element::new("arrow", 460.0, 350.0);
+        arrow.id = "arrow".into();
+        (arrow.w, arrow.h) = (440.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [440.0, 0.0]];
+        arrow.bindings = Some(Bindings {
+            start_id: Some("target".into()),
+            end_id: Some("mate".into()),
+            ..Default::default()
+        });
+        doc.elements.push(arrow);
+        for n in 0..500usize {
+            let mut e = Element::new(
+                "rect",
+                600.0 + (n % 25) as f32 * 60.0,
+                500.0 + ((n / 25) % 12) as f32 * 60.0,
+            );
+            e.id = format!("bg{n}");
+            (e.w, e.h) = (22.0, 16.0);
+            doc.elements.push(e);
+        }
+        s.store = Store::new(doc).unwrap();
+        s.selected = vec!["target".into()];
+        s
+    }
+
+    /// The frozen-background contract every manipulation owes, checked per tick:
+    /// no new tile snapshot, no background tile key changed, the edited element and
+    /// its bound connector drawn by the active layer.
+    fn assert_frozen(rt: &Runtime<AppState>, snap: u64, keys: &[String]) {
+        assert_eq!(
+            rt.state.tiles.content_gen(),
+            snap,
+            "a manipulation tick took a new tile snapshot"
+        );
+        assert_eq!(
+            rt.state.tiles.slice_keys(),
+            keys,
+            "a manipulation tick rebuilt background tiles"
+        );
+        assert!(
+            on_screen(rt, "active-edit-layer"),
+            "the edited elements are drawn by the active layer"
+        );
+        assert!(on_screen(rt, "element-target"), "the target is drawn");
+        assert!(
+            on_screen(rt, "element-arrow"),
+            "the bound connector reshapes in the active layer"
+        );
+    }
+
+    #[test]
+    fn resizing_freezes_the_background_and_commits_exactly_once() {
+        let mut rt = editor(crowded());
+        // The south-east handle of the 160x100 target at (300, 300).
+        rt.pointer_down(460.0, 400.0);
+        settle(&mut rt);
+        let snap = rt.state.tiles.content_gen();
+        let keys = rt.state.tiles.slice_keys();
+        assert!(!keys.is_empty(), "the background tiles are mounted");
+        for step in 1..=4 {
+            rt.pointer_move(460.0 + step as f32 * 15.0, 400.0 + step as f32 * 10.0);
+            rt.frame(1.0 / 120.0);
+            assert_frozen(&rt, snap, &keys);
+            assert!(
+                (elem(&rt, "target").w - 160.0).abs() > 1.0,
+                "the resize is live on step {step}"
+            );
+        }
+        rt.pointer_up(520.0, 440.0);
+        settle(&mut rt);
+        let target = elem(&rt, "target");
+        assert!(
+            (target.x - 300.0).abs() < 0.5 && (target.y - 300.0).abs() < 0.5,
+            "the box stayed put: {:?}",
+            (target.x, target.y)
+        );
+        assert!(
+            (target.w - 220.0).abs() < 0.5 && (target.h - 140.0).abs() < 0.5,
+            "the box took the pointer's size: {}x{}",
+            target.w,
+            target.h
+        );
+        assert!(
+            !on_screen(&rt, "active-edit-layer"),
+            "the active layer is gone after release"
+        );
+        assert!(
+            on_screen(&rt, "element-arrow"),
+            "the bound connector rejoins the tiles"
+        );
+        rt.update(|s, tx| s.run(Command::Undo, tx));
+        settle(&mut rt);
+        let target = elem(&rt, "target");
+        assert!(
+            (target.x, target.y, target.w, target.h) == (300.0, 300.0, 160.0, 100.0),
+            "one undo restores the exact pre-drag box: {:?}",
+            (target.x, target.y, target.w, target.h)
+        );
+    }
+
+    #[test]
+    fn rotating_freezes_the_background_and_commits_exactly_once() {
+        let mut rt = editor(crowded());
+        // The rotate handle above the target: centre x, 26pt above its top edge.
+        rt.pointer_down(380.0, 274.0);
+        settle(&mut rt);
+        let snap = rt.state.tiles.content_gen();
+        let keys = rt.state.tiles.slice_keys();
+        for step in 1..=3 {
+            rt.pointer_move(
+                380.0 + step as f32 * 25.0,
+                350.0 - (76.0 - step as f32 * 25.0).max(1.0),
+            );
+            rt.frame(1.0 / 120.0);
+            assert_frozen(&rt, snap, &keys);
+            assert!(
+                elem(&rt, "target").rotation.abs() > 0.5,
+                "the rotation is live on step {step}"
+            );
+        }
+        rt.pointer_up(456.0, 350.0);
+        settle(&mut rt);
+        let target = elem(&rt, "target");
+        assert!(
+            (target.rotation - 90.0).abs() < 0.5,
+            "a quarter turn east of north is 90 degrees: {}",
+            target.rotation
+        );
+        rt.update(|s, tx| s.run(Command::Undo, tx));
+        settle(&mut rt);
+        let target = elem(&rt, "target");
+        assert_eq!(
+            target.rotation, 0.0,
+            "one undo restores the exact pre-drag rotation"
+        );
+        assert!(
+            (target.x, target.y) == (300.0, 300.0),
+            "one undo restores the exact pre-drag position"
+        );
+    }
+
+    #[test]
+    fn dragging_a_connector_end_freezes_the_background_and_cancels_exactly() {
+        let mut s = state();
+        s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+        s.store.document.elements.push(rect_at("b", 800.0, 300.0));
+        let mut arrow = Element::new("arrow", 460.0, 350.0);
+        arrow.id = "arrow".into();
+        (arrow.w, arrow.h) = (340.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [340.0, 0.0]];
+        arrow.bindings = Some(Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("b".into()),
+            ..Default::default()
+        });
+        let original = arrow.clone();
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["arrow".into()];
+        let mut rt = editor(s);
+        // The arrow's start end, on the right edge centre of 'a'.
+        rt.pointer_down(460.0, 350.0);
+        settle(&mut rt);
+        let snap = rt.state.tiles.content_gen();
+        let keys = rt.state.tiles.slice_keys();
+        for step in 1..=3 {
+            rt.pointer_move(460.0 - step as f32 * 20.0, 350.0 + step as f32 * 15.0);
+            rt.frame(1.0 / 120.0);
+            assert_eq!(
+                rt.state.tiles.content_gen(),
+                snap,
+                "step {step}: the background kept its snapshot"
+            );
+            assert_eq!(
+                rt.state.tiles.slice_keys(),
+                keys,
+                "step {step}: no background tile changed"
+            );
+            assert!(
+                on_screen(&rt, "active-edit-layer"),
+                "step {step}: the connector is drawn by the active layer"
+            );
+            assert!(
+                on_screen(&rt, "element-arrow"),
+                "step {step}: the connector is drawn"
+            );
+        }
+        rt.state.cancel_gesture();
+        settle(&mut rt);
+        let arrow = elem(&rt, "arrow");
+        assert_eq!(
+            arrow.points, original.points,
+            "cancel restores the exact points"
+        );
+        assert_eq!(
+            arrow.bindings, original.bindings,
+            "cancel restores the exact bindings"
+        );
+        assert!(
+            (arrow.x, arrow.y, arrow.w, arrow.h)
+                == (original.x, original.y, original.w, original.h),
+            "cancel restores the exact box"
+        );
+        assert!(
+            !on_screen(&rt, "active-edit-layer"),
+            "cancel drops the active layer"
+        );
+    }
+
+    #[test]
+    fn drawing_a_shape_freezes_the_background_and_commits_the_exact_box() {
+        let mut s = crowded();
+        s.selected.clear();
+        s.tool = Tool::Rect;
+        let mut rt = editor(s);
+        rt.state.quick_start_dismissed = true;
+        settle(&mut rt);
+        rt.pointer_down(500.0, 300.0);
+        settle(&mut rt);
+        let snap = rt.state.tiles.content_gen();
+        let keys = rt.state.tiles.slice_keys();
+        rt.pointer_move(580.0, 360.0);
+        rt.frame(1.0 / 120.0);
+        assert_eq!(
+            rt.state.tiles.content_gen(),
+            snap,
+            "drawing took a new tile snapshot"
+        );
+        assert_eq!(
+            rt.state.tiles.slice_keys(),
+            keys,
+            "drawing rebuilt background tiles"
+        );
+        assert!(
+            on_screen(&rt, "active-edit-layer"),
+            "the new shape is drawn by the active layer"
+        );
+        rt.pointer_up(580.0, 360.0);
+        settle(&mut rt);
+        let shape = rt
+            .state
+            .store
+            .document
+            .elements
+            .last()
+            .expect("the shape was committed")
+            .clone();
+        assert_eq!(shape.kind, "rect");
+        assert!(
+            (shape.x - 500.0).abs() < 0.5 && (shape.y - 300.0).abs() < 0.5,
+            "the shape starts at the press: {:?}",
+            (shape.x, shape.y)
+        );
+        assert!(
+            (shape.w - 80.0).abs() < 0.5 && (shape.h - 60.0).abs() < 0.5,
+            "the shape takes the drag's size: {}x{}",
+            shape.w,
+            shape.h
+        );
+        assert!(
+            !on_screen(&rt, "active-edit-layer"),
+            "the active layer is gone after release"
+        );
+    }
+
+    #[test]
+    fn a_bound_move_keeps_its_background_frozen_and_undoes_exactly() {
+        let mut rt = editor(crowded());
+        rt.pointer_down(380.0, 350.0);
+        settle(&mut rt);
+        let snap = rt.state.tiles.content_gen();
+        let keys = rt.state.tiles.slice_keys();
+        for step in 1..=3 {
+            rt.pointer_move(380.0 + step as f32 * 20.0, 350.0 + step as f32 * 12.0);
+            rt.frame(1.0 / 120.0);
+            assert_eq!(
+                rt.state.tiles.content_gen(),
+                snap,
+                "step {step}: the background kept its snapshot"
+            );
+            assert_eq!(
+                rt.state.tiles.slice_keys(),
+                keys,
+                "step {step}: no background tile changed"
+            );
+            assert!(
+                on_screen(&rt, "element-target"),
+                "step {step}: the target is drawn"
+            );
+            assert!(
+                on_screen(&rt, "element-arrow"),
+                "step {step}: the connector follows"
+            );
+        }
+        rt.pointer_up(440.0, 386.0);
+        settle(&mut rt);
+        let target = elem(&rt, "target");
+        assert!(
+            target.x > 340.0 && target.y > 320.0,
+            "the target followed the pointer: {:?}",
+            (target.x, target.y)
+        );
+        rt.update(|s, tx| s.run(Command::Undo, tx));
+        settle(&mut rt);
+        let target = elem(&rt, "target");
+        assert!(
+            (target.x, target.y) == (300.0, 300.0),
+            "one undo restores the exact pre-drag position: {:?}",
+            (target.x, target.y)
         );
     }
 }

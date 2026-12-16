@@ -64,12 +64,16 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
         // A Move drag draws its own elements; the tiles keep the frozen background. The
         // document the drag started from never changes, so untouched tiles keep their keys.
         let active = s.active_move_indices();
-        let (base, doc_key) = match &active {
-            Some(mv) => (mv.before, Some(mv.before_key)),
-            None => (doc, None),
+        let edit = s.active_edit();
+        let (base, doc_key) = match (&active, &edit) {
+            (Some(mv), _) => (mv.before, Some(mv.before_key)),
+            (None, Some(e)) => (e.before, Some(e.before_key)),
+            _ => (doc, None),
         };
         if active.is_some() {
             exclude = s.active_move_excludes();
+        } else if let Some(e) = &edit {
+            exclude = e.exclude_ids.iter().cloned().collect();
         }
         if s.camera.is_pan_draft() {
             // Leave crisp tiles frozen during a draft pan and keep overview tiles aligned with
@@ -145,15 +149,25 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
                 );
                 active_world = active_world.child(layer);
             } else {
-                // Moving elements translate rigidly under one cached live offset from `before`;
-                // any bound connectors or pins reshape independently from the live document.
-                let rigid = crate::render::tiles::active_rigid_layer(
-                    mv.before,
-                    context,
-                    s.camera.tile_zoom(),
-                    s.display_scale.get(),
-                    mv.moving_indices,
-                    s.camera.drag_offset(),
+                // Moving elements translate rigidly under one cached live offset from
+                // 'before'; any bound connectors or pins reshape independently from the
+                // live document. The rigid elements themselves never change during the
+                // drag, so their prepared layer is built once per drag and reused: a
+                // bound drag that must commit every tick for its dependents no longer
+                // re-resolves every moving element on each frame.
+                let rigid = rune::memo(
+                    "active-rigid-layer-memo",
+                    rigid_layer_version(s, mv.before, mv.before_key, context, mv.moving_indices),
+                    || {
+                        crate::render::tiles::active_rigid_layer(
+                            mv.before,
+                            context,
+                            s.camera.tile_zoom(),
+                            s.display_scale.get(),
+                            mv.moving_indices,
+                            s.camera.drag_offset(),
+                        )
+                    },
                 );
                 let mut layer = el().key("active-layer").absolute(0.0, 0.0).child(rigid);
                 if !mv.dependent_indices.is_empty() {
@@ -167,6 +181,40 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
                 }
                 active_world = active_world.child(layer);
             }
+            drawing = drawing.child(
+                el().key("active-viewport")
+                    .absolute(0.0, 0.0)
+                    .size(w, h)
+                    .clip_soft(0.0)
+                    .child(active_world),
+            );
+        }
+        if let Some(e) = &edit
+            && !e.affected.is_empty()
+        {
+            // Resize, rotate, connector-endpoint and new-shape drags freeze the tiles
+            // on 'before' exactly like a Move: only their affected elements — the ones
+            // being edited plus the bound connectors and pins that reshape with them —
+            // are redrawn from the live document, so untouched tiles keep their keys
+            // for the whole drag and no frame rebuilds the background.
+            let layer = crate::render::tiles::active_dependents_layer(
+                doc,
+                context,
+                s.camera.tile_zoom(),
+                e.affected,
+            );
+            let active_world = el()
+                .key("active-edit-world")
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .origin(0.0, 0.0)
+                .live_offset(s.camera.pan())
+                .live_scale(s.camera.scale())
+                .child(
+                    el().key("active-edit-layer")
+                        .absolute(0.0, 0.0)
+                        .child(layer),
+                );
             drawing = drawing.child(
                 el().key("active-viewport")
                     .absolute(0.0, 0.0)
@@ -228,6 +276,79 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     drawing.child(overlays)
 }
 
+/// Everything a rigid Move layer built from 'before' depends on, as one word for the
+/// memo that builds it once per drag: the frozen document's unique snapshot key, the
+/// raster zoom and display scale, the theme, the taught hand, the card scrolls and the
+/// load state of every picture the moving elements draw. A change in any of them (a
+/// picture finishing decoding mid-drag, say) rebuilds the layer instead of leaving it stale.
+fn rigid_layer_version(
+    s: &AppState,
+    before: &Document,
+    before_key: u64,
+    context: &RenderContext,
+    moving_indices: &[usize],
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    before_key.hash(&mut h);
+    s.camera.tile_zoom().to_bits().hash(&mut h);
+    s.display_scale.get().to_bits().hash(&mut h);
+    crate::render::Theme::new(before, context).hash(&mut h);
+    match context.mine {
+        None => 0u8.hash(&mut h),
+        Some(p) => {
+            1u8.hash(&mut h);
+            [
+                p.wobble,
+                p.tremor,
+                p.overshoot,
+                p.closure,
+                p.speed,
+                p.taper_in,
+                p.taper_out,
+                p.pressure,
+                p.slant,
+            ]
+            .map(f32::to_bits)
+            .hash(&mut h);
+        }
+    }
+    match context.scroll {
+        None => 0u8.hash(&mut h),
+        Some(scroll) => {
+            1u8.hash(&mut h);
+            let mut scrolled: Vec<(&str, u32)> = scroll
+                .iter()
+                .map(|(id, value)| (id.as_str(), value.to_bits()))
+                .collect();
+            scrolled.sort_unstable();
+            scrolled.hash(&mut h);
+        }
+    }
+    let zoom = s.camera.tile_zoom();
+    for &i in moving_indices {
+        let Some(e) = before.elements.get(i) else {
+            continue;
+        };
+        if e.kind == "image"
+            && let Some(image) = &e.image
+        {
+            let px = crate::render::picture_pixels(e, zoom);
+            match context.assets.picture_as(&image.asset, &image.colors, px) {
+                crate::assets::Picture::Loading => 1u8.hash(&mut h),
+                crate::assets::Picture::Ready(picture) => {
+                    2u8.hash(&mut h);
+                    picture.id().hash(&mut h);
+                }
+                crate::assets::Picture::Broken(why) => {
+                    3u8.hash(&mut h);
+                    why.hash(&mut h);
+                }
+            }
+        }
+    }
+    h.finish()
+}
 /// A world point in the overlay's screen space. The overlays are laid out at the camera's
 /// committed pan, so a view that runs between live frames rebuilds them where the last one did
 /// and the live pan delta moves the whole container from there.
@@ -1056,6 +1177,39 @@ fn outline(
     shape
 }
 
+/// The selection's handle set from boxes the view already computed, with the same
+/// eligibility 'handles_for' applies at rest: nothing for an empty, locked-only,
+/// hidden-only or connector selection; the single element's own rotated box (or
+/// nothing when it is bound); otherwise the axis-aligned union, never rotated.
+fn manip_handle_set(boxes: &[(&Element, [f32; 4])]) -> Option<HandleSet> {
+    let eligible: Vec<(&Element, [f32; 4])> = boxes
+        .iter()
+        .copied()
+        .filter(|(e, _)| !e.locked && !e.hidden)
+        .collect();
+    if eligible.is_empty() || eligible.iter().any(|(e, _)| geometry::is_connector(e)) {
+        return None;
+    }
+    if let [only] = eligible[..] {
+        let (e, _) = only;
+        let bound = e
+            .bindings
+            .as_ref()
+            .is_some_and(|b| b.start_id.is_some() || b.end_id.is_some());
+        if bound {
+            return None;
+        }
+        return Some(HandleSet {
+            bounds: [e.x, e.y, e.x + e.w, e.y + e.h],
+            rotation: e.rotation,
+        });
+    }
+    let bounds = eligible.iter().map(|(_, b)| *b).reduce(geometry::union)?;
+    Some(HandleSet {
+        bounds,
+        rotation: 0.0,
+    })
+}
 fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: &Viewport) -> El {
     if s.selected.is_empty() {
         return root;
@@ -1064,12 +1218,51 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: 
     // Membership is asked once per element, not once per selected id per element.
     let chosen: HashSet<&str> = s.selected.iter().map(String::as_str).collect();
     let single = (s.selected.len() == 1).then(|| s.selected[0].as_str());
-    let has_path = doc
-        .elements
-        .iter()
-        .any(|e| chosen.contains(e.id.as_str()) && geometry::is_path(e));
+    // During a manipulation the outlines read drag-start answers: untouched selected
+    // elements keep their cached start bounds, only the affected ones are re-resolved
+    // from the live document, and a rigid Move resolves nothing at all. No frame pays
+    // for bounds over the whole selection, let alone the whole document.
+    let manip = s.active_manipulation();
+    let has_path = manip.is_none()
+        && doc
+            .elements
+            .iter()
+            .any(|e| chosen.contains(e.id.as_str()) && geometry::is_path(e));
     let mut boxes: Vec<(&Element, [f32; 4])> = Vec::with_capacity(s.selected.len());
-    if !has_path {
+    if let Some(manip) = &manip {
+        let mut index: Option<Index> = None;
+        for (i, element) in doc.elements.iter().enumerate() {
+            if !chosen.contains(element.id.as_str()) {
+                continue;
+            }
+            let bounds = if manip.rigid_from_before {
+                manip.sel_bounds.get(&i).copied().unwrap_or_else(|| {
+                    [
+                        element.x,
+                        element.y,
+                        element.x + element.w,
+                        element.y + element.h,
+                    ]
+                })
+            } else if manip.affected_set.contains(&i) {
+                let idx = index.get_or_insert_with(|| Index::new(doc));
+                geometry::bounds(idx, element)
+            } else if let Some(b) = manip.sel_bounds.get(&i) {
+                *b
+            } else if geometry::is_path(element) {
+                let idx = index.get_or_insert_with(|| Index::new(doc));
+                geometry::bounds(idx, element)
+            } else {
+                [
+                    element.x,
+                    element.y,
+                    element.x + element.w,
+                    element.y + element.h,
+                ]
+            };
+            boxes.push((element, bounds));
+        }
+    } else if !has_path {
         for element in &doc.elements {
             if !chosen.contains(element.id.as_str()) {
                 continue;
@@ -1123,6 +1316,14 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: 
             }
         });
     }
+    // During a manipulation the handles come from the boxes just computed (cached
+    // start bounds for untouched elements, live bounds for affected ones) instead of
+    // resolving the whole selection again.
+    let set = if manip.is_some() {
+        manip_handle_set(&boxes)
+    } else {
+        crate::app::handles_for(doc, &s.selected)
+    };
     let mut connector: Option<&Element> = None;
     for (element, [left, top, right, bottom]) in boxes {
         let [x, y] = to_screen(viewport, left, top);
@@ -1158,7 +1359,7 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: 
         }
         return root;
     }
-    if let Some(set) = crate::app::handles_for(doc, &s.selected) {
+    if let Some(set) = set {
         root = handles(root, p, &set, viewport);
     }
     root
