@@ -2,7 +2,8 @@
 //!
 //! The headless MCP tool `import_copy` makes a new drawing from a `.rune-canvas.json` file. The
 //! original is only ever read: nothing is written beside it, moved, renamed or replaced, and the
-//! copy keeps no link to it, so later edits touch only the copy. Images the drawing uses are copied
+//! copy keeps no path to it, so later edits touch only the copy. Its lineage records the file as the fork
+//! it was copied from (its drawing id and content as the base), so the copy can merge back three-way. Images the drawing uses are copied
 //! into the copy's own folder, each checked against its content hash.
 //!
 //! Refusals, in the order they are made:

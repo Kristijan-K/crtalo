@@ -49,7 +49,14 @@ pub(super) fn start_card(body: El, s: &AppState, p: &Palette) -> El {
             .on_press(|s: &mut AppState| s.cancel_merge()),
     );
     body.child(small(p, heading))
-        .child(title(p, format!("With {}", review.name)))
+        .child(title(
+            p,
+            format!(
+                "With {}{}",
+                review.name,
+                crate::app::merge_queue::place_label(review)
+            ),
+        ))
         .child(
             text(analysis_line(review))
                 .font(p.font_body())
@@ -586,13 +593,14 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 review.name.clone()
             } else {
                 format!(
-                    "{} {}",
+                    "{} {}{}",
                     if review.compare {
                         "Comparing with"
                     } else {
                         "Merging"
                     },
-                    review.name
+                    review.name,
+                    crate::app::merge_queue::place_label(review)
                 )
             })
             .font(p.font_heading())

@@ -16,6 +16,10 @@
 
 You can also drop a `.rune-canvas.json` file on the canvas and choose **Open** or **Merge into this drawing**.
 
+## Several drawings at once
+
+Choose a drawing, press **Add to merge**, choose the next one, and so on, then press **Merge**; the dialog lists them in the order chosen. Double-clicking a drawing merges just that one. Each drawing gets its own review in turn, marked "2 of 3" in the panel. **Apply merge** moves on to the next drawing, and **Cancel** stops the queue, leaving the rest unmerged. Each applied merge records its source (the other drawing's id and title) in the drawing's history.
+
 ## Reading the review
 
 - **Green outline:** added by the other copy.
@@ -49,10 +53,14 @@ If the connection drops and comes back while the room has changed an element you
 
 **Save as** and **Save local copy** in a live session write a *copy* that remembers the drawing it came from and the state it was copied at. A local copy of a live session records the room's last confirmed state as its base, not the window's own unconfirmed edits, so it merges back three-way. That is what lets a later merge tell the two apart and combine their changes instead of asking about every element. The original file is not changed by Save as. A drawing gets its id the first time it is saved.
 
+**Import copy** (the `crtalo.import_copy` script function) makes a copy the same way: it records the file it was read from, with that file's content as its base, so the copy can merge back three-way. This needs the file to carry a drawing id, that is, to have been saved with lineage. A file without one merges as an unrelated or matched drawing.
+
+A copy forgets its embedded base once it has been merged back. The next copy made from it records a fresh base.
+
 ## Limits in this version
 
-- Merge one drawing at a time. Merge a second drawing after the first is applied.
 - **AI merge** needs an AI agent set up in Settings. Without one, the box says the AI is offline and nothing changes.
 - **Edit** changes the box's elements only; a change outside the box is refused with a message.
 - The merge is not yet shown in a live room to other people as a claimed area, and the command line does not open the review yet (`crtalo merge --review` comes later). The command line merge does work: see `crtalo merge --help`.
 - The history panel does not label the merge; the undo entry is the whole merge.
+- A copy made by **Import copy** from a file without a drawing id cannot merge back three-way into that file, because the file never gets an id.

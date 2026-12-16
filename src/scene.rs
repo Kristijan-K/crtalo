@@ -1443,15 +1443,21 @@ const RETIRED_DEFAULT_FILL: &str = "#eeebff";
 /// The next save keeps the change.
 pub fn retire_default_fills(document: &mut Document) {
     for element in &mut document.elements {
-        if element.author.is_none()
-            && !is_editor_id(&element.id)
-            && element
-                .style
-                .fill
-                .eq_ignore_ascii_case(RETIRED_DEFAULT_FILL)
-        {
-            element.style.fill = "transparent".into();
-        }
+        retire_default_fill(element);
+    }
+}
+
+/// The load-time rule for one element (see retire_default_fills). Lineage hashes apply it too, so an element
+/// hashes the same in memory as after a save and read back (docs/next/collab-finish.md, Track B: hashes).
+pub fn retire_default_fill(element: &mut Element) {
+    if element.author.is_none()
+        && !is_editor_id(&element.id)
+        && element
+            .style
+            .fill
+            .eq_ignore_ascii_case(RETIRED_DEFAULT_FILL)
+    {
+        element.style.fill = "transparent".into();
     }
 }
 

@@ -97,6 +97,10 @@ pub struct MergeReview {
     /// The claim is given up while an AI merge works on a box (its own claim would block it), and taken
     /// again when no box is left with an AI job.
     pub paused: bool,
+    /// The drawings still to review after this one, in order (Merge drawing… of several files).
+    pub queue: Vec<PathBuf>,
+    /// This drawing's place in the queue: (1-based index, total). None for a single merge.
+    pub position: Option<(usize, usize)>,
 }
 
 impl MergeReview {
@@ -440,6 +444,8 @@ impl AppState {
             claim: None,
             reconnect: None,
             paused: false,
+            queue: Vec::new(),
+            position: None,
         };
         self.merge = Some(review);
         self.error = None;
@@ -971,6 +977,7 @@ impl AppState {
             return;
         }
         let name = review.name.clone();
+        let (queue, position) = (review.queue.clone(), review.position);
         self.preview = None;
         // The commit is made from the drawing's own view, so undo returns to it exactly; the applied
         // document keeps the view the review framed.
@@ -982,6 +989,7 @@ impl AppState {
         let committed = self.commit(finished);
         if committed {
             self.status = format!("Merged {name}");
+            self.merge_next_in_queue(queue, position);
         } else {
             // The commit refused (a read-only window, say): the review stays as it was.
             self.store.document.viewport = framed;
