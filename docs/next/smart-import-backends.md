@@ -69,6 +69,21 @@ a host-created private directory. The host re-validates the answer. Every child 
 group (`process_group(0)`); a deadline, a cancel flag, output overflow or a crash sends SIGTERM to the
 group, then SIGKILL after a 2 s grace, and sweeps the group after a normal exit.
 
+**Sandbox (Linux, fail-closed).** Before any backend work the helper checks that Landlock ABI ≥1 and
+seccomp filters are available and runs a canary under the exact child policy. The canary must see
+reads, writes, removals, directory listings and execs outside its grants denied, socket creation
+denied with `EPERM`, `no_new_privs` set, and a write inside its scratch directory succeed. A missing
+kernel feature or a failing canary makes `probe` and `render` return `Fault::Unavailable`
+(`backend_unusable`) without starting Poppler. Every `pdfinfo`/`pdftocairo` child is started with its
+resolved absolute binary and the ELF interpreter granted `exec`, system libraries/fonts/poppler data
+read-only, the staged input read-only, and one private scratch directory writable (`HOME` and
+`XDG_CACHE_HOME`) with a scrubbed environment (`PATH=/usr/bin:/bin`, `LC_ALL=C`, `LANG=C`). Landlock,
+a seccomp denylist (sockets, tracing, io_uring, mounts, keyrings, module loading), rlimits (4 GiB AS,
+64 MiB file, 90 s CPU, 64 fds, no core) and `no_new_privs` are installed between fork and exec.
+Poppler writes its PNG into scratch and the helper copies it to the host's output path. Off Linux the
+helper reports `Unavailable` instead of running a backend. Test builds can simulate an unavailable or
+no-op sandbox only through test-only environment variables; product builds have no off switch.
+
 **Wire format.** Request: one JSON line on stdin, `op` = `probe` or `render`, `v` = 1, unknown fields
 rejected, at most 16 KiB. Answer: one frame `CRTALO-RPC/1 {json}` (the helper starts it on a fresh
 line; the host finds the prefix anywhere on a line, so stray library output is tolerated). Zero or two
@@ -81,6 +96,7 @@ render_host::RenderHost::new(helper: HelperCommand, work_root: PathBuf) -> Rende
 render_host::RenderHost::probe(&self, cancel: Option<&AtomicBool>) -> Result<Renderer, Fault>
 render_host::RenderHost::render(&self, req: &RenderRequest, cancel) -> Result<Rendered, Fault>
 render_host::helper::helper_main() -> i32          // helper process entry (stdin → stdout)
+render_host::binary_helper_command() -> io::Result<HelperCommand> // crtalo binary + hidden arg
 
 RenderRequest { unit: &str, input: &Path (absolute, private staged copy), page: u32 (1-based),
                 target: Thumbnail | Reference | Isolated, long_edge_px: u32 (1..=4096),
@@ -110,16 +126,16 @@ px; scale and page size finite and positive.
 caller must then offer a full-page image *instead of* the objects, AI redraw, explicit exclusion, or
 deselection, with a warning. A missing helper → `Unavailable`; show a capability warning.
 
-**Lead wiring (not done in this branch, beyond the module declaration).** Add a hidden argument to the
-crtalo binary that calls `doc_import::render_host::helper::helper_main()` and returns its code, and
-build `HelperCommand { program: crate::process::this_program()?, args: ["<that arg>"], envs: [] }`.
-`src/main.rs` got one line, `mod doc_import;`, and `src/doc_import/mod.rs` declares `render_host` with
-`#[allow(dead_code)]` until a reader consumes it. Expect a trivial conflict with F00, which also owns
-`doc_import` declarations.
+**Binary wiring.** `src/main.rs` answers two hidden arguments before Rune or any window starts:
+`--render-helper` runs `doc_import::render_host::helper::helper_main()` and exits with its code;
+`--render-sandbox-canary` runs the sandbox canary. `render_host::binary_helper_command()` returns
+`HelperCommand { program: crate::process::this_program()?, args: ["--render-helper"], envs: [] }`
+for the host. `src/doc_import/mod.rs` still declares `render_host` with `#[allow(dead_code)]` until a
+reader consumes it; expect a trivial conflict with F00, which also owns `doc_import` declarations.
 
 ## 4. Test evidence
 
-- `cargo test --locked doc_import`: **24 passed, 0 failed** (`protocol_*` 3, `fake_*` 10, `poppler_*` 10, plus the `helper_entry` re-entry test). Real-backend tests run the test binary as the helper (`CRTALO_RENDER_HELPER_TEST=1`); without Poppler they print SKIP, they do not pass silently. A missing-tool test always runs (PATH emptied for the helper).
+- `cargo test --locked doc_import`: **30 passed, 0 failed** (`protocol_*` 3, `fake_*` 10, `poppler_*` 10, `helper_entry`, and `sandbox_*` 5 + `sandbox_canary_entry`). Real-backend tests run the test binary as the helper (`CRTALO_RENDER_HELPER_TEST=1`) inside the real Linux sandbox; without Poppler they print SKIP, they do not pass silently. A missing-tool test always runs (PATH emptied for the helper). Sandbox tests cover a passing real canary, fail-closed when the test hook disables the sandbox, a no-op sandbox rejected by the canary before probe/render, scrubbed environment and filesystem confinement of a spawned process, and the hidden helper command wiring.
 - Fake-helper faults covered: crash (SIGKILL), non-zero exit with stderr detail, timeout with a grandchild that must be dead afterwards, cancel, malformed output, two frames, oversized stdout, refusals mapped to `Unavailable`/`Rejected`, unknown fields, answers that do not echo the request, missing helper, bad input (relative path, directory).
 - Real-helper faults covered: unknown page, page 0, clip out of bounds, `Isolated` target, long edge > 4096, not-a-PDF input (`bad_input`), private directory removed after each request.
 - `cargo clippy --locked --all-targets -- -D warnings`: fails on **5 pre-existing** `field_reassign_with_default` errors in `src/templates.rs`, `src/app/templates.rs`, `src/app/template_ui.rs` (base `5208e82`, not touched here). With that one lint excluded, clippy exits 0 for this branch.
@@ -145,12 +161,12 @@ build `HelperCommand { program: crate::process::this_program()?, args: ["<that a
 
 | Gap | Effect | What would settle it |
 | --- | --- | --- |
-| Windows and macOS not run | `platform_gate` returns `Unavailable` off Unix; packaging unknown | Run `cargo test --locked doc_import` and `probe.sh` on each target; add a job-object or equivalent kill for Windows before enabling. |
+| Windows and macOS not run | `platform_gate` returns `Unavailable` off Unix; on Unix-like non-Linux the helper fails closed because confinement is Linux-only; packaging unknown | Run `cargo test --locked doc_import` and `probe.sh` on each target; add a job-object or equivalent kill and confinement for Windows before enabling. |
 | Windows compile of the whole crate | `cargo check --locked --target x86_64-pc-windows-gnu` fails in the `ring` build script: no MinGW C compiler on this machine. The render module alone compiles for that target in a scratch crate with pure-Rust dependencies (no warnings). | A machine with MinGW (or the Windows CI job) running the crate-level check. |
 | PDFium not measured | no isolated objects, no glyph boxes | Fetch a pinned PDFium build, run the same probe matrix. |
-| Helper sandbox | helper inherits the environment and filesystem rights of the app; a malicious PDF exploits Poppler with the app's rights | Run the helper with reduced rights (no network, read-only input), evaluated per platform. |
-| Helper entry not wired | `helper_main` is compiled and tested through the test binary only | Lead adds the hidden argument; then smoke-test the real binary path. |
-| `PATH` lookup of tools | a different Poppler on PATH is used silently | Resolve tools to absolute paths at probe time; report the path in the capability. |
+| Helper sandbox scope | Poppler children are confined on Linux; the helper process that validates RPC requests still runs with the app's rights (it does not parse documents) | Run the helper itself under a host-prepared policy if the boundary is widened; measure per platform. |
+| Non-Linux confinement | The sandbox is Linux-only; other platforms return `Unavailable` and never start Poppler | Build platform sandboxes (macOS sandbox profile / Windows job+restricted token+AppContainer) before enabling. |
+| `PATH` lookup of tools | tools are resolved to absolute paths before each confined run, but the selected path is not reported in the capability; a different Poppler on PATH is still used silently | Resolve once at probe time and report the path in the capability. |
 | No per-request benchmark | timing unknown beyond the probe total | Benchmark cold and warm renders on a real deck. |
 | LibreOffice start-up | ~1 s per conversion here; profile directory per job needed | Measure with a pinned profile and parallel jobs. |
 | Image extraction not measured | `pdfimages` listing only | Extract and compare against the source streams. |

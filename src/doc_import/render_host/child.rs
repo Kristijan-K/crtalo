@@ -20,6 +20,11 @@ pub(crate) struct Spec {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub envs: Vec<(OsString, OsString)>,
+    /// Start from an empty environment, then apply only `envs`.
+    pub env_clear: bool,
+    /// Landlock/seccomp/rlimit policy prepared in the parent and installed between fork and
+    /// exec. `None` only for processes that never touch untrusted input.
+    pub confinement: Option<super::sandbox::Confinement>,
     /// Written to stdin, then stdin is closed. Written from a thread so a child that never reads
     /// cannot block the caller.
     pub stdin: Vec<u8>,
@@ -65,6 +70,9 @@ pub(crate) fn run(spec: Spec, cancel: Option<&AtomicBool>) -> std::io::Result<Ou
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if spec.env_clear {
+        cmd.env_clear();
+    }
     for (key, value) in &spec.envs {
         cmd.env(key, value);
     }
@@ -72,7 +80,16 @@ pub(crate) fn run(spec: Spec, cancel: Option<&AtomicBool>) -> std::io::Result<Ou
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
+        if let Some(confinement) = spec.confinement {
+            // SAFETY: `install` only makes raw syscalls and touches plain data prepared in the
+            // parent; it does not allocate, format or take locks between fork and exec.
+            unsafe {
+                cmd.pre_exec(move || confinement.install());
+            }
+        }
     }
+    #[cfg(not(unix))]
+    let _ = spec.confinement;
     let mut child = cmd.spawn()?;
 
     if let Some(mut stdin) = child.stdin.take() {

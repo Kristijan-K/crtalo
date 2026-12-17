@@ -104,6 +104,15 @@ fn main() {
             println!("{}", version::tools_digest());
             return;
         }
+        // Hidden: the render host re-enters this binary as its isolated helper process.
+        Some(arg) if arg == doc_import::render_host::helper::HELPER_ARG => {
+            std::process::exit(doc_import::render_host::helper::helper_main());
+        }
+        // Hidden: the sandbox self-check runs in this binary under the same confinement as a
+        // Poppler child.
+        Some(arg) if arg == doc_import::render_host::sandbox::canary::CANARY_ARG => {
+            std::process::exit(doc_import::render_host::sandbox::canary::canary_main());
+        }
         _ => {}
     }
     // Subcommands run before the window or the service starts, so they never need a display.

@@ -10,18 +10,20 @@
 //! Poppler tools are missing or lack a needed option; callers show that as a warning, never as a
 //! blank picture. Nothing here links a library or edits Cargo.toml.
 //!
-//! Wiring: the helper is `helper::helper_main`, meant to be reached through a hidden argument of
-//! the crtalo binary (`HelperCommand`), which the lead adds with the process entry. Until then the
-//! module is compiled and tested through `HelperCommand` pointing at any program that speaks the
-//! protocol.
+//! Wiring: the helper is `helper::helper_main`, reached through the crtalo binary's hidden
+//! `--render-helper` argument; `binary_helper_command` builds that `HelperCommand`. The sandbox
+//! canary uses the hidden `--render-sandbox-canary` argument. Every Poppler child runs under the
+//! Linux sandbox (`sandbox/`); if confinement or its canary is unavailable, the helper returns
+//! `Fault::Unavailable` instead of starting a backend process.
 //!
 //! Measured capability and gaps: docs/next/smart-import-backends.md.
 
 mod child;
-/// The helper side: `helper::helper_main()` is the process entry the lead wires.
+/// The helper side: `helper::helper_main()` is reached through the binary's hidden helper arg.
 pub(crate) mod helper;
 mod poppler;
 mod protocol;
+pub(crate) mod sandbox;
 
 #[cfg(test)]
 mod tests;
@@ -81,6 +83,15 @@ pub(crate) struct HelperCommand {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub envs: Vec<(OsString, OsString)>,
+}
+
+/// The crtalo binary itself, re-entered through the hidden render helper argument.
+pub(crate) fn binary_helper_command() -> std::io::Result<HelperCommand> {
+    Ok(HelperCommand {
+        program: crate::process::this_program()?,
+        args: vec![OsString::from(helper::HELPER_ARG)],
+        envs: Vec::new(),
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,6 +271,8 @@ impl RenderHost {
             program: self.helper.program.clone(),
             args: self.helper.args.clone(),
             envs: self.helper.envs.clone(),
+            env_clear: false,
+            confinement: None,
             stdin,
             deadline: deadline + HOST_SLACK,
             grace: KILL_GRACE,

@@ -1,19 +1,28 @@
-//! Helper side of the render RPC. The app runs this in a separate process (the lead wires
-//! `helper_main` to a hidden argument of the crtalo binary); nothing here runs in the app process.
+//! Helper side of the render RPC. The app runs this in a separate process through the crtalo
+//! binary's hidden `--render-helper` argument; nothing here runs in the app process.
 //!
 //! The helper validates every request itself, because it is the process that touches files and
-//! backends. It never trusts the host's checks to stand in for its own.
+//! backends. It never trusts the host's checks to stand in for its own. Before any backend work it
+//! checks that the Linux sandbox is available and passes its canary; every Poppler child runs
+//! confined, and failure is reported as an unavailable capability rather than running unconfined.
 
+use std::ffi::OsString;
 use std::io::{BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::poppler::{self, BackendError, Render, code};
 use super::protocol::{self, Request, Response};
+use super::sandbox::{self, canary};
 use super::{MAX_DEADLINE, MAX_INPUT_BYTES, MAX_LONG_EDGE_PX};
+
+/// Hidden argument that re-enters the crtalo binary as the render helper process.
+pub(crate) const HELPER_ARG: &str = "--render-helper";
 
 /// Per-tool budget for the probe's `pdfinfo -v`, `pdftocairo -v` and `pdftocairo -h`.
 const TOOL_PROBE_DEADLINE: Duration = Duration::from_secs(10);
+/// Budget for the sandbox self-check before any backend work.
+const CANARY_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Entry point for the helper process: one request on stdin, one answer on stdout.
 pub(crate) fn helper_main() -> i32 {
@@ -60,9 +69,92 @@ fn read_request(input: impl BufRead) -> Result<Request, String> {
     protocol::decode_request(&line)
 }
 
+/// A private directory tree for one helper request: `root` holds the canary sentinel and
+/// `scratch` is the only directory Poppler tools may write (and their HOME/XDG cache).
+struct SandboxSession {
+    root: PathBuf,
+    scratch: PathBuf,
+}
+
+impl SandboxSession {
+    fn new() -> Result<Self, BackendError> {
+        sandbox::support()
+            .map_err(|reason| unavailable(format!("render sandbox is not available: {reason}")))?;
+        let root = std::env::temp_dir().join(format!(
+            "crtalo-render-sandbox-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        super::create_private_dir(&root)
+            .map_err(|e| unavailable(format!("cannot create sandbox directory: {e}")))?;
+        let scratch = root.join("work");
+        if let Err(e) = super::create_private_dir(&scratch) {
+            let _ = std::fs::remove_dir_all(&root);
+            return Err(unavailable(format!(
+                "cannot create sandbox scratch directory: {e}"
+            )));
+        }
+        let session = Self { root, scratch };
+        let invocation = canary_invocation()?;
+        canary::run(&invocation, &session.scratch, CANARY_DEADLINE)
+            .map_err(|reason| unavailable(format!("render sandbox self-check failed: {reason}")))?;
+        Ok(session)
+    }
+
+    fn scratch(&self) -> &Path {
+        &self.scratch
+    }
+}
+
+impl Drop for SandboxSession {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn canary_invocation() -> Result<canary::Invocation, BackendError> {
+    let program = crate::process::this_program().map_err(|e| {
+        unavailable(format!(
+            "cannot locate crtalo executable for sandbox self-check: {e}"
+        ))
+    })?;
+    #[cfg(test)]
+    let invocation = canary::Invocation {
+        program,
+        args: [
+            "--exact",
+            "doc_import::render_host::tests::sandbox_canary_entry",
+            "--nocapture",
+            "--test-threads=1",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect(),
+        envs: vec![(OsString::from(canary::CANARY_TEST_ENV), OsString::from("1"))],
+    };
+    #[cfg(not(test))]
+    let invocation = canary::Invocation {
+        program,
+        args: vec![OsString::from(canary::CANARY_ARG)],
+        envs: Vec::new(),
+    };
+    Ok(invocation)
+}
+
+fn unavailable(message: impl Into<String>) -> BackendError {
+    BackendError {
+        code: code::BACKEND_UNUSABLE,
+        message: message.into(),
+    }
+}
+
 fn dispatch(request: &Request) -> Response {
+    let session = match SandboxSession::new() {
+        Ok(session) => session,
+        Err(e) => return backend_failure(&e),
+    };
+    let scratch = session.scratch();
     match request {
-        Request::Probe { .. } => match poppler::probe(TOOL_PROBE_DEADLINE) {
+        Request::Probe { .. } => match poppler::probe(TOOL_PROBE_DEADLINE, scratch) {
             Ok(probed) => Response {
                 renderer: Some(probed.renderer),
                 features: Some(probed.features),
@@ -95,7 +187,7 @@ fn dispatch(request: &Request) -> Response {
                     out: &out,
                     deadline,
                 };
-                match poppler::render(&job) {
+                match poppler::render(&job, scratch) {
                     Err(e) => backend_failure(&e),
                     Ok(raster) => match poppler::check_png(&out) {
                         Err(e) => backend_failure(&e),
