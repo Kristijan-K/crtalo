@@ -240,6 +240,7 @@ mod tests {
             chosen: Format::Mermaid,
             shown: Instant::now(),
             ids: vec!["paste".into()],
+            from_html: false,
         });
         let mut rt = Runtime::new(
             s,

@@ -349,7 +349,7 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
         cancel: None,
     };
     let outcome = {
-        let mut calls = service_calls::WithServices::new(&mut host, s, client);
+        let mut calls = service_calls::WithServices::for_drawing(&mut host, s, client, &id);
         script::run_budgeted(&mut draft, code, &context, &mut calls, &budget, None)
     };
     // A run that asked the model waits: its draft is held (uncommitted) until it is resumed, and nothing is saved.

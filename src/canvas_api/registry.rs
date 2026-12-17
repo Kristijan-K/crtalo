@@ -796,6 +796,29 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
         tool: "script",
         effect: Effect::Outside,
     },
+    // Document import (docs/next/smart-import.md section 10): admit a file from the import folder, probe and convert
+    // it on workers, then import the frozen plan with canvas.documents. Tickets and plans are in
+    // headless/document_tickets.rs. Inspect, prepare and discard change state outside a drawing; status only reads.
+    ServiceFn {
+        js: "documents.inspect",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "documents.status",
+        tool: "script",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "documents.prepare",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "documents.discard",
+        tool: "script",
+        effect: Effect::Outside,
+    },
     // Workspaces (docs/next/script-workspaces.md section 3). begin, commit and discard change state outside a
     // drawing transaction, so a drawing run refuses them; list and status only read.
     ServiceFn {
@@ -985,6 +1008,11 @@ pub const SCRIPT_FUNCTIONS: &[ScriptFunction] = &[
         name: "help",
         summary: "help() lists the functions; help('name') gives a tool's arguments and an example.",
         example: "return canvas.help('shapes').example",
+    },
+    ScriptFunction {
+        name: "documents",
+        summary: "Document import in a drawing run: { op: 'reference', plan, unit } answers a unit's reference picture and its objects; { op: 'import', plan, at?, columns?, on_frames? } adds the prepared plan as one edit. Plans come from crtalo.documents.prepare; import needs a whole-drawing run.",
+        example: "return canvas.documents({ op: 'import', plan: '<plan id>', columns: 2 })",
     },
     ScriptFunction {
         name: "merge.begin",

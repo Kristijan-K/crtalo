@@ -87,6 +87,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         | Modal::Calibrate
         | Modal::Export
         | Modal::Files
+        | Modal::DocImport
         | Modal::Timeline
         | Modal::Chart
         | Modal::Table

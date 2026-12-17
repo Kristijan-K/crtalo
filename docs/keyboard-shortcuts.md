@@ -109,6 +109,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+Shift+E | Export drawing |
 | Ctrl+F | Find and replace text, labels and notes |
 | Ctrl+Shift+P | Command palette: every command, searchable |
+| File → Import document… | Smart Import picker (Command Palette also lists it; in the import window Enter converts/imports and Esc backs out or cancels) |
 
 **Styles mode** (Ctrl+Shift+P, then Tab to Styles)
 

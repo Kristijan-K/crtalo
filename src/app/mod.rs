@@ -17,6 +17,7 @@ pub mod share_links;
 pub(crate) use document::app_data;
 #[cfg(test)]
 mod compat_tests;
+pub mod doc_import;
 pub mod drawing_search;
 mod edit;
 pub mod export;
@@ -35,8 +36,10 @@ pub mod layoutui;
 mod lease;
 pub mod merge;
 pub mod merge_queue;
+pub(crate) mod office_clipboard;
 pub mod palette;
 pub mod paste;
+pub(crate) mod paste_route;
 mod present;
 pub(crate) mod presentation_motion;
 pub use present::HudClock;
@@ -120,6 +123,8 @@ pub enum Popover {
     Components,
     /// Live Share link, access control, connected peers, and disconnect.
     Share,
+    /// Edit → Paste as…: the readings the clipboard offered when the menu opened.
+    PasteAs,
 }
 
 const SPINNER_FRAME: Duration = Duration::from_millis(350);
@@ -177,6 +182,8 @@ pub enum Modal {
     MergeStart,
     /// A drawing dropped on the canvas: Open it, or Merge it into this one.
     DropChoice,
+    /// Smart Import: choose units of a document, review the result, then Import once. See doc_import.
+    DocImport,
 }
 
 /// A drawing is moved once per open or new document, so boxing its document would only add an
@@ -283,6 +290,8 @@ pub struct AppState {
     copied: Vec<Element>,
     /// The alternatives offered for the last foreign paste.
     pub paste_choice: Option<paste::PasteChoice>,
+    /// The rows of Edit → Paste as…, once the clipboard read answers. None while it is reading.
+    pub(crate) paste_as_menu: Option<Vec<paste_route::PasteAsOption>>,
     /// The image tool: what a drag over the selected picture does, and a crop waiting for Enter.
     pub image_tool: annotate::ImageTool,
     /// Search and selection within the window-local tutorial library.
@@ -491,6 +500,8 @@ pub struct AppState {
     pub collab: collab::CollabState,
     /// A merge in progress: the analysis card, then the review. See merge.rs.
     pub merge: Option<merge::MergeReview>,
+    /// The Smart Import window: selection, conversion, review and its one commit. See doc_import.
+    pub doc_import: doc_import::DocImport,
     /// A drawing dropped on the canvas, waiting for Open or Merge.
     pub drop_path: Option<PathBuf>,
     tx: Sender<Event>,
@@ -665,6 +676,12 @@ impl AppState {
             replay.is_some() || rune::is_headless(),
         );
         let fit_pending = fits && file.is_some();
+        let mut doc_import = doc_import::DocImport::new(waker.clone());
+        if doc_import::backend::formats_available() {
+            let real = std::sync::Arc::new(doc_import::backend::RealBackend::new());
+            real.refresh_ai(settings.clone(), client.clone());
+            doc_import.backend = real;
+        }
         let mut state = Self {
             share_links: share_links::ShareLinks::default(),
             store: Store::new(document).expect("loaded documents have already been validated"),
@@ -709,6 +726,7 @@ impl AppState {
             paste_intent: PasteIntent::default(),
             copied: Vec::new(),
             paste_choice: None,
+            paste_as_menu: None,
             mine_hand,
             stamp_dir: None,
             stamps: Vec::new(),
@@ -824,6 +842,7 @@ impl AppState {
             workspace_leases: workspace_leases::WorkspaceLeases::new(),
             collab: collab::CollabState::default(),
             merge: None,
+            doc_import,
             drop_path: None,
             persistence,
             tx,
@@ -1343,6 +1362,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let updates = s.poll_updates(now, tx);
     let collab = s.collab_poll(tx);
     let shares = s.share_links_poll(tx);
+    let imported = s.poll_doc_import();
     let previews = s.files_poll() | s.tick_image_thumbs();
     // A presentation's auto-advance clock: wakes at its deadline rather than polling. See present.rs.
     let clock = s.tick_presentation(now);
@@ -1352,8 +1372,14 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     if let Some(wait) = s.share_links_wake() {
         tx.wake_after(wait);
     }
-    let changed =
-        s.poll(tx) || expired || presenting || theme_changed || previews || clock.changed || shares;
+    let changed = s.poll(tx)
+        || expired
+        || presenting
+        || theme_changed
+        || previews
+        || clock.changed
+        || shares
+        || imported;
     // A laser trail fades over its lifetime, so it needs frames while any point remains; the
     // trail also clears itself here once the last point is older than LASER_LIFETIME.
     s.prune_laser();

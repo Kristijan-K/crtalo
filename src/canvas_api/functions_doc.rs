@@ -341,6 +341,26 @@ const EXAMPLES: &[(&str, &str)] = &[
         "const t = crtalo.templates.create({ name: 'To Delete' }); return crtalo.templates.delete({ slug: t.slug })",
     ),
     (
+        "crtalo.documents.discard",
+        "return crtalo.documents.discard({ ticket: 'no-such-ticket' })",
+    ),
+    (
+        "crtalo.documents.inspect",
+        "return crtalo.documents.inspect({ id: '<drawing>', path: '<import file>' })",
+    ),
+    (
+        "crtalo.documents.status",
+        "const t = crtalo.documents.inspect({ id: '<drawing>', path: '<import file>' }); return crtalo.documents.status({ ticket: t.ticket, limit: 10 })",
+    ),
+    (
+        "crtalo.documents.prepare",
+        "const t = crtalo.documents.inspect({ id: '<drawing>', path: '<import file>' }); return crtalo.documents.prepare({ ticket: t.ticket, selection: [1, 3], options: { conversion: 'editable', scenes: true } })",
+    ),
+    (
+        "canvas.documents",
+        "return canvas.documents({ op: 'import', plan: '<plan id>', columns: 2 })",
+    ),
+    (
         "crtalo.workspace.begin",
         "const d = crtalo.open({ title: 'Workspace', size: [800, 600] }); return crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] })",
     ),
@@ -463,6 +483,22 @@ const EXAMPLES: &[(&str, &str)] = &[
 /// The functions the test environment cannot run, each with the reason. The parity test asserts the reason
 /// is present and non-empty, so nothing is skipped without saying why.
 const UNTESTABLE: &[(&str, &str)] = &[
+    (
+        "canvas.documents",
+        "Its plan comes from crtalo.documents.prepare in a service started with --import-root and a source file. The production backend, preview import and reference/import paths are tested end to end with the Smart Import fixture bytes in headless/service_documents_tests.rs.",
+    ),
+    (
+        "crtalo.documents.inspect",
+        "It admits a file from the service's --import-root, which this example run does not configure. Admission, probing and the production reader are tested with the Smart Import fixture bytes in headless/service_documents_tests.rs.",
+    ),
+    (
+        "crtalo.documents.status",
+        "It reads a probe ticket from a service started with --import-root. The probe and ticket lifecycle are tested with the production backend in headless/service_documents_tests.rs.",
+    ),
+    (
+        "crtalo.documents.prepare",
+        "It converts a probed ticket from a service started with --import-root. Preparation with the production reader is tested with the Smart Import fixture bytes in headless/service_documents_tests.rs.",
+    ),
     (
         "canvas.merge.look",
         "It renders a picture of three drawings through the service's renderer process, which the test binary cannot be. The merge it looks at is run by the other merge examples; its picture is checked by merge_calls_tests.rs where the renderer is available.",
@@ -663,7 +699,7 @@ fn arguments_of(schema: &Value, skip: &[&str]) -> String {
 fn check_effect(name: &str) -> &'static str {
     match name {
         "restore" | "applyFixes" | "spec.set" | "merge.begin" | "merge.resolve" | "merge.apply"
-        | "merge.abort" => "edit",
+        | "merge.abort" | "documents" => "edit",
         "handoff" => "ends run",
         _ => "read",
     }
@@ -757,6 +793,10 @@ pub(crate) fn operations() -> Vec<Operation> {
                 "`question` (string, required), `crops` (as canvas.handoff takes them), `findings`, `options`, `ttl_minutes` (1 to 1440; default 30)".to_owned()
             }
             _ if function.js == "runs.list" => "`id` (a drawing id, or all drawings)".to_owned(),
+            _ if function.js == "documents.inspect" => "`id` (a drawing id) and `path` (an absolute file in the service's import folder)".to_owned(),
+            _ if function.js == "documents.status" => "`ticket`, and optional `offset` and `limit` (1 to 100)".to_owned(),
+            _ if function.js == "documents.prepare" => "`ticket`, `selection` (1-based unit ordinals) and optional `options` (`conversion`, `scenes`, `notes`)".to_owned(),
+            _ if function.js == "documents.discard" => "`ticket`".to_owned(),
             _ if function.tool == "script" => {
                 "the arguments of the script tool (see tools.md)".to_owned()
             }
@@ -822,6 +862,9 @@ fn check_arguments(name: &str) -> &'static str {
         "handoff" => "`question`, and optionally `crops`, `findings` and `tried`",
         "validate" => "a tool name and its arguments",
         "help" => "an optional tool or function name",
+        "documents" => {
+            "`op`: reference (`plan`, `unit`) or import (`plan`, optional `at`, `columns`, `on_frames`)"
+        }
         _ => "see the function",
     }
 }

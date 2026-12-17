@@ -52,7 +52,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
-| `script` | service | `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze` | see each function's section | see each function's section |
+| `script` | service | `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.status`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze` | see each function's section | see each function's section |
 
 ## canvas: drawing tools
 
@@ -608,6 +608,20 @@ help() lists the functions; help('name') gives a tool's arguments and an example
 return canvas.help('shapes').name
 ```
 
+### `canvas.documents`
+
+Document import in a drawing run: { op: 'reference', plan, unit } answers a unit's reference picture and its objects; { op: 'import', plan, at?, columns?, on_frames? } adds the prepared plan as one edit. Plans come from crtalo.documents.prepare; import needs a whole-drawing run.
+
+- Arguments: `op`: reference (`plan`, `unit`) or import (`plan`, optional `at`, `columns`, `on_frames`)
+- Works in: drawing runs (headless, editor and live)
+- Effect: edit
+
+```js
+return canvas.documents({ op: 'import', plan: '<plan id>', columns: 2 })
+```
+
+_Not run by the test suite: Its plan comes from crtalo.documents.prepare in a service started with --import-root and a source file. The production backend, preview import and reference/import paths are tested end to end with the Smart Import fixture bytes in headless/service_documents_tests.rs._
+
 ### `canvas.merge.begin`
 
 Begins merging a drawing into this one: { from: { path } (a file in the import folder) or { drawing: id }, mode: auto, separate or compare }. Answers the changes, the hunks and the overlaps. One merge is pending per drawing.
@@ -964,6 +978,60 @@ Deletes a user template folder. Refuses built-in templates and any template curr
 
 ```js
 const t = crtalo.templates.create({ name: 'To Delete' }); return crtalo.templates.delete({ slug: t.slug })
+```
+
+### `crtalo.documents.inspect`
+
+Admits a file from the service's import folder for a drawing and starts its probe on a worker. Answers the ticket, its state and expiry; poll it with crtalo.documents.status.
+
+- Arguments: `id` (a drawing id) and `path` (an absolute file in the service's import folder)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.documents.inspect({ id: '<drawing>', path: '<import file>' })
+```
+
+_Not run by the test suite: It admits a file from the service's --import-root, which this example run does not configure. Admission, probing and the production reader are tested with the Smart Import fixture bytes in headless/service_documents_tests.rs._
+
+### `crtalo.documents.status`
+
+A document import ticket's state; once probed, a page of its units (1-based ordinals, up to 100) with capabilities and issues; once ready, its plan id.
+
+- Arguments: `ticket`, and optional `offset` and `limit` (1 to 100)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+const t = crtalo.documents.inspect({ id: '<drawing>', path: '<import file>' }); return crtalo.documents.status({ ticket: t.ticket, limit: 10 })
+```
+
+_Not run by the test suite: It reads a probe ticket from a service started with --import-root. The probe and ticket lifecycle are tested with the production backend in headless/service_documents_tests.rs._
+
+### `crtalo.documents.prepare`
+
+Freezes the conversion of the selected units (1-based source ordinals) of a probed import for canvas.documents. Runs on a worker; poll status until ready for the plan id.
+
+- Arguments: `ticket`, `selection` (1-based unit ordinals) and optional `options` (`conversion`, `scenes`, `notes`)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const t = crtalo.documents.inspect({ id: '<drawing>', path: '<import file>' }); return crtalo.documents.prepare({ ticket: t.ticket, selection: [1, 3], options: { conversion: 'editable', scenes: true } })
+```
+
+_Not run by the test suite: It converts a probed ticket from a service started with --import-root. Preparation with the production reader is tested with the Smart Import fixture bytes in headless/service_documents_tests.rs._
+
+### `crtalo.documents.discard`
+
+Releases a document import ticket and its plans. Idempotent; answers {discarded: true} even for an unknown ticket.
+
+- Arguments: `ticket`
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.documents.discard({ ticket: 'no-such-ticket' })
 ```
 
 ### `crtalo.workspace.begin`

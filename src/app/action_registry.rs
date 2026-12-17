@@ -99,6 +99,8 @@ pub enum UiAction {
     MergeDrawing,
     /// File > Compare with…: the same review, read-only.
     CompareDrawing,
+    /// File > Import document…: choose units of a PowerPoint, PDF or workbook, review, then import once.
+    ImportDocument,
     New,
     ToggleImages,
     NextImage,
@@ -203,6 +205,14 @@ pub fn extension_actions() -> Vec<Action> {
             "diff compare drawings review",
             None,
             ActionKind::Ui(UiAction::CompareDrawing),
+        ),
+        Action::plain(
+            "file.import_document",
+            "Import document…",
+            "File",
+            "smart import import document presentation slides deck powerpoint pptx pdf spreadsheet excel xlsx sheet pages convert paste drop",
+            None,
+            ActionKind::Ui(UiAction::ImportDocument),
         ),
         Action::plain(
             "collab.live_connections",
@@ -625,6 +635,14 @@ pub fn builtin_actions() -> Vec<Action> {
             "clipboard same position original",
             Some("Ctrl+Shift+V"),
             C(Command::PasteInPlace),
+        ),
+        Action::plain(
+            "edit.paste-as",
+            "Paste as…",
+            "Edit",
+            "clipboard table picture text code choose reading",
+            None,
+            C(Command::PasteAs),
         ),
         Action::plain(
             "edit.duplicate",
@@ -1581,6 +1599,16 @@ pub fn availability(s: &AppState, action: &Action) -> Result<(), String> {
 fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
     let busy_modal = s.modal != Modal::None && s.modal != Modal::CommandPalette;
     match ui {
+        // Import explains an unavailable build itself, rather than offering an action that cannot run.
+        UiAction::ImportDocument => {
+            if !s.doc_import.backend.available() {
+                Err(super::doc_import::bridge::UNAVAILABLE_REASON.into())
+            } else if busy_modal {
+                Err("Close the current dialog first".into())
+            } else {
+                Ok(())
+            }
+        }
         UiAction::NextImage | UiAction::PreviousImage if s.image_count() < 2 => {
             Err("Only one image open".into())
         }
@@ -1920,6 +1948,7 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
         | Command::ImportImage
         | Command::Paste
         | Command::PasteInPlace
+        | Command::PasteAs
         | Command::ZoomTo(_)
         | Command::ZoomBy(_)
         | Command::ToggleMinimap
@@ -2056,6 +2085,7 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::OpenExternal => s.open_external_dialog(tx),
         UiAction::Share => s.start_share(tx),
         UiAction::MergeDrawing => s.merge_drawing(tx, false),
+        UiAction::ImportDocument => s.open_doc_import_picker(tx),
         UiAction::CompareDrawing => s.merge_drawing(tx, true),
         UiAction::LiveConnections => s.open_live_connections(),
         UiAction::StopAllLiveLinks => s.share_links_run(crate::app::share_links::LinkOp::StopAll),
@@ -2092,9 +2122,7 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::Templates => s.open_templates_mode(),
         UiAction::Find => s.open_find_mode(),
         UiAction::SaveAsTemplate => s.open_save_template_mode(),
-        UiAction::NewTemplate => {
-            s.run_template_command(super::template_ui::TemplateCommand::New)
-        }
+        UiAction::NewTemplate => s.run_template_command(super::template_ui::TemplateCommand::New),
         UiAction::NewDrawingFromTemplate => {
             s.run_template_command(super::template_ui::TemplateCommand::NewDrawing)
         }

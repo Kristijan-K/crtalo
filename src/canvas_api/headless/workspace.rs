@@ -562,7 +562,7 @@ fn run_program(
 ) -> script::ScriptOutcome {
     let mut host = drawing_host(&open.folder, &open.draft.assets);
     host.files = true;
-    let mut calls = WithServices::new(&mut host, s, client);
+    let mut calls = WithServices::for_drawing(&mut host, s, client, &open.drawing);
     script::run_budgeted(
         &mut open.draft,
         &program.code,

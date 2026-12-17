@@ -54,7 +54,7 @@ pub fn import_root(argument: &str) -> Result<PathBuf, String> {
 }
 
 /// The file the path names, provided it lies inside `root` and no part of it below `root` is a
-/// link. Nothing is read here.
+/// link. Only drawing files (`.rune-canvas.json`) are accepted. Nothing is read here.
 pub fn locate(root: &Path, requested: &str) -> Result<PathBuf, String> {
     if requested.is_empty() || requested.len() > MAX_PATH || requested.contains('\0') {
         return Err("path must be an absolute file path of up to 4096 characters".into());
@@ -66,6 +66,20 @@ pub fn locate(root: &Path, requested: &str) -> Result<PathBuf, String> {
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if !name.ends_with(SUFFIX) || name.len() == SUFFIX.len() {
         return Err("path must name a .rune-canvas.json file".into());
+    }
+    locate_within(root, requested)
+}
+
+/// The shared path policy (docs/next/smart-import.md section 10): the file the path names, provided
+/// it is absolute, lies inside `root`, and no part of it below `root` is a link or a special file.
+/// Any regular file is accepted here; each caller applies its own name rule. Nothing is read.
+pub fn locate_within(root: &Path, requested: &str) -> Result<PathBuf, String> {
+    if requested.is_empty() || requested.len() > MAX_PATH || requested.contains('\0') {
+        return Err("path must be an absolute file path of up to 4096 characters".into());
+    }
+    let path = Path::new(requested);
+    if !path.is_absolute() {
+        return Err("path must be absolute".into());
     }
     // The folder was checked at startup; check it again so a folder swapped for a link since
     // then cannot redirect a read outside it.

@@ -210,7 +210,8 @@ pub(super) fn start(
                 let mut host = drawing_host(&dir, &run.assets);
                 host.files = true;
                 // The service functions answer here as in an interactive run (their refusals included).
-                let mut calls = service_calls::WithServices::new(&mut host, &state, &client);
+                let mut calls =
+                    service_calls::WithServices::for_drawing(&mut host, &state, &client, &id);
                 script::run_budgeted(&mut run, &launch.code, &context, &mut calls, &budget, slot)
             }));
             pause_before_finish(&id);

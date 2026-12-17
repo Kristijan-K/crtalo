@@ -8,7 +8,8 @@ Every Crtalo page in one place. If you are new, start with [Installing Crtalo](i
 
 - [Installing Crtalo](install.md): the four install paths, where things go, Linux distributions, updates, rollback and uninstall.
 - [Getting started](getting-started.md): the welcome tour, the tutorial library and optional AI setup.
-- [Feature tour](features.md): drawing and ink, shapes, diagrams, paste, images and annotation, slides, replay, export, themes and the AI panel.
+- [Feature tour](features.md): drawing and ink, shapes, diagrams, paste, Smart Import, images and annotation, slides, replay, export, themes and the AI panel.
+- [Smart Import](features/smart-import.md): importing PowerPoint, PDF and Excel documents, paste as, MCP document functions, limits and safety.
 - [Keyboard shortcuts](keyboard-shortcuts.md): every tool, editing, view, file, AI and presentation key.
 - [Command line](cli.md): starting flags, environment variables, install and service commands, and headless renders and exports.
 - [Files and folders](files.md): drawing files, images, history, recovery, settings and the install record.
@@ -25,7 +26,7 @@ Every Crtalo page in one place. If you are new, start with [Installing Crtalo](i
 - [Privacy and security](privacy.md): what leaves your machine, how the service is protected, and what updates contact.
 - [Tutorial catalog](tutorials.md): the human-readable index of the in-app tutorial cards.
 - Feature deep dives (`docs/features/`), one status page per area:
-  - Editor: [auto-layout](features/layout.md), [auto-layout panel](features/layoutui.md), [boolean operations](features/boolean.md), [smart snapping](features/snap.md), [components](features/components.md), [components & library panel](features/project.md), [project-shared templates](features/sharedtemplates.md), [command palette, find & replace](features/palette.md), [styles](features/styles.md), [finding commands and reviewing drawings](features/editorstack.md), [presentation settings](features/present.md), [viewport & settings](features/viewport.md), [look crops and comparisons](features/look.md), [quality inspector](features/inspectui.md).
+  - Editor: [auto-layout](features/layout.md), [auto-layout panel](features/layoutui.md), [boolean operations](features/boolean.md), [smart snapping](features/snap.md), [Smart Import](features/smart-import.md), [components](features/components.md), [components & library panel](features/project.md), [project-shared templates](features/sharedtemplates.md), [command palette, find & replace](features/palette.md), [styles](features/styles.md), [finding commands and reviewing drawings](features/editorstack.md), [presentation settings](features/present.md), [viewport & settings](features/viewport.md), [look crops and comparisons](features/look.md), [quality inspector](features/inspectui.md).
   - Collaboration: [Live Share](features/live-share.md), hosting and joining a drawing over `iroh`.
   - Scripting and the headless service: [script engines](features/engine.md), [script layout helpers](features/jshelpers.md), [scoped scripting](features/scoped.md), [recipes](features/recipes.md), [automation panel](features/automation.md), [edit previews](features/preview.md), [tool registry](features/registry.md), [query & paging](features/query.md), [storage](features/storage.md), [project API](features/projectapi.md), [design guidance skill files](features/guides.md), [copy-on-write snapshots](features/snapshots.md), [performance](features/perf.md).
   - Quality: [drawing quality inspection](features/quality.md), [inspector repair example](features/repair.md).

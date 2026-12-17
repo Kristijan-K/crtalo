@@ -22,6 +22,9 @@ pub mod components;
 mod connect;
 mod content;
 mod display;
+// Smart Import core, format readers, provenance, refresh planning and source retention.
+#[allow(dead_code)]
+mod doc_import;
 mod export;
 mod file_lease;
 mod geometry;
@@ -100,6 +103,15 @@ fn main() {
         Some("--mcp-tools-digest") => {
             println!("{}", version::tools_digest());
             return;
+        }
+        // Hidden: the render host re-enters this binary as its isolated helper process.
+        Some(arg) if arg == doc_import::render_host::helper::HELPER_ARG => {
+            std::process::exit(doc_import::render_host::helper::helper_main());
+        }
+        // Hidden: the sandbox self-check runs in this binary under the same confinement as a
+        // Poppler child.
+        Some(arg) if arg == doc_import::render_host::sandbox::canary::CANARY_ARG => {
+            std::process::exit(doc_import::render_host::sandbox::canary::canary_main());
         }
         _ => {}
     }

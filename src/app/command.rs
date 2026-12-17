@@ -381,6 +381,8 @@ pub enum Command {
     Cut,
     Paste,
     PasteInPlace,
+    /// Edit → Paste as…: choose one of the readings the clipboard has.
+    PasteAs,
     Duplicate,
     CopyStyle,
     PasteStyle,
@@ -484,7 +486,7 @@ impl AppState {
             Command::MatchSize => !busy && self.can_match_size(true, true),
             Command::Nudge { .. } => !busy && unlocked(),
             Command::Copy | Command::Cut | Command::Duplicate => !busy && !self.selected.is_empty(),
-            Command::Paste | Command::PasteInPlace => !busy,
+            Command::Paste | Command::PasteInPlace | Command::PasteAs => !busy,
             Command::Fit { .. }
             | Command::ZoomTo(_)
             | Command::ZoomBy(_)
@@ -572,6 +574,7 @@ impl AppState {
             Command::Cut => self.cut(tx),
             Command::Paste => self.request_paste(tx, false),
             Command::PasteInPlace => self.request_paste(tx, true),
+            Command::PasteAs => self.request_paste_as_menu(tx),
             Command::Duplicate => self.duplicate_selected(),
             Command::CopyStyle => self.copy_style(tx),
             Command::PasteStyle => self.request_paste_style(tx),

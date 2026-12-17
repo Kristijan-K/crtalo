@@ -486,6 +486,9 @@ impl AppState {
                         Err(e) => self.error = Some(e),
                     }
                 }
+                self.doc_import
+                    .backend
+                    .refresh_ai(self.settings.clone(), self.client.clone());
                 self.modal = Modal::None;
                 self.model_picker_open = false;
                 self.model_search = TextEdit::new("");

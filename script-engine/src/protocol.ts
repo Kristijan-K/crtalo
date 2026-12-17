@@ -19,6 +19,8 @@ export const TOOLS = [
   // nested namespace; engine.ts binds those by hand, so only the flat functions are listed.
   "savepoint", "restore", "diff", "score", "expect", "graph", "texts", "pixels", "handoff", "help",
   "validate", "applyFixes",
+  // Document import in a drawing run (canvas.documents: reference and import of a prepared plan, smart-import.md section 10).
+  "documents",
   // Not tools: the canvas.state, canvas.element, canvas.ids and canvas.query shorthands travel
   // as "get_state", "element", "ids" and "query" calls (see engine.ts). The layout helpers
   // beyond row/column/grid/center travel as "layout" calls ({name, args}) and Crtalo computes
@@ -31,6 +33,7 @@ export const SERVICES = [
   "open", "list", "import_copy", "create_drawing", "job", "wait", "export", "open_in_editor",
   "preview.apply", "preview.discard", "stamps", "stamp_add", "skill", "style", "styles.list", "styles.compile", "styles.create", "styles.open", "styles.set_default",
   "templates.list", "templates.create", "templates.open", "templates.delete",
+  "documents.inspect", "documents.status", "documents.prepare", "documents.discard",
   "workspace.begin", "workspace.commit", "workspace.discard", "workspace.list", "workspace.status",
   "jobs.script", "jobs.cancel", "jobs.list", "recipes.save", "recipes.list", "recipes.get", "recipes.delete", "recipes.run",
   "ask", "runs.list", "merge.analyze",

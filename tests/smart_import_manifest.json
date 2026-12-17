@@ -1,0 +1,2077 @@
+{
+  "schema": "crtalo.smart-import.fixture-manifest/v1",
+  "spec": "docs/next/smart-import.md section 14 (work package F01)",
+  "generator": {
+    "path": "tests/fixtures/smart_import/generate.py",
+    "seed": 20261217,
+    "command": "python3 -I tests/fixtures/smart_import/generate.py <outdir>",
+    "dependencies": "Python 3 standard library only"
+  },
+  "authoring": "Expected values are written by hand from the design document. They are not derived from generate.py. A generator bug must fail tests/smart_import_manifest.py instead of being copied into the expectations.",
+  "units_semantics": {
+    "ordinal": "1-based position in the source's own order (presentation order for slides, workbook sheet order for sheets, page-tree order for PDF). Hidden items keep their original ordinal.",
+    "hidden": "Hidden slides and hidden sheets are listed but are excluded from selected_ordinals by default.",
+    "visible_strings": "Text that a reader sees, in paint order, one entry per paragraph or cell. Empty paragraphs are listed as an empty string. Compare non-empty entries exactly, including Unicode and combining marks.",
+    "must_not_appear": "Text that an importer must not expose as visible or editable content, for example master prompts, text outside the crop box, occluded text or invisible OCR layers."
+  },
+  "cases": [
+    {
+      "case": "C02 deck-basic",
+      "format": "pptx",
+      "fixture": "tests/fixtures/smart_import/deck-basic.pptx",
+      "input_sha256": "a3a6539092e641d84627cbe8da2e2075a827ab48fad114609986e4ae402e0fa4",
+      "slide_size_emu": [
+        12192000,
+        6858000
+      ],
+      "extent_pt": [
+        960,
+        540
+      ],
+      "world_extent": [
+        1280,
+        720
+      ],
+      "selected_ordinals": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ],
+      "must_not_appear": [
+        "Click to edit Master title style",
+        "Click to edit Master text styles"
+      ],
+      "expected_units": [
+        {
+          "key": "slide:slide2",
+          "ordinal": 1,
+          "hidden": false,
+          "label": "Quarterly Review",
+          "visible_strings": [
+            "Quarterly Review",
+            "FY2026 Q4 · synthetic data"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "text",
+              "name": "Subtitle 2",
+              "origin": "slide"
+            }
+          ],
+          "bindings": [],
+          "notes": "Open with the agenda.",
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide2.xml",
+              "shape_ids": [
+                2,
+                3
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide4",
+          "ordinal": 2,
+          "hidden": false,
+          "label": "Slide 2",
+          "visible_strings": [],
+          "objects": [
+            {
+              "kind": "shape",
+              "name": "Layout accent bar",
+              "origin": "layout"
+            }
+          ],
+          "bindings": [],
+          "notes": null,
+          "comment": "Blank layout with showMasterSp=0: master logo must not appear. Label falls back to Slide N with the original ordinal.",
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide4.xml",
+              "shape_ids": []
+            }
+          ]
+        },
+        {
+          "key": "slide:slide1",
+          "ordinal": 3,
+          "hidden": false,
+          "label": "Agenda",
+          "visible_strings": [
+            "Agenda",
+            "Revenue review",
+            "Cost base",
+            "",
+            "Next quarter"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "text",
+              "name": "Content Placeholder 2",
+              "origin": "slide",
+              "bullets": "inherited from master bodyStyle"
+            }
+          ],
+          "bindings": [],
+          "notes": null,
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide1.xml",
+              "shape_ids": [
+                2,
+                3
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide3",
+          "ordinal": 4,
+          "hidden": false,
+          "label": "Revenue by region",
+          "visible_strings": [
+            "Revenue by region",
+            "Region",
+            "Q3",
+            "Q4",
+            "North",
+            "1,200",
+            "1,350",
+            "South",
+            "900",
+            "1,000",
+            "Total (Q3 and Q4 merged)",
+            "4,450"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "table",
+              "name": "Revenue table",
+              "origin": "slide",
+              "rows": 4,
+              "cols": 3,
+              "merged": [
+                {
+                  "row": 4,
+                  "col": 1,
+                  "span": 2
+                }
+              ]
+            }
+          ],
+          "bindings": [],
+          "notes": null,
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide3.xml",
+              "shape_ids": [
+                2,
+                3
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide11",
+          "ordinal": 5,
+          "hidden": false,
+          "label": "Unicode text",
+          "visible_strings": [
+            "Unicode text",
+            "Café — naïve Zürich: 東京 ✓",
+            "Café uses a combining accent"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "text",
+              "name": "Content Placeholder 2",
+              "origin": "slide"
+            }
+          ],
+          "bindings": [],
+          "notes": null,
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide11.xml",
+              "shape_ids": [
+                2,
+                3
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide5",
+          "ordinal": 6,
+          "hidden": false,
+          "label": "Shapes and text",
+          "visible_strings": [
+            "Shapes and text",
+            "Bold plus normal",
+            "Centred label"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "shape",
+              "name": "Accent rectangle",
+              "origin": "slide",
+              "fill": "accent1",
+              "outline_pt": 2
+            },
+            {
+              "kind": "shape",
+              "name": "Gold ellipse",
+              "origin": "slide",
+              "geometry": "ellipse",
+              "fill": "FFC000"
+            },
+            {
+              "kind": "line",
+              "name": "Plain line",
+              "origin": "slide",
+              "height_emu": 0,
+              "comment": "zero-height line: must keep geometry, not be dropped"
+            },
+            {
+              "kind": "text",
+              "name": "Mixed text",
+              "origin": "slide",
+              "runs": [
+                "Bold",
+                " plus normal"
+              ],
+              "bold_runs": [
+                0
+              ]
+            },
+            {
+              "kind": "text",
+              "name": "Centred label",
+              "origin": "slide",
+              "align": "ctr"
+            },
+            {
+              "kind": "picture",
+              "name": "Logo copy",
+              "origin": "slide",
+              "media": "ppt/media/image1.png",
+              "comment": "same media part as the master logo: one stored asset, two elements"
+            }
+          ],
+          "bindings": [],
+          "notes": "Mention churn.",
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide5.xml",
+              "shape_ids": [
+                2,
+                4,
+                5,
+                6,
+                7,
+                8,
+                9
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide7",
+          "ordinal": 7,
+          "hidden": true,
+          "label": "Appendix draft",
+          "visible_strings": [
+            "Appendix draft",
+            "Do not present"
+          ],
+          "objects": [
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "text",
+              "name": "Content Placeholder 2",
+              "origin": "slide"
+            }
+          ],
+          "bindings": [],
+          "notes": "Hidden: internal only.",
+          "comment": "show=0. Excluded from the default selection; present in the 13-scene opt-in. Notes go to scene settings only.",
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide7.xml",
+              "shape_ids": [
+                2,
+                3
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide6",
+          "ordinal": 8,
+          "hidden": false,
+          "label": "Photo",
+          "visible_strings": [
+            "Photo"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "picture",
+              "name": "Photo",
+              "origin": "slide",
+              "media": "ppt/media/image2.png",
+              "crop_pct": {
+                "l": 10,
+                "t": 0,
+                "r": 10,
+                "b": 0
+              },
+              "box_emu": [
+                838200,
+                1930400,
+                4572000,
+                3429000
+              ]
+            },
+            {
+              "kind": "picture",
+              "name": "Logo copy",
+              "origin": "slide",
+              "media": "ppt/media/image1.png"
+            }
+          ],
+          "bindings": [],
+          "notes": null,
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide6.xml",
+              "shape_ids": [
+                2,
+                4,
+                5
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide8",
+          "ordinal": 9,
+          "hidden": false,
+          "label": "Process",
+          "visible_strings": [
+            "Process",
+            "Step A",
+            "Step B"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "shape",
+              "name": "Step A",
+              "origin": "slide"
+            },
+            {
+              "kind": "shape",
+              "name": "Step B",
+              "origin": "slide"
+            },
+            {
+              "kind": "connector",
+              "name": "Elbow connector",
+              "origin": "slide",
+              "geometry": "bentConnector3",
+              "tail_arrow": "triangle",
+              "dash": "dash"
+            },
+            {
+              "kind": "picture",
+              "name": "Logo copy",
+              "origin": "slide",
+              "media": "ppt/media/image1.png"
+            }
+          ],
+          "bindings": [
+            {
+              "connector": "Elbow connector",
+              "start": {
+                "shape": "Step A",
+                "site": 3,
+                "side": "right"
+              },
+              "end": {
+                "shape": "Step B",
+                "site": 1,
+                "side": "left"
+              }
+            }
+          ],
+          "notes": null,
+          "comment": "Connector box is flipV: start at Step A right-middle (3124200, 3657600 EMU), end at Step B left-middle (4572000, 2971800 EMU). Must stay bound after import.",
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide8.xml",
+              "shape_ids": [
+                10,
+                11,
+                12,
+                13
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide9",
+          "ordinal": 10,
+          "hidden": false,
+          "label": "Market",
+          "visible_strings": [
+            "Market",
+            "Rotated label",
+            "Vertical text"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "text",
+              "name": "Rotated label",
+              "origin": "slide",
+              "rotation_deg": 90,
+              "text_orientation": "horizontal"
+            },
+            {
+              "kind": "text",
+              "name": "Vertical text",
+              "origin": "slide",
+              "text_orientation": "vert270"
+            },
+            {
+              "kind": "shape",
+              "name": "Rotated rectangle",
+              "origin": "slide",
+              "rotation_deg": 30
+            }
+          ],
+          "bindings": [],
+          "notes": null,
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide9.xml",
+              "shape_ids": [
+                2,
+                4,
+                5,
+                6
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide10",
+          "ordinal": 11,
+          "hidden": false,
+          "label": "Spacing",
+          "visible_strings": [
+            "Spacing",
+            "First item",
+            "",
+            "Second item after empty",
+            "Numbered one",
+            "Numbered two"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "text",
+              "name": "Content Placeholder 2",
+              "origin": "slide",
+              "numbering": {
+                "from_paragraph": 4,
+                "type": "arabicPeriod"
+              }
+            }
+          ],
+          "bindings": [],
+          "notes": "Note body only.",
+          "comment": "Notes must omit the date placeholder (2026-12-17) and the slide-number placeholder (11).",
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide10.xml",
+              "shape_ids": [
+                2,
+                3
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide12",
+          "ordinal": 12,
+          "hidden": false,
+          "label": "Revenue chart",
+          "visible_strings": [
+            "Revenue chart"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "chart",
+              "name": "Revenue chart",
+              "origin": "slide",
+              "series": [
+                {
+                  "name": "Revenue",
+                  "categories": [
+                    "Q1",
+                    "Q2",
+                    "Q3",
+                    "Q4"
+                  ],
+                  "values": [
+                    12,
+                    18,
+                    null,
+                    9
+                  ],
+                  "missing_point_index": 2
+                }
+              ],
+              "embedded_workbook": false
+            }
+          ],
+          "bindings": [],
+          "notes": null,
+          "comment": "Point idx 2 is absent in the cache. It must stay missing, not become 0.",
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide12.xml",
+              "shape_ids": [
+                2,
+                3
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide13",
+          "ordinal": 13,
+          "hidden": false,
+          "label": "Slide 13",
+          "visible_strings": [
+            "Thank you"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide",
+              "empty": true
+            },
+            {
+              "kind": "text",
+              "name": "Content Placeholder 2",
+              "origin": "slide"
+            }
+          ],
+          "bindings": [],
+          "notes": null,
+          "comment": "Empty title placeholder: label falls back to Slide N with the original ordinal 13.",
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide13.xml",
+              "shape_ids": [
+                2,
+                3
+              ]
+            }
+          ]
+        }
+      ],
+      "expected_issues": [
+        {
+          "code": "hidden_slide_excluded_by_default",
+          "ordinal": 7,
+          "severity": "info"
+        },
+        {
+          "code": "table_merged_cells_flattened",
+          "ordinal": 4,
+          "severity": "warning",
+          "detail": "gridSpan 2 in the last row"
+        },
+        {
+          "code": "chart_missing_point",
+          "ordinal": 12,
+          "severity": "warning",
+          "detail": "series point idx 2 absent; must stay missing"
+        }
+      ],
+      "expected_refusal": null,
+      "reference_renderer": null,
+      "tolerances": {
+        "extent_pt_abs": 0.1,
+        "world_edge_abs": 1.0,
+        "rotation_deg_abs": 1.0,
+        "text": "exact",
+        "numbers": "exact"
+      }
+    },
+    {
+      "case": "C03 deck-complex",
+      "format": "pptx",
+      "fixture": "tests/fixtures/smart_import/deck-complex.pptx",
+      "input_sha256": "9b10f6ff1195e8aebf55308ffb0691ad83c3e4325c8c07aab70aa214bdb63d31",
+      "slide_size_emu": [
+        12192000,
+        6858000
+      ],
+      "extent_pt": [
+        960,
+        540
+      ],
+      "world_extent": [
+        1280,
+        720
+      ],
+      "selected_ordinals": [
+        1,
+        2
+      ],
+      "must_not_appear": [
+        "Click to edit Master title style",
+        "Click to edit Master text styles"
+      ],
+      "expected_units": [
+        {
+          "key": "slide:slide1",
+          "ordinal": 1,
+          "hidden": false,
+          "label": "Complex composition",
+          "visible_strings": [
+            "Complex composition",
+            "Mixed fonts",
+            "Outer label"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "group",
+              "name": "Outer group",
+              "origin": "slide",
+              "xfrm": {
+                "off_emu": [
+                  838200,
+                  1600200
+                ],
+                "ext_emu": [
+                  6096000,
+                  3048000
+                ],
+                "chOff": [
+                  0,
+                  0
+                ],
+                "chExt": [
+                  3048000,
+                  1524000
+                ]
+              },
+              "effective_scale": [
+                2,
+                2
+              ],
+              "children": [
+                {
+                  "kind": "group",
+                  "name": "Inner rotated group",
+                  "origin": "slide",
+                  "rotation_deg": 30,
+                  "flip_h": true,
+                  "children": [
+                    {
+                      "kind": "shape",
+                      "name": "Rotated card",
+                      "origin": "slide",
+                      "world_box": {
+                        "center": [
+                          312,
+                          280
+                        ],
+                        "size": [
+                          320,
+                          160
+                        ]
+                      },
+                      "effective_rotation_deg": 30,
+                      "effective_flip_h": true,
+                      "runs": [
+                        {
+                          "text": "Mixed ",
+                          "font": "Georgia",
+                          "bold": true
+                        },
+                        {
+                          "text": "fonts",
+                          "font": "Courier New"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "kind": "text",
+                  "name": "Outer label",
+                  "origin": "slide",
+                  "world_box": {
+                    "off": [
+                      88,
+                      408
+                    ],
+                    "size": [
+                      640,
+                      80
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "kind": "picture",
+              "name": "Cropped photo",
+              "origin": "slide",
+              "media": "ppt/media/image3.png",
+              "crop_pct": {
+                "l": 10,
+                "t": 20,
+                "r": 5,
+                "b": 0
+              },
+              "world_box": {
+                "off": [
+                  800,
+                  168
+                ],
+                "size": [
+                  400,
+                  240
+                ]
+              }
+            },
+            {
+              "kind": "shape",
+              "name": "Source",
+              "origin": "slide",
+              "world_box": {
+                "off": [
+                  88,
+                  504
+                ],
+                "size": [
+                  240,
+                  72
+                ]
+              }
+            },
+            {
+              "kind": "shape",
+              "name": "Target",
+              "origin": "slide",
+              "world_box": {
+                "off": [
+                  800,
+                  432
+                ],
+                "size": [
+                  240,
+                  72
+                ]
+              }
+            },
+            {
+              "kind": "connector",
+              "name": "Bound elbow",
+              "origin": "slide",
+              "geometry": "bentConnector3",
+              "flip_v": true,
+              "tail_arrow": "triangle",
+              "dash": "dash",
+              "world_start": [
+                328,
+                540
+              ],
+              "world_end": [
+                800,
+                468
+              ]
+            }
+          ],
+          "bindings": [
+            {
+              "connector": "Bound elbow",
+              "start": {
+                "shape": "Source",
+                "site": 3,
+                "side": "right"
+              },
+              "end": {
+                "shape": "Target",
+                "site": 1,
+                "side": "left"
+              }
+            }
+          ],
+          "notes": "PRIVATE: margin target 18 percent.",
+          "comment": "Notes are privacy-sensitive: they go to scene settings only and are never sent to AI by default. Nested group world positions are in world units (EMU / 9525).",
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide1.xml",
+              "shape_ids": [
+                20,
+                21,
+                22,
+                23,
+                30,
+                31,
+                32,
+                33
+              ]
+            }
+          ]
+        },
+        {
+          "key": "slide:slide2",
+          "ordinal": 2,
+          "hidden": false,
+          "label": "Chart with missing point",
+          "visible_strings": [
+            "Chart with missing point"
+          ],
+          "objects": [
+            {
+              "kind": "picture",
+              "name": "Master logo",
+              "origin": "master"
+            },
+            {
+              "kind": "text",
+              "name": "Title 1",
+              "origin": "slide"
+            },
+            {
+              "kind": "chart",
+              "name": "Missing point chart",
+              "origin": "slide",
+              "series": [
+                {
+                  "name": "Revenue",
+                  "categories": [
+                    "Q1",
+                    "Q2",
+                    "Q3",
+                    "Q4"
+                  ],
+                  "values": [
+                    12,
+                    18,
+                    null,
+                    9
+                  ],
+                  "missing_point_index": 2
+                }
+              ],
+              "embedded_workbook": false
+            }
+          ],
+          "bindings": [],
+          "notes": null,
+          "source_ranges": [
+            {
+              "part": "ppt/slides/slide2.xml",
+              "shape_ids": [
+                2,
+                3
+              ]
+            }
+          ]
+        }
+      ],
+      "expected_issues": [
+        {
+          "code": "nested_group_flattened",
+          "ordinal": 1,
+          "severity": "warning",
+          "detail": "subgroup edit semantics are lost after flattening"
+        },
+        {
+          "code": "chart_missing_point",
+          "ordinal": 2,
+          "severity": "warning",
+          "detail": "point idx 2 absent"
+        },
+        {
+          "code": "smartart_not_authored",
+          "ordinal": null,
+          "severity": "info",
+          "detail": "SmartArt is a known gap in this corpus; no fixture exists yet (see gaps)"
+        }
+      ],
+      "expected_refusal": null,
+      "reference_renderer": null,
+      "tolerances": {
+        "extent_pt_abs": 0.1,
+        "world_edge_abs": 1.0,
+        "rotation_deg_abs": 1.0,
+        "text": "exact",
+        "numbers": "exact"
+      }
+    },
+    {
+      "case": "C04 pages-rotated",
+      "format": "pdf",
+      "fixture": "tests/fixtures/smart_import/pages-rotated.pdf",
+      "input_sha256": "8adb65163f5d0754089e1da4b96570bf55df584145e3614a7ff016f671f47e6b",
+      "selected_ordinals": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "marker_convention": "Four corner labels TL, TR, BL, BR are drawn so that each reads its own display corner after the page's /Rotate and crop/UserUnit transform. Each label is a visible text run.",
+      "expected_units": [
+        {
+          "key": "page-1",
+          "ordinal": 1,
+          "label": "Page 1",
+          "hidden": false,
+          "mediabox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "cropbox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "rotate": 0,
+          "user_unit": 1,
+          "extent_pt": [
+            612,
+            792
+          ],
+          "visible_strings": [
+            "TL",
+            "TR",
+            "BL",
+            "BR",
+            "Rotation 0 page"
+          ],
+          "display_corners": {
+            "TL": "top-left",
+            "TR": "top-right",
+            "BL": "bottom-left",
+            "BR": "bottom-right"
+          }
+        },
+        {
+          "key": "page-2",
+          "ordinal": 2,
+          "label": "Page 2",
+          "hidden": false,
+          "mediabox": [
+            0,
+            0,
+            792,
+            612
+          ],
+          "cropbox": [
+            0,
+            0,
+            792,
+            612
+          ],
+          "rotate": 90,
+          "user_unit": 1,
+          "extent_pt": [
+            612,
+            792
+          ],
+          "visible_strings": [
+            "TL",
+            "TR",
+            "BL",
+            "BR",
+            "Rotation 90 page"
+          ],
+          "display_corners": {
+            "TL": "top-left",
+            "TR": "top-right",
+            "BL": "bottom-left",
+            "BR": "bottom-right"
+          },
+          "comment": "Unrotated width 792, height 612. Displayed portrait 612 x 792. pdfinfo reports the unrotated size; use the display extent."
+        },
+        {
+          "key": "page-3",
+          "ordinal": 3,
+          "label": "Page 3",
+          "hidden": false,
+          "mediabox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "cropbox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "rotate": 180,
+          "user_unit": 1,
+          "extent_pt": [
+            612,
+            792
+          ],
+          "visible_strings": [
+            "TL",
+            "TR",
+            "BL",
+            "BR",
+            "Rotation 180 page"
+          ],
+          "display_corners": {
+            "TL": "top-left",
+            "TR": "top-right",
+            "BL": "bottom-left",
+            "BR": "bottom-right"
+          }
+        },
+        {
+          "key": "page-4",
+          "ordinal": 4,
+          "label": "Page 4",
+          "hidden": false,
+          "mediabox": [
+            100,
+            50,
+            712,
+            842
+          ],
+          "cropbox": [
+            120,
+            70,
+            692,
+            822
+          ],
+          "rotate": 270,
+          "user_unit": 1,
+          "extent_pt": [
+            752,
+            572
+          ],
+          "visible_strings": [
+            "TL",
+            "TR",
+            "BL",
+            "BR",
+            "Rotation 270 page with origin and crop"
+          ],
+          "display_corners": {
+            "TL": "top-left",
+            "TR": "top-right",
+            "BL": "bottom-left",
+            "BR": "bottom-right"
+          },
+          "must_not_appear": [
+            "OUTSIDE CROP"
+          ],
+          "comment": "Nonzero MediaBox origin and CropBox 572 x 752 rotated 270 degrees: display 752 wide, 572 tall. The OUTSIDE CROP run lies inside the MediaBox but outside the CropBox and must not be visible."
+        },
+        {
+          "key": "page-5",
+          "ordinal": 5,
+          "label": "Page 5",
+          "hidden": false,
+          "mediabox": [
+            0,
+            0,
+            300,
+            400
+          ],
+          "cropbox": [
+            0,
+            0,
+            300,
+            400
+          ],
+          "rotate": 0,
+          "user_unit": 2,
+          "extent_pt": [
+            600,
+            800
+          ],
+          "visible_strings": [
+            "TL",
+            "TR",
+            "BL",
+            "BR",
+            "UserUnit 2 page"
+          ],
+          "display_corners": {
+            "TL": "top-left",
+            "TR": "top-right",
+            "BL": "bottom-left",
+            "BR": "bottom-right"
+          },
+          "comment": "UserUnit 2 multiplies user space: 300 x 400 user units = 600 x 800 pt."
+        }
+      ],
+      "expected_issues": [],
+      "expected_refusal": null,
+      "reference_renderer": null,
+      "tolerances": {
+        "extent_pt_abs": 0.1,
+        "corner_pt_abs": 0.5,
+        "text": "exact"
+      }
+    },
+    {
+      "case": "C04 pages-inherited",
+      "format": "pdf",
+      "fixture": "tests/fixtures/smart_import/pages-inherited.pdf",
+      "input_sha256": "2389463f8337cc23edd4502243f11f82bc7686bb171d87bd24577f352dfb71a4",
+      "selected_ordinals": [
+        1,
+        2
+      ],
+      "expected_units": [
+        {
+          "key": "page-1",
+          "ordinal": 1,
+          "label": "Page 1",
+          "hidden": false,
+          "mediabox": [
+            0,
+            0,
+            400,
+            300
+          ],
+          "cropbox": [
+            0,
+            0,
+            400,
+            300
+          ],
+          "rotate": 90,
+          "user_unit": 1,
+          "inherited": [
+            "MediaBox",
+            "Rotate"
+          ],
+          "extent_pt": [
+            300,
+            400
+          ],
+          "visible_strings": [
+            "TL",
+            "TR",
+            "BL",
+            "BR",
+            "Inherited Rotate 90 page"
+          ],
+          "display_corners": {
+            "TL": "top-left",
+            "TR": "top-right",
+            "BL": "bottom-left",
+            "BR": "bottom-right"
+          }
+        },
+        {
+          "key": "page-2",
+          "ordinal": 2,
+          "label": "Page 2",
+          "hidden": false,
+          "mediabox": [
+            0,
+            0,
+            400,
+            300
+          ],
+          "cropbox": [
+            0,
+            0,
+            400,
+            300
+          ],
+          "rotate": 0,
+          "user_unit": 1,
+          "inherited": [
+            "MediaBox"
+          ],
+          "extent_pt": [
+            400,
+            300
+          ],
+          "visible_strings": [
+            "TL",
+            "TR",
+            "BL",
+            "BR",
+            "Explicit Rotate 0 page"
+          ],
+          "display_corners": {
+            "TL": "top-left",
+            "TR": "top-right",
+            "BL": "bottom-left",
+            "BR": "bottom-right"
+          },
+          "comment": "Page-level /Rotate 0 overrides the inherited 90."
+        }
+      ],
+      "expected_issues": [],
+      "expected_refusal": null,
+      "reference_renderer": null,
+      "tolerances": {
+        "extent_pt_abs": 0.1,
+        "corner_pt_abs": 0.5,
+        "text": "exact"
+      }
+    },
+    {
+      "case": "C04 columns",
+      "format": "pdf",
+      "fixture": "tests/fixtures/smart_import/columns.pdf",
+      "input_sha256": "8fba65543f04c95a0cea0df41ac0e293aa0e9ec46ce01b19b80720792d3633de",
+      "selected_ordinals": [
+        1
+      ],
+      "expected_units": [
+        {
+          "key": "page-1",
+          "ordinal": 1,
+          "label": "Page 1",
+          "hidden": false,
+          "mediabox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "cropbox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "rotate": 0,
+          "user_unit": 1,
+          "extent_pt": [
+            612,
+            792
+          ],
+          "visible_strings": [
+            "Two-column reading order",
+            "Left column line one continues the first paragraph.",
+            "Left column line two wraps the same sentence here.",
+            "Left column line three begins a second paragraph.",
+            "Left column line four ends the left column.",
+            "Right column line one starts after the left column.",
+            "Right column line two is read after all left lines.",
+            "Résumé text uses a WinAnsi accent in this line.",
+            "Right column line four ends the right column."
+          ],
+          "reading_order": "heading, then the left column top to bottom, then the right column top to bottom. Never a y-only sort across both columns.",
+          "rules": [
+            {
+              "from": [
+                60,
+                720
+              ],
+              "to": [
+                552,
+                720
+              ],
+              "kind": "horizontal line, must not join the columns"
+            }
+          ]
+        }
+      ],
+      "expected_issues": [],
+      "expected_refusal": null,
+      "reference_renderer": null,
+      "gaps": [
+        "No ligature (fi, fl) and no RTL script: both need an embedded font with a ToUnicode map. Standard 14 fonts cannot encode them."
+      ],
+      "tolerances": {
+        "extent_pt_abs": 0.1,
+        "text": "exact"
+      }
+    },
+    {
+      "case": "C04 objects",
+      "format": "pdf",
+      "fixture": "tests/fixtures/smart_import/objects.pdf",
+      "input_sha256": "de099908d080aa07485dadb696ab0f8819d7659b05ab4218f69b1ddd1ff077b1",
+      "selected_ordinals": [
+        1,
+        2,
+        3
+      ],
+      "expected_units": [
+        {
+          "key": "page-1",
+          "ordinal": 1,
+          "label": "Page 1",
+          "hidden": false,
+          "mediabox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "cropbox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "rotate": 0,
+          "user_unit": 1,
+          "extent_pt": [
+            612,
+            792
+          ],
+          "visible_strings": [
+            "Form and image objects",
+            "Inside a form XObject"
+          ],
+          "objects": [
+            {
+              "kind": "text",
+              "origin": "form XObject",
+              "string": "Inside a form XObject",
+              "box_pt": [
+                72,
+                620,
+                240,
+                60
+              ],
+              "comment": "Form placed with cm translation 72 600"
+            },
+            {
+              "kind": "image",
+              "origin": "image XObject",
+              "pixels": [
+                8,
+                8
+              ],
+              "colour": "DeviceRGB",
+              "box_pt": [
+                72,
+                400,
+                96,
+                96
+              ]
+            },
+            {
+              "kind": "image_mask",
+              "origin": "image mask",
+              "pixels": [
+                8,
+                8
+              ],
+              "fill_rgb": [
+                0,
+                0.5,
+                0.8
+              ],
+              "box_pt": [
+                200,
+                400,
+                96,
+                96
+              ],
+              "comment": "Stencil mask filled with the current non-stroking colour, not a bitmap"
+            }
+          ],
+          "must_not_appear": []
+        },
+        {
+          "key": "page-2",
+          "ordinal": 2,
+          "label": "Page 2",
+          "hidden": false,
+          "mediabox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "cropbox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "rotate": 0,
+          "user_unit": 1,
+          "extent_pt": [
+            612,
+            792
+          ],
+          "visible_strings": [],
+          "objects": [
+            {
+              "kind": "image",
+              "origin": "scan",
+              "pixels": [
+                340,
+                440
+              ],
+              "colour": "DeviceGray",
+              "box_pt": [
+                0,
+                0,
+                612,
+                792
+              ]
+            }
+          ],
+          "expected_ocr_suggestion": true,
+          "comment": "No text operators: negligible decodable text and a dominant image. OCR is opt-in only. Without it there must be no duplicate visible text layer."
+        },
+        {
+          "key": "page-3",
+          "ordinal": 3,
+          "label": "Page 3",
+          "hidden": false,
+          "mediabox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "cropbox": [
+            0,
+            0,
+            612,
+            792
+          ],
+          "rotate": 0,
+          "user_unit": 1,
+          "extent_pt": [
+            612,
+            792
+          ],
+          "visible_strings": [
+            "Public summary",
+            "Visible paragraph after cover."
+          ],
+          "must_not_appear": [
+            "CONFIDENTIAL-4417",
+            "HIDDEN-OCR-LAYER"
+          ],
+          "occluded_regions": [
+            {
+              "box_pt": [
+                60,
+                610,
+                360,
+                40
+              ],
+              "covered": "CONFIDENTIAL-4417",
+              "cover": "opaque white rectangle painted after the text"
+            }
+          ],
+          "invisible_text": [
+            {
+              "string": "HIDDEN-OCR-LAYER",
+              "render_mode": 3
+            }
+          ],
+          "comment": "The covered string is still in the content stream. Importers must not expose it natively or to AI: flatten that region from a sanitized visible rendition or refuse the page. The text extractor sees it, so the test oracle is the importer output, not pdftotext."
+        }
+      ],
+      "expected_issues": [
+        {
+          "code": "scan_ocr_suggested",
+          "ordinal": 2,
+          "severity": "info"
+        },
+        {
+          "code": "occluded_text_region_flattened",
+          "ordinal": 3,
+          "severity": "warning"
+        },
+        {
+          "code": "invisible_text_not_visible",
+          "ordinal": 3,
+          "severity": "info"
+        }
+      ],
+      "expected_refusal": null,
+      "reference_renderer": null,
+      "tolerances": {
+        "extent_pt_abs": 0.1,
+        "text": "exact"
+      }
+    },
+    {
+      "case": "C05 workbook-basic",
+      "format": "xlsx",
+      "fixture": "tests/fixtures/smart_import/workbook-basic.xlsx",
+      "input_sha256": "b982a513de5f244f4a7128a51f59f256422a63cd73856fcb522ec60fdf14f4bd",
+      "date_system": "1900",
+      "selected_ordinals": [
+        1,
+        2,
+        3
+      ],
+      "defined_names": [
+        {
+          "name": "TaxRate",
+          "scope": "Summary",
+          "ref": "Summary!$B$15"
+        }
+      ],
+      "expected_units": [
+        {
+          "key": "sheet:Summary",
+          "ordinal": 1,
+          "label": "Summary",
+          "hidden": false,
+          "state": "visible",
+          "dimension_stale": "A1:D40",
+          "populated_cells": 40,
+          "merged": [
+            "A1:D1"
+          ],
+          "hidden_rows": [
+            6
+          ],
+          "hidden_rows_populated_cells": 4,
+          "raw": {
+            "A1": "Quarterly Summary",
+            "B4": 0.25,
+            "C4": 12000,
+            "D4": 45000,
+            "D5": 60,
+            "D6": 44927,
+            "B9": 123,
+            "B10": {
+              "formula": "SUM(B4:B8)",
+              "cached": 1
+            },
+            "B11": {
+              "formula": "SUM(C4:C8)",
+              "cached": null
+            },
+            "C10": {
+              "formula": "B10*100",
+              "cached": 100
+            },
+            "D10": {
+              "formula": "IF(B10=1,\"ok\",\"check\")",
+              "cached": "ok",
+              "cached_type": "string"
+            },
+            "E11": {
+              "error": "#DIV/0!"
+            },
+            "B13": true,
+            "B15": 0.2,
+            "A16": "Bold plus normal",
+            "XFD1048576": "End marker"
+          },
+          "display": {
+            "B4": "25%",
+            "C4": "€12,000.00",
+            "D4": "2023-03-15",
+            "D5": "1900-02-29",
+            "D7": "2000-01-01",
+            "B9": "00123",
+            "B10": "100%",
+            "B11": "missing cache marker at B11; never 0 or evaluated",
+            "B13": "TRUE"
+          },
+          "date_notes": "Serial 60 is the 1900 leap-year quirk: Excel displays 1900-02-29. openpyxl maps it to 1900-02-28, so compare with Excel's display, not openpyxl's datetime.",
+          "rich_text": {
+            "A16": [
+              {
+                "text": "Bold",
+                "bold": true
+              },
+              {
+                "text": " plus normal",
+                "bold": false
+              }
+            ]
+          },
+          "chart": {
+            "anchor_from": {
+              "col": 5,
+              "row": 2
+            },
+            "anchor_to": {
+              "col": 11,
+              "row": 18
+            },
+            "series": "Revenue",
+            "categories": [
+              "North",
+              "South",
+              "East",
+              "West",
+              "Islands"
+            ],
+            "values": [
+              12000,
+              8500,
+              15250,
+              9900,
+              4300
+            ],
+            "plot_visible_only": true,
+            "plotted_categories": [
+              "North",
+              "South",
+              "West",
+              "Islands"
+            ],
+            "comment": "East is in hidden row 6, so it is not plotted. Its value is still in the cache, and the importer must not treat it as a visible point."
+          },
+          "empty_styled_tail": {
+            "range": "D30:D40",
+            "cells": 11,
+            "populated": false
+          },
+          "sparse_outlier": {
+            "cell": "XFD1048576",
+            "value": "End marker",
+            "comment": "Last cell of the sheet grid. Must form its own block and must never densify the sheet."
+          }
+        },
+        {
+          "key": "sheet:Empty",
+          "ordinal": 2,
+          "label": "Empty",
+          "hidden": false,
+          "state": "visible",
+          "populated_cells": 0,
+          "expected": "A named heading only, no content and no scene",
+          "dimension": "A1"
+        },
+        {
+          "key": "sheet:Tables",
+          "ordinal": 3,
+          "label": "Tables",
+          "hidden": false,
+          "state": "visible",
+          "populated_cells": 20,
+          "hidden_columns": [
+            "C"
+          ],
+          "hidden_column_populated_cells": 5,
+          "raw": {
+            "A1": "Inventory",
+            "A3": "00123",
+            "B3": "Bolt",
+            "C3": 40,
+            "H10": "Notes",
+            "H11": "a"
+          },
+          "tables": [
+            {
+              "name": "Inventory",
+              "ref": "A2:C6",
+              "columns": [
+                "SKU",
+                "Name",
+                "Qty"
+              ]
+            }
+          ],
+          "blocks": [
+            {
+              "range": "A1",
+              "role": "heading for the table directly below"
+            },
+            {
+              "range": "A2:C6",
+              "role": "structured table; column C hidden"
+            },
+            {
+              "range": "H10:H13",
+              "role": "single narrow column with a text header; kept as data"
+            }
+          ],
+          "fully_empty_separator_rows": [
+            7,
+            8,
+            9
+          ],
+          "comment": "Rows 7 to 9 are fully empty. A leading zero in 00123 must survive as text."
+        },
+        {
+          "key": "sheet:Hidden Log",
+          "ordinal": 4,
+          "label": "Hidden Log",
+          "hidden": true,
+          "state": "hidden",
+          "populated_cells": 2,
+          "visible_strings": [
+            "Internal log",
+            "Do not send to AI implicitly"
+          ],
+          "comment": "Excluded by default. Never sent to AI implicitly."
+        }
+      ],
+      "expected_sections": 3,
+      "expected_scenes_added": 0,
+      "expected_issues": [
+        {
+          "code": "hidden_rows_excluded",
+          "ordinal": 1,
+          "severity": "info",
+          "detail": "1 row, 4 populated cells"
+        },
+        {
+          "code": "hidden_columns_excluded",
+          "ordinal": 3,
+          "severity": "info",
+          "detail": "column C, 5 populated cells"
+        },
+        {
+          "code": "hidden_sheet_excluded",
+          "ordinal": 4,
+          "severity": "info"
+        },
+        {
+          "code": "formula_cache_missing",
+          "ordinal": 1,
+          "severity": "warning",
+          "address": "B11"
+        },
+        {
+          "code": "chart_hidden_row_not_plotted",
+          "ordinal": 1,
+          "severity": "warning",
+          "detail": "East omitted from the plot"
+        },
+        {
+          "code": "sparse_outlier_block",
+          "ordinal": 1,
+          "severity": "info",
+          "address": "XFD1048576"
+        }
+      ],
+      "expected_refusal": null,
+      "reference_renderer": null,
+      "tolerances": {
+        "value": "exact",
+        "date": "exact",
+        "dims": "exact"
+      }
+    },
+    {
+      "case": "C05 workbook-1904",
+      "format": "xlsx",
+      "fixture": "tests/fixtures/smart_import/workbook-1904.xlsx",
+      "input_sha256": "963948dee8efda87875243864ce02c20c600e5bc6d6af7415ca6e4e76645dd31",
+      "date_system": "1904",
+      "selected_ordinals": [
+        1
+      ],
+      "expected_units": [
+        {
+          "key": "sheet:Epoch",
+          "ordinal": 1,
+          "label": "Epoch",
+          "hidden": false,
+          "state": "visible",
+          "populated_cells": 5,
+          "display": {
+            "A2": "1904-01-01",
+            "A3": "1904-01-02",
+            "A4": "1908-01-01"
+          },
+          "comment": "Serial 0 is the 1904 epoch. Serial 1461 is 1908-01-01 in the 1904 system."
+        }
+      ],
+      "expected_issues": [],
+      "expected_refusal": null,
+      "reference_renderer": null,
+      "tolerances": {
+        "date": "exact"
+      }
+    },
+    {
+      "case": "C06 table boundaries",
+      "format": "xlsx",
+      "fixture": "tests/fixtures/smart_import/tables-boundary.xlsx",
+      "input_sha256": "a37c96a0afc14937b8aae3b0b26c2ff98f2174db51444be969abebdd53c17f7d",
+      "date_system": "1900",
+      "selected_ordinals": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ],
+      "expected_units": [
+        {
+          "key": "sheet:Cells1999",
+          "ordinal": 1,
+          "populated_cells": 1999,
+          "grid": {
+            "cols": 40,
+            "rows": 50
+          },
+          "last_populated": "AM50",
+          "comment": "40 by 50 grid minus AN50"
+        },
+        {
+          "key": "sheet:Cells2000",
+          "ordinal": 2,
+          "populated_cells": 2000,
+          "grid": {
+            "cols": 40,
+            "rows": 50
+          },
+          "last_populated": "AN50"
+        },
+        {
+          "key": "sheet:Cells2001",
+          "ordinal": 3,
+          "populated_cells": 2001,
+          "grid": {
+            "cols": 41,
+            "rows": 49
+          },
+          "last_populated": "AG49",
+          "comment": "41 columns: the first table-width boundary past 40 columns"
+        },
+        {
+          "key": "sheet:Cols40",
+          "ordinal": 4,
+          "populated_cells": 80,
+          "grid": {
+            "cols": 40,
+            "rows": 2
+          },
+          "header_row": true
+        },
+        {
+          "key": "sheet:Cols41",
+          "ordinal": 5,
+          "populated_cells": 82,
+          "grid": {
+            "cols": 41,
+            "rows": 2
+          },
+          "header_row": true,
+          "expected_column_slices": 2
+        },
+        {
+          "key": "sheet:Rows200",
+          "ordinal": 6,
+          "populated_cells": 200,
+          "grid": {
+            "cols": 1,
+            "rows": 200
+          },
+          "header_row": true
+        },
+        {
+          "key": "sheet:Rows201",
+          "ordinal": 7,
+          "populated_cells": 201,
+          "grid": {
+            "cols": 1,
+            "rows": 201
+          },
+          "header_row": true
+        },
+        {
+          "key": "sheet:Grid250x20",
+          "ordinal": 8,
+          "populated_cells": 5020,
+          "grid": {
+            "cols": 20,
+            "rows": 251
+          },
+          "header_row": true,
+          "last_populated": "T251",
+          "last_value": "R250C20",
+          "expected_tiles_data_rows": [
+            99,
+            99,
+            52
+          ],
+          "comment": "Spec example: width 20 gives 100 rows per tile including the repeated header, so 99 data rows each, 250 in total."
+        },
+        {
+          "key": "sheet:Bytes500k",
+          "ordinal": 9,
+          "populated_cells": 5000,
+          "grid": {
+            "cols": 20,
+            "rows": 250
+          },
+          "total_utf8_bytes": 500000,
+          "cell_bytes": 100,
+          "comment": "Exactly the 500,000-byte per-table ceiling in one table, every cell 100 bytes"
+        }
+      ],
+      "expected_issues": [],
+      "expected_refusal": null,
+      "reference_renderer": null,
+      "tolerances": {
+        "counts": "exact",
+        "tiles": "exact where stated"
+      }
+    }
+  ],
+  "gaps": [
+    "No SmartArt fixture (needs complete diagram data, layout, style and colour parts). C03 SmartArt above a photo is not covered.",
+    "No embedded chart workbook (charts are cache only, so the embedded-workbook reader path is not exercised).",
+    "No ligature or RTL text (needs an embedded TrueType font with ToUnicode). C04 ligature and RTL are not covered.",
+    "No scanned PDF with a real OCR text layer or JPEG/JPX/CMYK images. Only a flate-compressed gray raster.",
+    "No PDF annotations, redaction annotations or clip paths. Covered text is a white overpaint only.",
+    "No PDF tables or diagram-style vector geometry beyond rules.",
+    "No single-cell 500,000-byte case: an XLSX cell is limited to 32,767 characters. Bytes500k covers the table-level byte ceiling instead.",
+    "No hostile or malformed inputs (C10), clipboard inputs (C01), SVG media, macros, encrypted packages, or deliberately broken relationships. Those belong to hostile-corpus work, not this valid corpus.",
+    "No reference renderings. reference_renderer is null everywhere: F02 decides the renderer and its outputs are not gate evidence here."
+  ]
+}

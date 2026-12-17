@@ -1295,6 +1295,14 @@ pub(super) fn file_menu(
                 s.open_external_dialog(tx);
             }),
         )
+        .child(
+            item("menu-import-document", "Import document…", "").on_press_tx(
+                |s: &mut AppState, tx| {
+                    s.popover = None;
+                    s.open_doc_import_picker(tx);
+                },
+            ),
+        )
         .child(el().h(1.0).fill(p.border))
         .child(item("menu-templates", "Templates…", "").on_press(|s: &mut AppState| {
             s.popover = None;
