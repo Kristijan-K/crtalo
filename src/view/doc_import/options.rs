@@ -5,7 +5,7 @@ use crate::app::doc_import::controller::Arrange;
 use crate::view::Palette;
 use rune::{El, col, row, text};
 
-use super::{checkbox, chip, count_words, note};
+use super::{checkbox, chip, count_words, note, wrapped_note};
 
 /// The options panel. `editable` is true while selecting; false in the review.
 pub(super) fn options(s: &AppState, p: &Palette, editable: bool) -> El {
@@ -125,7 +125,7 @@ pub(super) fn options(s: &AppState, p: &Palette, editable: bool) -> El {
         false,
         |_: &mut AppState| {},
     ));
-    panel = panel.child(note(
+    panel = panel.child(wrapped_note(
         p,
         format!(
             "{} will be added to this drawing as one undo step. A new drawing is not available in this build yet.",

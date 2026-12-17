@@ -686,7 +686,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     } else if s.modal == Modal::CommandPalette {
         root = root.child(command_palette::palette(s, w, h, &p));
     } else if s.modal == Modal::DocImport {
-        root = doc_import::dialog(root, s, w, h, &p);
+        root = doc_import::dialog(root, s, w, h, &p, context.canvas);
     } else if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }

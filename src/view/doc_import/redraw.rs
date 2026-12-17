@@ -10,7 +10,7 @@ use crate::app::doc_import::bridge::{
 };
 use crate::view::Palette;
 
-use super::{action, chip, note};
+use super::{action, chip, note, wrapped_note};
 
 /// The instructions field, for on_edit.
 pub(super) fn instructions_edit(s: &mut AppState) -> &mut TextEdit {
@@ -22,7 +22,7 @@ pub(super) fn section(s: &AppState, p: &Palette, focus: Option<&str>) -> El {
     let d = &s.doc_import;
     let mut body = col().w_full().gap(6.0).child(note(p, "AI REDRAW", false));
     if !d.backend.redraw_available() {
-        return body.child(note(
+        return body.child(wrapped_note(
             p,
             "AI redraw is not available here. Set up an agent in Settings, then redraw slides from this review.",
             false,
@@ -34,8 +34,12 @@ pub(super) fn section(s: &AppState, p: &Palette, focus: Option<&str>) -> El {
         d.redraw.model.clone()
     };
     body = body
-        .child(note(p, format!("Agent: {} · {model}", d.redraw.agent), false))
-        .child(note(
+        .child(wrapped_note(
+            p,
+            format!("Agent: {} · {model}", d.redraw.agent),
+            false,
+        ))
+        .child(wrapped_note(
             p,
             "Sent: this unit's text and object list, and the choices below. Not sent: speaker notes, hidden slides, other slides.",
             false,

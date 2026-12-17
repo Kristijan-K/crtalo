@@ -324,3 +324,75 @@ fn sizes_and_status_lines_are_plain() {
         status_line(Some(&UnitStatus::RedrawFailed("timed out".into()))).contains("automatic kept")
     );
 }
+
+#[test]
+fn unit_name_avoids_duplicate_ordinal_label() {
+    use super::unit_name;
+    use crate::app::doc_import::bridge::UnitInfo;
+
+    let dup = UnitInfo {
+        key: "page:4".into(),
+        ordinal: 4,
+        kind: UnitKind::Page,
+        label: "Page 4".into(),
+        hidden: false,
+        size_pt: None,
+        objects: 1,
+    };
+    assert_eq!(unit_name(&dup), "Page 4");
+
+    let named = UnitInfo {
+        label: "Results".into(),
+        kind: UnitKind::Slide,
+        ..dup
+    };
+    assert_eq!(unit_name(&named), "Slide 4 · Results");
+}
+
+#[test]
+fn review_preview_renders_staged_image_and_stays_clipped_when_zoomed() {
+    use crate::app::doc_import::bridge::StagedAsset;
+    use crate::assets;
+
+    let dir = std::env::temp_dir().join(format!(
+        "crtalo-preview-stage-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let png = crate::canvas_api::testing::png(16, 16);
+    let name = assets::name_for(&png, "png");
+    let path = dir.join(&name);
+    std::fs::write(&path, &png).unwrap();
+
+    let mut fake = FakeBackend::ready();
+    fake.asset = Some(StagedAsset {
+        name: name.clone(),
+        path,
+    });
+    let (mut rt, _) = runtime(fake, 1280.0, 800.0);
+    open(&mut rt);
+    click(&mut rt, "doc-import-convert");
+    settle(&mut rt);
+
+    // Staged image must not be copied into the drawing's asset folder before Apply.
+    assert!(rt.state.assets.load(&name).is_err());
+
+    let review_rect = rect_of(&rt, "doc-import-review");
+    let base_rect = rect_of(&rt, "doc-import-result");
+    assert!(
+        base_rect[0] >= review_rect[0]
+            && base_rect[1] >= review_rect[1]
+            && base_rect[0] + base_rect[2] <= review_rect[0] + review_rect[2]
+            && base_rect[1] + base_rect[3] <= review_rect[1] + review_rect[3],
+        "preview {base_rect:?} must fit inside review card {review_rect:?}"
+    );
+
+    // Zooming in must keep the preview box bounded inside the review card.
+    for _ in 0..4 {
+        click(&mut rt, "doc-import-zoom-in");
+    }
+    let zoomed_rect = rect_of(&rt, "doc-import-result");
+    assert_eq!(zoomed_rect, base_rect);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

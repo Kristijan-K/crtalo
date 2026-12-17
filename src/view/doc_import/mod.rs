@@ -17,6 +17,7 @@ mod thumbnails;
 use crate::app::AppState;
 use crate::app::doc_import::bridge::{UnitInfo, UnitKind};
 use crate::app::doc_import::{Phase, UnitStatus};
+use crate::themes::Chrome;
 use crate::view::{Palette, button, centred, panel, small, title};
 use rune::{Color, Cursor, El, col, el, row, text};
 
@@ -29,12 +30,19 @@ pub(super) fn card_size(w: f32, h: f32, max_w: f32, max_h: f32) -> (f32, f32) {
 }
 
 /// The modal's root: the shaded canvas and the card, or the card alone for a closed window.
-pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+pub(super) fn dialog(
+    root: El,
+    s: &AppState,
+    w: f32,
+    h: f32,
+    p: &Palette,
+    canvas: Option<Chrome>,
+) -> El {
     let card = match s.doc_import.phase {
         Phase::Probing | Phase::Converting | Phase::Applying => progress::card(s, w, h, p),
         Phase::Failed => progress::failed(s, w, h, p),
         Phase::Select => select::card(s, w, h, p),
-        Phase::Review => review::card(s, w, h, p),
+        Phase::Review => review::card(s, w, h, p, canvas),
         Phase::Closed => return root,
     };
     root.child(
@@ -158,6 +166,11 @@ pub(super) fn note(p: &Palette, message: impl Into<String>, warn: bool) -> El {
         .wrap_anywhere()
 }
 
+/// Multi-line wrapped note for bounded sidebars.
+pub(super) fn wrapped_note(p: &Palette, message: impl Into<String>, warn: bool) -> El {
+    note(p, message, warn).w_full().wrap()
+}
+
 /// "Slide 3 · Backup": a unit's name for the window.
 pub(super) fn unit_name(unit: &UnitInfo) -> String {
     let kind = match unit.kind {
@@ -165,10 +178,12 @@ pub(super) fn unit_name(unit: &UnitInfo) -> String {
         UnitKind::Page => "Page",
         UnitKind::Sheet => "Sheet",
     };
-    if unit.label.trim().is_empty() {
-        format!("{kind} {}", unit.ordinal)
+    let base = format!("{kind} {}", unit.ordinal);
+    let label = unit.label.trim();
+    if label.is_empty() || label.eq_ignore_ascii_case(&base) {
+        base
     } else {
-        format!("{kind} {} · {}", unit.ordinal, unit.label)
+        format!("{base} · {label}")
     }
 }
 

@@ -755,17 +755,13 @@ fn convert_xlsx(
         }
     }
     let [w, h] = section.size;
-    let mut scene = Element::new("scene", 0.0, 0.0);
-    scene.id = format!("xl{ordinal}-scene");
-    scene.w = w.max(1.0);
-    scene.h = h.max(1.0);
-    scene.label = Some(section.heading.clone());
-    scene.author = Some(Author::Import);
-    scene.scene = Some(SceneSettings {
-        order: options.scene_order.max(1),
-        transition: Transition::Cut,
-        ..SceneSettings::default()
-    });
+    let scene = unit_scene(
+        format!("xl{ordinal}-scene"),
+        [w, h],
+        section.heading.clone(),
+        options.scene_order,
+        None,
+    );
     issue_list.sort_by(|a, b| a.code.cmp(&b.code).then(a.detail.cmp(&b.detail)));
     Ok(ConvertedUnit {
         ordinal,
@@ -776,6 +772,31 @@ fn convert_xlsx(
         assets: asset_refs,
         issues: issue_list,
     })
+}
+
+/// Builds a top-left-anchored scene camera at `(0, 0)` for one converted unit.
+fn unit_scene(
+    id: String,
+    extent: [f32; 2],
+    label: String,
+    order: u32,
+    notes: Option<String>,
+) -> Element {
+    let mut scene = Element::new("scene", 0.0, 0.0);
+    scene.id = id;
+    scene.x = 0.0;
+    scene.y = 0.0;
+    scene.w = extent[0].max(1.0);
+    scene.h = extent[1].max(1.0);
+    scene.label = Some(label);
+    scene.author = Some(Author::Import);
+    scene.scene = Some(SceneSettings {
+        order: order.max(1),
+        transition: Transition::Cut,
+        notes,
+        ..SceneSettings::default()
+    });
+    scene
 }
 
 fn convert_pdf(
@@ -841,17 +862,13 @@ fn convert_pdf(
         });
     }
     let [w, h] = page.extent_world;
-    let mut scene = Element::new("scene", 0.0, 0.0);
-    scene.id = format!("pdf{ordinal}-scene");
-    scene.w = w.max(1.0);
-    scene.h = h.max(1.0);
-    scene.label = Some(page.label.clone());
-    scene.author = Some(Author::Import);
-    scene.scene = Some(SceneSettings {
-        order: ordinal.max(1),
-        transition: Transition::Cut,
-        ..SceneSettings::default()
-    });
+    let scene = unit_scene(
+        format!("pdf{ordinal}-scene"),
+        [w, h],
+        page.label.clone(),
+        ordinal,
+        None,
+    );
     Ok(ConvertedUnit {
         ordinal: page.ordinal,
         label: page.label,
@@ -1040,22 +1057,17 @@ fn convert_extension(
             None => [640.0, 400.0],
         }
     });
-    let mut scene = Element::new("scene", 0.0, 0.0);
-    scene.id = format!("ext-{ordinal}-scene");
-    scene.w = extent[0].max(1.0);
-    scene.h = extent[1].max(1.0);
-    scene.label = Some(unit.name.clone());
-    scene.author = Some(Author::Import);
-    scene.scene = Some(SceneSettings {
-        order: ordinal.max(1),
-        transition: Transition::Cut,
-        notes: if options.notes {
+    let scene = unit_scene(
+        format!("ext-{ordinal}-scene"),
+        extent,
+        unit.name.clone(),
+        ordinal,
+        if options.notes {
             unit.notes.clone()
         } else {
             None
         },
-        ..SceneSettings::default()
-    });
+    );
     Ok(ConvertedUnit {
         ordinal: unit.ordinal,
         label: unit.name,
@@ -1228,6 +1240,8 @@ mod tests {
             &|| false,
         )
         .unwrap();
+        let scene = converted.scene.as_ref().expect("extension unit scene");
+        assert_eq!((scene.x, scene.y), (0.0, 0.0));
         assert!(converted.elements.iter().any(|e| {
             e.label
                 .as_deref()
@@ -1237,5 +1251,17 @@ mod tests {
                     .is_some_and(|m| m.text.contains("Package text"))
         }));
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn unit_scene_anchors_at_top_left_origin() {
+        let scene = unit_scene(
+            "pdf1-scene".into(),
+            [1280.0, 720.0],
+            "Page 1".into(),
+            1,
+            None,
+        );
+        assert_eq!((scene.x, scene.y, scene.w, scene.h), (0.0, 0.0, 1280.0, 720.0));
     }
 }
