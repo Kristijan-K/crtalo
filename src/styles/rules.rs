@@ -41,7 +41,7 @@ pub fn compile_board(doc: &Document, name: &str) -> String {
     let sections = find_sections(els, &order, &containers);
     let heading_set: Vec<usize> = sections.iter().filter_map(|s| s.heading_at).collect();
 
-    // A note is the text in its pin's group; a sticky is a note for the AI. Both are read, never listed as items.
+    // A pin's own note is the text in its group (pins and notes share a group). Notes are read, never listed.
     let mut note_of = vec![String::new(); els.len()];
     let mut is_note = vec![false; els.len()];
     for &p in &order {
@@ -67,6 +67,33 @@ pub fn compile_board(doc: &Document, name: &str) -> String {
         note_of[p] = texts.join(" ");
     }
 
+    // A legend text "Pin n. ..." is the note of pin n when that pin has no note of its own. Each legend is used
+    // once, by the first such pin with its number in reading order. A legend no pin takes stays a plain text.
+    let legends: Vec<(u32, usize, String)> = order
+        .iter()
+        .copied()
+        .filter(|&j| !els[j].pin && !is_note[j] && els[j].kind == "text")
+        .filter_map(|j| {
+            let (number, text) = legend_of(&label_of(&els[j])?)?;
+            Some((number, j, text))
+        })
+        .collect();
+    let mut used = vec![false; legends.len()];
+    let mut is_legend = vec![false; els.len()];
+    for &p in &order {
+        if !els[p].pin || !note_of[p].is_empty() {
+            continue;
+        }
+        let Some(number) = pin_number(&els[p]) else {
+            continue;
+        };
+        if let Some(k) = (0..legends.len()).find(|&k| !used[k] && legends[k].0 == number) {
+            used[k] = true;
+            is_legend[legends[k].1] = true;
+            note_of[p] = legends[k].2.clone();
+        }
+    }
+
     let mut role = vec![Role::Other; els.len()];
     for &j in &order {
         let e = &els[j];
@@ -75,6 +102,7 @@ pub fn compile_board(doc: &Document, name: &str) -> String {
             || heading_set.contains(&j)
             || e.kind == "sticky"
             || is_note[j]
+            || is_legend[j]
         {
             Role::Skip
         } else if let Some(&c) = containers.iter().find(|&&c| inside(centre(e), &els[c])) {
@@ -115,10 +143,19 @@ pub fn compile_board(doc: &Document, name: &str) -> String {
     }
     let named: Vec<usize> = specimen.iter().flatten().copied().collect();
 
+    // The lines of one place: its pins in number order, its plain texts (or one Labels line when they are all
+    // short), then its examples, each description once with a count, at most 8 of them.
     let lines = |place: Role| -> Vec<String> {
         let mut out = Vec::new();
-        for &p in order.iter().filter(|&&p| role[p] == place && els[p].pin) {
-            let mut line = format!("- Pin {}", label_of(&els[p]).unwrap_or_default());
+        let mut pins: Vec<usize> = order
+            .iter()
+            .copied()
+            .filter(|&p| role[p] == place && els[p].pin)
+            .collect();
+        pins.sort_by_key(|&p| pin_number(&els[p]).unwrap_or(u32::MAX));
+        for p in pins {
+            let number = label_of(&els[p]).unwrap_or_default();
+            let mut line = format!("- Pin {number}");
             if !note_of[p].is_empty() {
                 line.push_str(": ");
                 line.push_str(&note_of[p]);
@@ -128,52 +165,81 @@ pub fn compile_board(doc: &Document, name: &str) -> String {
             }
             out.push(line);
         }
+        let mut texts: Vec<String> = Vec::new();
         for &j in order
             .iter()
             .filter(|&&j| role[j] == place && els[j].kind == "text" && !els[j].pin)
         {
-            if let Some(text) = label_of(&els[j]) {
-                out.push(format!("- {text}"));
+            if let Some(text) = label_of(&els[j]).filter(|text| !texts.contains(text)) {
+                texts.push(text);
             }
         }
+        if texts.iter().all(|t| word_count(t) <= 4) && !texts.is_empty() {
+            out.push(format!("- Labels: {}", texts.join(", ")));
+        } else {
+            out.extend(texts.iter().map(|t| format!("- {t}")));
+        }
+        let mut examples: Vec<(String, usize)> = Vec::new();
         for &j in order
             .iter()
             .filter(|&&j| role[j] == place && !els[j].pin && els[j].kind != "text")
         {
-            if !named.contains(&j) {
-                out.push(format!("- Example: {}", describe(&els[j])));
+            if named.contains(&j) {
+                continue;
             }
+            let description = describe(&els[j]);
+            match examples.iter_mut().find(|(d, _)| *d == description) {
+                Some((_, count)) => *count += 1,
+                None => examples.push((description, 1)),
+            }
+        }
+        for (description, count) in examples.iter().take(MAX_EXAMPLES) {
+            if *count > 1 {
+                out.push(format!("- Example: {description} (×{count})"));
+            } else {
+                out.push(format!("- Example: {description}"));
+            }
+        }
+        if examples.len() > MAX_EXAMPLES {
+            out.push(format!(
+                "- … and {} more examples",
+                examples.len() - MAX_EXAMPLES
+            ));
         }
         out
     };
 
-    let summary = order
-        .iter()
-        .copied()
-        .find(|&j| els[j].kind == "sticky" && label_of(&els[j]).is_some())
-        .and_then(|j| label_of(&els[j]))
-        .or_else(|| subtitle.and_then(|j| label_of(&els[j])))
-        .unwrap_or_default();
-    let name = one_line(name);
-    let mut out =
-        format!("---\nname: {name}\nsummary: {summary}\ncompiled_by: rules\n---\n\n# {name}\n");
-
-    for (position, section) in sections.iter().enumerate() {
-        out.push_str(&format!("\n## {}\n", section.heading));
-        for line in lines(Role::Section(position)) {
-            out.push_str(&line);
-            out.push('\n');
-        }
-    }
-    block(&mut out, "Other", &lines(Role::Other));
-    let notes: Vec<String> = order
+    // The first sticky is the summary, unless it is the starter's placeholder: then the board's subtitle is.
+    let stickies: Vec<String> = order
         .iter()
         .copied()
         .filter(|&j| els[j].kind == "sticky")
         .filter_map(|j| label_of(&els[j]))
-        .map(|text| format!("- {text}"))
         .collect();
-    block(&mut out, "Notes for AI", &notes);
+    let summary = match stickies.first() {
+        Some(first) if !is_placeholder(first) => first.clone(),
+        _ => subtitle.and_then(|j| label_of(&els[j])).unwrap_or_default(),
+    };
+    let name = one_line(name);
+    let mut out =
+        format!("---\nname: {name}\nsummary: {summary}\ncompiled_by: rules\n---\n\n# {name}\n");
+
+    // A section headed "Notes for AI" takes the stickies in place; otherwise they get one block after the sections.
+    let notes_section = sections
+        .iter()
+        .position(|s| s.heading.eq_ignore_ascii_case("Notes for AI"));
+    let notes: Vec<String> = stickies.iter().map(|text| format!("- {text}")).collect();
+    for (position, section) in sections.iter().enumerate() {
+        let mut section_lines = lines(Role::Section(position));
+        if notes_section == Some(position) {
+            section_lines.extend(notes.iter().cloned());
+        }
+        block(&mut out, &section.heading, &section_lines);
+    }
+    block(&mut out, "Other", &lines(Role::Other));
+    if notes_section.is_none() {
+        block(&mut out, "Notes for AI", &notes);
+    }
     for heading in ["Do", "Don't"] {
         let role_of = &role;
         let items: Vec<String> = containers
@@ -194,6 +260,38 @@ pub fn compile_board(doc: &Document, name: &str) -> String {
         block(&mut out, heading, &items);
     }
     out
+}
+
+/// Examples listed per section before the rest are counted in one line.
+const MAX_EXAMPLES: usize = 8;
+
+/// The number a pin is labelled with ("3" is 3).
+fn pin_number(e: &Element) -> Option<u32> {
+    label_of(e)?.trim().parse().ok()
+}
+
+/// A legend text "Pin n. text": its number and its text. None for any other text.
+fn legend_of(text: &str) -> Option<(u32, String)> {
+    let rest = text.strip_prefix("Pin ")?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let after = rest[digits.len()..].strip_prefix('.')?;
+    let number = digits.parse().ok()?;
+    let body = one_line(after);
+    (!body.is_empty()).then_some((number, body))
+}
+
+/// Words in a text, counting only tokens with a letter or digit, so a bare separator is not a word.
+fn word_count(text: &str) -> usize {
+    text.split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .count()
+}
+
+/// The starter's sticky, which says nothing about a style yet.
+fn is_placeholder(text: &str) -> bool {
+    text.trim()
+        .trim_end_matches('.')
+        .eq_ignore_ascii_case("Write a general rule for the AI here")
 }
 
 /// Appends a "## heading" block when it has any lines.

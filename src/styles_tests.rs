@@ -232,92 +232,192 @@ fn style_md_is_capped_at_a_line_boundary_with_a_line_saying_it_was_cut() {
     assert!(write_markdown(DEFAULT, "x", "ai").is_err());
 }
 
-#[test]
-fn the_rules_pass_of_the_starter_board_has_six_sections_with_pins_notes_and_do_dont() {
-    let out = compile_board(&starter_doc(), "Starter");
-    for section in [
-        "Lines",
-        "Colour",
-        "Shapes",
-        "Words",
-        "Diagrams",
-        "Composition",
-    ] {
-        assert!(
-            out.contains(&format!("\n## {section}\n")),
-            "{section} missing:\n{out}"
-        );
+/// Every line that starts a bullet, asserted unique: a board never lists the same line twice.
+fn assert_no_repeated_lines(out: &str) {
+    let mut seen = std::collections::HashSet::new();
+    for line in out.lines().filter(|l| l.starts_with("- ")) {
+        assert!(seen.insert(line), "repeated line {line:?} in:\n{out}");
     }
-    assert_eq!(
-        out.lines().filter(|l| l.starts_with("## ")).count(),
-        9,
-        "{out}"
-    );
-    assert_eq!(out.matches("- Pin ").count(), 6, "{out}");
-    assert!(out.contains("- Pin 1: Describe the example: what it shows and when to use it. (on freehand, brush ink, #1e1e1e, size 5)"));
-    assert!(
-        out.contains("## Notes for AI\n- Write what the style is for"),
-        "{out}"
-    );
-    assert!(out.contains("\n## Do\n- freehand, brush ink, #1e1e1e, size 5\n- Long confident curves that meet end to start.\n"), "{out}");
-    assert!(
-        out.contains("\n## Don't\n- Endless single-loop outlines"),
-        "{out}"
-    );
-    assert!(
-        !out.contains("Style board"),
-        "the title is not listed:\n{out}"
-    );
-    assert!(
-        out.contains("summary: Write what the style is for"),
-        "{out}"
-    );
+}
+
+/// The ## headings of a compiled style, in order.
+fn headings(out: &str) -> Vec<&str> {
+    out.lines().filter_map(|l| l.strip_prefix("## ")).collect()
 }
 
 #[test]
-fn the_rules_pass_of_the_default_board_has_its_sections_and_thirteen_pin_lines() {
-    let out = compile_board(&default_doc(), "Default style");
-    for section in [
-        "Lines",
-        "Brushes",
-        "Colour",
-        "Light and shade",
-        "Diagrams",
-        "Words",
-        "Composition",
-        "Annotation",
-    ] {
-        assert!(
-            out.contains(&format!("\n## {section}\n")),
-            "{section} missing:\n{out}"
+fn the_rules_pass_of_the_starter_board_is_six_sections_one_pin_each_and_one_notes_section() {
+    let out = compile_board(&starter_doc(), "Starter");
+    assert_eq!(
+        headings(&out),
+        [
+            "Lines & brushes",
+            "Stages",
+            "Colour",
+            "Diagrams",
+            "Text",
+            "Composition",
+            "Notes for AI"
+        ],
+        "{out}"
+    );
+    for n in 1..=6 {
+        assert_eq!(
+            out.matches(&format!("\n- Pin {n}: Describe")).count(),
+            1,
+            "pin {n}:\n{out}"
         );
     }
-    let legend = out
-        .lines()
-        .filter(|l| {
-            l.starts_with("- Pin ")
-                && l.split_whitespace()
-                    .nth(2)
-                    .is_some_and(|t| t.ends_with('.'))
-        })
-        .count();
-    assert_eq!(legend, 13, "{out}");
+    assert_eq!(out.matches("- Pin ").count(), 6, "{out}");
+    assert!(out.contains("\n- Pin 1: Describe the line: brush, size, colour (on freehand, brush ink, #1e1e1e, size 5)\n"), "{out}");
+    assert!(out.contains("\n- Labels: Title, Body text\n"), "{out}");
     assert!(
-        out.contains("- Pin 1. Construction: pencil #8d8f98, size 2–2.6."),
+        out.contains("\n## Notes for AI\n- Write a general rule for the AI here\n"),
+        "{out}"
+    );
+    // The placeholder sticky is not the summary: the board's subtitle is.
+    assert!(
+        out.starts_with("---\nname: Starter\nsummary: Rename this board, replace each example, and write a note on each pin."),
+        "{out}"
+    );
+    assert_no_repeated_lines(&out);
+}
+
+#[test]
+fn the_rules_pass_of_the_default_board_attaches_each_legend_and_lists_nothing_twice() {
+    let out = compile_board(&default_doc(), "Default style");
+    assert_eq!(
+        headings(&out),
+        [
+            "Lines & brushes",
+            "Stages",
+            "Colour",
+            "Diagrams",
+            "Text",
+            "Composition",
+            "Notes for AI"
+        ],
+        "no Pin notes section, and one Notes section:\n{out}"
+    );
+    // Pins 1 to 13 each appear once, with their legend text as their note.
+    for n in 1..=13 {
+        let lines: Vec<&str> = out
+            .lines()
+            .filter(|l| l.starts_with(&format!("- Pin {n}: ")))
+            .collect();
+        assert_eq!(lines.len(), 1, "pin {n}:\n{out}");
+    }
+    assert!(out.contains("\n- Pin 1: Construction: pencil #8d8f98, size 2–2.6, loose ovals and axes. Stays faintly visible under the ink. (on freehand, brush pencil, #8d8f98, size 2.3)\n"), "{out}");
+    assert!(out.contains("\n- Pin 13: Composition: one focal point, drawing spans 60–90% of the page, margin 40–80 units. (on freehand, brush ink, #1e1e1e, size 4)\n"), "{out}");
+    assert!(
+        !out.contains("Pin 1. Construction"),
+        "a legend is not listed again:\n{out}"
+    );
+    // Pins sit under their own section, in number order.
+    let stages = &out[out.find("\n## Stages\n").unwrap()..out.find("\n## Colour\n").unwrap()];
+    let (p5, p6, p7) = (
+        stages.find("- Pin 5:").unwrap(),
+        stages.find("- Pin 6:").unwrap(),
+        stages.find("- Pin 7:").unwrap(),
+    );
+    assert!(p5 < p6 && p6 < p7, "{stages}");
+    let diagrams = &out[out.find("\n## Diagrams\n").unwrap()..out.find("\n## Text\n").unwrap()];
+    assert!(diagrams.contains("- Pin 10: Spacing"), "{diagrams}");
+    // Notes: the five stickies, in the one Notes section.
+    let notes = &out[out.find("\n## Notes for AI\n").unwrap()..];
+    assert_eq!(notes.matches("\n- ").count(), 5, "{notes}");
+    assert!(
+        out.contains(
+            "- Draw in stages and look between them. Never a whole picture in one program.\n"
+        ),
         "{out}"
     );
     assert!(
-        out.contains("- Example: ellipse, #e03131, no fill"),
+        out.contains(
+            "summary: Draw in stages and look between them. Never a whole picture in one program.\n"
+        ),
+        "{out}"
+    );
+    // Examples: identical ones collapse with a count, and the labels are one line when short.
+    assert!(
+        out.contains("\n- Example: freehand, brush ink, #1e1e1e, size 1.2 (×3)\n"),
         "{out}"
     );
     assert!(
-        out.contains("summary: Crtalo's house style."),
-        "the subtitle is the summary:\n{out}"
-    );
-    assert!(
-        out.contains("\n## Do\n- freehand, brush ink, #1e1e1e, size 5\n"),
+        out.contains("\n- Labels: ink, pencil, marker, highlighter\n"),
         "{out}"
     );
+    assert_no_repeated_lines(&out);
+}
+
+#[test]
+fn the_rules_pass_applies_legends_order_captions_examples_and_do_dont_on_a_small_board() {
+    let text = r##"{"version":2,"meta":{"title":"T"},"elements":[
+        {"id":"title","kind":"text","x":0,"y":-120,"w":300,"h":30,"label":"Synthetic"},
+        {"id":"sub","kind":"text","x":0,"y":-90,"w":300,"h":20,"label":"Subtitle here"},
+        {"id":"rules","kind":"rect","x":0,"y":0,"w":400,"h":300},
+        {"id":"rules_h","kind":"text","x":10,"y":10,"w":380,"h":30,"label":"Rules"},
+        {"id":"pin3","kind":"ellipse","x":40,"y":32,"w":20,"h":20,"label":"3","pin":true,"group":"g3"},
+        {"id":"pin2","kind":"ellipse","x":40,"y":112,"w":20,"h":20,"label":"2","pin":true,"group":"g2"},
+        {"id":"pin1","kind":"ellipse","x":40,"y":192,"w":20,"h":20,"label":"1","pin":true,"group":"g1"},
+        {"id":"note1","kind":"text","x":70,"y":192,"w":200,"h":20,"label":"Own note","group":"g1"},
+        {"id":"short","kind":"text","x":200,"y":40,"w":150,"h":20,"label":"Short label"},
+        {"id":"long","kind":"text","x":200,"y":70,"w":180,"h":20,"label":"A much longer plain text line here"},
+        {"id":"r0","kind":"rect","x":10,"y":240,"w":10,"h":10,"style":{"stroke":"#000000","fill":"transparent"}},
+        {"id":"r1","kind":"rect","x":42,"y":240,"w":10,"h":10,"style":{"stroke":"#000001","fill":"transparent"}},
+        {"id":"r2","kind":"rect","x":74,"y":240,"w":10,"h":10,"style":{"stroke":"#000002","fill":"transparent"}},
+        {"id":"r3","kind":"rect","x":106,"y":240,"w":10,"h":10,"style":{"stroke":"#000003","fill":"transparent"}},
+        {"id":"r4","kind":"rect","x":138,"y":240,"w":10,"h":10,"style":{"stroke":"#000004","fill":"transparent"}},
+        {"id":"r5","kind":"rect","x":170,"y":240,"w":10,"h":10,"style":{"stroke":"#000005","fill":"transparent"}},
+        {"id":"r6","kind":"rect","x":202,"y":240,"w":10,"h":10,"style":{"stroke":"#000006","fill":"transparent"}},
+        {"id":"r7","kind":"rect","x":234,"y":240,"w":10,"h":10,"style":{"stroke":"#000007","fill":"transparent"}},
+        {"id":"r8","kind":"rect","x":266,"y":240,"w":10,"h":10,"style":{"stroke":"#000008","fill":"transparent"}},
+        {"id":"r9","kind":"rect","x":298,"y":240,"w":10,"h":10,"style":{"stroke":"#000009","fill":"transparent"}},
+        {"id":"r10","kind":"rect","x":330,"y":240,"w":10,"h":10,"style":{"stroke":"#00000a","fill":"transparent"}},
+        {"id":"r11","kind":"rect","x":362,"y":240,"w":10,"h":10,"style":{"stroke":"#00000b","fill":"transparent"}},
+        {"id":"do","kind":"rect","x":600,"y":0,"w":200,"h":100,"label":"Do"},
+        {"id":"do_text","kind":"text","x":620,"y":30,"w":160,"h":20,"label":"Use bold ink"},
+        {"id":"dont","kind":"rect","x":600,"y":120,"w":200,"h":80,"label":"Don't"},
+        {"id":"legend2","kind":"text","x":600,"y":400,"w":300,"h":20,"label":"Pin 2. Two note"},
+        {"id":"notes","kind":"rect","x":0,"y":500,"w":400,"h":200},
+        {"id":"notes_h","kind":"text","x":10,"y":510,"w":380,"h":30,"label":"Notes for AI"},
+        {"id":"s1","kind":"sticky","x":20,"y":550,"w":150,"h":80,"label":"Keep lines loose"},
+        {"id":"s2","kind":"sticky","x":600,"y":600,"w":150,"h":80,"label":"Second note"}]}"##;
+    let doc = read_document(text.as_bytes()).unwrap();
+    let out = compile_board(&doc, "Small");
+    assert!(
+        out.starts_with("---\nname: Small\nsummary: Keep lines loose\n"),
+        "{out}"
+    );
+    assert_eq!(headings(&out), ["Rules", "Notes for AI", "Do"], "{out}");
+    // Pins in number order; the legend of pin 2 is its note and is not listed again; pin 3 has no text.
+    let rules = &out[out.find("\n## Rules\n").unwrap()..out.find("\n## Notes for AI\n").unwrap()];
+    let (p1, p2, p3) = (
+        rules.find("- Pin 1: Own note").unwrap(),
+        rules.find("- Pin 2: Two note").unwrap(),
+        rules.find("- Pin 3 (on").unwrap(),
+    );
+    assert!(p1 < p2 && p2 < p3, "{rules}");
+    assert!(!out.contains("Pin 2. Two note"), "{out}");
+    // Plain texts are not all short, so each is its own line.
+    assert!(
+        rules.contains("\n- Short label\n- A much longer plain text line here\n"),
+        "{rules}"
+    );
+    // Examples: at most 8 lines, then the rest counted.
+    assert_eq!(rules.matches("- Example: ").count(), 8, "{rules}");
+    assert!(rules.contains("- … and "), "{rules}");
+    assert!(rules.contains("more examples"), "{rules}");
+    // Do lists what it holds; Don't holds nothing and makes no section; the Notes section takes every sticky.
+    assert!(out.contains("\n## Do\n- Use bold ink\n"), "{out}");
+    assert!(!out.contains("Don't"), "{out}");
+    assert_eq!(out.matches("## Notes for AI").count(), 1, "{out}");
+    assert!(
+        out.contains("\n## Notes for AI\n- Keep lines loose\n- Second note\n"),
+        "{out}"
+    );
+    assert!(!out.contains("## Other"), "{out}");
+    assert_no_repeated_lines(&out);
 }
 
 #[test]
