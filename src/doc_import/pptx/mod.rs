@@ -7,6 +7,7 @@
 
 pub mod color;
 pub mod error;
+pub mod master;
 pub mod package;
 pub mod part;
 pub mod rels;
