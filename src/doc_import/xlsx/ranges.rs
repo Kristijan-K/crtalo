@@ -25,15 +25,15 @@ impl CellRef {
 
 /// An inclusive, 1-based rectangle with `r1 <= r2` and `c1 <= c2`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct Rect {
-    pub(crate) r1: u32,
-    pub(crate) c1: u32,
-    pub(crate) r2: u32,
-    pub(crate) c2: u32,
+pub struct Rect {
+    pub r1: u32,
+    pub c1: u32,
+    pub r2: u32,
+    pub c2: u32,
 }
 
 impl Rect {
-    pub(crate) fn new(r1: u32, c1: u32, r2: u32, c2: u32) -> XlsxResult<Rect> {
+    pub fn new(r1: u32, c1: u32, r2: u32, c2: u32) -> XlsxResult<Rect> {
         if r1 == 0 || c1 == 0 || r1 > r2 || c1 > c2 || r2 > MAX_ROW || c2 > MAX_COL {
             return Err(XlsxError::new(
                 "invalid_range",
@@ -123,7 +123,7 @@ impl Rect {
         out
     }
 
-    pub(crate) fn a1(&self) -> String {
+    pub fn a1(&self) -> String {
         format!(
             "{}:{}",
             CellRef {
@@ -199,7 +199,7 @@ pub(crate) fn parse_cell(s: &str) -> Option<CellRef> {
 }
 
 /// Parses `B2` or `B2:D10` (with optional `$`). Reversed ranges are rejected, not swapped.
-pub(crate) fn parse_range(s: &str) -> XlsxResult<Rect> {
+pub fn parse_range(s: &str) -> XlsxResult<Rect> {
     let bad = || XlsxError::new("invalid_range", format!("{s:?}"));
     let (a, b) = match s.split_once(':') {
         Some((a, b)) => (a, b),

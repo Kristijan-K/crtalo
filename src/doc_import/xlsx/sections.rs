@@ -62,14 +62,17 @@ pub(crate) struct SheetSelection {
 
 /// Counts that explain what was left out and why. Hidden and merged counts are cells.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Stats {
-    pub(crate) hidden_rows: u64,
-    pub(crate) hidden_cols: u64,
-    pub(crate) hidden_cells: u64,
-    pub(crate) merged_values_dropped: u64,
-    pub(crate) merges_crossing_blocks: u64,
-    pub(crate) outside_selection: u64,
-    pub(crate) visible_cells: u64,
+pub struct Stats {
+    pub hidden_rows: u64,
+    pub hidden_cols: u64,
+    pub hidden_cells: u64,
+    /// Populated cells in hidden rows, and in visible rows of hidden columns.
+    pub hidden_row_cells: u64,
+    pub hidden_col_cells: u64,
+    pub merged_values_dropped: u64,
+    pub merges_crossing_blocks: u64,
+    pub outside_selection: u64,
+    pub visible_cells: u64,
 }
 
 /// A block's label, with its text read from the sheet.
@@ -162,6 +165,11 @@ pub(crate) fn build(
         }
         if !sel.include_hidden && (!axis.row_visible(row) || !axis.col_visible(col)) {
             stats.hidden_cells += 1;
+            if axis.row_visible(row) {
+                stats.hidden_col_cells += 1;
+            } else {
+                stats.hidden_row_cells += 1;
+            }
             continue;
         }
         if dropped.contains(&(row, col)) {
@@ -256,15 +264,18 @@ pub(crate) fn build(
         "values hidden under a merged range were not kept",
     );
     issues.add(
-        "hidden_excluded",
+        "hidden_rows_excluded",
         Severity::Info,
         Some(name),
-        if sel.include_hidden {
-            0
-        } else {
-            stats.hidden_cells
-        },
-        "hidden rows or columns were excluded",
+        stats.hidden_row_cells,
+        "populated cells in hidden rows were excluded",
+    );
+    issues.add(
+        "hidden_columns_excluded",
+        Severity::Info,
+        Some(name),
+        stats.hidden_col_cells,
+        "populated cells in hidden columns were excluded",
     );
 
     blocks.sort_by_key(|b| (b.rect.r1, b.rect.c1));

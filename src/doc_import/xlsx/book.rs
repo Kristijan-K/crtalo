@@ -17,7 +17,7 @@ const MAX_DEFINED_NAMES: usize = 10_000;
 const MAX_SHEET_NAME_CHARS: usize = 31;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DateSystem {
+pub enum DateSystem {
     Date1900,
     Date1904,
 }
@@ -29,14 +29,14 @@ impl DateSystem {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SheetState {
+pub enum SheetState {
     Visible,
     Hidden,
     VeryHidden,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SheetKind {
+pub enum SheetKind {
     Worksheet,
     /// Chart sheets are listed as excluded. They are not read as tables.
     Chartsheet,
@@ -59,13 +59,13 @@ pub(crate) struct SheetEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DefinedName {
-    pub(crate) name: String,
+pub struct DefinedName {
+    pub name: String,
     /// Ordinal of the sheet for a local name, `None` for a workbook-wide name.
-    pub(crate) scope: Option<u32>,
-    pub(crate) hidden: bool,
+    pub scope: Option<u32>,
+    pub hidden: bool,
     /// The stored definition text. It is never evaluated.
-    pub(crate) refers_to: String,
+    pub refers_to: String,
 }
 
 #[derive(Debug, Clone)]

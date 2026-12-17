@@ -48,6 +48,13 @@ pub mod xlsx;
 // Isolated render host (R10): killable helper RPC, capabilities and unavailable-backend fallback.
 pub(crate) mod render_host;
 
+pub use xlsx::{
+    ChartMode, ChartRecord, DateSystem, DefinedName, ExcludedSheet, ImportOptions, Issue, Issues,
+    JobBudget, Limits, NativeAsset, NativeSection, Rect, Selection, Severity, SheetKind,
+    SheetProbe, SheetState, Stats, TileRecord, VisualRecord, WorkbookOutput, WorkbookProbe,
+    XlsxError, XlsxResult, convert, convert_with, probe, probe_with,
+};
+
 #[cfg(test)]
 mod fake;
 #[cfg(test)]
