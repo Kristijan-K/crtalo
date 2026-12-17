@@ -6519,6 +6519,8 @@ fn an_opened_drawing_is_fitted_once_the_window_knows_its_size() {
     let bytes = write_drawing(&path, &doc);
     let mut s = state();
     s.fits_opened_drawings = true;
+    // The window has no size yet: opening a file does not fit it until the first layout measures it.
+    s.canvas_size = [0.0, 0.0];
     open_file(&mut s, &path);
     assert_eq!(
         s.store.document.viewport, doc.viewport,

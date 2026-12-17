@@ -963,7 +963,8 @@ pub(crate) struct TestFolder {
 #[cfg(test)]
 pub(crate) fn test_folder(name: &str) -> TestFolder {
     let lock = TEST_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let dir = std::env::temp_dir().join(format!(
+    // A visible base (see test_folders): the queue's temporary folder is hidden, and the service refuses those.
+    let dir = crate::test_folders::visible_base().join(format!(
         "crtalo-templates-{name}-{}",
         uuid::Uuid::new_v4().simple()
     ));
