@@ -22,6 +22,7 @@ This is the look Crtalo draws in when no other style is named. It says how the d
 - Silhouette: `brush: 'ink'`, size 4–6. Long curved strokes that meet end to start; big masses before small.
 - Inner lines size 2–3, texture 1–1.5. Inner lines are thinner than the outline.
 - One stroke is one pull of the pen. Use `C` and `Q` curves for anything organic; straight lines only where the thing is straight. Evenly spaced parallel lines look like a machine.
+- Draw a curled silhouette (a sleeping cat, a tail, a fish) as one or two long strokes first; inner lines come after, one stroke each. A curled animal reads from its silhouette, so get it right before eyes and fur.
 - Fur and texture are clumps at the turns of the form, never a fringe of identical hairs along an edge.
 - Stroke budget: a simple animal 15–60 strokes (up to about 90 when detailed), an object 10–40, a person 30–60. More strokes do not make a better drawing.
 
