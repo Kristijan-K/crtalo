@@ -84,7 +84,7 @@ impl PlanOptions {
     /// The defaults for a format: explicit scenes except for workbooks, which keep their sections.
     pub fn for_format(format: SourceFormat) -> Self {
         Self {
-            scenes: format != SourceFormat::Xlsx,
+            scenes: !format.sections_by_default(),
             notes: true,
             arrange: Arrange::Grid,
             columns: None,

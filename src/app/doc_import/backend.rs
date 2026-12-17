@@ -23,7 +23,7 @@ use super::bridge::{
 use crate::agents::Agent;
 use crate::ai;
 use crate::assets;
-use crate::doc_import::formats::{self, ConvertedUnit, FormatError};
+use crate::doc_import::formats::{self, ConvertedUnit, FormatError, InputFormat};
 use crate::doc_import::plan::ids::IdAllocator;
 use crate::doc_import::types::{Format, Severity as CoreSeverity, UnitKey};
 use crate::scene::{Author, Document, Element};
@@ -239,7 +239,7 @@ impl Drop for RealBackend {
 /// when the last worker holding it finishes and the window discards the source.
 struct Source {
     token: u64,
-    format: Format,
+    format: InputFormat,
     bytes: Arc<[u8]>,
     units: Vec<formats::ProbeUnit>,
     stage: Arc<Stage>,
@@ -908,11 +908,22 @@ fn agent_from_request(name: &str, fallback: Agent) -> Agent {
         .unwrap_or(fallback)
 }
 
-fn to_bridge_format(format: Format) -> SourceFormat {
+fn to_bridge_format(format: InputFormat) -> SourceFormat {
+    use crate::doc_import::extensions::Format as E;
     match format {
-        Format::Pptx => SourceFormat::Pptx,
-        Format::Pdf => SourceFormat::Pdf,
-        Format::Xlsx => SourceFormat::Xlsx,
+        InputFormat::Core(Format::Pptx) => SourceFormat::Pptx,
+        InputFormat::Core(Format::Pdf) => SourceFormat::Pdf,
+        InputFormat::Core(Format::Xlsx) => SourceFormat::Xlsx,
+        InputFormat::Extension(E::Drawio) => SourceFormat::Drawio,
+        InputFormat::Extension(E::Vsdx) => SourceFormat::Vsdx,
+        InputFormat::Extension(E::Docx) => SourceFormat::Docx,
+        InputFormat::Extension(E::Odp) => SourceFormat::Odp,
+        InputFormat::Extension(E::Ods) => SourceFormat::Ods,
+        InputFormat::Extension(E::Excalidraw) => SourceFormat::Excalidraw,
+        InputFormat::Extension(E::Html) => SourceFormat::Html,
+        InputFormat::Extension(E::Json) => SourceFormat::Json,
+        InputFormat::Extension(E::Ipynb) => SourceFormat::Ipynb,
+        InputFormat::Extension(E::Marp) => SourceFormat::Marp,
     }
 }
 
@@ -957,10 +968,13 @@ mod tests {
     fn real_backend_is_available_for_pptx_pdf_and_xlsx() {
         let backend = RealBackend::default();
         assert!(backend.available());
-        assert_eq!(
-            formats::available_formats(),
-            vec![Format::Pptx, Format::Pdf, Format::Xlsx]
-        );
+        let formats = formats::available_formats();
+        assert!(formats.contains(&InputFormat::Core(Format::Pptx)));
+        assert!(formats.contains(&InputFormat::Core(Format::Pdf)));
+        assert!(formats.contains(&InputFormat::Core(Format::Xlsx)));
+        assert!(formats.contains(&InputFormat::Extension(
+            crate::doc_import::extensions::Format::Drawio
+        )));
         assert!(!backend.redraw_available());
     }
 
@@ -1162,5 +1176,71 @@ mod tests {
         backend.discard(probe.source);
         assert!(!stage.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod extension_tests {
+    use super::*;
+    use crate::doc_import::extensions::Format as E;
+
+    #[test]
+    fn drawio_probes_and_converts_with_remapped_bindings() {
+        let dir = std::env::temp_dir().join(format!("si-drawio-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("diagram.drawio");
+        let xml = r##"<mxfile><diagram id="t1" name="Flow"><mxGraphModel><root>
+          <mxCell id="0"/><mxCell id="1" parent="0"/>
+          <mxCell id="a" value="Start" style="rounded=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="1">
+            <mxGeometry x="10" y="20" width="120" height="40" as="geometry"/>
+          </mxCell>
+          <mxCell id="b" value="End" style="ellipse;fillColor=#d5e8d4;" vertex="1" parent="1">
+            <mxGeometry x="220" y="20" width="100" height="40" as="geometry"/>
+          </mxCell>
+          <mxCell id="e" style="edgeStyle=orthogonalEdgeStyle;endArrow=classic;" edge="1" parent="1" source="a" target="b">
+            <mxGeometry relative="1" as="geometry"/>
+          </mxCell>
+        </root></mxGraphModel></diagram></mxfile>"##;
+        fs::write(&path, xml).unwrap();
+        let backend = RealBackend::default();
+        let probe = backend.probe(&path, &Cancel::new()).unwrap();
+        assert_eq!(probe.format, SourceFormat::Drawio);
+        assert_eq!(probe.units.len(), 1);
+        assert_eq!(probe.units[0].label, "Flow");
+        let additions = backend
+            .convert(
+                probe.source,
+                &probe.units[0].key,
+                Mode::Automatic,
+                ConvertOptions {
+                    scenes: true,
+                    notes: false,
+                },
+                None,
+                &Cancel::new(),
+            )
+            .unwrap();
+        let rect = additions
+            .elements
+            .iter()
+            .find(|e| e.label.as_deref() == Some("Start"))
+            .unwrap();
+        let arrow = additions
+            .elements
+            .iter()
+            .find(|e| e.kind == "arrow")
+            .unwrap();
+        let bindings = arrow.bindings.as_ref().expect("bound arrow");
+        assert_eq!(bindings.start_id.as_deref(), Some(rect.id.as_str()));
+        assert!(additions.elements.iter().any(|e| e.kind == "scene"));
+        let doc = Document {
+            elements: additions.elements.clone(),
+            ..Document::default()
+        };
+        doc.validate().unwrap();
+        backend.discard(probe.source);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(formats::available_formats().contains(&InputFormat::Extension(E::Drawio)));
+        assert!(formats::available_formats().contains(&InputFormat::Extension(E::Marp)));
     }
 }

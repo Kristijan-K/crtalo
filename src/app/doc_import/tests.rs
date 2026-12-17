@@ -1080,3 +1080,68 @@ fn real_backend_ai_redraw_failure_keeps_the_automatic_result() {
         let _ = std::fs::remove_dir_all(&asset_dir);
     }
 }
+
+#[test]
+fn real_backend_imports_marp_slides_with_embedded_image_through_the_window() {
+    let root = temp_dir("real-marp-root");
+    let asset_dir = temp_dir("real-marp-assets");
+    let mut s = real_backend_state(root.clone(), asset_dir.clone(), |root| {
+        crate::app::doc_import::backend::RealBackend::at(root)
+    });
+    let dir = temp_dir("real-marp-src");
+    std::fs::create_dir_all(&dir).unwrap();
+    let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let markdown = format!(
+        "---\nmarp: true\nsize: 16:9\n---\n# Imported Slide\n\nHello **Marp**.\n\n![dot](data:image/png;base64,{png_b64})\n\n---\n\n## Second\n\nPlain text.\n"
+    );
+    let path = dir.join("deck.md");
+    std::fs::write(&path, markdown).unwrap();
+    s.doc_import_begin(path);
+    s.doc_import.settle();
+    assert_eq!(
+        s.doc_import.phase,
+        Phase::Select,
+        "{:?}",
+        s.doc_import.notice
+    );
+    assert_eq!(s.doc_import.units().len(), 2);
+    assert!(s.doc_import.options.scenes, "Marp slides default to scenes");
+    let before = s.store.document.clone();
+    s.doc_import_convert();
+    s.doc_import.settle();
+    assert_eq!(
+        s.doc_import.phase,
+        Phase::Review,
+        "{:?}",
+        s.doc_import.notice
+    );
+    assert!(s.doc_import_apply());
+    let added: Vec<&Element> = s
+        .store
+        .document
+        .elements
+        .iter()
+        .skip(before.elements.len())
+        .collect();
+    assert_eq!(added.iter().filter(|e| e.kind == "scene").count(), 2);
+    assert!(added.iter().any(|e| {
+        e.label
+            .as_deref()
+            .is_some_and(|l| l.contains("Imported Slide"))
+    }));
+    let images: Vec<&Element> = added
+        .iter()
+        .copied()
+        .filter(|e| e.kind == "image")
+        .collect();
+    assert_eq!(images.len(), 1);
+    let asset = images[0].image.as_ref().unwrap().asset.clone();
+    assert!(asset_dir.join(&asset).is_file());
+    assert!(
+        crate::assets::missing_in(&s.store.document, std::slice::from_ref(&asset_dir)).is_empty()
+    );
+    s.store.document.validate().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&asset_dir);
+    let _ = std::fs::remove_dir_all(&dir);
+}

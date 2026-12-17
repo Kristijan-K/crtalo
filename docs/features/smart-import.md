@@ -7,7 +7,7 @@ Smart Import turns a document you already have into editable Crtalo content. A P
 ## Opening an import
 
 - **File → Import document…** opens the desktop file chooser for `.pptx`, `.pdf` and `.xlsx` files.
-- **Paste** or **drop** a single supported document file. A document on the clipboard opens the same window instead of pasting a preview picture or falling back to an older copy; a plain string that looks like a path is never read.
+- **Drop** a single `.pptx`, `.pdf` or `.xlsx` file, or **paste** one of those or a recognized document file extension (`.drawio`, `.docx`, `.odp`, `.ods`, `.vsdx`, `.ipynb`, `.excalidraw`). A document on the clipboard opens the same window instead of pasting a preview picture or falling back to an older copy; a plain string that looks like a path is never read. Ordinary `.md`, `.json` and `.html` files keep their existing note/code paste behaviour in the editor.
 - The **Command Palette** lists **Import document…** under File. There is no dedicated shortcut; the window uses **Enter** for the primary action (Convert, then Import) and **Esc** to back out or cancel.
 - **Edit → Paste as…** still lists the readings a clipboard actually offers (Table, Picture, Text, Code). Pasting a copied Office or web table still uses its HTML when one is present.
 
@@ -20,8 +20,9 @@ Every entry point uses the same probe, select, convert, review and Apply path.
 | PowerPoint `.pptx` | One explicit scene per selected slide, with editable text, shapes, images, native tables and cached-data charts | Visible slides in presentation order; type a range such as `2, 5-7` | Hidden slides are opt-in and keep their original slide numbers. Speaker notes go to scene notes, never visible elements. Master prompts are never content. |
 | PDF `.pdf` | One explicit scene per selected page, with editable text, simple shapes, inferred tables and safe images | All pages in file order; range selection | Rotated, cropped and mixed-size pages use the displayed page size. Preserved regions stay as locked placeholders unless the optional local `pdftoppm` helper is installed to flatten them. |
 | Excel `.xlsx` | One named section per selected worksheet, with one or more editable tables, headings, native charts and pictures | Visible worksheets in tab order | Scenes are off by default for workbooks; turn scenes on to frame each section. Hidden rows/columns and hidden sheets are excluded unless opted in. |
+| Additional readers | `.drawio`: one scene per diagram tab; `.vsdx`: scenes per page; `.odp`: scenes per slide; `.excalidraw`: scene; `.docx`: heading sections; `.ods`: sheet sections; `.html`/`.htm`, `.json`: bounded sections/tables; `.ipynb`: notebook sections; `.md` with Marp front matter: scenes per slide | Units in source order with the same range/hidden rules | Available through the MCP document functions and the shared backend by extension. `.drawio`, `.docx`, `.odp`, `.ods`, `.vsdx`, `.ipynb` and `.excalidraw` files pasted as document files also open the Import window; the File picker and drop route still offer the three primary formats. Ordinary Markdown, JSON and HTML pastes keep their existing note/code behaviour. |
 
-PPTX and XLSX need no Office installation, macro execution, formula evaluation or network access. Charts use cached series and keep missing points as gaps; formula cells use the stored cached result and report a missing cache instead of evaluating a formula. Unsupported or approximated objects are reported as warning/block issues in the review.
+PPTX and XLSX need no Office installation, macro execution, formula evaluation or network access. Charts use cached series and keep missing points as gaps; formula cells use the stored cached result and report a missing cache instead of evaluating a formula. Unsupported or approximated objects are reported as warning/block issues in the review. Secondary readers are local and bounded too; unsupported content reports warnings and HTML labels are sanitized, external images/relationships are skipped, and Markdown is only read as a document with `marp: true`.
 
 ## Selecting and converting
 
@@ -50,7 +51,7 @@ Document files on the clipboard take the Import route when a reader is available
 
 ## MCP and scripts
 
-The headless service can inspect, prepare and import a document from its configured import folder. Start the service with `--import-root <folder>` (without it these functions return `import_disabled`). The same native readers as the window are used, so PPTX, PDF and XLSX files convert the same way; the service never writes to a drawing from `inspect`, `status` or `prepare`.
+The headless service can inspect, prepare and import a document from its configured import folder. Start the service with `--import-root <folder>` (without it these functions return `import_disabled`). The same native readers as the window are used, so PPTX, PDF, XLSX and the additional extension formats above (including `.html`, `.json` and Marp `.md`) convert the same way; the service never writes to a drawing from `inspect`, `status` or `prepare`.
 
 ```js
 // Service-level script: admit a file under the import root and poll the probe.
@@ -88,7 +89,7 @@ return canvas.documents({ op: "import", plan: "<plan id>", columns: 2, on_frames
 ## Limitations
 
 - No Office runtime, embedded object execution, audio/video playback or animation timeline reconstruction. SmartArt, effects, media and unsupported objects become preserved placeholders or warnings when no safe native representation exists.
-- Legacy `.ppt`, `.xls`, `.doc`, password-protected files and extensions beyond `.pptx`, `.pdf`, `.xlsx` are refused with guidance to save an unencrypted modern copy; extension readers were not part of this release.
+- Legacy `.ppt`, `.xls`, `.doc`, password-protected files and extensions without a registered reader are refused with guidance to save an unencrypted modern copy. The editor picker and drop route cover the three primary formats; additional readers are reachable through the MCP document functions, pasted document extensions, and the shared backend API as listed above.
 - PDF OCR and isolated visual fallbacks for arbitrary PDF regions are not automatic; the optional raster helper is local and may be absent.
 - AI redraw needs a configured working agent and model; no compatible agent means automatic-only import.
 - Native Wayland drag-and-drop delivery is still unverified; File → Import document… and paste always work.

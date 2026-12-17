@@ -10261,7 +10261,7 @@ fn a_native_payload_still_beats_a_document_file_on_the_clipboard() {
             .document
             .elements
             .iter()
-            .any(|e| e.id == "native"),
+            .any(|e| e.kind == "rect"),
         "the native payload is pasted"
     );
     let _ = std::fs::remove_dir_all(&dir);

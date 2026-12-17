@@ -41,6 +41,16 @@ pub enum SourceFormat {
     Pptx,
     Pdf,
     Xlsx,
+    Drawio,
+    Vsdx,
+    Docx,
+    Odp,
+    Ods,
+    Excalidraw,
+    Html,
+    Json,
+    Ipynb,
+    Marp,
 }
 
 impl SourceFormat {
@@ -49,7 +59,25 @@ impl SourceFormat {
             Self::Pptx => "PowerPoint",
             Self::Pdf => "PDF",
             Self::Xlsx => "Excel",
+            Self::Drawio => "draw.io",
+            Self::Vsdx => "Visio",
+            Self::Docx => "Word",
+            Self::Odp => "OpenDocument presentation",
+            Self::Ods => "OpenDocument spreadsheet",
+            Self::Excalidraw => "Excalidraw",
+            Self::Html => "HTML",
+            Self::Json => "JSON",
+            Self::Ipynb => "Jupyter notebook",
+            Self::Marp => "Marp slides",
         }
+    }
+
+    /// Formats whose units are sections rather than slide/page scenes by default.
+    pub fn sections_by_default(self) -> bool {
+        matches!(
+            self,
+            Self::Xlsx | Self::Docx | Self::Ods | Self::Html | Self::Json | Self::Ipynb
+        )
     }
 }
 

@@ -1557,6 +1557,72 @@ fn production_backend_probes_prepares_and_imports_real_fixture_bytes() {
 }
 
 #[test]
+fn production_backend_reads_drawio_through_the_service() {
+    scripting("rust");
+    let sb = Sandbox::new();
+    let (id, revision) = open_drawing(&sb.service, "Drawio");
+    let source = sb.import.join("diagram.drawio");
+    let xml = r##"<mxfile><diagram id="t1" name="Flow"><mxGraphModel><root>
+      <mxCell id="0"/><mxCell id="1" parent="0"/>
+      <mxCell id="a" value="Start" vertex="1" parent="1"><mxGeometry x="10" y="20" width="120" height="40" as="geometry"/></mxCell>
+      <mxCell id="b" value="End" vertex="1" parent="1"><mxGeometry x="180" y="20" width="100" height="40" as="geometry"/></mxCell>
+      <mxCell id="e" style="endArrow=classic;" edge="1" parent="1" source="a" target="b"><mxGeometry relative="1" as="geometry"/></mxCell>
+    </root></mxGraphModel></diagram></mxfile>"##;
+    fs::write(&source, xml).unwrap();
+    let path = source.to_string_lossy().into_owned();
+    let inspected = value_of(
+        &sb.service,
+        &format!(
+            "return crtalo.documents.inspect({{id: {}, path: {}}})",
+            js(&id),
+            js(&path)
+        ),
+    );
+    let ticket = inspected["ticket"].as_str().unwrap().to_owned();
+    let probed = wait_state(&sb.service, &ticket, "probed");
+    assert_eq!(probed["format"], "drawio");
+    assert_eq!(probed["unit_count"], 1);
+    let prepared = value_of(
+        &sb.service,
+        &format!(
+            "return crtalo.documents.prepare({{ticket: {}, selection: [1], options: {{conversion: 'editable', scenes: false}}}})",
+            js(&ticket)
+        ),
+    );
+    assert_eq!(prepared["state"], "preparing", "{prepared}");
+    let ready = wait_state(&sb.service, &ticket, "ready");
+    let plan = ready["plan"].as_str().unwrap().to_owned();
+    let preview = script(
+        &sb.service,
+        json!({
+            "id": id,
+            "revision": revision,
+            "preview": true,
+            "on_error": "rollback",
+            "code": format!("return canvas.documents({{op: 'import', plan: {}, at: [40, 40]}})", js(&plan))
+        }),
+    );
+    assert!(!preview.1 && preview.0["ok"] == true, "{}", preview.0);
+    let token = preview.0["preview_token"].as_str().unwrap().to_owned();
+    let applied = value_of(
+        &sb.service,
+        &format!(
+            "return crtalo.preview.apply({{id: {}, preview_token: {}}})",
+            js(&id),
+            js(&token)
+        ),
+    );
+    assert_eq!(applied["applied_preview"], true, "{applied}");
+    let after = loaded_document(&sb.service, &id);
+    assert_eq!(
+        after.elements.iter().filter(|e| e.kind == "arrow").count(),
+        1
+    );
+    after.validate().unwrap();
+    unscripted();
+}
+
+#[test]
 fn a_host_without_a_resolver_refuses_canvas_documents_by_name() {
     script::force_enabled(Some(true));
     script::force_engine(Some("rust"));

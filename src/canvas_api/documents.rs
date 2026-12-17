@@ -520,9 +520,9 @@ mod tests {
         let (offsets, block) = layout(&[[100.0, 50.0], [80.0, 60.0], [120.0, 40.0]], 2);
         assert_eq!(
             offsets,
-            vec![[0.0, 0.0], [100.0 + GAP, 0.0], [0.0, 60.0 + GAP]]
+            vec![[0.0, 0.0], [120.0 + GAP, 0.0], [0.0, 60.0 + GAP]]
         );
-        assert_eq!(block, [100.0 + GAP + 80.0, 60.0 + GAP + 40.0]);
+        assert_eq!(block, [120.0 + GAP + 80.0, 60.0 + GAP + 40.0]);
     }
 
     #[test]

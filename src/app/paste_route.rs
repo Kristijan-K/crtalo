@@ -10,8 +10,17 @@ use std::path::{Path, PathBuf};
 
 /// Document formats recognised for routing. Recognition only: no reader is enabled for them, and
 /// a preview picture that comes with one never stands in for it.
-pub const DOCUMENT_EXTENSIONS: [&str; 9] = [
-    "pptx", "pdf", "docx", "xlsx", "odp", "ods", "vsdx", "ipynb", "drawio",
+pub const DOCUMENT_EXTENSIONS: [&str; 10] = [
+    "pptx",
+    "pdf",
+    "docx",
+    "xlsx",
+    "odp",
+    "ods",
+    "vsdx",
+    "ipynb",
+    "drawio",
+    "excalidraw",
 ];
 
 /// Where a paste or drop goes. Variants are listed in precedence order.

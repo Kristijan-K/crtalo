@@ -14,9 +14,11 @@ use std::path::Path;
 use crate::assets::Assets;
 use crate::scene::{Author, Element, SceneSettings, Transition};
 
-use super::intake::sniff;
+use super::extensions;
+use super::intake::sniff::{self, Magic};
 use super::pdf::{self, Tools as PdfTools};
 use super::pptx;
+use super::pptx::part::PartSource as _;
 use super::types::{Format, IssueCode, Severity, UnitKind};
 use super::xlsx;
 
@@ -44,6 +46,96 @@ impl fmt::Display for FormatError {
 
 impl std::error::Error for FormatError {}
 
+/// A source format the shared service can probe and convert: the three primary formats plus
+/// the secondary extension readers (docs/next/smart-import.md §11). Persisted nowhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputFormat {
+    Core(Format),
+    Extension(extensions::Format),
+}
+
+impl InputFormat {
+    pub fn from_extension(extension: &str) -> Option<InputFormat> {
+        let extension = extension.trim().trim_start_matches('.');
+        if let Some(format) = Format::from_extension(extension) {
+            Some(InputFormat::Core(format))
+        } else {
+            extensions::Format::from_extension(extension).map(InputFormat::Extension)
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            InputFormat::Core(format) => format.extension(),
+            InputFormat::Extension(format) => extension_name(format),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            InputFormat::Core(Format::Pptx) => "PowerPoint",
+            InputFormat::Core(Format::Pdf) => "PDF",
+            InputFormat::Core(Format::Xlsx) => "Excel",
+            InputFormat::Extension(format) => extension_label(format),
+        }
+    }
+
+    pub fn source_format(self) -> Option<Format> {
+        match self {
+            InputFormat::Core(format) => Some(format),
+            InputFormat::Extension(_) => None,
+        }
+    }
+}
+
+fn extension_name(format: extensions::Format) -> &'static str {
+    use extensions::Format as E;
+    match format {
+        E::Drawio => "drawio",
+        E::Vsdx => "vsdx",
+        E::Docx => "docx",
+        E::Odp => "odp",
+        E::Ods => "ods",
+        E::Excalidraw => "excalidraw",
+        E::Html => "html",
+        E::Json => "json",
+        E::Ipynb => "ipynb",
+        E::Marp => "marp",
+    }
+}
+
+fn extension_label(format: extensions::Format) -> &'static str {
+    use extensions::Format as E;
+    match format {
+        E::Drawio => "draw.io",
+        E::Vsdx => "Visio",
+        E::Docx => "Word",
+        E::Odp => "OpenDocument presentation",
+        E::Ods => "OpenDocument spreadsheet",
+        E::Excalidraw => "Excalidraw",
+        E::Html => "HTML",
+        E::Json => "JSON",
+        E::Ipynb => "Jupyter notebook",
+        E::Marp => "Marp slides",
+    }
+}
+
+fn all_extension_formats() -> [extensions::Format; 10] {
+    use extensions::Format as E;
+    [
+        E::Drawio,
+        E::Vsdx,
+        E::Docx,
+        E::Odp,
+        E::Ods,
+        E::Excalidraw,
+        E::Html,
+        E::Json,
+        E::Ipynb,
+        E::Marp,
+    ]
+}
+
 /// A stable finding shared by both hosts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReportIssue {
@@ -70,7 +162,7 @@ pub struct ProbeUnit {
 /// The result of probing one source. Every format reports units in permanent source order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocumentProbe {
-    pub format: Format,
+    pub format: InputFormat,
     pub units: Vec<ProbeUnit>,
     pub issues: Vec<ReportIssue>,
 }
@@ -124,19 +216,30 @@ pub struct ConvertedUnit {
 /// Extension seam: X41–X50 readers add their extension to `types::Format`, add a `probe_*` /
 /// `convert_*` branch below and register it here; `detect_format` refuses unknown extensions with a
 /// named diagnostic until then.
-pub fn available_formats() -> Vec<Format> {
-    vec![Format::Pptx, Format::Pdf, Format::Xlsx]
+pub fn available_formats() -> Vec<InputFormat> {
+    let mut out = vec![
+        InputFormat::Core(Format::Pptx),
+        InputFormat::Core(Format::Pdf),
+        InputFormat::Core(Format::Xlsx),
+    ];
+    out.extend(
+        all_extension_formats()
+            .into_iter()
+            .map(InputFormat::Extension),
+    );
+    out
 }
 
 /// Whether a format has a registered local reader in this build.
-pub fn format_available(format: Format) -> bool {
+pub fn format_available(format: InputFormat) -> bool {
     match format {
-        Format::Pptx | Format::Pdf | Format::Xlsx => true,
+        InputFormat::Core(Format::Pptx | Format::Pdf | Format::Xlsx) => true,
+        InputFormat::Extension(format) => all_extension_formats().contains(&format),
     }
 }
 
 /// Capabilities advertised by the MCP service for a probed format.
-pub fn capabilities(format: Format) -> serde_json::Value {
+pub fn capabilities(format: InputFormat) -> serde_json::Value {
     let mut formats: Vec<&str> = available_formats().iter().map(|f| f.extension()).collect();
     formats.sort_unstable();
     serde_json::json!({
@@ -150,7 +253,7 @@ pub fn capabilities(format: Format) -> serde_json::Value {
 
 /// Reads the format from the extension hint and the actual bytes. A mismatch between the
 /// extension and the container magic is a malformed input, never guessed.
-pub fn detect_format(path: &Path, bytes: &[u8]) -> Result<Format, FormatError> {
+pub fn detect_format(path: &Path, bytes: &[u8]) -> Result<InputFormat, FormatError> {
     let extension = path
         .extension()
         .and_then(|e| e.to_str())
@@ -162,7 +265,41 @@ pub fn detect_format(path: &Path, bytes: &[u8]) -> Result<Format, FormatError> {
     } else {
         bytes
     };
-    sniff::check_kind(&extension, sniff::magic(head), tail).map_err(map_core_fault)
+    if Format::from_extension(&extension).is_some() {
+        return sniff::check_kind(&extension, sniff::magic(head), tail)
+            .map(InputFormat::Core)
+            .map_err(map_core_fault);
+    }
+    let Some(ext) = extensions::Format::from_extension(&extension) else {
+        return Err(FormatError::Unsupported(format!(
+            "'.{extension}' is not a format this build imports"
+        )));
+    };
+    let magic = sniff::magic(head);
+    if magic == Magic::Compound {
+        return Err(FormatError::Failed(
+            "this is an encrypted or legacy Office file; save an unencrypted copy".into(),
+        ));
+    }
+    if ext.is_package() {
+        if magic != Magic::Zip {
+            return Err(FormatError::Malformed(
+                "the file contents do not match its extension".into(),
+            ));
+        }
+    } else {
+        if magic == Magic::Pdf || magic == Magic::Zip {
+            return Err(FormatError::Malformed(
+                "the file contents do not match its extension".into(),
+            ));
+        }
+        if bytes.iter().take(8192).any(|b| *b == 0) || std::str::from_utf8(bytes).is_err() {
+            return Err(FormatError::Malformed(
+                "the file is not UTF-8 text matching its extension".into(),
+            ));
+        }
+    }
+    Ok(InputFormat::Extension(ext))
 }
 
 fn map_core_fault(fault: super::types::Fault) -> FormatError {
@@ -264,14 +401,15 @@ fn check_cancel(cancel: &dyn Fn() -> bool) -> Result<(), FormatError> {
 /// Probes one source with the shared reader for its format. `cancel` is checked between units.
 pub fn probe(
     bytes: &[u8],
-    format: Format,
+    format: InputFormat,
     cancel: &dyn Fn() -> bool,
 ) -> Result<DocumentProbe, FormatError> {
     check_cancel(cancel)?;
     match format {
-        Format::Pptx => probe_pptx(bytes, cancel),
-        Format::Xlsx => probe_xlsx(bytes, cancel),
-        Format::Pdf => probe_pdf(bytes, cancel),
+        InputFormat::Core(Format::Pptx) => probe_pptx(bytes, cancel),
+        InputFormat::Core(Format::Xlsx) => probe_xlsx(bytes, cancel),
+        InputFormat::Core(Format::Pdf) => probe_pdf(bytes, cancel),
+        InputFormat::Extension(format) => probe_extension(bytes, format, cancel),
     }
 }
 
@@ -330,7 +468,7 @@ fn probe_pptx(bytes: &[u8], cancel: &dyn Fn() -> bool) -> Result<DocumentProbe, 
         });
     }
     Ok(DocumentProbe {
-        format: Format::Pptx,
+        format: InputFormat::Core(Format::Pptx),
         units,
         issues,
     })
@@ -405,7 +543,7 @@ fn probe_xlsx(bytes: &[u8], cancel: &dyn Fn() -> bool) -> Result<DocumentProbe, 
         .collect();
     issues.sort_by(|a, b| a.code.cmp(&b.code).then(a.detail.cmp(&b.detail)));
     Ok(DocumentProbe {
-        format: Format::Xlsx,
+        format: InputFormat::Core(Format::Xlsx),
         units,
         issues,
     })
@@ -453,7 +591,7 @@ fn probe_pdf(bytes: &[u8], cancel: &dyn Fn() -> bool) -> Result<DocumentProbe, F
         })
         .collect();
     Ok(DocumentProbe {
-        format: Format::Pdf,
+        format: InputFormat::Core(Format::Pdf),
         units,
         issues,
     })
@@ -463,7 +601,7 @@ fn probe_pdf(bytes: &[u8], cancel: &dyn Fn() -> bool) -> Result<DocumentProbe, F
 /// is a caller-owned private directory (used for PDF raster helper scratch files).
 pub fn convert_unit(
     bytes: &[u8],
-    format: Format,
+    format: InputFormat,
     ordinal: u32,
     options: &UnitConvertOptions,
     assets: &Assets,
@@ -472,9 +610,12 @@ pub fn convert_unit(
 ) -> Result<ConvertedUnit, FormatError> {
     check_cancel(cancel)?;
     let unit = match format {
-        Format::Pptx => convert_pptx(bytes, ordinal, options, assets, cancel)?,
-        Format::Xlsx => convert_xlsx(bytes, ordinal, options, assets, cancel)?,
-        Format::Pdf => convert_pdf(bytes, ordinal, assets, work_dir, cancel)?,
+        InputFormat::Core(Format::Pptx) => convert_pptx(bytes, ordinal, options, assets, cancel)?,
+        InputFormat::Core(Format::Xlsx) => convert_xlsx(bytes, ordinal, options, assets, cancel)?,
+        InputFormat::Core(Format::Pdf) => convert_pdf(bytes, ordinal, assets, work_dir, cancel)?,
+        InputFormat::Extension(format) => {
+            convert_extension(bytes, format, ordinal, options, assets, cancel)?
+        }
     };
     check_cancel(cancel)?;
     Ok(unit)
@@ -722,6 +863,210 @@ fn convert_pdf(
     })
 }
 
+fn extension_units(
+    bytes: &[u8],
+    format: extensions::Format,
+    include_hidden: bool,
+) -> Result<Vec<extensions::ReadUnit>, FormatError> {
+    let options = extensions::Options { include_hidden };
+    let units = if format.is_package() {
+        let zip = pptx::zip::ZipSource::new(bytes)
+            .map_err(|error| FormatError::Malformed(format!("{}: {}", error.code, error.detail)))?;
+        let lookup = ZipLookup { zip };
+        extensions::read_package(format, &lookup, &options)
+    } else {
+        let text = std::str::from_utf8(bytes)
+            .map_err(|_| FormatError::Malformed("the source is not UTF-8 text".into()))?;
+        extensions::read_text(format, text, &options)
+    };
+    units.map_err(|error| {
+        let message = error.message;
+        match error.code {
+            "too_large" | "too_many_units" | "too_many_elements" | "part_too_large"
+            | "budget_exceeded" | "too_many_parts" => {
+                FormatError::Failed(format!("limit reached: {message}"))
+            }
+            "external_entities" | "dtd" => FormatError::Malformed(message),
+            "unsupported" | "unsupported_encryption" => FormatError::Unsupported(message),
+            _ => FormatError::Failed(message),
+        }
+    })
+}
+
+struct ZipLookup<'a> {
+    zip: pptx::zip::ZipSource<'a>,
+}
+
+impl extensions::PartLookup for ZipLookup<'_> {
+    fn part(&self, name: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, extensions::ReadError> {
+        let bytes = self
+            .zip
+            .read_part(name)
+            .map_err(|error| extensions::ReadError {
+                code: error.code,
+                message: error.detail,
+            })?;
+        match bytes {
+            Some(bytes) if bytes.len() > max_bytes => Err(extensions::ReadError {
+                code: "part_too_large",
+                message: format!("{name} is larger than {max_bytes} bytes"),
+            }),
+            other => Ok(other),
+        }
+    }
+}
+
+fn probe_extension(
+    bytes: &[u8],
+    format: extensions::Format,
+    cancel: &dyn Fn() -> bool,
+) -> Result<DocumentProbe, FormatError> {
+    check_cancel(cancel)?;
+    let units = extension_units(bytes, format, false)?;
+    let mut out_units = Vec::with_capacity(units.len());
+    let mut issues = Vec::new();
+    for unit in units {
+        check_cancel(cancel)?;
+        let kind = match unit.kind {
+            extensions::UnitKind::Scene => UnitKind::Slide,
+            extensions::UnitKind::Section => UnitKind::Sheet,
+        };
+        let size_pt = unit
+            .size
+            .map(|[w, h]| [f64::from(w) * 0.75, f64::from(h) * 0.75]);
+        for warning in &unit.warnings {
+            issues.push(ReportIssue {
+                code: warning.code.to_owned(),
+                severity: Severity::Warn,
+                unit_key: Some(unit.key.clone()),
+                ordinal: Some(unit.ordinal),
+                count: warning.count,
+                detail: warning.detail.clone(),
+            });
+        }
+        out_units.push(ProbeUnit {
+            key: unit.key,
+            ordinal: unit.ordinal,
+            kind,
+            label: unit.name,
+            hidden: false,
+            size_pt,
+            objects: unit.elements.len().min(u32::MAX as usize) as u32,
+        });
+    }
+    Ok(DocumentProbe {
+        format: InputFormat::Extension(format),
+        units: out_units,
+        issues,
+    })
+}
+
+fn convert_extension(
+    bytes: &[u8],
+    format: extensions::Format,
+    ordinal: u32,
+    options: &UnitConvertOptions,
+    assets: &Assets,
+    cancel: &dyn Fn() -> bool,
+) -> Result<ConvertedUnit, FormatError> {
+    check_cancel(cancel)?;
+    let units = extension_units(bytes, format, options.include_hidden)?;
+    let Some(unit) = units.into_iter().find(|u| u.ordinal == ordinal) else {
+        return Err(FormatError::Failed(format!(
+            "the source has no unit {ordinal}"
+        )));
+    };
+    check_cancel(cancel)?;
+    let unit_key = unit.key.clone();
+    let mut asset_refs = Vec::new();
+    for asset in &unit.assets {
+        let added = assets
+            .add_bytes(&asset.bytes)
+            .map_err(|error| FormatError::Failed(format!("cannot stage an image: {error}")))?;
+        if added.name != asset.name || !added.natural.iter().all(|n| n.is_finite() && *n > 0.0) {
+            return Err(FormatError::Failed(
+                "a document image does not match its content name".into(),
+            ));
+        }
+        if !asset_refs
+            .iter()
+            .any(|a: &ConvertedAssetRef| a.name == added.name)
+        {
+            asset_refs.push(ConvertedAssetRef {
+                name: added.name,
+                natural: added.natural,
+            });
+        }
+    }
+    let issues = unit
+        .warnings
+        .iter()
+        .map(|warning| ReportIssue {
+            code: warning.code.to_owned(),
+            severity: Severity::Warn,
+            unit_key: Some(unit_key.clone()),
+            ordinal: Some(unit.ordinal),
+            count: warning.count,
+            detail: warning.detail.clone(),
+        })
+        .collect();
+    let extent = unit.size.unwrap_or_else(|| {
+        let mut bounds: Option<[f32; 4]> = None;
+        for element in &unit.elements {
+            if ![element.x, element.y, element.w, element.h]
+                .iter()
+                .all(|n| n.is_finite())
+            {
+                continue;
+            }
+            let rect = [
+                element.x,
+                element.y,
+                element.x + element.w,
+                element.y + element.h,
+            ];
+            bounds = Some(match bounds {
+                None => rect,
+                Some(b) => [
+                    b[0].min(rect[0]),
+                    b[1].min(rect[1]),
+                    b[2].max(rect[2]),
+                    b[3].max(rect[3]),
+                ],
+            });
+        }
+        match bounds {
+            Some([l, t, r, b]) => [(r - l).max(1.0), (b - t).max(1.0)],
+            None => [640.0, 400.0],
+        }
+    });
+    let mut scene = Element::new("scene", 0.0, 0.0);
+    scene.id = format!("ext-{ordinal}-scene");
+    scene.w = extent[0].max(1.0);
+    scene.h = extent[1].max(1.0);
+    scene.label = Some(unit.name.clone());
+    scene.author = Some(Author::Import);
+    scene.scene = Some(SceneSettings {
+        order: ordinal.max(1),
+        transition: Transition::Cut,
+        notes: if options.notes {
+            unit.notes.clone()
+        } else {
+            None
+        },
+        ..SceneSettings::default()
+    });
+    Ok(ConvertedUnit {
+        ordinal: unit.ordinal,
+        label: unit.name,
+        extent,
+        elements: unit.elements,
+        scene: Some(scene),
+        assets: asset_refs,
+        issues,
+    })
+}
+
 /// Stable wire name of a severity, as used by the MCP issue JSON.
 pub fn severity_name(severity: Severity) -> &'static str {
     match severity {
@@ -745,4 +1090,152 @@ pub fn issue_json(issue: &ReportIssue) -> serde_json::Value {
     map.insert("count".into(), serde_json::json!(issue.count));
     map.insert("detail".into(), serde_json::json!(issue.detail));
     serde_json::Value::Object(map)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stored_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        fn crc32(data: &[u8]) -> u32 {
+            let mut crc = 0xFFFF_FFFFu32;
+            for &byte in data {
+                crc ^= u32::from(byte);
+                for _ in 0..8 {
+                    crc = if crc & 1 != 0 {
+                        (crc >> 1) ^ 0xEDB8_8320
+                    } else {
+                        crc >> 1
+                    };
+                }
+            }
+            !crc
+        }
+        let mut out = Vec::new();
+        let mut central = Vec::new();
+        for &(name, data) in entries {
+            let offset = out.len() as u32;
+            let crc = crc32(data);
+            let len = data.len() as u32;
+            out.extend_from_slice(&[0x50, 0x4b, 0x03, 0x04]);
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&[0, 0, 0, 0]);
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&len.to_le_bytes());
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+
+            central.extend_from_slice(&[0x50, 0x4b, 0x01, 0x02]);
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&20u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&[0, 0, 0, 0]);
+            central.extend_from_slice(&crc.to_le_bytes());
+            central.extend_from_slice(&len.to_le_bytes());
+            central.extend_from_slice(&len.to_le_bytes());
+            central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u16.to_le_bytes());
+            central.extend_from_slice(&0u32.to_le_bytes());
+            central.extend_from_slice(&offset.to_le_bytes());
+            central.extend_from_slice(name.as_bytes());
+        }
+        let cd_offset = out.len() as u32;
+        let cd_size = central.len() as u32;
+        out.extend_from_slice(&central);
+        let count = entries.len() as u16;
+        out.extend_from_slice(&[0x50, 0x4b, 0x05, 0x06]);
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&cd_size.to_le_bytes());
+        out.extend_from_slice(&cd_offset.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn extension_text_and_package_sources_convert_through_the_shared_service() {
+        let drawio = br##"<mxfile><diagram id="t1" name="One"><mxGraphModel><root>
+            <mxCell id="0"/><mxCell id="1" parent="0"/>
+            <mxCell id="a" value="Hello" vertex="1" parent="1"><mxGeometry x="10" y="20" width="120" height="40" as="geometry"/></mxCell>
+        </root></mxGraphModel></diagram></mxfile>"##;
+        let format = detect_format(Path::new("diagram.drawio"), drawio).unwrap();
+        assert_eq!(format, InputFormat::Extension(extensions::Format::Drawio));
+        let probed = probe(drawio, format, &|| false).unwrap();
+        assert_eq!(probed.units.len(), 1);
+        assert_eq!(probed.units[0].label, "One");
+        assert_eq!(probed.units[0].kind, UnitKind::Slide);
+        let folder = std::env::temp_dir().join(format!(
+            "crtalo-ext-formats-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        let assets = Assets::at(folder.clone());
+        let converted = convert_unit(
+            drawio,
+            format,
+            1,
+            &UnitConvertOptions::default(),
+            &assets,
+            &folder,
+            &|| false,
+        )
+        .unwrap();
+        assert!(
+            converted
+                .elements
+                .iter()
+                .any(|e| e.label.as_deref() == Some("Hello"))
+        );
+        assert!(converted.scene.is_some());
+        let _ = std::fs::remove_dir_all(&folder);
+
+        let docx = stored_zip(&[
+            (
+                "_rels/.rels",
+                br##"<Relationships><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"##,
+            ),
+            (
+                "word/document.xml",
+                br##"<document><body><p><r><t>Package text</t></r></p></body></document>"##,
+            ),
+        ]);
+        let format = detect_format(Path::new("notes.docx"), &docx).unwrap();
+        assert_eq!(format, InputFormat::Extension(extensions::Format::Docx));
+        let probed = probe(&docx, format, &|| false).unwrap();
+        assert_eq!(probed.units.len(), 1);
+        let folder =
+            std::env::temp_dir().join(format!("crtalo-ext-docx-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let assets = Assets::at(folder.clone());
+        let converted = convert_unit(
+            &docx,
+            format,
+            1,
+            &UnitConvertOptions::default(),
+            &assets,
+            &folder,
+            &|| false,
+        )
+        .unwrap();
+        assert!(converted.elements.iter().any(|e| {
+            e.label
+                .as_deref()
+                .is_some_and(|l| l.contains("Package text"))
+                || e.markdown
+                    .as_ref()
+                    .is_some_and(|m| m.text.contains("Package text"))
+        }));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }
