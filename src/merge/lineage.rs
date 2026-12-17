@@ -114,24 +114,10 @@ pub struct Pending {
     pub choices: BTreeMap<String, Value>,
 }
 
-/// The state two drawings were both copied from, when lineage says they share one: theirs was copied from
-/// ours (its base is ours at that time), or ours from theirs. None for unrelated drawings.
+/// The state two drawings were both copied from, when lineage says they share one (parent-child,
+/// sibling forks, or manifest-matched). None for unrelated drawings.
 pub fn common_base(ours: &Document, theirs: &Document) -> Option<Document> {
-    let ours_lineage = ours.meta.lineage.as_ref()?;
-    let theirs_lineage = theirs.meta.lineage.as_ref()?;
-    let copied_from = |child: &Lineage, parent: &Lineage| {
-        child
-            .fork
-            .as_ref()
-            .is_some_and(|f| !parent.drawing_id.is_empty() && f.from == parent.drawing_id)
-    };
-    if copied_from(theirs_lineage, ours_lineage) {
-        return base_snapshot(theirs_lineage);
-    }
-    if copied_from(ours_lineage, theirs_lineage) {
-        return base_snapshot(ours_lineage);
-    }
-    None
+    super::engine::find_base_doc(ours, theirs)
 }
 
 /// Clears a pending merge. A drawing whose lineage is then empty goes back to having none.

@@ -283,6 +283,26 @@ impl AppState {
         if path.exists() {
             return Err("Choose a new file to avoid overwriting an existing drawing.".into());
         }
+        // If the original drawing has no drawing_id yet, mint and persist it to the original file
+        // before forking so both versions share lineage and can merge three-way later.
+        if !self.collab.is_guest_window()
+            && self
+                .store
+                .document
+                .meta
+                .lineage
+                .as_ref()
+                .is_none_or(|l| l.drawing_id.is_empty())
+        {
+            crate::merge::lineage::ensure_drawing_id(&mut self.store.document);
+            if let Some(orig_path) = self.file.clone()
+                && orig_path.exists()
+                && let Ok(orig) = self.written()
+                && let Ok(bytes) = serde_json::to_vec_pretty(&orig)
+            {
+                let _ = persistence::atomic_write(&orig_path, &bytes);
+            }
+        }
         // The copy is a fork of this drawing: it keeps the drawing's id and records where it came from.
         let how = if self.collab.is_guest_window() {
             crate::merge::lineage::ForkHow::LiveCopy

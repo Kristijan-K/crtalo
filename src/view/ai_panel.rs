@@ -380,19 +380,29 @@ pub(super) fn stage_rows(run: &crate::app::RunView, active: bool) -> Vec<StageRo
 /// The Jobs section: how many AI jobs are working, and one row per job with its controls. None
 /// when no job has been started in this window.
 fn jobs_section(s: &AppState, p: &Palette) -> Option<El> {
-    let remote_jobs = s.collab.remote_working_jobs();
-    if s.jobs.is_empty() && s.workspace_leases.shown.is_empty() && remote_jobs.is_empty() {
+    let remote_jobs: Vec<_> = s
+        .collab
+        .remote_working_jobs()
+        .into_iter()
+        .filter(|j| !j.merge)
+        .collect();
+    let local_jobs: Vec<&Job> = s
+        .jobs
+        .iter()
+        .filter(|j| j.holder != JobHolder::Merge)
+        .collect();
+    if local_jobs.is_empty() && s.workspace_leases.shown.is_empty() && remote_jobs.is_empty() {
         return None;
     }
     let working = s.room_working_jobs();
     let heading = match working {
-        _ if s.jobs.is_empty() && remote_jobs.is_empty() => "WORKSPACES".to_owned(),
+        _ if local_jobs.is_empty() && remote_jobs.is_empty() => "WORKSPACES".to_owned(),
         0 => "AI JOBS".to_owned(),
         1 => "1 AI job working".to_owned(),
         n => format!("{n} AI jobs working"),
     };
     let mut list = col().key("ai-jobs").gap(p.sp(10.0).max(6.0)).w_full();
-    for job in &s.jobs {
+    for job in local_jobs {
         list = list.child(job_row(s, job, p));
     }
     let now_ms = crate::collab::unix_now_ms();

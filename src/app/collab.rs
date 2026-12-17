@@ -2469,7 +2469,20 @@ mod tests {
     #[test]
     fn a_merge_holds_the_room_claim_until_it_is_cancelled() {
         let (mut host_rt, mut guest_rt) = live_pair();
+        host_rt.update(|s, _| {
+            let mut doc = s.store.document.clone();
+            doc.elements.push(rect("shared_box", 40.0, 40.0));
+            s.commit_without_save(doc);
+        });
         let theirs = copy_with_added(&host_rt.state.store.document, "copy_box", 400.0, 40.0);
+        // Modify an existing element on both sides so the merge requires review and holds a room claim.
+        let mut theirs = theirs;
+        theirs.elements[0].y += 50.0;
+        host_rt.update(|s, _| {
+            let mut doc = s.store.document.clone();
+            doc.elements[0].x += 50.0;
+            s.commit_without_save(doc);
+        });
         host_rt
             .update(|s, _| s.begin_merge(theirs, None, false, crate::app::merge::Stage::Reviewing));
         assert!(host_rt.state.merge.is_some(), "{:?}", host_rt.state.error);
@@ -2518,14 +2531,27 @@ mod tests {
     #[test]
     fn applying_a_merge_sends_one_op_and_releases_the_claim() {
         let (mut host_rt, mut guest_rt) = live_pair();
+        host_rt.update(|s, _| {
+            let mut doc = s.store.document.clone();
+            doc.elements.push(rect("shared_box", 40.0, 40.0));
+            s.commit_without_save(doc);
+        });
         let theirs = copy_with_added(&host_rt.state.store.document, "copy_box", 400.0, 40.0);
+        // Modify an existing element on both sides so the merge requires review and holds a room claim.
+        let mut theirs = theirs;
+        theirs.elements[0].y += 50.0;
+        host_rt.update(|s, _| {
+            let mut doc = s.store.document.clone();
+            doc.elements[0].x += 50.0;
+            s.commit_without_save(doc);
+        });
         host_rt
             .update(|s, _| s.begin_merge(theirs, None, false, crate::app::merge::Stage::Reviewing));
         settle(&mut host_rt, &mut guest_rt, |g| {
             !g.state.collab.remote_working_jobs().is_empty()
         });
 
-        host_rt.update(|s, _| s.apply_merge(false));
+        host_rt.update(|s, _| s.apply_merge(true));
         assert!(host_rt.state.merge.is_none(), "{:?}", host_rt.state.error);
         assert!(has_element(&host_rt, "copy_box"));
         settle(&mut host_rt, &mut guest_rt, |g| {
@@ -2553,7 +2579,20 @@ mod tests {
     #[test]
     fn a_peer_edit_inside_the_merge_claim_is_refused() {
         let (mut host_rt, mut guest_rt) = live_pair();
+        host_rt.update(|s, _| {
+            let mut doc = s.store.document.clone();
+            doc.elements.push(rect("shared_box", 40.0, 40.0));
+            s.commit_without_save(doc);
+        });
         let theirs = copy_with_added(&host_rt.state.store.document, "copy_box", 400.0, 40.0);
+        // Modify an existing element on both sides so the merge requires review and holds a room claim.
+        let mut theirs = theirs;
+        theirs.elements[0].y += 50.0;
+        host_rt.update(|s, _| {
+            let mut doc = s.store.document.clone();
+            doc.elements[0].x += 50.0;
+            s.commit_without_save(doc);
+        });
         host_rt
             .update(|s, _| s.begin_merge(theirs, None, false, crate::app::merge::Stage::Reviewing));
         settle(&mut host_rt, &mut guest_rt, |g| {
@@ -2690,16 +2729,12 @@ mod tests {
 
         let mut opened = Ok(());
         host_rt.update(|s, _| opened = s.merge_file(copy.clone(), false));
-        opened.expect("the copy opens for a merge");
-        let review = host_rt
-            .state
-            .merge
-            .as_ref()
-            .expect("the copy merges into the room's drawing");
-        assert_eq!(review.result.kind, crate::merge::engine::Kind::ThreeWay);
-        assert!(review.result.applied.iter().any(|c| c.id == "guest_only"));
-
-        host_rt.update(|s, _| s.cancel_merge());
+        opened.expect("the copy merges into the room's drawing");
+        assert!(
+            host_rt.state.merge.is_none(),
+            "clean three-way merge auto-applies without review"
+        );
+        assert!(has_element(&host_rt, "guest_only"));
         host_rt.state.stop_collab();
         guest_rt.state.stop_collab();
         let _ = std::fs::remove_dir_all(&dir);
@@ -2873,9 +2908,12 @@ mod tests {
         let mut ours = crate::app::document::new_drawing();
         ours.meta.title = "Ours".into();
         ours.elements.push(rect("ours_box", 40.0, 40.0));
+        crate::merge::lineage::ensure_drawing_id(&mut ours);
+        let mut copy = copy_with_added(&ours, "copy_box", 400.0, 40.0);
+        copy.elements[0].y += 50.0;
+        ours.elements[0].x += 50.0;
         persistence::create_new(&ours_path, &ours).unwrap();
-        persistence::create_new(&copy_path, &copy_with_added(&ours, "copy_box", 400.0, 40.0))
-            .unwrap();
+        persistence::create_new(&copy_path, &copy).unwrap();
 
         let mut rt = rt_for(crate::app::tests::state());
         rt.state.files_open(ours_path.clone());
@@ -2887,7 +2925,7 @@ mod tests {
         );
         rt.update(|s, _| s.files_open(copy_path.clone()));
         let review = rt.state.merge.as_ref().expect("the copy's review opens");
-        assert_eq!(review.stage, crate::app::merge::Stage::Analysis);
+        assert_eq!(review.stage, crate::app::merge::Stage::Choosing);
         rt.update(|s, _| s.review_merge());
         assert_eq!(
             rt.state.merge.as_ref().unwrap().stage,

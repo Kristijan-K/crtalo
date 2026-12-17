@@ -326,3 +326,30 @@ pub fn place(ours: &Document, theirs: &Document, taken: &mut HashSet<String>) ->
         assets_copied,
     }
 }
+
+/// Adopts `theirs` directly onto a blank `ours` canvas without wrapping in a "Merged drawing" frame.
+pub fn adopt_blank(ours: &Document, theirs: &Document) -> Composed {
+    let mut doc = theirs.clone();
+    doc.viewport = ours.viewport.clone();
+    if !ours.meta.title.trim().is_empty() && ours.meta.title.trim() != "Untitled drawing" {
+        doc.meta.title = ours.meta.title.clone();
+    }
+    doc.requires = ours.requires.union(&theirs.requires).cloned().collect();
+    let (assets_needed, assets_copied) = assets(ours, theirs);
+    copy_assets(&mut doc, theirs, &assets_copied);
+    let changes = doc
+        .elements
+        .iter()
+        .map(|e| Change {
+            id: e.id.clone(),
+            what: What::Added,
+            fields: Vec::new(),
+        })
+        .collect();
+    Composed {
+        doc,
+        changes,
+        assets_needed,
+        assets_copied,
+    }
+}

@@ -15,7 +15,7 @@ use super::look::{self, FrameRender};
 use super::look_views;
 use super::script::{MAX_PICTURES, Progress};
 use super::{Draft, Host, Picture};
-use crate::merge::engine::{self, Choice, Hunk, HunkKind, MergeResult, Options, Side};
+use crate::merge::engine::{self, Choice, Disposition, Hunk, HunkKind, MergeResult, Options, Side};
 use crate::merge::hash;
 use crate::merge::lineage::{self, Lineage, Pending};
 use crate::scene::{Document, Element};
@@ -82,7 +82,7 @@ fn live(draft: &Draft, pending: &Pending) -> Result<MergeResult, String> {
     }
     let ours = ours_of(&draft.document);
     let options = Options {
-        separate: pending.mode != "auto",
+        separate: pending.mode == "separate",
     };
     let mut result = engine::merge_with(&ours, &pending.theirs, pending.base.as_deref(), options);
     for (id, value) in &pending.choices {
@@ -152,6 +152,17 @@ fn hunk_json(hunk: &Hunk) -> Value {
             theirs.insert(id.clone(), json!(element));
         }
     }
+    let extra: Vec<Value> = hunk
+        .extra
+        .iter()
+        .map(|x| {
+            json!({
+                "key": x.key,
+                "ours": x.ours,
+                "theirs": x.theirs,
+            })
+        })
+        .collect();
     json!({
         "hunk": hunk_number(hunk),
         "kind": match hunk.kind {
@@ -162,6 +173,8 @@ fn hunk_json(hunk: &Hunk) -> Value {
         "ids": hunk.ids,
         "fields": hunk.fields,
         "area": hunk.area,
+        "non_spatial": hunk.is_non_spatial(),
+        "extra": extra,
         "resolved": hunk.choice.is_some(),
         "base": base,
         "ours": ours,
@@ -170,7 +183,7 @@ fn hunk_json(hunk: &Hunk) -> Value {
 }
 
 /// What a merge is, for the program: its source and kind, the changes that apply, and the hunks.
-fn summary(pending: &Pending, result: &MergeResult) -> Value {
+fn summary(pending: &Pending, result: &MergeResult, disp: Disposition) -> Value {
     let conflicts: Vec<Value> = result
         .hunks
         .iter()
@@ -189,11 +202,27 @@ fn summary(pending: &Pending, result: &MergeResult) -> Value {
         .filter(|h| h.kind == HunkKind::Conflict && h.choice.is_none())
         .map(hunk_number)
         .collect();
+    let changes: Vec<Value> = result
+        .applied
+        .iter()
+        .map(|c| {
+            let sides = result.sides(&c.id);
+            json!({
+                "id": c.id,
+                "what": c.what,
+                "fields": c.fields,
+                "ours": sides.and_then(|s| s.ours.as_ref()),
+                "theirs": sides.and_then(|s| s.theirs.as_ref()),
+            })
+        })
+        .collect();
     json!({
         "merge": pending.source,
         "mode": pending.mode,
         "kind": result.kind.name(),
+        "disposition": disp.name(),
         "applied": result.applied.len(),
+        "changes": changes,
         "conflicts": conflicts,
         "overlaps": overlaps,
         "unresolved": unresolved,
@@ -225,8 +254,33 @@ fn read_source(host: &mut dyn Host, args: &Value) -> Result<(MergeSource, String
     Err("from takes { path } (an absolute .rune-canvas.json file in the import folder) or { drawing } (a drawing id)".into())
 }
 
-/// `canvas.merge.begin({from, mode})`: reads theirs, merges it against ours, and keeps the pending merge in the
-/// drawing. The common base comes from lineage when the two drawings share one.
+fn install_merge_images(
+    host: &mut dyn Host,
+    needed: &[String],
+    images: &[(String, Vec<u8>)],
+) -> (Vec<String>, Vec<String>) {
+    let mut copied = Vec::new();
+    let mut missing = Vec::new();
+    for name in needed {
+        let bytes = images.iter().find(|(image, _)| image == name).map(|(_, b)| b.as_slice());
+        let stored = match bytes {
+            Some(bytes) => {
+                let extension = name.rsplit('.').next().unwrap_or("png");
+                host.place_image(bytes, extension)
+            }
+            None => Err("not in the merge's images".to_owned()),
+        };
+        match stored {
+            Ok(stored) if stored == *name => copied.push(name.clone()),
+            _ => missing.push(name.clone()),
+        }
+    }
+    (copied, missing)
+}
+
+/// `canvas.merge.begin({from, mode, auto_apply})`: reads theirs, merges it against ours, and
+/// either auto-applies clean/blank/unrelated merges (when `auto_apply` is true, the default) or
+/// keeps the pending merge in the drawing. The common base comes from lineage when shared.
 fn begin(draft: &mut Draft, host: &mut dyn Host, args: &Value) -> Result<Value, String> {
     if let Some(open) = pending_of(&draft.document) {
         return Err(format!(
@@ -238,17 +292,22 @@ fn begin(draft: &mut Draft, host: &mut dyn Host, args: &Value) -> Result<Value, 
         mode @ ("auto" | "separate" | "compare") => mode.to_owned(),
         other => return Err(format!("mode is auto, separate or compare, not {other}")),
     };
+    let auto_apply = args
+        .get("auto_apply")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
     let ((mut theirs, images), source) = read_source(host, args)?;
     if let Some(lineage) = theirs.meta.lineage.as_mut() {
         lineage.pending = None;
     }
     let ours = (*draft.document).clone();
-    let base = lineage::common_base(&ours, &theirs).map(Box::new);
+    let base = engine::find_base_doc(&ours, &theirs).map(Box::new);
     let options = Options {
-        separate: mode != "auto",
+        separate: mode == "separate",
     };
     let ours_hash = hash::document(&ours);
     let result = engine::merge_with(&ours, &theirs, base.as_deref(), options);
+    let disp = engine::disposition(&ours, &result, mode == "compare");
     let from = theirs
         .meta
         .lineage
@@ -256,7 +315,7 @@ fn begin(draft: &mut Draft, host: &mut dyn Host, args: &Value) -> Result<Value, 
         .map(|l| l.drawing_id.clone())
         .unwrap_or_default();
     let pending = Pending {
-        mode,
+        mode: mode.clone(),
         source,
         from,
         ours_hash,
@@ -268,7 +327,25 @@ fn begin(draft: &mut Draft, host: &mut dyn Host, args: &Value) -> Result<Value, 
             .collect(),
         choices: BTreeMap::new(),
     };
-    let value = summary(&pending, &result);
+    let mut value = summary(&pending, &result, disp);
+    if auto_apply && mode != "compare" && disp != Disposition::ReviewRequired {
+        let needed = result.assets_needed.clone();
+        let mut doc = if disp == Disposition::AdoptBlank {
+            result.doc
+        } else {
+            engine::finish(result, Side::Ours)
+        };
+        lineage::clear_pending(&mut doc);
+        let (copied, missing) = install_merge_images(host, &needed, &images);
+        replace(draft, host, doc)?;
+        value["merged"] = json!(true);
+        value["pending"] = json!(false);
+        value["assets_copied"] = json!(copied);
+        value["assets_missing"] = json!(missing);
+        return Ok(value);
+    }
+    value["merged"] = json!(false);
+    value["pending"] = json!(true);
     let mut next = ours;
     next.meta
         .lineage
@@ -389,13 +466,15 @@ fn resolve(draft: &mut Draft, host: &mut dyn Host, args: &Value) -> Result<Value
     replace(draft, host, next)?;
     let updated = pending_or_err(&draft.document)?;
     let result = live(draft, &updated)?;
-    Ok(summary(&updated, &result))
+    let disp = engine::disposition(&ours_of(&draft.document), &result, updated.mode == "compare");
+    Ok(summary(&updated, &result, disp))
 }
 
 fn status(draft: &Draft) -> Result<Value, String> {
     let pending = pending_or_err(&draft.document)?;
     let result = live(draft, &pending)?;
-    Ok(summary(&pending, &result))
+    let disp = engine::disposition(&ours_of(&draft.document), &result, pending.mode == "compare");
+    Ok(summary(&pending, &result, disp))
 }
 
 fn apply(draft: &mut Draft, host: &mut dyn Host, args: &Value) -> Result<Value, String> {
@@ -415,7 +494,8 @@ fn apply(draft: &mut Draft, host: &mut dyn Host, args: &Value) -> Result<Value, 
         Some("theirs") => Side::Theirs,
         Some(other) => return Err(format!("unresolved is ours or theirs, not {other}")),
     };
-    let mut value = summary(&pending, &result);
+    let disp = engine::disposition(&ours_of(&draft.document), &result, false);
+    let mut value = summary(&pending, &result, disp);
     let needed = result.assets_needed.clone();
     let mut doc = engine::finish(result, side);
     lineage::clear_pending(&mut doc);

@@ -44,16 +44,22 @@ impl AppState {
         let rest: Vec<PathBuf> = paths.collect();
         let (theirs, _) = persistence::load(&first)?;
         self.begin_merge(theirs, Some(first), false, stage);
+        if let Some(err) = self.error.clone() {
+            return Err(err);
+        }
         match self.merge.as_mut() {
             Some(review) => {
                 review.queue = rest;
                 review.position = (total > 1).then_some((1, total));
                 Ok(())
             }
-            None => Err(self
-                .error
-                .clone()
-                .unwrap_or_else(|| "The merge did not start".into())),
+            None => {
+                // Auto-applied cleanly: continue with any remaining files in the queue.
+                if !rest.is_empty() {
+                    self.merge_next_in_queue(rest, (total > 1).then_some((1, total)));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -63,20 +69,27 @@ impl AppState {
         mut queue: Vec<PathBuf>,
         position: Option<(usize, usize)>,
     ) {
-        if queue.is_empty() {
-            return;
-        }
-        let path = queue.remove(0);
-        let (index, total) = position.unwrap_or((1, 1));
-        match persistence::load(&path) {
-            Ok((theirs, _)) => {
-                self.begin_merge(theirs, Some(path.clone()), false, Stage::Analysis);
-                if let Some(review) = self.merge.as_mut() {
-                    review.queue = queue;
-                    review.position = Some((index + 1, total));
+        while !queue.is_empty() {
+            let path = queue.remove(0);
+            let (index, total) = position.unwrap_or((1, 1));
+            match persistence::load(&path) {
+                Ok((theirs, _)) => {
+                    self.begin_merge(theirs, Some(path.clone()), false, Stage::Choosing);
+                    if let Some(review) = self.merge.as_mut() {
+                        review.queue = queue;
+                        review.position = Some((index + 1, total));
+                        return;
+                    }
+                    if self.error.is_some() {
+                        return;
+                    }
+                    // Auto-applied cleanly: continue to the next item in the queue.
+                }
+                Err(e) => {
+                    self.error = Some(format!("{}: {e}", path.display()));
+                    return;
                 }
             }
-            Err(e) => self.error = Some(format!("{}: {e}", path.display())),
         }
     }
 
@@ -94,7 +107,7 @@ impl AppState {
         if paths.iter().any(|p| self.is_open_drawing(p)) {
             return Err(MERGE_INTO_ITSELF.into());
         }
-        self.start_merge_queue(paths, Stage::Analysis)
+        self.start_merge_queue(paths, Stage::Choosing)
     }
 
     /// The Add to merge button: the selected drawing joins the list, and the selection clears so the

@@ -372,7 +372,7 @@ fn an_unrelated_drawing_begins_beside_ours_without_conflicts() {
             .draw(
                 &ours,
                 &format!(
-                    "return canvas.merge.begin({{from: {{path: '{}'}}}})",
+                    "return canvas.merge.begin({{from: {{path: '{}'}}, auto_apply: false}})",
                     other_path.display()
                 ),
             )
@@ -438,13 +438,12 @@ fn an_imported_copy_is_a_fork_that_merges_back_three_way_and_then_forgets_its_ba
             )
             .unwrap_or_else(|e| panic!("{engine}: begin failed: {e}"));
         assert_eq!(begun["value"]["kind"], "three-way", "{engine}: {begun}");
+        assert_eq!(begun["value"]["merged"], json!(true), "{engine}: {begun}");
         assert_eq!(
             begun["value"]["conflicts"].as_array().map(Vec::len),
             Some(0),
             "{engine}: {begun}"
         );
-        sb.draw(&copy_id, "return canvas.merge.apply({})")
-            .unwrap_or_else(|e| panic!("{engine}: apply failed: {e}"));
 
         // The record names the source, and the merged copy has let go of its base.
         let merged = sb.document(&copy_id);
@@ -469,6 +468,43 @@ fn an_imported_copy_is_a_fork_that_merges_back_three_way_and_then_forgets_its_ba
         assert!(
             left_x(&merged) > left_x(&source),
             "{engine}: ours' move is kept"
+        );
+    }
+}
+
+#[test]
+fn compare_mode_returns_conflicts_and_extra_and_does_not_force_unrelated() {
+    for engine in engines() {
+        let sb = Sandbox::new(engine);
+        let (ours, theirs_path) = three_way(&sb);
+        // Make 'left' conflict and also change paper on both sides (extra meta conflict).
+        let rev = sb.revision(&ours);
+        run(
+            &sb.service,
+            json!({"code": format!("return crtalo.open({{id: '{ours}', revision: {rev}, paper: '#aabbcc'}})")}),
+        )
+        .unwrap();
+        let mut theirs: Document =
+            serde_json::from_slice(&fs::read(&theirs_path).unwrap()).unwrap();
+        theirs.meta.paper = Some("#112233".into());
+        write_document(&theirs_path, &theirs);
+        let path = theirs_path.to_string_lossy().into_owned();
+        let begun = sb
+            .draw(
+                &ours,
+                &format!(
+                    "canvas.revise({{move: [{{ids: ['left'], by: [-20, 0]}}]}}); return canvas.merge.begin({{from: {{path: '{path}'}}, mode: 'compare'}})"
+                ),
+            )
+            .unwrap_or_else(|e| panic!("{engine}: compare begin failed: {e}"));
+        assert_eq!(begun["value"]["kind"], "three-way", "{engine}: {begun}");
+        assert_eq!(begun["value"]["merged"], json!(false), "{engine}: {begun}");
+        let conflicts = begun["value"]["conflicts"].as_array().unwrap();
+        assert!(conflicts.len() >= 2, "{engine}: spatial + meta conflict: {begun}");
+        assert!(
+            conflicts.iter().any(|c| c["non_spatial"] == json!(true)
+                && !c["extra"].as_array().unwrap().is_empty()),
+            "{engine}: meta conflict exposes extra: {begun}"
         );
     }
 }

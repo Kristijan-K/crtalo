@@ -2571,7 +2571,7 @@ impl AppState {
     /// The world bounds fit and fit-selection show: everything, or only the selection.
     fn content_world(&self, selection: bool) -> Option<[f32; 4]> {
         let selected = &self.selected;
-        geometry::content_bounds(&self.store.document, |e| {
+        geometry::content_bounds(self.drawn_document(), |e| {
             !selection || selected.contains(&e.id)
         })
     }

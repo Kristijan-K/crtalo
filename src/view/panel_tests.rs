@@ -3907,13 +3907,13 @@ fn a_conflict_shows_its_box_choice_bar_and_panel_row_and_apply_is_clickable() {
     let (_, ours, theirs) = crate::app::merge_tests::conflicting_pair();
     let mut s = state();
     s.store.document = ours;
-    s.begin_merge(theirs, None, false, crate::app::merge::Stage::Analysis);
+    s.begin_merge(theirs, None, false, crate::app::merge::Stage::Choosing);
     let mut rt = rt_sized(s, 1400.0, 900.0);
-    // The analysis card comes first, with Review and Add as separate content.
-    assert!(has(&rt, "merge-review"));
+    // The non-blocking Choosing panel comes first, with Manual merge and Place side-by-side.
+    assert!(has(&rt, "merge-choose-manual"));
     assert!(has(&rt, "merge-separate"));
-    assert!(!has(&rt, "merge-box-1"), "nothing is drawn before Review");
-    click(&mut rt, "merge-review");
+    assert!(!has(&rt, "merge-1-ours"), "action bars wait for Reviewing");
+    click(&mut rt, "merge-choose-manual");
     assert!(has(&rt, "merge-box-1"), "one conflict box");
     assert!(has(&rt, "merge-1-ours"));
     assert!(has(&rt, "merge-1-theirs"));
@@ -4035,7 +4035,9 @@ fn compare_shows_the_review_without_an_apply_path() {
     s.begin_merge(theirs, None, true, crate::app::merge::Stage::Reviewing);
     let rt = rt_sized(s, 1400.0, 900.0);
     assert!(has(&rt, "merge-panel"));
-    assert!(has(&rt, "merge-apply"));
+    assert!(!has(&rt, "merge-apply"), "compare mode hides Apply");
+    assert!(!has(&rt, "merge-1-ours"), "compare mode hides mutating choices");
+    assert!(has(&rt, "merge-bottom-cancel"), "compare mode keeps Close compare");
     assert!(rt.state.merge.as_ref().unwrap().compare);
 }
 
