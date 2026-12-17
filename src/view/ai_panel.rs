@@ -715,7 +715,7 @@ fn ask_model_dropdown(s: &AppState, p: &Palette) -> El {
             );
         }
         if total > ASK_MAX_DROPDOWN_MODELS {
-            list = list.child(small(
+            list = list.child(super::muted_wrap(
                 p,
                 format!(
                     "{} more models · keep typing to narrow the list",

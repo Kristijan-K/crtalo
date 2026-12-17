@@ -11,7 +11,7 @@ const PREVIEW: [f32; 2] = [72.0, 52.0];
 pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     let mut body = col().key("stamps-list").gap(6.0).w_full();
     if s.stamps.is_empty() {
-        body = body.child(small(
+        body = body.child(super::muted_wrap(
             p,
             "No stamps yet. Select something and press Ctrl+Alt+K.",
         ));
@@ -31,7 +31,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         .gap(p.sp(10.0).max(6.0))
         .child(small(p, "STAMPS"))
         .child(title(p, "Place a saved drawing"))
-        .child(small(p, "Click a stamp to place it where the pointer was."))
+        .child(super::muted_wrap(p, "Click a stamp to place it where the pointer was."))
         .child(super::scroll_body("stamps-scroll", body))
 }
 

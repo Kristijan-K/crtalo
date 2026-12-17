@@ -32,8 +32,8 @@ pub(super) fn drop_card(body: El, s: &AppState, p: &Palette) -> El {
         .map(crate::app::files::label)
         .unwrap_or_else(|| "this drawing".into());
     body.child(small(p, "DROPPED DRAWING"))
-        .child(title(p, name))
-        .child(small(
+        .child(title(p, name).w_full().min_w(0.0).wrap_anywhere())
+        .child(super::muted_wrap(
             p,
             "Open it in its own window, or merge it into this drawing.",
         ))

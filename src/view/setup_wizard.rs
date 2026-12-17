@@ -578,7 +578,7 @@ fn model_dropdown(wizard: &SetupWizard<'_>, p: &Palette) -> El {
             );
         }
         if total > MAX_DROPDOWN_MODELS {
-            list = list.child(small(
+            list = list.child(super::muted_wrap(
                 p,
                 format!(
                     "{} more models · keep typing to narrow the list",
@@ -1006,7 +1006,7 @@ fn field(
         .key(format!("setup-{key}-field"))
         .gap(4.0)
         .w_full()
-        .child(text(label).font(type_::SECTION).color(p.muted))
+        .child(text(label).font(p.font_section()).color(p.muted))
         .child(
             text_input(edit, type_::BODY)
                 .key(format!("setup-{key}"))

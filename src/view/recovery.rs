@@ -4,7 +4,7 @@
 //! below. Either way it shows only on a blank, untitled drawing, so recovering never
 //! overwrites work in progress — where recovery cannot run, the offer says so instead of
 //! presenting an inert Recover button.
-use super::{Palette, button, panel, small};
+use super::{Palette, button, panel};
 use crate::app::AppState;
 use rune::{El, col, row};
 
@@ -36,7 +36,7 @@ pub(super) fn offer_row(s: &AppState, p: &Palette) -> Option<El> {
         .w_full()
         .gap(12.0)
         .center_y()
-        .child(col().grow(1.0).child(small(p, message)));
+        .child(col().grow(1.0).min_w(0.0).child(super::muted_wrap(p, message)));
     if can_recover(s) {
         line = line.child(
             button(p, "Recover", true)

@@ -95,11 +95,14 @@ fn markdown_source(root: El, s: &AppState, target: &Element, w: f32, h: f32, p: 
     })
     .on_input_key(editor_key);
     root.child(scrim).child(
-        el().key("inline-text")
+        col().key("inline-text")
             .absolute(x, y)
             .size(width, (target.h * zoom).max(size * 3.0))
             .fill(fill)
             .padding(pad)
+            .scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
             .child(field),
     )
 }

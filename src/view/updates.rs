@@ -467,7 +467,7 @@ fn installing_page(
     {
         content = content.child(note(p, message.clone()));
     }
-    content = content.child(small(
+    content = content.child(note(
         p,
         "Keep working. Closing this keeps the update running.",
     ));
@@ -535,7 +535,7 @@ fn done_page(
     };
     content = content.child(note(p, "Restart Crtalo to use it."));
     if restart_windows {
-        content = content.child(small(
+        content = content.child(note(
             p,
             "Open windows keep running the old version until they restart.",
         ));

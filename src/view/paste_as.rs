@@ -3,7 +3,6 @@
 //! collected when the menu opens and passed to the same `request_paste_as` hook as every paste.
 use super::{Palette, panel, small};
 use crate::app::AppState;
-use rune::tok::type_;
 use rune::{ClipboardContent, Cursor, El, col, row, text};
 
 pub use crate::app::paste_route::{PasteAsOption, PasteAsTarget};
@@ -88,7 +87,7 @@ fn option_row(p: &Palette, option: PasteAsOption) -> El {
                     PasteAsTarget::Text => "Insert as plain text",
                     PasteAsTarget::Code => "Insert as a code card",
                 })
-                .font(type_::LABEL)
+                .font(p.font_label())
                 .color(p.muted)
                 .truncate(),
             )
@@ -113,8 +112,10 @@ fn option_row(p: &Palette, option: PasteAsOption) -> El {
             .child(
                 col()
                     .gap(1.0)
+                    .grow(1.0)
+                    .min_w(0.0)
                     .child(text(option.label).font(p.font_body()).color(p.muted))
-                    .child(small(p, option.reason)),
+                    .child(super::muted_wrap(p, option.reason)),
             )
     }
 }

@@ -4,8 +4,7 @@ use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::share_links::{LinkOp, LinkRow, date_text, last_used_text, now_ms};
 use crate::app::{AppState, Modal};
 use crate::collab::links::Lifetime;
-use rune::tok::type_;
-use rune::{Color, El, col, el, row, text, text_input};
+use rune::{Color, El, col, el, row, text};
 
 /// The overlay for the three link dialogs: a shade, and the card centred over it.
 pub(super) fn dialog(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
@@ -80,13 +79,8 @@ fn persistent_form(s: &AppState, w: f32, p: &Palette) -> El {
         .child(small(p, "PERSISTENT LINK"))
         .child(title(p, "New persistent link"))
         .child(
-            text_input(&links.label, type_::BODY)
-                .key("share-link-label")
-                .label("Name")
-                .single_line()
+            super::single_line_input(p, &links.label, "share-link-label", "Name")
                 .on_edit(|s: &mut AppState| &mut s.share_links.label)
-                .caret(p.accent, p.wash)
-                .color(p.ink)
                 .w_full()
                 .h(36.0)
                 .padding(8.0)
@@ -275,7 +269,7 @@ fn live_connections(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     }
     let mut list = col().w_full().gap(8.0);
     if links.listed && links.rows.is_empty() {
-        list = list.child(small(
+        list = list.child(super::muted_wrap(
             p,
             "No persistent links yet. Use Share → Persistent link to make one.",
         ));

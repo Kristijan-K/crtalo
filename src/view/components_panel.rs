@@ -596,10 +596,10 @@ fn masters_section(s: &AppState, p: &Palette) -> El {
             "The selection becomes a linked instance; change the master once and every instance follows.",
         ));
     } else {
-        body = body.child(small(p, "Select shapes to make a component from them."));
+        body = body.child(note(p, "Select shapes to make a component from them."));
     }
     if document.components.is_empty() {
-        body = body.child(small(
+        body = body.child(note(
             p,
             "No components yet. Make one above, or import a shared library below.",
         ));
@@ -725,7 +725,10 @@ fn master_row(
             .child(
                 text("Delete it? Instances stay as ordinary shapes.")
                     .font(p.font_label())
-                    .color(danger(p)),
+                    .color(danger(p))
+                    .w_full()
+                    .min_w(0.0)
+                    .wrap_anywhere(),
             )
             .child(
                 button(p, "Delete", true)

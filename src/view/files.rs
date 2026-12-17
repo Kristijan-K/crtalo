@@ -11,7 +11,7 @@ use crate::app::files::{
 use crate::assets::{Assets, Picture};
 use crate::shortcut_text::shortcut_label;
 use rune::tok::type_;
-use rune::{Color, El, TextEdit, col, el, row, text, text_input};
+use rune::{Color, El, TextEdit, col, el, row, text};
 use std::path::{Path, PathBuf};
 
 const SIDEBAR: f32 = 200.0;
@@ -41,6 +41,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
         .child(
             col()
                 .grow(1.0)
+                .min_w(0.0)
                 .gap(2.0)
                 .child(small(
                     p,
@@ -100,12 +101,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
 }
 
 fn field(edit: &TextEdit, key: &str, label: &str, p: &Palette) -> El {
-    text_input(edit, type_::BODY)
-        .key(key)
-        .label(label)
-        .single_line()
-        .caret(p.accent, p.wash)
-        .color(p.ink)
+    super::single_line_input(p, edit, key, label)
         .h(34.0)
         .padding(7.0)
         .radius(7.0)
@@ -568,12 +564,19 @@ fn main(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
     } else {
         let rows = d.visible();
         if !d.folder.exists() {
-            body = body.child(small(
+            body = body.child(super::muted_wrap(
                 p,
                 "This folder does not exist yet. Saving here makes it.",
             ));
         } else if let Some(error) = &d.listing_error {
-            body = body.child(text(error.clone()).font(type_::LABEL).color(error_color()));
+            body = body.child(
+                text(error.clone())
+                    .font(p.font_label())
+                    .color(error_color())
+                    .w_full()
+                    .min_w(0.0)
+                    .wrap_anywhere(),
+            );
         } else if rows.is_empty() {
             body = body.child(small(p, "No drawings or folders here."));
         }
@@ -610,14 +613,10 @@ fn external_pane(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
                 .font(p.font_heading())
                 .color(p.ink),
         )
-        .child(
-            small(
-                p,
-                "Paste a crtalo://join/... link from someone who clicked Share. Edits sync in real time over direct P2P while the file stays on the host's PC.",
-            )
-            .w_full()
-            .wrap(),
-        )
+        .child(super::muted_wrap(
+            p,
+            "Paste a crtalo://join/... link from someone who clicked Share. Edits sync in real time over direct P2P while the file stays on the host's PC.",
+        ))
         .child(
             col()
                 .w_full()
@@ -663,13 +662,18 @@ fn external_pane(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
             text("Connecting to host over peer-to-peer QUIC…")
                 .key("files-external-connecting")
                 .font(p.font_label())
-                .color(p.accent),
+                .color(p.accent)
+                .w_full()
+                .min_w(0.0)
+                .wrap_anywhere(),
         );
     } else if let Some(err) = &s.collab.external_error {
         pane = pane.child(
             text(err.clone())
                 .key("files-external-error")
-                .wrap()
+                .w_full()
+                .min_w(0.0)
+                .wrap_anywhere()
                 .font(p.font_label())
                 .color(error_color()),
         );
@@ -866,8 +870,11 @@ fn footer(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
             out = out.child(
                 text("A file with this name is already here. Choose another name to keep it.")
                     .key("files-name-taken")
-                    .font(type_::LABEL)
-                    .color(error_color()),
+                    .font(p.font_label())
+                    .color(error_color())
+                    .w_full()
+                    .min_w(0.0)
+                    .wrap_anywhere(),
             );
         }
     }
@@ -875,8 +882,10 @@ fn footer(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
         out = out.child(
             text(error.clone())
                 .key("files-error")
-                .wrap()
-                .font(type_::LABEL)
+                .w_full()
+                .min_w(0.0)
+                .wrap_anywhere()
+                .font(p.font_label())
                 .color(error_color()),
         );
     }

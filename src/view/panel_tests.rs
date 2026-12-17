@@ -4364,3 +4364,165 @@ fn template_board_bar_renders_save_template_without_compile() {
     assert!(texts.iter().any(|t| t == "Save template"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn assert_descendants_within_x(rt: &Runtime<AppState>, root_key: &str, label: &str) {
+    let root = element_by_key(rt, root_key);
+    let box_r = root.rect;
+    let prefix = format!("{}/", root.path);
+    let mut checked = 0usize;
+    for e in rt.elements() {
+        if !e.path.starts_with(&prefix) || e.rect[2] <= 0.0 || e.rect[3] <= 0.0 {
+            continue;
+        }
+        checked += 1;
+        assert!(
+            e.rect[0] >= box_r[0] - 0.5 && e.rect[0] + e.rect[2] <= box_r[0] + box_r[2] + 0.5,
+            "{label}: descendant {:?} ({:?}) {:?} overflows {root_key} {box_r:?}",
+            e.key,
+            e.text,
+            e.rect
+        );
+    }
+    assert!(checked > 0, "{label}: {root_key} had no descendants");
+}
+
+#[test]
+fn command_palette_all_tabs_stay_inside_card_without_text_overflow() {
+    use crate::app::command_palette::PaletteMode;
+    for (w, h) in [(920.0, 640.0), (1280.0, 800.0)] {
+        for scale in [1.0_f32, 1.5] {
+            for mode in [
+                PaletteMode::Commands,
+                PaletteMode::Find,
+                PaletteMode::Templates,
+                PaletteMode::Styles,
+            ] {
+                let mut s = state();
+                s.settings.interface_scale = scale;
+                s.open_command_palette();
+                s.switch_palette_mode(mode);
+                s.command_palette.template_naming = mode == PaletteMode::Templates;
+                s.command_palette.style_naming = mode == PaletteMode::Styles;
+                let rt = rt_sized(s, w, h);
+                let dialog = rect_of(&rt, "palette-dialog");
+                let label = format!("palette {mode:?} at {w}x{h} scale {scale}");
+                assert!(contained(dialog, [0.0, 0.0, w, h]), "{label}: {dialog:?}");
+                assert_descendants_within_x(&rt, "palette-dialog", &label);
+            }
+        }
+    }
+}
+
+#[test]
+fn files_external_join_link_paste_stays_inside_dialog_and_keeps_paste_button() {
+    let long_link = format!("crtalo://join/{}", "a1b2c3d4e5f6".repeat(25));
+    for (w, h) in [(920.0, 640.0), (1280.0, 800.0)] {
+        for scale in [1.0_f32, 1.5] {
+            let mut s = state();
+            s.settings.interface_scale = scale;
+            let mut rt = rt_sized(s, w, h);
+            let link = long_link.clone();
+            rt.update(move |s, tx| {
+                s.open_external_dialog(tx);
+                if let Some(d) = &mut s.files {
+                    d.external_link = rune::TextEdit::new(link);
+                }
+            });
+            rt.frame(0.02);
+            let label = format!("files external join at {w}x{h} scale {scale}");
+            let dialog = rect_of(&rt, "files-dialog");
+            assert!(contained(dialog, [0.0, 0.0, w, h]), "{label}: {dialog:?}");
+            assert!(has(&rt, "files-external-paste"), "{label}: Paste button missing");
+            assert_descendants_within_x(&rt, "files-dialog", &label);
+            assert_descendants_within_x(&rt, "files-external-pane", &label);
+        }
+    }
+}
+
+#[test]
+fn modals_banners_and_popovers_keep_text_inside_cards() {
+    use crate::app::{Modal, Popover};
+    use crate::file_lease::{Held, Holder};
+
+    for (w, h) in [(920.0, 640.0), (1280.0, 800.0)] {
+        // Confirmation / stamp modals
+        for (name, setup) in [
+            (
+                "DiscardEdits",
+                Box::new(|s: &mut AppState| {
+                    s.modal = Modal::DiscardEdits;
+                }) as Box<dyn Fn(&mut AppState)>,
+            ),
+            (
+                "CopyChoice",
+                Box::new(|s: &mut AppState| {
+                    s.modal = Modal::CopyChoice;
+                }),
+            ),
+            (
+                "ConfirmDiscard",
+                Box::new(|s: &mut AppState| {
+                    s.modal = Modal::ConfirmDiscard;
+                }),
+            ),
+            (
+                "StampName",
+                Box::new(|s: &mut AppState| {
+                    s.modal = Modal::StampName;
+                }),
+            ),
+            (
+                "StampPalette",
+                Box::new(|s: &mut AppState| {
+                    s.modal = Modal::StampPalette;
+                    s.stamp_palette_edit = vec![(
+                        rune::TextEdit::new("Very long stamp colour label that must scroll instead of pushing the swatch"),
+                        rune::TextEdit::new("#5541bf"),
+                    )];
+                }),
+            ),
+        ] {
+            let mut s = state();
+            setup(&mut s);
+            let rt = rt_sized(s, w, h);
+            assert_descendants_within_x(&rt, "modal-shade", &format!("{name} at {w}x{h}"));
+        }
+
+        // Lease banner
+        let mut s = state();
+        s.file = Some(std::path::PathBuf::from("/tmp/example-drawing.rune-canvas.json"));
+        s.lease_notice = Some(Held {
+            holder: Holder::Headless,
+            label: "AI chat".into(),
+        });
+        let rt = rt_sized(s, w, h);
+        assert_descendants_within_x(&rt, "lease-banner", &format!("lease-banner at {w}x{h}"));
+
+        // Popovers: Stamps, Components, PresentationSettings
+        for (popover, key) in [
+            (Popover::Stamps, "stamps"),
+            (Popover::Components, "components-panel"),
+            (Popover::PresentationSettings, "presentation-settings"),
+        ] {
+            let mut s = state();
+            s.popover = Some(popover);
+            let rt = rt_sized(s, w, h);
+            assert_descendants_within_x(&rt, key, &format!("{key} at {w}x{h}"));
+        }
+
+        // Inspect & Automation side panels
+        let mut s = state();
+        s.inspect.open = true;
+        let rt = rt_sized(s, w, h);
+        assert_descendants_within_x(&rt, "inspect-panel", &format!("inspect-panel at {w}x{h}"));
+
+        let mut s = state();
+        s.automation.open = true;
+        let rt = rt_sized(s, w, h);
+        assert_descendants_within_x(
+            &rt,
+            "automation-panel",
+            &format!("automation-panel at {w}x{h}"),
+        );
+    }
+}

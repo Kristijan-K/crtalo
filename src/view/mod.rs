@@ -94,7 +94,7 @@ impl Palette {
     }
 
     pub(super) fn font_body(&self) -> tok::TextStyle {
-        if self.scale >= 0.999 {
+        if (self.scale - 1.0).abs() < 0.001 {
             type_::BODY
         } else {
             tok::TextStyle::new((13.0 * self.scale).max(10.5), 400.0)
@@ -102,15 +102,23 @@ impl Palette {
     }
 
     pub(super) fn font_label(&self) -> tok::TextStyle {
-        if self.scale >= 0.999 {
+        if (self.scale - 1.0).abs() < 0.001 {
             type_::LABEL
         } else {
             tok::TextStyle::new((12.0 * self.scale).max(9.5), 500.0)
         }
     }
 
+    pub(super) fn font_section(&self) -> tok::TextStyle {
+        if (self.scale - 1.0).abs() < 0.001 {
+            type_::SECTION
+        } else {
+            tok::TextStyle::new((11.5 * self.scale).max(9.5), 600.0)
+        }
+    }
+
     pub(super) fn font_title(&self) -> tok::TextStyle {
-        if self.scale >= 0.999 {
+        if (self.scale - 1.0).abs() < 0.001 {
             type_::TITLE
         } else {
             tok::TextStyle::new((13.0 * self.scale).max(10.5), 600.0)
@@ -118,7 +126,7 @@ impl Palette {
     }
 
     pub(super) fn font_heading(&self) -> tok::TextStyle {
-        if self.scale >= 0.999 {
+        if (self.scale - 1.0).abs() < 0.001 {
             tok::TextStyle::new(18.0, 650.0)
         } else {
             tok::TextStyle::new((18.0 * self.scale).max(14.0), 650.0)
@@ -138,6 +146,39 @@ pub(super) fn ui_scale(w: f32, h: f32) -> f32 {
 
 pub(super) fn small(p: &Palette, s: impl Into<String>) -> El {
     text(s.into()).font(p.font_label()).color(p.muted)
+}
+
+/// Muted prose, hint or status line that wraps within its container (including unbroken tokens
+/// such as URLs and paths) instead of overflowing horizontally.
+pub(super) fn muted_wrap(p: &Palette, s: impl Into<String>) -> El {
+    small(p, s).w_full().min_w(0.0).wrap_anywhere()
+}
+
+/// Body prose that wraps within its container (including unbroken tokens).
+pub(super) fn body_wrap(p: &Palette, s: impl Into<String>) -> El {
+    text(s.into())
+        .font(p.font_body())
+        .color(p.ink)
+        .w_full()
+        .min_w(0.0)
+        .wrap_anywhere()
+}
+
+/// A single-line text input with `min_w(0.0)` so long pasted strings (links, paths) scroll
+/// inside the field rather than expanding flex rows past the dialog edge.
+pub(super) fn single_line_input(
+    p: &Palette,
+    edit: &rune::TextEdit,
+    key: impl Into<String>,
+    label: impl Into<String>,
+) -> El {
+    rune::text_input(edit, p.font_body())
+        .key(key.into())
+        .label(label.into())
+        .single_line()
+        .min_w(0.0)
+        .caret(p.accent, p.wash)
+        .color(p.ink)
 }
 
 pub(super) fn panel(p: &Palette) -> El {
@@ -830,7 +871,7 @@ const MENU: &[(&str, Command)] = &[
 ];
 
 fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
-    let width = p.sp(190.0).max(164.0).min((w - 16.0).max(140.0));
+    let width = p.sp(224.0).max(180.0).min((w - 16.0).max(140.0));
     let items: Vec<_> = MENU.iter().filter(|(_, cmd)| s.can(cmd)).collect();
     let row_h = p.sp(32.0).max(26.0);
     let height = (items.len() as f32 * row_h + 12.0).max(32.0);
@@ -849,13 +890,14 @@ fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
         body = body.child(
             row()
                 .key(format!("context-{label}"))
+                .w_full()
                 .px(p.sp(10.0).max(7.0))
                 .py(p.sp(7.0).max(4.0))
                 .radius(p.sp(6.0).max(4.0))
                 .role("menuitem")
                 .label(*label)
                 .focusable(true)
-                .child(text(*label).font(p.font_body()).color(p.ink))
+                .child(text(*label).font(p.font_body()).color(p.ink).truncate())
                 .on_press_tx(move |s: &mut AppState, tx| {
                     s.context_menu = None;
                     s.run(command.clone(), tx);

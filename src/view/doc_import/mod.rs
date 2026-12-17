@@ -154,6 +154,8 @@ pub(super) fn note(p: &Palette, message: impl Into<String>, warn: bool) -> El {
     text(message.into())
         .font(p.font_label())
         .color(if warn { p.accent } else { p.muted })
+        .min_w(0.0)
+        .wrap_anywhere()
 }
 
 /// "Slide 3 · Backup": a unit's name for the window.

@@ -126,7 +126,7 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
                 .wrap(),
         );
     } else if let Some(message) = &s.chart_edit.message {
-        body = body.child(small(p, message.clone()));
+        body = body.child(super::muted_wrap(p, message.clone()));
     }
     Some(panel(p).key("chart-bar").absolute(x, y).child(body))
 }
@@ -165,7 +165,14 @@ pub(super) fn editor(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
     );
     body = body.child(tabs(s, p));
     if let Some(message) = &form.message {
-        body = body.child(text(message.clone()).font(type_::LABEL).color(p.accent));
+        body = body.child(
+            text(message.clone())
+                .font(p.font_label())
+                .color(p.accent)
+                .w_full()
+                .min_w(0.0)
+                .wrap_anywhere(),
+        );
     }
     if let Some(error) = &form.error {
         body = body.child(
@@ -194,7 +201,7 @@ pub(super) fn editor(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
             Tab::Axes => axes_panel(s, e, p),
         });
     } else {
-        body = body.child(small(
+        body = body.child(super::muted_wrap(
             p,
             "The selected chart is gone. Close this and select one.",
         ));
@@ -250,7 +257,7 @@ fn data_panel(s: &AppState, e: &crate::scene::Element, p: &Palette) -> El {
     if chart::parse(e.chart.as_ref().map_or("", |c| c.text.as_str()))
         .is_ok_and(|c| c.kind == crate::chart::Kind::Plot)
     {
-        return col_body.child(small(
+        return col_body.child(super::muted_wrap(
             p,
             "A plot takes fn and point lines, not a data grid. Edit its source.",
         ));
@@ -279,7 +286,7 @@ fn data_panel(s: &AppState, e: &crate::scene::Element, p: &Palette) -> El {
             .map(|s| s.name.as_str())
             .collect::<Vec<_>>()
             .join(", ");
-        col_body = col_body.child(small(
+        col_body = col_body.child(super::muted_wrap(
             p,
             format!("A pie or donut draws one series: {used}. Not shown: {unused}."),
         ));
@@ -288,12 +295,16 @@ fn data_panel(s: &AppState, e: &crate::scene::Element, p: &Palette) -> El {
         col_body = col_body.child(
             row()
                 .key("chart-linked")
+                .w_full()
                 .gap(8.0)
                 .items_center()
-                .child(small(
-                    p,
-                    format!("Linked to table {table}. Edits change the table."),
-                ))
+                .child(
+                    super::muted_wrap(
+                        p,
+                        format!("Linked to table {table}. Edits change the table."),
+                    )
+                    .grow(1.0),
+                )
                 .child(
                     button(p, "Unlink", false)
                         .key("chart-unlink")
@@ -418,16 +429,22 @@ fn cell(s: &AppState, p: &Palette, r: usize, c: usize, value: &str) -> El {
 fn series_panel(s: &AppState, e: &crate::scene::Element, p: &Palette) -> El {
     let mut body = col().key("chart-series-panel").gap(8.0).w_full();
     let Ok(model) = s.chart_model(e) else {
-        return body.child(small(p, "The source has an error; use Source to fix it."));
+        return body.child(super::muted_wrap(
+            p,
+            "The source has an error; use Source to fix it.",
+        ));
     };
     if model.kind == crate::chart::Kind::Plot {
-        return body.child(small(
+        return body.child(super::muted_wrap(
             p,
             "A plot's functions and points are set in its source.",
         ));
     }
     if model.series.is_empty() {
-        return body.child(small(p, "No series yet. Add a column in the Data panel."));
+        return body.child(super::muted_wrap(
+            p,
+            "No series yet. Add a column in the Data panel.",
+        ));
     }
     let mut list = row().gap(6.0).items_center();
     for (index, series) in model.series.iter().enumerate() {
@@ -443,13 +460,16 @@ fn series_panel(s: &AppState, e: &crate::scene::Element, p: &Palette) -> El {
     }
     body = body.child(list);
     let Some(name) = s.chart_edit.series.clone() else {
-        return body.child(small(
+        return body.child(super::muted_wrap(
             p,
             "Choose a series to change its colour, fill, mark, dash and axis.",
         ));
     };
     let Some(index) = model.series.iter().position(|x| x.name == name) else {
-        return body.child(small(p, format!("There is no series named {name}.")));
+        return body.child(super::muted_wrap(
+            p,
+            format!("There is no series named {name}."),
+        ));
     };
     let style = model.style(&name).cloned().unwrap_or_default();
     let mut palette = row().gap(4.0).items_center();

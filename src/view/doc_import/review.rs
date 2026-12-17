@@ -62,6 +62,7 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let body = row()
         .w_full()
         .grow(1.0)
+        .min_w(0.0)
         .gap(12.0)
         .child(rail(s, p, focus.as_deref()))
         .child(centre(s, p, focus.as_deref(), width, height))
@@ -198,6 +199,7 @@ fn centre(s: &AppState, p: &Palette, focus: Option<&str>, width: f32, height: f3
     let pane_h = (height - 250.0).max(200.0);
     col()
         .grow(1.0)
+        .min_w(0.0)
         .gap(8.0)
         .child(toolbar)
         .child(compare::panes(s, p, focus, pane_w, pane_h))

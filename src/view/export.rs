@@ -221,19 +221,22 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                         )
                         .on_press(|s: &mut AppState| s.toggle_export_chrome()),
                 )
-                .child(small(
-                    p,
-                    if s.export.chrome {
-                        "1280×800, whole drawing · not a screen recording"
-                    } else {
-                        "Off: export the drawing alone"
-                    },
-                )),
+                .child(
+                    super::muted_wrap(
+                        p,
+                        if s.export.chrome {
+                            "1280×800, whole drawing · not a screen recording"
+                        } else {
+                            "Off: export the drawing alone"
+                        },
+                    )
+                    .grow(1.0),
+                ),
         );
     }
 
     if s.export.chrome {
-        body = body.child(small(
+        body = body.child(super::muted_wrap(
             p,
             "The app window shows the whole drawing. Content, crop, size and orientation do not apply.",
         ));
@@ -508,10 +511,13 @@ fn slide_time_row(s: &AppState, p: &Palette) -> El {
                 .radius(6.0)
                 .fill(p.wash),
         )
-        .child(small(
-            p,
-            "slide time s · 0.5 to 120 · blank = each scene's own",
-        ))
+        .child(
+            super::muted_wrap(
+                p,
+                "slide time s · 0.5 to 120 · blank = each scene's own",
+            )
+            .grow(1.0),
+        )
 }
 
 fn crop_key(crop: Crop) -> &'static str {
@@ -598,10 +604,13 @@ fn size_row(s: &AppState, p: &Palette) -> El {
             )
             .child(small(p, "px"));
     } else {
-        row = row.child(small(
-            p,
-            "The drawing's own proportions, longest side 1600 px",
-        ));
+        row = row.child(
+            super::muted_wrap(
+                p,
+                "The drawing's own proportions, longest side 1600 px",
+            )
+            .grow(1.0),
+        );
     }
     row
 }

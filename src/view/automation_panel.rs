@@ -280,7 +280,7 @@ fn script_section(s: &AppState, p: &Palette) -> El {
                         .on_press(|s: &mut AppState| s.run_automation_selection()),
                 ),
         )
-        .child(small(
+        .child(super::muted_wrap(
             p,
             "Ctrl+Enter runs the whole script; Enter is a newline. A run previews on the canvas first.",
         ))
@@ -326,7 +326,10 @@ fn recipes_section(s: &AppState, p: &Palette) -> El {
         .w_full();
     let visible = s.visible_recipe_ids();
     if visible.is_empty() {
-        list = list.child(small(p, "No recipes match. Clear the search to see all."));
+        list = list.child(super::muted_wrap(
+            p,
+            "No recipes match. Clear the search to see all.",
+        ));
     }
     for id in &visible {
         if let Some(def) = s.automation.recipes.iter().find(|d| &d.id == id) {
@@ -710,7 +713,10 @@ fn param_field(
             body = body.child(options);
         }
         (_, ParamState::List(_)) | (_, ParamState::Objects(_)) => {
-            body = body.child(small(p, "This parameter is edited as a list in the panel."));
+            body = body.child(super::muted_wrap(
+                p,
+                "This parameter is edited as a list in the panel.",
+            ));
         }
     }
     body
@@ -819,7 +825,7 @@ fn outcome_section(s: &AppState, p: &Palette) -> El {
                 .gap(p.sp(8.0).max(4.0))
                 .w_full()
                 .items_center()
-                .child(small(p, "Running… (the canvas stays responsive)").grow(1.0))
+                .child(super::muted_wrap(p, "Running… (the canvas stays responsive)").grow(1.0))
                 .child(
                     button(p, "Cancel", false)
                         .key("automation-cancel-run")
@@ -907,7 +913,7 @@ fn outcome_section(s: &AppState, p: &Palette) -> El {
         .w_full()
         .child(small(p, "CONSOLE"));
     if s.automation.console.is_empty() {
-        console = console.child(small(
+        console = console.child(super::muted_wrap(
             p,
             "Nothing yet — Run leaves its console.log lines here.",
         ));

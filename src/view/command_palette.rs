@@ -7,8 +7,7 @@ use crate::app::AppState;
 use crate::app::command_palette::PaletteMode;
 use crate::app::style_ui::StyleRowKind;
 use crate::shortcut_text::shortcut_label;
-use rune::tok::type_;
-use rune::{Color, El, TextEdit, col, el, row, text, text_input};
+use rune::{Color, El, TextEdit, col, el, row, text};
 
 pub(super) fn palette(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let width = 640.0_f32.min((w - 24.0).max(280.0));
@@ -73,13 +72,14 @@ pub(super) fn palette(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     if let Some(status) = &s.command_palette.status {
         card = card.child(
             text(status.clone())
-                .font(type_::LABEL)
+                .font(p.font_label())
                 .color(p.accent)
                 .w_full()
-                .wrap(),
+                .min_w(0.0)
+                .wrap_anywhere(),
         );
     }
-    card = card.child(small(
+    card = card.child(super::muted_wrap(
         p,
         &*shortcut_label("↑↓ navigate · Enter run · Tab switch · Esc close · Ctrl+F find"),
     ));
@@ -107,17 +107,11 @@ fn field(
     placeholder: &'static str,
     on_edit: fn(&mut AppState) -> &mut TextEdit,
 ) -> El {
-    text_input(edit, type_::BODY)
-        .key(key)
-        .label(label)
-        .single_line()
+    super::single_line_input(p, edit, key, label)
         .autofocus()
         .on_edit(on_edit)
         .placeholder(placeholder, p.muted)
-        .caret(p.accent, p.wash)
-        .color(p.ink)
         .grow(1.0)
-        .min_w(0.0)
         .h(38.0)
         .padding(8.0)
         .radius(8.0)
@@ -187,7 +181,7 @@ fn commands(s: &AppState, p: &Palette, h: f32) -> El {
                 text(entry.action.title.clone())
                     .font(p.font_body())
                     .color(if disabled { p.muted } else { p.ink })
-                    .max_lines(1),
+                    .truncate(),
             )
             .child(el().grow(1.0));
         if let Some(reason) = &entry.reason {
@@ -284,7 +278,7 @@ fn find(s: &AppState, p: &Palette, h: f32) -> El {
                 text(hit.snippet.clone())
                     .font(p.font_body())
                     .color(p.ink)
-                    .max_lines(1),
+                    .truncate(),
             )
             .child(el().grow(1.0))
             .child(small(p, hit.field.label()));
@@ -363,7 +357,7 @@ fn find(s: &AppState, p: &Palette, h: f32) -> El {
                         .on_press(|s: &mut AppState| s.toggle_whole_word()),
                 ),
         )
-        .child(small(p, counts))
+        .child(super::muted_wrap(p, counts))
         .child(list_box(h, p, to - from, 36.0, list))
         .child(
             row()
@@ -399,7 +393,7 @@ fn find(s: &AppState, p: &Palette, h: f32) -> El {
                         .on_press(|s: &mut AppState| s.replace_all_hits()),
                 ),
         )
-        .child(small(
+        .child(super::muted_wrap(
             p,
             &*shortcut_label("Tab switches Find / Replace. Replace all is one undo; locked text and AI-owned text are skipped."),
         ))
@@ -430,11 +424,11 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
         } else {
             entry.sub.clone()
         };
-        let name_line = row().w_full().items_center().gap(6.0).child(
+        let name_line = row().w_full().min_w(0.0).items_center().gap(6.0).child(
             text(entry.title.clone())
                 .font(p.font_body())
                 .color(if disabled { p.muted } else { p.ink })
-                .max_lines(1),
+                .truncate(),
         );
         let mut line = row()
             .key(format!("palette-template-{}", index))
@@ -456,8 +450,9 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                 col()
                     .gap(1.0)
                     .grow(1.0)
+                    .min_w(0.0)
                     .child(name_line)
-                    .child(small(p, sub).max_lines(1)),
+                    .child(small(p, sub).truncate()),
             );
         if let Some(reason) = &entry.reason {
             line = line.child(small(p, reason.clone()).truncate());
@@ -474,7 +469,7 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
         .w_full()
         .gap(8.0)
         .child(title(p, "Templates"))
-        .child(small(
+        .child(super::muted_wrap(
             p,
             "Templates are reusable canvases. Enter starts a new drawing; Alt+I pastes into the current one; Alt+E edits the board.",
         ))
@@ -490,7 +485,7 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
         );
     if s.command_palette.template_naming {
         out = out
-            .child(small(p, "Name the new template. Its blank board opens next:").wrap())
+            .child(super::muted_wrap(p, "Name the new template. Its blank board opens next:"))
             .child(
                 row()
                     .key("palette-template-naming")
@@ -512,7 +507,7 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                     ),
             );
     }
-    out = out.child(small(
+    out = out.child(super::muted_wrap(
         p,
         "Enter new drawing · Alt+I paste · Alt+E edit board · Alt+D duplicate · Alt+Delete twice to delete",
     ));
@@ -540,11 +535,11 @@ fn styles(s: &AppState, p: &Palette, h: f32) -> El {
         } else {
             entry.sub.clone()
         };
-        let mut name_line = row().w_full().items_center().gap(6.0).child(
+        let mut name_line = row().w_full().min_w(0.0).items_center().gap(6.0).child(
             text(entry.title.clone())
                 .font(p.font_body())
                 .color(p.ink)
-                .max_lines(1),
+                .truncate(),
         );
         if entry.is_default {
             name_line = name_line.child(small(p, "default"));
@@ -572,8 +567,9 @@ fn styles(s: &AppState, p: &Palette, h: f32) -> El {
                 col()
                     .gap(1.0)
                     .grow(1.0)
+                    .min_w(0.0)
                     .child(name_line)
-                    .child(small(p, sub).max_lines(1)),
+                    .child(small(p, sub).truncate()),
             )
             .on_press_tx(move |s: &mut AppState, tx| {
                 s.command_palette.selected = index;
@@ -585,7 +581,7 @@ fn styles(s: &AppState, p: &Palette, h: f32) -> El {
         .w_full()
         .gap(8.0)
         .child(title(p, "Styles"))
-        .child(small(
+        .child(super::muted_wrap(
             p,
             "A style is a guide the AI reads before it draws. Enter asks AI with that style chosen.",
         ))
@@ -599,7 +595,7 @@ fn styles(s: &AppState, p: &Palette, h: f32) -> El {
         ));
     if s.command_palette.style_naming {
         out = out
-            .child(small(p, "Name the new style. Its board opens next."))
+            .child(super::muted_wrap(p, "Name the new style. Its board opens next."))
             .child(
                 row()
                     .key("palette-style-naming")
@@ -621,7 +617,7 @@ fn styles(s: &AppState, p: &Palette, h: f32) -> El {
                     ),
             );
     }
-    out = out.child(small(
+    out = out.child(super::muted_wrap(
         p,
         "Alt+S set default · Alt+E edit board · Alt+D duplicate · Alt+Delete twice to delete",
     ));
