@@ -35,8 +35,21 @@ impl Rels {
             .and_then(|r| r.target.as_deref())
     }
 
-    /// Target part of the first relationship of `kind`, in document order is not guaranteed,
-    /// so callers should prefer `target_of` with an explicit ID.
+    /// Every resolved internal target of `kind`, sorted for deterministic preloading.
+    pub fn targets_of_kind(&self, kind: &str) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .by_id
+            .values()
+            .filter(|r| r.kind == kind)
+            .filter_map(|r| r.target.clone())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// The single resolved target of `kind`. Ambiguous (several distinct targets) returns `None`
+    /// rather than picking one arbitrarily.
     pub fn first_target_of_kind(&self, kind: &str) -> Option<&str> {
         let mut found: Option<&str> = None;
         for rel in self.by_id.values().filter(|r| r.kind == kind) {

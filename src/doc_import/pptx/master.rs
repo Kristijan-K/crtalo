@@ -177,19 +177,28 @@ pub fn levels(style: Option<roxmltree::Node<'_, '_>>, scheme: &Scheme) -> Vec<Le
 pub fn level_from_ppr(ppr: roxmltree::Node<'_, '_>, scheme: &Scheme) -> LevelDefaults {
     let mut d = LevelDefaults { align: ppr.attribute("algn").map(str::to_string), ..Default::default() };
     if let Some(def) = xml::child(ppr, NS_A, "defRPr") {
-        d.size_pt = def
-            .attribute("sz")
-            .and_then(|v| v.parse::<f64>().ok())
-            .map(|hundredths| hundredths / 100.0);
-        d.bold = def.attribute("b").map(|v| v == "1" || v == "true");
-        d.italic = def.attribute("i").map(|v| v == "1" || v == "true");
-        d.latin = xml::child(def, NS_A, "latin")
-            .and_then(|l| l.attribute("typeface"))
-            .filter(|t| !t.is_empty())
-            .map(str::to_string);
-        d.color = xml::child(def, NS_A, "solidFill")
-            .and_then(|f| f.children().find(roxmltree::Node::is_element))
-            .and_then(|c| color::resolve(c, scheme));
+        d = LevelDefaults { align: d.align, ..rpr_defaults(def, scheme) };
     }
     d
+}
+
+/// Run properties from an `a:rPr` or `a:defRPr` element: size, emphasis, colour and Latin font.
+/// Theme references (`+mj-lt`, `+mn-lt`) are kept as written and resolved by the caller.
+pub fn rpr_defaults(rpr: roxmltree::Node<'_, '_>, scheme: &Scheme) -> LevelDefaults {
+    LevelDefaults {
+        size_pt: rpr
+            .attribute("sz")
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|hundredths| hundredths / 100.0),
+        bold: rpr.attribute("b").map(|v| v == "1" || v == "true"),
+        italic: rpr.attribute("i").map(|v| v == "1" || v == "true"),
+        latin: xml::child(rpr, NS_A, "latin")
+            .and_then(|l| l.attribute("typeface"))
+            .filter(|t| !t.is_empty())
+            .map(str::to_string),
+        color: xml::child(rpr, NS_A, "solidFill")
+            .and_then(|f| f.children().find(roxmltree::Node::is_element))
+            .and_then(|c| color::resolve(c, scheme)),
+        align: None,
+    }
 }

@@ -5,12 +5,17 @@
 //! imports from `crate::`. The shared core adapts `PartSource` to its bounded OPC
 //! reader and maps this module's IR onto `UnitIR`.
 
+pub mod charts;
 pub mod color;
 pub mod error;
+pub mod ir;
 pub mod master;
 pub mod package;
 pub mod part;
 pub mod rels;
+pub mod shapes;
+pub mod tables;
+pub mod text;
 pub mod theme;
 pub mod transform;
 pub mod xml;

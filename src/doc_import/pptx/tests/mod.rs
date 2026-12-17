@@ -12,6 +12,7 @@ use super::xml;
 
 mod color_theme;
 mod master;
+mod shapes;
 mod transform;
 
 #[derive(Default)]
