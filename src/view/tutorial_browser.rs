@@ -643,22 +643,29 @@ fn steps(
     let close = actions.close;
     let glyph = glyph(t);
 
+    let mut header = row()
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .child(
+            button(p, "‹ Back", false)
+                .key("tutorial-back")
+                .on_press(move |s: &mut AppState| back(s)),
+        )
+        .child(el().grow(1.0));
+    if t.id == "open-save-start" {
+        header = header.child(
+            button(p, "Guide me", true)
+                .key("tutorial-guide-files")
+                .on_press(AppState::start_files_tour),
+        );
+    }
     card = card.child(
-        row()
-            .w_full()
-            .center_y()
-            .gap(8.0)
-            .child(
-                button(p, "‹ Back", false)
-                    .key("tutorial-back")
-                    .on_press(move |s: &mut AppState| back(s)),
-            )
-            .child(el().grow(1.0))
-            .child(
-                button(p, "Close", false)
-                    .key("tutorial-close")
-                    .on_press(move |s: &mut AppState| close(s)),
-            ),
+        header.child(
+            button(p, "Close", false)
+                .key("tutorial-close")
+                .on_press(move |s: &mut AppState| close(s)),
+        ),
     );
     card = card.child(
         col()

@@ -6138,8 +6138,70 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 }
 
 #[test]
+fn files_guide_runs_from_the_library_without_touching_the_drawing() {
+    for sidebar in [false, true] {
+        let mut s = state();
+        s.guide.testing = false;
+        s.guide.tour_completed = false;
+        if sidebar {
+            let mut drawing = s.store.document.clone();
+            drawing.elements.push(rect_at("existing", 100.0, 100.0));
+            assert!(s.commit(drawing));
+        }
+        if s.images_open != sidebar {
+            s.toggle_images();
+        }
+        let before = s.store.document.clone();
+        let revision = s.store.revision;
+        s.open_tutorial_library();
+        s.select_tutorial("open-save-start");
+        let mut rt = rt_for(s);
+        rt.frame(0.016);
+        press_key(&mut rt, "tutorial-guide-files");
+        assert_eq!(rt.state.modal, Modal::None);
+        assert!(rt.state.tutorials.demo.is_none());
+        rt.update(|s, _| s.guide_back());
+        for key in [
+            "chrome-brand",
+            "image-open",
+            "image-pill-1",
+            if sidebar {
+                "image-row-1"
+            } else {
+                "images-toggle"
+            },
+            if sidebar {
+                "image-close-1"
+            } else {
+                "image-pill-1"
+            },
+            "file-menu-trigger",
+        ] {
+            rt.frame(0.016);
+            let spot = rect_on_screen(&rt, "guide-spotlight-0");
+            assert!(overlaps(spot, rect_on_screen(&rt, key)), "missing {key}");
+            assert!(!overlaps(spot, rect_on_screen(&rt, "guide-card")));
+            press_key(&mut rt, "guide-next");
+        }
+        assert!(rt.state.guide.tour.is_none());
+        assert!(!rt.state.guide.tour_completed);
+        assert_eq!(rt.state.images_open, sidebar);
+        assert_eq!(rt.state.image_count(), 1);
+        assert_eq!(rt.state.active_image(), 0);
+        assert_eq!(rt.state.store.document, before);
+        assert_eq!(rt.state.store.revision, revision);
+    }
+}
+
+#[test]
 fn every_named_tour_control_is_laid_out_by_the_real_window() {
-    let rt = tour_runtime((1500.0, 800.0));
+    let mut rt = tour_runtime((1500.0, 800.0));
+    rt.update(|s, _| {
+        if !s.images_open {
+            s.toggle_images();
+        }
+    });
+    rt.frame(0.016);
     for step in super::guide::STEPS {
         for key in step.targets {
             assert!(on_screen(&rt, key), "{key} is a real control in the window");

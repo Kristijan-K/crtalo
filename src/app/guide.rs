@@ -39,6 +39,14 @@ pub struct Step {
     pub requirement: Requirement,
 }
 
+// The Files tutorial starts here and shares the final stops of the welcome tour.
+const FILE_BAR: Step = Step {
+    title: "One bar for your drawings",
+    body: "File shares the bar with numbered drawings. The name below belongs to the active canvas.",
+    targets: &["chrome-brand"],
+    requirement: Requirement::None,
+};
+
 pub const STEPS: &[Step] = &[
     Step {
         title: "Draw with Pen",
@@ -94,9 +102,34 @@ pub const STEPS: &[Step] = &[
         targets: &["help"],
         requirement: Requirement::None,
     },
+    FILE_BAR,
+    Step {
+        title: "Open another drawing",
+        body: "Click + or press Ctrl+O to open another drawing here. Each drawing keeps its edits, undo history and zoom.",
+        targets: &["image-open"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Switch by number",
+        body: "Click a number or press Ctrl+1–9 to jump. Ctrl+Tab goes forward and Ctrl+Shift+Tab goes back.",
+        targets: &["image-pill-1"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Browse by thumbnail",
+        body: "Use the sidebar button beside File to show or hide Open images. Pick a thumbnail to switch without saving.",
+        targets: &["image-row-1", "images-toggle"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Keep unsaved edits",
+        body: "A dot means unsaved edits. Close with × in the sidebar or Ctrl+W, then choose Save, Discard or Cancel.",
+        targets: &["image-close-1", "image-pill-1"],
+        requirement: Requirement::None,
+    },
     Step {
         title: "Save & export",
-        body: "Use File to save drawings or export PNG, SVG, PDF, and replay videos.",
+        body: "Ctrl+S saves the active drawing. Use File to save as or export PNG, SVG, PDF and replay videos.",
         targets: &["file-menu-trigger"],
         requirement: Requirement::None,
     },
@@ -105,6 +138,7 @@ pub const STEPS: &[Step] = &[
 /// The tour's place: which step, which ones were tried, and the revision each started from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tour {
+    pub first: usize,
     pub step: usize,
     done: [bool; STEPS.len()],
     entry_revision: [u64; STEPS.len()],
@@ -114,6 +148,7 @@ pub struct Tour {
 impl Tour {
     fn new(revision: u64, elements: usize) -> Self {
         let mut tour = Self {
+            first: 0,
             step: 0,
             done: [false; STEPS.len()],
             entry_revision: [u64::MAX; STEPS.len()],
@@ -474,21 +509,41 @@ impl AppState {
         ));
     }
 
+    pub fn start_files_tour(&mut self) {
+        self.close_tutorial_library();
+        self.start_tour();
+        let first = STEPS
+            .iter()
+            .position(|step| step.targets == FILE_BAR.targets)
+            .expect("File bar starts the files tutorial");
+        if let Some(tour) = self.guide.tour.as_mut() {
+            tour.first = first;
+            tour.step = first;
+            tour.enter(
+                first,
+                self.store.revision,
+                self.store.document.elements.len(),
+            );
+        }
+    }
+
     pub fn skip_tour(&mut self) {
-        if self.guide.tour.take().is_some() {
+        if self.guide.tour.take().is_some_and(|tour| tour.first == 0) {
             self.guide.save();
         }
     }
 
     pub fn finish_tour(&mut self) {
-        self.guide.tour = None;
+        if self.guide.tour.take().is_some_and(|tour| tour.first != 0) {
+            return;
+        }
         self.guide.tour_completed = true;
         self.guide.save();
     }
 
     pub fn guide_back(&mut self) {
         if let Some(tour) = self.guide.tour.as_mut()
-            && tour.step > 0
+            && tour.step > tour.first
         {
             tour.step -= 1;
         }
@@ -755,8 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tour_is_ten_short_steps_over_real_controls() {
-        assert_eq!(STEPS.len(), 10);
+    fn the_tour_has_short_steps_over_real_controls() {
         let targets: Vec<&str> = STEPS
             .iter()
             .flat_map(|step| step.targets.iter().copied())
@@ -774,6 +828,12 @@ mod tests {
             "share-toggle",
             "settings",
             "help",
+            "chrome-brand",
+            "image-open",
+            "images-toggle",
+            "image-pill-1",
+            "image-row-1",
+            "image-close-1",
             "file-menu-trigger",
         ] {
             assert!(targets.contains(&key), "{key} is part of the tour");

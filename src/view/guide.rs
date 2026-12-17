@@ -28,7 +28,7 @@ pub(super) fn welcome(_s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .label("Welcome to Crtalo")
         .child(title(p, "Welcome to Crtalo"))
         .child(
-            text("Sketch, diagram, and annotate — all stored locally.")
+            text("Sketch, diagram and annotate locally. Open several drawings and switch by number in the File bar.")
                 .font(type_::BODY)
                 .color(p.ink)
                 .w_full()
@@ -135,7 +135,12 @@ pub(super) fn tour(
     let Some(step) = s.guide.current_step() else {
         return root;
     };
-    let spotlights = spotlight_rects(step.targets, cx);
+    // The sidebar is optional. Follow it if the reader opens it, without changing
+    // their workspace. Use the bar while a conditional control is still laying out.
+    let mut spotlights = spotlight_rects(step.targets, cx);
+    if spotlights.is_empty() && step.targets.iter().any(|key| key.starts_with("image")) {
+        spotlights = spotlight_rects(&["chrome-brand"], cx);
+    }
     let bounds = union(&spotlights);
 
     // Every step dims and blurs the rest of the window the same way. Hands-on steps keep a bit
@@ -221,7 +226,7 @@ pub(super) fn tour(
     let done = tour.is_done(index);
 
     let mut dots = row().gap(4.0).items_center();
-    for i in 0..count {
+    for i in tour.first..count {
         dots = dots.child(
             el().w(if i == index { 14.0 } else { 6.0 })
                 .h(6.0)
@@ -234,7 +239,10 @@ pub(super) fn tour(
         .gap(8.0)
         .items_center()
         .w_full()
-        .child(small(p, format!("STEP {} OF {}", index + 1, count)))
+        .child(small(
+            p,
+            format!("STEP {} OF {}", index + 1 - tour.first, count - tour.first),
+        ))
         .child(el().grow(1.0))
         .child(dots);
 
@@ -246,7 +254,7 @@ pub(super) fn tour(
     };
 
     let mut back = button(p, "Back", false).key("guide-back");
-    if index > 0 {
+    if index > tour.first {
         back = back.on_press(|s: &mut AppState| s.guide_back());
     } else {
         back = back.opacity(0.4).focusable(false);
