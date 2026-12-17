@@ -9,11 +9,12 @@
 //! - Nothing here can isolate a subtree of the page: the whole page is painted.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::child::{self, End, Spec};
 use super::protocol::{Clip, Target};
+use super::sandbox;
 use super::{MAX_LONG_EDGE_PX, MAX_PIXELS, MAX_PNG_BYTES};
 
 pub(crate) const PDFTOCAIRO: &str = "pdftocairo";
@@ -63,8 +64,8 @@ pub(crate) struct Probed {
 }
 
 /// `poppler pdftocairo <version>`, from one `pdftocairo -v` call.
-pub(crate) fn version(deadline: Duration) -> Result<String, BackendError> {
-    let version_text = tool_text(PDFTOCAIRO, &["-v"], deadline)?;
+pub(crate) fn version(deadline: Duration, scratch: &Path) -> Result<String, BackendError> {
+    let version_text = tool_text(PDFTOCAIRO, &["-v"], deadline, scratch)?;
     let version = version_text
         .split_whitespace()
         .skip_while(|word| *word != "version")
@@ -75,10 +76,10 @@ pub(crate) fn version(deadline: Duration) -> Result<String, BackendError> {
     Ok(format!("poppler pdftocairo {version}"))
 }
 
-pub(crate) fn probe(deadline: Duration) -> Result<Probed, BackendError> {
-    require_tool(PDFINFO, deadline)?;
-    let renderer = version(deadline)?;
-    let help = tool_text(PDFTOCAIRO, &["-h"], deadline)?;
+pub(crate) fn probe(deadline: Duration, scratch: &Path) -> Result<Probed, BackendError> {
+    require_tool(PDFINFO, deadline, scratch)?;
+    let renderer = version(deadline, scratch)?;
+    let help = tool_text(PDFTOCAIRO, &["-h"], deadline, scratch)?;
     let mut features = Vec::new();
     let mut missing = Vec::new();
     for (name, needle) in REQUIRED_FEATURES {
@@ -111,10 +112,17 @@ pub(crate) fn page_info(
     input: &Path,
     page: u32,
     deadline: Duration,
+    scratch: &Path,
 ) -> Result<PageInfo, BackendError> {
     let page_arg = page.to_string();
-    let count_text =
-        tool_text_args(PDFINFO, &[input.as_os_str().to_owned()], deadline).map_err(unreadable)?;
+    let count_text = tool_text_args(
+        PDFINFO,
+        &[input.as_os_str().to_owned()],
+        deadline,
+        Some(input),
+        scratch,
+    )
+    .map_err(unreadable)?;
     let pages = page_count(&count_text)
         .ok_or_else(|| BackendError::new(code::BAD_INPUT, "pdfinfo reported no page count"))?;
     if page == 0 || page > pages {
@@ -130,7 +138,8 @@ pub(crate) fn page_info(
         OsString::from(&page_arg),
         input.as_os_str().to_owned(),
     ];
-    let text = tool_text_args(PDFINFO, &args, deadline).map_err(unreadable)?;
+    let text =
+        tool_text_args(PDFINFO, &args, deadline, Some(input), scratch).map_err(unreadable)?;
     parse_pdfinfo(&text, page)
 }
 
@@ -222,7 +231,7 @@ pub(crate) struct Rasterised {
     pub scale: f64,
 }
 
-pub(crate) fn render(job: &Render<'_>) -> Result<Rasterised, BackendError> {
+pub(crate) fn render(job: &Render<'_>, scratch: &Path) -> Result<Rasterised, BackendError> {
     if job.target == Target::Isolated {
         return Err(BackendError::new(
             code::UNSUPPORTED_TARGET,
@@ -232,7 +241,7 @@ pub(crate) fn render(job: &Render<'_>) -> Result<Rasterised, BackendError> {
     if job.long_edge_px == 0 || job.long_edge_px > MAX_LONG_EDGE_PX {
         return Err(BackendError::new(code::BAD_INPUT, "long edge out of range"));
     }
-    let info = page_info(job.input, job.page, job.deadline)?;
+    let info = page_info(job.input, job.page, job.deadline, scratch)?;
     let longest = info.width_pt.max(info.height_pt);
     let scale = f64::from(job.long_edge_px) / longest;
     let full_w = (info.width_pt * scale).ceil() as u64;
@@ -249,7 +258,8 @@ pub(crate) fn render(job: &Render<'_>) -> Result<Rasterised, BackendError> {
             ));
         }
     }
-    let prefix = job.out.with_extension("").into_os_string();
+    let prefix = scratch.join(format!("render-{}", uuid::Uuid::new_v4().simple()));
+    let temp_png = prefix.with_extension("png");
     let mut args: Vec<OsString> = vec![
         "-png".into(),
         "-singlefile".into(),
@@ -275,22 +285,63 @@ pub(crate) fn render(job: &Render<'_>) -> Result<Rasterised, BackendError> {
         }
     }
     args.push(job.input.as_os_str().to_owned());
-    args.push(prefix);
+    args.push(prefix.as_os_str().to_owned());
 
-    let outcome = run_tool(PDFTOCAIRO, args, job.deadline, 4096);
+    let outcome = run_tool(
+        PDFTOCAIRO,
+        args,
+        job.deadline,
+        4096,
+        Some(job.input),
+        scratch,
+    );
     let result = match outcome {
-        Ok(_) => check_png(job.out),
+        Ok(_) => check_png(&temp_png),
         Err(e) => Err(e),
     };
     if let Err(e) = result {
-        let _ = std::fs::remove_file(job.out);
+        let _ = std::fs::remove_file(&temp_png);
         return Err(e);
     }
+    let renderer = match version(job.deadline, scratch) {
+        Ok(renderer) => renderer,
+        Err(e) => {
+            let _ = std::fs::remove_file(&temp_png);
+            return Err(e);
+        }
+    };
+    if let Err(e) = copy_new_file(&temp_png, job.out) {
+        let _ = std::fs::remove_file(&temp_png);
+        return Err(e);
+    }
+    let _ = std::fs::remove_file(&temp_png);
     Ok(Rasterised {
-        renderer: version(job.deadline)?,
+        renderer,
         page_pt: [info.width_pt, info.height_pt],
         scale,
     })
+}
+
+/// Copies the confined tool's scratch output into the host-owned output path without replacing
+/// an existing file.
+fn copy_new_file(source: &Path, destination: &Path) -> Result<(), BackendError> {
+    let copied = (|| -> std::io::Result<()> {
+        let mut input = std::fs::File::open(source)?;
+        let mut output = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(destination)?;
+        std::io::copy(&mut input, &mut output)?;
+        Ok(())
+    })();
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(destination);
+        return Err(BackendError::new(
+            code::RENDER_FAILED,
+            format!("cannot write rendered output: {e}"),
+        ));
+    }
+    Ok(())
 }
 
 /// Confirms the file is one PNG within the byte and pixel budgets; returns its size.
@@ -330,38 +381,99 @@ pub(crate) fn check_png(path: &Path) -> Result<(u32, u32), BackendError> {
     Ok((w, h))
 }
 
-fn require_tool(program: &str, deadline: Duration) -> Result<(), BackendError> {
-    tool_text(program, &["-v"], deadline).map(|_| ())
+fn require_tool(program: &str, deadline: Duration, scratch: &Path) -> Result<(), BackendError> {
+    tool_text(program, &["-v"], deadline, scratch).map(|_| ())
 }
 
-fn tool_text(program: &str, args: &[&str], deadline: Duration) -> Result<String, BackendError> {
+fn tool_text(
+    program: &str,
+    args: &[&str],
+    deadline: Duration,
+    scratch: &Path,
+) -> Result<String, BackendError> {
     let owned: Vec<OsString> = args.iter().map(OsString::from).collect();
-    tool_text_args(program, &owned, deadline)
+    tool_text_args(program, &owned, deadline, None, scratch)
 }
 
 fn tool_text_args(
     program: &str,
     args: &[OsString],
     deadline: Duration,
+    input: Option<&Path>,
+    scratch: &Path,
 ) -> Result<String, BackendError> {
-    let out = run_tool(program, args.to_vec(), deadline, 64 * 1024)?;
+    let out = run_tool(program, args.to_vec(), deadline, 64 * 1024, input, scratch)?;
     // pdftocairo and pdfinfo print some help and version text on stderr; read both streams.
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stderr));
     Ok(text)
 }
 
-/// Runs a backend tool with a deadline. Non-zero exit is `BACKEND_FAILED` with the stderr head.
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Resolves a tool through the helper's PATH to an absolute path, which is then the only
+/// executable the sandbox grants.
+fn resolve_tool(program: &str) -> Result<PathBuf, BackendError> {
+    let missing =
+        || BackendError::new(code::BACKEND_MISSING, format!("{program} is not installed"));
+    let path = Path::new(program);
+    if path.is_absolute() {
+        return is_executable_file(path)
+            .then(|| path.to_path_buf())
+            .ok_or_else(missing);
+    }
+    let search = std::env::var_os("PATH").unwrap_or_else(|| OsString::from("/usr/bin:/bin"));
+    for dir in std::env::split_paths(&search) {
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join(program);
+        if is_executable_file(&candidate) {
+            return Ok(candidate);
+        }
+    }
+    Err(missing())
+}
+
+/// Runs a backend tool with a deadline inside the sandbox. Non-zero exit is `BACKEND_FAILED`
+/// with the stderr head.
 fn run_tool(
     program: &str,
     args: Vec<OsString>,
     deadline: Duration,
     max_stdout: usize,
+    input: Option<&Path>,
+    scratch: &Path,
 ) -> Result<child::Output, BackendError> {
+    let resolved = resolve_tool(program)?;
+    let policy = sandbox::tool_policy(&resolved, scratch, input);
+    let confinement = sandbox::prepare(&policy).map_err(|reason| {
+        BackendError::new(
+            code::BACKEND_UNUSABLE,
+            format!("Poppler sandbox is not available: {reason}"),
+        )
+    })?;
     let spec = Spec {
-        program: program.into(),
+        program: resolved,
         args,
-        envs: Vec::new(),
+        envs: sandbox::confined_env(scratch),
+        env_clear: true,
+        confinement: Some(confinement),
         stdin: Vec::new(),
         deadline,
         grace: Duration::from_secs(2),

@@ -26,6 +26,16 @@ fn helper_entry() {
     std::process::exit(super::helper::helper_main());
 }
 
+/// Re-enters this test binary as the confined sandbox canary. Runs only when the canary env is
+/// set; a normal test run passes it as a no-op.
+#[test]
+fn sandbox_canary_entry() {
+    if std::env::var_os(super::sandbox::canary::CANARY_TEST_ENV).is_none() {
+        return;
+    }
+    std::process::exit(super::sandbox::canary::canary_main());
+}
+
 fn real_helper(extra_envs: &[(&str, &str)]) -> HelperCommand {
     let mut envs = vec![(OsString::from(HELPER_ENV), OsString::from("1"))];
     envs.extend(
@@ -449,6 +459,174 @@ fn fake_unusable_input_is_refused_before_spawning() {
         host.render(&request(&dir, 1, 100), None),
         Err(Fault::Rejected { .. })
     ));
+}
+
+// ---------- sandbox_* : confinement of helper/backend processes ----------
+
+#[test]
+fn sandbox_binary_helper_command_uses_the_hidden_arg() {
+    let command = super::binary_helper_command().expect("helper command");
+    assert_eq!(command.program, crate::process::this_program().unwrap());
+    assert_eq!(
+        command.args,
+        vec![OsString::from(super::helper::HELPER_ARG)]
+    );
+    assert!(command.envs.is_empty());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sandbox_canary_passes_under_real_confinement() {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let scratch = Scratch::new("canary-ok");
+    let work = scratch.path().join("work");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&work)
+        .expect("work dir");
+    let invocation = super::sandbox::canary::Invocation {
+        program: std::env::current_exe().expect("test binary"),
+        args: [
+            "--exact",
+            "doc_import::render_host::tests::sandbox_canary_entry",
+            "--nocapture",
+            "--test-threads=1",
+        ]
+        .iter()
+        .map(OsString::from)
+        .collect(),
+        envs: vec![(
+            OsString::from(super::sandbox::canary::CANARY_TEST_ENV),
+            OsString::from("1"),
+        )],
+    };
+    super::sandbox::canary::run(&invocation, &work, Duration::from_secs(10))
+        .expect("the real sandbox passes its canary");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sandbox_noop_is_rejected_by_the_canary() {
+    let scratch = Scratch::new("noop");
+    let input = write_pdf(scratch.path());
+    let host = host_with(
+        real_helper(&[("CRTALO_TEST_SANDBOX_NOOP", "1")]),
+        scratch.path(),
+    );
+    match host.probe(None) {
+        Err(Fault::Unavailable { reason }) => {
+            assert!(reason.contains("self-check"), "{reason}");
+        }
+        other => panic!("expected Unavailable from broken sandbox, got {other:?}"),
+    }
+    match host.render(&request(&input, 1, 100), None) {
+        Err(Fault::Unavailable { reason }) => {
+            assert!(reason.contains("self-check"), "{reason}");
+        }
+        other => panic!("expected Unavailable on render, got {other:?}"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sandbox_unavailable_fails_closed_for_probe_and_render() {
+    let scratch = Scratch::new("sandbox-off");
+    let input = write_pdf(scratch.path());
+    let host = host_with(
+        real_helper(&[("CRTALO_TEST_SANDBOX_UNAVAILABLE", "1")]),
+        scratch.path(),
+    );
+    match host.probe(None) {
+        Err(Fault::Unavailable { reason }) => assert!(reason.contains("sandbox"), "{reason}"),
+        other => panic!("expected Unavailable, got {other:?}"),
+    }
+    match host.render(&request(&input, 1, 100), None) {
+        Err(Fault::Unavailable { reason }) => assert!(reason.contains("sandbox"), "{reason}"),
+        other => panic!("expected Unavailable on render, got {other:?}"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn sandbox_child_gets_scrubbed_env_and_cannot_escape_scratch() {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let scratch = Scratch::new("child");
+    let work = scratch.path().join("work");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&work)
+        .expect("work dir");
+    let forbidden = scratch.path().join("forbidden.txt");
+    std::fs::write(&forbidden, b"secret").expect("forbidden file");
+
+    let shell = std::fs::canonicalize("/bin/sh").expect("shell path");
+    let policy = super::sandbox::tool_policy(&shell, &work, None);
+    let confinement = super::sandbox::prepare(&policy).expect("confinement");
+    let script = r#"
+printf 'HOME=%s\nPATH=%s\nXDG=%s\n' "$HOME" "$PATH" "$XDG_CACHE_HOME"
+for name in USER CARGO_HOME CARGO_MANIFEST_DIR; do
+  eval "if [ \"\${$name+x}\" = x ]; then echo INHERITED:$name; exit 5; fi"
+done
+printf allowed > "$1" || exit 6
+if read line < "$2"; then echo LEAKED; exit 3; fi
+if printf escaped > "$2.escape"; then echo ESCAPED; exit 4; fi
+exit 0
+"#;
+    let spec = super::child::Spec {
+        program: shell,
+        args: vec![
+            OsString::from("-c"),
+            OsString::from(script),
+            OsString::from("sh"),
+            work.join("allowed").into_os_string(),
+            forbidden.as_os_str().to_owned(),
+        ],
+        envs: super::sandbox::confined_env(&work),
+        env_clear: true,
+        confinement: Some(confinement),
+        stdin: Vec::new(),
+        deadline: Duration::from_secs(5),
+        grace: Duration::from_secs(1),
+        max_stdout: 16 * 1024,
+        max_stderr: 16 * 1024,
+    };
+    let output = super::child::run(spec, None).expect("confined shell runs");
+    match output.end {
+        super::child::End::Exited(exit) if exit.success() => {}
+        other => panic!(
+            "confined shell failed: {other:?}\nstdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains(&format!("HOME={}", work.display())),
+        "{stdout}"
+    );
+    assert!(stdout.contains("PATH=/usr/bin:/bin"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("XDG={}", work.display())),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("INHERITED"), "{stdout}");
+    assert!(!stdout.contains("LEAKED"), "{stdout}");
+    assert!(!stdout.contains("ESCAPED"), "{stdout}");
+    assert_eq!(
+        std::fs::read(work.join("allowed")).unwrap_or_else(|e| panic!("allowed write: {e}")),
+        b"allowed"
+    );
+    assert!(!scratch.path().join("forbidden.txt.escape").exists());
+}
+
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn sandbox_unavailable_off_linux_fails_closed() {
+    let scratch = Scratch::new("off-linux");
+    let host = host_with(real_helper(&[]), scratch.path());
+    assert!(matches!(host.probe(None), Err(Fault::Unavailable { .. })));
 }
 
 // ---------- poppler_* : the real helper and the real Poppler tools ----------
