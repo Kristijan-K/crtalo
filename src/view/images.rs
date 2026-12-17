@@ -57,10 +57,24 @@ fn control(key: impl Into<String>, label: impl Into<String>, p: &Palette) -> El 
         .help(label)
 }
 
-fn dot() -> El {
-    el().size(7.0, 7.0)
+/// The amber of an unsaved mark: light on dark chrome and dark on light chrome, so it reads
+/// against the panel and wash of every theme.
+fn unsaved_colour(p: &Palette) -> Color {
+    rune::color::hex(if p.dark { "#ffb459" } else { "#a45500" }).unwrap()
+}
+
+/// An unsaved dot on a pill. The active pill is filled with the accent, so its dot takes the
+/// panel colour the pill's number already uses; an inactive pill sits on the panel and carries
+/// the amber unsaved colour.
+fn pill_dot_colour(active: bool, p: &Palette) -> Color {
+    if active { p.panel } else { unsaved_colour(p) }
+}
+
+fn dot(colour: Color) -> El {
+    el().test_id("image-unsaved-dot")
+        .size(7.0, 7.0)
         .radius(4.0)
-        .fill(rune::color::hex("#e58609").unwrap())
+        .fill(colour)
 }
 
 fn visible(count: usize, active: usize, slots: usize) -> std::ops::Range<usize> {
@@ -154,7 +168,7 @@ pub(super) fn brand(s: &AppState, w: f32, p: &Palette) -> El {
         )
         .on_press(move |s: &mut AppState| s.switch_image(i));
         if dirty {
-            pill = pill.child(dot().absolute(step - 6., 0.));
+            pill = pill.child(dot(pill_dot_colour(active, p)).absolute(step - 6., 0.));
         }
         line = line.child(pill);
     }
@@ -223,13 +237,12 @@ pub(super) fn sidebar(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .border(1., p.border),
         };
         let status = if dirty {
-            row().items_center().gap(5.).child(dot()).child(
-                text("Unsaved").font(p.font_label()).color(if p.dark {
-                    rune::color::hex("#ffb459").unwrap()
-                } else {
-                    rune::color::hex("#a45500").unwrap()
-                }),
-            )
+            let unsaved = unsaved_colour(p);
+            row()
+                .items_center()
+                .gap(5.)
+                .child(dot(unsaved))
+                .child(text("Unsaved").font(p.font_label()).color(unsaved))
         } else if s.image_path(i).is_none() {
             small(p, "New")
         } else {
@@ -359,6 +372,14 @@ pub(super) fn sidebar(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::themes::{Catalogue, Roots, ThemeChoice, Themes};
+
+    fn contrast(a: Color, b: Color) -> f32 {
+        let (a, b) = (a.luminance() + 0.05, b.luminance() + 0.05);
+        a.max(b) / a.min(b)
+    }
+
     #[test]
     fn shortcut_window_follows_the_active_image() {
         for n in 1..40 {
@@ -370,6 +391,86 @@ mod tests {
                     assert!(range.end <= n);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn unsaved_dots_contrast_with_their_surface_on_every_bundled_theme() {
+        for entry in Catalogue::load(&Roots::none()).entries() {
+            let p = Palette::from_chrome(&entry.chrome);
+            let amber = unsaved_colour(&p);
+            let active = pill_dot_colour(true, &p);
+            let inactive = pill_dot_colour(false, &p);
+            assert!(
+                contrast(active, p.accent) >= 3.0,
+                "{}: active pill dot {} on accent {} is {:.2}:1",
+                entry.name,
+                active.hex(),
+                p.accent.hex(),
+                contrast(active, p.accent)
+            );
+            assert!(
+                contrast(inactive, p.panel) >= 4.5,
+                "{}: inactive pill dot {} on panel {} is {:.2}:1",
+                entry.name,
+                inactive.hex(),
+                p.panel.hex(),
+                contrast(inactive, p.panel)
+            );
+            assert!(
+                contrast(amber, p.panel) >= 4.5,
+                "{}: drawer dot {} on panel {} is {:.2}:1",
+                entry.name,
+                amber.hex(),
+                p.panel.hex(),
+                contrast(amber, p.panel)
+            );
+            assert!(
+                contrast(amber, p.wash) >= 3.0,
+                "{}: drawer dot {} on active row wash {} is {:.2}:1",
+                entry.name,
+                amber.hex(),
+                p.wash.hex(),
+                contrast(amber, p.wash)
+            );
+        }
+    }
+
+    #[test]
+    fn the_window_draws_the_theme_readable_dot_on_the_pill_and_in_the_drawer() {
+        for slug in ["matte-black", "crtalo-light"] {
+            let mut s = crate::app::tests::state();
+            s.insert("rect");
+            s.images_open = true;
+            s.snapshot_only = false;
+            s.themes = Themes::load(Roots::none(), ThemeChoice::Named(slug.to_owned()));
+            let rt = crate::app::tests::rt_for(s);
+            let catalogue = Catalogue::load(&Roots::none());
+            let entry = catalogue.get(slug).expect("a bundled theme");
+            let p = Palette::from_chrome(&entry.chrome);
+            let dots: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| e.test_id.as_deref() == Some("image-unsaved-dot"))
+                .collect();
+            assert_eq!(dots.len(), 2, "{slug}: one pill dot and one drawer dot");
+            let pill = dots
+                .iter()
+                .find(|e| e.rect[1] < 100.0)
+                .unwrap_or_else(|| panic!("{slug}: no dot in the brand strip"));
+            let drawer = dots
+                .iter()
+                .find(|e| e.rect[1] >= 100.0)
+                .unwrap_or_else(|| panic!("{slug}: no dot in the open images drawer"));
+            assert_eq!(
+                pill.fill, p.panel,
+                "{slug}: active pill dot uses the panel ink"
+            );
+            assert_eq!(
+                drawer.fill,
+                unsaved_colour(&p),
+                "{slug}: drawer dot uses the unsaved amber"
+            );
         }
     }
 }
