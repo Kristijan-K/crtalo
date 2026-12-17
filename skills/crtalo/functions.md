@@ -52,7 +52,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
-| `script` | service | `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze` | see each function's section | see each function's section |
+| `script` | service | `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze` | see each function's section | see each function's section |
 
 ## canvas: drawing tools
 
@@ -690,7 +690,7 @@ canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ 
 
 Start a drawing, or continue one by id (size then resizes its page).
 
-- Arguments: `accept_external` (boolean), `brief` (string), `external_digest` (string), `file` (string), `folder` (string), `id` (string), `live` (boolean), `mode` (string), `paper` (string), `revision` (integer), `scope` (value), `size` (array), `theme` (string), `title` (string), `wait` (boolean), `window` (string)
+- Arguments: `accept_external` (boolean), `brief` (string), `external_digest` (string), `file` (string), `folder` (string), `id` (string), `live` (boolean), `mode` (string), `paper` (string), `revision` (integer), `scope` (value), `size` (array), `style` (string), `theme` (string), `title` (string), `wait` (boolean), `window` (string)
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -844,6 +844,42 @@ Read one reference file of the Crtalo skill, such as hand-drawing.md, diagrams.m
 
 ```js
 return crtalo.skill('hand-drawing.md')
+```
+
+### `crtalo.style`
+
+The Markdown of one style, by slug: crtalo.style('default') or crtalo.style({slug}). Read it before drawing when the request names a style or the default look applies; the request wins where it differs.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.style('default')
+```
+
+### `crtalo.styles.list`
+
+The styles, default first and then the person's by name, each with its summary and whether it is compiled or stale.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.styles.list()
+```
+
+### `crtalo.styles.compile`
+
+Compiles a person's style board into its style.md (the rules pass, and the AI pass when a service agent is set). Refuses default.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.styles.compile({ slug: 'example', ai: false })
 ```
 
 ### `crtalo.workspace.begin`

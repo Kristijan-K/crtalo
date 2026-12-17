@@ -309,6 +309,12 @@ const EXAMPLES: &[(&str, &str)] = &[
         "return crtalo.stamp_add({ id: '<drawing>', ids: ['left'], name: 'Box' })",
     ),
     ("crtalo.skill", "return crtalo.skill('hand-drawing.md')"),
+    ("crtalo.style", "return crtalo.style('default')"),
+    ("crtalo.styles.list", "return crtalo.styles.list()"),
+    (
+        "crtalo.styles.compile",
+        "return crtalo.styles.compile({ slug: 'example', ai: false })",
+    ),
     (
         "crtalo.workspace.begin",
         "const d = crtalo.open({ title: 'Workspace', size: [800, 600] }); return crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] })",

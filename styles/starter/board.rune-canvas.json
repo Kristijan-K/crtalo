@@ -1,0 +1,873 @@
+{
+  "version": 2,
+  "meta": {
+    "title": "Starter",
+    "grid_size": 16
+  },
+  "viewport": {
+    "pan_x": 0,
+    "pan_y": 0,
+    "zoom": 1
+  },
+  "elements": [
+    {
+      "id": "title",
+      "kind": "text",
+      "x": 40,
+      "y": 24,
+      "w": 900,
+      "h": 50,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 40,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Style board"
+    },
+    {
+      "id": "subtitle",
+      "kind": "text",
+      "x": 40,
+      "y": 80,
+      "w": 900,
+      "h": 28,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 18,
+        "text_color": "#495057"
+      },
+      "label": "Draw one example per section, pin it with a note, then Save & compile."
+    },
+    {
+      "id": "ai-note",
+      "kind": "sticky",
+      "x": 1000,
+      "y": 24,
+      "w": 260,
+      "h": 110,
+      "style": {
+        "stroke": "#f08c00",
+        "fill": "#fff3bf",
+        "stroke_width": 1,
+        "corner_radius": 4,
+        "roughness": 0
+      },
+      "label": "Write what the style is for and what the AI should avoid. Each sticky becomes a line under Notes for AI."
+    },
+    {
+      "id": "s1-section",
+      "kind": "rect",
+      "x": 40,
+      "y": 160,
+      "w": 320,
+      "h": 250,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "s1-heading",
+      "kind": "text",
+      "x": 56,
+      "y": 172,
+      "w": 288,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Lines"
+    },
+    {
+      "id": "s1-pin",
+      "kind": "ellipse",
+      "x": 56,
+      "y": 266,
+      "w": 28,
+      "h": 28,
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "text_color": "#ffffff",
+        "font_size": 14
+      },
+      "label": "1",
+      "pin": true,
+      "group": "pin-1"
+    },
+    {
+      "id": "s1-note",
+      "kind": "text",
+      "x": 56,
+      "y": 366,
+      "w": 288,
+      "h": 28,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 15,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Describe the example: what it shows and when to use it.",
+      "group": "pin-1"
+    },
+    {
+      "id": "s1-example",
+      "kind": "freehand",
+      "x": 80,
+      "y": 245,
+      "w": 220,
+      "h": 80,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 5,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "brush": "ink",
+      "hand": "sketch",
+      "points": [
+        [
+          220,
+          40
+        ],
+        [
+          211.62674857624154,
+          55.3073372946036
+        ],
+        [
+          187.78174593052023,
+          68.2842712474619
+        ],
+        [
+          152.09517756015987,
+          76.9551813004515
+        ],
+        [
+          110,
+          80
+        ],
+        [
+          67.90482243984013,
+          76.9551813004515
+        ],
+        [
+          32.218254069479784,
+          68.2842712474619
+        ],
+        [
+          8.373251423758461,
+          55.3073372946036
+        ],
+        [
+          0,
+          40
+        ],
+        [
+          8.373251423758447,
+          24.6926627053964
+        ],
+        [
+          32.218254069479755,
+          11.715728752538098
+        ],
+        [
+          67.90482243984007,
+          3.044818699548557
+        ],
+        [
+          109.99999999999997,
+          0
+        ],
+        [
+          152.0951775601599,
+          3.0448186995485287
+        ],
+        [
+          187.78174593052017,
+          11.715728752538098
+        ],
+        [
+          211.62674857624154,
+          24.6926627053964
+        ],
+        [
+          220,
+          40
+        ]
+      ]
+    },
+    {
+      "id": "s2-section",
+      "kind": "rect",
+      "x": 390,
+      "y": 160,
+      "w": 320,
+      "h": 250,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "s2-heading",
+      "kind": "text",
+      "x": 406,
+      "y": 172,
+      "w": 288,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Colour"
+    },
+    {
+      "id": "s2-pin",
+      "kind": "ellipse",
+      "x": 406,
+      "y": 266,
+      "w": 28,
+      "h": 28,
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "text_color": "#ffffff",
+        "font_size": 14
+      },
+      "label": "2",
+      "pin": true,
+      "group": "pin-2"
+    },
+    {
+      "id": "s2-note",
+      "kind": "text",
+      "x": 406,
+      "y": 366,
+      "w": 288,
+      "h": 28,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 15,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Describe the example: what it shows and when to use it.",
+      "group": "pin-2"
+    },
+    {
+      "id": "s2-example",
+      "kind": "rect",
+      "x": 500,
+      "y": 250,
+      "w": 160,
+      "h": 80,
+      "style": {
+        "stroke": "#e8590c",
+        "fill": "#ffd8a8",
+        "stroke_width": 3,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "label": "Swatch"
+    },
+    {
+      "id": "s3-section",
+      "kind": "rect",
+      "x": 740,
+      "y": 160,
+      "w": 320,
+      "h": 250,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "s3-heading",
+      "kind": "text",
+      "x": 756,
+      "y": 172,
+      "w": 288,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Shapes"
+    },
+    {
+      "id": "s3-pin",
+      "kind": "ellipse",
+      "x": 756,
+      "y": 266,
+      "w": 28,
+      "h": 28,
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "text_color": "#ffffff",
+        "font_size": 14
+      },
+      "label": "3",
+      "pin": true,
+      "group": "pin-3"
+    },
+    {
+      "id": "s3-note",
+      "kind": "text",
+      "x": 756,
+      "y": 366,
+      "w": 288,
+      "h": 28,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 15,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Describe the example: what it shows and when to use it.",
+      "group": "pin-3"
+    },
+    {
+      "id": "s3-example",
+      "kind": "ellipse",
+      "x": 850,
+      "y": 250,
+      "w": 160,
+      "h": 80,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 3,
+        "corner_radius": 12,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "s4-section",
+      "kind": "rect",
+      "x": 40,
+      "y": 440,
+      "w": 320,
+      "h": 250,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "s4-heading",
+      "kind": "text",
+      "x": 56,
+      "y": 452,
+      "w": 288,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Words"
+    },
+    {
+      "id": "s4-pin",
+      "kind": "ellipse",
+      "x": 56,
+      "y": 546,
+      "w": 28,
+      "h": 28,
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "text_color": "#ffffff",
+        "font_size": 14
+      },
+      "label": "4",
+      "pin": true,
+      "group": "pin-4"
+    },
+    {
+      "id": "s4-note",
+      "kind": "text",
+      "x": 56,
+      "y": 646,
+      "w": 288,
+      "h": 28,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 15,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Describe the example: what it shows and when to use it.",
+      "group": "pin-4"
+    },
+    {
+      "id": "s4-example",
+      "kind": "text",
+      "x": 100,
+      "y": 530,
+      "w": 240,
+      "h": 50,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 36,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Title sample"
+    },
+    {
+      "id": "s5-section",
+      "kind": "rect",
+      "x": 390,
+      "y": 440,
+      "w": 320,
+      "h": 250,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "s5-heading",
+      "kind": "text",
+      "x": 406,
+      "y": 452,
+      "w": 288,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Diagrams"
+    },
+    {
+      "id": "s5-pin",
+      "kind": "ellipse",
+      "x": 406,
+      "y": 546,
+      "w": 28,
+      "h": 28,
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "text_color": "#ffffff",
+        "font_size": 14
+      },
+      "label": "5",
+      "pin": true,
+      "group": "pin-5"
+    },
+    {
+      "id": "s5-note",
+      "kind": "text",
+      "x": 406,
+      "y": 646,
+      "w": 288,
+      "h": 28,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 15,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Describe the example: what it shows and when to use it.",
+      "group": "pin-5"
+    },
+    {
+      "id": "s5-box-a",
+      "kind": "rect",
+      "x": 440,
+      "y": 520,
+      "w": 100,
+      "h": 50,
+      "style": {
+        "stroke": "#1971c2",
+        "fill": "#d0ebff",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "label": "Client"
+    },
+    {
+      "id": "s5-box-b",
+      "kind": "rect",
+      "x": 590,
+      "y": 520,
+      "w": 100,
+      "h": 50,
+      "style": {
+        "stroke": "#9c36b5",
+        "fill": "#f3d9fa",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "label": "API"
+    },
+    {
+      "id": "s5-arrow",
+      "kind": "arrow",
+      "x": 540,
+      "y": 545,
+      "w": 50,
+      "h": 0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "arrow_end": "arrow"
+      },
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          50,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "s6-section",
+      "kind": "rect",
+      "x": 740,
+      "y": 440,
+      "w": 320,
+      "h": 250,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "s6-heading",
+      "kind": "text",
+      "x": 756,
+      "y": 452,
+      "w": 288,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Composition"
+    },
+    {
+      "id": "s6-pin",
+      "kind": "ellipse",
+      "x": 756,
+      "y": 546,
+      "w": 28,
+      "h": 28,
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "text_color": "#ffffff",
+        "font_size": 14
+      },
+      "label": "6",
+      "pin": true,
+      "group": "pin-6"
+    },
+    {
+      "id": "s6-note",
+      "kind": "text",
+      "x": 756,
+      "y": 646,
+      "w": 288,
+      "h": 28,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 15,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Describe the example: what it shows and when to use it.",
+      "group": "pin-6"
+    },
+    {
+      "id": "s6-example",
+      "kind": "rect",
+      "x": 800,
+      "y": 520,
+      "w": 200,
+      "h": 110,
+      "style": {
+        "stroke": "#868e96",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "dash": "dashed"
+      }
+    },
+    {
+      "id": "do",
+      "kind": "rect",
+      "x": 40,
+      "y": 700,
+      "w": 780,
+      "h": 150,
+      "style": {
+        "stroke": "#2f9e44",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 10,
+        "roughness": 0
+      },
+      "label": "Do"
+    },
+    {
+      "id": "do-example",
+      "kind": "freehand",
+      "x": 60,
+      "y": 745.1498750416592,
+      "w": 139.94762749582117,
+      "h": 35.81020488219258,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 5,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "brush": "ink",
+      "hand": "sketch",
+      "points": [
+        [
+          0,
+          29.850124958340757
+        ],
+        [
+          1.984523164937272,
+          22.75736607815338
+        ],
+        [
+          7.825568882829856,
+          16.066771320852922
+        ],
+        [
+          17.191945995545893,
+          10.15770183738448
+        ],
+        [
+          29.552574721607584,
+          5.365205778409859
+        ],
+        [
+          44.206599231298966,
+          1.96102084241204
+        ],
+        [
+          60.323126636076,
+          0.1381665683401252
+        ],
+        [
+          76.98833916527792,
+          0
+        ],
+        [
+          93.25730823853894,
+          1.5543552732626722
+        ],
+        [
+          108.2075725417009,
+          4.7130994153758365
+        ],
+        [
+          120.9914421938621,
+          9.297129542849916
+        ],
+        [
+          130.88406332467247,
+          15.0465281134924
+        ],
+        [
+          137.32451776853082,
+          21.635300423077524
+        ],
+        [
+          139.94762749582117,
+          28.689858720837606
+        ],
+        [
+          138.60466044888693,
+          35.81020488219258
+        ]
+      ]
+    },
+    {
+      "id": "do-text",
+      "kind": "text",
+      "x": 260,
+      "y": 760,
+      "w": 540,
+      "h": 30,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 18,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Long confident curves that meet end to start."
+    },
+    {
+      "id": "dont",
+      "kind": "rect",
+      "x": 860,
+      "y": 700,
+      "w": 780,
+      "h": 150,
+      "style": {
+        "stroke": "#e03131",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 10,
+        "roughness": 0
+      },
+      "label": "Don't"
+    },
+    {
+      "id": "dont-text",
+      "kind": "text",
+      "x": 900,
+      "y": 760,
+      "w": 700,
+      "h": 30,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 18,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Endless single-loop outlines, dead-straight runs on organic things."
+    },
+    {
+      "id": "dont-text-2",
+      "kind": "text",
+      "x": 900,
+      "y": 800,
+      "w": 700,
+      "h": 30,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 16,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Solid fills that hide the ink, and labels nobody asked for."
+    }
+  ]
+}
