@@ -36,6 +36,7 @@ pub mod jobs;
 pub mod lower;
 pub mod opc;
 pub mod origin;
+pub mod extensions;
 pub mod pdf;
 pub mod plan;
 pub mod publish;
