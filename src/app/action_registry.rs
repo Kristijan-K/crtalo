@@ -121,6 +121,7 @@ pub enum UiAction {
     SaveAsSharedTemplate,
     NewStyle,
     OpenStyles,
+    SetDefaultStyle,
     DuplicateStyle,
     EditStyleBoard,
     DeleteStyle,
@@ -1102,6 +1103,14 @@ pub fn builtin_actions() -> Vec<Action> {
             U(UiAction::OpenStyles),
         ),
         Action::plain(
+            "canvas.style-default",
+            "Set default style",
+            "Styles",
+            "style default set choose make ask agent ai use",
+            None,
+            U(UiAction::SetDefaultStyle),
+        ),
+        Action::plain(
             "canvas.style-duplicate",
             "Duplicate style",
             "Styles",
@@ -1567,7 +1576,10 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
                 Ok(())
             }
         }
-        UiAction::NewStyle | UiAction::OpenStyles | UiAction::DuplicateStyle => {
+        UiAction::NewStyle
+        | UiAction::OpenStyles
+        | UiAction::DuplicateStyle
+        | UiAction::SetDefaultStyle => {
             if busy_modal {
                 Err("Close the current dialog first".into())
             } else {
@@ -1990,6 +2002,7 @@ fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::SaveAsTemplate => s.open_save_template_mode(),
         UiAction::NewStyle => s.run_style_command(super::style_ui::StyleCommand::New),
         UiAction::OpenStyles => s.run_style_command(super::style_ui::StyleCommand::Open),
+        UiAction::SetDefaultStyle => s.run_style_command(super::style_ui::StyleCommand::SetDefault),
         UiAction::DuplicateStyle => s.run_style_command(super::style_ui::StyleCommand::Duplicate),
         UiAction::EditStyleBoard => s.run_style_command(super::style_ui::StyleCommand::Edit),
         UiAction::DeleteStyle => s.run_style_command(super::style_ui::StyleCommand::Delete),

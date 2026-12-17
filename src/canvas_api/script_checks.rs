@@ -578,10 +578,13 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
         }
         "recipes.list" => "The saved script recipes, by name.",
         "style" => {
-            "The Markdown of one style, by slug: crtalo.style('default') or crtalo.style({slug}). Read it before drawing when the request names a style or the default look applies; the request wins where it differs."
+            "The Markdown of one style: crtalo.style() for the default style the person chose (the built-in one unless they set another), or crtalo.style({slug}). Read it before drawing when the request names a style or the default look applies; the request wins where it differs."
         }
         "styles.list" => {
-            "The styles, default first and then the person's by name, each with its summary and whether it is compiled or stale."
+            "The styles, default first and then the person's by name, each with its summary, whether it is compiled or stale, and whether it is the default; the answer also names the default's slug."
+        }
+        "styles.set_default" => {
+            "Makes a style the default that Ask AI and agents read when no style is named, kept in the styles folder's settings.json. Answers {default, name}. Only when the person asks to make a style their default. Refuses unknown slugs, and 'default' puts the built-in style back."
         }
         "styles.compile" => {
             "Compiles a person's style board into its style.md (the rules pass, and the AI pass when a service agent is set). Refuses default."

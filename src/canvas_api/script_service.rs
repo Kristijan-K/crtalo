@@ -93,15 +93,18 @@ mod payload_tests {
     }
 }
 
-/// `crtalo.style(slug)` or `crtalo.style({slug})`: one style's Markdown. A read, so every run may call it.
+/// `crtalo.style()`, `crtalo.style(slug)` or `crtalo.style({slug})`: one style's Markdown. With no argument it is the
+/// default style the person chose (the built-in one unless they set another). A read, so every run may call it.
 pub(crate) fn style(args: &Value) -> Result<Value, String> {
-    const USAGE: &str =
-        "crtalo.style takes a slug: crtalo.style('default') or crtalo.style({slug})";
+    const USAGE: &str = "crtalo.style takes a slug or nothing: crtalo.style() for the default style, crtalo.style('blueprint') or crtalo.style({slug})";
+    let default = crate::styles::default_slug();
     let slug = match args {
+        Value::Null => default.as_str(),
         Value::String(slug) => slug.as_str(),
-        Value::Object(map) if map.keys().all(|key| key == "slug") => {
-            map.get("slug").and_then(Value::as_str).ok_or(USAGE)?
-        }
+        Value::Object(map) if map.keys().all(|key| key == "slug") => match map.get("slug") {
+            None => default.as_str(),
+            Some(slug) => slug.as_str().ok_or(USAGE)?,
+        },
         _ => return Err(USAGE.into()),
     };
     let style = crate::styles::read(slug)?;
@@ -110,16 +113,17 @@ pub(crate) fn style(args: &Value) -> Result<Value, String> {
         "name": style.name,
         "builtin": style.builtin,
         "markdown": style.markdown,
+        "is_default": slug == default,
     }))
 }
 
-/// `crtalo.styles.list()`: the styles, default first. Takes no arguments.
+/// `crtalo.styles.list()`: the styles, default first, and the slug of the default style. Takes no arguments.
 pub(crate) fn styles_list(args: &Value) -> Result<Value, String> {
     let none = args.is_null() || args.as_object().is_some_and(serde_json::Map::is_empty);
     if !none {
         return Err("crtalo.styles.list takes no arguments".into());
     }
-    Ok(json!({"styles": crate::styles::list()}))
+    Ok(json!({"styles": crate::styles::list(), "default": crate::styles::default_slug()}))
 }
 
 /// `crtalo.skill(file)` or `crtalo.skill({file})`: one reference file of the crtalo skill.
@@ -157,6 +161,7 @@ mod tests {
             "preview.discard",
             "styles.create",
             "styles.open",
+            "styles.set_default",
         ] {
             let message = refusal(name, false).unwrap_or_else(|| panic!("{name} allowed"));
             assert!(message.contains("own script call without id"), "{message}");

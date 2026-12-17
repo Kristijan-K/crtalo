@@ -27,7 +27,7 @@ pub struct AiPanel {
     pub ask_picker_open: bool,
     /// The filter typed into the Ask panel's model picker.
     pub ask_search: TextEdit,
-    /// The style chosen for this ask: a slug, or None for Default. Reset for each new ask.
+    /// The style chosen for this ask, by slug. A new ask starts with the default style the person chose.
     pub ask_style: Option<String>,
     /// Whether the Style picker is expanded.
     pub style_picker_open: bool,
@@ -77,7 +77,7 @@ impl AppState {
         self.ai_panel.ask_model = self.effective_model();
         self.ai_panel.ask_picker_open = false;
         self.ai_panel.ask_search = TextEdit::new("");
-        self.ai_panel.ask_style = None;
+        self.ai_panel.ask_style = Some(crate::styles::default_slug());
         self.ai_panel.style_picker_open = false;
         self.ai_panel.styles = crate::styles::list();
         self.prompt.focused = true;

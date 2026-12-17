@@ -45,6 +45,8 @@ pub struct StyleRow {
     pub title: String,
     pub sub: String,
     pub badge: Option<&'static str>,
+    /// The default style: drawn with a `default` badge beside the other badge.
+    pub is_default: bool,
 }
 
 impl AppState {
@@ -76,6 +78,7 @@ impl AppState {
                     } else {
                         None
                     },
+                    is_default: style.is_default,
                 });
             }
         }
@@ -85,6 +88,7 @@ impl AppState {
                 title: "New style…".into(),
                 sub: "Starts from the starter board and opens it".into(),
                 badge: None,
+                is_default: false,
             });
         }
         rows
@@ -159,11 +163,11 @@ impl AppState {
         self.status = note;
     }
 
-    /// Opens Ask AI with a style chosen. Default is what a new ask starts with anyway.
+    /// Opens Ask AI with a style chosen. A new ask starts with the default style, so this changes it to the row's.
     pub(crate) fn open_ask_with_style(&mut self, slug: &str) {
         self.close_command_palette();
         self.show_prompt();
-        self.ai_panel.ask_style = (slug != DEFAULT).then(|| slug.to_owned());
+        self.ai_panel.ask_style = Some(slug.to_owned());
     }
 
     /// Alt+E, Alt+D and Alt+Delete in Styles mode. True when the key was taken.
@@ -191,6 +195,10 @@ impl AppState {
             }
             Some('d') => {
                 self.style_duplicate_selected();
+                true
+            }
+            Some('s') => {
+                self.style_set_default_selected();
                 true
             }
             _ => false,
@@ -239,6 +247,26 @@ impl AppState {
                 self.close_command_palette();
                 self.open_recent(path);
                 self.status = "Opened the style board".into();
+            }
+            Err(error) => self.command_palette.status = Some(error),
+        }
+    }
+
+    /// Alt+S in Styles mode: makes the selected style the default. On the default already it says so.
+    fn style_set_default_selected(&mut self) {
+        let Some((slug, title)) = self.selected_slug("press Alt+S") else {
+            return;
+        };
+        if slug == styles::default_slug() {
+            self.command_palette.status = Some(format!("{title} is already the default style"));
+            return;
+        }
+        match styles::set_default(&slug) {
+            Ok(()) => {
+                self.command_palette.styles = styles::list();
+                self.command_palette.status = Some(format!(
+                    "{title} is now the default style. Ask AI and agents use it unless another style is named."
+                ));
             }
             Err(error) => self.command_palette.status = Some(error),
         }
@@ -305,6 +333,11 @@ impl AppState {
         match command {
             StyleCommand::New => self.open_new_style_mode(),
             StyleCommand::Open => self.open_styles_mode(),
+            StyleCommand::SetDefault => {
+                self.open_styles_mode();
+                self.command_palette.status =
+                    Some("Pick a style, then press Alt+S to make it the default".into());
+            }
             StyleCommand::Duplicate => {
                 let slug = self
                     .style_bar
@@ -427,9 +460,9 @@ impl AppState {
         self.ai_panel.style_picker_open = !self.ai_panel.style_picker_open;
     }
 
-    /// Picks the style for this ask only; Default is None.
+    /// Picks the style for this ask only. The built-in Default is picked by its slug `default` like any other.
     pub fn pick_ask_style(&mut self, slug: &str) {
-        self.ai_panel.ask_style = (slug != DEFAULT).then(|| slug.to_owned());
+        self.ai_panel.ask_style = Some(slug.to_owned());
         self.ai_panel.style_picker_open = false;
     }
 }
@@ -439,6 +472,7 @@ impl AppState {
 pub enum StyleCommand {
     New,
     Open,
+    SetDefault,
     Duplicate,
     Edit,
     Delete,

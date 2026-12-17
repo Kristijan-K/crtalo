@@ -17,11 +17,12 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Style picker in Ask AI.** The prompt lists Default and your styles. The chosen style is named in the prompt, and the agent reads it before drawing.
 - **Style functions for agents.** `crtalo.styles.list`, `crtalo.style` (also in drawing runs), `crtalo.styles.compile`, and `crtalo.open({style})`, whose answer names the style and the call that reads it.
 - **Making a style over MCP.** `crtalo.styles.create({name, from})` makes a style and opens its board as a drawing to draw on, and `crtalo.styles.open({slug})` reopens a person's board. The board's exports go to the style's `export` folder, and the crtalo skill's `styles.md` walks an agent through draw, export, approval and compile.
+- **Default style.** Pick the style Ask AI and agents read when no style is named: Alt+S in Styles mode, the palette's **Set default style**, or `crtalo.styles.set_default({slug})`. `crtalo.style()` with no argument reads it, and `crtalo.styles.list` names it. The choice is kept in the styles folder's `settings.json`. Default is the built-in one until you choose another.
 - **Tutorial card "Make your own style"** in AI & regions.
 
 ### Changed
 
-- **The crtalo skill's art rules moved into the built-in Default style.** Line sizes, brush choice, colour, light, diagram palette and spacing, type hierarchy and composition now live in the style. The skill files keep the tool mechanics. Agents read the style with `crtalo.style('default')`, or the style the person names, before they draw.
+- **The crtalo skill's art rules moved into the built-in Default style.** Line sizes, brush choice, colour, light, diagram palette and spacing, type hierarchy and composition now live in the style. The skill files keep the tool mechanics. Agents read the style with `crtalo.style()`, the default style the person chose, or the style the person names, before they draw.
 
 ### Upgrade notes
 

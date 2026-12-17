@@ -85,6 +85,12 @@ Each numbered step is one program. Look between the drawing steps.
   Then edit the copy as above.
 - Reopening a style gives the same drawing `id` while it is open; it does not make a duplicate.
 
+## The default style
+
+`crtalo.style()` with no argument reads the default style: the one the person chose, the built-in one unless they set another. Read it before drawing, as the skill's other files say.
+
+Make a style the default only when the person asks for it: `return crtalo.styles.set_default({slug: 'ink-sketch'})` (a service-level run; refused inside a drawing run). It answers `{default, name}`. `return crtalo.styles.set_default({slug: 'default'})` puts the built-in style back. `crtalo.styles.list()` names the default's slug in its `default` field.
+
 ## Rules for the agent
 
 - Styles and boards are a person's: never write a style folder by hand, and never edit `style.md` directly. Compile

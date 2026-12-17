@@ -2,7 +2,7 @@
 
 Use this reference for flowcharts, sequence diagrams, boxes and arrows, and UI wireframes. Start with `crtalo.open({title, mode: 'diagram', folder})` in a service-level run, then add the boxes (`canvas.shapes` `shapes`) and the arrows (`canvas.shapes` `arrows`) in one or more drawing runs. Swimlanes, databases and ERD tables are in `architecture.md`.
 
-The colours, spacing and layout of a diagram come from the active style. Read it first with `crtalo.style('default')`, or the style the person or prompt names (`crtalo.styles.list()` lists them); the request wins where it differs.
+The colours, spacing and layout of a diagram come from the active style. Read it first with `crtalo.style()`, the default style the person chose, or the style the person or prompt names (`crtalo.styles.list()` lists them); the request wins where it differs.
 
 Copy from `examples/login-sequence.json` (sequence) and `examples/login-wireframe.json` (wireframe).
 

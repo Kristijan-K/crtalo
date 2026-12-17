@@ -770,6 +770,11 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
         tool: "script",
         effect: Effect::Outside,
     },
+    ServiceFn {
+        js: "styles.set_default",
+        tool: "script",
+        effect: Effect::Outside,
+    },
     // Workspaces (docs/next/script-workspaces.md section 3). begin, commit and discard change state outside a
     // drawing transaction, so a drawing run refuses them; list and status only read.
     ServiceFn {
