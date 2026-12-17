@@ -73,6 +73,17 @@ You do not need to know the file format to make a style, but this is what a boar
 - **Do** and **Don't** are rectangles or frames labelled `Do`, `Don't`, `Dont` or `Do not`. Their contents go to the matching list.
 - **Text outside every section.** The topmost text is the board's title. The next one becomes the summary, unless the board has a sticky note, which then gives the summary.
 
+## Make a style from a chat
+
+An agent can make a style with the same steps as the app, over MCP:
+
+1. `return crtalo.styles.create({name: 'Ink Sketch'})` makes the style folder and opens its board as a drawing. Pass `from: 'default'` to start from the built-in Default instead of the starter board.
+2. Drawing runs on that `id` replace the examples, add pins with notes and stickies, and look between stages.
+3. `return crtalo.export({id, format: 'png'})` exports the board into the style's `export` folder. The agent shows the picture to the person.
+4. After the person approves it, `return crtalo.styles.compile({slug: 'ink-sketch'})` writes `style.md`, and `return crtalo.style('ink-sketch').markdown` shows it.
+
+To change a style later, `return crtalo.styles.open({slug: 'ink-sketch'})` opens its board again. The default cannot be opened; copy it instead. The steps are in the crtalo skill's `styles.md`.
+
 ## Limits
 
 - `style.md` is capped at 16 KiB. A longer result is cut at a line boundary, and the file ends with a line saying it was cut.

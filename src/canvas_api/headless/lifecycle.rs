@@ -40,7 +40,7 @@ pub(crate) fn private_folders(s: &Service) -> Vec<PathBuf> {
 /// The id of the job recording `wanted`, if one does. Best-effort catalogue scan (capped,
 /// like adoption): unreadable job folders are skipped. Callers serializing claims hold
 /// `catalogue_lock`, so every in-flight claim is already published in its job folder.
-fn job_with_location(s: &Service, wanted: &project::Location) -> Option<String> {
+pub(super) fn job_with_location(s: &Service, wanted: &project::Location) -> Option<String> {
     let entries = fs::read_dir(s.root.as_ref()).ok()?;
     for entry in entries.flatten().take(10_000) {
         let id = entry.file_name().to_string_lossy().into_owned();
@@ -76,6 +76,7 @@ pub(crate) fn claim_project_location(
     let drawings = project::Location {
         folder: folder.to_path_buf(),
         name: String::new(),
+        style: None,
     }
     .drawings();
     let first = project::claim_name(&drawings, title);
@@ -99,6 +100,7 @@ pub(crate) fn claim_project_location(
         let candidate = project::Location {
             folder: folder.to_path_buf(),
             name,
+            style: None,
         };
         if !taken(&candidate.document())
             && !taken(
@@ -135,6 +137,7 @@ fn adopt(s: &Service, folder: &str, file: &str) -> Result<String, String> {
     let wanted = project::Location {
         folder: folder.clone(),
         name,
+        style: None,
     };
     project::verify(&wanted)?;
     let document = wanted.document();
@@ -143,13 +146,20 @@ fn adopt(s: &Service, folder: &str, file: &str) -> Result<String, String> {
         Ok(_) => return Err(format!("{file} is not a regular file; nothing was changed")),
         Err(_) => return Err(no_such()),
     }
-    if let Some(id) = job_with_location(s, &wanted) {
+    adopt_location(s, &wanted)
+}
+
+/// The id of the job that records this location, or of a new job made for it (see `adopt`). The caller has checked
+/// the location's files. Catalogue claims serialize on `catalogue_lock`, which the caller holds.
+pub(super) fn adopt_location(s: &Service, wanted: &project::Location) -> Result<String, String> {
+    if let Some(id) = job_with_location(s, wanted) {
         return Ok(id);
     }
+    let document = wanted.document();
     let id = Uuid::new_v4().simple().to_string();
     let job_dir = s.root.join(&id);
     private_dir(&job_dir)?;
-    project::write(&job_dir, &wanted)?;
+    project::write(&job_dir, wanted)?;
     let job = Job {
         id: id.clone(),
         owner_pid: std::process::id(),

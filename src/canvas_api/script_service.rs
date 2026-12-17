@@ -155,6 +155,8 @@ mod tests {
             "stamp_add",
             "preview.apply",
             "preview.discard",
+            "styles.create",
+            "styles.open",
         ] {
             let message = refusal(name, false).unwrap_or_else(|| panic!("{name} allowed"));
             assert!(message.contains("own script call without id"), "{message}");

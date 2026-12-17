@@ -316,6 +316,14 @@ const EXAMPLES: &[(&str, &str)] = &[
         "return crtalo.styles.compile({ slug: 'example', ai: false })",
     ),
     (
+        "crtalo.styles.create",
+        "return crtalo.styles.create({ name: 'Ink Sketch', from: 'default' })",
+    ),
+    (
+        "crtalo.styles.open",
+        "return crtalo.styles.open({ slug: 'example' })",
+    ),
+    (
         "crtalo.workspace.begin",
         "const d = crtalo.open({ title: 'Workspace', size: [800, 600] }); return crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] })",
     ),

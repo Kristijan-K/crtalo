@@ -111,6 +111,8 @@ All are service functions in `registry::SERVICE_FUNCTIONS`, bound on both engine
 |---|---|---|
 | `crtalo.styles.list()` | read | `{styles: [{slug, name, builtin, summary, compiled, stale, by, compiling, error}]}`, `default` first, then by name |
 | `crtalo.style(slug)` or `crtalo.style({slug})` | read | `{slug, name, builtin, markdown}`; an unknown slug errors with the list of slugs. Also callable in drawing runs and in editor-agent (scoped) runs, like `crtalo.skill` |
+| `crtalo.styles.create({name, from})` | outside | `{slug, name, id, revision, mode, board, canvas, next}`: makes the style folder with its board (the starter, or a copy of `from`: `'default'` or a slug) and opens the board as a drawing in draw mode. `board` is the board file's path; the drawing's location is the style's folder (`location.json` has `style`), so its edits save to the board file and its exports go to `<styles dir>/<slug>/export/`. A `crtalo.export` answer has an absolute `path` and no `relative_path`. Refused inside a drawing run. |
+| `crtalo.styles.open({slug})` | outside | The same answer as `create`, for an existing style's board. Reopening a style gives its existing drawing id. Refuses `default`: "Default can't be edited; crtalo.styles.create({name, from:'default'}) makes a copy." |
 | `crtalo.styles.compile({slug, ai})` | outside | `{slug, by, bytes, ai, job?}`: `ai` is `started`, `already running` or `off`; `job` is `style:<slug>` unless `ai` is off; refuses `default` |
 | `crtalo.open({..., style})` | outside (existing) | with `style`, the answer adds `style: {slug, name, read: "crtalo.style('<slug>')"}`. Nothing is stored on the drawing; an unknown slug is refused with the list |
 

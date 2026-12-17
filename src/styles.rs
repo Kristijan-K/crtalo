@@ -27,6 +27,8 @@ pub const DEFAULT: &str = "default";
 /// The starter board every new style is a copy of; a reserved name, like `default`.
 const STARTER: &str = "starter";
 const BOARD_FILE: &str = "board.rune-canvas.json";
+/// The folder of a style's exports (PNG and the rest), beside its board.
+const EXPORT_DIR: &str = "export";
 const STYLE_FILE: &str = "style.md";
 const META_FILE: &str = "meta.json";
 const MAX_BOARD_BYTES: u64 = 16 * 1024 * 1024;
@@ -260,6 +262,40 @@ pub fn board_path(slug: &str) -> Result<PathBuf, String> {
         return Err(format!("Style '{slug}' has no board file"));
     }
     Ok(board)
+}
+
+/// The folder of a person's style, `<styles dir>/<slug>`, whether or not it exists yet. Nothing is checked here.
+pub fn folder_of(slug: &str) -> PathBuf {
+    styles_dir().join(slug)
+}
+
+/// The board file of a style as a path, `<styles dir>/<slug>/board.rune-canvas.json`. Nothing is checked here:
+/// `board_path` checks the folders and the file.
+pub fn board_file(slug: &str) -> PathBuf {
+    folder_of(slug).join(BOARD_FILE)
+}
+
+/// The export folder of a style, `<styles dir>/<slug>/export`. Nothing is checked here.
+pub fn exports_of(slug: &str) -> PathBuf {
+    folder_of(slug).join(EXPORT_DIR)
+}
+
+/// Makes a style's export folder when it is missing, and checks that it is a plain folder. The style must exist.
+pub fn make_exports(slug: &str) -> Result<PathBuf, String> {
+    let folder = plain_folder(&styles_dir(), slug).ok_or_else(|| unknown_style(slug))?;
+    let exports = folder.join(EXPORT_DIR);
+    match fs::create_dir(&exports) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("Cannot create {}: {e}", exports.display())),
+    }
+    if !is_plain_dir(&exports) {
+        return Err(format!(
+            "{} is not a plain folder; nothing was written",
+            exports.display()
+        ));
+    }
+    Ok(exports)
 }
 
 /// The slug of a style board: Some when path is <styles dir>/<slug>/board.rune-canvas.json.
