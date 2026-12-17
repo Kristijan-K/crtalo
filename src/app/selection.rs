@@ -66,6 +66,12 @@ impl HandleSet {
         [(l + r) / 2.0, (t + b) / 2.0]
     }
 
+    pub fn contains(&self, point: [f32; 2]) -> bool {
+        let local = geometry::rotate(point, self.centre(), -self.rotation);
+        let [l, t, r, b] = self.bounds;
+        local[0] >= l && local[0] <= r && local[1] >= t && local[1] <= b
+    }
+
     pub fn point(&self, handle: Handle) -> [f32; 2] {
         let [l, t, r, b] = self.bounds;
         let local = match handle {

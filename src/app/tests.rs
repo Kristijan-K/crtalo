@@ -9804,3 +9804,74 @@ fn files_tour_highlights_the_active_pill_after_the_first_has_scrolled_away() {
     assert!(overlaps(spot, pill));
     assert!(!overlaps(spot, rect_on_screen(&rt, "image-open")));
 }
+
+#[test]
+fn dragging_empty_space_inside_a_selected_freehand_box_moves_it() {
+    let mut s = state();
+    let mut stroke = Element::new("freehand", 500.0, 300.0);
+    stroke.id = "arch".into();
+    stroke.x = 500.0;
+    stroke.y = 300.0;
+    stroke.w = 200.0;
+    stroke.h = 200.0;
+    stroke.points = vec![[0.0, 0.0], [100.0, 200.0], [200.0, 0.0]];
+    s.store.document.elements.push(stroke);
+    s.selected = vec!["arch".into()];
+    s.tool = Tool::Select;
+
+    // (600, 360) is empty space inside the V-stroke's bounding box, far from its segments.
+    let mut rt = rt_for(s);
+    rt.pointer_down(600.0, 360.0);
+    rt.pointer_move(650.0, 390.0);
+    rt.pointer_up(650.0, 390.0);
+    rt.frame(0.02);
+
+    assert_eq!(rt.state.selected, vec!["arch"]);
+    let moved = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "arch")
+        .unwrap();
+    assert!((moved.x - 550.0).abs() < 0.01, "x={}", moved.x);
+    assert!((moved.y - 330.0).abs() < 0.01, "y={}", moved.y);
+
+    // Clicking outside the selection box still clears selection.
+    rt.pointer_down(450.0, 250.0);
+    rt.pointer_up(450.0, 250.0);
+    rt.frame(0.02);
+    assert!(rt.state.selected.is_empty());
+}
+
+#[test]
+fn rotated_freehand_selection_outline_matches_its_handle_box() {
+    let mut s = state();
+    let mut stroke = Element::new("freehand", 200.0, 200.0);
+    stroke.id = "ink".into();
+    stroke.w = 200.0;
+    stroke.h = 100.0;
+    stroke.rotation = 45.0;
+    stroke.points = vec![[0.0, 0.0], [200.0, 100.0]];
+    s.store.document.elements.push(stroke);
+    s.selected = vec!["ink".into()];
+
+    let mut rt = rt_for(s);
+    rt.frame(0.016);
+    let outline = rect_on_screen(&rt, "selection-outline-ink");
+    // Unrotated element box (200x100) + 12px padding = 212x112, rotated by 45 degrees:
+    // its screen-space AABB is (212 + 112) * sqrt(2)/2 ≈ 229.10 (not the ~224.13 unrotated
+    // world-bounds box).
+    let expected = (212.0 + 112.0) * std::f32::consts::FRAC_1_SQRT_2;
+    assert!(
+        (outline[2] - expected).abs() < 0.5,
+        "width={} expected={expected}",
+        outline[2]
+    );
+    assert!(
+        (outline[3] - expected).abs() < 0.5,
+        "height={} expected={expected}",
+        outline[3]
+    );
+}

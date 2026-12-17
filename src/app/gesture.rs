@@ -1441,84 +1441,14 @@ impl AppState {
                 self.selected = self.resolve_click(id);
                 self.drop_claimed_selection();
             }
-            let ids = selection::with_descendants(&self.store.document, &self.selected);
-            // A pin picked directly (not just carried along as a mark's host moves) comes free
-            // of its mark here, the same way a dragged connector end re-resolves its binding.
-            let selected = self.selected.clone();
-            self.detach_selected_pins(&selected);
-            let [w, h] = self.canvas_size;
-            let top_left = self.screen_to_world(0.0, 0.0);
-            let bottom_right = self.screen_to_world(w, h);
-            let view_w = (bottom_right[0] - top_left[0]).abs();
-            let view_h = (bottom_right[1] - top_left[1]).abs();
-            let pad = view_w.max(view_h);
-            let padded_view = [
-                top_left[0].min(bottom_right[0]) - pad,
-                top_left[1].min(bottom_right[1]) - pad,
-                top_left[0].max(bottom_right[0]) + pad,
-                top_left[1].max(bottom_right[1]) + pad,
-            ];
-            if mods.alt {
-                let before = self.store.document.clone();
-                let selected: Vec<Element> = before
-                    .elements
-                    .iter()
-                    .filter(|e| ids.contains(&e.id))
-                    .cloned()
-                    .collect();
-                // A chart copied without its table keeps the table's rows, as copy and duplicate do.
-                let originals = match self.detach_copies(selected) {
-                    Ok(elements) => elements,
-                    Err(error) => {
-                        self.error = Some(error);
-                        return;
-                    }
-                };
-                // Inserted live, uncommitted: the Move gesture below commits once at release,
-                // so an Alt-drag duplicate is one undo step, not an insert plus a move.
-                let duplicates = Self::remap_elements(&originals, [0.0, 0.0]);
-                let new_ids: Vec<String> = duplicates.iter().map(|e| e.id.clone()).collect();
-                self.store.document.elements.extend(duplicates);
-                annotate::continue_pins(&mut self.store.document, &new_ids);
-                self.selected = new_ids.clone();
-                self.drop_claimed_selection();
-                let mut cache = MoveCache::new_in_view(
-                    &self.store.document,
-                    &new_ids,
-                    &self.selected,
-                    self.scenes_layer,
-                    Some(padded_view),
-                    0,
-                );
-                // The duplicates exist only in the working document, not in `before`, so the
-                // active layer must draw them from the live document.
-                cache.dependents = true;
-                cache.alt_duplicate = true;
-                cache.before_key = self.alloc_snapshot_key();
-                self.gesture = Some(Gesture::Move {
-                    before,
-                    ids: new_ids,
-                    origin: point,
-                    cache,
-                });
-            } else {
-                let before = self.store.document.clone();
-                let before_key = self.alloc_snapshot_key();
-                let cache = MoveCache::new_in_view(
-                    &before,
-                    &ids,
-                    &self.selected,
-                    self.scenes_layer,
-                    Some(padded_view),
-                    before_key,
-                );
-                self.gesture = Some(Gesture::Move {
-                    before,
-                    ids,
-                    origin: point,
-                    cache,
-                });
-            }
+            self.begin_move(mods, point);
+            return;
+        }
+        if !mods.shift
+            && selection::handles_for(&self.store.document, &self.selected)
+                .is_some_and(|set| set.contains(point))
+        {
+            self.begin_move(mods, point);
             return;
         }
         self.gesture = Some(Gesture::Marquee {
@@ -1528,6 +1458,87 @@ impl AppState {
         });
         if !mods.shift {
             self.selected.clear();
+        }
+    }
+
+    fn begin_move(&mut self, mods: rune::Mods, point: Point) {
+        let ids = selection::with_descendants(&self.store.document, &self.selected);
+        // A pin picked directly (not just carried along as a mark's host moves) comes free
+        // of its mark here, the same way a dragged connector end re-resolves its binding.
+        let selected = self.selected.clone();
+        self.detach_selected_pins(&selected);
+        let [w, h] = self.canvas_size;
+        let top_left = self.screen_to_world(0.0, 0.0);
+        let bottom_right = self.screen_to_world(w, h);
+        let view_w = (bottom_right[0] - top_left[0]).abs();
+        let view_h = (bottom_right[1] - top_left[1]).abs();
+        let pad = view_w.max(view_h);
+        let padded_view = [
+            top_left[0].min(bottom_right[0]) - pad,
+            top_left[1].min(bottom_right[1]) - pad,
+            top_left[0].max(bottom_right[0]) + pad,
+            top_left[1].max(bottom_right[1]) + pad,
+        ];
+        if mods.alt {
+            let before = self.store.document.clone();
+            let selected: Vec<Element> = before
+                .elements
+                .iter()
+                .filter(|e| ids.contains(&e.id))
+                .cloned()
+                .collect();
+            // A chart copied without its table keeps the table's rows, as copy and duplicate do.
+            let originals = match self.detach_copies(selected) {
+                Ok(elements) => elements,
+                Err(error) => {
+                    self.error = Some(error);
+                    return;
+                }
+            };
+            // Inserted live, uncommitted: the Move gesture below commits once at release,
+            // so an Alt-drag duplicate is one undo step, not an insert plus a move.
+            let duplicates = Self::remap_elements(&originals, [0.0, 0.0]);
+            let new_ids: Vec<String> = duplicates.iter().map(|e| e.id.clone()).collect();
+            self.store.document.elements.extend(duplicates);
+            annotate::continue_pins(&mut self.store.document, &new_ids);
+            self.selected = new_ids.clone();
+            self.drop_claimed_selection();
+            let mut cache = MoveCache::new_in_view(
+                &self.store.document,
+                &new_ids,
+                &self.selected,
+                self.scenes_layer,
+                Some(padded_view),
+                0,
+            );
+            // The duplicates exist only in the working document, not in `before`, so the
+            // active layer must draw them from the live document.
+            cache.dependents = true;
+            cache.alt_duplicate = true;
+            cache.before_key = self.alloc_snapshot_key();
+            self.gesture = Some(Gesture::Move {
+                before,
+                ids: new_ids,
+                origin: point,
+                cache,
+            });
+        } else {
+            let before = self.store.document.clone();
+            let before_key = self.alloc_snapshot_key();
+            let cache = MoveCache::new_in_view(
+                &before,
+                &ids,
+                &self.selected,
+                self.scenes_layer,
+                Some(padded_view),
+                before_key,
+            );
+            self.gesture = Some(Gesture::Move {
+                before,
+                ids,
+                origin: point,
+                cache,
+            });
         }
     }
 

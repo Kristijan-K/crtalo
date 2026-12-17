@@ -1512,7 +1512,22 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: 
         crate::app::handles_for(doc, &s.selected)
     };
     let mut connector: Option<&Element> = None;
-    for (element, [left, top, right, bottom]) in boxes {
+    for (element, bounds) in boxes {
+        let is_bound_pin = element
+            .bindings
+            .as_ref()
+            .is_some_and(|b| b.start_id.is_some() || b.end_id.is_some());
+        let is_box_element = !geometry::is_connector(element) && !is_bound_pin;
+        let [left, top, right, bottom] = if is_box_element {
+            [
+                element.x,
+                element.y,
+                element.x + element.w,
+                element.y + element.h,
+            ]
+        } else {
+            bounds
+        };
         let [x, y] = to_screen(viewport, left, top);
         let width = (right - left) * zoom;
         let height = (bottom - top) * zoom;
@@ -1522,7 +1537,7 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: 
             .size((width + 12.0).max(12.0), (height + 12.0).max(12.0))
             .radius(5.0)
             .border(1.0, p.accent);
-        if !geometry::is_path(element) && element.rotation != 0.0 {
+        if is_box_element && element.rotation != 0.0 {
             outline = outline.rotate(element.rotation.to_radians());
         }
         root = root.child(outline);
