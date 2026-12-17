@@ -544,64 +544,79 @@ fn first_five_minutes(id: &str) -> Document {
 
 fn open_save_start(id: &str) -> Document {
     let mut d = base("Open & save files");
-    frame(
-        &mut d,
-        &id_of(id, "page"),
-        70.0,
-        96.0,
-        300.0,
-        240.0,
-        "travel-notes.rune-canvas.json",
-    );
-    if let Some(page) = d.elements.last_mut() {
-        page.style.dash = crate::scene::Dash::Solid;
+    for (key, x, width, label) in [
+        ("file", 40.0, 96.0, "File"),
+        ("first", 146.0, 48.0, "1"),
+        ("second", 204.0, 48.0, "2"),
+        ("open", 262.0, 48.0, "+"),
+    ] {
+        let fill = if key == "second" {
+            "#d0bfff"
+        } else {
+            "#f8f9fa"
+        };
+        boxed(
+            &mut d,
+            &id_of(id, key),
+            x,
+            72.0,
+            width,
+            44.0,
+            fill,
+            "#adb5bd",
+            label,
+        );
     }
-    stroke(
-        &mut d,
-        &id_of(id, "fold"),
-        &[[310.0, 96.0], [370.0, 156.0], [310.0, 156.0], [310.0, 96.0]],
-        Brush::Ink,
-        "#adb5bd",
-        2.0,
-    );
-    boxed(
-        &mut d,
-        &id_of(id, "recent"),
-        410.0,
-        120.0,
-        180.0,
-        92.0,
-        "#e7f5ff",
-        "#74c0fc",
-        "Recent",
-    );
-    boxed(
-        &mut d,
-        &id_of(id, "recent2"),
-        410.0,
-        226.0,
-        180.0,
-        92.0,
-        "#f8f9fa",
-        "#ced4da",
-        "Open",
-    );
-    arrow(
-        &mut d,
-        &id_of(id, "save"),
-        [370.0, 216.0],
-        [410.0, 166.0],
-        Arrowhead::Arrow,
-    );
     text(
         &mut d,
-        &id_of(id, "hint"),
-        70.0,
-        348.0,
-        500.0,
-        "Ctrl+O opens · Ctrl+S saves · Ctrl+Shift+S saves as",
-        13.0,
+        &id_of(id, "active"),
+        42.0,
+        126.0,
+        260.0,
+        "Portrait studies",
+        18.0,
     );
+    boxed(
+        &mut d,
+        &id_of(id, "row1"),
+        40.0,
+        174.0,
+        270.0,
+        62.0,
+        "#f8f9fa",
+        "#adb5bd",
+        "1    Balloon    ·    Unsaved    ×",
+    );
+    ellipse(
+        &mut d,
+        &id_of(id, "dot"),
+        181.0,
+        68.0,
+        14.0,
+        14.0,
+        "#ffb020",
+        "#f59f00",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "row2"),
+        40.0,
+        246.0,
+        270.0,
+        62.0,
+        "#e5dbff",
+        "#9775fa",
+        "2    Portrait studies    ×",
+    );
+    for (key, y, label) in [
+        ("add", 84.0, "Ctrl+O   Open another"),
+        ("switch", 140.0, "Ctrl+Tab   Switch drawings"),
+        ("unsaved", 196.0, "Orange dot: unsaved edits"),
+        ("save", 252.0, "Ctrl+S   Save Portrait studies"),
+        ("close", 308.0, "Ctrl+W   Close active drawing"),
+    ] {
+        text(&mut d, &id_of(id, key), 338.0, y, 280.0, label, 17.0);
+    }
     d
 }
 
