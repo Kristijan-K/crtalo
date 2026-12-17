@@ -40,62 +40,8 @@ pub(super) fn chrome(
     } else {
         "Share".to_owned()
     };
-    let brand_subtitle = if s.is_collab_active() {
-        format!("{} · Live", s.store.document.meta.title)
-    } else {
-        s.store.document.meta.title.clone()
-    };
     root = root
-        .child(
-            panel(p)
-                .key("chrome-brand")
-                .absolute(20.0, 20.0)
-                .max_w(p.sp(166.0).max(132.0))
-                .px(p.sp(12.0).max(8.0))
-                .py(p.sp(8.0).max(5.0))
-                .gap(p.sp(4.0).max(2.0))
-                .child(
-                    row()
-                        .gap(p.sp(6.0).max(4.0))
-                        .items_center()
-                        .child(text("Crtalo").font(p.font_title()).color(p.ink))
-                        .child(
-                            // Opens the compact file menu beneath the title, in place of a
-                            // second toolbar row (New, Open, Save, Save as, Export).
-                            row()
-                                .key("file-menu-trigger")
-                                .px(p.sp(6.0).max(4.0))
-                                .py(p.sp(2.0).max(2.0))
-                                .radius(p.sp(5.0).max(4.0))
-                                .fill(if s.popover == Some(Popover::FileMenu) {
-                                    p.wash
-                                } else {
-                                    rune::Color::TRANSPARENT
-                                })
-                                .role("button")
-                                .label("File menu")
-                                .focusable(true)
-                                .help(shortcut_label(
-                                    "File (Alt+F) — New, Open, Save, Save as, Export",
-                                ))
-                                .child(text("File ▾").font(p.font_label()).color(p.muted))
-                                .on_press(|s: &mut AppState| {
-                                    if s.popover == Some(Popover::FileMenu) {
-                                        s.popover = None;
-                                    } else {
-                                        s.open_file_menu();
-                                    }
-                                }),
-                        ),
-                )
-                .child(
-                    text(brand_subtitle)
-                        .font(p.font_label())
-                        .color(p.muted)
-                        .truncate()
-                        .w_full(),
-                ),
-        )
+        .child(super::images::brand(s, w, p))
         .child(
             panel(p)
                 .key("chrome-toolbar")
@@ -317,9 +263,11 @@ pub(super) fn chrome(
         );
     }
 
-    if s.quick_start_visible() {
-        root = root.child(super::quick_start::card(s, w, h, p));
-    } else if s.store.document.elements.is_empty()
+    let inset = super::images::inset(s, w, p);
+    if s.quick_start_visible() && w - inset >= 320. {
+        root = root.child(super::quick_start::card(s, w - inset, h, p).absolute(inset, 0.));
+    } else if w - inset >= 300.
+        && s.store.document.elements.is_empty()
         && s.modal == crate::app::Modal::None
         && s.guide.tour.is_none()
     {
@@ -327,7 +275,7 @@ pub(super) fn chrome(
             panel(p)
                 .key("empty-hint")
                 .absolute(
-                    (w - p.sp(350.0).max(240.0)) / 2.0,
+                    (w + inset - p.sp(350.0).max(240.0)) / 2.0,
                     (h - p.sp(70.0).max(50.0)) / 2.0,
                 )
                 .px(p.sp(18.0).max(12.0))
@@ -439,9 +387,11 @@ pub(super) fn status(mut root: El, s: &AppState, w: f32, minimap_shown: bool, p:
         root = root.child(
             panel(p)
                 .key("error-banner")
-                .absolute(20.0, 130.0)
+                .absolute(super::images::inset(s, w, p).max(20.), 130.0)
                 .size(
-                    p.sp(360.0).max(260.0).min((w - 40.0).max(200.0)),
+                    p.sp(360.0)
+                        .max(260.0)
+                        .min((w - super::images::inset(s, w, p) - 40.0).max(140.0)),
                     p.sp(90.0).max(72.0),
                 )
                 .padding(p.sp(12.0).max(8.0))

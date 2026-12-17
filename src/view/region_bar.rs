@@ -92,12 +92,22 @@ fn placement(
 /// open side panels (the style panel on the left; the layout, AI, layers or history panel on the
 /// right), so a bar never covers one. Shared by every bar that floats over the canvas.
 pub(super) fn clear_span(s: &AppState, w: f32, p: &Palette) -> (f32, f32) {
-    let left = if super::style_panel::is_shown(s) {
-        20.0 + super::style_panel::panel_width(p.scale) + 8.0
+    let inset = super::images::inset(s, w, p);
+    let right = right_edge(s, w, p);
+    let left = if super::style_panel::is_shown(s) && super::style_panel::fits(s, w, p) {
+        inset.max(20.) + super::style_panel::panel_width(p.scale) + 8.0
     } else {
-        8.0
+        inset.max(8.)
     };
-    let right = if s.layoutui.open {
+    (left, right)
+}
+
+pub(super) fn right_edge(s: &AppState, w: f32, p: &Palette) -> f32 {
+    if s.inspect.open {
+        w - super::inspect_panel::panel_width(p.scale) - 24.
+    } else if s.automation.open {
+        w - super::automation_panel::panel_width(w, p.scale) - 28.
+    } else if s.layoutui.open {
         w - super::layoutui::panel_width(w, p.scale) - 20.0 - 8.0
     } else if s.ai_panel.open {
         w - super::ai_panel::panel_width(w, p.scale) - 20.0 - 8.0
@@ -107,8 +117,7 @@ pub(super) fn clear_span(s: &AppState, w: f32, p: &Palette) -> (f32, f32) {
         w - super::history::panel_width(p.scale) - 16.0 - 8.0
     } else {
         w - 8.0
-    };
-    (left, right)
+    }
 }
 
 /// The panel frame shared by both bars, placed at `at`.
