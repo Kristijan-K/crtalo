@@ -249,6 +249,10 @@ pub trait ImportBackend: Send + Sync {
 
     /// Releases a snapshot the window no longer needs. Called once when the window closes.
     fn discard(&self, _source: SourceToken) {}
+
+    /// Updates the AI configuration the backend should use for later redraws. Test backends and
+    /// refusers ignore it; the real bridge refreshes its live agent client.
+    fn refresh_ai(&self, _settings: crate::ai::Settings, _client: Option<crate::ai::Client>) {}
 }
 
 /// The backend this build ships: every request is refused with the reason below.
@@ -280,15 +284,11 @@ impl ImportBackend for NoBackend {
     }
 }
 
-/// The backend a fresh window uses. When the format modules are registered with the core, this is
-/// the real bridge; until then it stays the refusing backend so no entry point promises an import
-/// the build cannot carry out.
+/// The backend tests and bare `DocImport::new` use: refusing. The app (`AppState::new`) installs
+/// [`super::backend::RealBackend`] when its format service is available; a window constructed
+/// without an explicit backend never promises an import this build cannot carry out.
 pub fn default_backend() -> Arc<dyn ImportBackend> {
-    if super::backend::formats_available() {
-        Arc::new(super::backend::RealBackend::new())
-    } else {
-        Arc::new(NoBackend)
-    }
+    Arc::new(NoBackend)
 }
 
 #[cfg(test)]

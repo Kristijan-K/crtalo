@@ -485,19 +485,19 @@ const EXAMPLES: &[(&str, &str)] = &[
 const UNTESTABLE: &[(&str, &str)] = &[
     (
         "canvas.documents",
-        "Its plan comes from crtalo.documents.prepare, which runs a document reader. This build links no reader, so no plan exists to import here. The import and reference paths are tested against a fixture backend in headless/service_documents_tests.rs, through the service.",
+        "Its plan comes from crtalo.documents.prepare in a service started with --import-root and a source file. The production backend, preview import and reference/import paths are tested end to end with the Smart Import fixture bytes in headless/service_documents_tests.rs.",
     ),
     (
         "crtalo.documents.inspect",
-        "It probes a file with the document reader, and this build links none, so it refuses with backend_unavailable. The probe is tested against a fixture backend in headless/service_documents_tests.rs.",
+        "It admits a file from the service's --import-root, which this example run does not configure. Admission, probing and the production reader are tested with the Smart Import fixture bytes in headless/service_documents_tests.rs.",
     ),
     (
         "crtalo.documents.status",
-        "It reads a probe, which needs the document reader this build does not link. The service tests read a fixture probe in headless/service_documents_tests.rs.",
+        "It reads a probe ticket from a service started with --import-root. The probe and ticket lifecycle are tested with the production backend in headless/service_documents_tests.rs.",
     ),
     (
         "crtalo.documents.prepare",
-        "It converts a probed file, which needs the document reader this build does not link. The service tests prepare a fixture selection in headless/service_documents_tests.rs.",
+        "It converts a probed ticket from a service started with --import-root. Preparation with the production reader is tested with the Smart Import fixture bytes in headless/service_documents_tests.rs.",
     ),
     (
         "canvas.merge.look",

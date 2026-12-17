@@ -447,6 +447,7 @@ fn built_in(tutorial_id: &str) -> Document {
         "code-cards" => code_cards(tutorial_id),
         "markdown-notes" => markdown_notes(tutorial_id),
         "paste-anything" => paste_anything(tutorial_id),
+        "smart-import" => smart_import(tutorial_id),
         "paste-diagrams" => paste_diagrams(tutorial_id),
         "file-content" => file_content(tutorial_id),
         "import-images" => import_images(tutorial_id),
@@ -1493,6 +1494,94 @@ fn paste_anything(id: &str) -> Document {
         520.0,
         "Text, images, SVG and diagrams all land as editable objects.",
         13.0,
+    );
+    d
+}
+
+fn smart_import(id: &str) -> Document {
+    let mut d = base("Smart Import");
+    // Presentation -> one explicit scene per selected slide.
+    text(
+        &mut d,
+        &id_of(id, "deck-label"),
+        44.0,
+        58.0,
+        540.0,
+        "Presentation → scenes",
+        14.0,
+    );
+    for (i, label) in ["Slide 1", "Slide 2", "Slide 3"].iter().enumerate() {
+        let x = 44.0 + i as f32 * 188.0;
+        boxed(
+            &mut d,
+            &id_of(id, &format!("slide-{i}")),
+            x,
+            84.0,
+            156.0,
+            96.0,
+            "#e7f5ff",
+            "#1971c2",
+            label,
+        );
+        text(
+            &mut d,
+            &id_of(id, &format!("slide-body-{i}")),
+            x + 14.0,
+            132.0,
+            128.0,
+            "editable text + shape",
+            10.0,
+        );
+    }
+    // Workbook -> named sections with editable tables and charts.
+    text(
+        &mut d,
+        &id_of(id, "sheet-label"),
+        44.0,
+        202.0,
+        540.0,
+        "Workbook → sections",
+        14.0,
+    );
+    frame(
+        &mut d,
+        &id_of(id, "sheet"),
+        44.0,
+        228.0,
+        548.0,
+        148.0,
+        "Summary sheet",
+    );
+    table_card(
+        &mut d,
+        &id_of(id, "table"),
+        70.0,
+        262.0,
+        vec![
+            vec!["Region", "Q4"],
+            vec!["North", "1,200"],
+            vec!["South", "900"],
+        ],
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "chart"),
+        392.0,
+        266.0,
+        160.0,
+        82.0,
+        "#f8f9fa",
+        "#495057",
+        "Chart",
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        44.0,
+        384.0,
+        548.0,
+        "Review first; Import commits once and one Undo removes it all.",
+        12.0,
     );
     d
 }

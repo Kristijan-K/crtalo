@@ -314,26 +314,29 @@ fn import(
     let mut per_unit: Vec<(u32, String, String, Vec<String>)> = vec![];
     for (index, unit) in data.units.iter().enumerate() {
         let [dx, dy] = [origin[0] + offsets[index][0], origin[1] + offsets[index][1]];
-        let mut ids = vec![];
+        let slice = &data.elements[unit.first..unit.first + unit.count];
         // Local element and group names belong to one unit: the same source name in another unit
         // is a different element or group, and each gets its own fresh id.
         let mut local_ids = BTreeSet::new();
-        let mut new_groups: HashMap<String, String> = HashMap::new();
-        for source in &data.elements[unit.first..unit.first + unit.count] {
+        let mut local_map: HashMap<String, String> = HashMap::new();
+        for source in slice {
             if !local_ids.insert(source.id.as_str()) {
                 return Err(format!(
                     "the plan has two elements with the id {} in {}",
                     source.id, unit.label
                 ));
             }
-            if source.parent.is_some() || source.bindings.is_some() {
-                return Err(format!(
-                    "unsupported_links: element {} in {} has a parent or a binding; linked placement arrives with the layout pass. Import without it, or report it.",
-                    source.id, unit.label
-                ));
-            }
+            let fresh = draft.new_id();
+            local_map.insert(source.id.clone(), fresh);
+        }
+        let mut new_groups: HashMap<String, String> = HashMap::new();
+        let mut ids = Vec::with_capacity(slice.len());
+        for source in slice {
             let mut e = source.clone();
-            e.id = draft.new_id();
+            e.id = local_map
+                .get(&source.id)
+                .cloned()
+                .unwrap_or_else(|| draft.new_id());
             e.x += dx;
             e.y += dy;
             for p in e.points.iter_mut() {
@@ -350,6 +353,52 @@ fn import(
                     }
                 };
                 e.group = Some(stored);
+            }
+            if let Some(parent) = source.parent.clone() {
+                e.parent = local_map.get(&parent).cloned();
+                if e.parent.is_none() {
+                    return Err(format!(
+                        "unsupported_links: element {} in {} has parent {parent} outside its unit",
+                        source.id, unit.label
+                    ));
+                }
+            }
+            if let Some(bindings) = source.bindings.as_ref() {
+                let mut b = bindings.clone();
+                if let Some(start) = b.start_id.take() {
+                    b.start_id = local_map.get(&start).cloned();
+                    if b.start_id.is_none() {
+                        return Err(format!(
+                            "unsupported_links: element {} in {} binds to {start} outside its unit",
+                            source.id, unit.label
+                        ));
+                    }
+                }
+                if let Some(end) = b.end_id.take() {
+                    b.end_id = local_map.get(&end).cloned();
+                    if b.end_id.is_none() {
+                        return Err(format!(
+                            "unsupported_links: element {} in {} binds to {end} outside its unit",
+                            source.id, unit.label
+                        ));
+                    }
+                }
+                e.bindings = if b.start_id.is_none() && b.end_id.is_none() {
+                    None
+                } else {
+                    Some(b)
+                };
+            }
+            if let Some(table) = crate::chart_source::linked_table(source) {
+                let Some(fresh_table) = local_map.get(&table) else {
+                    return Err(format!(
+                        "unsupported_links: chart {} in {} links to table {table} outside its unit",
+                        source.id, unit.label
+                    ));
+                };
+                if let Some(chart) = e.chart.as_mut() {
+                    chart.text = crate::chart_source::relink(&chart.text, fresh_table);
+                }
             }
             if let Some(image) = e.image.as_mut() {
                 image.asset = asset_names.get(&image.asset).cloned().unwrap_or_default();

@@ -139,6 +139,7 @@ pub trait DocumentBackend: Send + Sync {
 
 /// The backend a build without a reader uses. It refuses every request by name.
 #[derive(Debug, Default)]
+#[allow(dead_code)]
 pub struct Unavailable;
 
 impl DocumentBackend for Unavailable {
@@ -156,6 +157,187 @@ impl DocumentBackend for Unavailable {
         _options: &PrepareOptions,
     ) -> Result<PreparedImport, String> {
         Err(UNAVAILABLE.into())
+    }
+}
+
+/// The production document backend. It calls the same pure format service as the editor bridge
+/// (`crate::doc_import::formats`) for PPTX, PDF and XLSX, converts the selected units into local
+/// elements, and carries the referenced asset bytes in the frozen plan. It never touches a
+/// drawing or a service handle; `canvas.documents` stages assets and places elements on import.
+#[derive(Debug, Default)]
+pub struct NativeBackend;
+
+fn read_bounded(path: &Path) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|_| "the source file cannot be read".to_string())?;
+    if !meta.is_file() {
+        return Err("the source is not a regular file".into());
+    }
+    if meta.len() > MAX_SOURCE_BYTES {
+        return Err(format!(
+            "source_too_large: the file is {} bytes; one document may be up to {} MiB",
+            meta.len(),
+            MAX_SOURCE_BYTES / (1024 * 1024)
+        ));
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(0o400000); // O_NOFOLLOW
+    }
+    let file = options
+        .open(path)
+        .map_err(|_| "the source file cannot be read".to_string())?;
+    let mut bytes = Vec::with_capacity(meta.len().min(1024 * 1024) as usize);
+    file.take(MAX_SOURCE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "the source file cannot be read".to_string())?;
+    if bytes.len() as u64 > MAX_SOURCE_BYTES {
+        return Err(format!(
+            "source_too_large: the file grew past {} MiB while it was read",
+            MAX_SOURCE_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(bytes)
+}
+
+impl DocumentBackend for NativeBackend {
+    fn available(&self) -> bool {
+        !crate::doc_import::formats::available_formats().is_empty()
+    }
+
+    fn probe(&self, source: &Path) -> Result<Probed, String> {
+        let bytes = read_bounded(source)?;
+        let format =
+            crate::doc_import::formats::detect_format(source, &bytes).map_err(|e| e.to_string())?;
+        let probed = crate::doc_import::formats::probe(&bytes, format, &|| false)
+            .map_err(|e| e.to_string())?;
+        Ok(Probed {
+            format: format.extension().to_owned(),
+            units: probed
+                .units
+                .into_iter()
+                .map(|unit| UnitInfo {
+                    ordinal: unit.ordinal,
+                    key: unit.key,
+                    label: unit.label,
+                    kind: match unit.kind {
+                        crate::doc_import::types::UnitKind::Slide => "slide".into(),
+                        crate::doc_import::types::UnitKind::Page => "page".into(),
+                        crate::doc_import::types::UnitKind::Sheet => "sheet".into(),
+                    },
+                    hidden: unit.hidden,
+                    size_pt: unit.size_pt,
+                })
+                .collect(),
+            issues: probed
+                .issues
+                .iter()
+                .map(crate::doc_import::formats::issue_json)
+                .collect(),
+            capabilities: crate::doc_import::formats::capabilities(format),
+        })
+    }
+
+    fn prepare(
+        &self,
+        source: &Path,
+        probed: &Probed,
+        selection: &[u32],
+        options: &PrepareOptions,
+    ) -> Result<PreparedImport, String> {
+        if options.conversion != "editable" {
+            return Err(format!(
+                "unsupported: '{}' conversion is not available for this source yet; use conversion: 'editable'",
+                options.conversion
+            ));
+        }
+        let bytes = read_bounded(source)?;
+        let format =
+            crate::doc_import::formats::detect_format(source, &bytes).map_err(|e| e.to_string())?;
+        let private = crate::doc_import::intake::private::PrivateDir::create_under(
+            &std::env::temp_dir(),
+            "crtalo-docimport",
+        )
+        .map_err(|e| e.to_string())?;
+        let assets = crate::assets::Assets::at(private.path().to_path_buf());
+        let mut out = PreparedImport {
+            units: Vec::new(),
+            elements: Vec::new(),
+            assets: Vec::new(),
+            scenes: options.scenes,
+            issues: Vec::new(),
+        };
+        let mut asset_keys = std::collections::BTreeSet::new();
+        for &ordinal in selection {
+            let unit = probed
+                .units
+                .iter()
+                .find(|u| u.ordinal == ordinal)
+                .ok_or_else(|| format!("unit {ordinal} is not in the probed source"))?;
+            let converted = crate::doc_import::formats::convert_unit(
+                &bytes,
+                format,
+                ordinal,
+                &crate::doc_import::formats::UnitConvertOptions {
+                    notes: options.notes,
+                    include_hidden: unit.hidden,
+                    scene_order: ordinal,
+                },
+                &assets,
+                private.path(),
+                &|| false,
+            )
+            .map_err(|e| e.to_string())?;
+            let first = out.elements.len();
+            let count = converted.elements.len();
+            let objects = converted
+                .elements
+                .iter()
+                .take(100)
+                .map(|element| {
+                    serde_json::json!({
+                        "key": element.id,
+                        "kind": element.kind,
+                    })
+                })
+                .collect();
+            out.elements.extend(converted.elements);
+            out.units.push(PreparedUnit {
+                ordinal,
+                key: unit.key.clone(),
+                label: converted.label,
+                extent: converted.extent,
+                first,
+                count,
+                reference: None,
+                objects,
+            });
+            for asset in converted.assets {
+                if !asset_keys.insert(asset.name.clone()) {
+                    continue;
+                }
+                let data = assets
+                    .load(&asset.name)
+                    .map_err(|e| format!("asset {}: {e}", asset.name))?;
+                let extension = asset.name.rsplit('.').next().unwrap_or("png").to_owned();
+                out.assets.push(PreparedAsset {
+                    key: asset.name,
+                    extension,
+                    bytes: data,
+                });
+            }
+            out.issues.extend(
+                converted
+                    .issues
+                    .iter()
+                    .map(crate::doc_import::formats::issue_json),
+            );
+        }
+        Ok(out)
     }
 }
 

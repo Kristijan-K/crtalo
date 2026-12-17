@@ -36,9 +36,9 @@ pub mod layoutui;
 mod lease;
 pub mod merge;
 pub mod merge_queue;
+pub(crate) mod office_clipboard;
 pub mod palette;
 pub mod paste;
-pub(crate) mod office_clipboard;
 pub(crate) mod paste_route;
 mod present;
 pub(crate) mod presentation_motion;
@@ -676,7 +676,12 @@ impl AppState {
             replay.is_some() || rune::is_headless(),
         );
         let fit_pending = fits && file.is_some();
-        let doc_import = doc_import::DocImport::new(waker.clone());
+        let mut doc_import = doc_import::DocImport::new(waker.clone());
+        if doc_import::backend::formats_available() {
+            let real = std::sync::Arc::new(doc_import::backend::RealBackend::new());
+            real.refresh_ai(settings.clone(), client.clone());
+            doc_import.backend = real;
+        }
         let mut state = Self {
             share_links: share_links::ShareLinks::default(),
             store: Store::new(document).expect("loaded documents have already been validated"),

@@ -620,7 +620,7 @@ Document import in a drawing run: { op: 'reference', plan, unit } answers a unit
 return canvas.documents({ op: 'import', plan: '<plan id>', columns: 2 })
 ```
 
-_Not run by the test suite: Its plan comes from crtalo.documents.prepare, which runs a document reader. This build links no reader, so no plan exists to import here. The import and reference paths are tested against a fixture backend in headless/service_documents_tests.rs, through the service._
+_Not run by the test suite: Its plan comes from crtalo.documents.prepare in a service started with --import-root and a source file. The production backend, preview import and reference/import paths are tested end to end with the Smart Import fixture bytes in headless/service_documents_tests.rs._
 
 ### `canvas.merge.begin`
 
@@ -992,7 +992,7 @@ Admits a file from the service's import folder for a drawing and starts its prob
 return crtalo.documents.inspect({ id: '<drawing>', path: '<import file>' })
 ```
 
-_Not run by the test suite: It probes a file with the document reader, and this build links none, so it refuses with backend_unavailable. The probe is tested against a fixture backend in headless/service_documents_tests.rs._
+_Not run by the test suite: It admits a file from the service's --import-root, which this example run does not configure. Admission, probing and the production reader are tested with the Smart Import fixture bytes in headless/service_documents_tests.rs._
 
 ### `crtalo.documents.status`
 
@@ -1006,7 +1006,7 @@ A document import ticket's state; once probed, a page of its units (1-based ordi
 const t = crtalo.documents.inspect({ id: '<drawing>', path: '<import file>' }); return crtalo.documents.status({ ticket: t.ticket, limit: 10 })
 ```
 
-_Not run by the test suite: It reads a probe, which needs the document reader this build does not link. The service tests read a fixture probe in headless/service_documents_tests.rs._
+_Not run by the test suite: It reads a probe ticket from a service started with --import-root. The probe and ticket lifecycle are tested with the production backend in headless/service_documents_tests.rs._
 
 ### `crtalo.documents.prepare`
 
@@ -1020,7 +1020,7 @@ Freezes the conversion of the selected units (1-based source ordinals) of a prob
 const t = crtalo.documents.inspect({ id: '<drawing>', path: '<import file>' }); return crtalo.documents.prepare({ ticket: t.ticket, selection: [1, 3], options: { conversion: 'editable', scenes: true } })
 ```
 
-_Not run by the test suite: It converts a probed file, which needs the document reader this build does not link. The service tests prepare a fixture selection in headless/service_documents_tests.rs._
+_Not run by the test suite: It converts a probed ticket from a service started with --import-root. Preparation with the production reader is tested with the Smart Import fixture bytes in headless/service_documents_tests.rs._
 
 ### `crtalo.documents.discard`
 

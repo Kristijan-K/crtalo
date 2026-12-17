@@ -14,7 +14,7 @@
 //! The store is kept per service root, in this process only: a restart drops every ticket, and
 //! with it every plan. That is the expiry rule for restart in section 10.
 use crate::canvas_api::doc_backend::{
-    DocumentBackend, PrepareOptions, PreparedImport, Probed, Unavailable,
+    DocumentBackend, NativeBackend, PrepareOptions, PreparedImport, Probed,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -287,15 +287,15 @@ fn stores() -> &'static Stores {
     STORES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// The store of a service root, made on first use with the build's backend (none linked: refuses).
+/// The store of a service root, made on first use with the production native backend.
 pub fn store_for(root: &Path) -> Arc<Mutex<Store>> {
     let mut all = stores().lock().unwrap_or_else(|e| e.into_inner());
     all.entry(root.to_path_buf())
-        .or_insert_with(|| Arc::new(Mutex::new(Store::new(Arc::new(Unavailable)))))
+        .or_insert_with(|| Arc::new(Mutex::new(Store::new(Arc::new(NativeBackend)))))
         .clone()
 }
 
-/// Tests: installs the backend a service root uses from now on in place of the build's [`Unavailable`].
+/// Tests: installs the backend a service root uses from now on in place of the production backend.
 #[cfg(test)]
 pub(crate) fn set_backend(root: &Path, backend: Arc<dyn DocumentBackend>) {
     let mut all = stores().lock().unwrap_or_else(|e| e.into_inner());

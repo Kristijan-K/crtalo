@@ -683,3 +683,400 @@ fn a_refused_commit_rolls_back_the_asset_it_just_installed() {
     let _ = std::fs::remove_dir_all(&stage_dir);
     let _ = std::fs::remove_dir_all(&asset_dir);
 }
+
+fn real_fixture(name: &str) -> PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/smart_import")
+        .join(name)
+}
+
+fn real_backend_state(
+    root: PathBuf,
+    assets_folder: PathBuf,
+    backend: fn(PathBuf) -> crate::app::doc_import::backend::RealBackend,
+) -> AppState {
+    let mut s = state();
+    s.assets = crate::assets::Assets::at(assets_folder);
+    s.set_doc_import_backend(Arc::new(backend(root)));
+    s
+}
+
+#[test]
+fn real_backend_imports_deck_basic_through_the_window_and_installs_images() {
+    let root = temp_dir("real-deck-root");
+    let asset_dir = temp_dir("real-deck-assets");
+    let mut s = real_backend_state(root.clone(), asset_dir.clone(), |root| {
+        crate::app::doc_import::backend::RealBackend::at(root)
+    });
+    s.doc_import_begin(real_fixture("deck-basic.pptx"));
+    s.doc_import.settle();
+    assert_eq!(s.doc_import.phase, Phase::Select);
+    assert_eq!(s.doc_import.units().len(), 13);
+    assert_eq!(
+        s.doc_import.selected_count(),
+        12,
+        "hidden slide 7 is not selected"
+    );
+    let before = s.store.document.clone();
+    s.doc_import_convert();
+    s.doc_import.settle();
+    assert_eq!(
+        s.doc_import.phase,
+        Phase::Review,
+        "{:?}",
+        s.doc_import.notice
+    );
+    assert_eq!(s.doc_import.apply_blocker(), None);
+    assert!(s.doc_import_apply());
+    assert_eq!(s.modal, Modal::None);
+
+    let added: Vec<&Element> = s
+        .store
+        .document
+        .elements
+        .iter()
+        .skip(before.elements.len())
+        .collect();
+    assert_eq!(
+        added.iter().filter(|e| e.kind == "scene").count(),
+        12,
+        "one scene per visible slide"
+    );
+    assert!(
+        added
+            .iter()
+            .any(|e| e.kind == "text" && e.label.as_deref() == Some("Quarterly Review"))
+    );
+    assert!(
+        added
+            .iter()
+            .all(|e| e.kind != "scene" || e.label.as_deref() != Some("Appendix draft")),
+        "hidden slide was not imported"
+    );
+    let images: Vec<&Element> = added
+        .iter()
+        .copied()
+        .filter(|e| e.kind == "image")
+        .collect();
+    assert!(!images.is_empty(), "master logo images were imported");
+    let image_asset = images[0].image.as_ref().unwrap().asset.clone();
+    assert!(
+        s.assets.load(&image_asset).is_ok(),
+        "image installed in asset folder"
+    );
+    assert!(asset_dir.join(&image_asset).is_file());
+    assert!(
+        crate::assets::missing_in(&s.store.document, std::slice::from_ref(&asset_dir)).is_empty()
+    );
+    s.store.document.validate().unwrap();
+    // Embedding / save form includes the installed image bytes.
+    let form = s.file_form(&s.store.document).unwrap();
+    assert!(
+        form.embedded_assets.contains_key(&image_asset),
+        "saved embedding carries the imported image"
+    );
+    // Closing after Apply released the private source stage.
+    assert!(
+        std::fs::read_dir(&root).map_or(true, |mut entries| entries.next().is_none()),
+        "staged source files are cleaned up on close"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&asset_dir);
+}
+
+#[test]
+fn real_backend_imports_workbook_basic_through_the_window() {
+    let root = temp_dir("real-xlsx-root");
+    let asset_dir = temp_dir("real-xlsx-assets");
+    let mut s = real_backend_state(root.clone(), asset_dir.clone(), |root| {
+        crate::app::doc_import::backend::RealBackend::at(root)
+    });
+    s.doc_import_begin(real_fixture("workbook-basic.xlsx"));
+    s.doc_import.settle();
+    assert_eq!(s.doc_import.phase, Phase::Select);
+    assert_eq!(s.doc_import.units().len(), 4);
+    assert_eq!(
+        s.doc_import.selected_count(),
+        3,
+        "hidden sheet 4 is excluded"
+    );
+    assert!(
+        !s.doc_import.options.scenes,
+        "workbooks default to sections"
+    );
+    let before = s.store.document.clone();
+    s.doc_import_convert();
+    s.doc_import.settle();
+    assert_eq!(
+        s.doc_import.phase,
+        Phase::Review,
+        "{:?}",
+        s.doc_import.notice
+    );
+    assert!(s.doc_import_apply());
+    let added: Vec<&Element> = s
+        .store
+        .document
+        .elements
+        .iter()
+        .skip(before.elements.len())
+        .collect();
+    assert!(added.iter().any(|e| e.kind == "table"));
+    assert!(added.iter().any(|e| e.kind == "chart"));
+    assert!(
+        added
+            .iter()
+            .any(|e| e.kind == "text" && e.label.as_deref() == Some("Summary"))
+    );
+    assert!(
+        added
+            .iter()
+            .any(|e| e.kind == "text" && e.label.as_deref() == Some("Empty"))
+    );
+    assert!(
+        added
+            .iter()
+            .any(|e| e.kind == "text" && e.label.as_deref() == Some("Tables"))
+    );
+    assert_eq!(added.iter().filter(|e| e.kind == "scene").count(), 0);
+    s.store.document.validate().unwrap();
+    assert!(std::fs::read_dir(&root).map_or(true, |mut entries| entries.next().is_none()));
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&asset_dir);
+}
+
+#[test]
+fn real_backend_imports_a_rotated_pdf_page_through_the_window() {
+    let root = temp_dir("real-pdf-root");
+    let asset_dir = temp_dir("real-pdf-assets");
+    let mut s = real_backend_state(root.clone(), asset_dir.clone(), |root| {
+        crate::app::doc_import::backend::RealBackend::at(root)
+    });
+    s.doc_import_begin(real_fixture("pages-rotated.pdf"));
+    s.doc_import.settle();
+    assert_eq!(s.doc_import.phase, Phase::Select);
+    assert_eq!(s.doc_import.units().len(), 5);
+    // Select the rotated/cropped page 4 only.
+    for (index, on) in s.doc_import.selected.iter_mut().enumerate() {
+        *on = index == 3;
+    }
+    let before = s.store.document.clone();
+    s.doc_import_convert();
+    s.doc_import.settle();
+    assert_eq!(
+        s.doc_import.phase,
+        Phase::Review,
+        "{:?}",
+        s.doc_import.notice
+    );
+    assert!(s.doc_import_apply());
+    let added: Vec<&Element> = s
+        .store
+        .document
+        .elements
+        .iter()
+        .skip(before.elements.len())
+        .collect();
+    assert_eq!(added.iter().filter(|e| e.kind == "scene").count(), 1);
+    let scene = added.iter().find(|e| e.kind == "scene").unwrap();
+    let expected_w = 752.0 * 4.0 / 3.0;
+    let expected_h = 572.0 * 4.0 / 3.0;
+    assert!(
+        (scene.w - expected_w).abs() < 0.5,
+        "{} vs {expected_w}",
+        scene.w
+    );
+    assert!(
+        (scene.h - expected_h).abs() < 0.5,
+        "{} vs {expected_h}",
+        scene.h
+    );
+    assert!(scene.scene.as_ref().is_some_and(|s| s.notes.is_none()));
+    assert!(
+        added.iter().any(|e| e.kind == "text"
+            && e.label.as_deref() == Some("Rotation 270 page with origin and crop")),
+        "rotated page text was lowered"
+    );
+    assert!(
+        added
+            .iter()
+            .filter_map(|e| e.label.as_deref())
+            .all(|label| !label.contains("OUTSIDE CROP"))
+    );
+    s.store.document.validate().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&asset_dir);
+}
+
+struct FakeRedraw {
+    mode: FakeRedrawMode,
+}
+
+enum FakeRedrawMode {
+    Accept,
+    Fail(String),
+    Reject(String),
+}
+
+impl crate::app::doc_import::backend::RedrawDriver for FakeRedraw {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn run(
+        &self,
+        request: crate::ai::import::UnitRequest,
+        _work: &std::path::Path,
+        _cancel: &Cancel,
+    ) -> Result<crate::ai::import::UnitOutcome, String> {
+        use crate::ai::import::{UnitOutcome, UnitStatus};
+        match &self.mode {
+            FakeRedrawMode::Fail(message) => Err(message.clone()),
+            FakeRedrawMode::Reject(reason) => Ok(UnitOutcome {
+                status: UnitStatus::Rejected,
+                elements: request.document.elements.clone(),
+                document: request.document.clone(),
+                patch: None,
+                assets: Vec::new(),
+                issues: Vec::new(),
+                fallback_reason: Some(reason.clone()),
+                automatic: request.document.clone(),
+            }),
+            FakeRedrawMode::Accept => {
+                let mut document = request.document.clone();
+                if let Some(text) = document
+                    .elements
+                    .iter_mut()
+                    .find(|element| element.kind == "text")
+                {
+                    text.label = Some("AI redrawn title".into());
+                }
+                let assets = document
+                    .elements
+                    .iter()
+                    .filter_map(|e| e.image.as_ref().map(|i| i.asset.clone()))
+                    .collect();
+                Ok(UnitOutcome {
+                    status: UnitStatus::Ai,
+                    elements: document.elements.clone(),
+                    document,
+                    patch: None,
+                    assets,
+                    issues: Vec::new(),
+                    fallback_reason: None,
+                    automatic: request.document.clone(),
+                })
+            }
+        }
+    }
+}
+
+fn real_backend_with_driver(
+    root: PathBuf,
+    assets_folder: PathBuf,
+    driver: Arc<dyn crate::app::doc_import::backend::RedrawDriver>,
+) -> AppState {
+    let mut s = state();
+    s.assets = crate::assets::Assets::at(assets_folder);
+    s.set_doc_import_backend(Arc::new(
+        crate::app::doc_import::backend::RealBackend::at_root_with_driver(root, driver),
+    ));
+    s
+}
+
+fn select_first_only(s: &mut AppState) {
+    for (index, on) in s.doc_import.selected.iter_mut().enumerate() {
+        *on = index == 0;
+    }
+}
+
+#[test]
+fn real_backend_accepted_ai_redraw_replaces_the_unit_and_keeps_the_scene() {
+    let root = temp_dir("real-ai-ok-root");
+    let asset_dir = temp_dir("real-ai-ok-assets");
+    let driver = Arc::new(FakeRedraw {
+        mode: FakeRedrawMode::Accept,
+    });
+    let mut s = real_backend_with_driver(root.clone(), asset_dir.clone(), driver);
+    s.doc_import_begin(real_fixture("deck-basic.pptx"));
+    s.doc_import.settle();
+    select_first_only(&mut s);
+    s.doc_import_convert();
+    s.doc_import.settle();
+    assert_eq!(s.doc_import.phase, Phase::Review);
+    let key = s.doc_import.units()[0].key.clone();
+    s.doc_import.run_redraw(&key).unwrap();
+    s.doc_import.settle();
+    assert_eq!(s.doc_import.status_of(&key), Some(&UnitStatus::Redrawn));
+    let redrawn = s.doc_import.redrawn.get(&key).unwrap();
+    assert!(
+        redrawn
+            .elements
+            .iter()
+            .any(|e| e.label.as_deref() == Some("AI redrawn title"))
+    );
+    assert!(redrawn.elements.iter().any(|e| e.kind == "scene"));
+    assert!(!redrawn.assets.is_empty());
+    assert!(s.doc_import.redrawn.contains_key(&key));
+    assert!(s.doc_import_apply());
+    assert!(
+        s.store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.label.as_deref() == Some("AI redrawn title"))
+    );
+    assert!(s.store.document.elements.iter().any(|e| e.kind == "image"));
+    s.store.document.validate().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&asset_dir);
+}
+
+#[test]
+fn real_backend_ai_redraw_failure_keeps_the_automatic_result() {
+    for mode in [
+        FakeRedrawMode::Fail("the agent stopped without an answer".into()),
+        FakeRedrawMode::Reject("text changed".into()),
+    ] {
+        let root = temp_dir("real-ai-fail-root");
+        let asset_dir = temp_dir("real-ai-fail-assets");
+        let driver = Arc::new(FakeRedraw { mode });
+        let mut s = real_backend_with_driver(root.clone(), asset_dir.clone(), driver);
+        s.doc_import_begin(real_fixture("deck-basic.pptx"));
+        s.doc_import.settle();
+        select_first_only(&mut s);
+        s.doc_import_convert();
+        s.doc_import.settle();
+        assert_eq!(s.doc_import.phase, Phase::Review);
+        let key = s.doc_import.units()[0].key.clone();
+        assert!(s.doc_import.automatic.contains_key(&key));
+        s.doc_import.run_redraw(&key).unwrap();
+        s.doc_import.settle();
+        match s.doc_import.status_of(&key) {
+            Some(UnitStatus::RedrawFailed(message)) => {
+                assert!(!message.is_empty(), "a useful failure reason is shown");
+            }
+            other => panic!("expected RedrawFailed fallback, got {other:?}"),
+        }
+        assert!(!s.doc_import.redrawn.contains_key(&key));
+        assert!(s.doc_import.automatic.contains_key(&key));
+        assert_eq!(s.doc_import.apply_blocker(), None);
+        assert!(s.doc_import_apply());
+        assert!(
+            s.store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.label.as_deref() == Some("Quarterly Review"))
+        );
+        assert!(
+            !s.store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.label.as_deref() == Some("AI redrawn title"))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&asset_dir);
+    }
+}

@@ -28,7 +28,7 @@ Read these in order for a quick start:
 | Shapes & connectors | 5 |
 | Select & arrange | 4 |
 | Insert & structure | 7 |
-| Paste & import | 4 |
+| Paste & import | 5 |
 | Images & annotation | 8 |
 | AI & regions | 7 |
 | Replay & presentation | 3 |
@@ -392,6 +392,20 @@ Paste at the pointer and pick how the content lands.
 4. Diagrams arrive as editable elements, not a flat picture.
 
 **Keywords:** paste, clipboard, shapes, code, picture, text, table, chart, timeline, chooser
+
+### Import a presentation or workbook
+
+**ID** `smart-import` · **Shortcut** — · **Icon** `import`
+
+Turn PowerPoint slides, PDF pages and Excel sheets into editable scenes and tables.
+
+1. Choose File → Import document…, or paste or drop a .pptx, .pdf or .xlsx file.
+2. Pick the slides, pages or worksheets; type a range such as 2, 5-7, and tick hidden units only if you want them.
+3. Convert and check the Original / Result review; slides and pages become scenes, while worksheets become sections with tables and charts.
+4. Use Import to add everything in one undoable edit; images are embedded in the drawing.
+5. AI redraw is optional per unit and needs a configured agent; limits are 64 MiB a file, and legacy, encrypted or macro files are refused.
+
+**Keywords:** smart import, import document, PowerPoint, pptx, PDF, Excel, xlsx, slides, pages, sheets, scenes, tables, drop, paste, review
 
 ### Paste diagrams as shapes
 

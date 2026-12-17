@@ -261,6 +261,36 @@ pub fn candidate(base: &Document, parts: &[(&Additions, [f32; 2])]) -> Result<Do
     }
     doc.validate()
         .map_err(|e| format!("The import does not fit this drawing: {e}"))?;
+    // Final-reference checks on the combined document: imported parents and chart-to-table links
+    // must resolve to elements that are actually in the candidate.
+    let by_id: HashMap<&str, &crate::scene::Element> = doc
+        .elements
+        .iter()
+        .map(|element| (element.id.as_str(), element))
+        .collect();
+    for (additions, _) in parts {
+        for element in &additions.elements {
+            if let Some(parent) = element.parent.as_deref() {
+                if !by_id.contains_key(parent) {
+                    return Err(format!(
+                        "The import's element {} belongs to a parent that is not in the drawing",
+                        element.id
+                    ));
+                }
+            }
+            if let Some(table) = crate::chart_source::linked_table(element) {
+                match by_id.get(table.as_str()) {
+                    Some(target) if target.kind == "table" => {}
+                    _ => {
+                        return Err(format!(
+                            "The imported chart {} links to a table that is not in the drawing",
+                            element.id
+                        ));
+                    }
+                }
+            }
+        }
+    }
     Ok(doc)
 }
 
@@ -387,6 +417,36 @@ mod tests {
             assets: Vec::new(),
             issues: Vec::new(),
         }
+    }
+
+    #[test]
+    fn candidate_refuses_a_chart_link_to_a_missing_or_non_table_target() {
+        let base = Document::default();
+        let mut chart = Element::new("chart", 0.0, 0.0);
+        chart.id = "chart".into();
+        chart.chart = Some(crate::scene::ChartData {
+            text: "chart bar\ndata_from missing-table\n".into(),
+            reveal: None,
+        });
+        let add = Additions {
+            unit: "u".into(),
+            elements: vec![chart.clone()],
+            assets: Vec::new(),
+            issues: Vec::new(),
+        };
+        let err = candidate(&base, &[(&add, [0.0, 0.0])]).unwrap_err();
+        assert!(err.contains("links to a table"), "{err}");
+
+        let mut not_table = rect("box", 0.0, 0.0);
+        not_table.id = "missing-table".into();
+        let add = Additions {
+            unit: "u".into(),
+            elements: vec![not_table, chart],
+            assets: Vec::new(),
+            issues: Vec::new(),
+        };
+        let err = candidate(&base, &[(&add, [0.0, 0.0])]).unwrap_err();
+        assert!(err.contains("links to a table"), "{err}");
     }
 
     #[test]

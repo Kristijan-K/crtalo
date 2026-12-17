@@ -585,6 +585,7 @@ fn import_root_and_backend_refusals_and_path_policy() {
 
     // A build with no reader refuses by name and admits no ticket.
     let off = Sandbox::new();
+    tickets::set_backend(&off.root, Arc::new(doc_backend::Unavailable));
     let (id, _) = open_drawing(&off.service, "Unavailable");
     let path = off.source("deck.pptx");
     let unavailable = failed(
@@ -1460,6 +1461,99 @@ fn malformed_backend_answers_are_refused_before_they_are_shown_or_frozen() {
             .unwrap_err()
             .contains("budget_exceeded")
     );
+}
+
+#[test]
+fn production_backend_probes_prepares_and_imports_real_fixture_bytes() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/smart_import");
+    if !fixtures.is_dir() {
+        eprintln!("skipped: smart_import fixtures not present");
+        return;
+    }
+    for (engine, file_name, selection, min_units) in [
+        ("rust", "deck-basic.pptx", "[1]", 13usize),
+        ("rust", "deck-basic.pptx", "[9]", 13),
+        ("rust", "workbook-basic.xlsx", "[1]", 4),
+        ("rust", "pages-rotated.pdf", "[4]", 5),
+    ] {
+        scripting(engine);
+        let sb = Sandbox::new();
+        let (id, revision) = open_drawing(&sb.service, file_name);
+        let source = sb.import.join(file_name);
+        fs::copy(fixtures.join(file_name), &source).unwrap();
+        let path = source.to_string_lossy().into_owned();
+        let inspected = value_of(
+            &sb.service,
+            &format!(
+                "return crtalo.documents.inspect({{id: {}, path: {}}})",
+                js(&id),
+                js(&path)
+            ),
+        );
+        let ticket = inspected["ticket"].as_str().unwrap().to_owned();
+        let probed = wait_state(&sb.service, &ticket, "probed");
+        assert_eq!(
+            probed["unit_count"].as_u64().unwrap() as usize,
+            min_units,
+            "{file_name}: {probed}"
+        );
+        assert_eq!(
+            probed["format"],
+            if file_name.ends_with(".pptx") {
+                "pptx"
+            } else if file_name.ends_with(".xlsx") {
+                "xlsx"
+            } else {
+                "pdf"
+            }
+        );
+        let prepared = value_of(
+            &sb.service,
+            &format!(
+                "return crtalo.documents.prepare({{ticket: {}, selection: {selection}, options: {{conversion: 'editable', scenes: true}}}})",
+                js(&ticket)
+            ),
+        );
+        assert_eq!(prepared["state"], "preparing", "{file_name}: {prepared}");
+        let ready = wait_state(&sb.service, &ticket, "ready");
+        let plan = ready["plan"].as_str().unwrap().to_owned();
+        let preview = script(
+            &sb.service,
+            json!({
+                "id": id,
+                "revision": revision,
+                "preview": true,
+                "on_error": "rollback",
+                "code": format!("return canvas.documents({{op: 'import', plan: {}, at: [40, 40]}})", js(&plan))
+            }),
+        );
+        assert!(
+            !preview.1 && preview.0["ok"] == true,
+            "{file_name}: {}",
+            preview.0
+        );
+        assert!(
+            preview.0["value"]["added"].as_u64().unwrap_or(0) > 0,
+            "{file_name}: {}",
+            preview.0
+        );
+        let token = preview.0["preview_token"].as_str().unwrap().to_owned();
+        let applied = value_of(
+            &sb.service,
+            &format!(
+                "return crtalo.preview.apply({{id: {}, preview_token: {}}})",
+                js(&id),
+                js(&token)
+            ),
+        );
+        assert_eq!(applied["applied_preview"], true, "{file_name}: {applied}");
+        let after = loaded_document(&sb.service, &id);
+        assert!(!after.elements.is_empty(), "{file_name}");
+        after
+            .validate()
+            .unwrap_or_else(|e| panic!("{file_name}: {e}"));
+    }
+    unscripted();
 }
 
 #[test]

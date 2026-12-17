@@ -210,7 +210,7 @@ pub fn extension_actions() -> Vec<Action> {
             "file.import_document",
             "Import document…",
             "File",
-            "import document presentation slides deck powerpoint pptx pdf spreadsheet excel xlsx sheet pages convert",
+            "smart import import document presentation slides deck powerpoint pptx pdf spreadsheet excel xlsx sheet pages convert paste drop",
             None,
             ActionKind::Ui(UiAction::ImportDocument),
         ),
@@ -2122,9 +2122,7 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::Templates => s.open_templates_mode(),
         UiAction::Find => s.open_find_mode(),
         UiAction::SaveAsTemplate => s.open_save_template_mode(),
-        UiAction::NewTemplate => {
-            s.run_template_command(super::template_ui::TemplateCommand::New)
-        }
+        UiAction::NewTemplate => s.run_template_command(super::template_ui::TemplateCommand::New),
         UiAction::NewDrawingFromTemplate => {
             s.run_template_command(super::template_ui::TemplateCommand::NewDrawing)
         }
