@@ -35,6 +35,7 @@ pub mod jobs;
 pub mod lower;
 pub mod opc;
 pub mod origin;
+pub mod pdf;
 pub mod plan;
 pub mod publish;
 pub mod registry;
@@ -49,6 +50,11 @@ pub mod xlsx;
 
 // Isolated render host (R10): killable helper RPC, capabilities and unavailable-backend fallback.
 pub(crate) mod render_host;
+
+pub use pdf::{
+    ExtractOptions, LowerOptions, Manifest, NativePage, PageIr, PdfReader, Tools, convert_page,
+    convert_page_default, lower_page, probe as pdf_probe,
+};
 
 pub use xlsx::{
     ChartMode, ChartRecord, DateSystem, DefinedName, ExcludedSheet, ImportOptions, Issue, Issues,
