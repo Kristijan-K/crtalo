@@ -24,6 +24,7 @@ mod minimap;
 mod modal;
 #[cfg(test)]
 mod panel_tests;
+mod paste_as;
 mod paste_chooser;
 mod present;
 mod presentation_settings;

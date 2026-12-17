@@ -1,5 +1,6 @@
 //! Copy, cut, paste, duplicate and the clipboard's own JSON format.
 use super::command::Tool;
+use super::paste_route::PasteAsTarget;
 use super::{AppState, Modal};
 use crate::scene::{Element, Style};
 use rune::{ClipboardContent, Tx};
@@ -18,6 +19,9 @@ pub enum PasteIntent {
     Normal,
     InPlace,
     Style,
+    /// Edit → Paste as…: read the clipboard as this target, or report that it has no such form.
+    #[allow(dead_code)] // Constructed by `request_paste_as`, the Paste as menu's hook (U13).
+    As(PasteAsTarget),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,6 +147,17 @@ impl AppState {
         } else {
             PasteIntent::Normal
         };
+        tx.request_paste();
+    }
+
+    /// Edit → Paste as…: the clipboard read as `target`. Integration hook for the document UI's
+    /// menu; the clipboard is read through the same hook as every paste.
+    #[allow(dead_code)] // Reached once the Paste as menu (U13) calls it.
+    pub(crate) fn request_paste_as(&mut self, tx: &mut Tx, target: PasteAsTarget) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        self.paste_intent = PasteIntent::As(target);
         tx.request_paste();
     }
 
@@ -278,16 +293,15 @@ impl AppState {
             }
             return;
         }
-        if intent == PasteIntent::Style {
-            return;
+        // The foreign routes classify every form first; the window's own copy is one of them and
+        // only applies to a genuinely empty clipboard (see `paste_route::classify`).
+        match intent {
+            PasteIntent::Style => {}
+            PasteIntent::As(target) => self.paste_as(content, target, self.cursor_world(), tx),
+            PasteIntent::Normal | PasteIntent::InPlace => {
+                self.paste_foreign(content, self.cursor_world(), tx);
+            }
         }
-        // Nothing readable on the system clipboard: fall back to what this window last copied.
-        if content.text().trim().is_empty() && !self.copied.is_empty() {
-            let copied = self.copied.clone();
-            self.paste_elements(copied, self.cursor_world());
-            return;
-        }
-        self.paste_foreign(content, self.cursor_world(), tx);
     }
 
     /// Insert copied elements centred on `at`, select them and switch to the select tool.

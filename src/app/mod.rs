@@ -37,6 +37,8 @@ pub mod merge;
 pub mod merge_queue;
 pub mod palette;
 pub mod paste;
+pub(crate) mod office_clipboard;
+pub(crate) mod paste_route;
 mod present;
 pub(crate) mod presentation_motion;
 pub use present::HudClock;

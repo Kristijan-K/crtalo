@@ -2,6 +2,8 @@
 //! files are stored beside the drawing, and the chooser beside a paste offers the other readings
 //! of the same text.
 use super::command::Tool;
+use super::office_clipboard;
+use super::paste_route::{self, Forms, PasteAsTarget, Route};
 use super::{AppState, Modal};
 use crate::chart::Kind;
 use crate::export;
@@ -62,6 +64,9 @@ pub struct PasteChoice {
     pub shown: Instant,
     /// The elements the current reading put in the document.
     pub ids: Vec<String>,
+    /// Whether `text` is the sanitized HTML of a copied table, not plain text. Its only reading is
+    /// the table, so the chooser offers no text or code rows for it.
+    pub from_html: bool,
 }
 
 impl PasteChoice {
@@ -70,6 +75,9 @@ impl PasteChoice {
         let mut rows = Vec::new();
         if let Some(shapes) = self.shapes {
             rows.push((self.shapes_label(), shapes));
+        }
+        if self.from_html {
+            return rows;
         }
         if self.chart {
             for kind in [Kind::Bar, Kind::Line, Kind::Pie, Kind::Scatter] {
@@ -266,30 +274,58 @@ impl AppState {
         false
     }
 
-    /// Paste text (and HTML when there is any) from another app, centred on `at`.
+    /// Paste what another app put on the clipboard, centred on `at`. Every form is classified
+    /// before anything is read (see `paste_route`): a stale window copy only fills a genuinely
+    /// empty clipboard, a document never loses to its preview picture, and a structured HTML
+    /// table is read from its own fragment.
     pub fn paste_foreign(&mut self, content: &ClipboardContent, at: [f32; 2], tx: &mut Tx) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        if let Some(image) = content.image() {
-            self.place_picture(image.png(), at);
-            return;
+        let forms = Forms::of(content, false, !self.copied.is_empty());
+        match paste_route::classify(&forms) {
+            Route::WindowCopy => {
+                let copied = self.copied.clone();
+                self.paste_elements(copied, at);
+            }
+            // The document's own files are reported by `paste_files`; a preview picture that
+            // came with them is not pasted in their place.
+            Route::Document | Route::Files => self.paste_files(content.files(), at),
+            Route::HtmlTable => {
+                let html = content.html().unwrap_or_default();
+                self.paste_html_table(html, at, tx);
+            }
+            Route::Picture => {
+                if let Some(image) = content.image() {
+                    self.place_picture(image.png(), at);
+                }
+            }
+            Route::Text => self.paste_text(content, at, tx),
+            Route::Unrecognized => {
+                self.error = Some("The clipboard holds nothing this drawing can read".into());
+            }
+            Route::Nothing | Route::Native => {}
         }
-        if !content.files().is_empty() {
-            self.paste_files(content.files(), at);
-            return;
-        }
-        let text: String = content
-            .text()
-            .trim()
-            .chars()
-            .take(MAX_PASTED_TEXT)
-            .collect();
+    }
+
+    /// Plain text (and HTML beside it) read as the best of its readings. Structured text is read
+    /// whole; prose is cut to the plain-text limit, and the status says so.
+    fn paste_text(&mut self, content: &ClipboardContent, at: [f32; 2], tx: &mut Tx) {
+        let full = content.text().trim();
+        let candidates = import::detect(full, content.html());
+        let structured = candidates
+            .first()
+            .is_some_and(|c| paste_route::is_structured(c.format));
+        let truncated = !structured && full.chars().count() > MAX_PASTED_TEXT;
+        let text: String = if structured {
+            full.to_owned()
+        } else {
+            full.chars().take(MAX_PASTED_TEXT).collect()
+        };
         if text.is_empty() {
             return;
         }
         let options = self.import_options(at);
-        let candidates = import::detect(&text, content.html());
         // The first candidate that imports wins. A Mermaid text that cannot be drawn does not fall
         // through to a sentence reading: it becomes a Mermaid card below.
         let mut found = None;
@@ -323,6 +359,11 @@ impl AppState {
         if ids.is_empty() {
             return;
         }
+        if truncated {
+            self.status = format!(
+                "Only the first {MAX_PASTED_TEXT} characters were pasted; copy less text to paste it all"
+            );
+        }
         self.paste_choice = Some(PasteChoice {
             revision: self.store.revision,
             markdown: import::markdown_offered(&text),
@@ -333,8 +374,125 @@ impl AppState {
             chosen: format,
             shown: Instant::now(),
             ids,
+            from_html: false,
         });
         tx.wake_after(CHOOSER_LIFETIME);
+    }
+
+    /// A structured HTML table pasted alone. The table is read from the sanitized fragment itself
+    /// (never from a plain-text fallback), as one step, and the chooser keeps the fragment so the
+    /// table can be read again. Refusals are reported with their reason.
+    fn paste_html_table(&mut self, html: &str, at: [f32; 2], tx: &mut Tx) {
+        let selection = match office_clipboard::table_html(html) {
+            Ok(selection) => selection,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
+        let options = self.import_options(at);
+        let imported = match import::import(Format::Table, &selection.html, &options) {
+            Ok(imported) => imported,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
+        let note = office_clipboard::describe(&selection);
+        if self.record_reading(selection.html, at, Format::Table, imported, true, tx) {
+            self.status = note;
+        }
+    }
+
+    /// Paste a text as a format the caller asked for (Paste as…). Unlike the routed paste, the
+    /// format is fixed, so a reading that fails is reported rather than replaced by another one.
+    fn paste_text_as(&mut self, text: String, format: Format, at: [f32; 2], tx: &mut Tx) {
+        let options = self.import_options(at);
+        match self.reading(format, &text, &options) {
+            Ok(imported) => {
+                self.record_reading(text, at, format, imported, false, tx);
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// Put a reading in the document as one step and record it for the chooser.
+    fn record_reading(
+        &mut self,
+        text: String,
+        at: [f32; 2],
+        format: Format,
+        imported: Imported,
+        from_html: bool,
+        tx: &mut Tx,
+    ) -> bool {
+        let shapes = is_diagram(format).then_some(format);
+        let markdown = !from_html && import::markdown_offered(&text);
+        let chart = !from_html && import::chart_offered(&text) && !is_mermaid_chart(&text);
+        let ids = self.add_imported(imported);
+        if ids.is_empty() {
+            return false;
+        }
+        self.paste_choice = Some(PasteChoice {
+            revision: self.store.revision,
+            text,
+            at,
+            shapes,
+            chart,
+            markdown,
+            chosen: format,
+            shown: Instant::now(),
+            ids,
+            from_html,
+        });
+        tx.wake_after(CHOOSER_LIFETIME);
+        true
+    }
+
+    /// Edit → Paste as…: the clipboard read as `target`. Only a representation that is present is
+    /// read; a missing one is reported, never replaced by another reading.
+    pub(crate) fn paste_as(
+        &mut self,
+        content: &ClipboardContent,
+        target: PasteAsTarget,
+        at: [f32; 2],
+        tx: &mut Tx,
+    ) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let text = content.text().trim();
+        match target {
+            PasteAsTarget::Picture => match content.image() {
+                Some(image) => {
+                    self.place_picture(image.png(), at);
+                }
+                None => self.error = Some("The clipboard has no picture".into()),
+            },
+            PasteAsTarget::Table => {
+                let html = content.html().map(str::trim).filter(|h| !h.is_empty());
+                match html.filter(|_| text.is_empty()) {
+                    Some(html) => self.paste_html_table(html, at, tx),
+                    None if !text.is_empty() => {
+                        self.paste_text_as(text.to_owned(), Format::Table, at, tx);
+                    }
+                    None => self.error = Some("The clipboard has no table".into()),
+                }
+            }
+            PasteAsTarget::Text | PasteAsTarget::Code => {
+                if text.is_empty() {
+                    self.error = Some("The clipboard has no plain text".into());
+                    return;
+                }
+                let format = if target == PasteAsTarget::Code {
+                    Format::Code
+                } else {
+                    Format::Text
+                };
+                let capped: String = text.chars().take(MAX_PASTED_TEXT).collect();
+                self.paste_text_as(capped, format, at, tx);
+            }
+        }
     }
 
     /// Commit elements as one step, select them, and return their ids.
@@ -511,6 +669,7 @@ impl AppState {
                 chosen: Format::Table,
                 shown: Instant::now(),
                 ids,
+                from_html: false,
             });
         }
     }
@@ -528,6 +687,10 @@ impl AppState {
     /// The elements a single file becomes, at the origin; `share` is the part of the view a
     /// picture may fill.
     fn file_elements(&self, path: &Path, share: f32) -> Result<Vec<Element>, String> {
+        // Recognised so it is named, never read: no document reader is enabled yet.
+        if paste_route::is_document(path) {
+            return Err("document import is not available yet".into());
+        }
         let extension = path
             .extension()
             .and_then(|e| e.to_str())
