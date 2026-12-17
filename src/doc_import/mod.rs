@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 //! Smart Import core: turns an accepted source file (PowerPoint, PDF, workbook) into native Crtalo
 //! elements through one pipeline — intake, probe, extract, lower, plan, validate, publish.
 //!
@@ -35,6 +34,7 @@ pub mod intake;
 pub mod jobs;
 pub mod lower;
 pub mod opc;
+pub mod origin;
 pub mod plan;
 pub mod publish;
 pub mod registry;
@@ -61,14 +61,3 @@ pub use xlsx::{
 mod fake;
 #[cfg(test)]
 mod tests;
-=======
-//! Smart Import: source documents become native, reviewable drawing content.
-//!
-//! Only the AI unit redraw core lives here so far (`redraw`). Readers, lowering and the
-//! editor/headless hosts belong to other packages and are not part of this tree.
-//!
-//! The UI host that drives a job is not wired into the app yet, so the module is allowed to be
-//! unused by the binary until that lands.
-#![allow(dead_code)]
-pub mod redraw;
->>>>>>> feat/si-ai

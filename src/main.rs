@@ -22,7 +22,7 @@ pub mod components;
 mod connect;
 mod content;
 mod display;
-// Smart Import core and format readers (docs/next/smart-import.md).
+// Smart Import core, format readers, provenance, refresh planning and source retention.
 #[allow(dead_code)]
 mod doc_import;
 mod export;
