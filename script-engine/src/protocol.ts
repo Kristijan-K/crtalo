@@ -30,6 +30,7 @@ export const TOOLS = [
 export const SERVICES = [
   "open", "list", "import_copy", "create_drawing", "job", "wait", "export", "open_in_editor",
   "preview.apply", "preview.discard", "stamps", "stamp_add", "skill", "style", "styles.list", "styles.compile", "styles.create", "styles.open", "styles.set_default",
+  "templates.list", "templates.create", "templates.open", "templates.delete",
   "workspace.begin", "workspace.commit", "workspace.discard", "workspace.list", "workspace.status",
   "jobs.script", "jobs.cancel", "jobs.list", "recipes.save", "recipes.list", "recipes.get", "recipes.delete", "recipes.run",
   "ask", "runs.list", "merge.analyze",

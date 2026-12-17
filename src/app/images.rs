@@ -118,9 +118,12 @@ impl Parked {
         let persistence = file
             .as_ref()
             .map(|path| Persistence::start(path.clone(), bytes, s.waker.clone()));
+        // A file opened here fits (an empty one takes the default view). A template only fits when it
+        // has something to frame, so a blank template keeps the view it stores.
         let has_elements = !store.document.elements.is_empty();
         Ok(Self {
-            fit_pending: (file.is_some() || from_template) && has_elements && s.fits_opened_drawings,
+            fit_pending: (file.is_some() || (from_template && has_elements))
+                && s.fits_opened_drawings,
             store,
             file,
             file_viewport,
