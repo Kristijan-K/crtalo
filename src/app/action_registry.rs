@@ -83,7 +83,7 @@ pub enum ActionKind {
     InsertShape(Tool),
     /// Open the structured insert dialog for lanes, ERD, table or timeline.
     ConfigureInsert(InsertKind),
-    /// A built-in template id, or "user:" plus a saved template's slug.
+    /// A saved template's slug.
     Template(String),
     /// A recent drawing by path.
     Recent(std::path::PathBuf),
@@ -123,7 +123,6 @@ pub enum UiAction {
     CommandPalette,
     Templates,
     Find,
-    SaveAsTemplate,
     NewTemplate,
     NewDrawingFromTemplate,
     EditTemplateBoard,
@@ -1121,19 +1120,11 @@ pub fn builtin_actions() -> Vec<Action> {
         ),
         Action::plain(
             "canvas.templates",
-            "Insert template",
             "Templates",
-            "starter blank flowchart kanban meeting start library",
+            "Templates",
+            "template board starter canvas reusable library",
             None,
             U(UiAction::Templates),
-        ),
-        Action::plain(
-            "canvas.save-template",
-            "Save selection as template",
-            "Templates",
-            "library reuse starter keep mine save",
-            None,
-            U(UiAction::SaveAsTemplate),
         ),
         Action::plain(
             "canvas.template-new",
@@ -1505,24 +1496,14 @@ pub fn all_actions(s: &AppState) -> Vec<Action> {
     for extra in extension_actions() {
         register_action(&mut list, extra);
     }
-    for def in super::templates::BUILTIN {
-        list.push(Action::new(
-            format!("template.{}", def.id),
-            format!("Insert template: {}", def.name),
-            "Templates",
-            format!("{} {}", def.blurb, def.category),
-            None,
-            ActionKind::Template(def.id.to_owned()),
-        ));
-    }
     for user in &s.user_templates {
         list.push(Action::new(
-            format!("template.user:{}", user.slug),
-            format!("Insert my template: {}", user.name),
+            format!("template.{}", user.slug),
+            format!("Paste template: {}", user.name),
             "Templates",
             format!("saved reusable starter {} elements", user.elements),
             None,
-            ActionKind::Template(format!("user:{}", user.slug)),
+            ActionKind::Template(user.slug.clone()),
         ));
     }
     for item in &s.recents.files {
@@ -1679,18 +1660,29 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
                 Ok(())
             }
         }
-        UiAction::NewTemplate | UiAction::NewDrawingFromTemplate | UiAction::DuplicateTemplate => {
+        UiAction::NewTemplate => {
             if busy_modal {
                 Err("Close the current dialog first".into())
             } else {
                 Ok(())
             }
         }
-        UiAction::EditTemplateBoard | UiAction::DeleteTemplate => {
+        UiAction::NewDrawingFromTemplate
+        | UiAction::EditTemplateBoard
+        | UiAction::DeleteTemplate => {
             if busy_modal {
                 Err("Close the current dialog first".into())
             } else if !s.has_editable_template() {
-                Err("No saved templates yet: choose New template… first".into())
+                Err("No templates yet: choose New template… first".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::DuplicateTemplate => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if !s.has_editable_template() && s.template_bar.board.is_none() {
+                Err("No templates yet: choose New template… first".into())
             } else {
                 Ok(())
             }
@@ -1710,15 +1702,6 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
                 Err("Close the current dialog first".into())
             } else if !s.has_person_style() {
                 Err("No styles yet: choose New style… first".into())
-            } else {
-                Ok(())
-            }
-        }
-        UiAction::SaveAsTemplate => {
-            if busy_modal {
-                Err("Close the current dialog first".into())
-            } else if s.store.document.elements.is_empty() {
-                Err("Nothing to save as a template yet".into())
             } else {
                 Ok(())
             }
@@ -2020,15 +2003,10 @@ pub fn execute(s: &mut AppState, action: &Action, tx: &mut Tx) {
             let kind = *kind;
             s.configure_insert(kind);
         }
-        ActionKind::Template(target) => {
-            if let Some(slug) = target.strip_prefix("user:") {
-                let slug = slug.to_owned();
-                s.insert_user_template(&slug);
-            } else {
-                let id = target.clone();
-                s.insert_builtin_template(&id);
-            }
-            s.status = "Template inserted".into();
+        ActionKind::Template(slug) => {
+            let slug = slug.clone();
+            s.insert_user_template(&slug);
+            s.status = "Template pasted".into();
         }
         ActionKind::Recent(path) => {
             let path = path.clone();
@@ -2121,7 +2099,6 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::CommandPalette => s.open_command_palette(),
         UiAction::Templates => s.open_templates_mode(),
         UiAction::Find => s.open_find_mode(),
-        UiAction::SaveAsTemplate => s.open_save_template_mode(),
         UiAction::NewTemplate => s.run_template_command(super::template_ui::TemplateCommand::New),
         UiAction::NewDrawingFromTemplate => {
             s.run_template_command(super::template_ui::TemplateCommand::NewDrawing)
@@ -2365,8 +2342,7 @@ mod tests {
             elements: 2,
         }];
         let all = all_actions(&s);
-        assert!(all.iter().any(|a| a.id == "template.flowchart"));
-        assert!(all.iter().any(|a| a.id == "template.user:mine"));
+        assert!(all.iter().any(|a| a.id == "template.mine"));
         assert!(all.iter().any(|a| a.category == "Templates"));
     }
 

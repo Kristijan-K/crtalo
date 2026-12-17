@@ -157,7 +157,7 @@ A style is a short written guide to how a drawing should look (line, colour, lig
 
 ## Templates
 
-The palette's **Templates** mode (Ctrl+Shift+P, then Tab twice, or Shift+Tab once) lists the built-in starters, your own templates in your data folder (**My templates**) and, in a project, the shared templates kept in `<project>/.crtalo/templates/`. Inserting one pastes fresh, editable copies. Saving a selection (or the whole drawing, when nothing is selected) makes the template self-contained, as a stamp is: component instances and named styles are saved as their plain resolved look, with no link to a master, a named style or a connector port, so the template can always be used. A project template that an older build saved with such links is listed greyed, with the reason; save the artwork again from a drawing to replace it. See [Project-shared templates](features/sharedtemplates.md).
+The palette's **Templates** mode (Ctrl+Shift+P, then Tab twice, or Shift+Tab once) lists your global template boards in `<data dir>/templates/<slug>/`. Choose **New template…** to create a clean template board tab, edit it like any drawing, and save with **Save template** (or Ctrl+S) — no compile step. In Templates mode, **Enter** starts a fresh untitled drawing from the template, **Alt+I** pastes fresh copies into the current drawing at the pointer, **Alt+E** opens the template board to edit, **Alt+D** duplicates it, and **Alt+Delete** (twice) deletes it. See [Templates](features/templates.md).
 
 ## Reusable components
 

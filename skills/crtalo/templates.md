@@ -1,22 +1,23 @@
-# Templates: starter boards and user templates
+# Templates: reusable template boards
 
-A **template** is a reusable starter drawing: built-in starters (`flowchart`, `swimlanes`, `erd`, `kanban`, `roadmap`, `meeting`, `wireframe`, `storyboard`) or a person's own template stored globally in `<data dir>/templates/<slug>/`. Unlike styles (which are written guidance), a template is an actual canvas — elements, scenes, viewport, paper/theme, and embedded images — that is copied into a new drawing when you open it.
+A **template** is a reusable full-canvas drawing stored globally in `<data dir>/templates/<slug>/` (`CRTALO_TEMPLATE_DIR` overrides the folder). Unlike styles (which are written guidance), a template is an actual board (`board.rune-canvas.json` and `meta.json`, with exports in `export/`) — elements, scenes, viewport, paper/theme, and embedded images. There is no compile step: every save writes directly to `board.rune-canvas.json`, and there are no built-in templates.
 
-List templates with `crtalo.templates.list()`.
+List saved templates with `crtalo.templates.list()`. It returns `{ templates: [{ slug, name, summary, elements }] }`.
 
-## Starting a new drawing from a template
+## Using templates
 
-Pass `template` to `crtalo.open(...)` in a service-level run:
+### Starting a new drawing from a template
+
+Pass `template` to `crtalo.open(...)` in a service-level run (no `id`):
 
 ```js
 return crtalo.open({
   folder: '/path/to/project',
   title: 'Q1 Architecture',
-  template: 'flowchart'
+  template: 'architecture-brief'
 })
 ```
 
-- `template` can be a built-in slug or a user template slug.
 - It opens a **new** drawing pre-populated with a copy of the template's canvas (elements, scenes, viewport, paper/theme, and materialised assets). The template itself is untouched.
 - The answer includes `template: { slug, name }` alongside `id`, `revision`, `title`, `canvas`, and `document_path`.
 - It composes cleanly with `style`:
@@ -32,31 +33,63 @@ return crtalo.open({
 
 - `template` is refused if `id`, `file`, or `live: true` is passed, so existing work is never overwritten.
 
-## Creating and editing templates
+### Pasting a template into an existing drawing
 
-Templates are managed in service-level runs (with no `id`):
+In a drawing run, `canvas.place(...)` pastes a template's elements into the current drawing with fresh ids, groups, parents, and bindings, without changing the template:
 
-1. **Create a template** with `crtalo.templates.create({ name, from?, from_id?, summary? })`:
-   - Blank board: `return crtalo.templates.create({ name: 'Architecture Brief', summary: 'System context + key decisions' })`
-   - Copy an existing built-in or user template: `return crtalo.templates.create({ name: 'Team Flowchart', from: 'flowchart' })`
-   - Snapshot an existing open drawing: `return crtalo.templates.create({ name: 'Architecture Brief', from_id: '<drawing_id>' })`
-   - (`from` and `from_id` are mutually exclusive.)
+```js
+return canvas.place({
+  template: 'architecture-brief',
+  at: [120, 80],
+  box: [800, 500],
+  group: 'brief'
+})
+```
 
-   The answer has `slug`, `name`, `id`, `revision`, `mode`, `board` (path to `board.rune-canvas.json`), `canvas`, and `next`.
+`at`, `box`, and `group` are optional (without `at`, the template is centred on the page).
 
-2. **Design the template board** in drawing runs on the returned `id` and `revision` using `canvas.*`. Every save writes directly to `board.rune-canvas.json` — there is no compile step. Preview with `canvas.look` or `crtalo.export({ id, format: 'png' })` (exports go to `<templates dir>/<slug>/export/`).
+## Workflow: making and editing template boards
 
-3. **Edit an existing user template** with `crtalo.templates.open({ slug })`:
+Each numbered step is one program. Look between drawing stages.
+
+1. **Create the template and open its board.** A service-level run, with no `id`. Give the name the person chose; `from` (another template's slug) and `summary` are optional:
+
    ```js
-   return crtalo.templates.open({ slug: 'architecture-brief' })
+   return crtalo.templates.create({
+     name: 'Architecture Brief',
+     summary: 'System context and key decisions'
+   })
    ```
-   This opens the template board in draw mode (reopening returns the existing drawing `id`). Built-in templates cannot be edited directly; copy them with `crtalo.templates.create({ name, from: '<slug>' })`.
 
-4. **Delete a user template** with `crtalo.templates.delete({ slug })`:
+   The answer has `slug`, `name`, `id`, `revision`, `mode`, `board` (the path to `board.rune-canvas.json`), `canvas`, and `next`.
+
+2. **Draw on the board in stages**, in drawing runs on the returned `id` and `revision` using `canvas.*`. Check progress between stages with `canvas.look({ crop: 'page' })` (or `canvas.inspect()`).
+
+3. **Finish the board.** In the last drawing run (or its own):
+
    ```js
-   return crtalo.templates.delete({ slug: 'architecture-brief' })
+   return canvas.finish({ summary: 'Architecture Brief template board' })
    ```
-   Answers `{ deleted: slug, name }`. Refuses built-ins and refuses if an active job or editor currently holds a lock on that template board.
+
+4. **Export the board as a PNG** in a service-level run. Exports go to `<data dir>/templates/<slug>/export/`, and the answer gives the absolute `path`:
+
+   ```js
+   return crtalo.export({ id: '<id>', format: 'png' })
+   ```
+
+   Show the exported picture (and its `path`) to the person.
+
+5. **Edit or delete later.** Both are service-level runs:
+   - **Edit a template's board** with `crtalo.templates.open({ slug })`:
+     ```js
+     return crtalo.templates.open({ slug: 'architecture-brief' })
+     ```
+     This opens the template board as a drawing (reopening returns the existing `id`). Continue at step 2.
+   - **Delete a template** with `crtalo.templates.delete({ slug })`:
+     ```js
+     return crtalo.templates.delete({ slug: 'architecture-brief' })
+     ```
+     Answers `{ deleted: slug, name }`. Refuses if an active job or editor currently holds a lock on that template board.
 
 ## Rules for the agent
 

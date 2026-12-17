@@ -268,9 +268,9 @@ mod tests {
         let mut s = state();
         // Stored recent-template history exists but is never offered on this card.
         s.command_palette.recent_templates =
-            vec![crate::app::command_palette::RecentTemplate::builtin(
-                "flowchart",
-                "Flowchart",
+            vec![crate::app::command_palette::RecentTemplate::user(
+                "retro",
+                "Retro",
             )];
         let rt = rt_sized(s, 1400.0, 900.0);
         for key in [

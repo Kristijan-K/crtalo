@@ -1,9 +1,11 @@
-//! Tests for template boards: creating a blank template board, opening a new drawing
-//! from a template (Alt+N), editing (Alt+E), duplicating (Alt+D), deleting (Alt+Delete),
-//! the template board bottom bar, and tab fit-on-open.
+//! Tests for template boards: empty state, creating a blank template board,
+//! saving via bar & Ctrl+S, pasting (Alt+I), opening a new drawing (Enter),
+//! editing (Alt+E), duplicating (Alt+D), deleting (Alt+Delete, including parked-tab refusal),
+//! and tab fit-on-open.
 use super::*;
 use crate::app::command_palette::{PaletteMode, TemplateRowKind};
 use crate::app::tests::{rect_at, state};
+use crate::scene::Document;
 use rune::{Key, KeyEvent, Mods, Tx};
 
 fn plain(key: Key) -> KeyEvent {
@@ -48,6 +50,26 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 #[test]
+fn empty_templates_mode_shows_only_new_template_row() {
+    let dir = temp_dir("empty");
+    let mut s = state();
+    s.template_dir = Some(dir.clone());
+    s.open_templates_mode();
+    let rows = s.template_rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].kind, TemplateRowKind::New);
+    assert!(press(&mut s, alt('i')));
+    assert!(
+        s.command_palette
+            .status
+            .as_deref()
+            .unwrap_or("")
+            .contains("Alt+I")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn new_template_creates_blank_board_opens_tab_and_skips_recents() {
     let dir = temp_dir("new-board");
     let mut s = state();
@@ -82,7 +104,7 @@ fn new_template_creates_blank_board_opens_tab_and_skips_recents() {
 }
 
 #[test]
-fn save_template_board_updates_user_templates_and_bar_status() {
+fn save_template_board_and_ctrl_s_update_user_templates_and_bar_status() {
     let dir = temp_dir("save-board");
     let mut s = state();
     s.template_dir = Some(dir.clone());
@@ -99,64 +121,97 @@ fn save_template_board_updates_user_templates_and_bar_status() {
     assert_eq!(s.template_bar.status.as_deref(), Some("Saved template"));
     assert_eq!(s.user_templates.len(), 1);
     assert_eq!(s.user_templates[0].elements, 1);
+
+    // Normal Ctrl+S save also updates meta.json and refreshes user_templates.
+    let mut doc2 = s.store.document.clone();
+    doc2.meta.title = "Team Grid v2".into();
+    doc2.elements.push(rect_at("box2", 120.0, 0.0));
+    s.commit(doc2);
+    s.template_bar.status = None;
+    s.save_drawing();
+    assert!(s.poll_template_board());
+    assert_eq!(s.template_bar.status.as_deref(), Some("Saved template"));
+    assert_eq!(s.user_templates[0].elements, 2);
+    assert_eq!(s.user_templates[0].name, "Team Grid v2");
+    assert_eq!(
+        s.template_bar.board,
+        Some(("team-grid".into(), "Team Grid v2".into()))
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn alt_n_opens_new_untitled_drawing_from_template_and_fits_in_second_tab() {
-    let dir = temp_dir("alt-n");
+fn enter_opens_new_drawing_and_alt_i_pastes_into_current_drawing() {
+    let dir = temp_dir("enter-and-alt-i");
     let mut s = state();
     s.template_dir = Some(dir.clone());
     s.fits_opened_drawings = true;
     s.canvas_size = [1200.0, 800.0];
+
+    // Create a template with one element.
+    let mut tdoc = Document::default();
+    tdoc.elements.push(rect_at("tpl-box", 0.0, 0.0));
+    crate::templates::create_from_document_in(&dir, "Starter", tdoc, None).unwrap();
 
     // Put an element on tab 1 so tab 2 opens as a new tab rather than replacing the blank start.
     let mut first_doc = s.store.document.clone();
     first_doc.elements.push(rect_at("existing", 0.0, 0.0));
     s.commit(first_doc);
 
+    // Enter starts a new untitled drawing from the selected template.
     s.open_templates_mode();
-    // Row 0 is Flowchart (built-in).
-    assert!(press(&mut s, alt('n')));
+    assert_eq!(s.template_rows()[0].kind, TemplateRowKind::Template("starter".into()));
+    assert!(press(&mut s, plain(Key::Enter)));
     assert!(!s.palette_open());
     assert_eq!(s.image_count(), 2);
     assert_eq!(s.active_image(), 1);
     assert!(s.file.is_none(), "new drawing from template is untitled");
     assert!(s.persistence.is_none());
-    assert!(!s.store.document.elements.is_empty());
+    assert_eq!(s.store.document.elements.len(), 1);
     assert!(
         !s.fit_pending,
         "entered_image applies pending fit immediately when canvas_size is known"
     );
+
+    // Alt+I pastes the selected template into the current drawing.
+    s.open_templates_mode();
+    assert!(press(&mut s, alt('i')));
+    assert!(!s.palette_open());
+    assert_eq!(s.image_count(), 2);
+    assert_eq!(s.store.document.elements.len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn alt_e_alt_d_and_alt_delete_manage_templates() {
+fn alt_e_alt_d_and_alt_delete_manage_templates_including_parked_tabs() {
     let dir = temp_dir("manage");
     let mut s = state();
     s.template_dir = Some(dir.clone());
+
+    let mut tdoc = Document::default();
+    tdoc.elements.push(rect_at("tpl-box", 0.0, 0.0));
+    crate::templates::create_from_document_in(&dir, "Grid", tdoc, None).unwrap();
+
     s.open_templates_mode();
 
-    // Built-in cannot be edited directly.
+    // Alt+E opens the template's board for editing.
     assert!(press(&mut s, alt('e')));
-    assert!(
-        s.command_palette
-            .status
-            .as_deref()
-            .unwrap_or("")
-            .contains("Alt+D")
-    );
-
-    // Alt+D duplicates built-in Flowchart into My templates and opens its board.
-    assert!(press(&mut s, alt('d')));
     assert!(!s.palette_open());
-    assert_eq!(s.user_templates.len(), 1);
-    assert_eq!(s.user_templates[0].name, "Flowchart copy");
     assert!(s.poll_template_board());
     assert_eq!(
         s.template_bar.board,
-        Some(("flowchart-copy".into(), "Flowchart copy".into()))
+        Some(("grid".into(), "Grid".into()))
+    );
+
+    // Alt+D duplicates Grid into "Grid copy" and opens its board in a new tab.
+    s.open_templates_mode();
+    assert!(press(&mut s, alt('d')));
+    assert!(!s.palette_open());
+    assert_eq!(s.user_templates.len(), 2);
+    assert!(s.poll_template_board());
+    assert_eq!(
+        s.template_bar.board,
+        Some(("grid-copy".into(), "Grid copy".into()))
     );
 
     // Trying to delete the currently open template board is refused on the second press.
@@ -164,7 +219,7 @@ fn alt_e_alt_d_and_alt_delete_manage_templates() {
     let idx = s
         .template_rows()
         .iter()
-        .position(|r| r.kind == TemplateRowKind::User("flowchart-copy".into()))
+        .position(|r| r.kind == TemplateRowKind::Template("grid-copy".into()))
         .unwrap();
     s.command_palette.selected = idx;
     assert!(press(&mut s, alt_delete()));
@@ -183,21 +238,51 @@ fn alt_e_alt_d_and_alt_delete_manage_templates() {
             .unwrap_or("")
             .contains("open in this window")
     );
-    assert_eq!(s.user_templates.len(), 1);
+    assert_eq!(s.user_templates.len(), 2);
 
-    // Switch back to a blank drawing, then delete succeeds on the second press.
+    // Switch to a blank drawing (so "grid-copy" is now in a parked tab): deleting it is still refused!
     s.close_command_palette();
     s.request_document_action(DocumentAction::New);
     s.open_templates_mode();
     let idx = s
         .template_rows()
         .iter()
-        .position(|r| r.kind == TemplateRowKind::User("flowchart-copy".into()))
+        .position(|r| r.kind == TemplateRowKind::Template("grid-copy".into()))
         .unwrap();
     s.command_palette.selected = idx;
     assert!(press(&mut s, alt_delete()));
     assert!(press(&mut s, alt_delete()));
-    assert!(s.user_templates.is_empty());
+    assert!(
+        s.command_palette
+            .status
+            .as_deref()
+            .unwrap_or("")
+            .contains("open in this window")
+    );
+    assert_eq!(s.user_templates.len(), 2);
+
+    // Close the parked tab holding "grid-copy", then delete succeeds on the second press.
+    s.close_command_palette();
+    let parked_idx = (0..s.image_count())
+        .find(|&i| {
+            s.image_path(i)
+                .and_then(|p| s.slug_of_user_board(p))
+                .as_deref()
+                == Some("grid-copy")
+        })
+        .unwrap();
+    s.close_image(parked_idx);
+    s.open_templates_mode();
+    let idx = s
+        .template_rows()
+        .iter()
+        .position(|r| r.kind == TemplateRowKind::Template("grid-copy".into()))
+        .unwrap();
+    s.command_palette.selected = idx;
+    assert!(press(&mut s, alt_delete()));
+    assert!(press(&mut s, alt_delete()));
+    assert_eq!(s.user_templates.len(), 1);
+    assert_eq!(s.user_templates[0].slug, "grid");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

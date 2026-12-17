@@ -3,7 +3,7 @@
 //! `default` is built into the binary and cannot be edited; a person's styles live in <data dir>/styles, and
 //! CRTALO_STYLE_DIR names another folder. Nothing here enforces a style: it is guidance the agent reads on demand.
 //!
-//! The folders are read through symlink-refusing reads, as shared templates are: a symlinked styles folder, style
+//! The folders are read through symlink-refusing reads, as templates are: a symlinked styles folder, style
 //! folder or file is never followed, and a board over 16 MiB or a style.md over 16 KiB is refused or cut.
 
 #[path = "styles/rules.rs"]

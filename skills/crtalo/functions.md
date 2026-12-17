@@ -168,9 +168,9 @@ canvas.place({ markdown: '# Title', at: [40, 200], box: [300, 160], element_id: 
 
 ### `canvas.place`
 
-Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy) or import on the canvas.
+Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template or import on the canvas.
 
-- Arguments: `alt` (string), `at` (array), `box` (value), `chart` (value), `code` (string), `colors` (object), `compose` (string), `element_id` (string), `excalidraw` (string), `group` (string), `hand` (string), `highlight` (array), `image` (value), `lang` (string), `markdown` (string), `mermaid` (string), `openapi` (string), `plain` (boolean), `sql` (string), `stamp` (string), `svg` (string), `table` (string), `timeline` (string), `title` (string)
+- Arguments: `alt` (string), `at` (array), `box` (value), `chart` (value), `code` (string), `colors` (object), `compose` (string), `element_id` (string), `excalidraw` (string), `group` (string), `hand` (string), `highlight` (array), `image` (value), `lang` (string), `markdown` (string), `mermaid` (string), `openapi` (string), `plain` (boolean), `sql` (string), `stamp` (string), `svg` (string), `table` (string), `template` (string), `timeline` (string), `title` (string)
 - Works in: headless drawing runs; editor agent runs; live window runs (draw, diagram)
 - Effect: edit
 
@@ -704,7 +704,7 @@ canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ 
 
 Start a drawing, or continue one by id (size then resizes its page).
 
-- Arguments: `accept_external` (boolean), `brief` (string), `external_digest` (string), `file` (string), `folder` (string), `id` (string), `live` (boolean), `mode` (string), `paper` (string), `revision` (integer), `scope` (value), `size` (array), `style` (string), `theme` (string), `title` (string), `wait` (boolean), `window` (string)
+- Arguments: `accept_external` (boolean), `brief` (string), `external_digest` (string), `file` (string), `folder` (string), `id` (string), `live` (boolean), `mode` (string), `paper` (string), `revision` (integer), `scope` (value), `size` (array), `style` (string), `template` (string), `theme` (string), `title` (string), `wait` (boolean), `window` (string)
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -934,9 +934,9 @@ return crtalo.styles.set_default({ slug: 'example' })
 
 ### `crtalo.templates.list`
 
-Lists all templates: built-in starters first, then user templates sorted by name, each with slug, name, builtin, summary, and elements.
+Lists saved templates sorted by name, each with slug, name, summary, and elements.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: none
 - Works in: service-level runs and drawing runs
 - Effect: read
 
@@ -946,21 +946,21 @@ return crtalo.templates.list()
 
 ### `crtalo.templates.create`
 
-Creates a user template (blank, copied from `from`, or snapshotted from an open drawing `from_id`) and opens its board as a drawing to draw on. Answers id, revision, slug, name, board, canvas, and next.
+Creates a user template (blank or copied from `from`) and opens its board as a drawing to draw on. Answers id, revision, slug, name, board, canvas, and next.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: {name (string, required), from (string), summary (string)}
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
 ```js
-return crtalo.templates.create({ name: 'Architecture Brief', from: 'flowchart' })
+return crtalo.templates.create({ name: 'Sprint Retrospective', summary: 'Columns and action items' })
 ```
 
 ### `crtalo.templates.open`
 
-Opens an existing user template's board as a drawing to edit, with the same answer as crtalo.templates.create. Refuses built-in templates.
+Opens an existing template's board as a drawing to edit, with the same answer as crtalo.templates.create.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: {slug (string, required)}
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -970,9 +970,9 @@ return crtalo.templates.open({ slug: 'example' })
 
 ### `crtalo.templates.delete`
 
-Deletes a user template folder. Refuses built-in templates and any template currently held by an active job or editor.
+Deletes a template folder. Refuses any template currently held by an active job or editor.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: {slug (string, required)}
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 

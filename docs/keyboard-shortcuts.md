@@ -111,6 +111,16 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+Shift+P | Command palette: every command, searchable |
 | File → Import document… | Smart Import picker (Command Palette also lists it; in the import window Enter converts/imports and Esc backs out or cancels) |
 
+**Templates mode** (Ctrl+Shift+P, then Tab twice or Shift+Tab once)
+
+| Keys | Action |
+|---|---|
+| Enter | Start a fresh untitled drawing from the selected template |
+| Alt+I | Paste the template into the current drawing at the pointer |
+| Alt+E | Edit the template's board |
+| Alt+D | Duplicate the template into a new one and open its board |
+| Alt+Delete | Delete a template (press twice) |
+
 **Styles mode** (Ctrl+Shift+P, then Tab to Styles)
 
 | Keys | Action |

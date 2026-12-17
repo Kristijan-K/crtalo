@@ -1,9 +1,11 @@
 //! Service-level tests of the templates functions (`crtalo.templates.list`, `create`, `open`,
-//! `delete`, and `crtalo.open({ ..., template })`), each run as a real program on both engines.
+//! `delete`, `canvas.place({ template })`, and `crtalo.open({ ..., template })`), each run as a
+//! real program on both engines.
 
 use super::super::{Service, tool_call};
 use crate::canvas_api::script;
 use crate::templates;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
@@ -77,30 +79,32 @@ fn on_each_engine(body: impl Fn(&str)) {
 }
 
 #[test]
-fn templates_list_returns_builtins_first_and_user_templates_by_name() {
+fn templates_list_returns_empty_then_user_templates_by_name() {
     let folder = templates::test_folder("service-list");
     let s = service_in(&folder.dir.join("service"));
+    on_each_engine(|engine| {
+        let initial = value_of(&s, "return crtalo.templates.list()");
+        let initial_items = initial["templates"].as_array().unwrap();
+        assert!(initial_items.is_empty(), "{engine}: {initial_items:?}");
+    });
+
     templates::create("Zebra Board", None, Some("Last alphabetically")).unwrap();
-    templates::create("Alpha Board", Some("flowchart"), Some("First user")).unwrap();
+    templates::create("Alpha Board", None, Some("First user")).unwrap();
     on_each_engine(|engine| {
         let list = value_of(&s, "return crtalo.templates.list()");
         let items = list["templates"].as_array().unwrap();
-        let builtin_count = items.iter().filter(|t| t["builtin"] == true).count();
-        assert_eq!(builtin_count, templates::BUILTIN.len(), "{engine}");
-        assert_eq!(items[0]["slug"], "flowchart", "{engine}");
-        let user_slugs: Vec<&str> = items
+        let slugs: Vec<&str> = items
             .iter()
-            .filter(|t| t["builtin"] == false)
             .map(|t| t["slug"].as_str().unwrap())
             .collect();
-        assert_eq!(user_slugs, ["alpha-board", "zebra-board"], "{engine}");
+        assert_eq!(slugs, ["alpha-board", "zebra-board"], "{engine}");
         let err = failed(&s, "return crtalo.templates.list({extra: 1})");
         assert!(err.contains("takes no arguments"), "{engine}: {err}");
     });
 }
 
 #[test]
-fn templates_create_blank_from_and_from_id_and_open_for_editing() {
+fn templates_create_blank_and_from_and_open_for_editing() {
     let folder = templates::test_folder("service-create");
     let s = service_in(&folder.dir.join("service"));
     on_each_engine(|engine| {
@@ -147,14 +151,14 @@ fn templates_create_blank_from_and_from_id_and_open_for_editing() {
         assert!(!error, "{engine}: {ids}");
         assert_eq!(ids["value"], json!(["box-1"]), "{engine}");
 
-        // 2. Copy from built-in
+        // 2. Copy from existing user template
         let copied = value_of(
             &s,
             &format!(
-                "return crtalo.templates.create({{name: 'Flow {engine}', from: 'flowchart'}})"
+                "return crtalo.templates.create({{name: 'Copy {engine}', from: '{slug}'}})"
             ),
         );
-        let (flow_ids, error) = script(
+        let (copy_ids, error) = script(
             &s,
             json!({
                 "id": copied["id"],
@@ -162,59 +166,134 @@ fn templates_create_blank_from_and_from_id_and_open_for_editing() {
                 "code": "return canvas.ids()"
             }),
         );
-        assert!(!error, "{engine}: {flow_ids}");
-        assert_eq!(flow_ids["value"].as_array().unwrap().len(), 10, "{engine}");
+        assert!(!error, "{engine}: {copy_ids}");
+        assert_eq!(copy_ids["value"], json!(["box-1"]), "{engine}");
 
-        // 3. Snapshot from an existing drawing (from_id)
-        let source = value_of(&s, "return crtalo.open({title: 'Source', size: [800, 600]})");
-        let (res, error) = script(
+        // Refusals: from_id removed, unknown keys
+        let from_id_err = failed(
             &s,
-            json!({
-                "id": source["id"],
-                "revision": source["revision"],
-                "code": "canvas.shapes({shapes: [{id: 'snap-1', kind: 'ellipse', at: [200, 200], box: [100, 80], label: 'Snap'}]})"
-            }),
+            "return crtalo.templates.create({name: 'Bad', from_id: 'abc'})",
         );
-        assert!(!error && res["ok"] == true, "{engine}: {res}");
-        let snapped = value_of(
-            &s,
-            &format!(
-                "return crtalo.templates.create({{name: 'Snap {engine}', from_id: '{}'}})",
-                source["id"].as_str().unwrap()
-            ),
+        assert!(
+            from_id_err.contains("does not take from_id"),
+            "{engine}: {from_id_err}"
         );
-        let (snap_ids, error) = script(
-            &s,
-            json!({
-                "id": snapped["id"],
-                "revision": snapped["revision"],
-                "code": "return canvas.ids()"
-            }),
-        );
-        assert!(!error, "{engine}: {snap_ids}");
-        assert_eq!(snap_ids["value"], json!(["snap-1"]), "{engine}");
-
-        // Refusals: both from and from_id, unknown keys, built-in open
-        let both = failed(
-            &s,
-            "return crtalo.templates.create({name: 'Bad', from: 'flowchart', from_id: 'abc'})",
-        );
-        assert!(both.contains("not both"), "{engine}: {both}");
         let unknown_key = failed(
             &s,
             "return crtalo.templates.create({name: 'Bad', extra: true})",
         );
-        assert!(unknown_key.contains("does not take extra"), "{engine}: {unknown_key}");
-        let builtin_open = failed(&s, "return crtalo.templates.open({slug: 'flowchart'})");
         assert!(
-            builtin_open.contains("Built-in template 'flowchart' can't be edited"),
-            "{engine}: {builtin_open}"
+            unknown_key.contains("does not take extra"),
+            "{engine}: {unknown_key}"
         );
     });
 }
 
 #[test]
-fn templates_delete_removes_user_template_and_refuses_builtins() {
+fn templates_paste_with_place_and_open_with_template() {
+    let folder = templates::test_folder("service-paste-and-open");
+    let _styles = crate::styles::test_folder("service-paste-and-open-styles");
+    let s = service_in(&folder.dir.join("service"));
+    let project_dir = folder.dir.join("proj");
+    fs::create_dir_all(&project_dir).unwrap();
+    let img_data = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(crate::canvas_api::testing::png(80, 40))
+    );
+
+    on_each_engine(|engine| {
+        let tmpl = value_of(
+            &s,
+            &format!("return crtalo.templates.create({{name: 'Card {engine}', summary: 'Box and image'}})"),
+        );
+        let slug = tmpl["slug"].as_str().unwrap().to_owned();
+        let draw_code = format!(
+            "canvas.shapes({{shapes: [{{id: 'card-1', kind: 'rect', at: [40, 40], box: [160, 80], label: 'Item'}}]}});\
+             canvas.place({{image: {:?}, at: [40, 140], box: 80, id: 'img-1'}});",
+            img_data
+        );
+        let (drawn, error) = script(
+            &s,
+            json!({
+                "id": tmpl["id"],
+                "revision": tmpl["revision"],
+                "code": draw_code
+            }),
+        );
+        assert!(!error && drawn["ok"] == true, "{engine}: {drawn}");
+
+        // 1. Paste twice via canvas.place({ template, at }) into another drawing
+        let target = value_of(&s, "return crtalo.open({title: 'Target', size: [1200, 800]})");
+        let paste_code = format!(
+            "const a = canvas.place({{template: '{slug}', at: [60, 60]}});\
+             const b = canvas.place({{template: '{slug}', at: [400, 60]}});\
+             return {{a: a.ids, b: b.ids}};"
+        );
+        let (pasted, error) = script(
+            &s,
+            json!({
+                "id": target["id"],
+                "revision": target["revision"],
+                "code": paste_code
+            }),
+        );
+        assert!(!error && pasted["ok"] == true, "{engine}: {pasted}");
+        let ids_a = pasted["value"]["a"].as_array().unwrap();
+        let ids_b = pasted["value"]["b"].as_array().unwrap();
+        assert_eq!(ids_a.len(), 2, "{engine}");
+        assert_eq!(ids_b.len(), 2, "{engine}");
+        for id in ids_b {
+            assert!(!ids_a.contains(id), "{engine}: duplicate id {id}");
+        }
+
+        // 2. Open a new drawing with crtalo.open({ ..., template, style: 'default' })
+        let opened = value_of(
+            &s,
+            &format!(
+                "return crtalo.open({{folder: {:?}, title: 'From {engine}', template: '{slug}', style: 'default'}})",
+                project_dir.to_string_lossy()
+            ),
+        );
+        assert_eq!(
+            opened["template"],
+            json!({"slug": slug, "name": format!("Card {engine}")}),
+            "{engine}"
+        );
+        assert_eq!(
+            opened["style"],
+            json!({"slug": "default", "name": "Default", "read": "crtalo.style('default')"}),
+            "{engine}"
+        );
+        let (ids, error) = script(
+            &s,
+            json!({
+                "id": opened["id"],
+                "revision": opened["revision"],
+                "code": "return canvas.ids()"
+            }),
+        );
+        assert!(!error, "{engine}: {ids}");
+        assert_eq!(ids["value"].as_array().unwrap().len(), 2, "{engine}: {ids}");
+
+        let unknown = failed(
+            &s,
+            "return crtalo.open({title: 'Bad', template: 'nope'})",
+        );
+        assert!(unknown.contains("No template 'nope'"), "{engine}: {unknown}");
+
+        let with_id = failed(
+            &s,
+            &format!(
+                "return crtalo.open({{id: '{}', template: '{slug}'}})",
+                opened["id"].as_str().unwrap()
+            ),
+        );
+        assert!(with_id.contains("not with id"), "{engine}: {with_id}");
+    });
+}
+
+#[test]
+fn templates_delete_removes_user_template() {
     let folder = templates::test_folder("service-delete");
     let s = service_in(&folder.dir.join("service"));
     on_each_engine(|engine| {
@@ -237,65 +316,6 @@ fn templates_delete_removes_user_template_and_refuses_builtins() {
             .iter()
             .any(|t| t["slug"] == slug);
         assert!(!has_slug, "{engine}: deleted template should not be listed");
-
-        let builtin = failed(&s, "return crtalo.templates.delete({slug: 'flowchart'})");
-        assert!(
-            builtin.contains("Built-in templates cannot be deleted"),
-            "{engine}: {builtin}"
-        );
-    });
-}
-
-#[test]
-fn open_with_template_populates_new_drawing_and_composes_with_style() {
-    let folder = templates::test_folder("service-open-template");
-    let _styles = crate::styles::test_folder("service-open-template-styles");
-    let s = service_in(&folder.dir.join("service"));
-    let project_dir = folder.dir.join("proj");
-    fs::create_dir_all(&project_dir).unwrap();
-    on_each_engine(|engine| {
-        let opened = value_of(
-            &s,
-            &format!(
-                "return crtalo.open({{folder: {:?}, title: 'Flow {engine}', template: 'flowchart', style: 'default'}})",
-                project_dir.to_string_lossy()
-            ),
-        );
-        assert_eq!(
-            opened["template"],
-            json!({"slug": "flowchart", "name": "Flowchart"}),
-            "{engine}"
-        );
-        assert_eq!(
-            opened["style"],
-            json!({"slug": "default", "name": "Default", "read": "crtalo.style('default')"}),
-            "{engine}"
-        );
-        let (ids, error) = script(
-            &s,
-            json!({
-                "id": opened["id"],
-                "revision": opened["revision"],
-                "code": "return canvas.ids()"
-            }),
-        );
-        assert!(!error, "{engine}: {ids}");
-        assert_eq!(ids["value"].as_array().unwrap().len(), 10, "{engine}");
-
-        let unknown = failed(
-            &s,
-            "return crtalo.open({title: 'Bad', template: 'nope'})",
-        );
-        assert!(unknown.contains("No template 'nope'"), "{engine}: {unknown}");
-
-        let with_id = failed(
-            &s,
-            &format!(
-                "return crtalo.open({{id: '{}', template: 'flowchart'}})",
-                opened["id"].as_str().unwrap()
-            ),
-        );
-        assert!(with_id.contains("not with id"), "{engine}: {with_id}");
     });
 }
 
@@ -311,13 +331,13 @@ fn drawing_run_reads_templates_list_but_refuses_outside_template_functions() {
             json!({"id": id, "revision": revision, "code": "return crtalo.templates.list().templates.length"}),
         );
         assert!(
-            !error && read["value"].as_u64().unwrap() >= 8,
+            !error && read["value"].as_u64().is_some(),
             "{engine}: {read}"
         );
         for call in [
             "return crtalo.templates.create({name: 'Refused'})",
-            "return crtalo.templates.open({slug: 'flowchart'})",
-            "return crtalo.templates.delete({slug: 'flowchart'})",
+            "return crtalo.templates.open({slug: 'any-template'})",
+            "return crtalo.templates.delete({slug: 'any-template'})",
         ] {
             let (refused, error) = script(
                 &s,
