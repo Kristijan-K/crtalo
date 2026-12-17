@@ -31,6 +31,26 @@ use std::time::Duration;
 use uuid::Uuid;
 use wait_timeout::ChildExt;
 
+/// The one line a style adds to the prompt: its name, the slug to read, and that the request wins.
+pub(crate) fn style_line(slug: &str) -> String {
+    let name = if slug == crate::styles::DEFAULT {
+        "Default".to_owned()
+    } else {
+        crate::styles::name_of(slug).unwrap_or_else(|_| slug.to_owned())
+    };
+    format!(
+        "Style: {name}. Read it before drawing with crtalo.style('{slug}') and follow it; the request wins where they differ."
+    )
+}
+
+/// The request as the prompt opens it: the request text, then the style line when a style was chosen.
+pub(crate) fn prompt_head(request: &str, style: Option<&str>) -> String {
+    match style {
+        Some(slug) => format!("{request}\n{}", style_line(slug)),
+        None => request.to_owned(),
+    }
+}
+
 pub type SharedWake = Arc<Mutex<Option<rune::Waker>>>;
 pub fn wake(waker: &SharedWake) {
     if let Ok(guard) = waker.lock()
@@ -358,6 +378,8 @@ pub struct Request {
     /// A part of the canvas the person marked, `[left, top, right, bottom]` in world units.
     /// The run works only inside it; `selection` then holds the elements it contains.
     pub region: Option<[f32; 4]>,
+    /// The style the ask chose, by slug (Default is "default"). None names no style: the prompt gets no style line.
+    pub style: Option<String>,
 }
 
 /// An app-owned session that can be followed up.
@@ -391,6 +413,7 @@ struct Turn {
     document: Document,
     control: Arc<Control>,
     follow_up: bool,
+    style: Option<String>,
 }
 
 #[allow(dead_code)] // Follow-up and pen controls are the editor split's public integration points.
@@ -545,6 +568,7 @@ impl Client {
             document: request.document,
             control: control.clone(),
             follow_up,
+            style: request.style,
         };
         {
             let mut active = match self.server.active.lock() {
@@ -819,7 +843,10 @@ impl Client {
                 .ok_or("Cancelled")?;
             context(&run.draft, turn.follow_up)
         };
-        let mut text = format!("{}\n\n{context}", turn.text);
+        let mut text = format!(
+            "{}\n\n{context}",
+            prompt_head(&turn.text, turn.style.as_deref())
+        );
         for (path, frame) in pictures {
             let (name, what) = picture_name(path);
             let [x, y, w, h] = frame.world.map(geometry::round);
@@ -1753,7 +1780,7 @@ pub fn smoke() -> Result<(), String> {
     let client = Client::start(settings)?;
     let (tx, rx) = std::sync::mpsc::channel();
     let id = client.submit(
-        Request { document: Document::default(), revision: 0, selection: Vec::new(), pointer: [500.0, 360.0], window: [1200.0, 800.0], dark: false, text: "Create a simple left-to-right checkout diagram with three labelled boxes: Browser, Checkout API, Payments. Connect them with arrows.".into(), mode: Mode::Diagram, model: String::new(), assets: None, region: None },
+        Request { document: Document::default(), revision: 0, selection: Vec::new(), pointer: [500.0, 360.0], window: [1200.0, 800.0], dark: false, text: "Create a simple left-to-right checkout diagram with three labelled boxes: Browser, Checkout API, Payments. Connect them with arrows.".into(), mode: Mode::Diagram, model: String::new(), assets: None, region: None, style: None },
         tx, Arc::new(Mutex::new(None)),
     )?;
     println!("Crtalo live AI check started: {id}");
@@ -1790,6 +1817,17 @@ pub fn smoke() -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_ask_prompt_carries_exactly_one_style_line_naming_the_style() {
+        let head = prompt_head("Draw a cache.", Some("default"));
+        assert_eq!(
+            head,
+            "Draw a cache.\nStyle: Default. Read it before drawing with crtalo.style('default') and follow it; the request wins where they differ."
+        );
+        assert_eq!(head.matches("\nStyle: ").count(), 1);
+        assert_eq!(prompt_head("Draw a cache.", None), "Draw a cache.");
+    }
+
     use super::*;
 
     #[test]
@@ -1922,6 +1960,7 @@ mod tests {
             model: String::new(),
             assets: None,
             region: None,
+            style: None,
         };
         let mut frozen = draft(&request, Mode::Draw, &Scope::default());
         frozen.vision = false;
@@ -1997,6 +2036,7 @@ mod tests {
             model: String::new(),
             assets: None,
             region: None,
+            style: None,
         };
         let frozen = draft(&request, Mode::Annotate, &Scope::default());
         let text = context(&frozen, false);
@@ -2050,6 +2090,7 @@ mod tests {
                 model: model.into(),
                 assets: None,
                 region: None,
+                style: None,
             }
         }
         // OpenCode: the request model becomes the session's model, saved settings untouched.
@@ -2115,6 +2156,7 @@ mod tests {
             model: String::new(),
             assets: None,
             region: None,
+            style: None,
         };
         let (tx, _) = std::sync::mpsc::channel();
         let error = client

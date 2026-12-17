@@ -30,7 +30,7 @@ Read these in order for a quick start:
 | Insert & structure | 7 |
 | Paste & import | 4 |
 | Images & annotation | 8 |
-| AI & regions | 6 |
+| AI & regions | 7 |
 | Replay & presentation | 3 |
 | Export | 3 |
 | Files & recovery | 3 |
@@ -619,6 +619,20 @@ Ask AI once; it draws, diagrams, annotates or tidies inside the scope you choose
 4. Press Tidy on the region bar to straighten things without AI. Press Ctrl+Z if you preferred the original.
 
 **Keywords:** AI, ask AI, tidy, clean up, selection, whole canvas, region, scope, Ctrl+K
+
+### Make your own style
+
+**ID** `make-a-style` · **Shortcut** `Ctrl+Shift+P, Tab` · **Icon** `style`
+
+Write a style board that tells the AI how your drawings should look.
+
+1. Press Ctrl+Shift+P, press Tab until Styles is selected, then choose New style… and type a name.
+2. On the style board, replace the example sections with your own examples.
+3. Pin a number on each example that needs explaining, and write its note as text in the same group.
+4. Click Save & compile; the bar shows Compiled (rules) or Compiled (AI) when it is done.
+5. In Ask AI, open the Style picker and choose your style before you press Run.
+
+**Keywords:** style, styles, look, guide, board, compile, Save & compile, default, AI, Ask AI, palette
 
 ## Replay & presentation
 

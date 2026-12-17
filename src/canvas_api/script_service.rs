@@ -93,6 +93,39 @@ mod payload_tests {
     }
 }
 
+/// `crtalo.style()`, `crtalo.style(slug)` or `crtalo.style({slug})`: one style's Markdown. With no argument it is the
+/// default style the person chose (the built-in one unless they set another). A read, so every run may call it.
+pub(crate) fn style(args: &Value) -> Result<Value, String> {
+    const USAGE: &str = "crtalo.style takes a slug or nothing: crtalo.style() for the default style, crtalo.style('blueprint') or crtalo.style({slug})";
+    let default = crate::styles::default_slug();
+    let slug = match args {
+        Value::Null => default.as_str(),
+        Value::String(slug) => slug.as_str(),
+        Value::Object(map) if map.keys().all(|key| key == "slug") => match map.get("slug") {
+            None => default.as_str(),
+            Some(slug) => slug.as_str().ok_or(USAGE)?,
+        },
+        _ => return Err(USAGE.into()),
+    };
+    let style = crate::styles::read(slug)?;
+    Ok(json!({
+        "slug": style.slug,
+        "name": style.name,
+        "builtin": style.builtin,
+        "markdown": style.markdown,
+        "is_default": slug == default,
+    }))
+}
+
+/// `crtalo.styles.list()`: the styles, default first, and the slug of the default style. Takes no arguments.
+pub(crate) fn styles_list(args: &Value) -> Result<Value, String> {
+    let none = args.is_null() || args.as_object().is_some_and(serde_json::Map::is_empty);
+    if !none {
+        return Err("crtalo.styles.list takes no arguments".into());
+    }
+    Ok(json!({"styles": crate::styles::list(), "default": crate::styles::default_slug()}))
+}
+
 /// `crtalo.skill(file)` or `crtalo.skill({file})`: one reference file of the crtalo skill.
 pub(crate) fn skill(args: &Value) -> Result<Value, String> {
     let arguments = match args {
@@ -126,11 +159,22 @@ mod tests {
             "stamp_add",
             "preview.apply",
             "preview.discard",
+            "styles.create",
+            "styles.open",
+            "styles.set_default",
         ] {
             let message = refusal(name, false).unwrap_or_else(|| panic!("{name} allowed"));
             assert!(message.contains("own script call without id"), "{message}");
         }
-        for name in ["list", "job", "wait", "stamps", "skill"] {
+        for name in [
+            "list",
+            "job",
+            "wait",
+            "stamps",
+            "skill",
+            "style",
+            "styles.list",
+        ] {
             assert!(refusal(name, false).is_none(), "{name}");
         }
         for name in ["open", "export", "stamp_add", "list"] {

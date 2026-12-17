@@ -52,7 +52,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
-| `script` | service | `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze` | see each function's section | see each function's section |
+| `script` | service | `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze` | see each function's section | see each function's section |
 
 ## canvas: drawing tools
 
@@ -690,7 +690,7 @@ canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); canvas.merge.begin({ 
 
 Start a drawing, or continue one by id (size then resizes its page).
 
-- Arguments: `accept_external` (boolean), `brief` (string), `external_digest` (string), `file` (string), `folder` (string), `id` (string), `live` (boolean), `mode` (string), `paper` (string), `revision` (integer), `scope` (value), `size` (array), `theme` (string), `title` (string), `wait` (boolean), `window` (string)
+- Arguments: `accept_external` (boolean), `brief` (string), `external_digest` (string), `file` (string), `folder` (string), `id` (string), `live` (boolean), `mode` (string), `paper` (string), `revision` (integer), `scope` (value), `size` (array), `style` (string), `theme` (string), `title` (string), `wait` (boolean), `window` (string)
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -844,6 +844,78 @@ Read one reference file of the Crtalo skill, such as hand-drawing.md, diagrams.m
 
 ```js
 return crtalo.skill('hand-drawing.md')
+```
+
+### `crtalo.style`
+
+The Markdown of one style: crtalo.style() for the default style the person chose (the built-in one unless they set another), or crtalo.style({slug}). Read it before drawing when the request names a style or the default look applies; the request wins where it differs.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.style()
+```
+
+### `crtalo.styles.list`
+
+The styles, default first and then the person's by name, each with its summary, whether it is compiled or stale, and whether it is the default; the answer also names the default's slug.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.styles.list()
+```
+
+### `crtalo.styles.compile`
+
+Compiles a person's style board into its style.md (the rules pass, and the AI pass when a service agent is set). Refuses default.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.styles.compile({ slug: 'example', ai: false })
+```
+
+### `crtalo.styles.create`
+
+Makes a style from the starter board, or from a copy of `from` ('default' or another style's slug), and opens its board as a drawing to draw on. Answers the drawing's id and revision, with the slug, the board path and the next step. Export the board as PNG and show it; compile after the person approves.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.styles.create({ name: 'Ink Sketch', from: 'default' })
+```
+
+### `crtalo.styles.open`
+
+Opens an existing style's board as a drawing to edit, with the same answer as crtalo.styles.create. Refuses default: crtalo.styles.create({name, from: 'default'}) makes a copy.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.styles.open({ slug: 'example' })
+```
+
+### `crtalo.styles.set_default`
+
+Makes a style the default that Ask AI and agents read when no style is named, kept in the styles folder's settings.json. Answers {default, name}. Only when the person asks to make a style their default. Refuses unknown slugs, and 'default' puts the built-in style back.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.styles.set_default({ slug: 'example' })
 ```
 
 ### `crtalo.workspace.begin`

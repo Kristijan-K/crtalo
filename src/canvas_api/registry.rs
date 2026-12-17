@@ -743,6 +743,38 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
         tool: "read_skill",
         effect: Effect::ReadOnly,
     },
+    // Styles (docs/next/styles.md section 4): answered by the script tool's service handlers (script_service.rs and
+    // headless/service_styles.rs). Reading a style or the list changes nothing; compiling one writes its folder.
+    ServiceFn {
+        js: "style",
+        tool: "script",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "styles.list",
+        tool: "script",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "styles.compile",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "styles.create",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "styles.open",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "styles.set_default",
+        tool: "script",
+        effect: Effect::Outside,
+    },
     // Workspaces (docs/next/script-workspaces.md section 3). begin, commit and discard change state outside a
     // drawing transaction, so a drawing run refuses them; list and status only read.
     ServiceFn {

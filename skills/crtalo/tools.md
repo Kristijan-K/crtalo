@@ -120,6 +120,7 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `brief` | The person's request. Colours and words are checked against it. |
 | `folder` | Your working directory: an absolute path to an existing folder. The drawing and its exports are saved in `<folder>/.crtalo/drawings`. Not with `id` or `live`; with `file` it is required. Without it the drawing stays in Crtalo's private folder and the answer has a warning. |
 | `file` | With `folder`: the name of a drawing already in `<folder>/.crtalo/drawings`, such as `fox.rune-canvas.json`. A plain name ending `.rune-canvas.json`, with no slash, no `..` and no leading dot, and it must be a regular file. Opens it for editing. If that file was opened before, its id comes back. Not with `id` or `live`. |
+| `style` | The slug of a style for this drawing's agent to follow: `default`, or a person's style. Nothing is stored on the drawing; the answer names it with `crtalo.style('<slug>')` to read. An unknown slug is refused before anything opens, with the list of styles. |
 | `size` | `[width, height]` of the page, 50 to 20,000 (default: the monitor's size in pixels, or `[1200, 800]` where no display size is known). With `id` it resizes the page of an existing drawing from its top left, without moving anything or changing the revision; the answer then has `resized: true`. |
 | `paper` | Paper colour, `#rrggbb`. |
 | `theme` | `light` or `dark`. |

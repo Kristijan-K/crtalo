@@ -54,6 +54,10 @@ mod setup_assistant;
 mod shortcut_text;
 mod spatial;
 mod stamps;
+// The styles store and its compile (docs/next/styles.md): the service functions use it now; the palette and
+// the style board window (section 5) call the rest, so it is unused by the binary until they land.
+#[allow(dead_code)]
+mod styles;
 mod svg_colors;
 mod tablet;
 #[cfg(test)]

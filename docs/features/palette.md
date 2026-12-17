@@ -1,6 +1,6 @@
-# Command palette, Find & replace, quick starts and templates
+# Command palette, Find & replace, quick starts, templates and styles
 
-One modal, three modes, opened from the keyboard, the blank canvas and the app's own
+One modal, four modes, opened from the keyboard, the blank canvas and the app's own
 actions. The palette is the searchable front door to everything the editor can do; Find &
 replace works on the drawing's text; quick starts offer way-in buttons on a blank canvas;
 templates are editable starter drawings, built in or saved by the person.
@@ -11,7 +11,7 @@ templates are editable starter drawings, built in or saved by the person.
 | --- | --- |
 | Ctrl+Shift+P | Command palette, Commands mode (also toggles it shut) |
 | Ctrl+F | Command palette, Find & replace mode |
-| Tab / Shift+Tab inside the palette | Next / previous mode: Commands, Find & replace, Templates (inside Find, Tab switches between the Find and Replace fields instead) |
+| Tab / Shift+Tab inside the palette | Next / previous mode: Commands, Find & replace, Templates, Styles (inside Find, Tab switches between the Find and Replace fields instead) |
 
 While the palette is open: Up/Down and PageUp/PageDown move, Home/End jump to the ends,
 Enter runs or inserts, Esc closes. In Find mode Enter jumps to the next hit, Shift+Enter to
@@ -85,6 +85,20 @@ User templates live as drawing files in the templates folder of the app data fol
 (CRTALO_TEMPLATE_DIR overrides the folder), in the same format as stamps but in their own
 folder, so the two libraries stay separate. Because they are plain .rune-canvas.json files
 they can be edited, copied between machines, or deleted by hand.
+
+## Styles mode
+
+Styles mode lists the built-in **Default** style first, then the person's styles by name. Each row shows the name, the summary and a badge: `built-in`, `needs compile` (its board has changed since it was last compiled) or nothing. The default style, the one Ask AI and agents read when no style is named, also shows a `default` badge. A style is a short written guide the AI reads before it draws; see [Styles](styles.md).
+
+| Keys | Does |
+| --- | --- |
+| Enter | Opens Ask AI with that style already chosen in its Style picker |
+| Alt+S | Makes the style the default: Ask AI and agents read it when no style is named. On the default already, the status line says so |
+| Alt+E | Opens the style's board in the window. On Default the status line says it cannot be edited and offers Alt+D |
+| Alt+D | Duplicates the style, Default included, into a new style and opens its board |
+| Alt+Delete | Deletes a person's style. The first press asks for a second one |
+
+**New style…** asks for a name (as Save as template does), creates the style from the starter board and opens its board. The same actions are palette commands: "New style…", "Duplicate style", "Edit style board" and "Delete style".
 
 ## Rust API for later waves
 

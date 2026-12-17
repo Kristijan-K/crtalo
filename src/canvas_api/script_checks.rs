@@ -577,6 +577,24 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
             "Keeps a validated script recipe: its program, its parameters, and a test drawing it must pass."
         }
         "recipes.list" => "The saved script recipes, by name.",
+        "style" => {
+            "The Markdown of one style: crtalo.style() for the default style the person chose (the built-in one unless they set another), or crtalo.style({slug}). Read it before drawing when the request names a style or the default look applies; the request wins where it differs."
+        }
+        "styles.list" => {
+            "The styles, default first and then the person's by name, each with its summary, whether it is compiled or stale, and whether it is the default; the answer also names the default's slug."
+        }
+        "styles.set_default" => {
+            "Makes a style the default that Ask AI and agents read when no style is named, kept in the styles folder's settings.json. Answers {default, name}. Only when the person asks to make a style their default. Refuses unknown slugs, and 'default' puts the built-in style back."
+        }
+        "styles.compile" => {
+            "Compiles a person's style board into its style.md (the rules pass, and the AI pass when a service agent is set). Refuses default."
+        }
+        "styles.create" => {
+            "Makes a style from the starter board, or from a copy of `from` ('default' or another style's slug), and opens its board as a drawing to draw on. Answers the drawing's id and revision, with the slug, the board path and the next step. Export the board as PNG and show it; compile after the person approves."
+        }
+        "styles.open" => {
+            "Opens an existing style's board as a drawing to edit, with the same answer as crtalo.styles.create. Refuses default: crtalo.styles.create({name, from: 'default'}) makes a copy."
+        }
         "recipes.get" => "One saved script recipe: its parameters and its program.",
         "recipes.delete" => "Deletes one saved script recipe.",
         "recipes.run" => "Starts a saved script recipe as a background job on a drawing.",

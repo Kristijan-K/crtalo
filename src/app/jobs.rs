@@ -64,6 +64,8 @@ pub struct Job {
     pub prompt: String,
     /// The model for this job. Empty means the saved default at submit time.
     pub model: String,
+    /// The style an Ask AI request chose (its slug, Default included). None for every other job.
+    pub style: Option<String>,
     /// The prompt shortened for a row or a canvas label.
     pub label: String,
     pub area: Area,
@@ -108,6 +110,7 @@ impl Job {
             mode,
             prompt,
             model: String::new(),
+            style: None,
             label,
             area,
             base: None,
@@ -357,6 +360,7 @@ impl AppState {
             text,
             mode,
             model: String::new(),
+            style: None,
             assets: Some(self.assets.folder().to_path_buf()),
         }
     }
@@ -370,6 +374,7 @@ impl AppState {
         area: Area,
         model: String,
         inspect_fix: Option<InspectFix>,
+        style: Option<String>,
     ) -> Option<u64> {
         if let Some(message) = self.collab.read_only_refusal() {
             self.error = Some(message);
@@ -394,6 +399,7 @@ impl AppState {
         let mut job = Job::new(claim, JobHolder::Run, mode, text, area.clone());
         let label = job.label.clone();
         job.model = model;
+        job.style = style;
         job.inspect_fix = inspect_fix;
         job.state = JobState::Queued;
         self.jobs.push(job);
@@ -483,13 +489,14 @@ impl AppState {
             return;
         }
         let job = &self.jobs[index];
-        let (mode, text, area, session, model, inspect_fix) = (
+        let (mode, text, area, session, model, inspect_fix, style) = (
             job.mode,
             job.prompt.clone(),
             job.area.clone(),
             job.session.clone(),
             job.model.clone(),
             job.inspect_fix.clone(),
+            job.style.clone(),
         );
         // An inspector repair is revalidated when its job actually starts:
         // a job that queued behind another claim may start against a drawing
@@ -517,6 +524,7 @@ impl AppState {
         // Fresh asks carry their per-ask model; follow-ups keep the session's own model.
         if session.is_none() {
             request.model = model;
+            request.style = style;
         }
         let base = request.document.clone();
         let started = match (&self.client, &session) {
@@ -638,7 +646,16 @@ impl AppState {
         }
         let area = self.area_for_ai();
         let model = self.ai_panel.ask_model.trim().to_owned();
-        if self.queue_job(mode, text, area, model, None).is_some() {
+        // An ask always names its style, so the agent knows which one applies: the one picked, else the default.
+        let style = self
+            .ai_panel
+            .ask_style
+            .clone()
+            .unwrap_or_else(crate::styles::default_slug);
+        if self
+            .queue_job(mode, text, area, model, None, Some(style))
+            .is_some()
+        {
             // The request owns what it was about: the selection does not outlive it.
             self.selected.clear();
             self.prompt = TextEdit::new("");

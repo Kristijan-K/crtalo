@@ -5,6 +5,7 @@
 use super::{Palette, button, panel, small, title};
 use crate::app::AppState;
 use crate::app::command_palette::PaletteMode;
+use crate::app::style_ui::StyleRowKind;
 use crate::shortcut_text::shortcut_label;
 use rune::tok::type_;
 use rune::{Color, El, TextEdit, col, el, row, text, text_input};
@@ -54,12 +55,20 @@ pub(super) fn palette(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     PaletteMode::Templates,
                     "palette-tab-templates",
                     PaletteMode::Templates.label(),
+                ))
+                .child(tab(
+                    p,
+                    s,
+                    PaletteMode::Styles,
+                    "palette-tab-styles",
+                    PaletteMode::Styles.label(),
                 )),
         );
     card = match s.command_palette.mode {
         PaletteMode::Commands => card.child(commands(s, p, h)),
         PaletteMode::Find => card.child(find(s, p, h)),
         PaletteMode::Templates => card.child(templates(s, p, h)),
+        PaletteMode::Styles => card.child(styles(s, p, h)),
     };
     if let Some(status) = &s.command_palette.status {
         card = card.child(
@@ -594,6 +603,119 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
             ),
     );
     out.child(list_box(h, p, to - from, 52.0, body).key("palette-templates-list"))
+}
+
+/// Styles mode: Default, the person's styles with their badges, then New style…. The name field
+/// appears under the list once New style… is chosen.
+fn styles(s: &AppState, p: &Palette, h: f32) -> El {
+    let rows = s.style_rows();
+    let selected = s.command_palette.selected.min(rows.len().saturating_sub(1));
+    let armed = s.command_palette.style_delete_armed.clone();
+    let mut body = col().key("palette-styles").w_full().padding(4.0).gap(1.0);
+    if rows.is_empty() {
+        body = body.child(small(p, "No styles match that search."));
+    }
+    let (from, to) = window_range(rows.len(), selected, fitting_rows(h, p, 52.0, 8));
+    for (index, entry) in rows.iter().enumerate().skip(from).take(to - from) {
+        let deleting = match &entry.kind {
+            StyleRowKind::Style(slug) => armed.as_deref() == Some(slug.as_str()),
+            StyleRowKind::New => false,
+        };
+        let sub = if deleting {
+            format!("Press Alt+Delete again to delete {}", entry.title)
+        } else {
+            entry.sub.clone()
+        };
+        let mut name_line = row().w_full().items_center().gap(6.0).child(
+            text(entry.title.clone())
+                .font(p.font_body())
+                .color(p.ink)
+                .max_lines(1),
+        );
+        if entry.is_default {
+            name_line = name_line.child(small(p, "default"));
+        }
+        if let Some(badge) = entry.badge {
+            name_line = name_line.child(small(p, badge));
+        }
+        let line = row()
+            .key(format!("palette-style-{}", index))
+            .w_full()
+            .items_center()
+            .gap(8.0)
+            .px(p.sp(10.0).max(7.0))
+            .py(p.sp(8.0).max(5.0))
+            .radius(7.0)
+            .fill(if index == selected {
+                p.wash
+            } else {
+                Color::TRANSPARENT
+            })
+            .role("menuitem")
+            .label(entry.title.clone())
+            .focusable(true)
+            .child(
+                col()
+                    .gap(1.0)
+                    .grow(1.0)
+                    .child(name_line)
+                    .child(small(p, sub).max_lines(1)),
+            )
+            .on_press_tx(move |s: &mut AppState, tx| {
+                s.command_palette.selected = index;
+                s.execute_selected(tx);
+            });
+        body = body.child(line);
+    }
+    let mut out = col()
+        .w_full()
+        .gap(8.0)
+        .child(title(p, "Styles"))
+        .child(small(
+            p,
+            "A style is a guide the AI reads before it draws. Enter asks AI with that style chosen.",
+        ))
+        .child(field(
+            p,
+            &s.command_palette.query,
+            "palette-style-query",
+            "Search styles",
+            "Search styles…",
+            palette_query_edit,
+        ));
+    if s.command_palette.style_naming {
+        out = out
+            .child(small(p, "Name the new style. Its board opens next."))
+            .child(
+                row()
+                    .key("palette-style-naming")
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .child(field(
+                        p,
+                        &s.command_palette.style_name,
+                        "palette-style-name",
+                        "Style name",
+                        "Style name…",
+                        palette_style_name_edit,
+                    ))
+                    .child(
+                        button(p, "Create style", true)
+                            .key("palette-style-create")
+                            .on_press(|s: &mut AppState| s.confirm_new_style()),
+                    ),
+            );
+    }
+    out = out.child(small(
+        p,
+        "Alt+S set default · Alt+E edit board · Alt+D duplicate · Alt+Delete twice to delete",
+    ));
+    out.child(list_box(h, p, to - from, 52.0, body).key("palette-styles-list"))
+}
+
+fn palette_style_name_edit(s: &mut AppState) -> &mut TextEdit {
+    &mut s.command_palette.style_name
 }
 
 fn palette_query_edit(s: &mut AppState) -> &mut TextEdit {

@@ -15,10 +15,23 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - Keep several drawings in one window. Open another with **+**, switch with the drawing pills or **Ctrl+Tab** (**Ctrl+Shift+Tab** goes back), or jump to the first nine with **Ctrl+1** through **Ctrl+9**. The **Open images** sidebar beside **File** lists every drawing with cached previews. Only the active canvas renders; each drawing keeps its own view and undo history.
 - **Ctrl+W** closes the active drawing. A dot marks unsaved changes, and closing prompts you to **Save**, **Discard** or **Cancel**.
 - The welcome tour and **Open & save files** tutorial now introduce switching drawings by number, pill, thumbnail and keyboard. **Guide me** highlights the live controls, and the README, feature guide, getting-started guide and keyboard reference document the workflow.
+- **Styles.** A style is a short written guide the AI reads before it draws: line, brush, colour, light, diagram colours, words and composition. Crtalo ships **Default**, and you can make your own from a style board: a drawing with examples, numbered pin notes and sticky notes. Save & compile writes the style's `style.md` with a rules pass and, when the service is running and an AI agent is configured, an AI pass. Styles are guidance only and are not saved on drawings. See [Styles](docs/features/styles.md).
+- **Styles mode in the command palette.** A fourth mode after Templates, with **New style…**, Enter to ask with a style, Alt+E to edit its board, Alt+D to duplicate it and Alt+Delete to delete a person's style.
+- **Style picker in Ask AI.** The prompt lists Default and your styles. The chosen style is named in the prompt, and the agent reads it before drawing.
+- **Style functions for agents.** `crtalo.styles.list`, `crtalo.style` (also in drawing runs), `crtalo.styles.compile`, and `crtalo.open({style})`, whose answer names the style and the call that reads it.
+- **Making a style over MCP.** `crtalo.styles.create({name, from})` makes a style and opens its board as a drawing to draw on, and `crtalo.styles.open({slug})` reopens a person's board. The board's exports go to the style's `export` folder, and the crtalo skill's `styles.md` walks an agent through draw, export, approval and compile.
+- **Default style.** Pick the style Ask AI and agents read when no style is named: Alt+S in Styles mode, the palette's **Set default style**, or `crtalo.styles.set_default({slug})`. `crtalo.style()` with no argument reads it, and `crtalo.styles.list` names it. The choice is kept in the styles folder's `settings.json`. Default is the built-in one until you choose another.
+- **Tutorial card "Make your own style"** in AI & regions.
 
 ### Changed
 
 - New, Open and recent drawings now leave the previous drawing open in the same window.
+- **The crtalo skill's art rules moved into the built-in Default style.** Line sizes, brush choice, colour, light, diagram palette and spacing, type hierarchy and composition now live in the style. The skill files keep the tool mechanics. Agents read the style with `crtalo.style()`, the default style the person chose, or the style the person names, before they draw.
+
+### Upgrade notes
+
+- Run `/reload` in OpenCode chats so agents see the new functions and the updated skill text.
+- Your styles live in `<data dir>/styles` (`~/.local/share/crtalo/styles` on Linux). An update does not write to that folder, so they are kept.
 
 ## [0.14.0] - 2026-12-16
 

@@ -49,7 +49,7 @@ Each drawing tool is a function on `canvas`. Its arguments are the same as the M
 
 Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy auto_layout diagram picture edit_content timeline_edit chart_edit components get_state look inspect finish stamps erase`. `finish` checks the drawing and reports what is still wrong; in the editor and live runs it is the last call and ends the run as one undo step. `set_mode` and `generate_image` are functions of the editor agent's run only. `auto_layout` is a counted tool call that edits the draft (its `preview: true` plans without changing anything or spending a revision); scope and locks apply exactly as for a direct call. `inspect` is read-only and spends no revision: it checks the drawing as the calls before it in the program left it and returns the same paged findings (with suggested `fix` calls it never applies for you) as the direct tool. It re-inspects the whole drawing on every call, so call it once per stage, not in a loop over an unchanged drawing.
 
-Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`, `crtalo.import_copy`, `crtalo.create_drawing`, `crtalo.open_in_editor`, `crtalo.stamp_add`, `crtalo.preview.apply` and `crtalo.preview.discard` change something outside the drawing, so a drawing run refuses them. Run them in their own service-level `script` call, which has no id (see *The crtalo namespace*). The read-only functions (`crtalo.list`, `crtalo.job`, `crtalo.wait`, `crtalo.stamps`, `crtalo.skill`, `crtalo.runs.list`) work in both kinds of run. `crtalo.ask` pauses a drawing, workspace or background run (see *Pause and ask*).
+Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`, `crtalo.import_copy`, `crtalo.create_drawing`, `crtalo.open_in_editor`, `crtalo.stamp_add`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.compile`, `crtalo.preview.apply` and `crtalo.preview.discard` change something outside the drawing, so a drawing run refuses them. Run them in their own service-level `script` call, which has no id (see *The crtalo namespace*). The read-only functions (`crtalo.list`, `crtalo.job`, `crtalo.wait`, `crtalo.stamps`, `crtalo.skill`, `crtalo.style`, `crtalo.styles.list`, `crtalo.runs.list`) work in both kinds of run. `crtalo.ask` pauses a drawing, workspace or background run (see *Pause and ask*).
 
 ## The crtalo namespace and service-level runs
 
@@ -57,7 +57,7 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 
 | Function | Effect | What it does |
 |---|---|---|
-| `crtalo.open(args)` | outside | Start or continue a drawing (`open`'s arguments: title, brief, mode, size, paper, folder, live, window, scope). Answers the `id` and `revision`. |
+| `crtalo.open(args)` | outside | Start or continue a drawing (`open`'s arguments: title, brief, mode, size, paper, folder, live, window, scope, style). Answers the `id` and `revision`. With `style`, the answer names the style and the call to read it; nothing is stored on the drawing. |
 | `crtalo.list(args)` | read | Earlier drawings, and open windows that allow drawing (`query`, `limit`, `folder`). |
 | `crtalo.import_copy({path})` | outside | Copy an export of a drawing from the import folder. |
 | `crtalo.create_drawing({plan})` | outside | Make a drawing from a structured plan; answers a job. |
@@ -70,6 +70,11 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 | `crtalo.stamps()` | read | The saved stamps. |
 | `crtalo.stamp_add({id, ...})` | outside | Save a stamp from the drawing. |
 | `crtalo.skill(file)` | read | One reference file of the skill, such as `'hand-drawing.md'` (or `{file}`). |
+| `crtalo.style(slug)` | read | The guidance of one style: `'default'` for the built-in one, or a person's style by slug (or `{slug}`). Its answer is `{slug, name, builtin, markdown}`. An unknown slug is refused with the list of slugs. Works in drawing runs too, like `crtalo.skill`. |
+| `crtalo.styles.list()` | read | The styles, built-in first, then the person's by name: `slug`, `name`, `summary`, `compiled`, `stale`, `by` (`rules` or `ai`), `compiling` (an AI pass is running) and `error` (why the last AI pass failed), and whether it is built-in. |
+| `crtalo.styles.create({name, from})` | outside | Make a style from the starter board, or a copy of `from` (`'default'` or another style's slug), and open its board as a drawing to draw on. Answers the drawing's `id`, `revision`, `board` (the path), `slug`, `name` and `next`. The board's exports go to the style's `export` folder. See `styles.md`. |
+| `crtalo.styles.open({slug})` | outside | Open a person's style board as a drawing to edit, with the same answer as `crtalo.styles.create`. Refuses `default`: `crtalo.styles.create({name, from: 'default'})` makes a copy. |
+| `crtalo.styles.compile({slug, ai})` | outside | Compile a person's style board into its `style.md`. The rules pass always runs. `ai` (default true) starts the AI pass in the background when an agent is configured; the answer's `ai` is `started`, `already running` or `off`, and `job` is `style:<slug>`. Check the result with `crtalo.styles.list()`. Refuses `default`. |
 | `crtalo.workspace.begin({id, region \| scene \| elements \| region: "whole", ttl_minutes, lock})` | outside | Opens an uncommitted copy of an area of the drawing. Answers the workspace id. See *Workspaces*. |
 | `crtalo.workspace.commit(ws)` | outside | Applies the workspace's changes as one revision, if the drawing still allows them and the checklist passes. |
 | `crtalo.workspace.discard(ws)` | outside | Drops the workspace and everything in it. The drawing does not change. |

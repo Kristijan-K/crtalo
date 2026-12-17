@@ -52,6 +52,7 @@ mod selection;
 mod setup;
 mod snapping;
 pub mod style;
+pub mod style_ui;
 pub mod table;
 pub mod templates;
 #[cfg(test)]
@@ -383,6 +384,8 @@ pub struct AppState {
     pub guide: guide::Guide,
     /// The command palette's mode, query, Find hits and status. Window state only.
     pub command_palette: command_palette::CommandPaletteState,
+    /// The style board bar and its compile. See style_ui.rs.
+    pub style_bar: style_ui::StyleBarState,
     /// Saved user templates, as last listed. See templates.rs.
     pub user_templates: Vec<templates::UserTemplate>,
     /// Where user templates are kept; None uses templates::user_dir.
@@ -759,6 +762,7 @@ impl AppState {
             recovery: Default::default(),
             guide,
             command_palette: command_palette::CommandPaletteState::default(),
+            style_bar: style_ui::StyleBarState::default(),
             user_templates: Vec::new(),
             template_dir: None,
             quick_start_dismissed: command_palette::load_quick_start_dismissed(),

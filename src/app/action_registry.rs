@@ -124,6 +124,12 @@ pub enum UiAction {
     Find,
     SaveAsTemplate,
     SaveAsSharedTemplate,
+    NewStyle,
+    OpenStyles,
+    SetDefaultStyle,
+    DuplicateStyle,
+    EditStyleBoard,
+    DeleteStyle,
     ComponentPicker,
     Stamps,
     ToggleLayers,
@@ -1116,6 +1122,55 @@ pub fn builtin_actions() -> Vec<Action> {
             None,
             U(UiAction::SaveAsSharedTemplate),
         ),
+        // Styles: the palette's Styles mode, and the commands that act on a style (style_ui.rs)
+        Action::plain(
+            "canvas.style-new",
+            "New style…",
+            "Styles",
+            "style look guide board starter draw ai create make",
+            None,
+            U(UiAction::NewStyle),
+        ),
+        Action::plain(
+            "canvas.styles",
+            "Styles",
+            "Styles",
+            "style look guide list default browse ai",
+            None,
+            U(UiAction::OpenStyles),
+        ),
+        Action::plain(
+            "canvas.style-default",
+            "Set default style",
+            "Styles",
+            "style default set choose make ask agent ai use",
+            None,
+            U(UiAction::SetDefaultStyle),
+        ),
+        Action::plain(
+            "canvas.style-duplicate",
+            "Duplicate style",
+            "Styles",
+            "style copy fork board default make editable",
+            None,
+            U(UiAction::DuplicateStyle),
+        ),
+        Action::plain(
+            "canvas.style-edit",
+            "Edit style board",
+            "Styles",
+            "style board edit open rename examples notes",
+            None,
+            U(UiAction::EditStyleBoard),
+        ),
+        Action::plain(
+            "canvas.style-delete",
+            "Delete style",
+            "Styles",
+            "style remove delete folder",
+            None,
+            U(UiAction::DeleteStyle),
+        ),
         // Tools: pick
         Action::plain(
             "tool.select",
@@ -1577,6 +1632,25 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
                 Ok(())
             }
         }
+        UiAction::NewStyle
+        | UiAction::OpenStyles
+        | UiAction::DuplicateStyle
+        | UiAction::SetDefaultStyle => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::EditStyleBoard | UiAction::DeleteStyle => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if !s.has_person_style() {
+                Err("No styles yet: choose New style… first".into())
+            } else {
+                Ok(())
+            }
+        }
         UiAction::SaveAsTemplate => {
             if busy_modal {
                 Err("Close the current dialog first".into())
@@ -2000,6 +2074,12 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::Templates => s.open_templates_mode(),
         UiAction::Find => s.open_find_mode(),
         UiAction::SaveAsTemplate => s.open_save_template_mode(),
+        UiAction::NewStyle => s.run_style_command(super::style_ui::StyleCommand::New),
+        UiAction::OpenStyles => s.run_style_command(super::style_ui::StyleCommand::Open),
+        UiAction::SetDefaultStyle => s.run_style_command(super::style_ui::StyleCommand::SetDefault),
+        UiAction::DuplicateStyle => s.run_style_command(super::style_ui::StyleCommand::Duplicate),
+        UiAction::EditStyleBoard => s.run_style_command(super::style_ui::StyleCommand::Edit),
+        UiAction::DeleteStyle => s.run_style_command(super::style_ui::StyleCommand::Delete),
         UiAction::SaveAsSharedTemplate => s.open_save_shared_template_mode(),
         UiAction::ComponentPicker => {
             if s.modal == Modal::None {

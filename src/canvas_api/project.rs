@@ -1,5 +1,6 @@
 //! Drawings kept in the project a chat works in: `<folder>/.crtalo/drawings`, with exports in
 //! `export/`. The service's own bookkeeping stays in the job folder; see `headless.rs`.
+use crate::styles;
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -11,27 +12,45 @@ use std::{
 pub struct Location {
     pub folder: PathBuf,
     pub name: String,
+    /// The slug of a style board (docs/next/styles.md). The folder is the style's folder, the editable file its
+    /// board and the exports its `export` folder: the project folders do not apply. Older records have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
 }
 
 impl Location {
-    /// `<folder>/.crtalo/drawings`.
+    /// `<folder>/.crtalo/drawings`; for a style board, the style's folder that holds its board.
     pub fn drawings(&self) -> PathBuf {
-        self.folder.join(".crtalo").join("drawings")
+        match self.style {
+            Some(_) => self.folder.clone(),
+            None => self.folder.join(".crtalo").join("drawings"),
+        }
     }
 
     /// Where every export of this drawing is written.
     pub fn exports(&self) -> PathBuf {
-        self.drawings().join("export")
+        match &self.style {
+            Some(slug) => styles::exports_of(slug),
+            None => self.drawings().join("export"),
+        }
     }
 
-    /// The editable file, `<drawings>/<name>.rune-canvas.json`.
+    /// The editable file, `<drawings>/<name>.rune-canvas.json`; for a style, its board file.
     pub fn document(&self) -> PathBuf {
-        self.drawings()
-            .join(format!("{}.rune-canvas.json", self.name))
+        match &self.style {
+            Some(slug) => styles::board_file(slug),
+            None => self
+                .drawings()
+                .join(format!("{}.rune-canvas.json", self.name)),
+        }
     }
 
-    /// The path below the folder, joined with '/', or None when it is not inside the folder.
+    /// The path below the folder, joined with '/', or None when it is not inside the folder. A style board has no
+    /// project-relative path.
     pub fn relative(&self, path: &Path) -> Option<String> {
+        if self.style.is_some() {
+            return None;
+        }
         let rest = path.strip_prefix(&self.folder).ok()?;
         let mut parts = Vec::new();
         for component in rest.components() {
@@ -128,11 +147,29 @@ pub fn valid_name(name: &str) -> bool {
 
 /// Checks, on each use, that the project folders are still real directories and the name is safe.
 pub fn verify(location: &Location) -> Result<(), String> {
+    if let Some(slug) = &location.style {
+        return verify_style(location, slug);
+    }
     if !valid_name(&location.name) {
         return Err("The drawing's recorded name is not a valid file name".into());
     }
     require_plain_dir(&location.folder.join(".crtalo"))?;
     require_plain_dir(&location.drawings())?;
+    match fs::symlink_metadata(location.exports()) {
+        Ok(_) => require_plain_dir(&location.exports())?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Cannot check the export folder: {e}")),
+    }
+    Ok(())
+}
+
+/// A style board's location: its folder is the style's folder (the one the styles store makes and checks), and its
+/// board and exports are read through the styles store, which refuses symlinks.
+fn verify_style(location: &Location, slug: &str) -> Result<(), String> {
+    if location.name != slug || location.folder != styles::folder_of(slug) {
+        return Err("The style board's recorded place does not match its style".into());
+    }
+    styles::board_path(slug)?;
     match fs::symlink_metadata(location.exports()) {
         Ok(_) => require_plain_dir(&location.exports())?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -437,16 +474,19 @@ mod tests {
         let good = Location {
             folder: root.clone(),
             name: "fox".into(),
+            style: None,
         };
         assert!(verify(&good).is_ok());
         let bad_name = Location {
             folder: root.clone(),
             name: "Fox".into(),
+            style: None,
         };
         assert!(verify(&bad_name).is_err());
         let empty = Location {
             folder: root.clone(),
             name: String::new(),
+            style: None,
         };
         assert!(verify(&empty).is_err());
         fs::remove_dir_all(root.join(".crtalo/drawings/export")).unwrap();
@@ -457,12 +497,41 @@ mod tests {
     }
 
     #[test]
+    fn a_location_without_a_style_still_loads_and_a_style_board_round_trips() {
+        let dir = scratch("old-location");
+        // A location.json written before styles has no style field and loads as a project drawing.
+        let old = format!(
+            "{{\"folder\": {:?}, \"name\": \"fox\"}}",
+            dir.join("proj").to_string_lossy()
+        );
+        fs::write(dir.join(LOCATION_FILE), old).unwrap();
+        let loaded = read(&dir).unwrap().unwrap();
+        assert_eq!(loaded.style, None);
+        assert_eq!(
+            loaded.document(),
+            dir.join("proj/.crtalo/drawings/fox.rune-canvas.json")
+        );
+        let board = Location {
+            folder: dir.join("styles/ink"),
+            name: "ink".into(),
+            style: Some("ink".into()),
+        };
+        write(&dir, &board).unwrap();
+        let text = fs::read_to_string(dir.join(LOCATION_FILE)).unwrap();
+        assert!(text.contains("\"style\": \"ink\""), "{text}");
+        assert_eq!(read(&dir).unwrap(), Some(board.clone()));
+        assert_eq!(board.relative(&board.exports().join("a.png")), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn location_round_trips_and_a_bad_file_is_an_error() {
         let dir = scratch("location");
         assert_eq!(read(&dir).unwrap(), None);
         let location = Location {
             folder: dir.join("proj"),
             name: "fox".into(),
+            style: None,
         };
         write(&dir, &location).unwrap();
         assert_eq!(read(&dir).unwrap(), Some(location.clone()));

@@ -10,7 +10,7 @@
 use super::super::Service;
 use super::dispatch::{drawing_call, session};
 use super::persistence::{failure, result};
-use super::{service_jobs, service_recipes};
+use super::{service_jobs, service_recipes, service_styles};
 use crate::canvas_api::registry::SessionKind;
 use crate::canvas_api::script_service;
 use crate::canvas_api::{
@@ -106,7 +106,7 @@ impl<H: Host> Host for WithServices<'_, H> {
 /// into the value the program gets (script_service::payload).
 fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, String> {
     let reply = match name {
-        "open" => result(session(s, SessionKind::Open, args, client)),
+        "open" => return open(s, args, client),
         "list" => result(session(s, SessionKind::List, args, client)),
         "import_copy" => result(session(s, SessionKind::ImportCopy, args, client)),
         "create_drawing" => crate::service::create_drawing(s, args),
@@ -137,6 +137,12 @@ fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, 
         "workspace.status" => result(super::workspace::call(s, "status", args)),
         "merge.analyze" => return super::merge::analyze(s, args),
         "skill" => return script_service::skill(args),
+        "style" => return script_service::style(args),
+        "styles.list" => return script_service::styles_list(args),
+        "styles.compile" => return service_styles::compile(s, args),
+        "styles.create" => return service_styles::create(s, args, client),
+        "styles.open" => return service_styles::open(s, args, client),
+        "styles.set_default" => return service_styles::set_default(args),
         "jobs.script" => return service_jobs::script(s, args, client),
         "jobs.cancel" => return service_jobs::cancel(s, args, client),
         "jobs.list" => return service_jobs::list(s, args),
@@ -156,6 +162,35 @@ fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, 
         other => return Err(format!("crtalo.{other} is not a Crtalo function")),
     };
     script_service::payload(reply)
+}
+
+/// `crtalo.open({..., style})`: opens the drawing as any open does, and answers the style it names too. The style is
+/// checked before anything opens, so an unknown one is refused with the list and nothing is made. Nothing is stored
+/// on the drawing: the answer says how the program reads the style, and the agent reads it with crtalo.style.
+fn open(s: &Service, args: &Value, client: &str) -> Result<Value, String> {
+    let Some(style) = args.get("style").filter(|value| !value.is_null()) else {
+        return script_service::payload(result(session(s, SessionKind::Open, args, client)));
+    };
+    let slug = style
+        .as_str()
+        .or_else(|| style.get("slug").and_then(Value::as_str))
+        .ok_or("style is the slug of a style, as text: crtalo.open({..., style: 'default'})")?;
+    let name = crate::styles::name_of(slug)?;
+    let mut rest = args.as_object().cloned().unwrap_or_default();
+    rest.remove("style");
+    let mut answer = script_service::payload(result(session(
+        s,
+        SessionKind::Open,
+        &Value::Object(rest),
+        client,
+    )))?;
+    if let Some(map) = answer.as_object_mut() {
+        map.insert(
+            "style".into(),
+            json!({"slug": slug, "name": name, "read": format!("crtalo.style('{slug}')")}),
+        );
+    }
+    Ok(answer)
 }
 
 /// A service-level run: the `script` tool with no drawing id. It takes `code` and `timeout_ms` only; a

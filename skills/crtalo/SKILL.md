@@ -19,8 +19,10 @@ Read only what the task needs.
 
 | Task | Read |
 |---|---|
+| How the drawing should look: line, colour, light, words, composition, for any drawing | the style: `crtalo.style()` (the default style the person chose), or the one the person or prompt names; `crtalo.styles.list()` lists them |
+| Make or change a style: a style board, then style.md | `styles.md` |
 | Hand drawing of an animal, person, object or scene | `hand-drawing.md`, then `examples/fox-sleeping.json` |
-| Where things go: focal point, balance, margins, depth, reading path (any kind of drawing) | `composition.md` |
+| Where things go: auto-layout, combining shapes, placement checks (the look itself is in the style) | `composition.md` |
 | Words: lettering vs typeset text, hierarchy, fitting labels in boxes | `typography.md` |
 | Graphs, routing, grids, gaps, alignment and lanes | `layout.md`, `examples/auto-layout-diagram.json` |
 | Reusable masters, linked instances, ports, named styles and tokens | `tools.md`, `examples/component-library.json` |
@@ -44,13 +46,16 @@ Read only what the task needs.
 
 If your client reads MCP resources instead of this folder, the same files are at `crtalo://skill/<file>`, for example `crtalo://skill/hand-drawing.md` or `crtalo://skill/functions.md`.
 
+Styles are guidance: the look (line, colour, light, words, composition) comes from one style, and the request wins where it differs. The built-in one is `default`. A person can make their own styles in the app (command palette, Styles mode, New style…); a style they name is the one to read.
+
 ## The loop
 
 1. Open the drawing in a service-level run: `return crtalo.open({title, brief, mode, size, folder})`. Set `brief` to the person's request, so colours and words can be checked against it. Pass `folder` set to your working directory, as an absolute path, so the drawing is saved in that project. Keep the returned `id` and `revision`. `mode` is `draw` for a sketch in pen strokes, `diagram` for clean shapes and arrows, `annotate` for marks over a picture, `tidy` to clean up. Without `folder` the drawing stays in Crtalo's private folder, and the answer warns you.
-2. Make changes in stages, one drawing run per stage. Each run passes `id` and the latest `revision`. Draw the big masses first, then the detail. Give every object its own `group` (or, for diagrams, its own id).
-3. `canvas.look` after the outline, and again before you finish. `canvas.inspect` gives measured problems; `canvas.look({crop})` checks details. For slides, start with `contact_sheet: true`, then check individual slides at export size. Correct issues with `canvas.revise`, then check again.
-4. End the drawing's program with `return canvas.finish({summary})`. Check `finished`, not just whether the call succeeded. Resolve any blocking findings and finish again. Only use `accept` for warning codes you deliberately keep, and explain why.
-5. Export in its own service-level run: `return crtalo.export({id, format: 'png'})`, and an `mp4` or `gif` when a replay was asked for, using `seconds` or `speed` and `camera: 'scenes'` for a tour. A video is a job: poll it with `return crtalo.wait({id, seconds: 60})`. Exports of a project drawing go to `<folder>/.crtalo/drawings/export/`, named `<name>-<label>-<nnn>.<ext>`, and are never overwritten. Give the person the absolute `path` from the answer (and the `relative_path`, when there is one).
+2. Read the style before the first drawing run: `return crtalo.style()`, the default style the person chose, or the style the person or prompt names, and follow it. The request wins where they differ. Skip this only for a service-level run that does not draw.
+3. Make changes in stages, one drawing run per stage. Each run passes `id` and the latest `revision`. Draw the big masses first, then the detail. Give every object its own `group` (or, for diagrams, its own id).
+4. `canvas.look` after the outline, and again before you finish. `canvas.inspect` gives measured problems; `canvas.look({crop})` checks details. For slides, start with `contact_sheet: true`, then check individual slides at export size. Correct issues with `canvas.revise`, then check again.
+5. End the drawing's program with `return canvas.finish({summary})`. Check `finished`, not just whether the call succeeded. Resolve any blocking findings and finish again. Only use `accept` for warning codes you deliberately keep, and explain why.
+6. Export in its own service-level run: `return crtalo.export({id, format: 'png'})`, and an `mp4` or `gif` when a replay was asked for, using `seconds` or `speed` and `camera: 'scenes'` for a tour. A video is a job: poll it with `return crtalo.wait({id, seconds: 60})`. Exports of a project drawing go to `<folder>/.crtalo/drawings/export/`, named `<name>-<label>-<nnn>.<ext>`, and are never overwritten. Give the person the absolute `path` from the answer (and the `relative_path`, when there is one).
 
 ## Rules that prevent most failures
 
