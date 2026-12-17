@@ -42,9 +42,12 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     // The person's interface size still applies, so the dialog itself previews the choice.
     let unscaled = p.with_scale(s.interface_scale());
     let p = if settings { &unscaled } else { p };
-    // Settings keeps its familiar width (up to about 600pt when space permits).
+    // Settings keeps its familiar width (up to about 600pt when space permits);
+    // Help uses 620pt so two columns of keycaps + labels sit cleanly without wrapping or clipping.
     let width = if settings {
         600.0_f32.min(w - 32.0)
+    } else if help {
+        620.0_f32.min(w - 32.0)
     } else {
         560.0_f32.min(w - 32.0)
     };
@@ -249,20 +252,20 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .child(buttons)
         }
         Modal::Help => {
-            // A real two-column grid: keycap badges in one aligned column, crisp labels in the
-            // other. Two entries share a row when the card is wide enough; one column when not.
+            // Explicit two-column grid rows: keycap badges in a fixed-width column, truncating
+            // labels in the remaining space, so no keycap ever overflows or overlaps another row.
             let inner = (width - 44.0).max(120.0);
-            let columns = if inner >= 470.0 { 2.0 } else { 1.0 };
-            let entry_w = ((inner - 10.0 * (columns - 1.0)) / columns).max(120.0);
-            let key_w = if entry_w >= 240.0 { 94.0 } else { 90.0 };
+            let columns: usize = if inner >= 490.0 { 2 } else { 1 };
+            let key_w = 112.0_f32;
             let keycap = |keys: &str| -> El {
-                row().w(key_w).child(
+                row().w(key_w).shrink_by(0.0).child(
                     row()
                         .px(6.0)
                         .py(2.0)
                         .radius(5.0)
                         .fill(p.wash)
                         .border(1.0, p.border)
+                        .shrink_by(0.0)
                         .child(
                             text(keys)
                                 .font(rune::tok::TextStyle::new(11.0, 600.0).mono())
@@ -273,16 +276,31 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             };
             let entry = |keys: &str, label: &str| -> El {
                 row()
-                    .w(entry_w)
+                    .grow(1.0)
+                    .min_w(0.0)
                     .center_y()
-                    .gap(10.0)
+                    .gap(8.0)
                     .child(keycap(&shortcut_label(keys)))
-                    .child(text(label).font(type_::BODY).color(p.ink).truncate())
+                    .child(
+                        text(label)
+                            .font(type_::BODY)
+                            .color(p.ink)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                    )
             };
             let group = |heading: &str, rows: &[(&str, &str)]| -> El {
-                let mut grid = row().w_full().gap(8.0).flex_wrap();
-                for (keys, label) in rows {
-                    grid = grid.child(entry(keys, label));
+                let mut grid = col().w_full().gap(6.0);
+                for chunk in rows.chunks(columns) {
+                    let mut line = row().w_full().gap(12.0).items_center();
+                    for (keys, label) in chunk {
+                        line = line.child(entry(keys, label));
+                    }
+                    if chunk.len() < columns {
+                        line = line.child(el().grow(1.0).min_w(0.0));
+                    }
+                    grid = grid.child(line);
                 }
                 col().w_full().gap(6.0).child(small(p, heading)).child(grid)
             };
@@ -328,6 +346,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     .child({
                         // Scripts row hidden while SHOW_AUTOMATION_UI is false (see automation.rs).
                         let mut arrange: Vec<(&str, &str)> = vec![
+                            ("Ctrl+Shift+P", "Command palette"),
+                            ("Ctrl+F", "Find & replace"),
                             ("Space+drag", "Pan"),
                             ("Ctrl+Z", "Undo"),
                             ("Ctrl+Shift+Z", "Redo"),
@@ -345,10 +365,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             ("Ctrl+Shift+L", "Lock / unlock"),
                             ("Ctrl+Shift+H", "Hide / show"),
                             ("Alt+Arrows", "Align / move lane"),
-                            (
-                                "Alt+Shift+U / I / S / O",
-                                "Union / Intersect / Subtract / XOR shapes",
-                            ),
+                            ("Alt+Shift+U / I", "Union / Intersect"),
+                            ("Alt+Shift+S / O", "Subtract / XOR"),
                         ]);
                         group("ACTIONS & ARRANGE", &arrange)
                     })

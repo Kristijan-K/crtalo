@@ -124,6 +124,11 @@ pub enum UiAction {
     Find,
     SaveAsTemplate,
     SaveAsSharedTemplate,
+    NewTemplate,
+    NewDrawingFromTemplate,
+    EditTemplateBoard,
+    DuplicateTemplate,
+    DeleteTemplate,
     NewStyle,
     OpenStyles,
     SetDefaultStyle,
@@ -163,7 +168,7 @@ pub fn extension_actions() -> Vec<Action> {
     vec![
         Action::plain(
             "components.library",
-            "Components & library",
+            "Components",
             "Components",
             "masters tokens styles shared library",
             Some("Ctrl+Alt+Shift+L"),
@@ -1122,6 +1127,46 @@ pub fn builtin_actions() -> Vec<Action> {
             None,
             U(UiAction::SaveAsSharedTemplate),
         ),
+        Action::plain(
+            "canvas.template-new",
+            "New template…",
+            "Templates",
+            "template board blank canvas create make",
+            None,
+            U(UiAction::NewTemplate),
+        ),
+        Action::plain(
+            "canvas.template-new-drawing",
+            "New drawing from template",
+            "Templates",
+            "template start blank canvas untitled open",
+            None,
+            U(UiAction::NewDrawingFromTemplate),
+        ),
+        Action::plain(
+            "canvas.template-edit",
+            "Edit template board",
+            "Templates",
+            "template board edit open change",
+            None,
+            U(UiAction::EditTemplateBoard),
+        ),
+        Action::plain(
+            "canvas.template-duplicate",
+            "Duplicate template",
+            "Templates",
+            "template copy fork board make editable",
+            None,
+            U(UiAction::DuplicateTemplate),
+        ),
+        Action::plain(
+            "canvas.template-delete",
+            "Delete template",
+            "Templates",
+            "template remove delete",
+            None,
+            U(UiAction::DeleteTemplate),
+        ),
         // Styles: the palette's Styles mode, and the commands that act on a style (style_ui.rs)
         Action::plain(
             "canvas.style-new",
@@ -1632,6 +1677,22 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
                 Ok(())
             }
         }
+        UiAction::NewTemplate | UiAction::NewDrawingFromTemplate | UiAction::DuplicateTemplate => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else {
+                Ok(())
+            }
+        }
+        UiAction::EditTemplateBoard | UiAction::DeleteTemplate => {
+            if busy_modal {
+                Err("Close the current dialog first".into())
+            } else if !s.has_editable_template() {
+                Err("No saved templates yet: choose New template… first".into())
+            } else {
+                Ok(())
+            }
+        }
         UiAction::NewStyle
         | UiAction::OpenStyles
         | UiAction::DuplicateStyle
@@ -2074,6 +2135,21 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::Templates => s.open_templates_mode(),
         UiAction::Find => s.open_find_mode(),
         UiAction::SaveAsTemplate => s.open_save_template_mode(),
+        UiAction::NewTemplate => {
+            s.run_template_command(super::template_ui::TemplateCommand::New)
+        }
+        UiAction::NewDrawingFromTemplate => {
+            s.run_template_command(super::template_ui::TemplateCommand::NewDrawing)
+        }
+        UiAction::EditTemplateBoard => {
+            s.run_template_command(super::template_ui::TemplateCommand::Edit)
+        }
+        UiAction::DuplicateTemplate => {
+            s.run_template_command(super::template_ui::TemplateCommand::Duplicate)
+        }
+        UiAction::DeleteTemplate => {
+            s.run_template_command(super::template_ui::TemplateCommand::Delete)
+        }
         UiAction::NewStyle => s.run_style_command(super::style_ui::StyleCommand::New),
         UiAction::OpenStyles => s.run_style_command(super::style_ui::StyleCommand::Open),
         UiAction::SetDefaultStyle => s.run_style_command(super::style_ui::StyleCommand::SetDefault),

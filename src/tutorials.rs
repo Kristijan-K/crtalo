@@ -1719,7 +1719,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Ctrl+Alt+Shift+M",
         ],
         steps: &[
-            "Select the parts and press Ctrl+Alt+Shift+M to make a master, or open Components & library with Ctrl+Alt+Shift+L.",
+            "Select the parts and press Ctrl+Alt+Shift+M to make a master, or open Components with Ctrl+Alt+Shift+L.",
             "Insert linked instances from the panel; each instance keeps its own parameters.",
             "Edit an instance for that instance only; the edit becomes an override on update.",
             "Use Update master from instance, or Adopt to master in the panel, only when every instance should follow that edit.",

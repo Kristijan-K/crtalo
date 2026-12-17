@@ -177,7 +177,9 @@ impl AppState {
         self.collab_refresh_asset_paths();
         self.file = Some(path.clone());
         self.tick_lease(Instant::now());
-        self.remember_recent(&path);
+        if !self.is_internal_board_path(&path) {
+            self.remember_recent(&path);
+        }
         self.forget_recovery();
         self.saving = false;
         self.error = None;

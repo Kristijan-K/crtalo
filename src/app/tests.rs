@@ -119,6 +119,7 @@ pub(crate) fn state() -> AppState {
         guide: guide::Guide::default(),
         command_palette: super::command_palette::CommandPaletteState::default(),
         style_bar: super::style_ui::StyleBarState::default(),
+        template_bar: super::template_ui::TemplateBarState::default(),
         user_templates: Vec::new(),
         template_dir: None,
         quick_start_dismissed: false,

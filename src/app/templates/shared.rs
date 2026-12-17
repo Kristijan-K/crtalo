@@ -606,14 +606,20 @@ pub fn library(project: &Path) -> Result<SharedLibrary, String> {
     })
 }
 
-/// Copies the pictures a loaded template refers to into into, from its sibling
-/// folder or from pictures embedded in its file. Any picture that cannot be read
-/// refuses the whole insert or copy, so a broken picture is never placed on the
-/// canvas as though it were whole.
-fn materialise_assets(loaded: &LoadedShared, into: &Assets) -> Result<(), String> {
-    let folder = plain_assets_path(&loaded.assets_dir, &loaded.slug)?.map(Assets::at);
-    for name in referenced(&loaded.document) {
-        if let Some(text) = loaded.document.embedded_assets.get(name) {
+/// Copies the pictures a document refers to into `into`, from `assets_dir` or from
+/// pictures embedded in `document`. Any picture that cannot be read refuses the whole
+/// insert or copy, so a broken picture is never placed on the canvas as though it were whole.
+pub fn materialise_document_assets(
+    document: &Document,
+    assets_dir: Option<&Path>,
+    into: &Assets,
+) -> Result<(), String> {
+    let folder = match assets_dir {
+        Some(path) => plain_assets_path(path, "template")?.map(Assets::at),
+        None => None,
+    };
+    for name in referenced(document) {
+        if let Some(text) = document.embedded_assets.get(name) {
             let bytes = STANDARD
                 .decode(text)
                 .map_err(|e| format!("The picture {name} in this template cannot be used: {e}"))?;
@@ -648,6 +654,14 @@ fn materialise_assets(loaded: &LoadedShared, into: &Assets) -> Result<(), String
         }
     }
     Ok(())
+}
+
+/// Copies the pictures a loaded template refers to into `into`, from its sibling
+/// folder or from pictures embedded in its file. Any picture that cannot be read
+/// refuses the whole insert or copy, so a broken picture is never placed on the
+/// canvas as though it were whole.
+fn materialise_assets(loaded: &LoadedShared, into: &Assets) -> Result<(), String> {
+    materialise_document_assets(&loaded.document, Some(&loaded.assets_dir), into)
 }
 
 enum SaveFailure {
@@ -911,6 +925,113 @@ pub fn save_shared(
     let slug = crate::stamps::slug_of(name);
     save_to_dir(&dir, &slug, name, elements, source, overwrite)
         .map_err(|e| save_error_text(name, &label, e))
+}
+
+/// Creates a blank shared template board in a project. Returns `(slug, path)`.
+pub fn create_shared_board(
+    project: &Path,
+    name: &str,
+    overwrite: bool,
+) -> Result<(String, PathBuf), String> {
+    crate::migrate::write_allowed()?;
+    let dir = ensure_templates_dir(project)?;
+    let root = validated_project(project).unwrap_or_else(|_| project.to_path_buf());
+    let label = owner_label(&root);
+    let slug = crate::stamps::slug_of(name);
+    let path = file_of(&dir, &slug);
+    let assets_path = assets_folder(&dir, &slug);
+    let file_taken = std::fs::symlink_metadata(&path).is_ok();
+    let assets_taken = std::fs::symlink_metadata(&assets_path).is_ok();
+    if (file_taken || assets_taken) && !overwrite {
+        return Err(save_error_text(name, &label, SaveFailure::Exists));
+    }
+    if file_taken
+        && !std::fs::symlink_metadata(&path)
+            .map(|m| m.file_type().is_file())
+            .unwrap_or(false)
+    {
+        return Err(format!(
+            "“{}” already exists there but is not a plain template file; it was not replaced",
+            clean_title(name)
+        ));
+    }
+    let mut doc = Document::default();
+    doc.meta.title = clean_title(name);
+    doc.embed_assets = true;
+    let bytes = crate::persistence::document_bytes(&doc)?;
+    if overwrite {
+        remove_plain_dir(&assets_path);
+        crate::persistence::atomic_write(&path, &bytes)?;
+    } else {
+        claim_file(&dir, &path, &bytes).map_err(|e| save_error_text(name, &label, e))?;
+    }
+    Ok((slug, path))
+}
+
+/// Path to an existing shared template board in `project`.
+pub fn shared_board_path(project: &Path, slug: &str) -> Result<PathBuf, String> {
+    let slug = checked_slug(slug)?;
+    let project = validated_project(project).unwrap_or_else(|_| project.to_path_buf());
+    let Some(dir) = read_dir(&project)? else {
+        return Err("This project has no shared templates folder".into());
+    };
+    let path = file_of(&dir, slug);
+    match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.file_type().is_file() => Ok(path),
+        Ok(_) => Err(format!("Shared template “{slug}” is not a plain file")),
+        Err(_) => Err(format!("No shared template named “{slug}”")),
+    }
+}
+
+/// If `path` is `<project>/.crtalo/templates/<slug>.rune-canvas.json`, returns `(project, slug)`.
+pub fn slug_of_shared_board(path: &Path) -> Option<(PathBuf, String)> {
+    let name = path.file_name()?.to_str()?;
+    let slug = name.strip_suffix(SUFFIX)?;
+    checked_slug(slug).ok()?;
+    let templates = path.parent()?;
+    if templates.file_name()?.to_str()? != "templates" {
+        return None;
+    }
+    let crtalo = templates.parent()?;
+    if crtalo.file_name()?.to_str()? != ".crtalo" {
+        return None;
+    }
+    let project = crtalo.parent()?.to_path_buf();
+    Some((project, slug.to_owned()))
+}
+
+/// Checks that a shared template document is self-contained before saving.
+pub fn validate_shared_document(doc: &Document) -> Result<(), String> {
+    if !doc.components.is_empty() || !doc.tokens.is_empty() || !doc.named_styles.is_empty() {
+        return Err(
+            "Project templates cannot carry component masters, tokens, or named styles — detach or flatten them first"
+                .into(),
+        );
+    }
+    for e in &doc.elements {
+        if e.component.is_some() || e.style_ref.is_some() {
+            return Err(
+                "Project templates cannot carry linked component or style references — detach them first"
+                    .into(),
+            );
+        }
+        if let Some(b) = &e.bindings
+            && (b.start_port.is_some() || b.end_port.is_some())
+        {
+            return Err(
+                "Project templates cannot carry named connector ports — use plain bindings instead"
+                    .into(),
+            );
+        }
+    }
+    let missing = unresolved_references(&doc.elements);
+    if !missing.is_empty() {
+        return Err(unresolved_message(
+            "This cannot be saved as a project template because some elements refer outside the drawing",
+            &missing,
+        ));
+    }
+    Ok(())
 }
 
 /// Copies one of the person's saved templates into the project library. Its

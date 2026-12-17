@@ -39,6 +39,7 @@ mod stamps;
 mod style_bar;
 mod style_panel;
 mod table_editor;
+mod template_bar;
 mod timeline_panel;
 mod toolbar;
 mod tutorial_browser;
@@ -303,6 +304,8 @@ const CHROME_KEYS: &[&str] = &[
     "stamps",
     "components-panel",
     "share-popover",
+    "style-board-bar",
+    "template-board-bar",
 ];
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -509,6 +512,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     root = region_bar::bar(root, s, w, h, minimap_shown, &p);
     root = style_bar::bar(root, s, w, h, &p);
+    root = template_bar::bar(root, s, w, h, &p);
     root = recovery::banner(root, s, w, h, &p);
     root = lease::banner(root, s, w, &p);
     root = chrome::status(root, s, w, minimap_shown, &p);
@@ -795,7 +799,7 @@ const MENU: &[(&str, Command)] = &[
     ("Update master from instance", Command::AdoptComponent),
     ("Reset component", Command::ResetComponent),
     ("Detach component", Command::DetachComponent),
-    ("Components & library", Command::ComponentLibrary),
+    ("Components", Command::ComponentLibrary),
     ("Stop tracing", Command::StopTracing),
     ("Renumber pins", Command::RenumberPins),
     ("Edit pin note", Command::EditPinNote),

@@ -622,6 +622,10 @@ impl AppState {
         if self.poll_style_board() {
             changed = true;
         }
+        // The template board bar follows the active tab's file and refreshes after a save.
+        if self.poll_template_board() {
+            changed = true;
+        }
         let live_events: Vec<LiveEvent> = match &self.live {
             Some(live) => std::iter::from_fn(|| live.next_event()).collect(),
             None => Vec::new(),

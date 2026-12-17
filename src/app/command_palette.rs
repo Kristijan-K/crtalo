@@ -74,13 +74,15 @@ impl PaletteRow {
     }
 }
 
-/// Which template a templates-mode row inserts.
+/// Which template a templates-mode row inserts or opens.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TemplateRowKind {
     Builtin(&'static str),
     User(String),
     /// A project-shared template, by slug in the current project's library.
     Shared(String),
+    /// Arms the new-template name field to create a blank template board.
+    New,
 }
 
 /// One row of the templates list.
@@ -109,9 +111,12 @@ pub struct CommandPaletteState {
     pub landed: bool,
     /// Selected row in the commands or templates list.
     pub selected: usize,
-    /// The name being typed when saving the selection as a template.
+    /// The name being typed when saving the selection as a template or creating a new template board.
     pub template_name: TextEdit,
     pub save_template_armed: bool,
+    pub template_naming: bool,
+    /// The user template whose Alt+Delete the next press confirms.
+    pub template_delete_armed: Option<String>,
     /// Save through the name field into the project library instead of My templates.
     pub template_dest_shared: bool,
     /// The name slug whose existing shared template a second Save press replaces.
@@ -157,6 +162,8 @@ impl Default for CommandPaletteState {
             selected: 0,
             template_name: TextEdit::new("My template"),
             save_template_armed: false,
+            template_naming: false,
+            template_delete_armed: None,
             template_dest_shared: false,
             shared_overwrite_slug: None,
             copy_overwrite_slug: None,
@@ -500,6 +507,8 @@ impl AppState {
     pub fn open_save_template_mode(&mut self) {
         self.open_palette(PaletteMode::Templates);
         self.command_palette.save_template_armed = true;
+        self.command_palette.template_naming = false;
+        self.command_palette.template_delete_armed = None;
         self.command_palette.template_dest_shared = false;
         self.command_palette.shared_overwrite_slug = None;
         self.command_palette.copy_overwrite_slug = None;
@@ -549,6 +558,9 @@ impl AppState {
         palette.mode = mode;
         palette.selected = 0;
         palette.status = None;
+        palette.save_template_armed = false;
+        palette.template_naming = false;
+        palette.template_delete_armed = None;
         palette.style_naming = false;
         palette.style_delete_armed = None;
         palette.style_name.focused = false;
@@ -591,6 +603,8 @@ impl AppState {
         self.command_palette.selected = 0;
         self.command_palette.status = None;
         self.command_palette.save_template_armed = false;
+        self.command_palette.template_naming = false;
+        self.command_palette.template_delete_armed = None;
         self.command_palette.template_dest_shared = false;
         self.command_palette.shared_overwrite_slug = None;
         self.command_palette.copy_overwrite_slug = None;
@@ -664,10 +678,15 @@ impl AppState {
         }
         for user in &self.user_templates {
             if matches(&[user.name.clone(), "my template".into(), "saved".into()]) {
+                let count = if user.elements == 0 {
+                    "blank".to_owned()
+                } else {
+                    format!("{} elements", user.elements)
+                };
                 rows.push(TemplateRow {
                     kind: TemplateRowKind::User(user.slug.clone()),
                     title: user.name.clone(),
-                    sub: format!("My template · {} elements", user.elements),
+                    sub: format!("My template · {count}"),
                     reason: refusal.clone(),
                 });
             }
@@ -680,16 +699,34 @@ impl AppState {
                 "project".into(),
                 shared.slug.clone(),
             ]) {
+                let count = if shared.elements == 0 {
+                    "blank".to_owned()
+                } else {
+                    format!("{} elements", shared.elements)
+                };
                 rows.push(TemplateRow {
                     kind: TemplateRowKind::Shared(shared.slug.clone()),
                     title: shared.name.clone(),
                     sub: format!(
-                        "{} · {} elements · .crtalo/templates",
-                        shared.owner_label, shared.elements
+                        "{} · {count} · .crtalo/templates",
+                        shared.owner_label
                     ),
                     reason: refusal.clone().or_else(|| shared.blocked.clone()),
                 });
             }
+        }
+        if matches(&[
+            "new template".into(),
+            "create".into(),
+            "make".into(),
+            "board".into(),
+        ]) {
+            rows.push(TemplateRow {
+                kind: TemplateRowKind::New,
+                title: "New template…".into(),
+                sub: "Creates a blank template board and opens it".into(),
+                reason: None,
+            });
         }
         rows
     }
@@ -994,6 +1031,10 @@ impl AppState {
                     }
                 }
             }
+            TemplateRowKind::New => {
+                self.command_palette.status =
+                    Some("Pick a template first, then press Alt+C".into());
+            }
         }
     }
 
@@ -1024,6 +1065,12 @@ impl AppState {
                 super::action_registry::execute(self, &action, tx);
             }
             PaletteMode::Templates => {
+                if self.command_palette.template_naming
+                    && self.command_palette.template_name.focused
+                {
+                    self.confirm_new_template_board();
+                    return;
+                }
                 if self.command_palette.save_template_armed
                     && self.command_palette.template_name.focused
                 {
@@ -1039,6 +1086,10 @@ impl AppState {
                     self.command_palette.status = Some(reason.clone());
                     return;
                 }
+                if row.kind == TemplateRowKind::New {
+                    self.arm_new_template_board();
+                    return;
+                }
                 self.close_command_palette();
                 match &row.kind {
                     TemplateRowKind::Builtin(id) => self.insert_builtin_template(id),
@@ -1050,6 +1101,7 @@ impl AppState {
                         let slug = slug.clone();
                         self.insert_shared_template(&slug);
                     }
+                    TemplateRowKind::New => {}
                 }
             }
             PaletteMode::Styles => self.style_enter(),
@@ -1078,27 +1130,9 @@ impl AppState {
         if ev.mods.alt && !cmd && self.style_alt_key(ev) {
             return true;
         }
-        // Alt+S switches the save destination; Alt+C copies the selected template
-        // to the other library. Both only in Templates mode.
-        if self.command_palette.mode == PaletteMode::Templates && ev.mods.alt && !cmd {
-            let letter = match &ev.key {
-                Key::Command(c) => Some(c.to_ascii_lowercase()),
-                Key::Text(c) if c.chars().count() == 1 => {
-                    c.chars().next().map(|c| c.to_ascii_lowercase())
-                }
-                _ => None,
-            };
-            match letter {
-                Some('s') => {
-                    self.toggle_template_destination();
-                    return true;
-                }
-                Some('c') => {
-                    self.copy_selected_template();
-                    return true;
-                }
-                _ => {}
-            }
+        // Templates mode: Alt+N new drawing, Alt+E edits, Alt+D duplicates, Alt+C copies, Alt+S toggles dest, Alt+Delete deletes (template_ui.rs).
+        if ev.mods.alt && !cmd && self.template_alt_key(ev) {
+            return true;
         }
         match self.command_palette.mode {
             PaletteMode::Find => self.find_key(ev, tx),
@@ -1111,6 +1145,7 @@ impl AppState {
     fn list_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
         // Any key but Alt+Delete (taken before this) moves or types: the Alt+Delete confirmation lapses.
         self.command_palette.style_delete_armed = None;
+        self.command_palette.template_delete_armed = None;
         let len = match self.command_palette.mode {
             PaletteMode::Templates => self.template_rows().len(),
             PaletteMode::Styles => self.style_rows().len(),
@@ -1150,8 +1185,13 @@ impl AppState {
                 true
             }
             Key::Enter => {
-                // In the save-template name field, Enter saves rather than inserts.
+                // In the new-template or save-template name field, Enter submits rather than inserts.
                 if self.command_palette.mode == PaletteMode::Templates
+                    && self.command_palette.template_naming
+                    && self.command_palette.template_name.focused
+                {
+                    self.confirm_new_template_board();
+                } else if self.command_palette.mode == PaletteMode::Templates
                     && self.command_palette.save_template_armed
                     && self.command_palette.template_name.focused
                 {
@@ -1170,6 +1210,8 @@ impl AppState {
                 };
                 self.command_palette.selected = 0;
                 self.command_palette.save_template_armed = false;
+                self.command_palette.template_naming = false;
+                self.command_palette.template_delete_armed = None;
                 self.command_palette.template_dest_shared = false;
                 self.command_palette.shared_overwrite_slug = None;
                 self.command_palette.copy_overwrite_slug = None;
