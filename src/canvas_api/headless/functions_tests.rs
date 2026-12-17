@@ -272,6 +272,9 @@ fn check_example(engine: &str, op: &Operation) -> Result<(), String> {
 fn every_registry_operation_is_bound_documented_and_its_example_runs() {
     // The recipes folder and the stamps folder are the user's: the examples that save into them use test folders.
     let _recipes = super::service_recipes_tests::recipes_for_test("functions-parity");
+    // The styles folder is the user's too: the style examples read and compile a style in a test folder.
+    let _styles = crate::styles::test_folder("functions-parity");
+    crate::styles::create("Example", None).unwrap();
     crate::stamps::set_test_dir(Some(
         std::env::temp_dir().join(format!("crtalo-fn-stamps-{}", Uuid::new_v4().simple())),
     ));

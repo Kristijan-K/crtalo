@@ -1,0 +1,1260 @@
+{
+  "version": 2,
+  "meta": {
+    "title": "Default style",
+    "grid_size": 16
+  },
+  "viewport": {
+    "pan_x": 0,
+    "pan_y": 0,
+    "zoom": 1
+  },
+  "elements": [
+    {
+      "id": "title",
+      "kind": "text",
+      "x": 40,
+      "y": 24,
+      "w": 900,
+      "h": 50,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 40,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Default style"
+    },
+    {
+      "id": "subtitle",
+      "kind": "text",
+      "x": 40,
+      "y": 80,
+      "w": 1000,
+      "h": 28,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 18,
+        "text_color": "#495057"
+      },
+      "label": "Crtalo's house style. The numbered Pin lines are the rules; each section shows an example."
+    },
+    {
+      "id": "d1-section",
+      "kind": "rect",
+      "x": 40,
+      "y": 160,
+      "w": 400,
+      "h": 300,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d1-heading",
+      "kind": "text",
+      "x": 56,
+      "y": 172,
+      "w": 368,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Lines"
+    },
+    {
+      "id": "d1-legend-0",
+      "kind": "text",
+      "x": 56,
+      "y": 214,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 1. Construction: pencil #8d8f98, size 2–2.6."
+    },
+    {
+      "id": "d1-legend-1",
+      "kind": "text",
+      "x": 56,
+      "y": 240,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 2. Silhouette: ink, size 4–6, long curves."
+    },
+    {
+      "id": "d1-legend-2",
+      "kind": "text",
+      "x": 56,
+      "y": 266,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 3. Inner lines: size 2–3, thinner than the outline."
+    },
+    {
+      "id": "d1-ink",
+      "kind": "freehand",
+      "x": 80,
+      "y": 330,
+      "w": 180,
+      "h": 80,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 5,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "brush": "ink",
+      "hand": "sketch",
+      "points": [
+        [
+          180,
+          40
+        ],
+        [
+          173.1491579260158,
+          55.3073372946036
+        ],
+        [
+          153.63961030678928,
+          68.2842712474619
+        ],
+        [
+          124.44150891285807,
+          76.9551813004515
+        ],
+        [
+          90,
+          80
+        ],
+        [
+          55.55849108714193,
+          76.9551813004515
+        ],
+        [
+          26.36038969321072,
+          68.2842712474619
+        ],
+        [
+          6.850842073984197,
+          55.3073372946036
+        ],
+        [
+          0,
+          40
+        ],
+        [
+          6.850842073984182,
+          24.6926627053964
+        ],
+        [
+          26.360389693210706,
+          11.715728752538098
+        ],
+        [
+          55.558491087141874,
+          3.044818699548557
+        ],
+        [
+          89.99999999999997,
+          0
+        ],
+        [
+          124.4415089128581,
+          3.044818699548557
+        ],
+        [
+          153.63961030678925,
+          11.715728752538098
+        ],
+        [
+          173.1491579260158,
+          24.6926627053964
+        ],
+        [
+          180,
+          40
+        ]
+      ]
+    },
+    {
+      "id": "d1-pencil",
+      "kind": "freehand",
+      "x": 290,
+      "y": 360,
+      "w": 120,
+      "h": 15,
+      "style": {
+        "stroke": "#8d8f98",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "brush": "pencil",
+      "hand": "sketch",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          80,
+          15
+        ],
+        [
+          120,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "d1-construction",
+      "kind": "ellipse",
+      "x": 280,
+      "y": 400,
+      "w": 120,
+      "h": 40,
+      "style": {
+        "stroke": "#8d8f98",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "dash": "dashed"
+      }
+    },
+    {
+      "id": "d2-section",
+      "kind": "rect",
+      "x": 470,
+      "y": 160,
+      "w": 400,
+      "h": 300,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d2-heading",
+      "kind": "text",
+      "x": 486,
+      "y": 172,
+      "w": 368,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Brushes"
+    },
+    {
+      "id": "d2-legend-0",
+      "kind": "text",
+      "x": 486,
+      "y": 214,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 4. Brushes: ink, pencil, marker, highlighter."
+    },
+    {
+      "id": "d2-ink",
+      "kind": "freehand",
+      "x": 500,
+      "y": 350,
+      "w": 330,
+      "h": 4,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 4,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "brush": "ink",
+      "hand": "sketch",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          330,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "d2-pencil",
+      "kind": "freehand",
+      "x": 500,
+      "y": 376,
+      "w": 330,
+      "h": 4,
+      "style": {
+        "stroke": "#8d8f98",
+        "fill": "transparent",
+        "stroke_width": 2.5,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "brush": "pencil",
+      "hand": "sketch",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          330,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "d2-marker",
+      "kind": "freehand",
+      "x": 500,
+      "y": 402,
+      "w": 330,
+      "h": 4,
+      "style": {
+        "stroke": "#f08c00",
+        "fill": "transparent",
+        "stroke_width": 8,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "brush": "marker",
+      "hand": "sketch",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          330,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "d2-highlighter",
+      "kind": "freehand",
+      "x": 500,
+      "y": 428,
+      "w": 330,
+      "h": 4,
+      "style": {
+        "stroke": "#ffd43b",
+        "fill": "transparent",
+        "stroke_width": 14,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "brush": "highlighter",
+      "hand": "sketch",
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          330,
+          4
+        ]
+      ]
+    },
+    {
+      "id": "d3-section",
+      "kind": "rect",
+      "x": 900,
+      "y": 160,
+      "w": 400,
+      "h": 300,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d3-heading",
+      "kind": "text",
+      "x": 916,
+      "y": 172,
+      "w": 368,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Colour"
+    },
+    {
+      "id": "d3-legend-0",
+      "kind": "text",
+      "x": 916,
+      "y": 214,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 5. Colour: marker passes under the ink."
+    },
+    {
+      "id": "d3-legend-1",
+      "kind": "text",
+      "x": 916,
+      "y": 240,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 8. Fill: use every colour the request names."
+    },
+    {
+      "id": "d3-marker-swatch",
+      "kind": "rect",
+      "x": 940,
+      "y": 360,
+      "w": 140,
+      "h": 80,
+      "style": {
+        "stroke": "#e8590c",
+        "fill": "#ffd8a8",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d3-marker-round",
+      "kind": "ellipse",
+      "x": 1110,
+      "y": 360,
+      "w": 150,
+      "h": 80,
+      "style": {
+        "stroke": "#1971c2",
+        "fill": "#d0ebff",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d4-section",
+      "kind": "rect",
+      "x": 1330,
+      "y": 160,
+      "w": 400,
+      "h": 300,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d4-heading",
+      "kind": "text",
+      "x": 1346,
+      "y": 172,
+      "w": 368,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Light and shade"
+    },
+    {
+      "id": "d4-legend-0",
+      "kind": "text",
+      "x": 1346,
+      "y": 214,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 6. Light: one source, decided at colour time."
+    },
+    {
+      "id": "d4-legend-1",
+      "kind": "text",
+      "x": 1346,
+      "y": 240,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 7. Shade: darker marker on the far side."
+    },
+    {
+      "id": "d4-shadow",
+      "kind": "rect",
+      "x": 1370,
+      "y": 360,
+      "w": 150,
+      "h": 80,
+      "style": {
+        "stroke": "#868e96",
+        "fill": "#868e96",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d4-highlight",
+      "kind": "freehand",
+      "x": 1390,
+      "y": 374,
+      "w": 90,
+      "h": 6,
+      "style": {
+        "stroke": "#ffffff",
+        "fill": "transparent",
+        "stroke_width": 5,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "brush": "ink",
+      "hand": "sketch",
+      "points": [
+        [
+          0,
+          6
+        ],
+        [
+          90,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "d4-scribble",
+      "kind": "freehand",
+      "x": 1540,
+      "y": 400,
+      "w": 80,
+      "h": 22,
+      "style": {
+        "stroke": "#8d8f98",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "brush": "pencil",
+      "hand": "sketch",
+      "points": [
+        [
+          0,
+          20
+        ],
+        [
+          20,
+          0
+        ],
+        [
+          40,
+          22
+        ],
+        [
+          60,
+          0
+        ],
+        [
+          80,
+          22
+        ]
+      ]
+    },
+    {
+      "id": "d5-section",
+      "kind": "rect",
+      "x": 40,
+      "y": 490,
+      "w": 400,
+      "h": 300,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d5-heading",
+      "kind": "text",
+      "x": 56,
+      "y": 502,
+      "w": 368,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Diagrams"
+    },
+    {
+      "id": "d5-legend-0",
+      "kind": "text",
+      "x": 56,
+      "y": 544,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 9. Diagrams: read left to right or top down."
+    },
+    {
+      "id": "d5-legend-1",
+      "kind": "text",
+      "x": 56,
+      "y": 570,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 10. Palette: at most four hues, one per kind."
+    },
+    {
+      "id": "d5-client",
+      "kind": "rect",
+      "x": 80,
+      "y": 690,
+      "w": 110,
+      "h": 50,
+      "style": {
+        "stroke": "#1971c2",
+        "fill": "#d0ebff",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "label": "Client"
+    },
+    {
+      "id": "d5-service",
+      "kind": "rect",
+      "x": 290,
+      "y": 690,
+      "w": 110,
+      "h": 50,
+      "style": {
+        "stroke": "#9c36b5",
+        "fill": "#f3d9fa",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "label": "Service"
+    },
+    {
+      "id": "d5-arrow",
+      "kind": "arrow",
+      "x": 190,
+      "y": 715,
+      "w": 100,
+      "h": 0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "arrow_end": "arrow"
+      },
+      "points": [
+        [
+          0,
+          0
+        ],
+        [
+          100,
+          0
+        ]
+      ]
+    },
+    {
+      "id": "d6-section",
+      "kind": "rect",
+      "x": 470,
+      "y": 490,
+      "w": 400,
+      "h": 300,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d6-heading",
+      "kind": "text",
+      "x": 486,
+      "y": 502,
+      "w": 368,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Words"
+    },
+    {
+      "id": "d6-legend-0",
+      "kind": "text",
+      "x": 486,
+      "y": 544,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 11. Words: only when the request asks for them."
+    },
+    {
+      "id": "d6-legend-1",
+      "kind": "text",
+      "x": 486,
+      "y": 570,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 12. Type: three sizes; left-align body text."
+    },
+    {
+      "id": "d6-title",
+      "kind": "text",
+      "x": 510,
+      "y": 670,
+      "w": 320,
+      "h": 50,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 40,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Title"
+    },
+    {
+      "id": "d6-body",
+      "kind": "text",
+      "x": 510,
+      "y": 726,
+      "w": 320,
+      "h": 30,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 22,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Body text reads at about 24."
+    },
+    {
+      "id": "d6-caption",
+      "kind": "text",
+      "x": 510,
+      "y": 762,
+      "w": 220,
+      "h": 20,
+      "style": {
+        "stroke": "#868e96",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 14,
+        "text_color": "#868e96"
+      },
+      "label": "Caption"
+    },
+    {
+      "id": "d7-section",
+      "kind": "rect",
+      "x": 900,
+      "y": 490,
+      "w": 400,
+      "h": 300,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d7-heading",
+      "kind": "text",
+      "x": 916,
+      "y": 502,
+      "w": 368,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Composition"
+    },
+    {
+      "id": "d7-legend-0",
+      "kind": "text",
+      "x": 916,
+      "y": 544,
+      "w": 368,
+      "h": 22,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 13,
+        "text_color": "#495057"
+      },
+      "label": "Pin 13. Composition: one focal point, clear margin."
+    },
+    {
+      "id": "d7-margin",
+      "kind": "rect",
+      "x": 930,
+      "y": 680,
+      "w": 340,
+      "h": 100,
+      "style": {
+        "stroke": "#868e96",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "dash": "dashed"
+      }
+    },
+    {
+      "id": "d7-focus",
+      "kind": "ellipse",
+      "x": 1030,
+      "y": 705,
+      "w": 140,
+      "h": 50,
+      "style": {
+        "stroke": "#e8590c",
+        "fill": "#fff3bf",
+        "stroke_width": 3,
+        "corner_radius": 12,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d8-section",
+      "kind": "rect",
+      "x": 1330,
+      "y": 490,
+      "w": 400,
+      "h": 300,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 10,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d8-heading",
+      "kind": "text",
+      "x": 1346,
+      "y": 502,
+      "w": 368,
+      "h": 34,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 24,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Annotation"
+    },
+    {
+      "id": "d8-circle",
+      "kind": "ellipse",
+      "x": 1460,
+      "y": 670,
+      "w": 130,
+      "h": 90,
+      "style": {
+        "stroke": "#e03131",
+        "fill": "transparent",
+        "stroke_width": 3,
+        "corner_radius": 12,
+        "roughness": 0
+      }
+    },
+    {
+      "id": "d8-text",
+      "kind": "text",
+      "x": 1360,
+      "y": 762,
+      "w": 340,
+      "h": 22,
+      "style": {
+        "stroke": "#e03131",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 14,
+        "text_color": "#e03131"
+      },
+      "label": "One marker colour for marks: #e03131."
+    },
+    {
+      "id": "do",
+      "kind": "rect",
+      "x": 40,
+      "y": 820,
+      "w": 670,
+      "h": 150,
+      "style": {
+        "stroke": "#2f9e44",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 10,
+        "roughness": 0
+      },
+      "label": "Do"
+    },
+    {
+      "id": "do-example",
+      "kind": "freehand",
+      "x": 60,
+      "y": 865.1498750416592,
+      "w": 139.94762749582117,
+      "h": 35.81020488219258,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 5,
+        "corner_radius": 12,
+        "roughness": 0
+      },
+      "brush": "ink",
+      "hand": "sketch",
+      "points": [
+        [
+          0,
+          29.850124958340757
+        ],
+        [
+          1.984523164937272,
+          22.75736607815338
+        ],
+        [
+          7.825568882829856,
+          16.066771320852922
+        ],
+        [
+          17.191945995545893,
+          10.15770183738448
+        ],
+        [
+          29.552574721607584,
+          5.365205778409859
+        ],
+        [
+          44.206599231298966,
+          1.96102084241204
+        ],
+        [
+          60.323126636076,
+          0.1381665683401252
+        ],
+        [
+          76.98833916527792,
+          0
+        ],
+        [
+          93.25730823853894,
+          1.5543552732626722
+        ],
+        [
+          108.2075725417009,
+          4.7130994153758365
+        ],
+        [
+          120.9914421938621,
+          9.297129542849916
+        ],
+        [
+          130.88406332467247,
+          15.0465281134924
+        ],
+        [
+          137.32451776853082,
+          21.635300423077524
+        ],
+        [
+          139.94762749582117,
+          28.689858720837606
+        ],
+        [
+          138.60466044888693,
+          35.81020488219258
+        ]
+      ]
+    },
+    {
+      "id": "do-text",
+      "kind": "text",
+      "x": 260,
+      "y": 880,
+      "w": 430,
+      "h": 30,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 18,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Long confident curves that meet end to start."
+    },
+    {
+      "id": "do-text-2",
+      "kind": "text",
+      "x": 260,
+      "y": 920,
+      "w": 430,
+      "h": 30,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 16,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Marker colour under the ink; one light; a generous margin."
+    },
+    {
+      "id": "dont",
+      "kind": "rect",
+      "x": 740,
+      "y": 820,
+      "w": 670,
+      "h": 150,
+      "style": {
+        "stroke": "#e03131",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 10,
+        "roughness": 0
+      },
+      "label": "Don't"
+    },
+    {
+      "id": "dont-text",
+      "kind": "text",
+      "x": 780,
+      "y": 880,
+      "w": 600,
+      "h": 30,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 18,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Endless single-loop outlines; fringes of identical hairs."
+    },
+    {
+      "id": "dont-text-2",
+      "kind": "text",
+      "x": 780,
+      "y": 920,
+      "w": 600,
+      "h": 30,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2,
+        "corner_radius": 12,
+        "roughness": 0,
+        "font_size": 16,
+        "text_color": "#1e1e1e"
+      },
+      "label": "Solid fills that hide the ink; unrequested labels."
+    }
+  ]
+}

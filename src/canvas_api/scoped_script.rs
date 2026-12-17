@@ -687,6 +687,8 @@ impl Host for ScopedHost<'_> {
     fn service(&mut self, name: &str, args: &Value) -> Result<Value, String> {
         match name {
             "skill" => super::script_service::skill(args),
+            "style" => super::script_service::style(args),
+            "styles.list" => super::script_service::styles_list(args),
             other => Err(format!(
                 "crtalo.{other} is not available inside a scoped script; crtalo.skill reads a reference file, and everything else is refused in this run"
             )),
@@ -1542,6 +1544,31 @@ mod tests {
         assert_eq!(result.value["value"]["stamps"], json!(0));
         assert_eq!(result.value["value"]["masters"], json!(0));
         assert_eq!(draft.document, before, "read-only tools changed the draft");
+        off();
+    }
+
+    #[test]
+    fn a_scoped_run_reads_a_style_and_is_refused_compile() {
+        // docs/next/styles.md section 4: crtalo.style and crtalo.styles.list read in an editor run, as crtalo.skill does;
+        // compiling writes a style's folder, so the run refuses it.
+        let _guard = test_lock();
+        let _styles = crate::styles::test_folder("scoped-style");
+        let mut session = on();
+        let mut draft = editor();
+        let read = session.run_code(
+            &mut draft,
+            "return {slug: crtalo.style('default').slug, count: crtalo.styles.list().styles.length}",
+            &mut Recorder::default(),
+        );
+        assert!(!read.error, "{}", read.value);
+        assert_eq!(read.value["value"]["slug"], json!("default"));
+        assert_eq!(read.value["value"]["count"], json!(1));
+        let compile = session.run_code(
+            &mut draft,
+            "return crtalo.styles.compile({slug: 'default'})",
+            &mut Recorder::default(),
+        );
+        assert!(compile.error, "compile must be refused: {}", compile.value);
         off();
     }
 

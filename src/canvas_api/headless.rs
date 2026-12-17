@@ -51,6 +51,8 @@ mod service_calls;
 mod service_jobs;
 #[path = "headless/service_recipes.rs"]
 mod service_recipes;
+#[path = "headless/service_styles.rs"]
+mod service_styles;
 #[path = "headless/window_leases.rs"]
 pub(crate) mod window_leases;
 #[path = "headless/workspace.rs"]
@@ -83,6 +85,9 @@ mod script_jobs_tests;
 #[cfg(test)]
 #[path = "headless/service_recipes_tests.rs"]
 mod service_recipes_tests;
+#[cfg(test)]
+#[path = "headless/service_styles_tests.rs"]
+mod service_styles_tests;
 #[cfg(test)]
 #[path = "headless/service_tests.rs"]
 mod service_tests;

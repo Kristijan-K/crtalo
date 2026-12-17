@@ -890,6 +890,7 @@ pub(crate) fn canvas_open_tool(_profile: Profile) -> Tool {
                 "external_digest": {"type":"string","description":"Exact digest from the reviewed conflict, required with accept_external"},
                 "folder": text("Your working directory, absolute. A new drawing is saved in <folder>/.crtalo/drawings and its exports in .crtalo/drawings/export"),
                 "file": text("With folder: open this .rune-canvas.json already in <folder>/.crtalo/drawings"),
+                "style": text("Style to follow for this drawing: its slug (default, or a person's style). Nothing is stored on the drawing; the answer names it and the agent reads it with crtalo.style"),
             }),
         ),
     }

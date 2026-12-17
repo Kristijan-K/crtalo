@@ -577,6 +577,15 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
             "Keeps a validated script recipe: its program, its parameters, and a test drawing it must pass."
         }
         "recipes.list" => "The saved script recipes, by name.",
+        "style" => {
+            "The Markdown of one style, by slug: crtalo.style('default') or crtalo.style({slug}). Read it before drawing when the request names a style or the default look applies; the request wins where it differs."
+        }
+        "styles.list" => {
+            "The styles, default first and then the person's by name, each with its summary and whether it is compiled or stale."
+        }
+        "styles.compile" => {
+            "Compiles a person's style board into its style.md (the rules pass, and the AI pass when a service agent is set). Refuses default."
+        }
         "recipes.get" => "One saved script recipe: its parameters and its program.",
         "recipes.delete" => "Deletes one saved script recipe.",
         "recipes.run" => "Starts a saved script recipe as a background job on a drawing.",
