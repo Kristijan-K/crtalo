@@ -106,6 +106,15 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+Shift+E | Export drawing |
 | Ctrl+F | Find and replace text, labels and notes |
 | Ctrl+Shift+P | Command palette: every command, searchable |
+
+**Styles mode** (Ctrl+Shift+P, then Tab to Styles)
+
+| Keys | Action |
+|---|---|
+| Enter | Ask AI with the selected style chosen |
+| Alt+E | Edit the style's board (not Default) |
+| Alt+D | Duplicate the style into a new one and open it |
+| Alt+Delete | Delete a person's style (press twice) |
 | Alt+F | Open the File menu |
 | **AI** | |
 | Ctrl+K | Open the AI panel near the pointer |

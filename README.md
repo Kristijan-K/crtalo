@@ -21,6 +21,7 @@ Crtalo is a local-first desktop drawing app for Linux, macOS and Windows, with a
 - Shapes, swimlanes, database cylinders, ERD and ordinary tables, timelines and charts. Arrows bind to shapes at their ends and follow them when they move.
 - Paste Mermaid diagrams, SQL DDL, docker-compose, OpenAPI, CSV or Markdown tables, Markdown, code, SVG and images; annotate pictures with crop, redaction, spotlight, pins and callouts; replay a drawing as MP4 or GIF, present it with scenes, and export PNG, SVG or PDF.
 - Optional AI: an in-app panel draws into the open window, and OpenCode chats draw through a local MCP service.
+- Styles: a short written guide the AI reads before it draws, so drawings share one look. Crtalo ships the **Default** style; make your own from a style board in the command palette. See [Styles](docs/features/styles.md).
 - Live Share: host an open drawing and let others join it from their own Crtalo window, peer to peer, with a link and no setup; the drawing stays on your disk. See [Live Share](docs/features/live-share.md).
 
 A drawing stays editable after it is saved: a pasted Mermaid diagram becomes real shapes and bound arrows, a table becomes a grid you can edit, and a picture stays a separate picture that crop, redaction and spotlight change for the export without touching the source file.

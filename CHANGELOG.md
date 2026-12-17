@@ -10,6 +10,23 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## [Unreleased]
 
+### Added
+
+- **Styles.** A style is a short written guide the AI reads before it draws: line, brush, colour, light, diagram colours, words and composition. Crtalo ships **Default**, and you can make your own from a style board: a drawing with examples, numbered pin notes and sticky notes. Save & compile writes the style's `style.md` with a rules pass and, when the service is running and an AI agent is configured, an AI pass. Styles are guidance only and are not saved on drawings. See [Styles](docs/features/styles.md).
+- **Styles mode in the command palette.** A fourth mode after Templates, with **New style…**, Enter to ask with a style, Alt+E to edit its board, Alt+D to duplicate it and Alt+Delete to delete a person's style.
+- **Style picker in Ask AI.** The prompt lists Default and your styles. The chosen style is named in the prompt, and the agent reads it before drawing.
+- **Style functions for agents.** `crtalo.styles.list`, `crtalo.style` (also in drawing runs), `crtalo.styles.compile`, and `crtalo.open({style})`, whose answer names the style and the call that reads it.
+- **Tutorial card "Make your own style"** in AI & regions.
+
+### Changed
+
+- **The crtalo skill's art rules moved into the built-in Default style.** Line sizes, brush choice, colour, light, diagram palette and spacing, type hierarchy and composition now live in the style. The skill files keep the tool mechanics. Agents read the style with `crtalo.style('default')`, or the style the person names, before they draw.
+
+### Upgrade notes
+
+- Run `/reload` in OpenCode chats so agents see the new functions and the updated skill text.
+- Your styles live in `<data dir>/styles` (`~/.local/share/crtalo/styles` on Linux). An update does not write to that folder, so they are kept.
+
 ## [0.14.0] - 2026-12-16
 
 ### Added
