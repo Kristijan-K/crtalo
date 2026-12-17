@@ -5,16 +5,17 @@
 use crate::app::AppState;
 use crate::app::doc_import::bridge::{Issue, Mode, Severity};
 use crate::app::doc_import::controller::UnitStatus;
+use crate::themes::Chrome;
 use crate::view::{Palette, scroll_body};
-use rune::{El, col, row, text};
+use rune::{Cursor, El, col, row, text};
 
 use super::{
     action, card_size, chip, compare, count_words, footer, header, note, options, redraw, shell,
-    status_line, unit_name,
+    status_line, unit_name, wrapped_note,
 };
 
 /// The review card.
-pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette, canvas: Option<Chrome>) -> El {
     let d = &s.doc_import;
     let (width, height) = card_size(w, h, 1120.0, 740.0);
     let stale = d.stale(s.store.revision);
@@ -62,9 +63,10 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let body = row()
         .w_full()
         .grow(1.0)
+        .min_h(0.0)
         .gap(12.0)
         .child(rail(s, p, focus.as_deref()))
-        .child(centre(s, p, focus.as_deref(), width, height))
+        .child(centre(s, p, focus.as_deref(), width, height, canvas))
         .child(side(s, p, focus.as_deref(), &issues));
     let card = card.child(body);
 
@@ -162,8 +164,15 @@ fn rail(s: &AppState, p: &Palette, focus: Option<&str>) -> El {
         .child(scroll_body("doc-import-rail", list).grow(1.0))
 }
 
-/// The centre: zoom controls and the two panes for the unit in focus.
-fn centre(s: &AppState, p: &Palette, focus: Option<&str>, width: f32, height: f32) -> El {
+/// The centre: zoom controls and the preview for the unit in focus.
+fn centre(
+    s: &AppState,
+    p: &Palette,
+    focus: Option<&str>,
+    width: f32,
+    height: f32,
+    canvas: Option<Chrome>,
+) -> El {
     let d = &s.doc_import;
     let zoom = d.compare_zoom;
     let toolbar = row()
@@ -194,13 +203,15 @@ fn centre(s: &AppState, p: &Palette, focus: Option<&str>, width: f32, height: f3
                 s.doc_import.compare_zoom = z;
             },
         ));
-    let pane_w = (width - 36.0 - 200.0 - 300.0 - 24.0).max(320.0);
-    let pane_h = (height - 250.0).max(200.0);
+    let pane_w = (width - 36.0 - 200.0 - 300.0 - 24.0).max(180.0);
+    let pane_h = (height - 250.0).max(180.0);
     col()
         .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
         .gap(8.0)
         .child(toolbar)
-        .child(compare::panes(s, p, focus, pane_w, pane_h))
+        .child(compare::panes(s, p, focus, pane_w, pane_h, canvas))
 }
 
 /// The right side: the options, the unit's issues and actions, and its AI section. Scrolls as a whole.
@@ -223,15 +234,26 @@ fn side(s: &AppState, p: &Palette, focus: Option<&str>, issues: &[(String, Issue
             },
             issue.detail
         );
+        let warn = issue.severity != Severity::Info;
         let target = key.clone();
-        list = list.child(chip(
-            p,
-            &format!("doc-import-issue-{index}"),
-            label,
-            false,
-            true,
-            move |s: &mut AppState| s.doc_import.focus = Some(target.clone()),
-        ));
+        list = list.child(
+            col()
+                .key(format!("doc-import-issue-{index}"))
+                .w_full()
+                .px(8.0)
+                .py(6.0)
+                .radius(6.0)
+                .fill(p.wash.alpha(0.80))
+                .border(1.0, if warn { p.accent.alpha(0.55) } else { p.border })
+                .hover_fill(p.wash)
+                .hover_border(p.accent.alpha(0.55))
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label(label.clone())
+                .focusable(true)
+                .child(wrapped_note(p, label, warn))
+                .on_press(move |s: &mut AppState| s.doc_import.focus = Some(target.clone())),
+        );
     }
 
     let body = col()
