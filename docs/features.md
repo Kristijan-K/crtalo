@@ -108,6 +108,17 @@ The replay bar has a **Draw / Slides** chip for a replay that follows scenes. Sl
 
 ![The showcase drawing with its elements on one canvas, in the light theme](../demo/showcase-light.png)
 
+## Open images
+
+**File > New**, **File > Open…** and recent drawings all keep your other drawings open in the same window. Use **+** beside the drawing pills to start another blank drawing. To put a picture *inside* the current drawing, use **Insert > Image** (**I**) instead. See [Images and annotation](#images-and-annotation).
+
+Click a pill to switch drawings. The active pill is filled, the filename appears below the strip, and a dot marks unsaved changes. Only as many pills as fit are shown. Toggle **Open images** next to the **File** dropdown to see every open drawing in the sidebar, then click a row to switch.
+
+- **Ctrl+Tab** cycles forward and **Ctrl+Shift+Tab** cycles backward. **Ctrl+1** through **Ctrl+9** select the first nine drawings in order.
+- **Ctrl+W** closes the active drawing. If it has unsaved changes, choose **Save** to keep them, **Discard** to close without saving them, or **Cancel** to keep editing.
+
+Each drawing keeps its own pan, zoom and undo history while open. Crtalo renders only the active canvas and uses cached previews for the sidebar.
+
 ## Open and Save As
 
 Ctrl+O (File > Open…) and Ctrl+Shift+S (File > Save as…) open Crtalo's own file dialog. On the left are your recent folders (up to 8) and the usual places: the Crtalo folder, Home, Desktop, Documents, Downloads and Pictures. **Other folder…** opens the desktop's folder chooser for anything else. The right side lists the current folder's subfolders and drawings, with each drawing's date and size (its images included). Hidden files and `name.assets` folders are left out.
