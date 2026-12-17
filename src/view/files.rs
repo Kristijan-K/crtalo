@@ -321,6 +321,61 @@ fn side_item(key: String, name: String, path: PathBuf, active: bool, p: &Palette
 
 fn sidebar(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
     let mut list = col().w_full().gap(1.0);
+    if let Some(compare) = d.merge_compare
+        && s.image_count() > 1
+    {
+        list = list.child(small(p, "OPEN DRAWINGS"));
+        let active_id = s
+            .store
+            .document
+            .meta
+            .lineage
+            .as_ref()
+            .map(|l| l.drawing_id.as_str())
+            .filter(|id| !id.is_empty());
+        for i in 0..s.image_count() {
+            if i == s.active_image() {
+                continue;
+            }
+            let title = s.image_title(i);
+            let same = active_id.is_some()
+                && s.image_data(i)
+                    .1
+                    .document
+                    .meta
+                    .lineage
+                    .as_ref()
+                    .is_some_and(|l| active_id == Some(l.drawing_id.as_str()));
+            let label = if same {
+                format!("{title} · same")
+            } else {
+                title
+            };
+            list = list.child(
+                row()
+                    .key(format!("files-open-tab-{i}"))
+                    .w_full()
+                    .px(10.0)
+                    .py(6.0)
+                    .radius(6.0)
+                    .role("button")
+                    .label(label.clone())
+                    .help("Merge or diff with this open drawing tab")
+                    .focusable(true)
+                    .on_press(move |s: &mut AppState| match s.merge_open_image(i, compare) {
+                        Ok(()) => s.close_files(),
+                        Err(e) => s.files_error(e),
+                    })
+                    .child(
+                        text(label)
+                            .font(type_::BODY)
+                            .color(p.ink)
+                            .truncate(),
+                    ),
+            );
+        }
+        list = list.child(el().h(8.0));
+    }
     if d.mode == FilesMode::Open {
         let active = d.external_mode;
         list = list

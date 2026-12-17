@@ -759,7 +759,11 @@ fn claim_frames(
     h: f32,
     viewport: &Viewport,
 ) -> El {
-    for job in s.jobs.iter().filter(|j| j.working()) {
+    for job in s
+        .jobs
+        .iter()
+        .filter(|j| j.working() && j.holder != crate::app::JobHolder::Merge)
+    {
         let colour = rune::color::hex(job.hex()).unwrap_or(p.accent);
         root = dashed_claim_box(
             root,
@@ -795,7 +799,7 @@ fn remote_caption(remote: &crate::collab::RoomAiJob, now_ms: u64) -> String {
     let secs = now_ms.saturating_sub(remote.started_unix_ms) / 1000;
     match (remote.merge, remote.status) {
         (true, crate::collab::RemoteJobStatus::Queued) => format!("Queued · {}", remote.label),
-        (true, _) => format!("⟳ {} · {}:{:02}", remote.label, secs / 60, secs % 60),
+        (true, _) => remote.label.clone(),
         (false, crate::collab::RemoteJobStatus::Queued) => {
             format!("Queued · {} · AI {}", remote.peer_name, remote.mode.name())
         }

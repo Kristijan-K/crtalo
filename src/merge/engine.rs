@@ -133,6 +133,57 @@ pub struct Hunk {
     pub choice: Option<Choice>,
 }
 
+impl Hunk {
+    /// True when the hunk is a meta or library conflict with no canvas elements.
+    pub fn is_non_spatial(&self) -> bool {
+        self.ids.is_empty() && !self.extra.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Disposition {
+    /// Blank canvas: adopt theirs directly without wrapping in a "Merged drawing" frame.
+    AdoptBlank,
+    /// Unrelated drawing: place theirs beside ours as one group/frame, no diff review.
+    PlaceSeparate,
+    /// Same drawing with zero conflicts and zero overlaps: apply cleanly without diff review.
+    CleanAutoApply,
+    /// Same drawing with conflicts or overlaps (or compare-only): requires review.
+    ReviewRequired,
+}
+
+impl Disposition {
+    pub fn name(self) -> &'static str {
+        match self {
+            Disposition::AdoptBlank => "adopt-blank",
+            Disposition::PlaceSeparate => "place-separate",
+            Disposition::CleanAutoApply => "clean-auto-apply",
+            Disposition::ReviewRequired => "review-required",
+        }
+    }
+}
+
+pub fn is_blank(doc: &Document) -> bool {
+    doc.elements.is_empty() && doc.components.is_empty() && doc.named_styles.is_empty()
+}
+
+pub fn disposition(ours: &Document, result: &MergeResult, compare: bool) -> Disposition {
+    if compare {
+        return Disposition::ReviewRequired;
+    }
+    if is_blank(ours) {
+        return Disposition::AdoptBlank;
+    }
+    if result.kind == Kind::Unrelated {
+        return Disposition::PlaceSeparate;
+    }
+    if result.hunks.is_empty() {
+        return Disposition::CleanAutoApply;
+    }
+    Disposition::ReviewRequired
+}
+
 #[derive(Clone, Debug)]
 pub struct MergeResult {
     /// The document as it stands with every hunk's current choice applied.
@@ -154,6 +205,7 @@ pub struct MergeResult {
     /// Theirs' element order, to place an element a choice brings back.
     hint: Vec<String>,
     taken: HashSet<String>,
+    sides: HashMap<String, Sides>,
 }
 
 impl MergeResult {
@@ -163,6 +215,11 @@ impl MergeResult {
             .iter()
             .filter(|h| h.kind == HunkKind::Conflict && h.choice.is_none())
             .count()
+    }
+
+    /// Base, ours, and theirs versions of an element by id.
+    pub fn sides(&self, id: &str) -> Option<&Sides> {
+        self.sides.get(id)
     }
 }
 
@@ -223,33 +280,58 @@ fn base_of(l: &Lineage, need_snapshot: bool) -> Option<Base> {
 }
 
 fn lineage_base(ours: &Document, theirs: &Document) -> Option<Base> {
-    let ol = ours.meta.lineage.as_ref()?;
-    let tl = theirs.meta.lineage.as_ref()?;
+    let tl_opt = theirs.meta.lineage.as_ref();
+    let ol_opt = ours.meta.lineage.as_ref();
     let fork_from = |l: &Lineage| l.fork.as_ref().map(|f| f.from.clone());
     let mut candidates: Vec<(&Lineage, bool)> = Vec::new();
-    // Theirs is a copy of ours: its base is ours at the fork.
-    if !ol.drawing_id.is_empty() && fork_from(tl).as_deref() == Some(ol.drawing_id.as_str()) {
-        candidates.push((tl, false));
+    if let (Some(ol), Some(tl)) = (ol_opt, tl_opt) {
+        // Theirs is a copy of ours: its base is ours at the fork.
+        if !ol.drawing_id.is_empty() && fork_from(tl).as_deref() == Some(ol.drawing_id.as_str()) {
+            candidates.push((tl, false));
+        }
+        // Ours is a copy of theirs: its base is theirs at the fork.
+        if !tl.drawing_id.is_empty() && fork_from(ol).as_deref() == Some(tl.drawing_id.as_str()) {
+            candidates.push((ol, false));
+        }
+        // Two copies made from the same state.
+        if let (Some(fo), Some(ft)) = (ol.fork.as_ref(), tl.fork.as_ref())
+            && fo.from == ft.from
+            && fo.at == ft.at
+        {
+            candidates.push((ol, false));
+        }
+        // The same drawing with no fork link: only a verified snapshot is a base.
+        if !ol.drawing_id.is_empty() && ol.drawing_id == tl.drawing_id {
+            candidates.push((ol, true));
+            candidates.push((tl, true));
+        }
     }
-    // Ours is a copy of theirs: its base is theirs at the fork.
-    if !tl.drawing_id.is_empty() && fork_from(ol).as_deref() == Some(tl.drawing_id.as_str()) {
-        candidates.push((ol, false));
-    }
-    // Two copies made from the same state.
-    if let (Some(fo), Some(ft)) = (ol.fork.as_ref(), tl.fork.as_ref())
-        && fo.from == ft.from
-        && fo.at == ft.at
-    {
-        candidates.push((ol, false));
-    }
-    // The same drawing with no fork link: only a verified snapshot is a base.
-    if !ol.drawing_id.is_empty() && ol.drawing_id == tl.drawing_id {
-        candidates.push((ol, true));
-        candidates.push((tl, true));
+    // Fallback: theirs was forked before ours persisted its drawing_id (or ours lost lineage),
+    // and theirs' base manifest still matches ours (or vice versa).
+    if candidates.is_empty() {
+        if let Some(tl) = tl_opt
+            && tl.fork.is_some()
+            && !ours.elements.is_empty()
+            && tl.base.as_ref().is_some_and(|b| *b == lineage::manifest(ours))
+        {
+            candidates.push((tl, false));
+        }
+        if let Some(ol) = ol_opt
+            && ol.fork.is_some()
+            && !theirs.elements.is_empty()
+            && ol.base.as_ref().is_some_and(|b| *b == lineage::manifest(theirs))
+        {
+            candidates.push((ol, false));
+        }
     }
     candidates
         .into_iter()
         .find_map(|(l, need)| base_of(l, need))
+}
+
+/// The common base document between `ours` and `theirs` when lineage provides a verified snapshot.
+pub fn find_base_doc(ours: &Document, theirs: &Document) -> Option<Document> {
+    lineage_base(ours, theirs).and_then(|b| b.doc)
 }
 
 fn shared(ours: &Document, theirs: &Document) -> bool {
@@ -325,7 +407,11 @@ pub fn merge_with(
     let label = theirs.meta.title.clone();
     let mut result = match kind {
         Kind::Unrelated => {
-            let placed = compose::place(ours, theirs, &mut taken);
+            let placed = if is_blank(ours) && !opts.separate {
+                compose::adopt_blank(ours, theirs)
+            } else {
+                compose::place(ours, theirs, &mut taken)
+            };
             MergeResult {
                 auto: placed.doc.clone(),
                 doc: placed.doc,
@@ -338,6 +424,7 @@ pub fn merge_with(
                 label: String::new(),
                 hint: Vec::new(),
                 taken,
+                sides: HashMap::new(),
             }
         }
         Kind::Matched => {
@@ -446,6 +533,7 @@ fn run(
         from,
         hint: order_hint,
         taken,
+        sides: built.sides,
         label: String::new(),
     }
 }

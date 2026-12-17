@@ -90,7 +90,7 @@ pub(super) fn message_for(claim: &Claim) -> String {
             format!("{peer_name}'s AI is working there — wait for it to finish.")
         }
         Holder::Merge { name } => {
-            format!("Merging {name} is working there — finish or cancel the merge first.")
+            format!("Reviewing merge with {name} — Apply or Cancel the merge first.")
         }
         Holder::Run { .. } | Holder::Chat { .. } => GUARD_MESSAGE.to_owned(),
     }

@@ -180,7 +180,7 @@ impl AppState {
         self.parked_index(index).map(|pos| &self.images.parked[pos])
     }
 
-    pub(super) fn image_data(&self, index: usize) -> (u64, &Store, &Assets) {
+    pub(crate) fn image_data(&self, index: usize) -> (u64, &Store, &Assets) {
         let (store, assets) = match self.parked_image(index) {
             Some(image) => (&image.store, &image.assets),
             None => (&self.store, &self.assets),
@@ -377,6 +377,7 @@ impl AppState {
             self.images.active = self.images.parked.len();
         }
         self.entered_image();
+        self.resume_pending_merge();
         if let Some(path) = self.file.clone()
             && !self.is_internal_board_path(&path)
         {

@@ -12,10 +12,14 @@ use crate::ai;
 use crate::assets;
 use crate::canvas_api::geometry::element_bounds;
 use crate::claims::{Area, ClaimState, touches};
-use crate::merge::engine::{self, Choice, Hunk, HunkKind, MergeResult, Options, Side, What};
+use crate::merge::engine::{
+    self, Choice, Disposition, Hunk, HunkKind, MergeResult, Options, Side, What,
+};
+use crate::merge::hash;
 use crate::merge::lineage::{self, ForkHow};
 use crate::persistence;
 use crate::scene::{Document, Element, Patch, Viewport};
+use base64::Engine as _;
 use rune::Tx;
 
 /// The title of a review that merges the unconfirmed edits of a reconnecting guest (see collab.rs).
@@ -34,10 +38,11 @@ pub fn panel_left(w: f32) -> f32 {
     (w - panel_width(w) - PANEL_GAP).max(0.0)
 }
 
-/// The analysis card (before anything is shown on the canvas), or the review itself.
+/// Choosing how to merge (Manual vs AI vs Separate), or actively reviewing diffs.
+/// Both stages keep the canvas live, pannable, and zoomable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
-    Analysis,
+    Choosing,
     Reviewing,
 }
 
@@ -83,6 +88,12 @@ pub struct MergeReview {
     pub edit: Option<EditSession>,
     /// The box whose three versions are shown beside it.
     pub compare_hunk: Option<String>,
+    /// Temporary hover preview of a choice ("ours", "theirs", "both") on a hunk.
+    pub hover_preview: Option<(String, Choice)>,
+    /// Expanded clean-change id in the panel to inspect its Ours / Theirs diff.
+    pub expanded_change: Option<String>,
+    /// Decoded images carried by a pending MCP merge (`meta.lineage.pending.images`).
+    pub pending_images: Vec<(String, Vec<u8>)>,
     /// How the decided boxes were decided (AI, Edited); a plain side has no tag.
     pub tags: BTreeMap<String, Tag>,
     /// The AI merge jobs working on boxes: claim to box.
@@ -125,43 +136,9 @@ impl MergeReview {
 /// The base both drawings started from, when theirs (or ours) is a copy of the other and carries the
 /// state it was copied from. None: the merge goes two-way.
 pub fn merge_base(ours: &Document, theirs: &Document) -> Option<Document> {
-    let ours_id = id_of(ours);
-    let theirs_id = id_of(theirs);
-    if let Some(from) = fork_from(theirs)
-        && from == ours_id
-        && let Some(base) = theirs
-            .meta
-            .lineage
-            .as_ref()
-            .and_then(lineage::base_snapshot)
-    {
-        return Some(base);
-    }
-    if let Some(from) = fork_from(ours)
-        && from == theirs_id
-        && let Some(base) = ours.meta.lineage.as_ref().and_then(lineage::base_snapshot)
-    {
-        return Some(base);
-    }
-    None
+    engine::find_base_doc(ours, theirs)
 }
 
-fn id_of(doc: &Document) -> String {
-    doc.meta
-        .lineage
-        .as_ref()
-        .map(|l| l.drawing_id.clone())
-        .unwrap_or_default()
-}
-
-fn fork_from(doc: &Document) -> Option<String> {
-    doc.meta
-        .lineage
-        .as_ref()
-        .and_then(|l| l.fork.as_ref())
-        .map(|f| f.from.clone())
-        .filter(|f| !f.is_empty())
-}
 
 /// The name a merge shows for a drawing: its title, else its file name.
 pub fn name_of(doc: &Document, path: Option<&Path>) -> String {
@@ -218,9 +195,19 @@ fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
 
-/// The document the review shows: the engine's result with the person's "Keep ours" reverts applied.
+/// The document the review shows: the engine's result (plus any active hover preview) with the
+/// person's "Keep ours" reverts applied.
 pub fn review_document(review: &MergeReview, ours: &Document) -> Document {
-    let mut doc = review.result.doc.clone();
+    let mut doc = if let Some((hunk_id, choice)) = &review.hover_preview {
+        let mut preview_res = review.result.clone();
+        if engine::resolve(&mut preview_res, hunk_id, choice.clone()).is_ok() {
+            preview_res.doc
+        } else {
+            review.result.doc.clone()
+        }
+    } else {
+        review.result.doc.clone()
+    };
     apply_reverts(&mut doc, ours, &review.reverts);
     doc
 }
@@ -371,13 +358,13 @@ fn edited_elements(working: &Document, ours: &Document, hunk: &Hunk) -> Vec<Elem
 }
 
 /// The viewport that fits a world rect `[x, y, w, h]` into the screen rect `[left, top, right, bottom]`,
-/// zooming out when it must and never past 2.5x.
+/// zooming out when it must and never past 1.0x.
 pub fn fit_viewport(area: [f32; 4], rect: [f32; 4]) -> Viewport {
     let [x, y, w, h] = area;
     let [l, t, r, b] = rect;
     let zoom = ((r - l) / w.max(1.0))
         .min((b - t) / h.max(1.0))
-        .clamp(0.1, 2.5);
+        .clamp(0.1, 1.0);
     Viewport {
         pan_x: (l + r) / 2.0 - (x + w / 2.0) * zoom,
         pan_y: (t + b) / 2.0 - (y + h / 2.0) * zoom,
@@ -386,8 +373,8 @@ pub fn fit_viewport(area: [f32; 4], rect: [f32; 4]) -> Viewport {
 }
 
 impl AppState {
-    /// Starts a merge of a drawing read from `path`. The analysis card is shown first, unless the
-    /// window opens straight into the review (the --merge flag).
+    /// Starts a merge of a drawing read from `path`. Clean, blank-canvas, or unrelated merges
+    /// auto-apply immediately; merges with conflicts open the non-blocking review panel.
     pub(crate) fn begin_merge(
         &mut self,
         theirs: Document,
@@ -402,7 +389,7 @@ impl AppState {
     /// based, on the room's last confirmed drawing rather than on the drawing's own lineage.
     pub(super) fn begin_merge_as(
         &mut self,
-        theirs: Document,
+        mut theirs: Document,
         path: Option<PathBuf>,
         compare: bool,
         stage: Stage,
@@ -422,22 +409,39 @@ impl AppState {
             self.error = Some(message);
             return;
         }
+        if let Some(lineage) = theirs.meta.lineage.as_mut() {
+            lineage.pending = None;
+        }
         let ours = self.store.document.clone();
-        let base = base.or_else(|| merge_base(&ours, &theirs));
+        let base = base.or_else(|| engine::find_base_doc(&ours, &theirs));
         let result = engine::merge_with(&ours, &theirs, base.as_ref(), Options::default());
+        let disp = engine::disposition(&ours, &result, compare);
+        let name = title
+            .map(str::to_owned)
+            .unwrap_or_else(|| name_of(&theirs, path.as_deref()));
+        if disp != Disposition::ReviewRequired {
+            self.auto_apply_merge(path, result, disp, &name);
+            return;
+        }
+        let default_filter = if result.hunks.is_empty() {
+            Filter::All
+        } else {
+            Filter::Conflicts
+        };
         let review = MergeReview {
             stage,
             compare,
-            name: title
-                .map(str::to_owned)
-                .unwrap_or_else(|| name_of(&theirs, path.as_deref())),
+            name,
             path,
             theirs,
             result,
-            filter: Filter::All,
+            filter: default_filter,
             reverts: BTreeSet::new(),
             edit: None,
             compare_hunk: None,
+            hover_preview: None,
+            expanded_change: None,
+            pending_images: Vec::new(),
             tags: BTreeMap::new(),
             jobs: BTreeMap::new(),
             viewport_before: self.store.document.viewport.clone(),
@@ -449,49 +453,128 @@ impl AppState {
         };
         self.merge = Some(review);
         self.error = None;
+        self.modal = Modal::None;
+        self.show_merge();
+        self.frame_first_box();
         match stage {
-            Stage::Analysis => {
-                self.modal = Modal::MergeStart;
-                self.status = "Review the merge before anything changes".into();
+            Stage::Choosing => {
+                self.status = "Choose Manual merge or AI merge to resolve conflicts".into();
             }
             Stage::Reviewing => {
-                self.show_merge();
-                self.frame_first_box();
-                self.claim_merge();
+                if self.is_collab_active() {
+                    self.claim_merge();
+                }
             }
         }
     }
 
-    /// Opens the review at once (the analysis card is skipped).
+    /// Auto-applies a blank-canvas, side-by-side unrelated, or clean 0-conflict merge in one undo step.
+    fn auto_apply_merge(
+        &mut self,
+        path: Option<PathBuf>,
+        result: MergeResult,
+        disp: Disposition,
+        name: &str,
+    ) {
+        if let Err(message) = self.copy_merge_assets(&result, path.as_deref(), &[]) {
+            self.error = Some(message);
+            return;
+        }
+        let count = result.applied.len();
+        let finished = match disp {
+            Disposition::AdoptBlank => result.doc,
+            _ => engine::finish(result, Side::Ours),
+        };
+        let elem_count = finished.elements.len();
+        let mut to_commit = finished;
+        to_commit.viewport = self.store.document.viewport.clone();
+        if self.commit(to_commit) {
+            self.error = None;
+            self.status = match disp {
+                Disposition::AdoptBlank => {
+                    if self.canvas_size[0] > 0.0 && self.canvas_size[1] > 0.0 {
+                        self.fit(false);
+                    }
+                    format!("Added {elem_count} element{} from {name}", plural(elem_count))
+                }
+                Disposition::PlaceSeparate => format!("Placed {name} beside drawing"),
+                _ => format!("Merged {name} cleanly · {count} change{}", plural(count)),
+            };
+        }
+    }
+
+    /// Enters Manual merge review from Choosing.
+    pub(crate) fn merge_start_manual(&mut self) {
+        self.review_merge();
+    }
+
+    /// Enters AI merge review from Choosing and runs AI merge on all spatial conflicts.
+    pub(crate) fn merge_start_ai(&mut self) {
+        self.review_merge();
+        self.merge_ai_all();
+    }
+
+    /// Opens the review at once (from Choosing or --merge).
     pub(crate) fn review_merge(&mut self) {
         let Some(review) = self.merge.as_mut() else {
             return;
         };
         review.stage = Stage::Reviewing;
+        if review.compare_hunk.is_none() {
+            review.compare_hunk = review
+                .result
+                .hunks
+                .iter()
+                .find(|h| h.kind == HunkKind::Conflict && h.choice.is_none() && !h.is_non_spatial())
+                .map(|h| h.id.clone());
+        }
         self.modal = Modal::None;
         self.show_merge();
-        self.frame_first_box();
-        self.claim_merge();
+        if self.is_collab_active() {
+            self.claim_merge();
+        }
     }
 
-    /// Brings the review into view when it opens: the first box and every change that is marked on the
-    /// canvas, so each applied change can be seen. Zooms out to fit them all.
+    /// Runs AI merge on every unresolved spatial conflict hunk on demand.
+    pub(crate) fn merge_ai_all(&mut self) {
+        let Some(review) = self.merge.as_ref() else {
+            return;
+        };
+        if review.compare || review.edit.is_some() || review.stage != Stage::Reviewing {
+            return;
+        }
+        if self.client.is_none() {
+            self.error = Some("AI is offline. Check the MCP port and OpenCode installation.".into());
+            return;
+        }
+        let ids: Vec<String> = review
+            .result
+            .hunks
+            .iter()
+            .filter(|h| h.kind == HunkKind::Conflict && h.choice.is_none() && !h.is_non_spatial())
+            .map(|h| h.id.clone())
+            .collect();
+        for id in ids {
+            self.merge_ai_hunk(&id);
+        }
+    }
+
+    /// Brings the review into view when it opens: the first spatial box and applied changes.
     fn frame_first_box(&mut self) {
         if let Some(area) = self.overview_area() {
             self.frame_area(area);
         }
     }
 
-    /// The bounds of the first box and of every applied change that is marked (added and changed in the
-    /// result, deleted in ours), as [x, y, w, h].
+    /// The bounds of the spatial hunks and applied changes, as [x, y, w, h].
     fn overview_area(&self) -> Option<[f32; 4]> {
         let review = self.merge.as_ref()?;
         let mut rects: Vec<[f32; 4]> = review
             .result
             .hunks
-            .first()
+            .iter()
+            .filter(|h| !h.is_non_spatial() && h.area[2] > 0.0 && h.area[3] > 0.0)
             .map(|h| h.area)
-            .into_iter()
             .collect();
         for change in &review.result.applied {
             if review.reverts.contains(&change.id) {
@@ -524,14 +607,38 @@ impl AppState {
         (!rects.is_empty()).then_some([left, top, right - left, bottom - top])
     }
 
-    /// Fits one box into the canvas left of the Merge panel (a row press does this).
+    /// Pans/fits one box into the canvas left of the Merge panel without zooming in over the user's zoom.
     pub(crate) fn merge_frame_hunk(&mut self, hunk: &str) {
-        if let Some(area) = self
-            .merge
-            .as_ref()
-            .and_then(|r| r.hunk(hunk))
-            .map(|h| h.area)
-        {
+        let Some(h) = self.merge.as_ref().and_then(|r| r.hunk(hunk)) else {
+            return;
+        };
+        if h.is_non_spatial() || h.area[2] <= 0.0 || h.area[3] <= 0.0 {
+            return;
+        }
+        let area = h.area;
+        let [w, h_win] = self.canvas_size;
+        let (w, h_win) = if w > 0.0 && h_win > 0.0 {
+            (w, h_win)
+        } else {
+            (1200.0, 800.0)
+        };
+        let left = 24.0;
+        let top = 96.0;
+        let right = (panel_left(w) - 24.0).max(left + 160.0);
+        let bottom = (h_win - 96.0).max(top + 160.0);
+        let current_zoom = self.store.document.viewport.zoom;
+        let fits_at_current =
+            area[0] * current_zoom >= 0.0 && (area[2] * current_zoom <= (right - left))
+                && (area[3] * current_zoom <= (bottom - top));
+        if fits_at_current && current_zoom > 0.0 {
+            // Keep the user's current zoom and centre the box in the unobstructed rect.
+            let cx = area[0] + area[2] * 0.5;
+            let cy = area[1] + area[3] * 0.5;
+            self.store.document.viewport.pan_x = (left + right) * 0.5 - cx * current_zoom;
+            self.store.document.viewport.pan_y = (top + bottom) * 0.5 - cy * current_zoom;
+            self.settle_view();
+            self.sync_preview_view();
+        } else {
             self.frame_area(area);
         }
     }
@@ -568,15 +675,23 @@ impl AppState {
         }
     }
 
-    /// Re-runs the analysis as separate content: theirs is placed beside ours, whatever the lineage.
+    /// Places theirs beside ours as separate content and auto-applies in one undo step.
     pub(crate) fn merge_as_separate(&mut self) {
         let Some(review) = self.merge.take() else {
             return;
         };
         let ours = self.store.document.clone();
         let result = engine::merge_with(&ours, &review.theirs, None, Options { separate: true });
-        self.merge = Some(MergeReview { result, ..review });
-        self.review_merge();
+        self.preview = None;
+        self.modal = Modal::None;
+        let (queue, position) = (review.queue, review.position);
+        self.auto_apply_merge(
+            review.path,
+            result,
+            Disposition::PlaceSeparate,
+            &review.name,
+        );
+        self.merge_next_in_queue(queue, position);
     }
 
     /// Shows the review's document on the canvas and the status of its open conflicts.
@@ -702,6 +817,41 @@ impl AppState {
         }
     }
 
+    /// Sets or clears a temporary hover preview choice on a hunk (when hovering Ours / Theirs / Both).
+    pub(crate) fn merge_hover_choice(&mut self, hunk: Option<(&str, &str)>) {
+        let Some(review) = self.merge.as_mut() else {
+            return;
+        };
+        if review.compare || review.edit.is_some() {
+            return;
+        }
+        let next = hunk.map(|(id, side)| {
+            let choice = match side {
+                "ours" => Choice::Ours,
+                "theirs" => Choice::Theirs,
+                _ => Choice::Both,
+            };
+            (id.to_string(), choice)
+        });
+        if review.hover_preview == next {
+            return;
+        }
+        review.hover_preview = next;
+        self.refresh_merge_preview();
+    }
+
+    /// Expands or collapses a clean change row in the panel to inspect its Ours / Theirs diff.
+    pub(crate) fn merge_toggle_expand_change(&mut self, id: &str) {
+        let Some(review) = self.merge.as_mut() else {
+            return;
+        };
+        review.expanded_change = if review.expanded_change.as_deref() == Some(id) {
+            None
+        } else {
+            Some(id.to_string())
+        };
+    }
+
     /// Whether an AI merge job is working on a box.
     pub(crate) fn merge_box_working(&self, hunk: &str) -> bool {
         self.merge.as_ref().is_some_and(|r| {
@@ -822,6 +972,14 @@ impl AppState {
         let Some(h) = review.hunk(hunk).cloned() else {
             return;
         };
+        if h.is_non_spatial() {
+            self.status = format!("Box {hunk} is a metadata/library conflict: pick Ours or Theirs");
+            return;
+        }
+        if self.client.is_none() {
+            self.error = Some("AI is offline. Check the MCP port and OpenCode installation.".into());
+            return;
+        }
         // The box's AI job takes the box's claim, which the review's own claim would block: the review
         // gives its claim up for as long as a box is worked on (reclaim_merge takes it again).
         self.release_merge_claim();
@@ -836,16 +994,21 @@ impl AppState {
             None,
         ) {
             Some(claim) => {
-                if let Some(review) = self.merge.as_mut() {
-                    review.jobs.insert(claim, h.id.clone());
-                    review.tags.remove(&h.id);
+                if self.job_by_claim(claim).is_some_and(|j| j.working()) {
+                    if let Some(review) = self.merge.as_mut() {
+                        review.jobs.insert(claim, h.id.clone());
+                        review.tags.remove(&h.id);
+                    }
+                    self.status = format!("AI merge is working on box {}", h.id);
+                } else {
+                    self.reclaim_merge();
                 }
-                self.status = format!("AI merge is working on box {}", h.id);
             }
             None => {
                 if self.error.is_none() {
                     self.error = Some("The AI merge could not start".into());
                 }
+                self.reclaim_merge();
             }
         }
     }
@@ -978,7 +1141,10 @@ impl AppState {
         };
         let mut finished = engine::finish(review.result.clone(), Side::Ours);
         apply_reverts(&mut finished, &self.store.document, &review.reverts);
-        if let Err(message) = self.copy_merge_assets(&review.result, review.path.as_deref()) {
+        lineage::clear_pending(&mut finished);
+        if let Err(message) =
+            self.copy_merge_assets(&review.result, review.path.as_deref(), &review.pending_images)
+        {
             self.merge = Some(review);
             self.error = Some(message);
             return;
@@ -1011,6 +1177,7 @@ impl AppState {
         &mut self,
         result: &MergeResult,
         path: Option<&Path>,
+        pending_images: &[(String, Vec<u8>)],
     ) -> Result<(), String> {
         let mut folders = vec![assets::embedded_folder()];
         if let Some(path) = path {
@@ -1020,7 +1187,11 @@ impl AppState {
             if result.assets_copied.contains(name) || self.assets.load(name).is_ok() {
                 continue;
             }
-            let bytes = assets::load_from(&folders, name)?;
+            let bytes = if let Some((_, raw)) = pending_images.iter().find(|(n, _)| n == name) {
+                raw.clone()
+            } else {
+                assets::load_from(&folders, name)?
+            };
             if !assets::matches_name(name, &bytes) {
                 return Err(format!(
                     "The picture {name} does not match its name; the merge is not applied"
@@ -1063,14 +1234,137 @@ impl AppState {
     /// Reads a drawing for a merge (File dialog, drop or the --merge flag).
     pub(crate) fn merge_file(&mut self, path: PathBuf, compare: bool) -> Result<(), String> {
         let (theirs, _) = persistence::load(&path)?;
-        self.begin_merge(theirs, Some(path), compare, Stage::Analysis);
-        if self.merge.is_some() {
+        self.begin_merge(theirs, Some(path), compare, Stage::Choosing);
+        if self.error.is_none() {
             Ok(())
         } else {
             Err(self
                 .error
                 .clone()
                 .unwrap_or_else(|| "The merge did not start".into()))
+        }
+    }
+
+    /// Merges or diffs against another open image tab in this window (including unsaved edits).
+    pub(crate) fn merge_open_image(&mut self, index: usize, compare: bool) -> Result<(), String> {
+        if index == self.active_image() {
+            return Err(crate::app::merge_queue::MERGE_INTO_ITSELF.into());
+        }
+        if index >= self.image_count() {
+            return Err("That drawing is no longer open.".into());
+        }
+        let (_, store, _) = self.image_data(index);
+        let theirs = store.document.clone();
+        let path = self.image_path(index).map(Path::to_path_buf);
+        self.begin_merge(theirs, path, compare, Stage::Choosing);
+        if self.error.is_none() {
+            Ok(())
+        } else {
+            Err(self
+                .error
+                .clone()
+                .unwrap_or_else(|| "The merge did not start".into()))
+        }
+    }
+
+    /// Resumes a pending MCP merge stored in `meta.lineage.pending` when opening a drawing in the editor.
+    pub(crate) fn resume_pending_merge(&mut self) {
+        if self.merge.is_some() {
+            return;
+        }
+        let Some(pending) = self
+            .store
+            .document
+            .meta
+            .lineage
+            .as_ref()
+            .and_then(|l| l.pending.clone())
+        else {
+            return;
+        };
+        let mut ours = self.store.document.clone();
+        lineage::clear_pending(&mut ours);
+        self.store.document = ours.clone();
+        if hash::document(&ours) != pending.ours_hash {
+            self.status = "A stale pending merge was cleared because the drawing changed".into();
+            return;
+        }
+        let mut result = engine::merge_with(
+            &ours,
+            &pending.theirs,
+            pending.base.as_deref(),
+            Options {
+                separate: pending.mode == "separate",
+            },
+        );
+        for (id, value) in &pending.choices {
+            let choice = match value {
+                serde_json::Value::String(s) => match s.as_str() {
+                    "ours" => Some(Choice::Ours),
+                    "theirs" => Some(Choice::Theirs),
+                    "both" => Some(Choice::Both),
+                    _ => None,
+                },
+                serde_json::Value::Object(map) => map
+                    .get("elements")
+                    .and_then(|v| serde_json::from_value::<Vec<Element>>(v.clone()).ok())
+                    .map(Choice::Elements),
+                _ => None,
+            };
+            if let Some(c) = choice {
+                let _ = engine::resolve(&mut result, id, c);
+            }
+        }
+        let pending_images = pending
+            .images
+            .iter()
+            .filter_map(|(name, b64)| {
+                base64::engine::general_purpose::STANDARD
+                    .decode(b64)
+                    .ok()
+                    .map(|bytes| (name.clone(), bytes))
+            })
+            .collect();
+        let compare = pending.mode == "compare";
+        let stage = if pending.choices.is_empty() && !compare {
+            Stage::Choosing
+        } else {
+            Stage::Reviewing
+        };
+        let name = name_of(&pending.theirs, None);
+        let default_filter = if result.hunks.is_empty() {
+            Filter::All
+        } else {
+            Filter::Conflicts
+        };
+        let review = MergeReview {
+            stage,
+            compare,
+            name,
+            path: None,
+            theirs: *pending.theirs,
+            result,
+            filter: default_filter,
+            reverts: BTreeSet::new(),
+            edit: None,
+            compare_hunk: None,
+            hover_preview: None,
+            expanded_change: None,
+            pending_images,
+            tags: BTreeMap::new(),
+            jobs: BTreeMap::new(),
+            viewport_before: self.store.document.viewport.clone(),
+            claim: None,
+            reconnect: None,
+            paused: false,
+            queue: Vec::new(),
+            position: None,
+        };
+        self.merge = Some(review);
+        self.show_merge();
+        self.frame_first_box();
+        if stage == Stage::Reviewing && self.is_collab_active() {
+            self.claim_merge();
         }
     }
 
@@ -1152,13 +1446,13 @@ impl AppState {
         Some([left, top, right, bottom])
     }
 
-    /// A review that shows its result takes its claim: one area over every box and change, labelled
-    /// "Merging <their title>", through the same claim path an AI job uses. Compare takes none.
+    /// In a live Share room, takes a room claim over the merge area so peers see who is merging.
+    /// Local single-user merges do not create a job or timer.
     fn claim_merge(&mut self) {
         let Some(review) = self.merge.as_ref() else {
             return;
         };
-        if review.compare || review.claim.is_some() {
+        if review.compare || review.claim.is_some() || !self.is_collab_active() {
             return;
         }
         let Some(rect) = self.merge_claim_rect() else {
@@ -1176,25 +1470,36 @@ impl AppState {
         }
     }
 
-    /// The label of the claim this review waits for, while its own claim is queued behind a running one.
-    /// Apply waits on it; None once the review's claim runs, or when it has none.
+    /// The label of the claim this review waits for, while an overlapping AI job or workspace lease is running.
+    /// Apply waits on it; None once the area is clear.
     pub(crate) fn merge_waiting(&self) -> Option<String> {
-        let claim = self.merge.as_ref()?.claim?;
-        let job = self.job_by_claim(claim)?;
-        if job.state != JobState::Queued {
-            return None;
+        let review = self.merge.as_ref()?;
+        if let Some(claim) = review.claim {
+            let job = self.job_by_claim(claim)?;
+            if job.state != JobState::Queued {
+                return None;
+            }
+            let rect = job.area.rect()?;
+            let blocking = self
+                .claims
+                .iter()
+                .find(|c| {
+                    c.id != claim
+                        && c.state == ClaimState::Running
+                        && c.area.rect().is_none_or(|theirs| touches(theirs, rect))
+                })
+                .map(|c| c.label.clone());
+            return Some(blocking.unwrap_or_else(|| "another job".into()));
         }
-        let rect = job.area.rect()?;
-        let blocking = self
-            .claims
+        let rect = self.merge_claim_rect()?;
+        self.claims
             .iter()
             .find(|c| {
-                c.id != claim
+                !review.jobs.contains_key(&c.id)
                     && c.state == ClaimState::Running
                     && c.area.rect().is_none_or(|theirs| touches(theirs, rect))
             })
-            .map(|c| c.label.clone());
-        Some(blocking.unwrap_or_else(|| "another job".into()))
+            .map(|c| c.label.clone())
     }
 
     /// The room refused this review's claim (the view turned read-only, say): the review ends, and the

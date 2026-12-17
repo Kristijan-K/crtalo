@@ -1108,7 +1108,7 @@ impl AppState {
         }
     }
 
-    fn files_error(&mut self, message: impl Into<String>) {
+    pub(crate) fn files_error(&mut self, message: impl Into<String>) {
         if let Some(dialog) = &mut self.files {
             dialog.error = Some(message.into());
         }

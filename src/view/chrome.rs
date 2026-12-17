@@ -268,6 +268,7 @@ pub(super) fn chrome(
         root = root.child(super::quick_start::card(s, w - inset, h, p).absolute(inset, 0.));
     } else if w - inset >= 300.
         && s.store.document.elements.is_empty()
+        && s.merge.is_none()
         && s.modal == crate::app::Modal::None
         && s.guide.tour.is_none()
     {

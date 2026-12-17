@@ -1016,7 +1016,7 @@ pub const SCRIPT_FUNCTIONS: &[ScriptFunction] = &[
     },
     ScriptFunction {
         name: "merge.begin",
-        summary: "Begins merging a drawing into this one: { from: { path } (a file in the import folder) or { drawing: id }, mode: auto, separate or compare }. Answers the changes, the hunks and the overlaps. One merge is pending per drawing.",
+        summary: "Begins merging a drawing into this one: { from: { path } (a file in the import folder) or { drawing: id }, mode: auto, separate or compare, auto_apply?: bool (default true) }. Clean, blank-canvas, and unrelated merges auto-apply when auto_apply is true; conflicts stay pending until resolved and applied.",
         example: "canvas.revise({ move: [{ ids: ['left'], by: [10, 0] }] }); return canvas.merge.begin({ from: { path: '<import file>' } })",
     },
     ScriptFunction {

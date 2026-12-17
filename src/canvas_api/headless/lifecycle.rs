@@ -466,6 +466,7 @@ pub(super) fn open(s: &Service, args: &Value, client: &str) -> Result<Value, Val
     };
     doc.meta.title = title;
     doc.meta.paper = paper;
+    crate::merge::lineage::ensure_drawing_id(&mut doc);
     let mut draft = Draft::new(doc, 0, Profile::Headless, mode);
     draft.canvas = [0.0, 0.0, size[0], size[1]];
     draft.dark = theme;

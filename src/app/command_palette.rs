@@ -338,6 +338,7 @@ impl AppState {
             return false;
         }
         self.store.document.elements.is_empty()
+            && self.merge.is_none()
             && self.modal == Modal::None
             && self.tool == Tool::Select
             && self.guide.tour.is_none()

@@ -436,7 +436,6 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     ),
             )
         }
-        Modal::MergeStart => super::merge::start_card(body, s, p),
         Modal::DropChoice => super::merge::drop_card(body, s, p),
         Modal::ShareChoice | Modal::PersistentLink | Modal::LiveConnections => body,
         Modal::DiscardEdits => {

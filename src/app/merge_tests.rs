@@ -565,25 +565,26 @@ fn a_merge_waits_behind_a_running_job_and_applies_when_it_runs() {
 fn an_ai_merge_on_a_box_is_not_held_up_by_the_review_own_claim() {
     let (mut s, _) = reviewing();
     assert!(
-        s.merge.as_ref().unwrap().claim.is_some(),
-        "the review holds its claim while it is open"
+        s.merge.as_ref().unwrap().claim.is_none(),
+        "a local merge creates no fake timed claim job"
     );
+    assert!(
+        s.jobs
+            .iter()
+            .all(|j| j.holder != super::jobs::JobHolder::Merge),
+        "no JobHolder::Merge timer job is created for a local merge"
+    );
+    s.client = Some(crate::ai::Client::dummy_for_test());
     s.merge_ai_hunk("1");
-    // The box's AI job takes the box's claim. Had the review's claim stayed, the job would queue behind
-    // it for good; it starts (here it fails, offline), and the review takes its claim back afterwards.
     let box_job = s
         .jobs
         .iter()
         .find(|j| j.holder == super::jobs::JobHolder::Run)
-        .expect("the AI merge job exists");
+        .expect("the AI merge job starts on demand");
     assert_ne!(
         box_job.state,
         super::jobs::JobState::Queued,
         "the AI merge is not stuck behind its own review"
-    );
-    assert!(
-        s.merge.as_ref().unwrap().claim.is_some(),
-        "the review holds its claim again once the box is done"
     );
     assert!(s.merge_waiting().is_none());
 }
@@ -601,7 +602,7 @@ fn several_drawings_are_reviewed_one_after_another_and_cancel_stops_the_queue() 
     other.elements = vec![rect_at("q1", 900.0, 900.0)];
     std::fs::write(&second, serde_json::to_string(&other).unwrap()).unwrap();
 
-    // The first drawing is a conflict: ours takes its choice, and Apply moves on to the second ("2 of 3").
+    // The first drawing is a conflict: ours takes its choice, and Apply auto-applies the unrelated second drawing.
     let mut s = state();
     s.store.document = ours.clone();
     s.start_merge_queue(vec![first.clone(), second.clone()], Stage::Reviewing)
@@ -610,20 +611,7 @@ fn several_drawings_are_reviewed_one_after_another_and_cancel_stops_the_queue() 
     assert_eq!(s.merge.as_ref().unwrap().queue.len(), 1);
     s.merge_take_all("ours");
     s.apply_merge(false);
-    let next = s
-        .merge
-        .as_ref()
-        .expect("the second drawing is up for review");
-    assert_eq!(next.position, Some((2, 2)));
-    assert_eq!(next.name, "Second");
-    assert!(
-        matches!(next.stage, Stage::Analysis),
-        "the next drawing starts at the analysis card"
-    );
-    assert!(next.queue.is_empty());
-    s.review_merge();
-    s.apply_merge(false);
-    assert!(s.merge.is_none(), "the queue is finished");
+    assert!(s.merge.is_none(), "the unrelated second drawing auto-applied cleanly");
     let merged = &s.store.document;
     assert!(
         element_or_none(merged, "q1").is_some(),
@@ -680,4 +668,136 @@ fn the_open_drawing_cannot_be_merged_into_itself() {
     );
     assert!(rt.state.merge.is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn zoom_out_and_fit_work_during_choosing_and_reviewing() {
+    let (_, ours, theirs) = conflicting_pair();
+    let mut s = state();
+    s.store.document = ours;
+    s.canvas_size = [1200.0, 800.0];
+    s.begin_merge(theirs, None, false, Stage::Choosing);
+    assert_eq!(s.modal, Modal::None, "no blocking modal at merge start");
+    assert_eq!(s.merge.as_ref().unwrap().stage, Stage::Choosing);
+    let z0 = s.store.document.viewport.zoom;
+    assert!(z0 <= 1.0, "initial merge framing never zooms past 100%: {z0}");
+    s.zoom_by(0.5);
+    assert!(
+        (s.store.document.viewport.zoom - z0 * 0.5).abs() < 1e-4,
+        "zoom out works immediately during Choosing"
+    );
+    s.merge_start_manual();
+    assert_eq!(s.merge.as_ref().unwrap().stage, Stage::Reviewing);
+    let z1 = s.store.document.viewport.zoom;
+    s.zoom_by(0.5);
+    assert!(
+        (s.store.document.viewport.zoom - z1 * 0.5).abs() < 1e-4,
+        "zoom out works during Reviewing"
+    );
+    s.fit(false);
+    assert!(s.store.document.viewport.zoom > 0.0, "fit succeeds during Reviewing");
+}
+
+#[test]
+fn blank_canvas_and_unrelated_merges_auto_apply_without_review() {
+    // 1. Blank canvas adopts theirs directly without a "Merged drawing" wrapper frame.
+    let mut s = state();
+    s.canvas_size = [1200.0, 800.0];
+    let mut theirs = Document::default();
+    theirs.elements = vec![rect_at("t1", 100.0, 100.0)];
+    s.begin_merge(theirs, None, false, Stage::Choosing);
+    assert!(s.merge.is_none(), "blank canvas auto-applies without diff UI");
+    assert!(s.preview.is_none());
+    assert_eq!(s.store.document.elements.len(), 1);
+    assert_eq!(s.store.document.elements[0].id, "t1");
+    assert!(s.store.can_undo(), "one undo step");
+
+    // 2. Unrelated drawing places beside ours and auto-applies without diff UI.
+    let mut other = Document::default();
+    other.meta.title = "Other".into();
+    other.elements = vec![rect_at("u1", 50.0, 50.0)];
+    s.begin_merge(other, None, false, Stage::Choosing);
+    assert!(s.merge.is_none(), "unrelated drawing auto-applies without diff UI");
+    assert!(element_or_none(&s.store.document, "t1").is_some());
+    assert!(element_or_none(&s.store.document, "u1").is_some());
+}
+
+#[test]
+fn save_named_persists_drawing_id_to_original_for_three_way_merge() {
+    let dir = std::env::temp_dir().join(format!("crtalo-save-id-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let original = dir.join("orig.rune-canvas.json");
+    let copy = dir.join("copy.rune-canvas.json");
+    let mut doc = state().store.document.clone();
+    doc.elements = vec![rect_at("r1", 100.0, 100.0)];
+    assert!(doc.meta.lineage.is_none());
+    crate::persistence::create_new(&original, &doc).unwrap();
+
+    let mut s = state();
+    s.store.document = doc;
+    s.file = Some(original.clone());
+    s.persistence = Some(crate::persistence::Persistence::start(
+        original.clone(),
+        None,
+        s.waker.clone(),
+    ));
+    s.save_named(copy.clone()).expect("save as");
+
+    let (orig_disk, _) = crate::persistence::load(&original).unwrap();
+    let (copy_disk, _) = crate::persistence::load(&copy).unwrap();
+    let orig_id = orig_disk
+        .meta
+        .lineage
+        .as_ref()
+        .map(|l| l.drawing_id.as_str())
+        .unwrap_or("");
+    let copy_id = copy_disk
+        .meta
+        .lineage
+        .as_ref()
+        .map(|l| l.drawing_id.as_str())
+        .unwrap_or("");
+    assert!(!orig_id.is_empty(), "original on disk now has a drawing_id");
+    assert_eq!(orig_id, copy_id, "both versions share the same drawing_id");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn merge_open_image_diffs_two_open_tabs() {
+    let (_, ours, theirs) = conflicting_pair();
+    let mut s = state();
+    s.store.document = ours;
+    s.new_document();
+    // Tab 0 has ours (parked), tab 1 is active; set tab 1 to theirs and merge tab 0 into tab 1.
+    s.store.document = theirs;
+    s.merge_open_image(0, false).expect("merge open tab");
+    let review = s.merge.as_ref().expect("conflicting tabs open review");
+    assert_eq!(review.conflicts(), 1);
+    assert_eq!(review.stage, Stage::Choosing);
+}
+
+#[test]
+fn resuming_pending_mcp_merge_opens_review_with_choices() {
+    let (base, mut ours, theirs) = conflicting_pair();
+    let ours_hash = crate::merge::hash::document(&ours);
+    let mut choices = std::collections::BTreeMap::new();
+    choices.insert("1".to_string(), serde_json::json!("theirs"));
+    ours.meta.lineage.get_or_insert_with(Default::default).pending =
+        Some(crate::merge::lineage::Pending {
+            mode: "auto".into(),
+            source: "theirs.rune-canvas.json".into(),
+            from: String::new(),
+            ours_hash,
+            theirs: Box::new(theirs),
+            base: Some(Box::new(base)),
+            images: Vec::new(),
+            choices,
+        });
+    let mut s = state();
+    s.store.document = ours;
+    s.resume_pending_merge();
+    let review = s.merge.as_ref().expect("pending merge resumed");
+    assert_eq!(review.stage, Stage::Reviewing);
+    assert_eq!(review.open(), 0, "prior choice was restored");
+    assert_eq!(element(s.preview.as_ref().unwrap(), "r1").y, 300.0);
 }

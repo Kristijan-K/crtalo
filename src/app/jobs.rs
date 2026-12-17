@@ -247,7 +247,13 @@ impl AppState {
 
     /// Total working AI jobs across the local window and any connected Live Share room.
     pub fn room_working_jobs(&self) -> usize {
-        self.working_jobs() + self.collab.remote_working_jobs().len()
+        self.working_jobs()
+            + self
+                .collab
+                .remote_working_jobs()
+                .iter()
+                .filter(|j| !j.merge)
+                .count()
     }
 
     pub fn job_by_claim(&self, claim: u64) -> Option<&Job> {
@@ -335,7 +341,11 @@ impl AppState {
         mode: ai::Mode,
         text: String,
     ) -> ai::Request {
-        let doc = &self.store.document;
+        let doc = if self.merge.is_some() {
+            self.drawn_document()
+        } else {
+            &self.store.document
+        };
         let selection: Vec<String> = match area {
             Area::Whole => Vec::new(),
             Area::Region(_) | Area::Scene { .. } => {
@@ -880,8 +890,30 @@ impl AppState {
             return;
         }
         // A merge under review owns the shown preview until Apply or Cancel (see merge.rs).
-        if self.merge.is_some() {
+        // If an on-demand AI merge job is running on a hunk, overlay its staged strokes onto the review document.
+        if let Some(review) = self.merge.as_ref() {
             self.preview_revision = Some(self.store.revision);
+            if review.edit.is_some() {
+                return;
+            }
+            let mut document = super::merge::review_document(review, &self.store.document);
+            document.viewport = self.store.document.viewport.clone();
+            for job in self
+                .jobs
+                .iter()
+                .filter(|j| j.running() && review.jobs.contains_key(&j.claim))
+            {
+                match &job.preview_patch {
+                    Some(patch) => {
+                        let scope = self.scope_of(job.session.as_deref());
+                        if let Ok(next) = scope.apply(&document, patch) {
+                            document = next;
+                        }
+                    }
+                    None => document = apply_run_view(&document, &job.run),
+                }
+            }
+            self.preview = Some(document);
             return;
         }
         self.preview_revision = Some(self.store.revision);

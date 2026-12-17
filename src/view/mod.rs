@@ -309,6 +309,7 @@ const CHROME_KEYS: &[&str] = &[
     "share-popover",
     "style-board-bar",
     "template-board-bar",
+    "merge-panel",
 ];
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {

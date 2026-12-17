@@ -178,8 +178,6 @@ pub enum Modal {
     Setup,
     /// The command palette (Ctrl+Shift+P): searchable actions, Find & replace, templates.
     CommandPalette,
-    /// The analysis card of a merge (or compare): what would change, then Review. See merge.rs.
-    MergeStart,
     /// A drawing dropped on the canvas: Open it, or Merge it into this one.
     DropChoice,
     /// Smart Import: choose units of a document, review the result, then Import once. See doc_import.
@@ -896,6 +894,8 @@ impl AppState {
                 }
                 Err(e) => state.error = Some(e),
             }
+        } else if !canvas_only {
+            state.resume_pending_merge();
         }
         state
     }
