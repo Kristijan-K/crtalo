@@ -79,6 +79,7 @@ fn open_board(s: &Service, slug: &str, client: &str) -> Result<Value, String> {
         folder: styles::folder_of(slug),
         name: slug.to_owned(),
         style: Some(slug.to_owned()),
+        template: None,
     };
     // A new job for the board is claimed under the catalogue lock, as a project file's is: two opens must not make two.
     let id = {

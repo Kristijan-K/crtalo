@@ -113,9 +113,9 @@ pub(super) fn export_dir(dir: &Path) -> PathBuf {
 /// export can be placed back on its drawing.
 pub(super) fn drawing_host(dir: &Path, assets: &[PathBuf]) -> render::LocalHost {
     let mut host = render::LocalHost::new(dir.to_path_buf(), embedded_cache(dir), assets);
-    // A style board has no project folder of drawings: its place is only its own board.
+    // A style or template board has no project folder of drawings: its place is only its own board.
     host.project = location(dir)
-        .filter(|l| l.style.is_none())
+        .filter(|l| l.style.is_none() && l.template.is_none())
         .map(|l| l.drawings());
     host
 }

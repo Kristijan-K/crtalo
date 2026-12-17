@@ -10,14 +10,14 @@ use std::path::PathBuf;
 /// What the template board bar shows and waits for.
 #[derive(Default)]
 pub struct TemplateBarState {
-    /// The board's template: `(slug, name, is_shared)`. Cached so the bar never reads disk per frame.
-    pub board: Option<(String, String, bool)>,
+    /// The board's template: `(slug, name)`. Cached so the bar never reads disk per frame.
+    pub board: Option<(String, String)>,
     /// The file the cache was made for.
     board_file: Option<PathBuf>,
     /// The last save's line: `Saving…`, `Saved template`, or the error.
     pub status: Option<String>,
-    /// A save waiting to finish flushing: `(slug, is_shared, error before save)`.
-    pending: Option<(String, bool, Option<String>)>,
+    /// A save waiting to finish flushing: `(slug, error before save)`.
+    pending: Option<(String, Option<String>)>,
 }
 
 /// The palette commands that act on template boards.
@@ -41,9 +41,6 @@ impl AppState {
         let palette = &mut self.command_palette;
         palette.template_naming = true;
         palette.save_template_armed = false;
-        palette.template_dest_shared = false;
-        palette.shared_overwrite_slug = None;
-        palette.copy_overwrite_slug = None;
         palette.template_delete_armed = None;
         palette.template_name = TextEdit::new("");
         palette.query.focused = false;
@@ -57,46 +54,6 @@ impl AppState {
         let name = self.command_palette.template_name.text.trim().to_owned();
         if name.is_empty() {
             self.command_palette.status = Some("Give the template a name first".into());
-            return;
-        }
-        if self.command_palette.template_dest_shared {
-            let slug = crate::stamps::slug_of(&name);
-            let Some(project) = self.shared_project() else {
-                self.command_palette.status = Some(
-                    self.command_palette
-                        .shared_error
-                        .clone()
-                        .unwrap_or_else(|| {
-                            "No project for shared templates: open a drawing kept in a project’s .crtalo/drawings folder, or choose a project first".into()
-                        }),
-                );
-                return;
-            };
-            let label = self
-                .command_palette
-                .shared_project_label
-                .clone()
-                .unwrap_or_else(|| super::templates::shared::owner_label(&project));
-            let armed =
-                self.command_palette.shared_overwrite_slug.as_deref() == Some(slug.as_str());
-            if !armed && super::templates::shared::template_exists(&project, &slug) {
-                self.command_palette.shared_overwrite_slug = Some(slug);
-                self.command_palette.status = Some(format!(
-                    "“{name}” already exists in {label} (.crtalo/templates) — press Create again to replace it"
-                ));
-                return;
-            }
-            match super::templates::shared::create_shared_board(&project, &name, armed) {
-                Ok((_, board)) => {
-                    self.command_palette.shared_overwrite_slug = None;
-                    self.refresh_shared_templates();
-                    self.open_template_board(
-                        board,
-                        format!("Made project template “{name}”. Design the canvas, then click Save template."),
-                    );
-                }
-                Err(error) => self.command_palette.status = Some(error),
-            }
             return;
         }
         match self.create_user_template_board(&name) {
@@ -118,11 +75,10 @@ impl AppState {
         // Legacy user templates saved with `embed_assets = false` keep images in `<slug>.assets`.
         if let Some(slug) = self.slug_of_user_board(&board)
             && !self.store.document.embed_assets
-            && let Some(dir) = self.template_folder()
         {
-            let legacy_assets = crate::stamps::assets_folder(&dir, &slug);
+            let legacy_assets = self.template_folder().join(format!("{slug}.assets"));
             if legacy_assets.is_dir() {
-                let _ = super::templates::shared::materialise_document_assets(
+                let _ = crate::templates::materialise_document_assets(
                     &self.store.document,
                     Some(&legacy_assets),
                     &self.assets,
@@ -145,7 +101,7 @@ impl AppState {
         rows.get(self.command_palette.selected).cloned()
     }
 
-    /// Alt keys in Templates mode (`Alt+N`, `Alt+E`, `Alt+D`, `Alt+C`, `Alt+S`, `Alt+Delete`).
+    /// Alt keys in Templates mode (`Alt+N`, `Alt+E`, `Alt+D`, `Alt+Delete`).
     pub(crate) fn template_alt_key(&mut self, ev: &KeyEvent) -> bool {
         if self.command_palette.mode != PaletteMode::Templates {
             return false;
@@ -153,18 +109,6 @@ impl AppState {
         let naming_or_saving = (self.command_palette.template_naming
             || self.command_palette.save_template_armed)
             && self.command_palette.template_name.focused;
-
-        let letter = match &ev.key {
-            Key::Command(c) => Some(c.to_ascii_lowercase()),
-            Key::Text(c) if c.chars().count() == 1 => {
-                c.chars().next().map(|c| c.to_ascii_lowercase())
-            }
-            _ => None,
-        };
-        if letter == Some('s') {
-            self.toggle_template_destination();
-            return true;
-        }
         if naming_or_saving {
             return false;
         }
@@ -172,6 +116,13 @@ impl AppState {
             self.delete_selected_template();
             return true;
         }
+        let letter = match &ev.key {
+            Key::Command(c) => Some(c.to_ascii_lowercase()),
+            Key::Text(c) if c.chars().count() == 1 => {
+                c.chars().next().map(|c| c.to_ascii_lowercase())
+            }
+            _ => None,
+        };
         match letter {
             Some('n') => {
                 self.new_drawing_from_selected_template();
@@ -183,10 +134,6 @@ impl AppState {
             }
             Some('d') => {
                 self.duplicate_selected_template();
-                true
-            }
-            Some('c') => {
-                self.copy_selected_template();
                 true
             }
             _ => false,
@@ -227,26 +174,7 @@ impl AppState {
                         self.close_command_palette();
                         self.request_document_action(DocumentAction::NewFromTemplate {
                             document,
-                            source_assets: Some(assets_dir),
-                        });
-                    }
-                    Err(error) => self.command_palette.status = Some(error),
-                }
-            }
-            TemplateRowKind::Shared(slug) => {
-                let slug = slug.clone();
-                let Some(project) = self.shared_project() else {
-                    self.command_palette.status = Some(
-                        "No project for shared templates: open a drawing in a project’s .crtalo/drawings folder first".into(),
-                    );
-                    return;
-                };
-                match super::templates::shared::load_shared(&project, &slug) {
-                    Ok(loaded) => {
-                        self.close_command_palette();
-                        self.request_document_action(DocumentAction::NewFromTemplate {
-                            document: loaded.document,
-                            source_assets: Some(loaded.assets_dir),
+                            source_assets: assets_dir,
                         });
                     }
                     Err(error) => self.command_palette.status = Some(error),
@@ -255,7 +183,7 @@ impl AppState {
         }
     }
 
-    /// `Alt+E` in Templates mode: opens the selected My or Shared template's board for editing.
+    /// `Alt+E` in Templates mode: opens the selected My template's board for editing.
     pub fn edit_selected_template(&mut self) {
         let Some(row) = self.selected_template_row() else {
             return;
@@ -270,21 +198,6 @@ impl AppState {
                 let slug = slug.clone();
                 match self.user_template_board_path(&slug) {
                     Ok(path) => self.open_template_board(path, "Opened the template board".into()),
-                    Err(error) => self.command_palette.status = Some(error),
-                }
-            }
-            TemplateRowKind::Shared(slug) => {
-                let slug = slug.clone();
-                let Some(project) = self.shared_project() else {
-                    self.command_palette.status = Some(
-                        "No project for shared templates: open a drawing in a project’s .crtalo/drawings folder first".into(),
-                    );
-                    return;
-                };
-                match super::templates::shared::shared_board_path(&project, &slug) {
-                    Ok(path) => {
-                        self.open_template_board(path, "Opened the project template board".into())
-                    }
                     Err(error) => self.command_palette.status = Some(error),
                 }
             }
@@ -323,7 +236,8 @@ impl AppState {
                 let slug = slug.clone();
                 match self.load_user_template(&slug) {
                     Ok((doc, name, assets_dir)) => {
-                        match self.duplicate_user_template_from(&name, doc, Some(&assets_dir)) {
+                        match self.duplicate_user_template_from(&name, doc, assets_dir.as_deref())
+                        {
                             Ok((_, board)) => self.open_template_board(
                                 board,
                                 "Copied the template: its board is open. Change it, then click Save template.".into(),
@@ -331,29 +245,6 @@ impl AppState {
                             Err(error) => self.command_palette.status = Some(error),
                         }
                     }
-                    Err(error) => self.command_palette.status = Some(error),
-                }
-            }
-            TemplateRowKind::Shared(slug) => {
-                let slug = slug.clone();
-                let Some(project) = self.shared_project() else {
-                    self.command_palette.status = Some(
-                        "No project for shared templates: open a drawing in a project’s .crtalo/drawings folder first".into(),
-                    );
-                    return;
-                };
-                match super::templates::shared::load_shared(&project, &slug) {
-                    Ok(loaded) => match self.duplicate_user_template_from(
-                        &loaded.name,
-                        loaded.document,
-                        Some(&loaded.assets_dir),
-                    ) {
-                        Ok((_, board)) => self.open_template_board(
-                            board,
-                            "Copied the template to My templates: its board is open.".into(),
-                        ),
-                        Err(error) => self.command_palette.status = Some(error),
-                    },
                     Err(error) => self.command_palette.status = Some(error),
                 }
             }
@@ -370,13 +261,6 @@ impl AppState {
             TemplateRowKind::Builtin(_) => {
                 self.command_palette.status =
                     Some("Built-in templates cannot be deleted".into());
-                return;
-            }
-            TemplateRowKind::Shared(_) => {
-                self.command_palette.status = Some(
-                    "Project templates live in .crtalo/templates — remove the file from the project if needed"
-                        .into(),
-                );
                 return;
             }
             TemplateRowKind::New => {
@@ -426,36 +310,17 @@ impl AppState {
                     Some("Pick a template, then press Alt+E to open its board".into());
             }
             TemplateCommand::Duplicate => {
-                if let Some((slug, _, is_shared)) = self.template_bar.board.clone() {
-                    if is_shared {
-                        if let Some(project) = self.shared_project()
-                            && let Ok(loaded) =
-                                super::templates::shared::load_shared(&project, &slug)
-                        {
-                            match self.duplicate_user_template_from(
-                                &loaded.name,
-                                loaded.document,
-                                Some(&loaded.assets_dir),
-                            ) {
-                                Ok((_, board)) => self.open_template_board(
-                                    board,
-                                    "Copied the template to My templates: its board is open."
-                                        .into(),
-                                ),
-                                Err(error) => self.status = error,
-                            }
-                            return;
-                        }
-                    } else if let Ok((doc, name, assets_dir)) = self.load_user_template(&slug) {
-                        match self.duplicate_user_template_from(&name, doc, Some(&assets_dir)) {
-                            Ok((_, board)) => self.open_template_board(
-                                board,
-                                "Copied the template: its board is open. Change it, then click Save template.".into(),
-                            ),
-                            Err(error) => self.status = error,
-                        }
-                        return;
+                if let Some((slug, _)) = self.template_bar.board.clone()
+                    && let Ok((doc, name, assets_dir)) = self.load_user_template(&slug)
+                {
+                    match self.duplicate_user_template_from(&name, doc, assets_dir.as_deref()) {
+                        Ok((_, board)) => self.open_template_board(
+                            board,
+                            "Copied the template: its board is open. Change it, then click Save template.".into(),
+                        ),
+                        Err(error) => self.status = error,
                     }
+                    return;
                 }
                 self.open_templates_mode();
                 self.command_palette.status =
@@ -469,45 +334,38 @@ impl AppState {
         }
     }
 
-    /// Whether any user or shared template exists for Edit/Delete availability.
+    /// Whether any user template exists for Edit/Delete availability.
     pub(crate) fn has_editable_template(&self) -> bool {
-        !self.user_templates.is_empty() || !self.command_palette.shared_templates.is_empty()
+        !self.user_templates.is_empty()
     }
 
-    /// Save template button on the template board bar: validates shared templates, saves the file,
-    /// and refreshes the template list once the save lands.
+    /// Save template button on the template board bar: saves the file and refreshes
+    /// `meta.json`'s `name` + the template list once the save lands.
     pub fn save_template_board(&mut self) {
-        let Some((slug, _, is_shared)) = self.template_bar.board.clone() else {
+        let Some((slug, _)) = self.template_bar.board.clone() else {
             return;
         };
-        if is_shared
-            && let Err(error) =
-                super::templates::shared::validate_shared_document(&self.store.document)
-        {
-            self.template_bar.status = Some(error);
-            return;
-        }
         self.store.document.embed_assets = true;
         self.template_bar.status = Some("Saving…".into());
-        self.template_bar.pending = Some((slug, is_shared, self.error.clone()));
+        self.template_bar.pending = Some((slug, self.error.clone()));
         self.save_drawing();
     }
 
     /// Once per frame: keeps the template board cache in step with the active tab's file.
     pub(crate) fn poll_template_board(&mut self) -> bool {
         let mut changed = self.sync_template_board();
-        if let Some((_, is_shared, before)) = self.template_bar.pending.clone() {
+        if let Some((slug, before)) = self.template_bar.pending.clone() {
             if self.error != before && self.error.is_some() {
                 self.template_bar.pending = None;
                 self.template_bar.status = self.error.clone();
                 changed = true;
             } else if !self.saving {
                 self.template_bar.pending = None;
-                if is_shared {
-                    self.refresh_shared_templates();
-                } else {
-                    self.refresh_user_templates();
+                let title = self.store.document.meta.title.trim();
+                if self.template_dir.is_none() && !title.is_empty() {
+                    let _ = crate::templates::update_meta_name(&slug, title);
                 }
+                self.refresh_user_templates();
                 // Keep the bar's displayed title in sync with any title edit on the document.
                 self.refresh_template_bar_title();
                 self.template_bar.status = Some("Saved template".into());
@@ -518,14 +376,14 @@ impl AppState {
     }
 
     fn refresh_template_bar_title(&mut self) {
-        if let Some((slug, _, is_shared)) = &self.template_bar.board {
+        if let Some((slug, _)) = &self.template_bar.board {
             let title = self.store.document.meta.title.trim();
             let name = if title.is_empty() {
                 slug.clone()
             } else {
                 title.to_owned()
             };
-            self.template_bar.board = Some((slug.clone(), name, *is_shared));
+            self.template_bar.board = Some((slug.clone(), name));
         }
     }
 
@@ -537,25 +395,14 @@ impl AppState {
         self.template_bar.status = None;
         self.template_bar.pending = None;
         self.template_bar.board = self.file.as_deref().and_then(|path| {
-            if let Some(slug) = self.slug_of_user_board(path) {
-                let title = self.store.document.meta.title.trim();
-                let name = if title.is_empty() {
-                    slug.clone()
-                } else {
-                    title.to_owned()
-                };
-                Some((slug, name, false))
-            } else if let Some((_, slug)) = super::templates::shared::slug_of_shared_board(path) {
-                let title = self.store.document.meta.title.trim();
-                let name = if title.is_empty() {
-                    slug.clone()
-                } else {
-                    title.to_owned()
-                };
-                Some((slug, name, true))
+            let slug = self.slug_of_user_board(path)?;
+            let title = self.store.document.meta.title.trim();
+            let name = if title.is_empty() {
+                slug.clone()
             } else {
-                None
-            }
+                title.to_owned()
+            };
+            Some((slug, name))
         });
         true
     }

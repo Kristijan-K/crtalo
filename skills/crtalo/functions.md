@@ -52,7 +52,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
-| `script` | service | `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze` | see each function's section | see each function's section |
+| `script` | service | `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze` | see each function's section | see each function's section |
 
 ## canvas: drawing tools
 
@@ -916,6 +916,54 @@ Makes a style the default that Ask AI and agents read when no style is named, ke
 
 ```js
 return crtalo.styles.set_default({ slug: 'example' })
+```
+
+### `crtalo.templates.list`
+
+Lists all templates: built-in starters first, then user templates sorted by name, each with slug, name, builtin, summary, and elements.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs and drawing runs
+- Effect: read
+
+```js
+return crtalo.templates.list()
+```
+
+### `crtalo.templates.create`
+
+Creates a user template (blank, copied from `from`, or snapshotted from an open drawing `from_id`) and opens its board as a drawing to draw on. Answers id, revision, slug, name, board, canvas, and next.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.templates.create({ name: 'Architecture Brief', from: 'flowchart' })
+```
+
+### `crtalo.templates.open`
+
+Opens an existing user template's board as a drawing to edit, with the same answer as crtalo.templates.create. Refuses built-in templates.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+return crtalo.templates.open({ slug: 'example' })
+```
+
+### `crtalo.templates.delete`
+
+Deletes a user template folder. Refuses built-in templates and any template currently held by an active job or editor.
+
+- Arguments: the arguments of the script tool (see tools.md)
+- Works in: service-level runs only: a drawing run refuses it
+- Effect: outside
+
+```js
+const t = crtalo.templates.create({ name: 'To Delete' }); return crtalo.templates.delete({ slug: t.slug })
 ```
 
 ### `crtalo.workspace.begin`

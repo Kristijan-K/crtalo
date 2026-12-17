@@ -491,47 +491,9 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                 palette_query_edit,
             ),
         );
-    match &s.command_palette.shared_project_label {
-        Some(label) => {
-            out = out.child(
-                small(p, format!("{label} (.crtalo/templates)"))
-                    .wrap()
-                    .key("palette-shared-project"),
-            );
-        }
-        None => {
-            out = out.child(
-                small(
-                    p,
-                    "No project here: shared templates need a drawing in <project>/.crtalo/drawings, or a chosen project.",
-                )
-                .wrap()
-                .key("palette-shared-project"),
-            );
-        }
-    }
-    if let Some(error) = &s.command_palette.shared_error {
-        out = out.child(
-            small(p, error.clone())
-                .truncate()
-                .key("palette-shared-error"),
-        );
-    }
-    let shared_dest = s.command_palette.template_dest_shared;
-    let overwriting = s.command_palette.shared_overwrite_slug.is_some();
     if s.command_palette.template_naming {
         out = out
-            .child(
-                small(
-                    p,
-                    if shared_dest {
-                        "Name the new project template. Its blank board opens next in .crtalo/templates:"
-                    } else {
-                        "Name the new template. Its blank board opens next:"
-                    },
-                )
-                .wrap(),
-            )
+            .child(small(p, "Name the new template. Its blank board opens next:").wrap())
             .child(
                 row()
                     .key("palette-template-naming")
@@ -547,52 +509,14 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                         palette_template_name_edit,
                     ))
                     .child(
-                        button(
-                            p,
-                            if shared_dest && overwriting {
-                                "Replace project template"
-                            } else {
-                                "Create template"
-                            },
-                            true,
-                        )
-                        .key("palette-template-create")
-                        .on_press(|s: &mut AppState| s.confirm_new_template_board()),
-                    ),
-            )
-            .child(
-                row()
-                    .key("palette-template-destination-row")
-                    .w_full()
-                    .gap(8.0)
-                    .items_center()
-                    .child(
-                        button(
-                            p,
-                            if shared_dest {
-                                "Save to: Project (Alt+S)"
-                            } else {
-                                "Save to: My templates (Alt+S)"
-                            },
-                            false,
-                        )
-                        .key("palette-template-destination")
-                        .on_press(|s: &mut AppState| s.toggle_template_destination()),
+                        button(p, "Create template", true)
+                            .key("palette-template-create")
+                            .on_press(|s: &mut AppState| s.confirm_new_template_board()),
                     ),
             );
     } else if s.command_palette.save_template_armed {
         out = out
-            .child(
-                small(
-                    p,
-                    if shared_dest {
-                        "Save the selection (or the whole drawing) to the project library. Anyone with this project can read that file:"
-                    } else {
-                        "Save the selection (or the whole drawing) as your template:"
-                    },
-                )
-                .wrap(),
-            )
+            .child(small(p, "Save the selection (or the whole drawing) as your template:").wrap())
             .child(
                 row()
                     .w_full()
@@ -607,35 +531,10 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                         palette_template_name_edit,
                     ))
                     .child(
-                        button(
-                            p,
-                            if shared_dest && overwriting {
-                                "Replace project template"
-                            } else if shared_dest {
-                                "Save to project"
-                            } else {
-                                "Save template"
-                            },
-                            true,
-                        )
-                        .key("palette-template-save")
-                        .on_press(|s: &mut AppState| s.confirm_save_template()),
+                        button(p, "Save template", true)
+                            .key("palette-template-save")
+                            .on_press(|s: &mut AppState| s.confirm_save_template()),
                     ),
-            )
-            .child(
-                row().key("palette-template-destination-row").w_full().gap(8.0).items_center().child(
-                    button(
-                        p,
-                        if shared_dest {
-                            "Save to: Project (Alt+S)"
-                        } else {
-                            "Save to: My templates (Alt+S)"
-                        },
-                        false,
-                    )
-                    .key("palette-template-destination")
-                    .on_press(|s: &mut AppState| s.toggle_template_destination()),
-                ),
             );
     } else {
         out = out.child(
@@ -648,38 +547,16 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                         .on_press(|s: &mut AppState| s.open_save_template_mode()),
                 )
                 .child(
-                    button(p, "Save selection to project…", false)
-                        .key("palette-template-save-shared-open")
-                        .on_press(|s: &mut AppState| s.open_save_shared_template_mode()),
-                ),
-        );
-    }
-    let copy_label = match rows.get(selected).map(|r| &r.kind) {
-        Some(TemplateRowKind::User(_)) => "Copy to project (Alt+C)",
-        Some(TemplateRowKind::Shared(_)) => "Copy to My templates (Alt+C)",
-        _ => "Copy template… (Alt+C)",
-    };
-    out = out
-        .child(
-            row()
-                .key("palette-template-copy-row")
-                .w_full()
-                .gap(8.0)
-                .child(
                     button(p, "New drawing from template (Alt+N)", false)
                         .key("palette-template-new-drawing")
                         .on_press(|s: &mut AppState| s.new_drawing_from_selected_template()),
-                )
-                .child(
-                    button(p, copy_label, false)
-                        .key("palette-template-copy")
-                        .on_press(|s: &mut AppState| s.copy_selected_template()),
                 ),
-        )
-        .child(small(
-            p,
-            "Enter insert · Alt+N new drawing · Alt+E edit board · Alt+D duplicate · Alt+C copy · Alt+Delete twice to delete",
-        ));
+        );
+    }
+    out = out.child(small(
+        p,
+        "Enter insert · Alt+N new drawing · Alt+E edit board · Alt+D duplicate · Alt+Delete twice to delete",
+    ));
     out.child(list_box(h, p, to - from, 52.0, body).key("palette-templates-list"))
 }
 
@@ -812,8 +689,6 @@ fn palette_replace_edit(s: &mut AppState) -> &mut TextEdit {
 }
 
 fn palette_template_name_edit(s: &mut AppState) -> &mut TextEdit {
-    // A new name is a new destination: a replace armed for the old name is off.
-    s.command_palette.shared_overwrite_slug = None;
     &mut s.command_palette.template_name
 }
 
@@ -1155,82 +1030,6 @@ mod tests {
             "existing recents are offered"
         );
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn templates_show_the_project_library_and_the_destination_toggle() {
-        let root = std::env::temp_dir().join(format!(
-            "crtalo-palette-view-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let project = root.join("proj");
-        std::fs::create_dir_all(project.join(".crtalo").join("drawings")).unwrap();
-        crate::app::templates::shared::save_shared(
-            &project,
-            "Team starter",
-            vec![rect_at("a", 0.0, 0.0)],
-            &crate::assets::Assets::untitled(),
-            false,
-        )
-        .expect("shared template seeded");
-        let mut s = state();
-        let mine = root.join("mine");
-        std::fs::create_dir_all(&mine).unwrap();
-        s.template_dir = Some(mine);
-        s.file = Some(
-            project
-                .join(".crtalo")
-                .join("drawings")
-                .join("demo.rune-canvas.json"),
-        );
-        let mut rt = rt_sized(s, 920.0, 700.0);
-        rt.update(|s, _| s.open_templates_mode());
-        rt.frame(0.02);
-        assert!(has(&rt, "palette-template-save-shared-open"));
-        assert!(has(&rt, "palette-template-copy"));
-        rt.update(|s, _| s.command_palette.selected = 8);
-        rt.frame(0.02);
-        assert!(
-            has(&rt, "palette-template-8"),
-            "the shared row follows the eight built-ins (no mine templates here)"
-        );
-
-        click(&mut rt, "palette-template-save-shared-open");
-        assert!(rt.state.command_palette.template_dest_shared);
-        assert!(has(&rt, "palette-template-destination"));
-        assert!(has(&rt, "palette-template-save"));
-        click(&mut rt, "palette-template-destination");
-        assert!(
-            !rt.state.command_palette.template_dest_shared,
-            "the toggle button switches the destination back"
-        );
-        let _ = std::fs::remove_dir_all(&root);
-
-        // The same library fits a narrow window: the card stays inside it.
-        let root = std::env::temp_dir().join(format!(
-            "crtalo-palette-view-small-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let project = root.join("proj");
-        std::fs::create_dir_all(project.join(".crtalo").join("drawings")).unwrap();
-        let mut s = state();
-        s.template_dir = Some(root.join("mine"));
-        s.file = Some(
-            project
-                .join(".crtalo")
-                .join("drawings")
-                .join("demo.rune-canvas.json"),
-        );
-        let mut rt = rt_sized(s, 900.0, 620.0);
-        rt.update(|s, _| s.open_save_shared_template_mode());
-        rt.frame(0.02);
-        assert!(has(&rt, "palette-template-destination"));
-        let [x, _, dw, _] = rect_of(&rt, "palette-dialog");
-        assert!(
-            x >= 0.0 && x + dw <= 900.0,
-            "dialog inside the smallest window: {x} + {dw}"
-        );
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

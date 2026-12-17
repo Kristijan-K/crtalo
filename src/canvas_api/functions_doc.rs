@@ -327,6 +327,19 @@ const EXAMPLES: &[(&str, &str)] = &[
         "crtalo.styles.open",
         "return crtalo.styles.open({ slug: 'example' })",
     ),
+    ("crtalo.templates.list", "return crtalo.templates.list()"),
+    (
+        "crtalo.templates.create",
+        "return crtalo.templates.create({ name: 'Architecture Brief', from: 'flowchart' })",
+    ),
+    (
+        "crtalo.templates.open",
+        "return crtalo.templates.open({ slug: 'example' })",
+    ),
+    (
+        "crtalo.templates.delete",
+        "const t = crtalo.templates.create({ name: 'To Delete' }); return crtalo.templates.delete({ slug: t.slug })",
+    ),
     (
         "crtalo.workspace.begin",
         "const d = crtalo.open({ title: 'Workspace', size: [800, 600] }); return crtalo.workspace.begin({ id: d.id, region: [0, 0, 400, 300] })",

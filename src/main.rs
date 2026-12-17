@@ -58,6 +58,8 @@ mod stamps;
 // the style board window (section 5) call the rest, so it is unused by the binary until they land.
 #[allow(dead_code)]
 mod styles;
+#[allow(dead_code)]
+mod templates;
 mod svg_colors;
 mod tablet;
 #[cfg(test)]

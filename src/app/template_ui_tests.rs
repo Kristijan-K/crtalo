@@ -76,11 +76,7 @@ fn new_template_creates_blank_board_opens_tab_and_skips_recents() {
     assert!(s.poll_template_board());
     assert_eq!(
         s.template_bar.board,
-        Some((
-            "wireframe-starter".into(),
-            "Wireframe Starter".into(),
-            false
-        ))
+        Some(("wireframe-starter".into(), "Wireframe Starter".into()))
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -160,7 +156,7 @@ fn alt_e_alt_d_and_alt_delete_manage_templates() {
     assert!(s.poll_template_board());
     assert_eq!(
         s.template_bar.board,
-        Some(("flowchart-copy".into(), "Flowchart copy".into(), false))
+        Some(("flowchart-copy".into(), "Flowchart copy".into()))
     );
 
     // Trying to delete the currently open template board is refused on the second press.

@@ -10,7 +10,7 @@
 use super::super::Service;
 use super::dispatch::{drawing_call, session};
 use super::persistence::{failure, result};
-use super::{service_jobs, service_recipes, service_styles};
+use super::{service_jobs, service_recipes, service_styles, service_templates};
 use crate::canvas_api::registry::SessionKind;
 use crate::canvas_api::script_service;
 use crate::canvas_api::{
@@ -143,6 +143,10 @@ fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, 
         "styles.create" => return service_styles::create(s, args, client),
         "styles.open" => return service_styles::open(s, args, client),
         "styles.set_default" => return service_styles::set_default(args),
+        "templates.list" => return script_service::templates_list(args),
+        "templates.create" => return service_templates::create(s, args, client),
+        "templates.open" => return service_templates::open(s, args, client),
+        "templates.delete" => return service_templates::delete(s, args),
         "jobs.script" => return service_jobs::script(s, args, client),
         "jobs.cancel" => return service_jobs::cancel(s, args, client),
         "jobs.list" => return service_jobs::list(s, args),
@@ -168,6 +172,9 @@ fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, 
 /// checked before anything opens, so an unknown one is refused with the list and nothing is made. Nothing is stored
 /// on the drawing: the answer says how the program reads the style, and the agent reads it with crtalo.style.
 fn open(s: &Service, args: &Value, client: &str) -> Result<Value, String> {
+    if let Some(template) = args.get("template").filter(|value| !value.is_null()) {
+        return service_templates::open_from_template(s, args, template, client);
+    }
     let Some(style) = args.get("style").filter(|value| !value.is_null()) else {
         return script_service::payload(result(session(s, SessionKind::Open, args, client)));
     };
