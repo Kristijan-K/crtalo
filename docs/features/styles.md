@@ -16,7 +16,7 @@ Ask AI and agents read the **default style** when a request names no style. It i
 
 Over MCP, `return crtalo.styles.set_default({slug: 'blueprint'})` does the same and answers `{default, name}`. It writes to the styles folder, so it is refused inside a drawing run. An agent should call it only when the person asks to make a style their default. `{slug: 'default'}` puts the built-in back.
 
-The choice is kept in `settings.json` in the styles folder, as `{"default": "blueprint"}`. Deleting the default style resets the default to Default, and a default that no longer exists is ignored. A symlinked `settings.json` is refused, as the other style files are.
+The choice is kept in `settings.json` in the styles folder, as `{"default": "blueprint"}`. Deleting the default style resets the default to Default, and a default that no longer exists is ignored. A symlinked `settings.json` is refused, as the other style files are. A style must be compiled before it can be the default: Alt+S and `set_default` refuse one with no `style.md` ("<name> isn't compiled yet. Save & compile its board first."), and if a default's `style.md` is deleted by hand, Crtalo uses Default until it is compiled again.
 
 ## Making a style
 

@@ -476,6 +476,7 @@ fn the_default_is_the_built_in_style_until_a_person_sets_another() {
     let _folder = test_folder("default-slug");
     assert_eq!(default_slug(), DEFAULT);
     create("Blueprint", None).unwrap();
+    compile("blueprint").unwrap();
     set_default("blueprint").unwrap();
     assert_eq!(default_slug(), "blueprint");
     assert!(
@@ -518,6 +519,7 @@ fn set_default_refuses_an_unknown_slug_with_the_list_and_writes_nothing() {
 fn a_default_that_no_longer_exists_falls_back_and_delete_resets_the_default() {
     let _folder = test_folder("default-gone");
     create("Blueprint", None).unwrap();
+    compile("blueprint").unwrap();
     set_default("blueprint").unwrap();
     fs::write(settings_path(), br#"{"default": "ghost"}"#).unwrap();
     assert_eq!(
@@ -540,6 +542,7 @@ fn a_default_that_no_longer_exists_falls_back_and_delete_resets_the_default() {
 fn a_symlinked_settings_file_is_never_read_or_written() {
     let folder = test_folder("default-link");
     create("Blueprint", None).unwrap();
+    compile("blueprint").unwrap();
     let target = folder.dir.join("elsewhere.json");
     fs::write(&target, br#"{"default": "blueprint"}"#).unwrap();
     std::os::unix::fs::symlink(&target, settings_path()).unwrap();
@@ -557,4 +560,26 @@ fn a_symlinked_settings_file_is_never_read_or_written() {
         br#"{"default": "blueprint"}"#,
         "the target is untouched"
     );
+}
+
+#[test]
+fn set_default_refuses_a_style_that_is_not_compiled_and_a_deleted_style_md_falls_back() {
+    let _folder = test_folder("default-compiled");
+    create("Blueprint", None).unwrap();
+    let error = set_default("blueprint").unwrap_err();
+    assert_eq!(
+        error,
+        "Blueprint isn't compiled yet. Save & compile its board first."
+    );
+    assert!(!settings_path().exists(), "nothing is written");
+    compile("blueprint").unwrap();
+    set_default("blueprint").unwrap();
+    assert_eq!(default_slug(), "blueprint");
+    fs::remove_file(folder_of("blueprint").join(STYLE_FILE)).unwrap();
+    assert_eq!(
+        default_slug(),
+        DEFAULT,
+        "a default without a readable style.md is not used"
+    );
+    assert!(read(DEFAULT).unwrap().builtin);
 }

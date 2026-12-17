@@ -339,7 +339,7 @@ const MAX_SETTINGS_BYTES: u64 = 4 * 1024;
 /// person's style), else `default`. Ask AI and agents read it when no style is named.
 pub fn default_slug() -> String {
     stored_default()
-        .filter(|slug| exists(slug))
+        .filter(|slug| usable(slug))
         .unwrap_or_else(|| DEFAULT.to_owned())
 }
 
@@ -349,7 +349,14 @@ pub fn set_default(slug: &str) -> Result<(), String> {
     if slug == DEFAULT {
         return clear_settings();
     }
-    name_of(slug)?;
+    let name = name_of(slug)?;
+    let compiled =
+        plain_folder(&styles_dir(), slug).is_some_and(|folder| read_markdown(&folder).is_some());
+    if !compiled {
+        return Err(format!(
+            "{name} isn't compiled yet. Save & compile its board first."
+        ));
+    }
     let path = settings_path();
     check_settings_file(&path)?;
     let bytes = serde_json::to_vec_pretty(&json!({"default": slug})).map_err(|e| e.to_string())?;
@@ -383,13 +390,12 @@ fn stored_default() -> Option<String> {
     value.get("default")?.as_str().map(str::to_owned)
 }
 
-/// Whether a slug names a style that exists: the built-in one, or a person's style with its meta.json. It makes no
-/// error text, so `list` can call it.
-fn exists(slug: &str) -> bool {
+/// Whether a slug can be the default: the built-in one, or a person's style with its meta.json and a readable
+/// style.md. It makes no error text, so `default_slug` can call it.
+fn usable(slug: &str) -> bool {
     slug == DEFAULT
         || plain_folder(&styles_dir(), slug)
-            .and_then(|folder| read_meta(&folder))
-            .is_some()
+            .is_some_and(|folder| read_meta(&folder).is_some() && read_markdown(&folder).is_some())
 }
 
 /// Removes settings.json, so the default is the built-in style again.

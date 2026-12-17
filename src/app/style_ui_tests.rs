@@ -167,6 +167,7 @@ fn default_cannot_be_deleted() {
 fn the_board_bar_state_is_set_only_for_a_style_board_path() {
     let _folder = test_folder("bar");
     let (_, board) = styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
     let mut s = state();
     s.file = Some(std::env::temp_dir().join("elsewhere.rune-canvas.json"));
     s.poll_style_board();
@@ -198,6 +199,7 @@ impl Forward for Answers {
 fn without_the_service_the_rules_pass_runs_here_and_says_the_ai_pass_needs_it() {
     let _folder = test_folder("fallback");
     styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
     let status = compile_outcome(Some(&NotRunning), "ink");
     assert_eq!(
         status,
@@ -242,6 +244,7 @@ fn a_service_answer_names_the_pass_it_ran_and_a_failed_call_is_not_an_answer() {
 fn a_palette_style_preselects_it_in_ask_ai_and_a_new_ask_resets_to_default() {
     let _folder = test_folder("ask");
     styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
     let mut s = state();
     s.open_styles_mode();
     select_style(&mut s, "ink");
@@ -277,6 +280,7 @@ fn duplicating_default_names_the_copy_after_it() {
 fn alt_s_makes_the_selected_style_the_default_and_the_row_says_so() {
     let _folder = test_folder("alt-s");
     styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
     let mut s = state();
     s.open_styles_mode();
     select_style(&mut s, "ink");
@@ -309,6 +313,7 @@ fn alt_s_makes_the_selected_style_the_default_and_the_row_says_so() {
 fn alt_s_on_the_built_in_default_puts_it_back() {
     let _folder = test_folder("alt-s-back");
     styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
     styles::set_default("ink").unwrap();
     let mut s = state();
     s.open_styles_mode();
@@ -329,6 +334,7 @@ fn alt_s_on_the_built_in_default_puts_it_back() {
 fn ask_ai_opens_on_the_chosen_default_and_its_prompt_line_names_it() {
     let _folder = test_folder("ask-default");
     styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
     styles::set_default("ink").unwrap();
     let mut s = state();
     s.show_prompt();
@@ -359,4 +365,19 @@ fn ask_ai_opens_on_the_chosen_default_and_its_prompt_line_names_it() {
         Some("default"),
         "a palette Enter preselects its row"
     );
+}
+
+#[test]
+fn alt_s_on_a_style_not_yet_compiled_says_so_and_changes_nothing() {
+    let _folder = test_folder("alt-s-uncompiled");
+    styles::create("Ink", None).expect("created");
+    let mut s = state();
+    s.open_styles_mode();
+    select_style(&mut s, "ink");
+    assert!(press(&mut s, with_mods(Key::Command('s'), false, true)));
+    assert_eq!(
+        s.command_palette.status.as_deref(),
+        Some("Ink isn't compiled yet. Save & compile its board first.")
+    );
+    assert_eq!(styles::default_slug(), styles::DEFAULT);
 }

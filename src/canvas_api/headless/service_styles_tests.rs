@@ -617,3 +617,30 @@ fn set_default_is_refused_in_a_drawing_run_and_changes_nothing() {
     });
     assert_eq!(styles::default_slug(), "default");
 }
+
+#[test]
+fn an_uncompiled_default_is_refused_and_a_deleted_style_md_falls_back_on_both_engines() {
+    let folder = styles::test_folder("service-default-compiled");
+    let s = service_in(&folder.dir.join("service"));
+    styles::create("Ink", None).unwrap();
+    on_each_engine(|engine| {
+        let refused = failed(&s, "return crtalo.styles.set_default({slug: 'ink'})");
+        assert!(
+            refused.contains("Ink isn't compiled yet. Save & compile its board first."),
+            "{engine}: {refused}"
+        );
+        styles::compile("ink").unwrap();
+        value_of(&s, "return crtalo.styles.set_default({slug: 'ink'})");
+        assert_eq!(
+            value_of(&s, "return crtalo.style().slug"),
+            "ink",
+            "{engine}"
+        );
+        // A style.md deleted by hand: the stored default falls back, so crtalo.style() still answers.
+        std::fs::remove_file(styles::folder_of("ink").join("style.md")).unwrap();
+        let fallback = value_of(&s, "return crtalo.style()");
+        assert_eq!(fallback["slug"], "default", "{engine}: {fallback}");
+        assert_eq!(fallback["is_default"], json!(true), "{engine}: {fallback}");
+    });
+    assert_eq!(styles::default_slug(), "default");
+}
