@@ -14,6 +14,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - Keep several drawings in one window. Open another with **+**, switch with the drawing pills or **Ctrl+Tab** (**Ctrl+Shift+Tab** goes back), or jump to the first nine with **Ctrl+1** through **Ctrl+9**. The **Open images** sidebar beside **File** lists every drawing with cached previews. Only the active canvas renders; each drawing keeps its own view and undo history.
 - **Ctrl+W** closes the active drawing. A dot marks unsaved changes, and closing prompts you to **Save**, **Discard** or **Cancel**.
+- The welcome tour and **Open & save files** tutorial now introduce switching drawings by number, pill, thumbnail and keyboard. **Guide me** highlights the live controls, and the README, feature guide, getting-started guide and keyboard reference document the workflow.
 
 ### Changed
 

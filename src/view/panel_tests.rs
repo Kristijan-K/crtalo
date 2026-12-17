@@ -200,6 +200,15 @@ fn the_image_drawer_reserves_canvas_space_and_keeps_its_controls_clear() {
         }
         click(&mut rt, "images-toggle");
         let drawer = rect_of(&rt, "images-panel");
+        assert!(!overlaps(
+            rect_of(&rt, "image-close-1"),
+            rect_of(&rt, "image-open-footer")
+        ));
+        if w == 420. {
+            rt.update(|s, _| s.minimap_visible = Some(true));
+            rt.frame(0.01);
+            assert!(!rt.state.minimap_is_shown(h));
+        }
         assert!(inside(drawer, [0., 0., w, h]));
         for key in ["chrome-brand", "chrome-toolbar", "chrome-navigation"] {
             assert!(

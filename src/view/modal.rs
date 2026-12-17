@@ -476,7 +476,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .child(title(p, "Save before closing?"))
                 .child(small(
                     p,
-                    &format!("Discarding loses unsaved changes to {}.", s.image_title(s.active_image())),
+                    format!("Discarding loses unsaved changes to {}.", s.image_title(s.active_image())),
                 ));
             if let Some(error) = &s.error {
                 body = body.child(text(error.clone()).wrap().font(type_::LABEL).color(p.ink));

@@ -137,7 +137,35 @@ pub(super) fn tour(
     };
     // The sidebar is optional. Follow it if the reader opens it, without changing
     // their workspace. Use the bar while a conditional control is still laying out.
-    let mut spotlights = spotlight_rects(step.targets, cx);
+    // The first pill can have scrolled out of the sliding strip. Point at the
+    // real active pill, and use only visible drawer rows, never clipped content.
+    let active = format!("image-pill-{}", s.active_image() + 1);
+    let mut spotlights = match step.targets {
+        ["image-pill-1"] => spotlight_rects(&[&active], cx),
+        ["image-row-1", ..] | ["image-close-1", ..] => {
+            let close = step.targets[0] == "image-close-1";
+            let mut target = None;
+            if s.images_open
+                && h >= 500.
+                && let Some([_, top, _, height]) = cx.window_layout("images-scroll")
+            {
+                let prefix = if close { "image-close" } else { "image-row" };
+                target = (1..=s.image_count())
+                    .map(|n| format!("{prefix}-{n}"))
+                    .find(|key| {
+                        cx.window_layout(key)
+                            .is_some_and(|[_, y, _, rh]| y >= top && y + rh <= top + height)
+                    });
+            }
+            let fallback = if close {
+                active.as_str()
+            } else {
+                "images-toggle"
+            };
+            spotlight_rects(&[target.as_deref().unwrap_or(fallback)], cx)
+        }
+        _ => spotlight_rects(step.targets, cx),
+    };
     if spotlights.is_empty() && step.targets.iter().any(|key| key.starts_with("image")) {
         spotlights = spotlight_rects(&["chrome-brand"], cx);
     }

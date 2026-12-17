@@ -153,7 +153,11 @@ impl AppState {
             .get_or_insert_with(|| Arc::new(Assets::untitled().with_waker_of(&self.assets)))
             .clone();
         let (_, store, source) = self.image_data(i);
-        let document = store.document.clone();
+        // The editor already materialised the images. The snapshot renderer
+        // reads them via --assets; do not encode them again for a tiny preview.
+        let mut document = store.document.clone();
+        document.embed_assets = false;
+        document.embedded_assets.clear();
         let folder = source.folder().to_owned();
         let dark = self.dark.get();
         let waker = self.waker.clone();
@@ -172,7 +176,10 @@ impl AppState {
                         let _ = job.thumb.set(name);
                         THUMB_READY
                     }
-                    Err(_) => THUMB_NONE,
+                    Err(e) => {
+                        eprintln!("Crtalo: could not render an open-image preview: {e}");
+                        THUMB_NONE
+                    }
                 };
                 job.state.store(state, Ordering::Release);
                 crate::ai::wake(&waker);

@@ -46,7 +46,7 @@ Read these in order for a quick start:
 
 Draw a mark, move around, undo, and find every shortcut.
 
-1. Press Ctrl+N for a blank canvas, or Ctrl+O to open a drawing.
+1. Press Ctrl+N for a blank canvas, or click + beside File to open another drawing.
 2. Press P and drag to draw; Space+drag pans and Ctrl+scroll zooms.
 3. Press Ctrl+Z to undo any edit, including an AI run.
 4. Press ? for every shortcut, or F5 to present the drawing.
@@ -59,12 +59,16 @@ Draw a mark, move around, undo, and find every shortcut.
 
 Open recent files, save safely, and keep images with the drawing.
 
-1. Press Ctrl+O to open, Ctrl+S to save, or Ctrl+N for a new drawing.
-2. Recent drawings show as preview cards; type to filter, then press Enter.
-3. Ctrl+Shift+S saves under a new name and never overwrites another file.
-4. Save As and exports always need a fresh path to write.
+Choose **Guide me** to highlight the controls in the editor.
 
-**Keywords:** file, open, save, save as, recent, new, dialog, folder, Ctrl+S
+1. Click + beside File or press Ctrl+O. Pick a recent drawing or browse for another.
+2. Click a numbered pill or press Ctrl+1–9. The active drawing’s name appears below.
+3. Cycle with Ctrl+Tab or Ctrl+Shift+Tab. Each drawing keeps its edits, undo history and zoom.
+4. Toggle Open images beside File to switch by thumbnail. A dot marks unsaved edits.
+5. Ctrl+S saves the active drawing. Ctrl+Shift+S saves under a new name.
+6. Close with × in the sidebar or Ctrl+W. For unsaved edits, choose Save, Discard or Cancel.
+
+**Keywords:** file, open, save, save as, recent, new, dialog, folder, Ctrl+S, open images, multiple drawings, sidebar, pills, switch, unsaved, Ctrl+Tab, Ctrl+W
 
 ### Window themes
 

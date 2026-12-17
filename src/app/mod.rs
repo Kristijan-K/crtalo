@@ -983,6 +983,10 @@ impl AppState {
         {
             return false;
         }
+        // At minimum width the map would cover the drawer's close buttons.
+        if self.images_open && self.canvas_size[0] < 500.0 {
+            return false;
+        }
         if h < 520.0 && (self.layers_panel || self.ai_panel.open) {
             return false;
         }

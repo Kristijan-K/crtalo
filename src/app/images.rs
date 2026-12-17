@@ -25,6 +25,11 @@ macro_rules! parked_fields {
         impl Parked {
             fn exchange(&mut self, s: &mut AppState) {
                 $(std::mem::swap(&mut self.$name, &mut s.$name);)*
+                // Only the copy and its deadline travel with a drawing. The
+                // startup offer and close-request handshake belong to the window.
+                std::mem::swap(&mut self.recovery.offer, &mut s.recovery.offer);
+                std::mem::swap(&mut self.recovery.refused_close, &mut s.recovery.refused_close);
+                std::mem::swap(&mut self.recovery.kept_for_close, &mut s.recovery.kept_for_close);
             }
         }
     };
@@ -54,6 +59,8 @@ parked_fields! {
     prompt: rune::TextEdit,
     automation: super::AutomationState,
     inspect: super::inspect::InspectState,
+    scene_notes_edit: Option<(String, rune::TextEdit)>,
+    renaming: Option<(String, rune::TextEdit)>,
     status: String,
     error: Option<String>,
 }
@@ -115,6 +122,8 @@ impl Parked {
             prompt: Default::default(),
             automation: Default::default(),
             inspect: Default::default(),
+            scene_notes_edit: None,
+            renaming: None,
         })
     }
 }
@@ -147,7 +156,7 @@ impl AppState {
         (store.identity(), store, assets)
     }
 
-    fn image_path(&self, index: usize) -> Option<&Path> {
+    pub(crate) fn image_path(&self, index: usize) -> Option<&Path> {
         match self.parked_image(index) {
             Some(image) => image.file.as_deref(),
             None => self.file.as_deref(),
@@ -191,7 +200,11 @@ impl AppState {
 
     fn can_change_image(&mut self) -> bool {
         self.settle_text();
-        if self.modal != Modal::None || self.gesture.is_some() || self.slideshow.is_some() {
+        if self.modal != Modal::None
+            || self.gesture.is_some()
+            || self.style_drag.is_some()
+            || self.slideshow.is_some()
+        {
             return false;
         }
         // A live writer must never be silently rebound to another document.
@@ -235,6 +248,10 @@ impl AppState {
         self.drop_merge_for_document_action();
         self.forget_workspace_leases();
         self.cancel_connector();
+        self.close_replay();
+        self.close_auto_layout();
+        self.space_pan = None;
+        self.components_panel = Default::default();
         self.jobs.clear();
         self.claims = Default::default();
         self.live = None;
@@ -245,12 +262,10 @@ impl AppState {
         self.paste_choice = None;
         self.popover = None;
         self.context_menu = None;
-        self.scene_notes_edit = None;
         self.scene_suggestions = None;
         self.presentation_preview = None;
         self.presentation_intro_cache.clear();
         self.presentation_motion = None;
-        self.renaming = None;
         self.image_tool = Default::default();
         self.svg_source.get_mut().take();
         self.svg_colour = None;
@@ -277,7 +292,10 @@ impl AppState {
         self.leave_image();
         let mut next = self.images.parked.remove(pos);
         next.exchange(self);
-        self.images.parked.insert(self.images.active, next);
+        // Park the former active drawing at its original logical index,
+        // skipping the newly active slot if it came before it.
+        let old_pos = self.images.active - usize::from(index < self.images.active);
+        self.images.parked.insert(old_pos, next);
         self.images.active = index;
         self.entered_image();
     }

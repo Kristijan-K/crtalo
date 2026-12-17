@@ -241,7 +241,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     // Finish a label before a document command so the visible text is included
-    // in the save, or in the unsaved-changes confirmation for New/Open.
+    // in the save, or retained with its drawing when opening another.
     if s.modal == Modal::Text && matches!(ev.key, Key::Command('s' | 'n' | 'o')) {
         s.finish_text(false);
         if s.modal == Modal::Text {

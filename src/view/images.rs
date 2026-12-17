@@ -29,8 +29,14 @@ pub(super) fn bounds(s: &AppState, w: f32, h: f32, p: &Palette) -> [f32; 4] {
     } else {
         102.0
     };
-    let height = (100.0 + s.image_count() as f32 * row_height(p)).min(h - top - 76.0);
+    let height =
+        (2.0 * bar_height(h) + 2.0 + s.image_count() as f32 * row_height(p)).min(h - top - 76.0);
     [20.0, top, inset(s, w, p) - 10.0, top + height]
+}
+
+// At the minimum window height keep a whole selectable row between the controls.
+fn bar_height(h: f32) -> f32 {
+    if h < 400. { 32. } else { 49. }
 }
 
 fn row_height(p: &Palette) -> f32 {
@@ -195,13 +201,11 @@ pub(super) fn brand(s: &AppState, w: f32, p: &Palette) -> El {
 pub(super) fn sidebar(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let [x, y, right, bottom] = bounds(s, w, h, p);
     let width = right - x;
-    let thumbs = s
-        .recents_path
-        .as_deref()
-        .and_then(|path| path.parent())
-        .map(|dir| s.assets.for_folder(dir.join("thumbnails")));
+    let thumbs = s.image_thumb_assets();
     let mut list = col().w_full();
-    let size = (row_height(p) - 26.).min(width * 0.25);
+    let size = (row_height(p) - 10.).min(width * 0.28);
+    let [tw, th] = crate::app::files::THUMB_PIXELS;
+    let thumb_h = size * th as f32 / tw as f32;
     for i in 0..s.image_count() {
         let n = i + 1;
         let active = i == s.active_image();
@@ -210,10 +214,10 @@ pub(super) fn sidebar(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         let name = s.image_title(i);
         let thumb = match s.image_preview(i) {
             Some(preview) => {
-                super::files::preview_box(preview, thumbs.as_ref(), [size, size], 6., p, false)
+                super::files::preview_box(preview, thumbs, [size, thumb_h], 6., p, false)
             }
             None => el()
-                .size(size, size)
+                .size(size, thumb_h)
                 .radius(6.)
                 .fill(p.panel)
                 .border(1., p.border),
@@ -226,6 +230,8 @@ pub(super) fn sidebar(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     rune::color::hex("#a45500").unwrap()
                 }),
             )
+        } else if s.image_path(i).is_none() {
+            small(p, "New")
         } else {
             small(p, "Saved")
         };
@@ -313,7 +319,7 @@ pub(super) fn sidebar(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .px(8.)
         .child(
             row()
-                .h(49.)
+                .h(bar_height(h))
                 .w_full()
                 .items_center()
                 .px(6.)
@@ -339,7 +345,7 @@ pub(super) fn sidebar(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .child(el().h(1.).w_full().fill(p.border))
         .child(
             control("image-open-footer", "Open image", p)
-                .h(49.)
+                .h(bar_height(h))
                 .w_full()
                 .px(7.)
                 .gap(7.)
