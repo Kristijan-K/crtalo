@@ -96,14 +96,11 @@ Definitions:
 
 ### 3.2 AI pass (headless service only)
 
-`crtalo.styles.compile({slug, ai})` with `ai` true (the default) writes the rules pass first, then starts a
-background job on the service's AI client (the client `prompt_document` in `src/service.rs` uses). The prompt gives
-the agent the board as the document and the rules-pass Markdown, and asks for the finished `style.md` written as
-one Markdown card with element id `style_md`. The job reads that card's Markdown from the returned patch, checks it
-(non-empty, at most 16 KiB) and replaces `style.md`, setting `meta.json` `by: "ai"`. On any failure the rules-pass
-file stays and `meta.json` gets `error`.
+`crtalo.styles.compile({slug, ai})` (`ai` defaults to true) runs the rules pass, answers at once with `ai: "started"` and `job: "style:<slug>"`, and runs the AI pass on a thread (`compile` and `compile_with` in `src/canvas_api/headless/service_styles.rs`). The pass uses the agent `prompt_document` uses: `run_agent` in `src/service.rs`, with the same client and lock. It reads the board (`styles::board_snapshot`) and sends it as the document, with the prompt (`STYLE_PROMPT`) filled with the style's name and the rules-pass Markdown. The agent returns the board with one Markdown card, element id `style_md`.
 
-Without a configured agent, or with `ai: false`, the rules pass is the result.
+The pass takes that card's text and checks it: not empty, at most 16 KiB, and a heading line. It then checks that the board's digest is the one it read, and writes the card as `style.md` with `by: "ai"` (`styles::write_markdown`). Any failure (no card, a bad card, a board changed during the pass, an agent error) keeps the rules-pass file and stores the message in meta.json `error`. The pass sets `compiling_since` in meta.json while it runs, and a success or a failure clears it. A mark older than an hour is ignored, so a crash does not leave a style compiling. A compile that succeeds clears `error`.
+
+One pass runs per style in the process: a second compile answers `ai: "already running"` with the same `job` and starts nothing. `ai: false` answers `ai: "off"` and starts nothing. Tests inject a fake agent (`compile_with`), and the test build's default agent fails at once, so no test calls a real agent.
 
 ## 4. Script functions (service)
 
@@ -112,9 +109,9 @@ All are service functions in `registry::SERVICE_FUNCTIONS`, bound on both engine
 
 | Function | Effect | Answer |
 |---|---|---|
-| `crtalo.styles.list()` | read | `{styles: [{slug, name, builtin, summary, compiled, stale, by}]}`, `default` first, then by name |
+| `crtalo.styles.list()` | read | `{styles: [{slug, name, builtin, summary, compiled, stale, by, compiling, error}]}`, `default` first, then by name |
 | `crtalo.style(slug)` or `crtalo.style({slug})` | read | `{slug, name, builtin, markdown}`; an unknown slug errors with the list of slugs. Also callable in drawing runs and in editor-agent (scoped) runs, like `crtalo.skill` |
-| `crtalo.styles.compile({slug, ai})` | outside | `{slug, by, bytes, job?}`; refuses `default` |
+| `crtalo.styles.compile({slug, ai})` | outside | `{slug, by, bytes, ai, job?}`: `ai` is `started`, `already running` or `off`; `job` is `style:<slug>` unless `ai` is off; refuses `default` |
 | `crtalo.open({..., style})` | outside (existing) | with `style`, the answer adds `style: {slug, name, read: "crtalo.style('<slug>')"}`. Nothing is stored on the drawing; an unknown slug is refused with the list |
 
 `stale` is true when the board's digest differs from `meta.json`'s `board_digest`, or `style.md` is missing.
