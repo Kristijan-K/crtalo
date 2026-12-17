@@ -2185,20 +2185,94 @@ fn wave(x0: f32, x1: f32, y: f32) -> Vec<[f32; 2]> {
 fn make_a_style(id: &str) -> Document {
     let mut d = base("Make your own style");
     // Two sections, each a rectangle with its heading at the top and one example inside.
-    boxed(&mut d, &id_of(id, "lines"), 40.0, 70.0, 280.0, 250.0, "transparent", "#adb5bd", "");
-    text(&mut d, &id_of(id, "lines-head"), 56.0, 84.0, 240.0, "Lines", 16.0);
-    stroke(&mut d, &id_of(id, "line"), &wave(72.0, 300.0, 170.0), Brush::Ink, "#1e1e1e", 4.0);
+    boxed(
+        &mut d,
+        &id_of(id, "lines"),
+        40.0,
+        70.0,
+        280.0,
+        250.0,
+        "transparent",
+        "#adb5bd",
+        "",
+    );
+    text(
+        &mut d,
+        &id_of(id, "lines-head"),
+        56.0,
+        84.0,
+        240.0,
+        "Lines",
+        16.0,
+    );
+    stroke(
+        &mut d,
+        &id_of(id, "line"),
+        &wave(72.0, 300.0, 170.0),
+        Brush::Ink,
+        "#1e1e1e",
+        4.0,
+    );
     pin(&mut d, &id_of(id, "pin-1"), 66.0, 222.0, "1");
-    text(&mut d, &id_of(id, "note-1"), 100.0, 226.0, 210.0, "Pin 1: one pull per stroke", 13.0);
+    text(
+        &mut d,
+        &id_of(id, "note-1"),
+        100.0,
+        226.0,
+        210.0,
+        "Pin 1: one pull per stroke",
+        13.0,
+    );
 
-    boxed(&mut d, &id_of(id, "colour"), 340.0, 70.0, 260.0, 250.0, "transparent", "#adb5bd", "");
-    text(&mut d, &id_of(id, "colour-head"), 356.0, 84.0, 220.0, "Colour", 16.0);
-    stroke(&mut d, &id_of(id, "band"), &wave(372.0, 560.0, 170.0), Brush::Marker, "#4dabf7", 22.0);
+    boxed(
+        &mut d,
+        &id_of(id, "colour"),
+        340.0,
+        70.0,
+        260.0,
+        250.0,
+        "transparent",
+        "#adb5bd",
+        "",
+    );
+    text(
+        &mut d,
+        &id_of(id, "colour-head"),
+        356.0,
+        84.0,
+        220.0,
+        "Colour",
+        16.0,
+    );
+    stroke(
+        &mut d,
+        &id_of(id, "band"),
+        &wave(372.0, 560.0, 170.0),
+        Brush::Marker,
+        "#4dabf7",
+        22.0,
+    );
     pin(&mut d, &id_of(id, "pin-2"), 366.0, 222.0, "2");
-    text(&mut d, &id_of(id, "note-2"), 400.0, 226.0, 190.0, "Pin 2: marker under the ink", 13.0);
+    text(
+        &mut d,
+        &id_of(id, "note-2"),
+        400.0,
+        226.0,
+        190.0,
+        "Pin 2: marker under the ink",
+        13.0,
+    );
 
     // The note the AI reads for the whole style.
-    sticky(&mut d, &id_of(id, "ai"), 40.0, 336.0, 300.0, 44.0, "Notes for AI: the request wins");
+    sticky(
+        &mut d,
+        &id_of(id, "ai"),
+        40.0,
+        336.0,
+        300.0,
+        44.0,
+        "Notes for AI: the request wins",
+    );
     d
 }
 

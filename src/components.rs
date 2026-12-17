@@ -3044,8 +3044,7 @@ fn replace_safety_blocker(
                         return false;
                     }
                     !other.component.as_ref().is_some_and(|l| {
-                        l.master_id == old.id
-                            && new_template_ids.contains(l.template_id.as_str())
+                        l.master_id == old.id && new_template_ids.contains(l.template_id.as_str())
                     })
                 });
                 if external_child {

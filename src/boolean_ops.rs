@@ -1300,19 +1300,48 @@ mod tests {
         // Diamond centered at (50, 50) with half-diagonals 50: vertices (50,0), (100,50), (50,100), (0,50).
         let diamond = vec![[50.0, 0.0], [100.0, 50.0], [50.0, 100.0], [0.0, 50.0]];
         assert_ne!(winding([50.0, 50.0], &diamond), 0, "center is inside");
-        assert_ne!(winding([70.0, 50.0], &diamond), 0, "right-of-center is inside");
-        assert_ne!(winding([30.0, 50.0], &diamond), 0, "left-of-center is inside");
-        assert_eq!(winding([10.0, 10.0], &diamond), 0, "top-left corner is outside");
-        assert_eq!(winding([90.0, 10.0], &diamond), 0, "top-right corner is outside");
-        assert_eq!(winding([90.0, 90.0], &diamond), 0, "bottom-right corner is outside");
-        assert_eq!(winding([10.0, 90.0], &diamond), 0, "bottom-left corner is outside");
+        assert_ne!(
+            winding([70.0, 50.0], &diamond),
+            0,
+            "right-of-center is inside"
+        );
+        assert_ne!(
+            winding([30.0, 50.0], &diamond),
+            0,
+            "left-of-center is inside"
+        );
+        assert_eq!(
+            winding([10.0, 10.0], &diamond),
+            0,
+            "top-left corner is outside"
+        );
+        assert_eq!(
+            winding([90.0, 10.0], &diamond),
+            0,
+            "top-right corner is outside"
+        );
+        assert_eq!(
+            winding([90.0, 90.0], &diamond),
+            0,
+            "bottom-right corner is outside"
+        );
+        assert_eq!(
+            winding([10.0, 90.0], &diamond),
+            0,
+            "bottom-left corner is outside"
+        );
     }
 
     #[test]
     fn xor_of_three_operands_keeps_third_when_first_two_cancel() {
         let a = vec![vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [0.0, 40.0]]];
         let b = a.clone();
-        let c = vec![vec![[100.0, 0.0], [140.0, 0.0], [140.0, 40.0], [100.0, 40.0]]];
+        let c = vec![vec![
+            [100.0, 0.0],
+            [140.0, 0.0],
+            [140.0, 40.0],
+            [100.0, 40.0],
+        ]];
         let result = combine(BooleanOp::Xor, &[a, b, c]);
         assert_eq!(result.len(), 1);
         assert!((net_area(&result) - 1600.0).abs() < 1.0);
