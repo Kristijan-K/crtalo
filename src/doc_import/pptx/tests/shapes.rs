@@ -111,7 +111,7 @@ fn read() -> (Vec<Node>, Vec<super::super::error::Diag>) {
     let src = deck();
     let mut cache = PartCache::new(&src);
     let ctx = master::resolve(&mut cache, "ppt/slides/slide1.xml").unwrap();
-    shapes::walk_slide(&mut cache, "ppt/slides/slide1.xml", &ctx).unwrap()
+    shapes::walk_slide(&mut cache, "ppt/slides/slide1.xml", &ctx, &[]).unwrap()
 }
 
 fn by_key<'a>(nodes: &'a [Node], key: &str) -> &'a Node {

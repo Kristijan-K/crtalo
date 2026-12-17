@@ -11,6 +11,7 @@ use super::rels;
 use super::xml;
 
 mod color_theme;
+mod deck;
 mod master;
 mod shapes;
 mod transform;

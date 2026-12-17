@@ -93,14 +93,30 @@ pub struct Walker<'a> {
     pub theme: &'a Theme,
     pub layout_phs: &'a [PhDef],
     pub master_phs: &'a [PhDef],
+    /// `p:presentation/p:defaultTextStyle` levels: the base for text boxes outside placeholders.
+    pub default_text: &'a [LevelDefaults],
     pub nodes: Vec<IrNode>,
     pub diags: Vec<Diag>,
     z: u32,
 }
 
 impl<'a> Walker<'a> {
-    pub fn new(ctx: &'a SlideContext, layout_phs: &'a [PhDef], master_phs: &'a [PhDef]) -> Self {
-        Self { ctx, theme: &ctx.theme, layout_phs, master_phs, nodes: Vec::new(), diags: Vec::new(), z: 0 }
+    pub fn new(
+        ctx: &'a SlideContext,
+        layout_phs: &'a [PhDef],
+        master_phs: &'a [PhDef],
+        default_text: &'a [LevelDefaults],
+    ) -> Self {
+        Self {
+            ctx,
+            theme: &ctx.theme,
+            layout_phs,
+            master_phs,
+            default_text,
+            nodes: Vec::new(),
+            diags: Vec::new(),
+            z: 0,
+        }
     }
 
     /// Walks the children of one `spTree`. `skip_placeholders` is set for layout and master
@@ -216,10 +232,16 @@ impl<'a> Walker<'a> {
             ),
             None => (Vec::new(), Vec::new()),
         };
-        let family_levels = match style_family(ph.unwrap_or("obj")) {
-            "title" => self.ctx.text_styles.title.clone(),
-            "body" => self.ctx.text_styles.body.clone(),
-            _ => self.ctx.text_styles.other.clone(),
+        // Placeholders take their family's master style. Text boxes take the presentation
+        // default text style, falling back to the master's otherStyle when none is present.
+        let family_levels = match ph {
+            Some(t) => match style_family(t) {
+                "title" => self.ctx.text_styles.title.clone(),
+                "body" => self.ctx.text_styles.body.clone(),
+                _ => self.ctx.text_styles.other.clone(),
+            },
+            None if self.default_text.iter().any(|l| l.size_pt.is_some()) => self.default_text.to_vec(),
+            None => self.ctx.text_styles.other.clone(),
         };
         let layers = vec![shape_lst, layout_lst, master_lst, family_levels];
         let tctx = TextCtx { layers: &layers, scheme: &self.ctx.scheme, theme: self.theme };
@@ -457,6 +479,7 @@ pub fn walk_slide<S: PartSource>(
     cache: &mut PartCache<'_, S>,
     slide_part: &str,
     ctx: &SlideContext,
+    default_text: &[LevelDefaults],
 ) -> Result<(Vec<IrNode>, Vec<Diag>), PptxError> {
     let layout = ctx
         .layout_part
@@ -488,7 +511,7 @@ pub fn walk_slide<S: PartSource>(
     let layout_defs = placeholder_defs(layout_tree, &ctx.scheme)?;
     let master_defs = placeholder_defs(master_tree, &ctx.scheme)?;
 
-    let mut walker = Walker::new(ctx, &layout_defs, &master_defs);
+    let mut walker = Walker::new(ctx, &layout_defs, &master_defs, default_text);
     if ctx.show_master_shapes {
         let scope = Scope { rels: &master_rels, origin: Origin::Master, base: IDENTITY, parent: None, skip_placeholders: true };
         walker.walk_tree(cache, master_tree, scope, "m", 0)?;
