@@ -10,6 +10,14 @@ Every style is made from a **style board**: an ordinary Crtalo drawing with exam
 
 Crtalo ships one style, **Default**. It is built into the app, and it is the look Crtalo draws in when no other style is named: a felt-marker sketch over ink with light pencil construction, one light source, and clean diagrams in four hues. It can be read and duplicated, but not edited. To change it, duplicate it (Alt+D in Styles mode) and edit the copy.
 
+### Make a style the default
+
+Ask AI and agents read the **default style** when a request names no style. It is the built-in Default until you choose another. To choose one, open Styles mode, select the style and press **Alt+S**, or run the palette command **Set default style**. The row then shows a `default` badge, Ask AI's style picker opens on it for each new ask, and an agent reads it with `crtalo.style()`. Alt+S on the default says it already is. Alt+S on the built-in row puts the built-in default back.
+
+Over MCP, `return crtalo.styles.set_default({slug: 'blueprint'})` does the same and answers `{default, name}`. It writes to the styles folder, so it is refused inside a drawing run. An agent should call it only when the person asks to make a style their default. `{slug: 'default'}` puts the built-in back.
+
+The choice is kept in `settings.json` in the styles folder, as `{"default": "blueprint"}`. Deleting the default style resets the default to Default, and a default that no longer exists is ignored. A symlinked `settings.json` is refused, as the other style files are. A style must be compiled before it can be the default: Alt+S and `set_default` refuse one with no `style.md` ("<name> isn't compiled yet. Save & compile its board first."), and if a default's `style.md` is deleted by hand, Crtalo uses Default until it is compiled again.
+
 ## Making a style
 
 1. Open the command palette with Ctrl+Shift+P, press Tab until the mode is **Styles**, and choose **New style…**. Type a name. Crtalo creates the style from the starter board and opens its board in the window.
@@ -38,9 +46,9 @@ A style is **stale** when its board has changed since it was last compiled, or w
 
 ## Using a style
 
-- **Ask AI.** The Ask AI prompt has a **Style** picker beside the scope. It lists Default and your styles, and it resets to Default for each new ask. Pick a style there and the prompt adds one line naming it, so the agent reads that style before it draws.
+- **Ask AI.** The Ask AI prompt has a **Style** picker beside the scope. It lists Default and your styles, and each new ask starts with the default style: Default until you choose another. Pick a style there and the prompt adds one line naming it, so the agent reads that style before it draws.
 - **Command palette.** In Styles mode, Enter on a style opens Ask AI with that style already chosen.
-- **Agents over MCP.** An agent reads a style with `crtalo.style('<slug>')`, and lists them with `crtalo.styles.list()`. A drawing opened with a style names it in its answer:
+- **Agents over MCP.** An agent reads the default style with `crtalo.style()`, another style with `crtalo.style('<slug>')`, and lists them with `crtalo.styles.list()`, whose answer also names the default's slug. A drawing opened with a style names it in its answer:
 
 ```js
 // service-level run: open a drawing that should follow the blueprint style
@@ -55,6 +63,7 @@ return crtalo.open({ title: 'Cache layers', brief: 'three cache layers, one diag
 |---|---|
 | `<data dir>/styles/<slug>/board.rune-canvas.json` | The style board, an ordinary drawing file |
 | `<data dir>/styles/<slug>/style.md` | What the AI reads, written by compile |
+| `<data dir>/styles/settings.json` | The default style, `{"default": "<slug>"}`, set by Alt+S or `crtalo.styles.set_default`. Missing means the built-in Default |
 | `<data dir>/styles/<slug>/meta.json` | The style's name, the board's digest, when it was compiled, and whether the rules or the AI wrote `style.md` (with an error, if the AI pass failed) |
 
 The data folder is `~/.local/share/crtalo/` on Linux (see [Files and folders](../files.md)). Set `CRTALO_STYLE_DIR` to use another folder for styles, which is how tests and demos keep their styles apart.

@@ -2,7 +2,7 @@
 
 Use this reference whenever a drawing carries words: labels, titles, notes, slide text, callouts or hand lettering. For function mechanics see `hand-drawing.md` (hand lettering), `diagrams.md` (shape labels) and `charts.md` (chart titles). Write words only when the request asks for them; unrequested words raise `unasked_label`.
 
-The look of words (how many sizes, which size is the title, alignment, wording style) comes from the active style. Read it first with `crtalo.style('default')`, or the style the person or prompt names (`crtalo.styles.list()` lists them); the request wins where it differs.
+The look of words (how many sizes, which size is the title, alignment, wording style) comes from the active style. Read it first with `crtalo.style()`, the default style the person chose, or the style the person or prompt names (`crtalo.styles.list()` lists them); the request wins where it differs.
 
 ## Which text function
 

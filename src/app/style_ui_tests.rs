@@ -167,6 +167,7 @@ fn default_cannot_be_deleted() {
 fn the_board_bar_state_is_set_only_for_a_style_board_path() {
     let _folder = test_folder("bar");
     let (_, board) = styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
     let mut s = state();
     s.file = Some(std::env::temp_dir().join("elsewhere.rune-canvas.json"));
     s.poll_style_board();
@@ -198,6 +199,7 @@ impl Forward for Answers {
 fn without_the_service_the_rules_pass_runs_here_and_says_the_ai_pass_needs_it() {
     let _folder = test_folder("fallback");
     styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
     let status = compile_outcome(Some(&NotRunning), "ink");
     assert_eq!(
         status,
@@ -242,6 +244,7 @@ fn a_service_answer_names_the_pass_it_ran_and_a_failed_call_is_not_an_answer() {
 fn a_palette_style_preselects_it_in_ask_ai_and_a_new_ask_resets_to_default() {
     let _folder = test_folder("ask");
     styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
     let mut s = state();
     s.open_styles_mode();
     select_style(&mut s, "ink");
@@ -251,7 +254,11 @@ fn a_palette_style_preselects_it_in_ask_ai_and_a_new_ask_resets_to_default() {
     assert_eq!(s.ai_panel.ask_style.as_deref(), Some("ink"));
     s.close_ai_panel();
     s.show_prompt();
-    assert_eq!(s.ai_panel.ask_style, None, "a new ask starts from Default");
+    assert_eq!(
+        s.ai_panel.ask_style.as_deref(),
+        Some("default"),
+        "a new ask starts from the default style"
+    );
 }
 
 #[test]
@@ -267,4 +274,110 @@ fn duplicating_default_names_the_copy_after_it() {
         styles::name_of("default-copy").as_deref(),
         Ok("Default copy")
     );
+}
+
+#[test]
+fn alt_s_makes_the_selected_style_the_default_and_the_row_says_so() {
+    let _folder = test_folder("alt-s");
+    styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
+    let mut s = state();
+    s.open_styles_mode();
+    select_style(&mut s, "ink");
+    assert!(press(&mut s, with_mods(Key::Command('s'), false, true)));
+    assert_eq!(styles::default_slug(), "ink");
+    assert_eq!(
+        s.command_palette.status.as_deref(),
+        Some(
+            "Ink is now the default style. Ask AI and agents use it unless another style is named."
+        )
+    );
+    let rows = s.style_rows();
+    let row = |slug: &str| {
+        rows.iter()
+            .find(|row| row.kind == StyleRowKind::Style(slug.into()))
+            .unwrap()
+            .clone()
+    };
+    assert!(row("ink").is_default);
+    assert!(!row(styles::DEFAULT).is_default);
+    select_style(&mut s, "ink");
+    assert!(press(&mut s, with_mods(Key::Command('s'), false, true)));
+    assert_eq!(
+        s.command_palette.status.as_deref(),
+        Some("Ink is already the default style")
+    );
+}
+
+#[test]
+fn alt_s_on_the_built_in_default_puts_it_back() {
+    let _folder = test_folder("alt-s-back");
+    styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
+    styles::set_default("ink").unwrap();
+    let mut s = state();
+    s.open_styles_mode();
+    select_style(&mut s, styles::DEFAULT);
+    assert!(press(&mut s, with_mods(Key::Command('s'), false, true)));
+    assert_eq!(styles::default_slug(), styles::DEFAULT);
+    assert!(
+        s.command_palette
+            .styles
+            .iter()
+            .find(|st| st.slug == styles::DEFAULT)
+            .unwrap()
+            .is_default
+    );
+}
+
+#[test]
+fn ask_ai_opens_on_the_chosen_default_and_its_prompt_line_names_it() {
+    let _folder = test_folder("ask-default");
+    styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
+    styles::set_default("ink").unwrap();
+    let mut s = state();
+    s.show_prompt();
+    assert_eq!(
+        s.ai_panel.ask_style.as_deref(),
+        Some("ink"),
+        "a new ask starts with the chosen default"
+    );
+    let marked: Vec<&str> = s
+        .ai_panel
+        .styles
+        .iter()
+        .filter(|style| style.is_default)
+        .map(|style| style.name.as_str())
+        .collect();
+    assert_eq!(marked, ["Ink"], "the picker marks the default");
+    let head = crate::ai::prompt_head("Draw a cache.", s.ai_panel.ask_style.as_deref());
+    assert!(
+        head.ends_with("Style: Ink. Read it before drawing with crtalo.style('ink') and follow it; the request wins where they differ."),
+        "{head}"
+    );
+    s.close_ai_panel();
+    s.open_styles_mode();
+    select_style(&mut s, styles::DEFAULT);
+    assert!(press(&mut s, plain(Key::Enter)));
+    assert_eq!(
+        s.ai_panel.ask_style.as_deref(),
+        Some("default"),
+        "a palette Enter preselects its row"
+    );
+}
+
+#[test]
+fn alt_s_on_a_style_not_yet_compiled_says_so_and_changes_nothing() {
+    let _folder = test_folder("alt-s-uncompiled");
+    styles::create("Ink", None).expect("created");
+    let mut s = state();
+    s.open_styles_mode();
+    select_style(&mut s, "ink");
+    assert!(press(&mut s, with_mods(Key::Command('s'), false, true)));
+    assert_eq!(
+        s.command_palette.status.as_deref(),
+        Some("Ink isn't compiled yet. Save & compile its board first.")
+    );
+    assert_eq!(styles::default_slug(), styles::DEFAULT);
 }

@@ -245,22 +245,19 @@ pub(super) fn panel_view(
         .child(small(p, if s.ai_panel.style_picker_open { "▴" } else { "▾" }));
     let style_section = if s.ai_panel.style_picker_open {
         let chosen = s.ai_panel.ask_style.clone();
-        let mut options = col()
-            .key("ai-style-options")
-            .w_full()
-            .gap(2.0)
-            .child(style_option(p, "Default", "", chosen.is_none()));
-        for (index, style) in s
-            .ai_panel
-            .styles
-            .iter()
-            .filter(|style| !style.builtin)
-            .enumerate()
-        {
+        let mut options = col().key("ai-style-options").w_full().gap(2.0);
+        for (index, style) in s.ai_panel.styles.iter().enumerate() {
             let active = chosen.as_deref() == Some(style.slug.as_str());
             options = options.child(
-                style_option(p, &style.name, &style.slug, active)
-                    .key(format!("ai-style-option-{index}")),
+                style_option(
+                    p,
+                    &style.name,
+                    &style.slug,
+                    style.is_default,
+                    style.builtin,
+                    active,
+                )
+                .key(format!("ai-style-option-{index}")),
             );
         }
         col()
@@ -772,13 +769,20 @@ fn ask_model_dropdown(s: &AppState, p: &Palette) -> El {
 }
 
 /// One row of the Ask model dropdown.
-/// One row of the Style picker: the style's name and slug, with a check on the one chosen.
-fn style_option(p: &Palette, name: &str, slug: &str, active: bool) -> El {
-    let slug_owned = slug.to_owned();
-    let pick = if slug.is_empty() {
-        crate::styles::DEFAULT.to_owned()
+/// One row of the Style picker: the style's name, with `· default` on the default style and `built-in` on the
+/// built-in one, and a check on the one chosen.
+fn style_option(
+    p: &Palette,
+    name: &str,
+    slug: &str,
+    is_default: bool,
+    builtin: bool,
+    active: bool,
+) -> El {
+    let shown = if is_default {
+        format!("{name} · default")
     } else {
-        slug.to_owned()
+        name.to_owned()
     };
     row()
         .w_full()
@@ -793,25 +797,21 @@ fn style_option(p: &Palette, name: &str, slug: &str, active: bool) -> El {
             rune::Color::TRANSPARENT
         })
         .role("menuitem")
-        .label(name.to_owned())
+        .label(shown.clone())
         .checked(active)
         .focusable(true)
-        .on_press(move |s: &mut AppState| s.pick_ask_style(&pick))
+        .on_press({
+            let pick = slug.to_owned();
+            move |s: &mut AppState| s.pick_ask_style(&pick)
+        })
         .child(
-            text(name.to_owned())
+            text(shown)
                 .font(p.font_body())
                 .color(p.ink)
                 .truncate()
                 .grow(1.0),
         )
-        .child(small(
-            p,
-            if slug_owned.is_empty() {
-                "built-in"
-            } else {
-                ""
-            },
-        ))
+        .child(small(p, if builtin { "built-in" } else { "" }))
 }
 
 fn ask_model_option(

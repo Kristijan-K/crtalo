@@ -646,12 +646,12 @@ impl AppState {
         }
         let area = self.area_for_ai();
         let model = self.ai_panel.ask_model.trim().to_owned();
-        // An ask always names its style, Default included, so the agent knows which one applies.
+        // An ask always names its style, so the agent knows which one applies: the one picked, else the default.
         let style = self
             .ai_panel
             .ask_style
             .clone()
-            .unwrap_or_else(|| crate::styles::DEFAULT.to_owned());
+            .unwrap_or_else(crate::styles::default_slug);
         if self
             .queue_job(mode, text, area, model, None, Some(style))
             .is_some()

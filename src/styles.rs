@@ -55,6 +55,8 @@ pub struct StyleInfo {
     pub compiling: bool,
     /// The last compile's failure; a compile that succeeds clears it.
     pub error: Option<String>,
+    /// The default style: the one Ask AI and agents read when no style is named (see default_slug).
+    pub is_default: bool,
 }
 
 /// One style with the Markdown the AI reads.
@@ -141,6 +143,10 @@ pub fn list() -> Vec<StyleInfo> {
             .then_with(|| a.slug.cmp(&b.slug))
     });
     styles.extend(people);
+    let default = default_slug();
+    for style in &mut styles {
+        style.is_default = style.slug == default;
+    }
     styles
 }
 
@@ -317,7 +323,89 @@ pub fn delete(slug: &str) -> Result<(), String> {
         return Err("The built-in default style cannot be deleted".into());
     }
     let folder = plain_folder(&styles_dir(), slug).ok_or_else(|| unknown_style(slug))?;
-    fs::remove_dir_all(&folder).map_err(|e| format!("Cannot delete {}: {e}", folder.display()))
+    fs::remove_dir_all(&folder).map_err(|e| format!("Cannot delete {}: {e}", folder.display()))?;
+    // A deleted default goes back to the built-in one, so a style made later under the same slug is not it.
+    if stored_default().as_deref() == Some(slug) {
+        let _ = clear_settings();
+    }
+    Ok(())
+}
+
+/// The file that keeps the person's default style, `<styles dir>/settings.json`: {"default": "<slug>"}.
+const SETTINGS_FILE: &str = "settings.json";
+const MAX_SETTINGS_BYTES: u64 = 4 * 1024;
+
+/// The default style's slug: the one settings.json names when that style exists (the built-in `default`, or a
+/// person's style), else `default`. Ask AI and agents read it when no style is named.
+pub fn default_slug() -> String {
+    stored_default()
+        .filter(|slug| usable(slug))
+        .unwrap_or_else(|| DEFAULT.to_owned())
+}
+
+/// Makes a style the default, kept in settings.json. The built-in `default` removes the override. An unknown slug
+/// is refused with the list of styles, and a symlinked settings.json is refused with nothing written.
+pub fn set_default(slug: &str) -> Result<(), String> {
+    if slug == DEFAULT {
+        return clear_settings();
+    }
+    let name = name_of(slug)?;
+    let compiled =
+        plain_folder(&styles_dir(), slug).is_some_and(|folder| read_markdown(&folder).is_some());
+    if !compiled {
+        return Err(format!(
+            "{name} isn't compiled yet. Save & compile its board first."
+        ));
+    }
+    let path = settings_path();
+    check_settings_file(&path)?;
+    let bytes = serde_json::to_vec_pretty(&json!({"default": slug})).map_err(|e| e.to_string())?;
+    atomic_write(&path, &bytes)
+}
+
+fn settings_path() -> PathBuf {
+    styles_dir().join(SETTINGS_FILE)
+}
+
+/// Refuses a settings.json that is present and is not a plain file (a symlink, a folder).
+fn check_settings_file(path: &Path) -> Result<(), String> {
+    if fs::symlink_metadata(path).is_ok() && !is_plain_file(path) {
+        return Err(format!(
+            "{} is not a plain file; nothing was changed",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// The slug settings.json names. None when the styles folder is not plain, the file is missing, or it is unreadable.
+fn stored_default() -> Option<String> {
+    if !is_plain_dir(&styles_dir()) {
+        return None;
+    }
+    let bytes = read_regular_bounded(&settings_path(), MAX_SETTINGS_BYTES)
+        .ok()
+        .flatten()?;
+    let value: Value = serde_json::from_slice(&bytes).ok()?;
+    value.get("default")?.as_str().map(str::to_owned)
+}
+
+/// Whether a slug can be the default: the built-in one, or a person's style with its meta.json and a readable
+/// style.md. It makes no error text, so `default_slug` can call it.
+fn usable(slug: &str) -> bool {
+    slug == DEFAULT
+        || plain_folder(&styles_dir(), slug)
+            .is_some_and(|folder| read_meta(&folder).is_some() && read_markdown(&folder).is_some())
+}
+
+/// Removes settings.json, so the default is the built-in style again.
+fn clear_settings() -> Result<(), String> {
+    let path = settings_path();
+    if fs::symlink_metadata(&path).is_err() {
+        return Ok(());
+    }
+    check_settings_file(&path)?;
+    fs::remove_file(&path).map_err(|e| format!("Cannot remove {}: {e}", path.display()))
 }
 
 /// Compiles a person's style: the rules pass of its board, capped to 16 KiB, written as style.md with meta.json.
@@ -429,6 +517,7 @@ fn builtin_info() -> StyleInfo {
         by: None,
         compiling: false,
         error: None,
+        is_default: false,
     }
 }
 
@@ -459,6 +548,7 @@ fn user_info(folder: &Path, slug: &str) -> Option<StyleInfo> {
             .and_then(Value::as_str)
             .filter(|error| !error.is_empty())
             .map(str::to_owned),
+        is_default: false,
     })
 }
 

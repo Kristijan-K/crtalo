@@ -39,6 +39,7 @@ One style folder:
   as for shared templates.
 - `style.md` is capped at 16 KiB (compile truncates at a line boundary and ends with a line saying it was cut);
   a board file over 16 MiB is refused.
+- The default style is kept in `<styles dir>/settings.json` as `{"default": "<slug>"}`. A missing file, a slug that names no style, or a symlinked file means the built-in `default`. Deleting the default resets the file.
 - Nothing in `<data dir>/styles/` is written by the installer or by an update, so a person's styles survive
   updates. The built-in default always comes from the running binary.
 
@@ -109,10 +110,11 @@ All are service functions in `registry::SERVICE_FUNCTIONS`, bound on both engine
 
 | Function | Effect | Answer |
 |---|---|---|
-| `crtalo.styles.list()` | read | `{styles: [{slug, name, builtin, summary, compiled, stale, by, compiling, error}]}`, `default` first, then by name |
-| `crtalo.style(slug)` or `crtalo.style({slug})` | read | `{slug, name, builtin, markdown}`; an unknown slug errors with the list of slugs. Also callable in drawing runs and in editor-agent (scoped) runs, like `crtalo.skill` |
+| `crtalo.styles.list()` | read | `{default, styles: [{slug, name, builtin, summary, compiled, stale, by, compiling, error, is_default}]}`, `default` first, then by name; `default` is the default style's slug |
+| `crtalo.style()`, `crtalo.style(slug)` or `crtalo.style({slug})` | read | `{slug, name, builtin, markdown, is_default}`. With no argument it is the default style the person chose (the built-in one unless they set another); an unknown slug errors with the list of slugs. Also callable in drawing runs and in editor-agent (scoped) runs, like `crtalo.skill` |
 | `crtalo.styles.create({name, from})` | outside | `{slug, name, id, revision, mode, board, canvas, next}`: makes the style folder with its board (the starter, or a copy of `from`: `'default'` or a slug) and opens the board as a drawing in draw mode. `board` is the board file's path; the drawing's location is the style's folder (`location.json` has `style`), so its edits save to the board file and its exports go to `<styles dir>/<slug>/export/`. A `crtalo.export` answer has an absolute `path` and no `relative_path`. Refused inside a drawing run. |
 | `crtalo.styles.open({slug})` | outside | The same answer as `create`, for an existing style's board. Reopening a style gives its existing drawing id. Refuses `default`: "Default can't be edited; crtalo.styles.create({name, from:'default'}) makes a copy." |
+| `crtalo.styles.set_default({slug})` | outside | `{default, name}`: makes a style the default that Ask AI and agents read when no style is named, kept in `settings.json`. `default` puts the built-in back. An unknown slug is refused with the list. Refused inside a drawing run |
 | `crtalo.styles.compile({slug, ai})` | outside | `{slug, by, bytes, ai, job?}`: `ai` is `started`, `already running` or `off`; `job` is `style:<slug>` unless `ai` is off; refuses `default` |
 | `crtalo.open({..., style})` | outside (existing) | with `style`, the answer adds `style: {slug, name, read: "crtalo.style('<slug>')"}`. Nothing is stored on the drawing; an unknown slug is refused with the list |
 
@@ -125,13 +127,13 @@ All are service functions in `registry::SERVICE_FUNCTIONS`, bound on both engine
 A fourth mode after Templates (Tab cycles Commands, Find, Templates, Styles). Rows:
 
 - **Default** (built-in), then the person's styles by name. Each row shows the name, the summary, and a badge:
-  `built-in`, `needs compile` (stale) or nothing.
+  `built-in`, `needs compile` (stale) or nothing. The default style also shows a `default` badge.
 - **New style…** asks for a name (like Save as template), creates `<slug>/board.rune-canvas.json` from the starter
   board, and opens it in the window through the guarded open path.
-- Keys: **Enter** opens Ask AI with that style chosen; **Alt+E** opens the board (a person's style only; on Default
+- Keys: **Enter** opens Ask AI with that style chosen; **Alt+S** makes the row the default style (5.4); **Alt+E** opens the board (a person's style only; on Default
   the status line says it cannot be edited and offers Alt+D); **Alt+D** duplicates the style (Default's board
   included) into a new style and opens it; **Alt+Delete** deletes a person's style on a second press.
-- Palette commands with the same effect: "New style…", "Duplicate style", "Edit style board", "Delete style".
+- Palette commands with the same effect: "New style…", "Duplicate style", "Edit style board", "Delete style", "Set default style".
 
 ### 5.2 Style board window
 
@@ -143,18 +145,26 @@ the error.
 
 ### 5.3 Ask AI style picker
 
-The Ask AI prompt gets a **Style** picker beside the scope, listing Default and the person's styles. It resets to
-Default for each new ask; Enter on a palette style preselects it. The chosen slug rides on `ai::Request`
+The Ask AI prompt gets a **Style** picker beside the scope, listing Default and the person's styles. Each new ask starts with the default style (Default until the person chooses another); Enter on a palette style preselects it. The chosen slug rides on `ai::Request`
 (`style: Option<String>`), and the prompt text gets one line:
 
 `Style: <name>. Read it before drawing with crtalo.style('<slug>') and follow it; the request wins where they differ.`
+
+### 5.4 The default style
+
+Ask AI and agents read the default style when a request names none. It is the built-in `default` until a person chooses another:
+
+- **Alt+S** on a row in Styles mode makes it the default. The status line says so; Alt+S on the current default says it already is. The palette command **Set default style** opens Styles mode with that hint.
+- The row shows a `default` badge. The Ask AI picker marks the default entry (`Blueprint · default`) and opens on it for each new ask.
+- `crtalo.styles.set_default({slug})` does the same for an agent (4). Only an agent asked by the person to make a style the default calls it.
+- The choice is kept in `<styles dir>/settings.json`. Deleting the default resets it to `default`.
 
 ## 6. The skill
 
 The art rules (stages and order as taste, line sizes, brush choice, colour, light, diagram palette and spacing,
 type hierarchy, composition) move out of `hand-drawing.md`, `composition.md`, `typography.md` and `diagrams.md` into
 `styles/default/style.md`. The skill keeps the mechanics (function arguments, warnings, how fills stack) and says,
-in `SKILL.md` and each of those files: read the style first with `crtalo.style('default')`, or the style the person
+in `SKILL.md` and each of those files: read the style first with `crtalo.style()` (the default style the person chose), or the style the person
 or prompt names. `EDITOR_PREFACE` and `HEADLESS_INSTRUCTIONS` in `src/canvas_api/schema.rs` say the same in one
 sentence.
 

@@ -88,11 +88,12 @@ they can be edited, copied between machines, or deleted by hand.
 
 ## Styles mode
 
-Styles mode lists the built-in **Default** style first, then the person's styles by name. Each row shows the name, the summary and a badge: `built-in`, `needs compile` (its board has changed since it was last compiled) or nothing. A style is a short written guide the AI reads before it draws; see [Styles](styles.md).
+Styles mode lists the built-in **Default** style first, then the person's styles by name. Each row shows the name, the summary and a badge: `built-in`, `needs compile` (its board has changed since it was last compiled) or nothing. The default style, the one Ask AI and agents read when no style is named, also shows a `default` badge. A style is a short written guide the AI reads before it draws; see [Styles](styles.md).
 
 | Keys | Does |
 | --- | --- |
 | Enter | Opens Ask AI with that style already chosen in its Style picker |
+| Alt+S | Makes the style the default: Ask AI and agents read it when no style is named. On the default already, the status line says so |
 | Alt+E | Opens the style's board in the window. On Default the status line says it cannot be edited and offers Alt+D |
 | Alt+D | Duplicates the style, Default included, into a new style and opens its board |
 | Alt+Delete | Deletes a person's style. The first press asks for a second one |

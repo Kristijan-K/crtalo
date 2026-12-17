@@ -2,7 +2,7 @@
 
 Use this reference for the mechanics of placing things: auto-layout, combining closed shapes, and the checks the tools run on placement. It applies to hand drawings, diagrams, charts, annotations and slides. Function mechanics are in the other references.
 
-What the picture should look like (the focal point, margins, how much of the page it fills, balance and reading order) comes from the active style. Read it first with `crtalo.style('default')`, or the style the person or prompt names (`crtalo.styles.list()` lists them), and follow it; the request wins where it differs.
+What the picture should look like (the focal point, margins, how much of the page it fills, balance and reading order) comes from the active style. Read it first with `crtalo.style()`, the default style the person chose, or the style the person or prompt names (`crtalo.styles.list()` lists them), and follow it; the request wins where it differs.
 
 ## Auto-layout
 

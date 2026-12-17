@@ -2,7 +2,7 @@
 
 Use this reference when the person asks for a drawing rather than a diagram: an animal, a person, an object, a scene, a doodle. The picture is built in stages, and `canvas.look` checks each stage before the next one starts.
 
-The look comes from the active style. Read it first with `crtalo.style('default')`, or the style the person or prompt names (`crtalo.styles.list()` lists them), and follow it; the request wins where it differs. This file says how the tools work. Line weights, brushes, colour, light, proportion and how many strokes a subject takes are in the style.
+The look comes from the active style. Read it first with `crtalo.style()`, the default style the person chose, or the style the person or prompt names (`crtalo.styles.list()` lists them), and follow it; the request wins where it differs. This file says how the tools work. Line weights, brushes, colour, light, proportion and how many strokes a subject takes are in the style.
 
 Copy from `examples/fox-sleeping.json` (an animal, with two looks, marker colour, shade, a png and a replay mp4) or `examples/teapot-still-life.json` (an object, filled by group name).
 

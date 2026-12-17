@@ -104,6 +104,22 @@ fn open_board(s: &Service, slug: &str, client: &str) -> Result<Value, String> {
     Ok(answer)
 }
 
+/// `crtalo.styles.set_default({slug})`: makes a style the default that Ask AI and agents read when no style is named.
+/// It writes the styles folder's settings.json, so the registry refuses it inside a drawing run. Answers the default's
+/// slug and name. `default` puts the built-in style back.
+pub(super) fn set_default(args: &Value) -> Result<Value, String> {
+    const USAGE: &str =
+        "crtalo.styles.set_default takes {slug}: crtalo.styles.set_default({slug: 'blueprint'})";
+    let slug = args
+        .as_object()
+        .filter(|map| map.keys().all(|key| key == "slug"))
+        .and_then(|map| map.get("slug"))
+        .and_then(Value::as_str)
+        .ok_or(USAGE)?;
+    styles::set_default(slug)?;
+    Ok(json!({"default": slug, "name": styles::name_of(slug)?}))
+}
+
 /// What the AI pass asks the agent: the board as the document and the prompt. It returns the board with the agent's
 /// patch applied. The service passes the configured agent; tests pass a fake.
 pub(super) type Agent = Arc<dyn Fn(Document, &str) -> Result<Document, String> + Send + Sync>;

@@ -533,3 +533,114 @@ fn styles_create_and_open_are_refused_inside_a_drawing_run() {
         );
     });
 }
+
+#[test]
+fn the_default_style_is_read_with_no_argument_and_set_on_both_engines() {
+    let folder = styles::test_folder("service-default");
+    let s = service_in(&folder.dir.join("service"));
+    styles::create("Blueprint", None).unwrap();
+    styles::compile("blueprint").unwrap();
+    assert_eq!(styles::default_slug(), "default");
+    on_each_engine(|engine| {
+        let set = value_of(&s, "return crtalo.styles.set_default({slug: 'blueprint'})");
+        assert_eq!(
+            set,
+            json!({"default": "blueprint", "name": "Blueprint"}),
+            "{engine}"
+        );
+        let current = value_of(&s, "return crtalo.style()");
+        assert_eq!(current["slug"], "blueprint", "{engine}: {current}");
+        assert_eq!(current["name"], "Blueprint", "{engine}");
+        assert_eq!(current["is_default"], json!(true), "{engine}");
+        let by_object = value_of(&s, "return crtalo.style({}).slug");
+        assert_eq!(by_object, "blueprint", "{engine}");
+        let explicit = value_of(&s, "return crtalo.style('default')");
+        assert_eq!(explicit["is_default"], json!(false), "{engine}: {explicit}");
+        let listed = value_of(&s, "return crtalo.styles.list()");
+        assert_eq!(listed["default"], "blueprint", "{engine}: {listed}");
+        let flags: Vec<Value> = listed["styles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|style| style["is_default"].clone())
+            .collect();
+        assert_eq!(flags, vec![json!(false), json!(true)], "{engine}");
+        let unknown = failed(&s, "return crtalo.styles.set_default({slug: 'nope'})");
+        assert!(
+            unknown.contains("No style 'nope'. Styles: default, blueprint"),
+            "{engine}: {unknown}"
+        );
+        let no_slug = failed(&s, "return crtalo.styles.set_default({})");
+        assert!(
+            no_slug.contains("crtalo.styles.set_default takes {slug}"),
+            "{engine}: {no_slug}"
+        );
+        let reset = value_of(&s, "return crtalo.styles.set_default({slug: 'default'})");
+        assert_eq!(
+            reset,
+            json!({"default": "default", "name": "Default"}),
+            "{engine}"
+        );
+        assert_eq!(
+            value_of(&s, "return crtalo.style().slug"),
+            "default",
+            "{engine}"
+        );
+    });
+    assert_eq!(
+        styles::default_slug(),
+        "default",
+        "the run left the default as it found it"
+    );
+}
+
+#[test]
+fn set_default_is_refused_in_a_drawing_run_and_changes_nothing() {
+    let folder = styles::test_folder("service-set-default-drawing");
+    let s = service_in(&folder.dir.join("service"));
+    styles::create("Blueprint", None).unwrap();
+    on_each_engine(|engine| {
+        let opened = value_of(
+            &s,
+            "return crtalo.open({title: 'Defaults', size: [800, 600]})",
+        );
+        let (id, revision) = (opened["id"].clone(), opened["revision"].clone());
+        let (refused, error) = script(
+            &s,
+            json!({"id": id, "revision": revision, "code": "return crtalo.styles.set_default({slug: 'blueprint'})"}),
+        );
+        assert!(error, "{engine}: {refused}");
+        assert!(
+            refused.to_string().contains("without id"),
+            "{engine}: {refused}"
+        );
+    });
+    assert_eq!(styles::default_slug(), "default");
+}
+
+#[test]
+fn an_uncompiled_default_is_refused_and_a_deleted_style_md_falls_back_on_both_engines() {
+    let folder = styles::test_folder("service-default-compiled");
+    let s = service_in(&folder.dir.join("service"));
+    styles::create("Ink", None).unwrap();
+    on_each_engine(|engine| {
+        let refused = failed(&s, "return crtalo.styles.set_default({slug: 'ink'})");
+        assert!(
+            refused.contains("Ink isn't compiled yet. Save & compile its board first."),
+            "{engine}: {refused}"
+        );
+        styles::compile("ink").unwrap();
+        value_of(&s, "return crtalo.styles.set_default({slug: 'ink'})");
+        assert_eq!(
+            value_of(&s, "return crtalo.style().slug"),
+            "ink",
+            "{engine}"
+        );
+        // A style.md deleted by hand: the stored default falls back, so crtalo.style() still answers.
+        std::fs::remove_file(styles::folder_of("ink").join("style.md")).unwrap();
+        let fallback = value_of(&s, "return crtalo.style()");
+        assert_eq!(fallback["slug"], "default", "{engine}: {fallback}");
+        assert_eq!(fallback["is_default"], json!(true), "{engine}: {fallback}");
+    });
+    assert_eq!(styles::default_slug(), "default");
+}

@@ -632,6 +632,9 @@ fn styles(s: &AppState, p: &Palette, h: f32) -> El {
                 .color(p.ink)
                 .max_lines(1),
         );
+        if entry.is_default {
+            name_line = name_line.child(small(p, "default"));
+        }
         if let Some(badge) = entry.badge {
             name_line = name_line.child(small(p, badge));
         }
@@ -706,7 +709,7 @@ fn styles(s: &AppState, p: &Palette, h: f32) -> El {
     }
     out = out.child(small(
         p,
-        "Alt+E edit board · Alt+D duplicate · Alt+Delete twice to delete",
+        "Alt+S set default · Alt+E edit board · Alt+D duplicate · Alt+Delete twice to delete",
     ));
     out.child(list_box(h, p, to - from, 52.0, body).key("palette-styles-list"))
 }
