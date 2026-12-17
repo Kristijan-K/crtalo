@@ -28,7 +28,7 @@ pub(super) fn welcome(_s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .label("Welcome to Crtalo")
         .child(title(p, "Welcome to Crtalo"))
         .child(
-            text("Sketch, diagram, and annotate — all stored locally.")
+            text("Sketch, diagram and annotate locally. Open several drawings and switch by number in the File bar.")
                 .font(type_::BODY)
                 .color(p.ink)
                 .w_full()
@@ -135,7 +135,40 @@ pub(super) fn tour(
     let Some(step) = s.guide.current_step() else {
         return root;
     };
-    let spotlights = spotlight_rects(step.targets, cx);
+    // The sidebar is optional. Follow it if the reader opens it, without changing
+    // their workspace. Use the bar while a conditional control is still laying out.
+    // The first pill can have scrolled out of the sliding strip. Point at the
+    // real active pill, and use only visible drawer rows, never clipped content.
+    let active = format!("image-pill-{}", s.active_image() + 1);
+    let mut spotlights = match step.targets {
+        ["image-pill-1"] => spotlight_rects(&[&active], cx),
+        ["image-row-1", ..] | ["image-close-1", ..] => {
+            let close = step.targets[0] == "image-close-1";
+            let mut target = None;
+            if s.images_open
+                && h >= 500.
+                && let Some([_, top, _, height]) = cx.window_layout("images-scroll")
+            {
+                let prefix = if close { "image-close" } else { "image-row" };
+                target = (1..=s.image_count())
+                    .map(|n| format!("{prefix}-{n}"))
+                    .find(|key| {
+                        cx.window_layout(key)
+                            .is_some_and(|[_, y, _, rh]| y >= top && y + rh <= top + height)
+                    });
+            }
+            let fallback = if close {
+                active.as_str()
+            } else {
+                "images-toggle"
+            };
+            spotlight_rects(&[target.as_deref().unwrap_or(fallback)], cx)
+        }
+        _ => spotlight_rects(step.targets, cx),
+    };
+    if spotlights.is_empty() && step.targets.iter().any(|key| key.starts_with("image")) {
+        spotlights = spotlight_rects(&["chrome-brand"], cx);
+    }
     let bounds = union(&spotlights);
 
     // Every step dims and blurs the rest of the window the same way. Hands-on steps keep a bit
@@ -221,7 +254,7 @@ pub(super) fn tour(
     let done = tour.is_done(index);
 
     let mut dots = row().gap(4.0).items_center();
-    for i in 0..count {
+    for i in tour.first..count {
         dots = dots.child(
             el().w(if i == index { 14.0 } else { 6.0 })
                 .h(6.0)
@@ -234,7 +267,10 @@ pub(super) fn tour(
         .gap(8.0)
         .items_center()
         .w_full()
-        .child(small(p, format!("STEP {} OF {}", index + 1, count)))
+        .child(small(
+            p,
+            format!("STEP {} OF {}", index + 1 - tour.first, count - tour.first),
+        ))
         .child(el().grow(1.0))
         .child(dots);
 
@@ -246,7 +282,7 @@ pub(super) fn tour(
     };
 
     let mut back = button(p, "Back", false).key("guide-back");
-    if index > 0 {
+    if index > tour.first {
         back = back.on_press(|s: &mut AppState| s.guide_back());
     } else {
         back = back.opacity(0.4).focusable(false);

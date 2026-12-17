@@ -2,6 +2,8 @@
 
 [Back to README](../README.md)
 
+[Open images](features.md#open-images) keeps each open drawing’s file, undo history, view and recovery copy separate. Opening the same file again focuses its existing drawing. **Ctrl+W** closes one drawing; closing the whole window flushes saved files and keeps recovery copies of changed untitled drawings, including those in the background.
+
 The paths below are for Linux. On macOS and Windows the same folders are under `~/Library/Application Support/Crtalo` and `%APPDATA%\Crtalo` / `%LOCALAPPDATA%\Crtalo`, as [Installing Crtalo](install.md) lists. Setting `CRTALO_HOME` moves all of them under one folder, which is how the tests and scratch installs run.
 
 | Path | What it is |

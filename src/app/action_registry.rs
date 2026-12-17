@@ -101,6 +101,11 @@ pub enum UiAction {
     /// File > Compare with…: the same review, read-only.
     CompareDrawing,
     New,
+    ToggleImages,
+    NextImage,
+    PreviousImage,
+    SwitchImage(usize),
+    CloseImage,
     Open,
     Save,
     SaveAs,
@@ -296,6 +301,38 @@ pub fn builtin_actions() -> Vec<Action> {
             "load file dialog recent",
             Some("Ctrl+O"),
             U(UiAction::Open),
+        ),
+        Action::plain(
+            "view.images",
+            "Toggle open images",
+            "View",
+            "drawings tabs panel",
+            None,
+            U(UiAction::ToggleImages),
+        ),
+        Action::plain(
+            "file.next-image",
+            "Next image",
+            "File",
+            "switch drawing tab",
+            Some("Ctrl+Tab"),
+            U(UiAction::NextImage),
+        ),
+        Action::plain(
+            "file.previous-image",
+            "Previous image",
+            "File",
+            "switch drawing tab",
+            Some("Ctrl+Shift+Tab"),
+            U(UiAction::PreviousImage),
+        ),
+        Action::plain(
+            "file.close-image",
+            "Close image",
+            "File",
+            "close current drawing tab",
+            Some("Ctrl+W"),
+            U(UiAction::CloseImage),
         ),
         Action::plain(
             "file.save",
@@ -1401,6 +1438,17 @@ pub fn builtin_actions() -> Vec<Action> {
 /// a disabled reason, so a stale recent is visible rather than silently gone).
 pub fn all_actions(s: &AppState) -> Vec<Action> {
     let mut list = builtin_actions();
+    for index in 0..s.image_count().min(9) {
+        let number = index + 1;
+        list.push(Action::new(
+            format!("file.image-{number}"),
+            format!("Switch to image {number}"),
+            "File",
+            "jump drawing tab",
+            Some(&format!("Ctrl+{number}")),
+            ActionKind::Ui(UiAction::SwitchImage(index)),
+        ));
+    }
     for extra in extension_actions() {
         register_action(&mut list, extra);
     }
@@ -1514,7 +1562,15 @@ pub fn availability(s: &AppState, action: &Action) -> Result<(), String> {
 fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
     let busy_modal = s.modal != Modal::None && s.modal != Modal::CommandPalette;
     match ui {
-        UiAction::New
+        UiAction::NextImage | UiAction::PreviousImage if s.image_count() < 2 => {
+            Err("Only one image open".into())
+        }
+        UiAction::ToggleImages
+        | UiAction::NextImage
+        | UiAction::PreviousImage
+        | UiAction::SwitchImage(_)
+        | UiAction::CloseImage
+        | UiAction::New
         | UiAction::Open
         | UiAction::OpenExternal
         | UiAction::MergeDrawing
@@ -1957,9 +2013,27 @@ fn current_scene_id(s: &AppState) -> Option<String> {
     scenes.into_iter().next().map(|sc| sc.id)
 }
 
-fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
+pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
     match ui {
         UiAction::New => s.new_document(),
+        UiAction::ToggleImages => s.toggle_images(),
+        UiAction::NextImage | UiAction::PreviousImage => {
+            let count = s.image_count();
+            if count > 1 {
+                let step = if ui == UiAction::NextImage {
+                    1
+                } else {
+                    count - 1
+                };
+                s.switch_image((s.active_image() + step) % count);
+            }
+        }
+        UiAction::SwitchImage(index) => {
+            if index < s.image_count() && index != s.active_image() {
+                s.switch_image(index);
+            }
+        }
+        UiAction::CloseImage => s.close_image(s.active_image()),
         UiAction::Open => s.open_file(tx),
         UiAction::OpenExternal => s.open_external_dialog(tx),
         UiAction::Share => s.start_share(tx),

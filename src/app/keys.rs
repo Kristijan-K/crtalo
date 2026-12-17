@@ -1,5 +1,6 @@
 //! Keyboard shortcuts: every one goes through AppState::run with a Command, or a direct call
 //! for things Command does not cover (the dialogs, AI prompt and modal-specific keys).
+use super::action_registry::{UiAction, execute_ui};
 use super::command::{Align2, Command, Tool};
 use super::{AppState, ExportFormat, InsertKind, Modal, Popover};
 use crate::boolean_ops::BooleanOp;
@@ -240,7 +241,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     // Finish a label before a document command so the visible text is included
-    // in the save, or in the unsaved-changes confirmation for New/Open.
+    // in the save, or retained with its drawing when opening another.
     if s.modal == Modal::Text && matches!(ev.key, Key::Command('s' | 'n' | 'o')) {
         s.finish_text(false);
         if s.modal == Modal::Text {
@@ -276,6 +277,26 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // Typing in the Automation panel (script, library, search, recipe form) likewise.
     if s.automation.open && s.automation_text_focused() {
         return false;
+    }
+    // Handle modified Tab before plain Tab can cycle the canvas selection.
+    let image_action = match ev.key {
+        Key::Tab if has_cmd(ev) && !ev.mods.alt => Some(if ev.mods.shift {
+            UiAction::PreviousImage
+        } else {
+            UiAction::NextImage
+        }),
+        Key::Command(digit @ '1'..='9') if !ev.mods.alt && !ev.mods.shift => {
+            Some(UiAction::SwitchImage(digit as usize - '1' as usize))
+        }
+        Key::Command('w') if !ev.mods.alt && !ev.mods.shift => Some(UiAction::CloseImage),
+        _ => None,
+    };
+    if let Some(action) = image_action {
+        if s.text_focused() {
+            return false;
+        }
+        execute_ui(s, action, tx);
+        return true;
     }
     if diagram_menu_key(s, ev, tx) {
         return true;
@@ -941,5 +962,59 @@ impl AppState {
             return true;
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+
+    fn press(s: &mut AppState, key: Key, shift: bool) -> bool {
+        on_key(
+            s,
+            &KeyEvent {
+                key,
+                mods: rune::Mods {
+                    cmd: true,
+                    shift,
+                    ..Default::default()
+                },
+            },
+            &mut Tx::default(),
+        )
+    }
+
+    #[test]
+    fn image_keys_wrap_jump_and_close_the_active_image() {
+        let mut s = crate::app::tests::state();
+        s.new_document();
+        assert_eq!((s.image_count(), s.active_image()), (2, 1));
+        assert!(press(&mut s, Key::Tab, false));
+        assert_eq!(s.active_image(), 0);
+        assert!(press(&mut s, Key::Tab, true));
+        assert_eq!(s.active_image(), 1);
+        s.new_document();
+        assert!(press(&mut s, Key::Tab, true));
+        assert_eq!(s.active_image(), 1);
+        assert!(press(&mut s, Key::Command('1'), false));
+        assert_eq!(s.active_image(), 0);
+        assert!(press(&mut s, Key::Command('9'), false));
+        assert_eq!(s.active_image(), 0);
+        assert!(press(&mut s, Key::Command('w'), false));
+        assert_eq!(s.image_count(), 2);
+    }
+
+    #[test]
+    fn image_keys_leave_dialogs_and_focused_fields_alone() {
+        let mut s = crate::app::tests::state();
+        s.new_document();
+        for modal in [Modal::Text, Modal::None] {
+            s.modal = modal;
+            s.edit.focused = modal == Modal::None;
+            for key in [Key::Tab, Key::Command('1'), Key::Command('w')] {
+                assert!(!press(&mut s, key, false));
+                assert_eq!((s.image_count(), s.active_image()), (2, 1));
+            }
+        }
     }
 }

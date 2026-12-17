@@ -26,6 +26,8 @@ pub mod guide;
 pub mod hand;
 pub mod headless;
 pub mod history;
+mod image_thumbs;
+mod images;
 mod insert;
 pub mod inspect;
 mod keys;
@@ -463,7 +465,10 @@ pub struct AppState {
     pub snap_guides: Vec<[f32; 4]>,
     /// A fading laser trail: world point and when it was drawn. Never saved.
     pub laser_trail: Vec<([f32; 2], Instant)>,
-    pending_action: Option<DocumentAction>,
+    images: images::Images,
+    pub images_open: bool,
+    image_thumbs: image_thumbs::ImageThumbs,
+    saved_revision: u64,
     persistence: Option<Persistence>,
     /// This window's writer lease on its file, with the path it is for. See lease.rs.
     lease: Option<(PathBuf, crate::file_lease::Lease)>,
@@ -800,7 +805,10 @@ impl AppState {
             pending_connector: None,
             snap_guides: Vec::new(),
             laser_trail: Vec::new(),
-            pending_action: None,
+            images: Default::default(),
+            images_open: false,
+            image_thumbs: Default::default(),
+            saved_revision: 0,
             lease: None,
             lease_notice: None,
             lease_checked: None,
@@ -977,6 +985,10 @@ impl AppState {
             || self.replay.is_some()
             || self.replay_bar.is_some()
         {
+            return false;
+        }
+        // At minimum width the map would cover the drawer's close buttons.
+        if self.images_open && self.canvas_size[0] < 500.0 {
             return false;
         }
         if h < 520.0 && (self.layers_panel || self.ai_panel.open) {
@@ -1312,6 +1324,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let presenting = s.presentation_busy(now);
     observe_monitor(s);
     s.tick_recovery(now);
+    s.tick_parked_images(now, tx);
     if let Some(wait) = s.tick_lease(now) {
         tx.wake_after(wait);
     }
@@ -1322,7 +1335,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let updates = s.poll_updates(now, tx);
     let collab = s.collab_poll(tx);
     let shares = s.share_links_poll(tx);
-    let previews = s.files_poll();
+    let previews = s.files_poll() | s.tick_image_thumbs();
     // A presentation's auto-advance clock: wakes at its deadline rather than polling. See present.rs.
     let clock = s.tick_presentation(now);
     if let Some(wait) = clock.wake {

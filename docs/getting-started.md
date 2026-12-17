@@ -6,6 +6,8 @@ On a new installation, a one-time welcome introduces the canvas and offers a sho
 
 The guided tour highlights the real controls in the editor. Its prompts are not drawing elements and do not appear in exports. If you choose to try a tool, the marks you make are ordinary editable, undoable drawing content.
 
+To explore [Open images](features.md#open-images), choose **Tutorials → Open & save files → Guide me**. The highlights follow the File menu, **+**, numbered pills and sidebar. The drawing name below the pills tells you which drawing you are editing. Try **Ctrl+N**, make a mark, then use **Ctrl+Tab** to switch back and forth.
+
 The in-app tutorial library has searchable visual cards with shortcuts and step-by-step instructions. It works offline. The same topics are indexed in [Tutorials](tutorials.md); existing [replay demos](features.md#replay-videos-and-the-window-frame) supplement the cards. For maintainers, [Tutorial authoring](tutorial-authoring.md) explains how to keep the catalog and documentation in sync.
 
 AI setup uses an existing OpenCode service and shows enabled models that support tools. OpenCode handles provider sign-in; Crtalo does not ask for provider credentials. Connecting a chat to the separate local MCP service is optional, as is allowing a chat to draw into a particular open window. Review the instructions and permissions before making either connection. See [AI and agents](agents.md) for the setup paths.

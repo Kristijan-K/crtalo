@@ -93,7 +93,8 @@ mod tests {
             .iter()
             .filter_map(|e| e.key.clone())
             .filter(|key| {
-                key.starts_with("image-") && key != "image-tools" && key != "image-tools-list"
+                key.strip_prefix("image-")
+                    .is_some_and(|label| label.starts_with(char::is_uppercase))
             })
             .collect()
     }

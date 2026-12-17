@@ -152,6 +152,7 @@ pub(super) fn paste_chooser(
     } else {
         [
             "chrome-brand",
+            "images-panel",
             "chrome-toolbar",
             "chrome-settings",
             "chrome-navigation",

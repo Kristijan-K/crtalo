@@ -1288,6 +1288,10 @@ pub struct Store {
 static NEXT_STORE_IDENTITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Store {
+    pub(crate) fn identity(&self) -> u64 {
+        self.identity
+    }
+
     pub fn new(document: Document) -> Result<Self, String> {
         document.validate()?;
         Ok(Self {

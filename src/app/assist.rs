@@ -765,6 +765,7 @@ impl AppState {
             match event {
                 SaveEvent::Saved(revision) => {
                     if revision == self.store.revision {
+                        self.saved_revision = revision;
                         self.saving = false;
                         if self.working_jobs() == 0 {
                             self.status = "Saved locally".into();
@@ -789,6 +790,7 @@ impl AppState {
                         }
                         if let Some(p) = &self.persistence {
                             p.accept_external(self.store.revision);
+                            self.saved_revision = self.store.revision;
                         }
                         self.selected.clear();
                         self.status = "Reloaded external changes".into();

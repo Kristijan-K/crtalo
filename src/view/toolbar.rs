@@ -510,11 +510,23 @@ fn primary_visible(mode: ToolbarMode, key: &str) -> bool {
 }
 
 fn button_size_for(w: f32) -> f32 {
-    if w < 1340.0 { 32.0 } else { 34.0 }
+    if (1200.0..1280.0).contains(&w) {
+        28.0
+    } else if w < 1410.0 {
+        32.0
+    } else {
+        34.0
+    }
 }
 
 fn gap_for(w: f32) -> f32 {
-    if w < 1340.0 { 2.0 } else { 4.0 }
+    if (1200.0..1320.0).contains(&w) {
+        1.0
+    } else if w < 1410.0 {
+        2.0
+    } else {
+        4.0
+    }
 }
 
 fn width_of(mode: ToolbarMode, btn: f32, gap: f32) -> f32 {
@@ -542,14 +554,21 @@ fn width_of(mode: ToolbarMode, btn: f32, gap: f32) -> f32 {
 }
 
 pub(super) fn placement(w: f32) -> ToolbarLayout {
-    // Brand pill sits at x=20 with max_w=166 (right edge <= 186) plus breathing room.
-    const LEFT_RESERVE: f32 = 192.0;
+    // Leave space for the File and open-image strip. Tighten the tool spacing
+    // before hiding tools on a standard 1200 pt desktop.
+    let left_reserve = if w < 1200. {
+        248.
+    } else if w < 1320. {
+        290.
+    } else {
+        304.
+    };
     // Top-right pill holds AI | Share | Inspect | ? | Settings; the toolbar
     // centres in what is left so the two never overlap at 1200 pt in Wide mode.
     const RIGHT_RESERVE: f32 = 226.0;
     let btn = button_size_for(w);
     let gap = gap_for(w);
-    let room = (w - LEFT_RESERVE - RIGHT_RESERVE).max(0.0);
+    let room = (w - left_reserve - RIGHT_RESERVE).max(0.0);
     let mode = if width_of(ToolbarMode::Wide, btn, gap) <= room {
         ToolbarMode::Wide
     } else if width_of(ToolbarMode::Normal, btn, gap) <= room {
@@ -562,14 +581,14 @@ pub(super) fn placement(w: f32) -> ToolbarLayout {
     if width > room {
         ToolbarLayout {
             x: ((w - width) / 2.0).max(8.0),
-            y: 82.0,
+            y: 86.0,
             width,
             mode,
         }
     } else {
-        let centre = (LEFT_RESERVE + (w - RIGHT_RESERVE).max(LEFT_RESERVE)) / 2.0;
+        let centre = (left_reserve + (w - RIGHT_RESERVE).max(left_reserve)) / 2.0;
         ToolbarLayout {
-            x: (centre - width / 2.0).max(LEFT_RESERVE),
+            x: (centre - width / 2.0).max(left_reserve),
             y: 22.0,
             width,
             mode,
@@ -1374,7 +1393,7 @@ pub(super) fn file_menu(
                 s.open_export(ExportFormat::Png);
             }),
         );
-    let y = 20.0 + p.sp(56.0).max(46.0);
+    let y = 92.0;
     let menu_w = p.sp(288.0).max(248.0).min((w - 16.0).max(180.0));
     let x = 20.0_f32.min((w - menu_w - 8.0).max(8.0));
     panel(p)
