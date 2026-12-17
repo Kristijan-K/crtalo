@@ -1,0 +1,270 @@
+//! Tests for the style UI: the palette's Styles mode, the board bar's state, the compile fallback and the
+//! Ask AI style choice. Every test uses its own styles folder (styles::test_folder), and none needs a running service.
+use super::*;
+use crate::app::tests::state;
+use crate::bridge::Failure;
+use crate::styles::test_folder;
+use rune::{Key, KeyEvent, Mods, Tx};
+use serde_json::json;
+
+fn plain(key: Key) -> KeyEvent {
+    KeyEvent {
+        key,
+        mods: Mods::default(),
+    }
+}
+
+fn with_mods(key: Key, shift: bool, alt: bool) -> KeyEvent {
+    KeyEvent {
+        key,
+        mods: Mods {
+            shift,
+            alt,
+            ..Default::default()
+        },
+    }
+}
+
+fn press(s: &mut AppState, ev: KeyEvent) -> bool {
+    let mut tx = Tx::default();
+    s.palette_key(&ev, &mut tx)
+}
+
+fn select_style(s: &mut AppState, slug: &str) {
+    let index = s
+        .style_rows()
+        .iter()
+        .position(|row| row.kind == StyleRowKind::Style(slug.into()))
+        .expect("the style is listed");
+    s.command_palette.selected = index;
+}
+
+#[test]
+fn tab_reaches_styles_mode_after_templates_and_shift_tab_goes_back() {
+    let _folder = test_folder("tab");
+    let mut s = state();
+    s.open_templates_mode();
+    assert!(press(&mut s, plain(Key::Tab)));
+    assert_eq!(s.command_palette.mode, PaletteMode::Styles);
+    assert!(press(&mut s, plain(Key::Tab)));
+    assert_eq!(s.command_palette.mode, PaletteMode::Commands);
+    assert!(press(&mut s, with_mods(Key::Tab, true, false)));
+    assert_eq!(s.command_palette.mode, PaletteMode::Styles);
+    assert_eq!(PaletteMode::Templates.next(), PaletteMode::Styles);
+    assert_eq!(PaletteMode::Styles.prev(), PaletteMode::Templates);
+    assert_eq!(PaletteMode::ORDER.last(), Some(&PaletteMode::Styles));
+}
+
+#[test]
+fn rows_list_default_first_a_created_style_with_its_badge_and_new_style_last() {
+    let _folder = test_folder("rows");
+    styles::create("Blueprint", None).expect("created");
+    let mut s = state();
+    s.open_styles_mode();
+    let rows = s.style_rows();
+    assert_eq!(rows[0].kind, StyleRowKind::Style(styles::DEFAULT.into()));
+    assert_eq!(rows[0].badge, Some("built-in"));
+    assert_eq!(rows[1].title, "Blueprint");
+    assert_eq!(
+        rows[1].badge,
+        Some("needs compile"),
+        "a new board is not compiled yet"
+    );
+    assert_eq!(rows.last().map(|row| &row.kind), Some(&StyleRowKind::New));
+    // Search matches the name, and New style… stays findable.
+    s.command_palette.query = rune::TextEdit::new("blue");
+    assert_eq!(s.style_rows().len(), 1);
+}
+
+#[test]
+fn new_style_arms_a_name_field_creates_the_style_and_opens_its_board() {
+    let _folder = test_folder("new");
+    let mut s = state();
+    s.open_styles_mode();
+    s.command_palette.selected = s.style_rows().len() - 1;
+    assert!(press(&mut s, plain(Key::Enter)));
+    assert!(
+        s.command_palette.style_naming,
+        "Enter on New style… arms the name field"
+    );
+    assert!(s.command_palette.style_name.focused);
+    s.command_palette.style_name.text = "Field Notes".into();
+    assert!(press(&mut s, plain(Key::Enter)));
+    assert!(!s.palette_open(), "the palette closes once the board opens");
+    let board = styles::board_path("field-notes").expect("the style was made");
+    assert_eq!(s.file.as_deref(), Some(board.as_path()));
+    s.poll_style_board();
+    assert_eq!(
+        s.style_bar.board,
+        Some(("field-notes".into(), "Field Notes".into()))
+    );
+}
+
+#[test]
+fn alt_e_on_default_refuses_and_offers_alt_d() {
+    let _folder = test_folder("default-edit");
+    let mut s = state();
+    s.open_styles_mode();
+    select_style(&mut s, styles::DEFAULT);
+    assert!(press(&mut s, with_mods(Key::Command('e'), false, true)));
+    assert_eq!(
+        s.command_palette.status.as_deref(),
+        Some("Default can't be edited. Alt+D makes a copy you can change.")
+    );
+    assert_eq!(s.file, None, "no board opened");
+}
+
+#[test]
+fn alt_d_on_default_makes_a_copy_and_opens_its_board() {
+    let _folder = test_folder("default-copy");
+    let mut s = state();
+    s.open_styles_mode();
+    select_style(&mut s, styles::DEFAULT);
+    assert!(press(&mut s, with_mods(Key::Command('d'), false, true)));
+    let copy = styles::list()
+        .into_iter()
+        .find(|style| style.name == "Default copy")
+        .expect("the copy is listed");
+    assert!(!copy.builtin);
+    assert_eq!(s.file, Some(styles::board_path(&copy.slug).unwrap()));
+}
+
+#[test]
+fn alt_delete_needs_a_second_press_on_the_same_style() {
+    let _folder = test_folder("delete");
+    styles::create("Doomed", None).expect("created");
+    let mut s = state();
+    s.open_styles_mode();
+    select_style(&mut s, "doomed");
+    assert!(press(&mut s, with_mods(Key::Delete, false, true)));
+    assert!(
+        styles::list().iter().any(|style| style.slug == "doomed"),
+        "the first press keeps it"
+    );
+    assert_eq!(
+        s.command_palette.status.as_deref(),
+        Some("Press Alt+Delete again to delete Doomed")
+    );
+    assert!(press(&mut s, with_mods(Key::Delete, false, true)));
+    assert!(!styles::list().iter().any(|style| style.slug == "doomed"));
+}
+
+#[test]
+fn default_cannot_be_deleted() {
+    let _folder = test_folder("delete-default");
+    let mut s = state();
+    s.open_styles_mode();
+    select_style(&mut s, styles::DEFAULT);
+    assert!(press(&mut s, with_mods(Key::Delete, false, true)));
+    assert!(press(&mut s, with_mods(Key::Delete, false, true)));
+    assert_eq!(
+        s.command_palette.status.as_deref(),
+        Some("The built-in default style cannot be deleted")
+    );
+}
+
+#[test]
+fn the_board_bar_state_is_set_only_for_a_style_board_path() {
+    let _folder = test_folder("bar");
+    let (_, board) = styles::create("Ink", None).expect("created");
+    let mut s = state();
+    s.file = Some(std::env::temp_dir().join("elsewhere.rune-canvas.json"));
+    s.poll_style_board();
+    assert_eq!(s.style_bar.board, None);
+    s.file = Some(board);
+    s.poll_style_board();
+    assert_eq!(s.style_bar.board, Some(("ink".into(), "Ink".into())));
+}
+
+/// A service that is not running.
+struct NotRunning;
+
+impl Forward for NotRunning {
+    fn post(&self, _body: &str, _client: Option<&str>) -> Result<Option<String>, Failure> {
+        Err(Failure::NotRunning)
+    }
+}
+
+/// A service that answers with one fixed reply.
+struct Answers(String);
+
+impl Forward for Answers {
+    fn post(&self, _body: &str, _client: Option<&str>) -> Result<Option<String>, Failure> {
+        Ok(Some(self.0.clone()))
+    }
+}
+
+#[test]
+fn without_the_service_the_rules_pass_runs_here_and_says_the_ai_pass_needs_it() {
+    let _folder = test_folder("fallback");
+    styles::create("Ink", None).expect("created");
+    let status = compile_outcome(Some(&NotRunning), "ink");
+    assert_eq!(
+        status,
+        Ok("Compiled (rules). The AI pass needs the Crtalo service.".to_owned())
+    );
+    assert!(styles::read("ink").is_ok(), "the rules pass wrote style.md");
+    assert_eq!(
+        compile_outcome(None, "ink"),
+        Ok("Compiled (rules). The AI pass needs the Crtalo service.".to_owned())
+    );
+}
+
+#[test]
+fn a_service_answer_names_the_pass_it_ran_and_a_failed_call_is_not_an_answer() {
+    let ai = json!({"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text",
+        "text": "{\"value\":{\"slug\":\"ink\",\"by\":\"ai\"}}"}]}});
+    assert_eq!(
+        compile_via(&Answers(ai.to_string()), "ink"),
+        Some("Compiled (AI)".to_owned())
+    );
+    let rules = json!({"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text",
+        "text": "{\"slug\":\"ink\",\"by\":\"rules\"}"}]}});
+    assert_eq!(
+        compile_via(&Answers(rules.to_string()), "ink"),
+        Some("Compiled (rules)".to_owned())
+    );
+    // An older service has no styles: its script fails, so the window compiles here instead.
+    let script_error = json!({"jsonrpc":"2.0","id":1,"result":{"isError":false,"content":[{"type":"text",
+        "text": "{\"error\":{\"kind\":\"ExecutionFailure\",\"message\":\"TypeError\"},\"ok\":false}"}]}});
+    assert_eq!(compile_via(&Answers(script_error.to_string()), "ink"), None);
+    let tool_error = json!({"jsonrpc":"2.0","id":1,"result":{"isError":true,"content":[{"type":"text",
+        "text": "No style 'gone'. Styles: default"}]}});
+    assert_eq!(compile_via(&Answers(tool_error.to_string()), "gone"), None);
+    assert_eq!(
+        compile_via(&NotRunning, "ink"),
+        None,
+        "the caller falls back"
+    );
+}
+
+#[test]
+fn a_palette_style_preselects_it_in_ask_ai_and_a_new_ask_resets_to_default() {
+    let _folder = test_folder("ask");
+    styles::create("Ink", None).expect("created");
+    let mut s = state();
+    s.open_styles_mode();
+    select_style(&mut s, "ink");
+    assert!(press(&mut s, plain(Key::Enter)));
+    assert!(!s.palette_open());
+    assert!(s.ai_panel.open);
+    assert_eq!(s.ai_panel.ask_style.as_deref(), Some("ink"));
+    s.close_ai_panel();
+    s.show_prompt();
+    assert_eq!(s.ai_panel.ask_style, None, "a new ask starts from Default");
+}
+
+#[test]
+fn duplicating_default_names_the_copy_after_it() {
+    let _folder = test_folder("dup-name");
+    let mut s = state();
+    let board = s.duplicate_style(styles::DEFAULT).expect("copied");
+    assert_eq!(
+        styles::slug_of_board(&board).as_deref(),
+        Some("default-copy")
+    );
+    assert_eq!(
+        styles::name_of("default-copy").as_deref(),
+        Ok("Default copy")
+    );
+}

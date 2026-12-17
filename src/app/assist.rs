@@ -27,6 +27,12 @@ pub struct AiPanel {
     pub ask_picker_open: bool,
     /// The filter typed into the Ask panel's model picker.
     pub ask_search: TextEdit,
+    /// The style chosen for this ask: a slug, or None for Default. Reset for each new ask.
+    pub ask_style: Option<String>,
+    /// Whether the Style picker is expanded.
+    pub style_picker_open: bool,
+    /// The styles to offer (Default is added by the view). Read when the prompt opens.
+    pub styles: Vec<crate::styles::StyleInfo>,
 }
 
 /// What one job has shown so far: its stage, the strokes it has staged, and what it looked at.
@@ -71,6 +77,9 @@ impl AppState {
         self.ai_panel.ask_model = self.effective_model();
         self.ai_panel.ask_picker_open = false;
         self.ai_panel.ask_search = TextEdit::new("");
+        self.ai_panel.ask_style = None;
+        self.ai_panel.style_picker_open = false;
+        self.ai_panel.styles = crate::styles::list();
         self.prompt.focused = true;
         // Populate the picker list without clearing a cached one: a headless render and
         // the tests never probe the network.
@@ -88,6 +97,7 @@ impl AppState {
     pub fn close_ai_panel(&mut self) {
         self.ai_panel.open = false;
         self.ai_panel.ask_picker_open = false;
+        self.ai_panel.style_picker_open = false;
         self.ai_panel.ask_search = TextEdit::new("");
         self.prompt.focused = false;
     }
@@ -606,6 +616,10 @@ impl AppState {
         let mut changed = false;
         // Finished Automation runs land here (proposal preview, console, failure).
         if self.poll_automation() {
+            changed = true;
+        }
+        // The style board's compile lands here, and the board cache follows the window's file.
+        if self.poll_style_board() {
             changed = true;
         }
         let live_events: Vec<LiveEvent> = match &self.live {

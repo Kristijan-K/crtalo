@@ -827,7 +827,14 @@ impl AppState {
         self.release_merge_claim();
         let [x, y, w, height] = h.area;
         let area = Area::Region([x, y, x + w, y + height]);
-        match self.queue_job(ai::Mode::Draw, ai_prompt(&h), area, String::new(), None) {
+        match self.queue_job(
+            ai::Mode::Draw,
+            ai_prompt(&h),
+            area,
+            String::new(),
+            None,
+            None,
+        ) {
             Some(claim) => {
                 if let Some(review) = self.merge.as_mut() {
                     review.jobs.insert(claim, h.id.clone());

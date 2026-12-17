@@ -1043,6 +1043,7 @@ fn prompt_document(s: &Service, prompt: &str) -> Result<Document, String> {
             model: String::new(),
             assets: None,
             region: None,
+            style: None,
         },
         tx,
         Arc::new(Mutex::new(None)),

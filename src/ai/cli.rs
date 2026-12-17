@@ -924,6 +924,7 @@ mod tests {
             document: Document::default(),
             control,
             follow_up: false,
+            style: None,
         };
         (client, turn, active)
     }

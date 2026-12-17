@@ -35,6 +35,7 @@ mod scenes;
 mod setup_wizard;
 mod share;
 mod stamps;
+mod style_bar;
 mod style_panel;
 mod table_editor;
 mod timeline_panel;
@@ -496,6 +497,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = layoutui::panel_view(root, s, w, h, minimap_shown, &p);
     root = automation_panel::panel_view(root, s, w, h, minimap_shown, &p);
     root = region_bar::bar(root, s, w, h, minimap_shown, &p);
+    root = style_bar::bar(root, s, w, h, &p);
     root = recovery::banner(root, s, w, h, &p);
     root = lease::banner(root, s, w, &p);
     root = chrome::status(root, s, w, minimap_shown, &p);
