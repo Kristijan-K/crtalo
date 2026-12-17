@@ -9,7 +9,7 @@ use rune::{El, Key, col, el, row, text, text_input};
 
 pub(super) const PANEL_W: f32 = 380.0;
 
-fn panel_width(w: f32, scale: f32) -> f32 {
+pub(super) fn panel_width(w: f32, scale: f32) -> f32 {
     (PANEL_W * scale)
         .round()
         .clamp(258.0, PANEL_W)

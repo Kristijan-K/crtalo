@@ -12,13 +12,14 @@ mod files;
 mod guide;
 mod history;
 mod image_tools;
+mod images;
 mod inline_text;
 mod inspect_panel;
 mod layers;
 mod layoutui;
 mod lease;
-mod merge;
 mod live_connections;
+mod merge;
 mod minimap;
 mod modal;
 #[cfg(test)]
@@ -313,12 +314,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let resolved = s.resolved_theme(system_dark);
     let p = Palette::from_chrome(&resolved.chrome);
     // Where the panels were laid out last, so a drop over them can be placed on the canvas.
-    let chrome: Vec<[f32; 4]> = CHROME_KEYS
+    let mut chrome: Vec<[f32; 4]> = CHROME_KEYS
         .iter()
         .filter_map(|key| cx.window_layout(key))
         .map(|[x, y, w, h]| [x, y, x + w, y + h])
         .collect();
-    s.chrome.replace(chrome);
     let layout = cx.layout("root").unwrap_or([0.0, 0.0, 1200.0, 800.0]);
     // The editor's panels need some room; a picture is exactly the size asked for.
     let least = if s.canvas_only {
@@ -331,6 +331,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // The person's interface size multiplies the responsive chrome scale; canvas
     // content keeps world units and is unaffected.
     let p = p.with_scale(ui_scale(w, h) * s.interface_scale());
+    // Unlike last-frame measurements, this is valid immediately on toggle,
+    // including the first wheel event and layout-triggered Fit.
+    if s.images_open && !s.canvas_only && !s.presenting() {
+        chrome.push(images::bounds(s, w, h, &p));
+    }
+    s.chrome.replace(chrome);
     s.dark.set(p.dark);
     let viewport = s.drawn_viewport([w, h]);
     let mut context = s.render_context(&viewport, [w, h], p.dark);
@@ -488,13 +494,18 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     let minimap_shown = s.minimap_is_shown(h);
     root = chrome::chrome(root, s, w, h, minimap_shown, &p);
-    root = style_panel::panel_view(root, s, h, &p);
-    root = layers::panel_view(root, s, h, minimap_shown, &p, context.canvas);
-    root = inspect_panel::panel_view(root, s, w, h, minimap_shown, &p);
-    root = history::panel_view(root, s, w, h, minimap_shown, &p);
-    root = ai_panel::panel_view(root, s, w, h, minimap_shown, &p);
-    root = layoutui::panel_view(root, s, w, h, minimap_shown, &p);
-    root = automation_panel::panel_view(root, s, w, h, minimap_shown, &p);
+    root = style_panel::panel_view(root, s, w, h, &p);
+    if !s.images_open || images::inset(s, w, &p) <= region_bar::right_edge(s, w, &p) {
+        root = layers::panel_view(root, s, h, minimap_shown, &p, context.canvas);
+        root = inspect_panel::panel_view(root, s, w, h, minimap_shown, &p);
+        root = history::panel_view(root, s, w, h, minimap_shown, &p);
+        root = ai_panel::panel_view(root, s, w, h, minimap_shown, &p);
+        root = layoutui::panel_view(root, s, w, h, minimap_shown, &p);
+        root = automation_panel::panel_view(root, s, w, h, minimap_shown, &p);
+    }
+    if s.images_open {
+        root = root.child(images::sidebar(s, w, h, &p));
+    }
     root = region_bar::bar(root, s, w, h, minimap_shown, &p);
     root = recovery::banner(root, s, w, h, &p);
     root = lease::banner(root, s, w, &p);
@@ -551,7 +562,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         }
         Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p, w, h)),
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p, w)),
-        Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(&p)),
+        Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(s, w, &p)),
         Some(Popover::Stamps) => root = root.child(stamps::popover(s, &p, w, h)),
         Some(Popover::Components) => root = root.child(components_panel::popover(s, &p, w, h)),
         Some(Popover::MoreTools) => {
