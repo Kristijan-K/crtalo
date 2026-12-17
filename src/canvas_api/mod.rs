@@ -13,6 +13,8 @@ pub mod copy_import;
 #[cfg(test)]
 mod crop_check;
 mod diagram;
+pub(crate) mod doc_backend;
+pub(crate) mod documents;
 mod draft;
 mod draw;
 #[cfg(test)]
@@ -425,6 +427,15 @@ pub trait Host {
     /// its pictures by asset name.
     fn merge_source(&mut self, _id: &str) -> Result<merge_calls::MergeSource, String> {
         Err("Merging a drawing by id is not available here: give a path".into())
+    }
+    /// The frozen conversion of a prepared document, for `canvas.documents` (smart-import.md section 10). Only a
+    /// headless drawing run answers it, for the drawing the plan was prepared for; the editor and live windows
+    /// have no resolver and say so.
+    fn document_plan(
+        &mut self,
+        _plan: &str,
+    ) -> Result<std::sync::Arc<doc_backend::PreparedImport>, String> {
+        Err("canvas.documents needs a headless drawing run: the editor and live windows have no document resolver. Prepare the document with crtalo.documents.* in a service-level run, then import in a drawing run.".into())
     }
     /// What the host has buffered for the run so far (its change and look announcements).
     /// A savepoint takes a mark, and `rewind` drops what came after it.

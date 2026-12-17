@@ -27,6 +27,10 @@
 // name their files explicitly too.
 #[path = "headless/dispatch.rs"]
 mod dispatch;
+#[path = "headless/document_stage.rs"]
+mod document_stage;
+#[path = "headless/document_tickets.rs"]
+mod document_tickets;
 #[path = "headless/export_orch.rs"]
 mod export_orch;
 #[path = "headless/leases.rs"]
@@ -47,6 +51,8 @@ mod script_jobs;
 mod script_tx;
 #[path = "headless/service_calls.rs"]
 mod service_calls;
+#[path = "headless/service_documents.rs"]
+mod service_documents;
 #[path = "headless/service_jobs.rs"]
 mod service_jobs;
 #[path = "headless/service_recipes.rs"]
@@ -84,6 +90,9 @@ mod script_args_tests;
 #[cfg(test)]
 #[path = "headless/script_jobs_tests.rs"]
 mod script_jobs_tests;
+#[cfg(test)]
+#[path = "headless/service_documents_tests.rs"]
+mod service_documents_tests;
 #[cfg(test)]
 #[path = "headless/service_recipes_tests.rs"]
 mod service_recipes_tests;

@@ -10,7 +10,11 @@
 use super::super::Service;
 use super::dispatch::{drawing_call, session};
 use super::persistence::{failure, result};
-use super::{service_jobs, service_recipes, service_styles, service_templates};
+use super::{
+    document_stage, service_documents, service_jobs, service_recipes, service_styles,
+    service_templates,
+};
+use crate::canvas_api::doc_backend::PreparedImport;
 use crate::canvas_api::registry::SessionKind;
 use crate::canvas_api::script_service;
 use crate::canvas_api::{
@@ -20,6 +24,7 @@ use crate::canvas_api::{
 use crate::scene::Document;
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// The key a service-level run's engine session is kept under. It holds no drawing.
 const SERVICE_KEY: &str = "service";
@@ -48,6 +53,8 @@ pub(super) struct WithServices<'a, H: Host> {
     inner: &'a mut H,
     service: &'a Service,
     client: &'a str,
+    /// The drawing this run edits, when it is a drawing run (`canvas.documents` resolves plans for it).
+    drawing: Option<&'a str>,
 }
 
 impl<'a, H: Host> WithServices<'a, H> {
@@ -56,6 +63,23 @@ impl<'a, H: Host> WithServices<'a, H> {
             inner,
             service,
             client,
+            drawing: None,
+        }
+    }
+
+    /// The host of a drawing run on drawing `drawing`: the same functions, and `canvas.documents` can resolve
+    /// the plans that were prepared for this drawing.
+    pub(super) fn for_drawing(
+        inner: &'a mut H,
+        service: &'a Service,
+        client: &'a str,
+        drawing: &'a str,
+    ) -> Self {
+        Self {
+            inner,
+            service,
+            client,
+            drawing: Some(drawing),
         }
     }
 }
@@ -99,6 +123,15 @@ impl<H: Host> Host for WithServices<'_, H> {
         id: &str,
     ) -> Result<crate::canvas_api::merge_calls::MergeSource, String> {
         super::merge::load_source(self.service, id)
+    }
+    fn document_plan(&mut self, plan: &str) -> Result<Arc<PreparedImport>, String> {
+        match self.drawing {
+            Some(drawing) => document_stage::resolve(self.service, plan, drawing),
+            None => Err(
+                "canvas.documents needs a drawing run: this run has no drawing to import into."
+                    .into(),
+            ),
+        }
     }
 }
 
@@ -147,6 +180,10 @@ fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, 
         "templates.create" => return service_templates::create(s, args, client),
         "templates.open" => return service_templates::open(s, args, client),
         "templates.delete" => return service_templates::delete(s, args),
+        "documents.inspect" => return service_documents::inspect(s, args),
+        "documents.status" => return service_documents::status(s, args),
+        "documents.prepare" => return service_documents::prepare(s, args),
+        "documents.discard" => return service_documents::discard(s, args),
         "jobs.script" => return service_jobs::script(s, args, client),
         "jobs.cancel" => return service_jobs::cancel(s, args, client),
         "jobs.list" => return service_jobs::list(s, args),
