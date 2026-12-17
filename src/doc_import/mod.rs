@@ -7,9 +7,13 @@
 //!
 //! Dependency direction: host → coordinator → reader / lowering / plan → data types.
 //!
-//! Status: F00 (contracts, disabled registry, synthetic reader) is in place. Stages marked
-//! `Unsupported` in [`lower`], [`plan`] and [`publish`] are explicit refusals until their rows land.
-//! No entry point is enabled: [`registry::IMPORT_ENABLED`] is `false`.
+//! Status: F00 contracts/disabled registry/synthetic reader, F04 capabilities, F05 intake/budgets,
+//! F06 bounded OPC ZIP/XML reader (`opc::PartSource`), private asset staging (`stage::AssetStage`),
+//! F07 event/cancel controller (`jobs::ImportController`), F11 planning helpers (`plan::layout`,
+//! `plan::ids`, `plan::scenes`, `plan::draft`) and F12 candidate validation (`publish::validate_*`)
+//! are in place. The public [`plan`] entry point and [`lower`] remain explicit `Unsupported`
+//! refusals until the integration lowerer/planner land. No entry point is enabled:
+//! [`registry::IMPORT_ENABLED`] is `false`.
 //!
 //! Adapter flow (the synthetic reader in `fake.rs` runs this path in tests; the lowering and plan
 //! steps are filled in by their rows):
@@ -24,12 +28,16 @@
 //! ```
 
 pub mod api;
+pub mod budget;
 pub mod capabilities;
+pub mod intake;
 pub mod jobs;
 pub mod lower;
+pub mod opc;
 pub mod plan;
 pub mod publish;
 pub mod registry;
+pub mod stage;
 pub mod types;
 
 #[cfg(test)]
