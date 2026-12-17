@@ -6,7 +6,7 @@ use crate::app::{AppState, Modal};
 use crate::shortcut_text::shortcut_label;
 use crate::themes::Row as ThemeRow;
 use rune::tok::type_;
-use rune::{Color, Cursor, El, col, el, row, text, text_input};
+use rune::{Color, Cursor, El, col, el, row, text};
 
 pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     if s.modal == Modal::Welcome {
@@ -51,9 +51,6 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     } else {
         560.0_f32.min(w - 32.0)
     };
-    let left = (w - width) / 2.0;
-    let height = 300.0_f32;
-    let top = (h - height) / 2.0;
     let mut body = if help || settings {
         panel(p)
             .key(if help {
@@ -75,8 +72,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             .gap(if settings && h < 1000.0 { 6.0 } else { 11.0 })
     } else {
         panel(p)
-            .absolute(left, top)
-            .size(width, height)
+            .w(width)
+            .max_h((h - 32.0).max(200.0))
             .padding(22.0)
             .gap(11.0)
     };
@@ -99,46 +96,48 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             let mut body = body
                 .child(small(p, "STAMP COLOURS"))
                 .child(title(p, "Edit stamp colours"))
-                .child(small(
+                .child(super::muted_wrap(
                     p,
                     "New copies of this stamp take these names and colours. Placed copies keep theirs.",
                 ));
+            let mut rows_col = col().w_full().gap(8.0);
             if s.stamp_palette_edit.is_empty() {
-                body = body.child(small(p, "This stamp has no colours to edit."));
+                rows_col = rows_col.child(super::muted_wrap(p, "This stamp has no colours to edit."));
             }
             for (i, (name, colour)) in s.stamp_palette_edit.iter().enumerate() {
-                body = body.child(
+                rows_col = rows_col.child(
                     row()
                         .key(format!("stamp-palette-row-{i}"))
+                        .w_full()
                         .gap(8.0)
                         .items_center()
                         .child(
-                            text_input(name, type_::BODY)
-                                .key(format!("stamp-palette-name-{i}"))
-                                .label("Colour name")
-                                .single_line()
-                                .on_edit(move |s: &mut AppState| &mut s.stamp_palette_edit[i].0)
-                                .caret(p.accent, p.wash)
-                                .color(p.ink)
-                                .grow(1.0)
-                                .h(36.0)
-                                .padding(8.0)
-                                .radius(6.0)
-                                .fill(p.wash),
+                            super::single_line_input(
+                                p,
+                                name,
+                                format!("stamp-palette-name-{i}"),
+                                "Colour name",
+                            )
+                            .on_edit(move |s: &mut AppState| &mut s.stamp_palette_edit[i].0)
+                            .grow(1.0)
+                            .h(36.0)
+                            .padding(8.0)
+                            .radius(6.0)
+                            .fill(p.wash),
                         )
                         .child(
-                            text_input(colour, type_::BODY)
-                                .key(format!("stamp-palette-hex-{i}"))
-                                .label("Default colour")
-                                .single_line()
-                                .on_edit(move |s: &mut AppState| &mut s.stamp_palette_edit[i].1)
-                                .caret(p.accent, p.wash)
-                                .color(p.ink)
-                                .w(120.0)
-                                .h(36.0)
-                                .padding(8.0)
-                                .radius(6.0)
-                                .fill(p.wash),
+                            super::single_line_input(
+                                p,
+                                colour,
+                                format!("stamp-palette-hex-{i}"),
+                                "Default colour",
+                            )
+                            .on_edit(move |s: &mut AppState| &mut s.stamp_palette_edit[i].1)
+                            .w(120.0)
+                            .h(36.0)
+                            .padding(8.0)
+                            .radius(6.0)
+                            .fill(p.wash),
                         )
                         .child(hex_preview(
                             format!("stamp-palette-swatch-{i}"),
@@ -147,6 +146,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         )),
                 );
             }
+            body = body.child(scroll_body("stamp-palette-scroll", rows_col));
             body.child(
                 row()
                     .gap(8.0)
@@ -173,7 +173,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         "Save as stamp"
                     },
                 ))
-                .child(small(
+                .child(super::muted_wrap(
                     p,
                     "Stamps are kept on this computer and listed under More → Stamps.",
                 ));
@@ -181,7 +181,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             if s.stamp_target.is_none() {
                 let preview = s.stamp_preview();
                 body = body
-                    .child(small(p, preview.detail.clone()).key("stamp-name-detail"))
+                    .child(super::muted_wrap(p, preview.detail.clone()).key("stamp-name-detail"))
                     .child(super::stamps::palette_row(
                         p,
                         &preview.palette,
@@ -189,13 +189,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     ));
             }
             body.child(
-                text_input(&s.stamp_name, type_::BODY)
-                    .key("stamp-name")
-                    .label("Name")
-                    .single_line()
+                super::single_line_input(p, &s.stamp_name, "stamp-name", "Name")
                     .on_edit(|s: &mut AppState| &mut s.stamp_name)
-                    .caret(p.accent, p.wash)
-                    .color(p.ink)
                     .w_full()
                     .h(36.0)
                     .padding(8.0)
@@ -441,14 +436,19 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         Modal::DiscardEdits => {
             let unconfirmed = s.merge.as_ref().and_then(|r| r.reconnect).unwrap_or(0);
             body.child(small(p, "RECONNECTED"))
-                .child(title(
-                    p,
-                    format!(
-                        "Discard {unconfirmed} unconfirmed change{}?",
-                        if unconfirmed == 1 { "" } else { "s" }
-                    ),
-                ))
-                .child(small(
+                .child(
+                    title(
+                        p,
+                        format!(
+                            "Discard {unconfirmed} unconfirmed change{}?",
+                            if unconfirmed == 1 { "" } else { "s" }
+                        ),
+                    )
+                    .w_full()
+                    .min_w(0.0)
+                    .wrap_anywhere(),
+                )
+                .child(super::muted_wrap(
                     p,
                     "These edits were made while the connection was down and are not in the shared drawing yet.",
                 ))
@@ -470,7 +470,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         Modal::CopyChoice => body
             .child(small(p, "LOCAL COPY SAVED"))
             .child(title(p, "Open the local copy?"))
-            .child(small(
+            .child(super::muted_wrap(
                 p,
                 "Opening the copy leaves this live session. From then on the copy and the shared drawing are two different files.",
             ))
@@ -492,12 +492,19 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             let mut body = body
                 .child(small(p, "UNSAVED DRAWING"))
                 .child(title(p, "Save before closing?"))
-                .child(small(
+                .child(super::muted_wrap(
                     p,
                     format!("Discarding loses unsaved changes to {}.", s.image_title(s.active_image())),
                 ));
             if let Some(error) = &s.error {
-                body = body.child(text(error.clone()).wrap().font(type_::LABEL).color(p.ink));
+                body = body.child(
+                    text(error.clone())
+                        .w_full()
+                        .min_w(0.0)
+                        .wrap_anywhere()
+                        .font(p.font_label())
+                        .color(p.ink),
+                );
             }
             body.child(
                 row()
@@ -521,11 +528,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         }
         Modal::None => body,
     };
-    shade = shade.child(if help || settings {
-        centred(w, h, body)
-    } else {
-        body
-    });
+    shade = shade.child(centred(w, h, body));
     shade
 }
 
@@ -656,10 +659,7 @@ fn insert_count_row(
                 .on_press(move |s: &mut AppState| s.step_insert_count(secondary, -1)),
         )
         .child(
-            text_input(edit, type_::BODY)
-                .key(field)
-                .label(label)
-                .single_line()
+            super::single_line_input(p, edit, field, label)
                 .on_edit(move |s: &mut AppState| {
                     let options = s.insert_options.as_mut().expect("insert dialog is open");
                     if secondary {
@@ -669,8 +669,6 @@ fn insert_count_row(
                     }
                 })
                 .on_submit(|s: &mut AppState, _| s.confirm_insert_options())
-                .caret(p.accent, p.wash)
-                .color(p.ink)
                 .w(58.0)
                 .h(34.0)
                 .padding(7.0)
@@ -705,14 +703,15 @@ fn insert_options_dialog(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         crate::app::InsertKind::Table => "The first row is the header. Edit the cells afterwards.",
         crate::app::InsertKind::Timeline => "The timeline source opens after inserting.",
     };
-    content = content.child(small(p, hint).w_full().wrap());
+    content = content.child(super::muted_wrap(p, hint));
     if let Some(error) = &options.error {
         content = content.child(
             text(error.clone())
-                .font(type_::LABEL)
+                .font(p.font_label())
                 .color(p.accent)
                 .w_full()
-                .wrap(),
+                .min_w(0.0)
+                .wrap_anywhere(),
         );
     } else {
         let limits = if let Some((label, _, low, high)) = second {
@@ -720,7 +719,7 @@ fn insert_options_dialog(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         } else {
             format!("{first}: {min}–{max}")
         };
-        content = content.child(small(p, limits));
+        content = content.child(super::muted_wrap(p, limits));
     }
     let card = panel(p)
         .key("insert-options-dialog")
@@ -889,12 +888,9 @@ fn live_row(s: &AppState, p: &Palette) -> El {
             col()
                 .gap(2.0)
                 .grow(1.0)
-                .child(
-                    text("Let agent chats draw in this window")
-                        .font(type_::BODY)
-                        .color(p.ink),
-                )
-                .child(small(
+                .min_w(0.0)
+                .child(super::body_wrap(p, "Let agent chats draw in this window"))
+                .child(super::muted_wrap(
                     p,
                     "Remote chats may add and edit shapes in this window",
                 )),
@@ -925,15 +921,12 @@ fn smart_snap_row(s: &AppState, p: &Palette) -> El {
             col()
                 .gap(2.0)
                 .grow(1.0)
-                .child(text("Smart snap").font(type_::BODY).color(p.ink))
-                .child(
-                    small(
-                        p,
-                        "Alignment and equal spacing for moves, resizes and shape draws. Alt during a move: free move · Ctrl/Cmd during a move: grid snap · Shift/Alt/Ctrl/Cmd: off for a resize or shape draw. Alt+Shift+N toggles. Saves at once.",
-                    )
-                    .w_full()
-                    .wrap(),
-                ),
+                .min_w(0.0)
+                .child(text("Smart snap").font(p.font_body()).color(p.ink))
+                .child(super::muted_wrap(
+                    p,
+                    "Alignment and equal spacing for moves, resizes and shape draws. Alt during a move: free move · Ctrl/Cmd during a move: grid snap · Shift/Alt/Ctrl/Cmd: off for a resize or shape draw. Alt+Shift+N toggles. Saves at once.",
+                )),
         )
         .child(
             button(p, if on { "On" } else { "Off" }, on)
@@ -958,15 +951,12 @@ fn hold_to_shape_row(s: &AppState, p: &Palette) -> El {
             col()
                 .gap(2.0)
                 .grow(1.0)
-                .child(text("Hold to shape").font(type_::BODY).color(p.ink))
-                .child(
-                    small(
-                        p,
-                        "Off by default. When on, pausing for 420 ms at the end of a pen stroke turns a recognised line, rectangle or ellipse into that shape on release (hold Alt to keep freehand). Shift at release snaps immediately even when off. Alt+Shift+G toggles. Saves at once.",
-                    )
-                    .w_full()
-                    .wrap(),
-                ),
+                .min_w(0.0)
+                .child(text("Hold to shape").font(p.font_body()).color(p.ink))
+                .child(super::muted_wrap(
+                    p,
+                    "Off by default. When on, pausing for 420 ms at the end of a pen stroke turns a recognised line, rectangle or ellipse into that shape on release (hold Alt to keep freehand). Shift at release snaps immediately even when off. Alt+Shift+G toggles. Saves at once.",
+                )),
         )
         .child(
             button(p, if on { "On" } else { "Off" }, on)
@@ -987,15 +977,12 @@ fn pen_pressure_row(s: &AppState, p: &Palette) -> El {
             col()
                 .gap(2.0)
                 .grow(1.0)
-                .child(text("Pen pressure").font(type_::BODY).color(p.ink))
-                .child(
-                    small(
-                        p,
-                        "On by default. When on, stylus pressure varies stroke width (and Pencil darkness) and tilt widens Pencil strokes. When off, tablet strokes keep uniform tool width. Saves at once.",
-                    )
-                    .w_full()
-                    .wrap(),
-                ),
+                .min_w(0.0)
+                .child(text("Pen pressure").font(p.font_body()).color(p.ink))
+                .child(super::muted_wrap(
+                    p,
+                    "On by default. When on, stylus pressure varies stroke width (and Pencil darkness) and tilt widens Pencil strokes. When off, tablet strokes keep uniform tool width. Saves at once.",
+                )),
         )
         .child(
             button(p, if on { "On" } else { "Off" }, on)
@@ -1016,15 +1003,12 @@ fn stroke_smoothing_row(s: &AppState, p: &Palette) -> El {
             col()
                 .gap(2.0)
                 .grow(1.0)
-                .child(text("Stroke smoothing").font(type_::BODY).color(p.ink))
-                .child(
-                    small(
-                        p,
-                        "On by default. Smooths recorded pen strokes with a Catmull-Rom fit. Turn off to keep raw recorded points and sharp turns. Also toggleable per stroke in the style panel. Saves at once.",
-                    )
-                    .w_full()
-                    .wrap(),
-                ),
+                .min_w(0.0)
+                .child(text("Stroke smoothing").font(p.font_body()).color(p.ink))
+                .child(super::muted_wrap(
+                    p,
+                    "On by default. Smooths recorded pen strokes with a Catmull-Rom fit. Turn off to keep raw recorded points and sharp turns. Also toggleable per stroke in the style panel. Saves at once.",
+                )),
         )
         .child(
             button(p, if on { "On" } else { "Off" }, on)
@@ -1085,21 +1069,19 @@ fn files_section(s: &AppState, p: &Palette) -> El {
     match &s.file {
         Some(path) => {
             lines = lines.child(
-                small(p, format!("Drawing: {}", path.display()))
-                    .key("settings-current-file")
-                    .w_full()
-                    .wrap(),
+                super::muted_wrap(p, format!("Drawing: {}", path.display()))
+                    .key("settings-current-file"),
             );
         }
         None => {
             lines = lines.child(
-                small(p, "Drawing: Untitled — not saved to a file yet")
+                super::muted_wrap(p, "Drawing: Untitled — not saved to a file yet")
                     .key("settings-current-file"),
             );
         }
     }
     let recents = s.recents.files.len();
-    lines = lines.child(small(
+    lines = lines.child(super::muted_wrap(
         p,
         if recents == 0 {
             "No recent drawings yet.".to_owned()
@@ -1111,7 +1093,7 @@ fn files_section(s: &AppState, p: &Palette) -> El {
         },
     ));
     let versions = s.versions.list.len();
-    lines = lines.child(small(
+    lines = lines.child(super::muted_wrap(
         p,
         if versions == 0 {
             "Saved drawings keep dated versions beside the file, in History.".to_owned()
@@ -1136,7 +1118,7 @@ fn files_section(s: &AppState, p: &Palette) -> El {
         ),
     );
     if let Some(offer) = &s.recovery.offer {
-        section = section.child(small(
+        section = section.child(super::muted_wrap(
             p,
             format!(
                 "A recovery copy of an untitled drawing from {} is waiting.",
@@ -1169,10 +1151,10 @@ fn files_section(s: &AppState, p: &Palette) -> El {
         } else {
             // Recovery must not overwrite work in progress: explain that instead of
             // offering a Recover button that cannot run here.
-            section = section.child(small(p, super::recovery::MUST_RETURN_TO_BLANK));
+            section = section.child(super::muted_wrap(p, super::recovery::MUST_RETURN_TO_BLANK));
         }
     } else if s.recovery.path.is_some() {
-        section = section.child(small(
+        section = section.child(super::muted_wrap(
             p,
             "A recovery copy of this untitled drawing is kept automatically while you edit.",
         ));
@@ -1197,7 +1179,7 @@ fn updates_section(s: &AppState, p: &Palette) -> El {
         )
         .child(update_check_row(s, p));
     if !s.settings.skipped_update.is_empty() {
-        section = section.child(small(
+        section = section.child(super::muted_wrap(
             p,
             format!(
                 "Version {} is skipped: the launch check stays quiet about it. Checking manually above still shows it.",
@@ -1408,7 +1390,7 @@ fn scripting_launcher_instructions() -> String {
 fn agent_connections(s: &AppState, p: &Palette) -> El {
     let mut list = col().gap(10.0).w_full();
     if s.setup.agents.is_empty() {
-        list = list.child(small(
+        list = list.child(super::muted_wrap(
             p,
             "No other agent was found on PATH. Install Claude Code, Codex, Antigravity or Gemini CLI, then reopen Settings.",
         ));
@@ -1417,7 +1399,7 @@ fn agent_connections(s: &AppState, p: &Palette) -> El {
         list = list.child(agent_row(s, p, agent));
     }
     if let Some(message) = &s.setup.agent_message {
-        list = list.child(small(p, message.clone()));
+        list = list.child(super::muted_wrap(p, message.clone()));
     }
     list
 }
@@ -1465,17 +1447,14 @@ fn update_check_row(s: &AppState, p: &Palette) -> El {
     let mut lines = col()
         .gap(2.0)
         .grow(1.0)
-        .child(
-            text("Check for updates when Crtalo opens")
-                .font(type_::BODY)
-                .color(p.ink),
-        )
-        .child(small(
+        .min_w(0.0)
+        .child(super::body_wrap(p, "Check for updates when Crtalo opens"))
+        .child(super::muted_wrap(
             p,
             "At most once a day. Nothing installs without you.",
         ));
     if let Some(last) = last_checked_text(s.settings.last_update_check, now) {
-        lines = lines.child(small(p, last));
+        lines = lines.child(super::muted_wrap(p, last));
     }
     row().w_full().gap(10.0).items_center().child(lines).child(
         button(p, if on { "On" } else { "Off" }, on)
@@ -1562,7 +1541,7 @@ fn theme_section(s: &AppState, p: &Palette) -> El {
                         .key("settings-theme-current")
                         .truncate(),
                     )
-                    .child(small(p, "Auto follows Omarchy, else system light or dark")),
+                    .child(super::muted_wrap(p, "Auto follows Omarchy, else system light or dark")),
             )
             .child(
                 button(
@@ -1659,15 +1638,10 @@ fn theme_chooser(s: &AppState, p: &Palette) -> El {
         .gap(6.0)
         .w_full()
         .child(
-            text_input(&s.settings_theme_search, type_::BODY)
-                .key("settings-theme-search")
-                .label("Search themes")
-                .single_line()
+            super::single_line_input(p, &s.settings_theme_search, "settings-theme-search", "Search themes")
                 .placeholder("Search themes…", p.muted)
                 .on_edit(settings_theme_search_edit)
                 .on_input_key(close_theme_chooser_on_escape)
-                .caret(p.accent, p.wash)
-                .color(p.ink)
                 .w_full()
                 .h(34.0)
                 .padding(7.0)

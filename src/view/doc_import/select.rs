@@ -1,8 +1,7 @@
 //! Select (U11): the file and its units with thumbnails and ticks, the range and hidden-unit rules, the
 //! conversion mode cards and the options. Hidden units are listed only on request and never selected by
 //! a range or by Select visible; each needs its own tick.
-use rune::tok::type_;
-use rune::{Color, Cursor, El, TextEdit, col, el, row, text, text_input};
+use rune::{Color, Cursor, El, TextEdit, col, el, row, text};
 
 use crate::app::AppState;
 use crate::app::doc_import::bridge::{Mode, UnitInfo};
@@ -45,6 +44,7 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let body = row()
         .w_full()
         .grow(1.0)
+        .min_w(0.0)
         .gap(16.0)
         .child(left_column(s, p))
         .child(
@@ -122,18 +122,18 @@ fn left_column(s: &AppState, p: &Palette) -> El {
         .center_y()
         .gap(6.0)
         .child(
-            text_input(&d.range, type_::BODY)
-                .key("doc-import-range")
-                .label("Numbers to select, such as 2, 5-7")
-                .single_line()
-                .caret(p.accent, p.wash)
-                .color(p.ink)
-                .h(34.0)
-                .padding(7.0)
-                .radius(7.0)
-                .fill(p.wash)
-                .grow(1.0)
-                .on_edit(range_edit),
+            super::super::single_line_input(
+                p,
+                &d.range,
+                "doc-import-range",
+                "Numbers to select, such as 2, 5-7",
+            )
+            .h(34.0)
+            .padding(7.0)
+            .radius(7.0)
+            .fill(p.wash)
+            .grow(1.0)
+            .on_edit(range_edit),
         )
         .child(action(
             p,
@@ -147,6 +147,7 @@ fn left_column(s: &AppState, p: &Palette) -> El {
         ));
     col()
         .grow(1.0)
+        .min_w(0.0)
         .gap(8.0)
         .child(toolbar)
         .child(range)

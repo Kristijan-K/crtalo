@@ -425,14 +425,16 @@ pub(super) fn panel_view(
         ));
     }
     if let Some(blocked) = inspect_edit_blocked(s) {
-        body = body.child(small(p, format!("Fixes are paused: {blocked}")).key("inspect-blocked"));
+        body = body
+            .child(super::muted_wrap(p, format!("Fixes are paused: {blocked}")).key("inspect-blocked"));
     }
     if !s.inspect.message.is_empty() {
         body = body.child(
             text(s.inspect.message.clone())
                 .key("inspect-message")
                 .w_full()
-                .wrap()
+                .min_w(0.0)
+                .wrap_anywhere()
                 .font(p.font_label())
                 .color(p.muted),
         );
@@ -440,12 +442,15 @@ pub(super) fn panel_view(
     let mut list = col().key("inspect-list").gap(p.sp(5.0).max(3.0)).w_full();
     if s.inspect.report.is_none() {
         if s.inspect.message.is_empty() {
-            list = list.child(small(p, "No inspection yet. Press Inspect to scan."));
+            list = list.child(super::muted_wrap(
+                p,
+                "No inspection yet. Press Inspect to scan.",
+            ));
         }
     } else if filtered.is_empty() {
         let total = s.inspect.report.as_ref().map_or(0, |r| r.total);
         let truncated = s.inspect.report.as_ref().is_some_and(|r| r.truncated);
-        list = list.child(small(
+        list = list.child(super::muted_wrap(
             p,
             if total == 0 && truncated {
                 "No problems found in the checked part; the inspection was truncated, so unchecked elements may still have problems."
@@ -476,7 +481,7 @@ pub(super) fn panel_view(
         && report.truncated
     {
         list = list.child(
-            small(
+            super::muted_wrap(
                 p,
                 "Report capped (2,000 findings over 5,000 elements); some problems may not be listed.",
             )

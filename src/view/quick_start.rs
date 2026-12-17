@@ -24,7 +24,7 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .padding(p.sp(18.0).max(12.0))
         .gap(p.sp(12.0).max(8.0))
         .child(title(p, "Start something"))
-        .child(small(
+        .child(super::muted_wrap(
             p,
             "Pick a way in. Everything lands on the canvas ready to edit, and one undo takes it back.",
         ));
@@ -141,8 +141,10 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             .w_full()
             .items_center()
             .gap(8.0)
-            .child(small(p, "New here? Press R for a box, or P then drag to sketch."))
-            .child(el().grow(1.0))
+            .child(
+                super::muted_wrap(p, "New here? Press R for a box, or P then drag to sketch.")
+                    .grow(1.0),
+            )
             .child(
                 button(p, "Dismiss", false)
                     .key("quick-start-dismiss")

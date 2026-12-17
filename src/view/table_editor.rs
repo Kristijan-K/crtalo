@@ -5,7 +5,7 @@
 //! Enter / Ctrl+E) opens a cell-fitted input directly over that cell with Tab / Shift+Tab / Enter
 //! navigation and spreadsheet range paste.
 use super::inline_text::rune_align;
-use super::{Palette, button, panel, small};
+use super::{Palette, button, panel};
 use crate::app::text::font_family;
 use crate::app::{AppState, Modal};
 use crate::geometry;
@@ -160,7 +160,7 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
     let mut body = col().gap(4.0).child(controls);
     if editing {
         body = body.child(
-            small(
+            super::muted_wrap(
                 p,
                 "Tab next cell · Enter row below · Shift+Enter newline · Esc cancel",
             )

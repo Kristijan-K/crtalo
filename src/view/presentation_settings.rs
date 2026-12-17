@@ -162,7 +162,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
                                 .color(p.ink)
                                 .truncate(),
                         )
-                        .child(small(
+                        .child(super::muted_wrap(
                             p,
                             summary_line(
                                 s,
@@ -173,14 +173,14 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
                                 scene.speed,
                             ),
                         ))
-                        .child(small(
+                        .child(super::muted_wrap(
                             p,
                             match notes {
                                 Some(_) => "Speaker notes saved (never exported)",
                                 None => "No speaker notes",
                             },
                         ))
-                        .child(small(
+                        .child(super::muted_wrap(
                             p,
                             if slides.show_notes {
                                 "Notes will show on this screen while presenting — the audience there can see them too"
@@ -191,7 +191,10 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32, canvas: Option<
                 ),
         );
     } else {
-        preview_card = preview_card.child(small(p, "No scenes yet. Use the Scene tool or Suggest scenes in the Scenes panel; Present then shows the whole drawing as one slide."));
+        preview_card = preview_card.child(super::muted_wrap(
+            p,
+            "No scenes yet. Use the Scene tool or Suggest scenes in the Scenes panel; Present then shows the whole drawing as one slide.",
+        ));
     }
     let preview_buttons = row()
         .gap(6.0)

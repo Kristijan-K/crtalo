@@ -217,7 +217,7 @@ pub(super) fn editor(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
             col()
                 .key("timeline-lane-form")
                 .gap(5.0)
-                .child(small(
+                .child(super::muted_wrap(
                     p,
                     format!("Editing lane {target} · its id stays fixed"),
                 ))
@@ -294,7 +294,7 @@ pub(super) fn editor(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
             col()
                 .key("timeline-track-form")
                 .gap(5.0)
-                .child(small(
+                .child(super::muted_wrap(
                     p,
                     format!("Editing track {target} · its id stays fixed"),
                 ))

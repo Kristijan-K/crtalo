@@ -56,7 +56,8 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .child(
                     col()
                         .grow(1.0)
-                        .child(text(unit_name(unit)).font(p.font_body()).color(p.ink)),
+                        .min_w(0.0)
+                        .child(text(unit_name(unit)).font(p.font_body()).color(p.ink).truncate()),
                 )
                 .child(note(p, status_line(status), failed)),
         );

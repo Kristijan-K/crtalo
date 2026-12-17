@@ -2,8 +2,7 @@
 //! content choices, the layout and image choices, bounded instructions and the run button. Everything here
 //! is frozen when a run starts; changing it drops the redraws it shaped, never the automatic results.
 //! The controls are shown only when the backend can redraw; otherwise they say how to enable them.
-use rune::tok::type_;
-use rune::{El, TextEdit, col, row, text_input};
+use rune::{El, TextEdit, col, row};
 
 use crate::app::AppState;
 use crate::app::doc_import::bridge::{
@@ -170,17 +169,18 @@ pub(super) fn section(s: &AppState, p: &Palette, focus: Option<&str>) -> El {
             used > MAX_INSTRUCTIONS,
         ))
         .child(
-            text_input(&d.instructions, type_::BODY)
-                .key("doc-import-instructions")
-                .label("AI instructions")
-                .single_line()
-                .caret(p.accent, p.wash)
-                .color(p.ink)
-                .h(34.0)
-                .padding(7.0)
-                .radius(7.0)
-                .fill(p.wash)
-                .on_edit(instructions_edit),
+            super::super::single_line_input(
+                p,
+                &d.instructions,
+                "doc-import-instructions",
+                "AI instructions",
+            )
+            .w_full()
+            .h(34.0)
+            .padding(7.0)
+            .radius(7.0)
+            .fill(p.wash)
+            .on_edit(instructions_edit),
         );
 
     let run_key = focus.unwrap_or_default().to_owned();
