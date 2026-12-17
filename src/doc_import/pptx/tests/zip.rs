@@ -106,7 +106,7 @@ fn build_zip(parts: &[Part<'_>]) -> Vec<u8> {
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../crtalo-si-fixtures/tests/fixtures/smart_import")
+        .join("tests/fixtures/smart_import")
         .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("fixture {}: {e}", path.display()))
 }

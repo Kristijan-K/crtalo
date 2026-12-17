@@ -1,5 +1,4 @@
-//! Tests against the synthetic smart-import PDF fixtures (C04). The fixtures live in the sibling
-//! `crtalo-si-fixtures` checkout; when that checkout is absent the fixture tests skip cleanly.
+//! Tests against the synthetic smart-import PDF fixtures (C04), stored in `tests/fixtures/smart_import`.
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +7,7 @@ use crate::scene::{Document, Element};
 
 fn fixture_dir() -> Option<PathBuf> {
     let local = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../crtalo-si-fixtures/tests/fixtures/smart_import");
+        .join("tests/fixtures/smart_import");
     local.is_dir().then_some(local)
 }
 

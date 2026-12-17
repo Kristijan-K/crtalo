@@ -1,5 +1,5 @@
 //! End-to-end PPTX reader and native lowering against the authored Smart Import fixtures.
-//! Only fixture paths are referenced; no fixture bytes are copied into this repository.
+//! Only the authored fixtures in `tests/fixtures/smart_import` are referenced.
 
 use std::path::{Path, PathBuf};
 
@@ -14,7 +14,7 @@ use super::super::{
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../crtalo-si-fixtures/tests/fixtures/smart_import")
+        .join("tests/fixtures/smart_import")
         .join(name);
     std::fs::read(&path).unwrap_or_else(|e| panic!("fixture {}: {e}", path.display()))
 }
@@ -465,6 +465,6 @@ fn missing_slide_ordinal_is_a_clear_error() {
 
 #[test]
 fn fixture_path_exists_at_expected_sibling() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../crtalo-si-fixtures/tests/fixtures/smart_import/deck-basic.pptx");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/smart_import/deck-basic.pptx");
     assert!(path.is_file(), "{}", path.display());
 }

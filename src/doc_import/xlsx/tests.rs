@@ -447,14 +447,7 @@ fn invalid_numbers_are_not_guessed() {
 
 fn fixture(name: &str) -> Vec<u8> {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let mut candidates = vec![
-        root.join("tests/fixtures/smart_import").join(name),
-        root.join("../crtalo-si-fixtures/tests/fixtures/smart_import")
-            .join(name),
-    ];
-    if let Ok(dir) = std::env::var("CRTALO_SMART_IMPORT_FIXTURES") {
-        candidates.insert(0, std::path::PathBuf::from(dir).join(name));
-    }
+    let candidates = vec![root.join("tests/fixtures/smart_import").join(name)];
     for path in candidates {
         if let Ok(bytes) = std::fs::read(&path) {
             return bytes;
