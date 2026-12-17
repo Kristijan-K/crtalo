@@ -1,0 +1,86 @@
+# Styles
+
+A style is a short written guide to how a drawing should look: the line, the brush, the colour, the light, the colours of diagrams, the words and the composition. The AI reads it before it draws, so a set of drawings can share one look without repeating it in every prompt.
+
+A style is guidance only. Crtalo does not enforce it, and it is not saved in a drawing. Each request chooses a style (an Ask AI run, or an agent chat over MCP), and the request wins wherever it differs from the style.
+
+Every style is made from a **style board**: an ordinary Crtalo drawing with example elements, numbered pins with notes, and sticky notes for the AI. Saving the board compiles it into a Markdown file, `style.md`, which is what the AI reads.
+
+## The default style
+
+Crtalo ships one style, **Default**. It is built into the app, and it is the look Crtalo draws in when no other style is named: a felt-marker sketch over ink with light pencil construction, one light source, and clean diagrams in four hues. It can be read and duplicated, but not edited. To change it, duplicate it (Alt+D in Styles mode) and edit the copy.
+
+## Making a style
+
+1. Open the command palette with Ctrl+Shift+P, press Tab until the mode is **Styles**, and choose **New style…**. Type a name. Crtalo creates the style from the starter board and opens its board in the window.
+2. Rename the board, then replace each example with your own. Keep one section per kind of thing you want to describe.
+3. Write each pin's note as text in the same group as the pin. The note says what the example shows, for example "Pin 2: the outline is one long stroke that closes at its start".
+4. Use the sticky notes for anything the AI should know that does not fit a section.
+5. Add Do and Don't areas: a rectangle or frame labelled **Do**, and one labelled **Don't**, each holding the examples that belong there.
+6. Click **Save & compile** on the style board bar.
+
+The starter board is titled **New style**, with the subtitle "Rename this board, replace each example, and write a note on each pin. Pin notes become rules in style.md." It lays out six sections in two rows of three: **Lines & brushes**, **Stages** and **Colour** on the top row; **Diagrams**, **Text** and **Composition** below. Each section has its heading, one example drawing and a numbered pin (1 to 6) with a placeholder note beside it, such as "Describe the line: brush, size, colour". The bottom row, **Notes for AI**, holds one yellow sticky, "Write a general rule for the AI here", beside an empty **Do** box and an empty **Don't** box. Replace the examples and the placeholder notes, and fill the Do and Don't boxes with examples of your own.
+
+The style board is a normal drawing. You can draw on it, move things, undo and save it like any other drawing, and it lives in the styles folder (see below).
+
+### Save & compile
+
+The bar above a style board shows `Style board · <name>` and **Save & compile**. Save & compile saves the board and compiles it in two passes:
+
+- **Rules pass.** Crtalo reads the board and writes `style.md` from it: one section per heading, the pin notes, the sticky notes under **Notes for AI**, and the Do and Don't lists. A specimen's kind, colour, size and label are written as short factual lines. This pass always runs, and it needs nothing else.
+- **AI pass.** When the Crtalo service is running and an AI agent is configured, the service then asks the AI to rewrite the rules pass as a finished guide. The AI sees the board and the rules-pass text. If it fails, the rules-pass file stays.
+
+The bar shows `Compiling…`, then `Compiled (rules)` or `Compiled (AI)`, or the error. If the service is not running, Crtalo runs the rules pass only, and the status line says that the AI pass needs the Crtalo service.
+
+A style is **stale** when its board has changed since it was last compiled, or when `style.md` is missing. The palette shows a `needs compile` badge until you compile it again.
+
+## Using a style
+
+- **Ask AI.** The Ask AI prompt has a **Style** picker beside the scope. It lists Default and your styles, and it resets to Default for each new ask. Pick a style there and the prompt adds one line naming it, so the agent reads that style before it draws.
+- **Command palette.** In Styles mode, Enter on a style opens Ask AI with that style already chosen.
+- **Agents over MCP.** An agent reads a style with `crtalo.style('<slug>')`, and lists them with `crtalo.styles.list()`. A drawing opened with a style names it in its answer:
+
+```js
+// service-level run: open a drawing that should follow the blueprint style
+return crtalo.open({ title: 'Cache layers', brief: 'three cache layers, one diagram', folder: '<working directory>', mode: 'diagram', style: 'blueprint' });
+```
+
+  The answer has `style: {slug, name, read: "crtalo.style('blueprint')"}`. The agent then runs `return crtalo.style('blueprint')` and follows the guide. Nothing is stored on the drawing.
+
+## Where the files live
+
+| Path | What it is |
+|---|---|
+| `<data dir>/styles/<slug>/board.rune-canvas.json` | The style board, an ordinary drawing file |
+| `<data dir>/styles/<slug>/style.md` | What the AI reads, written by compile |
+| `<data dir>/styles/<slug>/meta.json` | The style's name, the board's digest, when it was compiled, and whether the rules or the AI wrote `style.md` (with an error, if the AI pass failed) |
+
+The data folder is `~/.local/share/crtalo/` on Linux (see [Files and folders](../files.md)). Set `CRTALO_STYLE_DIR` to use another folder for styles, which is how tests and demos keep their styles apart.
+
+Styles are plain files. You can copy a style folder to another machine, or delete one by hand. Nothing in the styles folder is written by the installer or by an update, so your styles stay when Crtalo updates. The built-in Default always comes from the running version of the app.
+
+The slug is made from the name: lower-case letters, digits and hyphens, up to 48 characters. `default` and `starter` are reserved. A slug already in use gets the next free number (`blueprint-2`).
+
+## What the compiler reads
+
+You do not need to know the file format to make a style, but this is what a board says:
+
+- **A section** is a rectangle or frame that holds at least one other element and has a text at its top, inside its first 70 units. That text is the section's heading. A frame with a label uses the label as its heading. Each element belongs to the smallest section that contains its centre. Elements outside every section are listed under **Other**.
+- **A pin** is a numbered pin. Its note is the text in the same group as the pin. The pin's example is the element nearest to it in the same section. An example with no pin is listed as **Example**.
+- **Sticky notes** become the **Notes for AI** list, one line each.
+- **Do** and **Don't** are rectangles or frames labelled `Do`, `Don't`, `Dont` or `Do not`. Their contents go to the matching list.
+- **Text outside every section.** The topmost text is the board's title. The next one becomes the summary, unless the board has a sticky note, which then gives the summary.
+
+## Limits
+
+- `style.md` is capped at 16 KiB. A longer result is cut at a line boundary, and the file ends with a line saying it was cut.
+- A board file larger than 16 MiB is refused.
+- A style is guidance only. Crtalo does not check a drawing against it, does not change brushes or colours to match it, and raises no warning when a drawing departs from it.
+- A style is not saved in a drawing. Opening the drawing later does not bring its style back; name the style again.
+- The Default style is read-only. Duplicate it to make changes.
+
+## Limitations
+
+- Styles are personal. There is no shared style library for a project, and no style versions.
+- Styles are not enforced, and a style cannot be attached to a drawing.
+- The palette shows a style's name and summary only. It does not show pictures of the style.

@@ -2,6 +2,8 @@
 
 Use this reference for flowcharts, sequence diagrams, boxes and arrows, and UI wireframes. Start with `crtalo.open({title, mode: 'diagram', folder})` in a service-level run, then add the boxes (`canvas.shapes` `shapes`) and the arrows (`canvas.shapes` `arrows`) in one or more drawing runs. Swimlanes, databases and ERD tables are in `architecture.md`.
 
+The colours, spacing and layout of a diagram come from the active style. Read it first with `crtalo.style('default')`, or the style the person or prompt names (`crtalo.styles.list()` lists them); the request wins where it differs.
+
 Copy from `examples/login-sequence.json` (sequence) and `examples/login-wireframe.json` (wireframe).
 
 ## Shapes
@@ -38,11 +40,9 @@ canvas.shapes({
 
 ## Layout
 
-- Read left to right, or top to bottom. Leave 60–120 units between boxes, and about 130 when an arrow label sits in the gap.
-- Make each box wide enough for its label. One idea per box, short labels; move detail into a second box.
-- Colour by meaning, with four hues at most. For example blue for clients, orange for the edge, purple for services, green for data. Use the same `color` and `fill` for every box of one kind.
-- Keep arrows from crossing boxes. When a route would run through a box, move the box, or change the route to `elbow` and check it with `canvas.look`.
-- A route that leaves a shape next to another shape can run back through that shape. Put the two shapes in the same column or row when they are connected, so the arrow runs straight.
+- Read left to right, or top to bottom. Keep a gap between boxes large enough for their arrows and labels.
+- Make each box wide enough for its label (see `typography.md`).
+- Connected things on the same row or column let arrows run straight. A route that leaves a shape beside another shape can run back through that shape; move the box, or change the route to `elbow` and check it with `canvas.look`.
 
 ## Spacing and alignment: layout_align
 
@@ -68,7 +68,7 @@ The pattern in `examples/login-sequence.json`:
 
 1. Participants along the top, one `rect` each.
 2. A dashed lifeline from each participant: an arrow from `[x, 100]` to `[x, 730]` with `head: 'none'` and `dash: 'dashed'`.
-3. Each message is an arrow from one lifeline point to another at its own height, for example `{from: [140, 170], to: [360, 170], label: 'enter email and password'}`. Keep messages about 60 units apart.
+3. Each message is an arrow from one lifeline point to another at its own height, for example `{from: [140, 170], to: [360, 170], label: 'enter email and password'}`. Give each message its own height, below the one before it.
 4. A reply is the same arrow with `dash: 'dashed'`, pointing back.
 
 ## Flowcharts
@@ -82,7 +82,7 @@ The pattern in `examples/login-wireframe.json`:
 
 - A `ui_navbar` across the top, with `box` set to the page width and a short `label`.
 - A `ui_card` for the content. At the size used there, its own label was not shown, so put a `text` heading inside the card with a `box` of its own width.
-- `ui_input` for fields (the `label` shows inside the field) and `ui_button` for the action. Controls are about 48 units tall.
+- `ui_input` for fields (the `label` shows inside the field) and `ui_button` for the action.
 - `text` for links such as "Forgot password?".
 - Stack the controls with `canvas.layout_align`, `mode: 'column'`, `gap: 24`.
 

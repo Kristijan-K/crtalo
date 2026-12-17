@@ -2,21 +2,23 @@
 
 Use this reference when the person asks for a drawing rather than a diagram: an animal, a person, an object, a scene, a doodle. The picture is built in stages, and `canvas.look` checks each stage before the next one starts.
 
+The look comes from the active style. Read it first with `crtalo.style('default')`, or the style the person or prompt names (`crtalo.styles.list()` lists them), and follow it; the request wins where it differs. This file says how the tools work. Line weights, brushes, colour, light, proportion and how many strokes a subject takes are in the style.
+
 Copy from `examples/fox-sleeping.json` (an animal, with two looks, marker colour, shade, a png and a replay mp4) or `examples/teapot-still-life.json` (an object, filled by group name).
 
 ## Stages
 
-| Stage | Function | What goes in it |
+| Stage | Function | What the function does |
 |---|---|---|
-| plan | none | Where the big masses sit, which way the subject faces, which part is nearer. The drawing should span 60–90% of the page width or height. |
-| construct | `canvas.draw`, `stage: 'construct'`, `brush: 'pencil'`, `color: '#8d8f98'`, `size` 2–2.6 | Light ovals and axes. They stay faintly visible under the ink. One group called `construction`. |
-| contour | `canvas.draw`, `stage: 'contour'` | The silhouette: long curved strokes that meet end to start, big masses before small, far things before near. Leave out every line a nearer part hides. |
-| look | `canvas.look` | Check proportions and placement. Fix them with `canvas.revise` now, while it is cheap. |
-| detail | `canvas.draw`, `stage: 'detail'` | Eyes, ears, joints, folds, texture that follows the form. Inner lines are thinner than the outline. |
-| colour | `canvas.fill`, `stage: 'colour'` | Marker passes over each closed region, under the lines. |
-| shade | `canvas.fill`, `stage: 'shade'`; then `canvas.draw` with `brush: 'pencil'` | One light source. A darker marker pass on the far side of each mass, and a loose pencil scribble for the cast shadow. |
-| finish | `canvas.draw`, `stage: 'finish'` | Optional highlights: short white strokes (`color: '#ffffff'`, `brush: 'ink'`, `size` 5–6) on the lit side. Small marks the request asks for, such as sleep marks, go here too. |
-| check | `canvas.look`, then `canvas.finish` | Fix the worst two or three things, then finish. |
+| plan | none | Nothing is drawn. Decide the masses, the way the subject faces and which part is nearer. |
+| construct | `canvas.draw`, `stage: 'construct'`, `brush: 'pencil'` | Guide shapes in one group called `construction`. |
+| contour | `canvas.draw`, `stage: 'contour'` | The silhouette strokes. Leave out lines a nearer part hides. |
+| look | `canvas.look` | Check proportions and placement. Fix them with `canvas.revise` before detail. |
+| detail | `canvas.draw`, `stage: 'detail'` | Interior strokes: features, joints, folds, texture. |
+| colour | `canvas.fill`, `stage: 'colour'` | Colour areas over each closed region, under the ink. |
+| shade | `canvas.fill`, `stage: 'shade'`; then `canvas.draw` with `brush: 'pencil'` | Shade areas and shadow strokes. |
+| finish | `canvas.draw`, `stage: 'finish'` | Highlights and any small marks the request asks for. |
+| check | `canvas.look`, then `canvas.finish` | Fix what the look shows, then finish. |
 
 The stage names are the schema's: `construct`, `contour`, `detail`, `colour` (British spelling), `shade`, `finish`.
 
@@ -31,30 +33,21 @@ canvas.draw({ stage: 'contour', strokes: [
 return canvas.ids();
 ```
 
-## How many strokes
+## Strokes and budgets
 
-- A simple animal takes 15–60 strokes; a detailed one can take up to about 90.
-- An object takes 10–40 strokes. A person takes 30–60.
-- More strokes do not make a better drawing. Fur is clumps at the turns of the form, not a fringe along every edge.
 - One `canvas.draw` call takes at most 200 strokes. Split a long drawing over several calls, one group per object.
-
-## Strokes
-
-- One stroke is one pull of the pen. An outline is several strokes that meet end to start, not one endless loop.
 - A stroke has `d` (an SVG path in world units) or `points` (a list of `[x, y]`), never both. A `d` string is limited to 20,000 bytes, and a stroke to 4,000 points.
-- Use `d` with `C` and `Q` curves for anything organic. With `points`, put a point every 15–30 units where the line bends.
-- Draw a curled silhouette (a sleeping cat, a tail, a fish) as one or two long strokes first. Inner lines come after, one stroke each.
-- Straight lines only where the thing is straight. Evenly spaced parallel lines look like a machine.
-- Set `size` per stroke: 4–6 for the silhouette, 2–3 for inner lines, 1–1.5 for texture. A call-level `size` applies to every stroke that does not set its own.
-- `group` can be set on the call or on each stroke. Put each object in its own group; `canvas.fill`, `canvas.look`, `canvas.revise` and `crtalo.export` take group names wherever they take ids.
-- A closed stroke (`closed: true`) can carry its own fill: set `fill` (a colour) and `fill_style` on that stroke in `canvas.draw`. Use this for one outline you are drawing now.
+- An outline is several strokes that meet end to start. A stroke that is closed (`closed: true`) can carry its own fill.
+- Set `size` per stroke. A call-level `size` applies to every stroke that does not set its own.
+- With `points`, put a point every 15–30 units where a line bends, or use `d` with `C` and `Q` curves. The `few_points` warning says when a long curve needs more.
+- `group` can be set on the call or on each stroke. `canvas.fill`, `canvas.look`, `canvas.revise` and `crtalo.export` take group names wherever they take ids.
 
 ## Brushes and hands
 
-| Field | Values | Use |
+| Field | Values | What it does |
 |---|---|---|
-| `brush` | `ink`, `pencil`, `marker`, `highlighter` | `ink` for lines and bold outlines (`size` 5–6), `pencil` for construction and shading, `marker` for solid, even strokes on top of the ink, `highlighter` for a see-through band behind the ink (colour areas: `fill` with style `marker`, or the highlighter) |
-| `hand` | `sketch`, `careful`, `loose`, `clean`, `mine` | Pen strokes use `sketch` by default in draw mode; shapes are `clean` by default in every mode. `careful` is steadier, `loose` suits construction and scribbles. `mine` only when the person has calibrated their own hand (Settings, My hand). |
+| `brush` | `ink`, `pencil`, `marker`, `highlighter` | `ink` and `pencil` are line brushes; `marker` is a solid stroke drawn over lines; `highlighter` is a see-through band. |
+| `hand` | `sketch`, `careful`, `loose`, `clean`, `mine` | Pen strokes use `sketch` by default in draw mode; shapes are `clean` by default in every mode. `careful` is steadier, `loose` is looser. `mine` is the person's own calibrated hand (Settings, My hand), used only when they have calibrated it. |
 
 `hand` is set on a `canvas.draw` or `canvas.place` call, and on each shape in `canvas.shapes`. It is not set per stroke.
 
@@ -64,15 +57,15 @@ return canvas.ids();
 - `canvas.fill` colours a region that is already drawn. Its `region` is one group name, a list of stroke or element ids, or an SVG path string.
 - A list of ids must make a closed region. If two strokes are more than 40 units apart at their ends, nothing is filled and an `open_region` warning names the strokes and the gap. Extend one stroke, or pass a closed path.
 - An SVG path region takes the group whose strokes it lies inside or matches. With no such group, the fill is given a new group, and the answer names it.
-- `style` (or `fill_style` on a stroke): `marker` is the look of felt-marker passes, streaky where they overlap, and the default for a hand drawing. `hatch` is pen hatching. `solid` only when a flat colour is asked for. `none` is no fill.
+- `style` (or `fill_style` on a stroke): `marker` is translucent, streaky where passes overlap; `hatch` is pen hatching; `solid` is opaque; `none` is no fill.
 - Use every colour the request names. If a colour is named and nothing has it, a `missing_colour` warning is raised.
 - Fills lie under the ink, so the outlines you drew earlier stay visible: ink lines always show over colour, whatever order they were drawn in.
 - Colour areas stack by size. A fill lies under every larger colour area and over every smaller one, so a window filled inside a building lies on top of it, in the same call or a later one. A background (sky, ground) can be filled last: it goes behind the colour it contains instead of covering it.
 - A fill never covers a pen stroke (colour stage, highlighter) drawn before it.
 - A `fill` written on a stroke (`fill` and `fill_style` in `canvas.draw`) stays where that stroke is in the drawing order, so it covers what was drawn before it: a tread band's own fill hides wheels drawn earlier. For an area other things sit on (a tread, a mound, a wall), draw the outline, then colour it with `canvas.fill`, whose areas stack by size under the ink.
-- A dot (an eye glint, a rivet): a small closed stroke with `fill` and `fill_style: 'solid'`. Without a fill a small closed stroke is a ring.
-- A background filled last still shows through translucent fills above it: fill big masses `solid` when they must read as flat colour over a sky.
+- A small closed stroke with `fill` and `fill_style: 'solid'` is a solid dot. Without a fill a small closed stroke is a ring.
 - A marker fill is translucent, so what lies under it shows through. `solid` is opaque: it hides colour areas and pen strokes under it, and that raises `covers_ink`.
+- A background filled last still shows through translucent fills above it.
 - A fill cannot hide ink lines. To show an object in front of a patterned surface (hatching, stripes), keep the pattern strokes out of that object's area.
 
 Example, from the teapot: `canvas.fill({stage: 'colour', fills: [{region: ['body'], color: '#2c6e8f', style: 'marker'}]})` fills the closed stroke group named `body`.
@@ -85,19 +78,16 @@ Example, from the teapot: `canvas.fill({stage: 'colour', fills: [{region: ['body
 - `canvas.revise` changes what is there: `move` (`by` or `to`), `scale` (`by` a factor; scales about the centre of the ids unless `about` is given), `rotate` (`degrees`), `style`, `replace` (a new `d` or `points` for the same id), `delete`, `front`, `back`.
 - Fix a drawn part by revising it, not by drawing over it. Overlaid strokes stack up and make the warnings worse.
 
-## Proportions
+## Groups
 
-- Block the subject in two or three big masses before any outline: a body oval, a head circle, a tail shape. Compare them with each other, not with a memorised ratio.
-- Put each limb, ear and part in its own group so it can be moved or scaled alone.
-- A curled or sleeping animal reads from its silhouette. Get the outline right before adding eyes and fur.
-- For an object, start from a simple solid (a cylinder, a box, an ellipse) and carve it. Draw where it meets the surface before anything else.
+Put each limb, ear and part in its own group, so it can be moved or scaled alone with `canvas.revise`.
 
 ## Warnings in a hand drawing
 
 | Code | Meaning | Fix |
 |---|---|---|
 | `no_look` | The drawing changed since the last look | Call `canvas.look` before more detail |
-| `small` | The drawing spans under 55% of the page (coverage below 0.55) | Scale it about its centre with `canvas.revise` (the warning gives a factor), aiming for 60–90% |
+| `small` | The drawing spans under 55% of the page (coverage below 0.55) | Scale it about its centre with `canvas.revise` (the warning gives a factor) |
 | `straight_lines` | Long dead-straight runs | Add curves with `d`, or points every 15–30 units |
 | `few_points` | A long curve has too few points and will look angular | Use `d` with `C` or `Q` |
 | `open_region` | A fill could not close (a gap over 40 units), or a gap was joined with a straight line | Extend a stroke, or pass a closed path or SVG path |
