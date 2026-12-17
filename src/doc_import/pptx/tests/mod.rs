@@ -10,6 +10,9 @@ use super::part::{self, PartCache, PartSource, MAX_PART_BYTES};
 use super::rels;
 use super::xml;
 
+mod color_theme;
+mod transform;
+
 #[derive(Default)]
 pub struct MapSource {
     parts: HashMap<String, Vec<u8>>,
