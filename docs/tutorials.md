@@ -903,7 +903,7 @@ Save a selection as a named stamp and place it again.
 
 Make a linked master once and place instances that follow it.
 
-1. Select the parts and press Ctrl+Alt+Shift+M to make a master, or open Components & library with Ctrl+Alt+Shift+L.
+1. Select the parts and press Ctrl+Alt+Shift+M to make a master, or open Components with Ctrl+Alt+Shift+L.
 2. Insert linked instances from the panel; each instance keeps its own parameters.
 3. Edit an instance for that instance only; the edit becomes an override on update.
 4. Use Update master from instance, or Adopt to master in the panel, only when every instance should follow that edit.

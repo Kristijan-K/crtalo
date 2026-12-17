@@ -447,7 +447,7 @@ pub const BUILTIN: &[TemplateDef] = &[
 ];
 
 impl AppState {
-    fn template_folder(&self) -> Option<PathBuf> {
+    pub(crate) fn template_folder(&self) -> Option<PathBuf> {
         self.template_dir.clone().or_else(user_dir)
     }
 
@@ -465,6 +465,123 @@ impl AppState {
         self.prune_recent_templates(|entry| {
             entry.kind != "user" || known.contains(entry.key.as_str())
         });
+    }
+
+    /// If `path` is a user template board `<template_folder>/<slug>.rune-canvas.json`,
+    /// returns its slug.
+    pub fn slug_of_user_board(&self, path: &Path) -> Option<String> {
+        let dir = self.template_folder()?;
+        let parent = path.parent()?;
+        let canonical_dir = std::fs::canonicalize(&dir).unwrap_or(dir);
+        let canonical_parent = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+        if canonical_parent != canonical_dir {
+            return None;
+        }
+        let name = path.file_name()?.to_str()?;
+        let slug = name.strip_suffix(".rune-canvas.json")?;
+        (!slug.is_empty()
+            && slug
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'))
+        .then(|| slug.to_owned())
+    }
+
+    /// Path to an existing user template board.
+    pub fn user_template_board_path(&self, slug: &str) -> Result<PathBuf, String> {
+        let Some(dir) = self.template_folder() else {
+            return Err("No folder to keep templates in".into());
+        };
+        let path = dir.join(format!("{slug}.rune-canvas.json"));
+        if !path.is_file() {
+            return Err(format!("No template named “{slug}”"));
+        }
+        Ok(path)
+    }
+
+    /// Creates a blank user template board named `name`. Returns `(slug, board_path)`.
+    pub fn create_user_template_board(&mut self, name: &str) -> Result<(String, PathBuf), String> {
+        crate::migrate::write_allowed()?;
+        let Some(dir) = self.template_folder() else {
+            return Err("No folder to keep templates in".into());
+        };
+        let trimmed = name.trim();
+        let title = if trimmed.is_empty() {
+            "My template".to_owned()
+        } else {
+            trimmed.chars().take(80).collect()
+        };
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("Cannot make the templates folder: {e}"))?;
+        let base = crate::stamps::slug_of(&title);
+        let mut slug = base.clone();
+        let mut n = 2u32;
+        while dir.join(format!("{slug}.rune-canvas.json")).exists()
+            || crate::stamps::assets_folder(&dir, &slug).exists()
+        {
+            slug = format!("{base}-{n}");
+            n += 1;
+        }
+        let mut doc = crate::scene::Document::default();
+        doc.meta.title = title;
+        doc.embed_assets = true;
+        let path = dir.join(format!("{slug}.rune-canvas.json"));
+        let bytes = crate::persistence::document_bytes(&doc)?;
+        crate::persistence::atomic_write(&path, &bytes)?;
+        self.refresh_user_templates();
+        Ok((slug, path))
+    }
+
+    /// Duplicates any template (built-in, user, or shared) into a new user template
+    /// named `"<name> copy"` and returns `(new_slug, board_path)`.
+    pub fn duplicate_user_template_from(
+        &mut self,
+        name: &str,
+        mut doc: crate::scene::Document,
+        assets_dir: Option<&Path>,
+    ) -> Result<(String, PathBuf), String> {
+        crate::migrate::write_allowed()?;
+        let Some(dir) = self.template_folder() else {
+            return Err("No folder to keep templates in".into());
+        };
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("Cannot make the templates folder: {e}"))?;
+        let copy_name: String = format!("{} copy", name.trim()).chars().take(80).collect();
+        let base = crate::stamps::slug_of(&copy_name);
+        let mut slug = base.clone();
+        let mut n = 2u32;
+        while dir.join(format!("{slug}.rune-canvas.json")).exists()
+            || crate::stamps::assets_folder(&dir, &slug).exists()
+        {
+            slug = format!("{base}-{n}");
+            n += 1;
+        }
+        doc.meta.title = copy_name;
+        doc.meta.stamp = None;
+        doc.meta.lineage = None;
+        doc.embed_assets = true;
+        if let Some(assets_dir) = assets_dir {
+            let collected = Assets::untitled();
+            shared::materialise_document_assets(&doc, Some(assets_dir), &collected)?;
+            doc = crate::persistence::embedded(&doc, &collected.folders())?;
+        } else {
+            doc = crate::persistence::embedded(&doc, &[])?;
+        }
+        let path = dir.join(format!("{slug}.rune-canvas.json"));
+        let bytes = crate::persistence::document_bytes(&doc)?;
+        crate::persistence::atomic_write(&path, &bytes)?;
+        self.refresh_user_templates();
+        Ok((slug, path))
+    }
+
+    /// Deletes a user template by slug and removes it from recents.
+    pub fn delete_user_template(&mut self, slug: &str) -> Result<(), String> {
+        let Some(dir) = self.template_folder() else {
+            return Err("No folder to keep templates in".into());
+        };
+        crate::stamps::delete(&dir, slug)?;
+        self.prune_recent_template("user", slug, None);
+        self.refresh_user_templates();
+        Ok(())
     }
 
     /// Inserts elements centred on the pointer as one undo step, like a paste, and selects them.
@@ -505,36 +622,32 @@ impl AppState {
         }
     }
 
-    /// Inserts a saved user template by slug, bringing its pictures along like a stamp does.
-    pub fn insert_user_template(&mut self, slug: &str) {
+    /// Loads a saved user template's document and its sibling assets folder.
+    pub fn load_user_template(&self, slug: &str) -> Result<(crate::scene::Document, String, PathBuf), String> {
         let Some(dir) = self.template_folder() else {
-            self.error = Some("No folder to keep templates in".into());
-            return;
+            return Err("No folder to keep templates in".into());
         };
-        let stamp = match crate::stamps::load(&dir, slug) {
-            Ok(stamp) => stamp,
+        let stamp = crate::stamps::load(&dir, slug)?;
+        let assets_dir = crate::stamps::assets_folder(&dir, slug);
+        Ok((stamp.document, stamp.name, assets_dir))
+    }
+
+    /// Inserts a saved user template by slug, bringing its pictures along (embedded or sibling folder).
+    pub fn insert_user_template(&mut self, slug: &str) {
+        let (document, name, assets_dir) = match self.load_user_template(slug) {
+            Ok(loaded) => loaded,
             Err(e) => {
                 self.prune_recent_template("user", slug, None);
                 self.error = Some(e);
                 return;
             }
         };
-        let source = Assets::at(crate::stamps::assets_folder(&dir, slug));
-        for name in crate::assets::referenced(&stamp.document) {
-            match source
-                .load(name)
-                .and_then(|bytes| self.assets.add_bytes(&bytes))
-            {
-                Ok(_) => {}
-                Err(e) => {
-                    self.prune_recent_template("user", slug, None);
-                    self.error = Some(format!("A picture in this template cannot be used: {e}"));
-                    return;
-                }
-            }
+        if let Err(e) = shared::materialise_document_assets(&document, Some(&assets_dir), &self.assets) {
+            self.prune_recent_template("user", slug, None);
+            self.error = Some(e);
+            return;
         }
-        let name = stamp.name.clone();
-        if self.insert_template_elements(stamp.document.elements) {
+        if self.insert_template_elements(document.elements) {
             self.record_recent_template(super::command_palette::RecentTemplate::user(slug, &name));
         }
     }

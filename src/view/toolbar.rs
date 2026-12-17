@@ -1187,7 +1187,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
         .child(
             item(
                 "insert-components",
-                "Components & library",
+                "Components",
                 "Ctrl+Alt+Shift+L",
             )
             .on_press(|s: &mut AppState| {
@@ -1294,6 +1294,23 @@ pub(super) fn file_menu(
                 s.popover = None;
                 s.open_external_dialog(tx);
             }),
+        )
+        .child(el().h(1.0).fill(p.border))
+        .child(item("menu-templates", "Templates…", "").on_press(|s: &mut AppState| {
+            s.popover = None;
+            s.open_templates_mode();
+        }))
+        .child(item("menu-styles", "Styles…", "").on_press(|s: &mut AppState| {
+            s.popover = None;
+            s.open_styles_mode();
+        }))
+        .child(
+            item("menu-commands", "Command palette…", "Ctrl+Shift+P").on_press(
+                |s: &mut AppState| {
+                    s.popover = None;
+                    s.open_command_palette();
+                },
+            ),
         );
     if !previews.is_empty() {
         body = body.child(

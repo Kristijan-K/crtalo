@@ -406,8 +406,10 @@ fn find(s: &AppState, p: &Palette, h: f32) -> El {
 }
 
 fn templates(s: &AppState, p: &Palette, h: f32) -> El {
+    use crate::app::command_palette::TemplateRowKind;
     let rows = s.template_rows();
     let selected = s.command_palette.selected.min(rows.len().saturating_sub(1));
+    let armed_delete = s.command_palette.template_delete_armed.clone();
     let mut body = col()
         .key("palette-templates")
         .w_full()
@@ -419,6 +421,24 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
     let (from, to) = window_range(rows.len(), selected, fitting_rows(h, p, 52.0, 8));
     for (index, entry) in rows.iter().enumerate().skip(from).take(to - from) {
         let disabled = entry.reason.is_some();
+        let deleting = match &entry.kind {
+            TemplateRowKind::User(slug) => armed_delete.as_deref() == Some(slug.as_str()),
+            _ => false,
+        };
+        let sub = if deleting {
+            format!("Press Alt+Delete again to delete {}", entry.title)
+        } else {
+            entry.sub.clone()
+        };
+        let mut name_line = row().w_full().items_center().gap(6.0).child(
+            text(entry.title.clone())
+                .font(p.font_body())
+                .color(if disabled { p.muted } else { p.ink })
+                .max_lines(1),
+        );
+        if matches!(entry.kind, TemplateRowKind::Builtin(_)) {
+            name_line = name_line.child(small(p, "built-in"));
+        }
         let mut line = row()
             .key(format!("palette-template-{}", index))
             .w_full()
@@ -439,17 +459,12 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                 col()
                     .gap(1.0)
                     .grow(1.0)
-                    .child(
-                        text(entry.title.clone())
-                            .font(p.font_body())
-                            .color(if disabled { p.muted } else { p.ink })
-                            .max_lines(1),
-                    )
-                    .child(small(p, entry.sub.clone()).max_lines(1)),
+                    .child(name_line)
+                    .child(small(p, sub).max_lines(1)),
             );
         if let Some(reason) = &entry.reason {
             line = line.child(small(p, reason.clone()).truncate());
-        } else if index == selected {
+        } else if index == selected && entry.kind != TemplateRowKind::New {
             line = line.child(small(p, "Enter inserts"));
         }
         line = line.on_press_tx(move |s: &mut AppState, tx| {
@@ -464,7 +479,7 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
         .child(title(p, "Templates"))
         .child(small(
             p,
-            "Inserting pastes a fresh, editable copy at the pointer — templates stay put, and each insert is one undo.",
+            "Templates are pre-configured canvases. Enter inserts at pointer; Alt+N starts a new drawing; Alt+E edits the board.",
         ))
         .child(
             field(
@@ -504,7 +519,68 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
     }
     let shared_dest = s.command_palette.template_dest_shared;
     let overwriting = s.command_palette.shared_overwrite_slug.is_some();
-    if s.command_palette.save_template_armed {
+    if s.command_palette.template_naming {
+        out = out
+            .child(
+                small(
+                    p,
+                    if shared_dest {
+                        "Name the new project template. Its blank board opens next in .crtalo/templates:"
+                    } else {
+                        "Name the new template. Its blank board opens next:"
+                    },
+                )
+                .wrap(),
+            )
+            .child(
+                row()
+                    .key("palette-template-naming")
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .child(field(
+                        p,
+                        &s.command_palette.template_name,
+                        "palette-template-name",
+                        "Template name",
+                        "Template name…",
+                        palette_template_name_edit,
+                    ))
+                    .child(
+                        button(
+                            p,
+                            if shared_dest && overwriting {
+                                "Replace project template"
+                            } else {
+                                "Create template"
+                            },
+                            true,
+                        )
+                        .key("palette-template-create")
+                        .on_press(|s: &mut AppState| s.confirm_new_template_board()),
+                    ),
+            )
+            .child(
+                row()
+                    .key("palette-template-destination-row")
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .child(
+                        button(
+                            p,
+                            if shared_dest {
+                                "Save to: Project (Alt+S)"
+                            } else {
+                                "Save to: My templates (Alt+S)"
+                            },
+                            false,
+                        )
+                        .key("palette-template-destination")
+                        .on_press(|s: &mut AppState| s.toggle_template_destination()),
+                    ),
+            );
+    } else if s.command_palette.save_template_armed {
         out = out
             .child(
                 small(
@@ -562,46 +638,48 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                 ),
             );
     } else {
-        out = out
-            .child(
-                row().w_full().gap(8.0).child(
+        out = out.child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(
                     button(p, "Save selection as template…", false)
                         .key("palette-template-save-open")
                         .on_press(|s: &mut AppState| s.open_save_template_mode()),
+                )
+                .child(
+                    button(p, "Save selection to project…", false)
+                        .key("palette-template-save-shared-open")
+                        .on_press(|s: &mut AppState| s.open_save_shared_template_mode()),
                 ),
-            )
-            .child(
-                row()
-                    .key("palette-template-save-shared-row")
-                    .w_full()
-                    .gap(8.0)
-                    .child(
-                        button(p, "Save selection to project…", false)
-                            .key("palette-template-save-shared-open")
-                            .on_press(|s: &mut AppState| s.open_save_shared_template_mode()),
-                    ),
-            );
+        );
     }
     let copy_label = match rows.get(selected).map(|r| &r.kind) {
-        Some(crate::app::command_palette::TemplateRowKind::User(_)) => {
-            "Copy selected to project (Alt+C)"
-        }
-        Some(crate::app::command_palette::TemplateRowKind::Shared(_)) => {
-            "Copy selected to My templates (Alt+C)"
-        }
-        _ => "Copy selected template… (Alt+C)",
+        Some(TemplateRowKind::User(_)) => "Copy to project (Alt+C)",
+        Some(TemplateRowKind::Shared(_)) => "Copy to My templates (Alt+C)",
+        _ => "Copy template… (Alt+C)",
     };
-    out = out.child(
-        row()
-            .key("palette-template-copy-row")
-            .w_full()
-            .gap(8.0)
-            .child(
-                button(p, copy_label, false)
-                    .key("palette-template-copy")
-                    .on_press(|s: &mut AppState| s.copy_selected_template()),
-            ),
-    );
+    out = out
+        .child(
+            row()
+                .key("palette-template-copy-row")
+                .w_full()
+                .gap(8.0)
+                .child(
+                    button(p, "New drawing from template (Alt+N)", false)
+                        .key("palette-template-new-drawing")
+                        .on_press(|s: &mut AppState| s.new_drawing_from_selected_template()),
+                )
+                .child(
+                    button(p, copy_label, false)
+                        .key("palette-template-copy")
+                        .on_press(|s: &mut AppState| s.copy_selected_template()),
+                ),
+        )
+        .child(small(
+            p,
+            "Enter insert · Alt+N new drawing · Alt+E edit board · Alt+D duplicate · Alt+C copy · Alt+Delete twice to delete",
+        ));
     out.child(list_box(h, p, to - from, 52.0, body).key("palette-templates-list"))
 }
 

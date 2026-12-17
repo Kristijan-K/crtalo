@@ -80,7 +80,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Enter | Apply crop (while cropping), edit selected pin note, or edit source; save label while typing (`Shift+Enter` for a new line, `Esc` cancels) |
 | Ctrl+Alt+K | Save the selection as a stamp (placing a stamp puts down an independent snapshot, not a linked component instance) |
 | **Components** | |
-| Ctrl+Alt+Shift+L | Components & library panel (toggle) |
+| Ctrl+Alt+Shift+L | Components panel (toggle) |
 | Ctrl+Alt+Shift+M | Make reusable component from the selection |
 | Ctrl+Alt+Shift+U | Update selected component instance(s) from their master |
 | Ctrl+Alt+Shift+A | Update all component instances in the drawing |
@@ -140,7 +140,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Space | Play or pause |
 | Esc | Close the replay |
 
-Component actions with no direct shortcut (use the Components & library panel or the right-click menu): Insert component, Update master from instance (adopt), and Reset component. Ctrl+Alt+Shift+L is the component panel; Alt+Shift+L alone is Auto-layout.
+Component actions with no direct shortcut (use the Components panel or the right-click menu): Insert component, Update master from instance (adopt), and Reset component. Ctrl+Alt+Shift+L is the component panel; Alt+Shift+L alone is Auto-layout.
 
 The editor's Automation panel (Ctrl+Alt+A) is hidden in this build, so that key does nothing.
 

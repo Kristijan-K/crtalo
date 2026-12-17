@@ -67,24 +67,46 @@ parked_fields! {
 
 impl Parked {
     fn new(s: &AppState, action: DocumentAction) -> Result<Self, String> {
-        let (document, file, bytes) = match action {
-            DocumentAction::New => (document::new_drawing(), None, None),
+        let mut from_template = false;
+        let (document, file, bytes, assets_override) = match action {
+            DocumentAction::New => (document::new_drawing(), None, None, None),
             DocumentAction::Open {
                 path,
                 mut document,
                 bytes,
             } => {
                 document::migrate_legacy(&path, &mut document);
-                (document, Some(path), bytes)
+                (document, Some(path), bytes, None)
+            }
+            DocumentAction::NewFromTemplate {
+                mut document,
+                source_assets,
+            } => {
+                from_template = true;
+                document.meta.lineage = None;
+                document.meta.stamp = None;
+                document.meta.title = "Untitled drawing".into();
+                document.embed_assets = true;
+                let assets = Assets::untitled().with_waker_of(&s.assets);
+                super::templates::shared::materialise_document_assets(
+                    &document,
+                    source_assets.as_deref(),
+                    &assets,
+                )?;
+                document.embedded_assets.clear();
+                (document, None, None, Some(assets))
             }
         };
         let store = Store::new(document)?;
         let file_viewport = store.document.viewport.clone();
-        let assets = match &file {
-            Some(path) => Assets::for_document(path, store.document.embed_assets),
-            None => Assets::untitled(),
-        }
-        .with_waker_of(&s.assets);
+        let assets = match assets_override {
+            Some(assets) => assets,
+            None => match &file {
+                Some(path) => Assets::for_document(path, store.document.embed_assets),
+                None => Assets::untitled(),
+            }
+            .with_waker_of(&s.assets),
+        };
         let status = crate::scene::read_only_refusal(&store.document).unwrap_or_else(|| {
             if file.is_some() {
                 "Opened"
@@ -96,8 +118,9 @@ impl Parked {
         let persistence = file
             .as_ref()
             .map(|path| Persistence::start(path.clone(), bytes, s.waker.clone()));
+        let has_elements = !store.document.elements.is_empty();
         Ok(Self {
-            fit_pending: file.is_some() && s.fits_opened_drawings,
+            fit_pending: (file.is_some() || from_template) && has_elements && s.fits_opened_drawings,
             store,
             file,
             file_viewport,
@@ -129,6 +152,13 @@ impl Parked {
 }
 
 impl AppState {
+    /// Whether `path` is an internal style board or template board that should not clutter Recent drawings.
+    pub(crate) fn is_internal_board_path(&self, path: &Path) -> bool {
+        crate::styles::slug_of_board(path).is_some()
+            || self.slug_of_user_board(path).is_some()
+            || super::templates::shared::slug_of_shared_board(path).is_some()
+    }
+
     pub fn image_count(&self) -> usize {
         self.images.parked.len() + 1
     }
@@ -280,6 +310,7 @@ impl AppState {
         self.last_zoom.set(self.store.document.viewport.zoom);
         self.tick_lease(Instant::now());
         self.refresh_workspace_leases();
+        self.apply_pending_fit();
     }
 
     pub fn switch_image(&mut self, index: usize) {
@@ -310,8 +341,11 @@ impl AppState {
         if !self.can_change_image() {
             return;
         }
-        // Reuse only the untouched start screen when opening the first file.
-        let replace = matches!(action, DocumentAction::Open { .. })
+        // Reuse only the untouched start screen when opening the first file or template.
+        let replace = matches!(
+            action,
+            DocumentAction::Open { .. } | DocumentAction::NewFromTemplate { .. }
+        )
             && self.image_count() == 1
             && self.file.is_none()
             && self.store.revision == 0
@@ -341,7 +375,9 @@ impl AppState {
             self.images.active = self.images.parked.len();
         }
         self.entered_image();
-        if let Some(path) = self.file.clone() {
+        if let Some(path) = self.file.clone()
+            && !self.is_internal_board_path(&path)
+        {
             self.remember_recent(&path);
         }
         Ok(())

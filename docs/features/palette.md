@@ -77,9 +77,15 @@ the drawing — it never writes it.
 Built-in starters (Flowchart, Swimlanes, ERD table, Kanban board, Roadmap, Meeting notes,
 UI wireframe, Storyboard) are ordinary elements. Inserting any template — built-in or the
 person's own — pastes fresh copies with new ids, groups, parents and bindings at the pointer,
-selected, as one undo step; the template itself never changes. "Save selection as template"
-in Templates mode (or the palette action of the same name) saves the selection, or the whole
-drawing when nothing is selected, under a typed name. Pictures come along, as with stamps.
+selected, as one undo step; the template itself never changes.
+
+- **Enter** inserts the selected template at the pointer.
+- **Alt+N** opens a fresh untitled drawing pre-populated from the template.
+- **Alt+E** opens a saved template's board directly in a tab with a bottom **Save template** bar (no compile).
+- **Alt+D** duplicates any template (built-in, My template, or project template) into an editable My template and opens its board.
+- **Alt+C** copies between My templates and the current project's `.crtalo/templates` library.
+- **Alt+Delete** (twice) deletes a My template.
+- **New template…** creates a blank template board and opens it for editing; **Save selection as template** snapshots the selection (or the whole drawing) under a typed name. Pictures come along, as with stamps.
 
 User templates live as drawing files in the templates folder of the app data folder
 (CRTALO_TEMPLATE_DIR overrides the folder), in the same format as stamps but in their own

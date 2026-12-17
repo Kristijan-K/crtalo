@@ -185,7 +185,7 @@ fn cards(
     card = card
         .child(header(p, actions.close, width))
         .child(search_row(p, query, actions, first))
-        .child(categories(p, category, actions))
+        .child(categories(p, category, actions, width))
         .child(grid(p, &hits, needle, category, actions, width))
         .child(
             row()
@@ -216,22 +216,26 @@ fn cards(
     card
 }
 
-/// A horizontal filmstrip of category chips under the search field. It scrolls sideways rather
-/// than wrapping, so the grid keeps its height at the smallest window; the edge fade and the
-/// half-visible chip say there is more to the right.
-fn categories(p: &Palette, active: Option<&str>, actions: &Actions) -> El {
+/// Category chips under the search field: wraps cleanly on desktop widths so every category is
+/// visible at once, and falls back to a horizontal filmstrip on narrow windows so the card grid
+/// keeps its height.
+fn categories(p: &Palette, active: Option<&str>, actions: &Actions, width: f32) -> El {
+    let wrap = width >= 560.0;
     let mut rail = row()
         .key("tutorial-chips")
         .items_center()
-        .gap(6.0)
-        .child(chip(
-            p,
-            "All",
-            active.is_none(),
-            "tutorial-category-all".into(),
-            actions,
-            None,
-        ));
+        .gap(6.0);
+    if wrap {
+        rail = rail.w_full().flex_wrap();
+    }
+    rail = rail.child(chip(
+        p,
+        "All",
+        active.is_none(),
+        "tutorial-category-all".into(),
+        actions,
+        None,
+    ));
     for category in tutorials::CATEGORIES {
         let picked = active == Some(*category);
         rail = rail.child(chip(
@@ -243,12 +247,12 @@ fn categories(p: &Palette, active: Option<&str>, actions: &Actions) -> El {
             Some(category),
         ));
     }
-    row()
-        .key("tutorial-chips-rail")
-        .w_full()
-        .scroll_x()
-        .scroll_edge_fade(12.0)
-        .child(rail)
+    let container = row().key("tutorial-chips-rail").w_full();
+    if wrap {
+        container.child(rail)
+    } else {
+        container.scroll_x().scroll_edge_fade(12.0).child(rail)
+    }
 }
 
 /// One category chip. Pressing the active one goes back to every category, like a filter toggle.

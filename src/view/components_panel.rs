@@ -126,7 +126,7 @@ pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
                 .w_full()
                 .items_center()
                 .gap(8.0)
-                .child(el().grow(1.0).child(title(p, "Components & library")))
+                .child(el().grow(1.0).child(title(p, "Components")))
                 .child(
                     button(p, "Close", false)
                         .key("components-close")

@@ -4293,3 +4293,72 @@ fn a_quick_room_still_lists_its_host_and_counts_it() {
     assert!(texts.iter().any(|t| t == "Live · 2"), "{texts:?}");
     assert!(!texts.iter().any(|t| t.contains("Owner")), "{texts:?}");
 }
+
+#[test]
+fn shortcuts_dialog_includes_palette_shortcuts_and_keeps_entries_inside_columns() {
+    for (w, h) in [(1440.0, 900.0), (1000.0, 640.0)] {
+        let mut s = state();
+        s.modal = Modal::Help;
+        let rt = rt_sized(s, w, h);
+        let card = rect_of(&rt, "help-dialog");
+        let scroll = rect_of(&rt, "help-scroll");
+        let texts = texts_of(&rt);
+        assert!(texts.iter().any(|t| t == "Command palette"));
+        assert!(texts.iter().any(|t| t == "Find & replace"));
+        for el in rt.elements() {
+            if el.text.is_some()
+                && el.rect[0] >= scroll[0] - 0.5
+                && el.rect[0] < scroll[0] + scroll[2]
+                && el.rect[1] >= scroll[1]
+                && el.rect[1] < scroll[1] + scroll[3]
+            {
+                assert!(
+                    el.rect[0] >= card[0] && el.rect[0] + el.rect[2] <= card[0] + card[2] + 0.5,
+                    "help text {:?} overflows dialog {:?} at {w}x{h}: {:?}",
+                    el.text,
+                    card,
+                    el.rect
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn file_menu_exposes_templates_styles_and_command_palette() {
+    let mut s = state();
+    s.open_file_menu();
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    for key in ["menu-templates", "menu-styles", "menu-commands"] {
+        assert!(has(&rt, key), "{key} is in the File menu");
+    }
+    click(&mut rt, "menu-templates");
+    assert!(rt.state.palette_open());
+    assert_eq!(
+        rt.state.command_palette.mode,
+        crate::app::command_palette::PaletteMode::Templates
+    );
+}
+
+#[test]
+fn template_board_bar_renders_save_template_without_compile() {
+    let dir = std::env::temp_dir().join(format!(
+        "crtalo-panel-template-bar-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let mut s = state();
+    s.template_dir = Some(dir.clone());
+    s.open_new_template_mode();
+    s.command_palette.template_name = rune::TextEdit::new("Board One");
+    s.confirm_new_template_board();
+    s.poll_template_board();
+
+    let rt = rt_sized(s, 1440.0, 900.0);
+    assert!(has(&rt, "template-board-bar"));
+    assert!(has(&rt, "template-board-save"));
+    assert!(!has(&rt, "style-board-compile"));
+    let texts = texts_of(&rt);
+    assert!(texts.iter().any(|t| t == "Template board · Board One"));
+    assert!(texts.iter().any(|t| t == "Save template"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

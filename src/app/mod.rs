@@ -54,6 +54,7 @@ mod snapping;
 pub mod style;
 pub mod style_ui;
 pub mod table;
+pub mod template_ui;
 pub mod templates;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -187,6 +188,10 @@ enum DocumentAction {
         path: PathBuf,
         document: Document,
         bytes: Option<Vec<u8>>,
+    },
+    NewFromTemplate {
+        document: Document,
+        source_assets: Option<PathBuf>,
     },
 }
 
@@ -386,6 +391,8 @@ pub struct AppState {
     pub command_palette: command_palette::CommandPaletteState,
     /// The style board bar and its compile. See style_ui.rs.
     pub style_bar: style_ui::StyleBarState,
+    /// The template board bar and its save. See template_ui.rs.
+    pub template_bar: template_ui::TemplateBarState,
     /// Saved user templates, as last listed. See templates.rs.
     pub user_templates: Vec<templates::UserTemplate>,
     /// Where user templates are kept; None uses templates::user_dir.
@@ -763,6 +770,7 @@ impl AppState {
             guide,
             command_palette: command_palette::CommandPaletteState::default(),
             style_bar: style_ui::StyleBarState::default(),
+            template_bar: template_ui::TemplateBarState::default(),
             user_templates: Vec::new(),
             template_dir: None,
             quick_start_dismissed: command_palette::load_quick_start_dismissed(),
