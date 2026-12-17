@@ -795,9 +795,19 @@ fn fill_row_state(s: &AppState) -> (bool, Mixed<String>) {
     (no_fill, colour)
 }
 
+// In a narrow window the drawer temporarily takes the style panel's slot.
+pub(super) fn fits(s: &AppState, w: f32, p: &Palette) -> bool {
+    !s.images_open
+        || super::images::inset(s, w, p) + panel_width(p.scale)
+            <= super::region_bar::right_edge(s, w, p)
+}
+
 /// The style panel. Returns the panel element (its own `.absolute`); the caller also mounts any
 /// open popover (palette-set menu) via `popover`.
-pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
+pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+    if !fits(s, w, p) {
+        return root;
+    }
     let kinds = selected_kinds(s);
     let Some(want) = wanted(s, &kinds) else {
         return root;
@@ -1295,7 +1305,7 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
     root.child(
         panel(p)
             .key("style-panel")
-            .absolute(20.0, 130.0)
+            .absolute(super::images::inset(s, w, p).max(20.), 130.0)
             .w(panel_w)
             .max_h(max_h)
             .padding(pad)
@@ -1314,7 +1324,7 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
 }
 
 /// The palette-set picker popover.
-pub(super) fn palette_set_popover(p: &Palette) -> El {
+pub(super) fn palette_set_popover(s: &AppState, w: f32, p: &Palette) -> El {
     let mut body = col().key("palette-set-list").padding(6.0).gap(1.0);
     for (i, set) in crate::app::palette::SETS.iter().enumerate() {
         body = body.child(
@@ -1336,7 +1346,7 @@ pub(super) fn palette_set_popover(p: &Palette) -> El {
     panel(p)
         .key("palette-set-popover")
         .child(body)
-        .absolute(20.0, 400.0)
+        .absolute(super::images::inset(s, w, p).max(20.), 400.0)
         .w(180.0)
 }
 

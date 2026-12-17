@@ -162,7 +162,10 @@ pub(crate) fn state() -> AppState {
         pending_connector: None,
         snap_guides: Vec::new(),
         laser_trail: Vec::new(),
-        pending_action: None,
+        images: Default::default(),
+        images_open: false,
+        image_thumbs: Default::default(),
+        saved_revision: 0,
         lease: None,
         lease_notice: None,
         lease_checked: None,
@@ -584,18 +587,25 @@ fn newly_saved_file_tracks_the_current_revision_for_external_changes() {
 }
 
 #[test]
-fn new_warns_before_discard_and_does_not_autosave_the_new_canvas() {
+fn new_keeps_the_other_drawing_and_does_not_autosave_the_new_canvas() {
     let dir = test_directory("new");
     let path = dir.join("saved.json");
     let mut s = state();
     s.insert("rect");
     let unsaved = s.store.document.clone();
     s.new_document();
-    assert!(s.modal == Modal::ConfirmDiscard);
-    s.cancel_document_action();
+    assert_eq!(s.modal, Modal::None);
+    assert_eq!(s.image_count(), 2);
+    assert!(s.image_dirty(0));
+    s.close_image(0);
+    assert_eq!(s.modal, Modal::ConfirmDiscard);
     assert_eq!(s.store.document, unsaved);
-    s.new_document();
+    s.cancel_document_action();
+    assert_eq!(s.active_image(), 1);
+    assert_eq!(s.image_count(), 2);
+    s.close_image(0);
     s.confirm_document_action(false);
+    assert_eq!(s.image_count(), 1);
     assert_eq!(s.store.document, new_drawing());
     assert!(s.persistence.is_none() && s.file.is_none());
 
@@ -701,24 +711,24 @@ fn keyboard_and_dialogs_route_new_open_and_save_as() {
         assert!(!dialog.previews[0].missing);
         assert_eq!(dialog.entries[0].path, target);
     }
-    // Enter opens the selected drawing; the unsaved canvas still asks first.
+    // The existing file is focused, leaving the unsaved ellipse in its own tab.
     rt.key(key(Key::Down));
     rt.frame(0.016);
     rt.key(key(Key::Enter));
     rt.frame(0.016);
-    assert!(rt.state.modal == Modal::ConfirmDiscard);
+    assert_eq!(rt.state.modal, Modal::None);
     assert!(rt.state.files.is_none());
-    assert_eq!(rt.state.store.document.elements[0].kind, "ellipse");
-    rt.key(key(Key::Escape));
-    rt.frame(0.016);
-    assert!(rt.state.modal == Modal::None);
+    assert_eq!(rt.state.image_count(), 2);
+    assert_eq!(rt.state.active_image(), 0);
+    assert!(rt.state.image_dirty(1));
+    rt.state.switch_image(1);
     assert_eq!(rt.state.store.document.elements[0].kind, "ellipse");
     rt.key(command('o', false));
     rt.frame(0.016);
     let open = target.clone();
     rt.update(move |s, _| s.files_open(open.clone()));
     rt.frame(0.016);
-    rt.state.confirm_document_action(false);
+    assert_eq!(rt.state.image_count(), 2);
     assert_eq!(rt.state.store.document.elements[0].kind, "rect");
     assert_eq!(rt.state.file.as_ref(), Some(&target));
     drop(rt);
@@ -6138,8 +6148,70 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 }
 
 #[test]
+fn files_guide_runs_from_the_library_without_touching_the_drawing() {
+    for sidebar in [false, true] {
+        let mut s = state();
+        s.guide.testing = false;
+        s.guide.tour_completed = false;
+        if sidebar {
+            let mut drawing = s.store.document.clone();
+            drawing.elements.push(rect_at("existing", 100.0, 100.0));
+            assert!(s.commit(drawing));
+        }
+        if s.images_open != sidebar {
+            s.toggle_images();
+        }
+        let before = s.store.document.clone();
+        let revision = s.store.revision;
+        s.open_tutorial_library();
+        s.select_tutorial("open-save-start");
+        let mut rt = rt_for(s);
+        rt.frame(0.016);
+        press_key(&mut rt, "tutorial-guide-files");
+        assert_eq!(rt.state.modal, Modal::None);
+        assert!(rt.state.tutorials.demo.is_none());
+        rt.update(|s, _| s.guide_back());
+        for key in [
+            "chrome-brand",
+            "image-open",
+            "image-pill-1",
+            if sidebar {
+                "image-row-1"
+            } else {
+                "images-toggle"
+            },
+            if sidebar {
+                "image-close-1"
+            } else {
+                "image-pill-1"
+            },
+            "file-menu-trigger",
+        ] {
+            rt.frame(0.016);
+            let spot = rect_on_screen(&rt, "guide-spotlight-0");
+            assert!(overlaps(spot, rect_on_screen(&rt, key)), "missing {key}");
+            assert!(!overlaps(spot, rect_on_screen(&rt, "guide-card")));
+            press_key(&mut rt, "guide-next");
+        }
+        assert!(rt.state.guide.tour.is_none());
+        assert!(!rt.state.guide.tour_completed);
+        assert_eq!(rt.state.images_open, sidebar);
+        assert_eq!(rt.state.image_count(), 1);
+        assert_eq!(rt.state.active_image(), 0);
+        assert_eq!(rt.state.store.document, before);
+        assert_eq!(rt.state.store.revision, revision);
+    }
+}
+
+#[test]
 fn every_named_tour_control_is_laid_out_by_the_real_window() {
-    let rt = tour_runtime((1500.0, 800.0));
+    let mut rt = tour_runtime((1500.0, 800.0));
+    rt.update(|s, _| {
+        if !s.images_open {
+            s.toggle_images();
+        }
+    });
+    rt.frame(0.016);
     for step in super::guide::STEPS {
         for key in step.targets {
             assert!(on_screen(&rt, key), "{key} is a real control in the window");
@@ -9604,4 +9676,130 @@ fn a_chat_drawing_into_a_leased_area_is_refused_at_commit_and_nothing_is_added()
         "the chat's job is still there"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn switching_preserves_order_private_assets_and_independent_undo_and_view() {
+    let mut s = state();
+    let mut docs = Vec::new();
+    for i in 0..5 {
+        if i != 0 {
+            s.new_document();
+        }
+        let mut next = s.store.document.clone();
+        next.meta.title = format!("Sheet {i}");
+        next.elements.push(rect_at(&format!("r{i}"), 100., 100.));
+        assert!(s.commit(next));
+        s.selected = vec![format!("r{i}")];
+        s.store.document.viewport.zoom = 1. + i as f32 * 0.1;
+        s.store.document.viewport.pan_x = -42. * i as f32;
+        docs.push((s.store.document.clone(), s.assets.folder().to_owned()));
+    }
+    for i in [1, 0, 4, 2, 3, 0, 1] {
+        s.switch_image(i);
+        assert_eq!(s.active_image(), i);
+        assert_eq!(s.store.document, docs[i].0);
+        assert_eq!(s.selected, [format!("r{i}")]);
+        assert_eq!(s.assets.folder(), docs[i].1);
+        for n in 0..5 {
+            assert_eq!(s.image_title(n), format!("Sheet {n}"));
+            assert!(s.image_dirty(n));
+        }
+    }
+    s.undo(false);
+    assert!(s.store.document.elements.is_empty());
+    s.switch_image(3);
+    assert_eq!(s.store.document, docs[3].0);
+    s.switch_image(1);
+    s.undo(true);
+    assert_eq!(s.store.document.elements, docs[1].0.elements);
+    s.close_image(0);
+    assert_eq!(s.modal, Modal::ConfirmDiscard);
+    s.confirm_document_action(false);
+    assert_eq!(s.active_image(), 0);
+    assert_eq!(s.image_title(0), "Sheet 1");
+    assert_eq!(s.image_title(3), "Sheet 4");
+}
+
+#[test]
+fn closing_the_window_recovers_all_changed_untitled_images_and_only_those() {
+    let dir = test_directory("all-images-recovery");
+    let mut s = state();
+    s.snapshot_only = false;
+    s.insert("rect");
+    s.new_document();
+    s.new_document();
+    s.insert("ellipse");
+    keep_unsaved_work(&mut s, std::slice::from_ref(&dir)).unwrap();
+    let mut kinds: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .ends_with(".rune-canvas.json")
+        })
+        .map(|e| {
+            persistence::load(&e.path()).unwrap().0.elements[0]
+                .kind
+                .clone()
+        })
+        .collect();
+    kinds.sort();
+    assert_eq!(kinds, ["ellipse", "rect"]);
+    assert_eq!(s.active_image(), 2);
+    s.close_image(0);
+    s.confirm_document_action(false);
+    assert_eq!(visible_files(&dir), 1);
+    s.close_image(1);
+    s.confirm_document_action(false);
+    assert_eq!(visible_files(&dir), 0);
+    s.close_image(0);
+    assert_eq!(s.image_count(), 1);
+    assert_eq!(s.store.document, new_drawing());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn opening_an_existing_image_focuses_its_store_and_each_writer_keeps_its_file() {
+    let (mut s, dir, path) = saved_drawing("multi-autosave");
+    let second = dir.join("second.rune-canvas.json");
+    write_drawing(&second, &new_drawing());
+    s.insert("ellipse");
+    s.open_recent(second.clone());
+    s.insert("diamond");
+    s.open_recent(path.clone());
+    assert_eq!(s.active_image(), 0);
+    assert_eq!(s.image_count(), 2);
+    assert!(!s.image_dirty(0) && !s.image_dirty(1));
+    assert!(s.store.can_undo());
+    assert_eq!(persistence::load(&path).unwrap().0.elements.len(), 2);
+    assert_eq!(
+        persistence::load(&second).unwrap().0.elements[0].kind,
+        "diamond"
+    );
+    s.close_image(1);
+    assert_eq!(s.image_count(), 1);
+    assert_eq!(s.file.as_ref(), Some(&path));
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn files_tour_highlights_the_active_pill_after_the_first_has_scrolled_away() {
+    let mut s = state();
+    for _ in 0..10 {
+        s.new_document();
+    }
+    s.guide.testing = false;
+    s.start_files_tour();
+    s.guide_next();
+    s.guide_next();
+    let mut rt = rt_for(s);
+    rt.frame(0.016);
+    assert!(!on_screen(&rt, "image-pill-1"));
+    let spot = rect_on_screen(&rt, "guide-spotlight-0");
+    let pill = rect_on_screen(&rt, "image-pill-11");
+    assert!(overlaps(spot, pill));
+    assert!(!overlaps(spot, rect_on_screen(&rt, "image-open")));
 }

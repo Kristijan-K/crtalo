@@ -98,7 +98,10 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+, | Open Settings |
 | **Files** | |
 | Alt+F | Open the File menu |
-| Ctrl+N / Ctrl+O | New / open |
+| Ctrl+N / Ctrl+O | New / open drawing in the same window |
+| Ctrl+Tab / Ctrl+Shift+Tab | Cycle to the next / previous open drawing |
+| Ctrl+1 through Ctrl+9 | Select open drawing 1 through 9 |
+| Ctrl+W | Close the active drawing; Save, Discard or Cancel if there are unsaved changes |
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
 | Ctrl+Alt+S | Save a named version |
 | Ctrl+R | Replay drawing |

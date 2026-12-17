@@ -14,6 +14,12 @@ Crtalo is a local-first desktop drawing app for Linux, macOS and Windows, with a
 | 4 · Code, Markdown & Callouts | 5 · Timelines & Data | 6 · Replay & Presentation Mode |
 | ![Code card with callouts, pins and replay settings](demo/tour-4-code-markdown-callouts.png) | ![Tour timeline beside the replay speed and hold presets table](demo/tour-5-timelines-data.png) | ![Replay controls: custom speed, scene hold timing and full-screen present](demo/tour-6-replay-presentation.png) |
 
+## Several drawings in one window
+
+Keep a reference sketch open while you try a new layout. Click **+** or press **Ctrl+O** to open another drawing. Use **Ctrl+N** for a blank one. Switch with **Ctrl+Tab** and return to the same zoom, position and undo history. The [Open images sidebar](docs/features.md#open-images) lists every open drawing.
+
+![Crtalo with several drawings open, the active drawing highlighted and previews in the Open images sidebar](docs/images/open-images.png)
+
 ## What it is
 
 - A drawing and diagram canvas that works offline. Every stroke, shape, image and label is a real element you can select, edit and reorder.

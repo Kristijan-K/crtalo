@@ -1114,7 +1114,7 @@ impl AppState {
         }
     }
 
-    /// Reads the drawing and closes the dialog. An unsaved canvas still asks first.
+    /// Reads the drawing and closes the dialog. An already-open file focuses its existing drawing.
     pub fn files_open(&mut self, path: PathBuf) {
         if let Some(compare) = self.files.as_ref().and_then(|d| d.merge_compare) {
             let started = if compare {
@@ -1126,6 +1126,11 @@ impl AppState {
                 Ok(()) => self.close_files(),
                 Err(e) => self.files_error(e),
             }
+            return;
+        }
+        if let Some(index) = self.open_image_index(&path) {
+            self.close_files();
+            self.switch_image(index);
             return;
         }
         match self.read_for_open(&path) {
@@ -1142,6 +1147,10 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        if let Some(index) = self.open_image_index(&path) {
+            self.switch_image(index);
+            return;
+        }
         match self.read_for_open(&path) {
             Ok(action) => self.request_document_action(action),
             Err(e) => self.error = Some(e),
@@ -1149,11 +1158,6 @@ impl AppState {
     }
 
     pub(super) fn read_for_open(&mut self, path: &Path) -> Result<DocumentAction, String> {
-        // Flush before reading, including when reopening the current file.
-        if let Some(p) = &self.persistence {
-            p.flush()
-                .map_err(|e| format!("Save the current drawing as a copy before switching: {e}"))?;
-        }
         match persistence::load(path) {
             Ok((document, Some(bytes))) => Ok(DocumentAction::Open {
                 path: path.to_path_buf(),
@@ -1497,7 +1501,27 @@ fn draw_thumbnail(job: &ThumbJob) -> Result<String, String> {
     let bytes = std::fs::read(&job.path).map_err(|e| e.to_string())?;
     let document = persistence::read_document(&bytes).map_err(|e| e.to_string())?;
     document.validate()?;
-    let b = crate::geometry::content_bounds(&document, |_| true).ok_or("The drawing is empty")?;
+    let dir = job.key.parent().ok_or("No thumbnails folder")?;
+    let name = render_thumbnail(
+        &document,
+        &job.path,
+        &assets::home_folder(&job.path, document.embed_assets),
+        job.dark,
+        dir,
+    )?;
+    persistence::atomic_write(&job.key, name.as_bytes())?;
+    Ok(name)
+}
+
+/// Render the supplied snapshot using its original drawing's asset folder.
+pub(super) fn render_thumbnail(
+    document: &crate::scene::Document,
+    path: &Path,
+    asset_dir: &Path,
+    dark: bool,
+    dir: &Path,
+) -> Result<String, String> {
+    let b = crate::geometry::content_bounds(document, |_| true).ok_or("The drawing is empty")?;
     let pad = 24.0;
     let (bw, bh) = (b[2] - b[0] + 2.0 * pad, b[3] - b[1] + 2.0 * pad);
     let aspect = THUMB_PIXELS[0] as f32 / THUMB_PIXELS[1] as f32;
@@ -1507,14 +1531,13 @@ fn draw_thumbnail(job: &ThumbJob) -> Result<String, String> {
         (bh * aspect, bh)
     };
     let (x, y) = ((b[0] + b[2] - w) / 2.0, (b[1] + b[3] - h) / 2.0);
-    let dir = job.key.parent().ok_or("No thumbnails folder")?;
     persistence::create_private_dir(dir)?;
     let temp = dir.join(format!(".drawing-{}.png", uuid::Uuid::new_v4().simple()));
     let mut thumb =
         std::process::Command::new(crate::process::this_program().map_err(|e| e.to_string())?);
     thumb
         .arg("--headless-document")
-        .arg(&job.path)
+        .arg(path)
         .args([
             "--canvas-only",
             "--plain",
@@ -1523,10 +1546,10 @@ fn draw_thumbnail(job: &ThumbJob) -> Result<String, String> {
             "--size",
             &format!("{}x{}", THUMB_PIXELS[0], THUMB_PIXELS[1]),
             "--theme",
-            if job.dark { "dark" } else { "light" },
+            if dark { "dark" } else { "light" },
         ])
         .arg("--assets")
-        .arg(assets::home_folder(&job.path, document.embed_assets))
+        .arg(asset_dir)
         .arg("--snap")
         .arg(&temp)
         .args(["--frames", "1", "--scale", "1"])
@@ -1548,7 +1571,6 @@ fn draw_thumbnail(job: &ThumbJob) -> Result<String, String> {
         let bytes = std::fs::read(&temp).map_err(|e| e.to_string())?;
         let name = assets::name_for(&bytes, "png");
         std::fs::rename(&temp, dir.join(&name)).map_err(|e| e.to_string())?;
-        persistence::atomic_write(&job.key, name.as_bytes())?;
         Ok(name)
     })();
     let _ = std::fs::remove_file(&temp);

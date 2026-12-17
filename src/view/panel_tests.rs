@@ -181,6 +181,71 @@ fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
 }
 
 #[test]
+fn the_image_drawer_reserves_canvas_space_and_keeps_its_controls_clear() {
+    for (w, h) in [(420., 350.), (900., 600.), (1200., 800.), (1600., 1000.)] {
+        let mut s = state();
+        s.images_open = false;
+        let mut rt = rt_sized(s, w, h);
+        let brand = rect_of(&rt, "chrome-brand");
+        for key in [
+            "images-toggle",
+            "file-menu-trigger",
+            "image-pill-1",
+            "image-open",
+        ] {
+            assert!(
+                inside(rect_of(&rt, key), brand),
+                "{w}: {key} outside {brand:?}"
+            );
+        }
+        click(&mut rt, "images-toggle");
+        let drawer = rect_of(&rt, "images-panel");
+        assert!(!overlaps(
+            rect_of(&rt, "image-close-1"),
+            rect_of(&rt, "image-open-footer")
+        ));
+        if w == 420. {
+            rt.update(|s, _| s.minimap_visible = Some(true));
+            rt.frame(0.01);
+            assert!(!rt.state.minimap_is_shown(h));
+        }
+        assert!(inside(drawer, [0., 0., w, h]));
+        for key in ["chrome-brand", "chrome-toolbar", "chrome-navigation"] {
+            assert!(
+                !overlaps(drawer, rect_of(&rt, key)),
+                "{w}: drawer overlaps {key}"
+            );
+        }
+        for key in ["image-row-1", "image-close-1", "image-open-footer"] {
+            assert!(
+                inside(rect_of(&rt, key), drawer),
+                "{w}: {key} outside {drawer:?}"
+            );
+        }
+        let [l, t, r, b] = rt.state.unobstructed_canvas_rect();
+        assert!(!overlaps(drawer, [l, t, r - l, b - t]));
+        let zoom = rt.state.store.document.viewport.zoom;
+        rt.wheel(drawer[0] + 30., drawer[1] + 24., 120.);
+        rt.frame(0.05);
+        assert_eq!(rt.state.store.document.viewport.zoom, zoom);
+        click(&mut rt, "images-collapse");
+        assert!(!has(&rt, "images-panel"));
+    }
+}
+
+#[test]
+fn the_style_panel_moves_beside_open_images() {
+    let mut s = state();
+    s.images_open = true;
+    s.tool = Tool::Pen;
+    let rt = rt_sized(s, 1200., 800.);
+    assert!(!overlaps(
+        rect_of(&rt, "images-panel"),
+        rect_of(&rt, "style-panel")
+    ));
+}
+
+#[test]
 fn the_toolbar_never_overlaps_the_title_or_the_ai_box() {
     for (w, h) in [
         (900.0, 600.0),

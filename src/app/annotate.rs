@@ -2494,7 +2494,8 @@ q2,80
     #[test]
     fn a_callout_from_the_blank_canvas_starts_loose_and_has_no_parent() {
         let mut rt = rt_for(state());
-        callout_drag(&mut rt, [50.0, 50.0], [300.0, 250.0]);
+        // Start on empty canvas, below the File and image controls.
+        callout_drag(&mut rt, [50.0, 150.0], [300.0, 250.0]);
         let doc = rt.state.store.document.clone();
         let arrow = doc.elements.iter().find(|e| e.kind == "arrow").unwrap();
         let bindings = arrow.bindings.clone().unwrap();
