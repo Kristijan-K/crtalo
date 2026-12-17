@@ -122,6 +122,8 @@ pub enum Popover {
     Components,
     /// Live Share link, access control, connected peers, and disconnect.
     Share,
+    /// Edit → Paste as…: the readings the clipboard offered when the menu opened.
+    PasteAs,
 }
 
 const SPINNER_FRAME: Duration = Duration::from_millis(350);
@@ -285,6 +287,8 @@ pub struct AppState {
     copied: Vec<Element>,
     /// The alternatives offered for the last foreign paste.
     pub paste_choice: Option<paste::PasteChoice>,
+    /// The rows of Edit → Paste as…, once the clipboard read answers. None while it is reading.
+    pub(crate) paste_as_menu: Option<Vec<paste_route::PasteAsOption>>,
     /// The image tool: what a drag over the selected picture does, and a crop waiting for Enter.
     pub image_tool: annotate::ImageTool,
     /// Search and selection within the window-local tutorial library.
@@ -711,6 +715,7 @@ impl AppState {
             paste_intent: PasteIntent::default(),
             copied: Vec::new(),
             paste_choice: None,
+            paste_as_menu: None,
             mine_hand,
             stamp_dir: None,
             stamps: Vec::new(),

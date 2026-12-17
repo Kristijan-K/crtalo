@@ -25,7 +25,8 @@ pub enum Route {
     /// One or more document files. Dispatch is disabled: the files get a diagnostic, and any
     /// preview picture that came with them is ignored.
     Document,
-    /// A structured HTML table with no plain text beside it, parsed from the sanitized fragment.
+    /// A structured HTML table, parsed from its sanitized fragment even when plain text or a
+    /// picture comes beside it.
     HtmlTable,
     /// A picture (screenshot or image data).
     Picture,
@@ -40,7 +41,6 @@ pub enum Route {
 /// The target of Edit → Paste as…. The menu that asks for one is the document UI's; the app
 /// side only needs the target to read the clipboard the same way the other paths do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Integration hook: the Paste as menu is the document UI's (U13).
 pub enum PasteAsTarget {
     Table,
     Picture,
@@ -57,7 +57,7 @@ pub struct Forms {
     pub window_copy: bool,
     /// Some file on the clipboard has a document extension.
     pub documents: bool,
-    /// Sanitized HTML with exactly one bounded table, and no plain text beside it.
+    /// Sanitized HTML with exactly one bounded table, whatever plain text or picture comes with it.
     pub html_table: bool,
     pub image: bool,
     pub files: bool,
@@ -120,10 +120,9 @@ impl Forms {
         let files = content.files();
         let image = content.image().is_some();
         let documents = files.iter().any(|f| is_document(f));
-        // Structured HTML is used only when it is the whole clipboard: a copy with plain text
-        // keeps the text reading, so its chooser still offers the text.
-        let html_table =
-            text.is_empty() && html.is_some_and(|h| super::office_clipboard::table_html(h).is_ok());
+        // A validated table in the HTML wins over the plain text and the picture that often come
+        // with it: the text is the TSV fallback, and the picture previews the same cells.
+        let html_table = html.is_some_and(|h| super::office_clipboard::table_html(h).is_ok());
         let present = !text.is_empty()
             || html.is_some()
             || image
@@ -151,9 +150,61 @@ pub fn offers_table(content: &ClipboardContent) -> bool {
     let html = content.html().map(str::trim).filter(|h| !h.is_empty());
     html.is_some_and(|h| super::office_clipboard::table_html(h).is_ok())
         || (!text.is_empty()
-            && import::detect(text, html)
+            && import::detect(text, None)
                 .iter()
                 .any(|c| c.format == Format::Table))
+}
+
+/// One row of Edit → Paste as…. The enabled flag and reason come from the clipboard forms that
+/// were actually present when the menu opened; the app carries no clipboard bytes in the menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PasteAsOption {
+    pub target: PasteAsTarget,
+    pub label: &'static str,
+    pub enabled: bool,
+    /// Why the option is disabled; empty when it is enabled.
+    pub reason: &'static str,
+}
+
+/// The Paste as menu, in its fixed order, drawn from the representations the clipboard actually
+/// has. There are no rows for readings the app cannot carry out (rich text, charts, Office
+/// package selections): a disabled row says what is missing and never guesses.
+pub fn paste_as_options(content: &ClipboardContent) -> Vec<PasteAsOption> {
+    let text = content.text().trim();
+    let has_text = !text.is_empty();
+    let picture = content.image().is_some();
+    let row = |target, label, present, missing| PasteAsOption {
+        target,
+        label,
+        enabled: present,
+        reason: if present { "" } else { missing },
+    };
+    vec![
+        row(
+            PasteAsTarget::Table,
+            "Table",
+            offers_table(content),
+            "No table on the clipboard",
+        ),
+        row(
+            PasteAsTarget::Picture,
+            "Picture",
+            picture,
+            "No picture on the clipboard",
+        ),
+        row(
+            PasteAsTarget::Text,
+            "Text",
+            has_text,
+            "No plain text on the clipboard",
+        ),
+        row(
+            PasteAsTarget::Code,
+            "Code",
+            has_text,
+            "No plain text on the clipboard",
+        ),
+    ]
 }
 
 #[cfg(test)]
@@ -254,6 +305,13 @@ mod tests {
     fn document_extensions_are_recognised_case_insensitively() {
         assert!(is_document(Path::new("Deck.PPTX")));
         assert!(is_document(Path::new("/a/b/report.pdf")));
+        for ext in DOCUMENT_EXTENSIONS {
+            assert!(is_document(Path::new(&format!("sample.{ext}"))), "{ext}");
+            assert!(
+                is_document(Path::new(&format!("SAMPLE.{}", ext.to_ascii_uppercase()))),
+                "{ext}"
+            );
+        }
         assert!(!is_document(Path::new("shot.png")));
         assert!(!is_document(Path::new("notes.md")));
         assert!(!is_document(Path::new("pptx")));

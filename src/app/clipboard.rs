@@ -1,7 +1,7 @@
 //! Copy, cut, paste, duplicate and the clipboard's own JSON format.
 use super::command::Tool;
 use super::paste_route::PasteAsTarget;
-use super::{AppState, Modal};
+use super::{AppState, Modal, Popover};
 use crate::scene::{Element, Style};
 use rune::{ClipboardContent, Tx};
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,6 @@ pub enum PasteIntent {
     InPlace,
     Style,
     /// Edit → Paste as…: read the clipboard as this target, or report that it has no such form.
-    #[allow(dead_code)] // Constructed by `request_paste_as`, the Paste as menu's hook (U13).
     As(PasteAsTarget),
 }
 
@@ -150,15 +149,32 @@ impl AppState {
         tx.request_paste();
     }
 
-    /// Edit → Paste as…: the clipboard read as `target`. Integration hook for the document UI's
-    /// menu; the clipboard is read through the same hook as every paste.
-    #[allow(dead_code)] // Reached once the Paste as menu (U13) calls it.
+    /// Edit → Paste as…: the clipboard read as `target`. The clipboard is read through the same
+    /// hook as every paste.
     pub(crate) fn request_paste_as(&mut self, tx: &mut Tx, target: PasteAsTarget) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
         self.paste_intent = PasteIntent::As(target);
         tx.request_paste();
+    }
+
+    /// Open Edit → Paste as…: read the clipboard once and list the readings it really offers.
+    /// Only the forms present are enabled; choosing a row calls `request_paste_as`. The menu
+    /// keeps the small enabled/reason rows, never the clipboard bytes themselves.
+    pub(crate) fn request_paste_as_menu(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() || self.modal != Modal::None || self.presenting() {
+            return;
+        }
+        self.context_menu = None;
+        self.popover = Some(Popover::PasteAs);
+        self.paste_as_menu = None;
+        tx.read_clipboard(|s: &mut AppState, content, _tx| {
+            if s.popover == Some(Popover::PasteAs) && s.modal == Modal::None && s.gesture.is_none()
+            {
+                s.paste_as_menu = Some(super::paste_route::paste_as_options(content));
+            }
+        });
     }
 
     /// Ctrl+Alt+V: paste the last copied style onto the current selection.
@@ -272,15 +288,18 @@ impl AppState {
             && payload.magic == MAGIC
         {
             match intent {
+                PasteIntent::As(_) => {}
                 PasteIntent::Style => {
                     self.apply_style_to_selection(
                         payload
                             .style
                             .or_else(|| payload.elements.first().map(|e| e.style.clone())),
                     );
+                    return;
                 }
                 PasteIntent::Normal if !payload.elements.is_empty() => {
                     self.paste_elements(payload.elements, self.cursor_world());
+                    return;
                 }
                 PasteIntent::InPlace if !payload.elements.is_empty() => {
                     let ids = self.insert_elements(payload.elements, [0.0, 0.0]);
@@ -288,10 +307,10 @@ impl AppState {
                         self.selected = ids;
                         self.tool = Tool::Select;
                     }
+                    return;
                 }
-                _ => {}
+                _ => return,
             }
-            return;
         }
         // The foreign routes classify every form first; the window's own copy is one of them and
         // only applies to a genuinely empty clipboard (see `paste_route::classify`).

@@ -302,7 +302,15 @@ impl AppState {
             }
             Route::Text => self.paste_text(content, at, tx),
             Route::Unrecognized => {
-                self.error = Some("The clipboard holds nothing this drawing can read".into());
+                let html_reason = content
+                    .html()
+                    .map(str::trim)
+                    .filter(|h| !h.is_empty())
+                    .and_then(|html| office_clipboard::table_html(html).err());
+                self.error =
+                    Some(html_reason.unwrap_or_else(|| {
+                        "The clipboard holds nothing this drawing can read".into()
+                    }));
             }
             Route::Nothing | Route::Native => {}
         }
@@ -312,7 +320,10 @@ impl AppState {
     /// whole; prose is cut to the plain-text limit, and the status says so.
     fn paste_text(&mut self, content: &ClipboardContent, at: [f32; 2], tx: &mut Tx) {
         let full = content.text().trim();
-        let candidates = import::detect(full, content.html());
+        // The HTML table route already handled a valid HTML table; a fragment that failed
+        // validation must not make plain prose look like a table. Plain text that itself holds
+        // HTML table markup is still detected from the text alone.
+        let candidates = import::detect(full, None);
         let structured = candidates
             .first()
             .is_some_and(|c| paste_route::is_structured(c.format));
@@ -379,9 +390,9 @@ impl AppState {
         tx.wake_after(CHOOSER_LIFETIME);
     }
 
-    /// A structured HTML table pasted alone. The table is read from the sanitized fragment itself
-    /// (never from a plain-text fallback), as one step, and the chooser keeps the fragment so the
-    /// table can be read again. Refusals are reported with their reason.
+    /// A structured HTML table. The table is read from the sanitized fragment itself (never from
+    /// a plain-text fallback), as one step, and the chooser keeps the fragment so the table can
+    /// be read again. Refusals are reported with their reason.
     fn paste_html_table(&mut self, html: &str, at: [f32; 2], tx: &mut Tx) {
         let selection = match office_clipboard::table_html(html) {
             Ok(selection) => selection,
@@ -470,13 +481,25 @@ impl AppState {
                 None => self.error = Some("The clipboard has no picture".into()),
             },
             PasteAsTarget::Table => {
-                let html = content.html().map(str::trim).filter(|h| !h.is_empty());
-                match html.filter(|_| text.is_empty()) {
-                    Some(html) => self.paste_html_table(html, at, tx),
-                    None if !text.is_empty() => {
-                        self.paste_text_as(text.to_owned(), Format::Table, at, tx);
+                if let Some(html) = content.html().map(str::trim).filter(|h| !h.is_empty()) {
+                    match office_clipboard::table_html(html) {
+                        Ok(_) => {
+                            self.paste_html_table(html, at, tx);
+                            return;
+                        }
+                        Err(reason) if !paste_route::offers_table(content) => {
+                            self.error = Some(reason);
+                            return;
+                        }
+                        Err(_) => {}
                     }
-                    None => self.error = Some("The clipboard has no table".into()),
+                }
+                if text.is_empty() {
+                    self.error = Some("The clipboard has no table".into());
+                } else if paste_route::offers_table(content) {
+                    self.paste_text_as(text.to_owned(), Format::Table, at, tx);
+                } else {
+                    self.error = Some("The clipboard has no table".into());
                 }
             }
             PasteAsTarget::Text | PasteAsTarget::Code => {

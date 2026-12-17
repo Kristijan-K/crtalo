@@ -627,6 +627,14 @@ pub fn builtin_actions() -> Vec<Action> {
             C(Command::PasteInPlace),
         ),
         Action::plain(
+            "edit.paste-as",
+            "Paste as…",
+            "Edit",
+            "clipboard table picture text code choose reading",
+            None,
+            C(Command::PasteAs),
+        ),
+        Action::plain(
             "edit.duplicate",
             "Duplicate",
             "Edit",
@@ -1920,6 +1928,7 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
         | Command::ImportImage
         | Command::Paste
         | Command::PasteInPlace
+        | Command::PasteAs
         | Command::ZoomTo(_)
         | Command::ZoomBy(_)
         | Command::ToggleMinimap
