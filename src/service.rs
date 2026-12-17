@@ -1007,6 +1007,12 @@ fn finish_render(mut command: Command, out: &FsPath, video: bool) -> Result<(), 
     Ok(())
 }
 fn prompt_document(s: &Service, prompt: &str) -> Result<Document, String> {
+    run_agent(s, Document::default(), prompt, ai::Mode::guess(prompt))
+}
+
+/// Runs the configured AI agent over `doc` with `prompt`, in the service's one AI worker (prompt_lock and
+/// prompt_client), and returns `doc` with the agent's patch applied. The style AI pass calls it too (headless/service_styles.rs).
+fn run_agent(s: &Service, doc: Document, prompt: &str, mode: ai::Mode) -> Result<Document, String> {
     let _guard = s.prompt_lock.lock().map_err(|_| "AI worker unavailable")?;
     let mut client = {
         let mut slot = s
@@ -1028,7 +1034,6 @@ fn prompt_document(s: &Service, prompt: &str) -> Result<Document, String> {
     let settings = ai::Settings::load();
     client.settings.server = settings.server;
     client.settings.model = settings.model;
-    let doc = Document::default();
     let (tx, rx) = std::sync::mpsc::channel();
     let id = client.submit(
         ai::Request {
@@ -1039,7 +1044,7 @@ fn prompt_document(s: &Service, prompt: &str) -> Result<Document, String> {
             window: [1200.0, 800.0],
             dark: false,
             text: prompt.to_owned(),
-            mode: ai::Mode::guess(prompt),
+            mode,
             model: String::new(),
             assets: None,
             region: None,

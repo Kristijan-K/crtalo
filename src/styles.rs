@@ -12,6 +12,7 @@ mod rules;
 pub use rules::compile_board;
 
 use crate::persistence::{atomic_write, read_document, read_regular_bounded};
+use crate::scene::Document;
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -29,7 +30,7 @@ const BOARD_FILE: &str = "board.rune-canvas.json";
 const STYLE_FILE: &str = "style.md";
 const META_FILE: &str = "meta.json";
 const MAX_BOARD_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_MARKDOWN_BYTES: usize = 16 * 1024;
+pub const MAX_MARKDOWN_BYTES: usize = 16 * 1024;
 const MAX_META_BYTES: u64 = 64 * 1024;
 const MAX_NAME_CHARS: usize = 60;
 const MAX_SLUG_CHARS: usize = 48;
@@ -48,6 +49,10 @@ pub struct StyleInfo {
     pub compiled: bool,
     pub stale: bool,
     pub by: Option<String>,
+    /// An AI pass is running on this style. A mark more than an hour old (a crash) does not count.
+    pub compiling: bool,
+    /// The last compile's failure; a compile that succeeds clears it.
+    pub error: Option<String>,
 }
 
 /// One style with the Markdown the AI reads.
@@ -316,6 +321,36 @@ pub fn write_markdown(slug: &str, markdown: &str, by: &str) -> Result<(), String
     write_compiled(&folder, &cap(markdown.to_owned()), by, &digest(&bytes))
 }
 
+/// The board as the AI pass reads it: the drawing, and the digest of its bytes (checked again before the pass writes).
+pub fn board_snapshot(slug: &str) -> Result<(Document, String), String> {
+    let bytes = read_board(&board_path(slug)?)?;
+    let document = read_document(&bytes)
+        .map_err(|e| format!("Style '{slug}' has a board that is not a drawing: {e}"))?;
+    Ok((document, digest(&bytes)))
+}
+
+/// The digest of a style's board as it is now.
+pub fn board_digest(slug: &str) -> Result<String, String> {
+    Ok(digest(&read_board(&board_path(slug)?)?))
+}
+
+/// Keeps why a compile failed in meta.json's `error`. The rest of meta.json and style.md stay as they are.
+pub fn record_error(slug: &str, message: &str) -> Result<(), String> {
+    update_meta(slug, |meta| meta["error"] = json!(message))
+}
+
+/// Marks a style as compiling (an AI pass is running) or clears the mark, in meta.json's `compiling_since`.
+pub fn set_compiling(slug: &str, on: bool) -> Result<(), String> {
+    update_meta(slug, |meta| {
+        if on {
+            meta["compiling_since"] =
+                json!(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        } else if let Some(fields) = meta.as_object_mut() {
+            fields.remove("compiling_since");
+        }
+    })
+}
+
 /// Caps Markdown to 16 KiB at a line boundary; a cut ends with a line saying so.
 fn cap(markdown: String) -> String {
     const LIMIT: usize = 16 * 1024;
@@ -356,6 +391,8 @@ fn builtin_info() -> StyleInfo {
         compiled: true,
         stale: false,
         by: None,
+        compiling: false,
+        error: None,
     }
 }
 
@@ -368,6 +405,7 @@ fn user_info(folder: &Path, slug: &str) -> Option<StyleInfo> {
     let markdown = read_markdown(folder);
     let (_, summary) = front_matter(markdown.as_deref().unwrap_or(""));
     let current = digest(&board);
+    let raw = read_raw_meta(folder).unwrap_or(Value::Null);
     Some(StyleInfo {
         slug: slug.to_owned(),
         name: meta.name,
@@ -376,6 +414,15 @@ fn user_info(folder: &Path, slug: &str) -> Option<StyleInfo> {
         compiled: markdown.is_some(),
         stale: markdown.is_none() || meta.board_digest.as_deref() != Some(current.as_str()),
         by: meta.by,
+        compiling: raw
+            .get("compiling_since")
+            .and_then(Value::as_str)
+            .is_some_and(is_recent),
+        error: raw
+            .get("error")
+            .and_then(Value::as_str)
+            .filter(|error| !error.is_empty())
+            .map(str::to_owned),
     })
 }
 
@@ -486,6 +533,28 @@ fn read_meta(folder: &Path) -> Option<Meta> {
     })
 }
 
+fn read_raw_meta(folder: &Path) -> Option<Value> {
+    let bytes = read_regular_bounded(&folder.join(META_FILE), MAX_META_BYTES)
+        .ok()
+        .flatten()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+/// Whether an RFC 3339 time is under an hour old.
+fn is_recent(since: &str) -> bool {
+    chrono::DateTime::parse_from_rfc3339(since)
+        .is_ok_and(|time| chrono::Utc::now().timestamp() - time.timestamp() < 3600)
+}
+
+/// Changes a style's meta.json in place; the other fields stay.
+fn update_meta(slug: &str, change: impl FnOnce(&mut Value)) -> Result<(), String> {
+    let folder = plain_folder(&styles_dir(), slug).ok_or_else(|| unknown_style(slug))?;
+    let mut meta =
+        read_raw_meta(&folder).ok_or_else(|| format!("{} has no meta.json", folder.display()))?;
+    change(&mut meta);
+    write_meta(&folder, meta)
+}
+
 fn write_meta(folder: &Path, value: Value) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
     atomic_write(&folder.join(META_FILE), &bytes)
@@ -502,9 +571,13 @@ fn write_compiled(
         .ok_or_else(|| format!("{} has no meta.json with a name", folder.display()))?;
     atomic_write(&folder.join(STYLE_FILE), markdown.as_bytes())?;
     let compiled_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    // A pass still running keeps its compiling mark. The error is dropped: this write is a successful compile.
+    let compiling = read_raw_meta(folder)
+        .and_then(|meta| meta.get("compiling_since").cloned())
+        .unwrap_or(Value::Null);
     write_meta(
         folder,
-        json!({"name": name, "board_digest": board_digest, "compiled_at": compiled_at, "by": by}),
+        json!({"name": name, "board_digest": board_digest, "compiled_at": compiled_at, "by": by, "compiling_since": compiling}),
     )
 }
 

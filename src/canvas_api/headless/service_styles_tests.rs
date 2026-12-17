@@ -1,12 +1,14 @@
 //! Service-level tests of the styles functions (docs/next/styles.md section 4): \`crtalo.styles.list\`, \`crtalo.style\`,
 //! \`crtalo.styles.compile\` and the \`style\` argument of \`crtalo.open\`, each run as a real program on both engines.
 use super::super::{Service, tool_call};
+use super::service_styles::{Agent, compile_with, is_running};
 use crate::canvas_api::script;
+use crate::scene::{Document, Element, MarkdownData};
 use crate::styles;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::Path;
-use std::sync::{Arc, Mutex, atomic::AtomicUsize};
+use std::sync::{Arc, Mutex, atomic::AtomicUsize, mpsc};
 use std::time::{Duration, Instant};
 
 fn service_in(root: &Path) -> Service {
@@ -134,12 +136,29 @@ fn styles_compile_writes_the_style_that_then_reads_and_refuses_the_default() {
         assert_eq!(answer["slug"], slug.as_str(), "{engine}");
         assert_eq!(answer["by"], "rules", "{engine}");
         assert!(answer["bytes"].as_u64().unwrap() > 0, "{engine}");
-        // ai is accepted and ignored until the AI pass exists.
+        // ai true starts the AI pass. Tests have no agent, so the pass ends by recording that as its error.
         let with_ai = value_of(
             &s,
             &format!("return crtalo.styles.compile({{slug: '{slug}', ai: true}})"),
         );
         assert_eq!(with_ai["by"], "rules", "{engine}");
+        assert_eq!(with_ai["ai"], "started", "{engine}");
+        assert_eq!(with_ai["job"], format!("style:{slug}"), "{engine}");
+        wait_until_idle(&slug);
+        let info = listed(&slug);
+        assert!(!info.compiling, "{engine}");
+        assert!(
+            info.error
+                .unwrap_or_default()
+                .contains("does not run in tests"),
+            "{engine}"
+        );
+        let off = value_of(
+            &s,
+            &format!("return crtalo.styles.compile({{slug: '{slug}', ai: false}})"),
+        );
+        assert_eq!(off["ai"], "off", "{engine}");
+        assert!(off.get("job").is_none(), "{engine}");
         let read = value_of(&s, &format!("return crtalo.style('{slug}').markdown"));
         assert!(
             read.as_str().unwrap().contains("Notes for AI"),
@@ -216,4 +235,160 @@ fn open_names_the_style_it_is_given_and_refuses_an_unknown_one_before_opening() 
             "{engine}: {refused}"
         );
     });
+}
+
+/// The styles listed by name: the one style with this slug.
+fn listed(slug: &str) -> styles::StyleInfo {
+    styles::list()
+        .into_iter()
+        .find(|style| style.slug == slug)
+        .unwrap()
+}
+
+/// Waits until no AI pass runs for the style. A pass that does not end fails the test.
+fn wait_until_idle(slug: &str) {
+    let started = Instant::now();
+    while is_running(slug) {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the AI pass for {slug} did not end"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A document holding one Markdown card with element id style_md, as the agent returns it.
+fn card(markdown: &str) -> Document {
+    let mut element = Element::new("markdown", 0.0, 0.0);
+    element.id = "style_md".into();
+    element.markdown = Some(MarkdownData {
+        text: markdown.into(),
+        plain: false,
+    });
+    let mut doc = Document::default();
+    doc.elements.push(element);
+    doc
+}
+
+fn agent_returning(markdown: String) -> Agent {
+    Arc::new(move |_: Document, _: &str| -> Result<Document, String> { Ok(card(&markdown)) })
+}
+
+#[test]
+fn the_ai_pass_writes_its_card_as_style_md_by_ai_and_clears_the_error() {
+    let _folder = styles::test_folder("ai-success");
+    let (slug, _) = styles::create("Ai Success", None).unwrap();
+    styles::compile(&slug).unwrap();
+    styles::record_error(&slug, "an old failure").unwrap();
+    let seen = Arc::new(Mutex::new(String::new()));
+    let seen_prompt = seen.clone();
+    let agent: Agent = Arc::new(
+        move |board: Document, prompt: &str| -> Result<Document, String> {
+            assert!(!board.elements.is_empty(), "the agent reads the board");
+            *seen_prompt.lock().unwrap() = prompt.to_owned();
+            Ok(card("# Ai Success\n\n- Use ink.\n"))
+        },
+    );
+    let answer = compile_with(&json!({"slug": slug}), agent).unwrap();
+    assert_eq!(answer["by"], "rules");
+    assert_eq!(answer["ai"], "started");
+    assert_eq!(answer["job"], format!("style:{slug}"));
+    wait_until_idle(&slug);
+    let prompt = seen.lock().unwrap().clone();
+    assert!(prompt.contains("style 'Ai Success'"), "{prompt}");
+    assert!(
+        prompt.contains("Draft from the board:\n---\nname: "),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Notes for AI"),
+        "the rules text is in the prompt"
+    );
+    assert_eq!(
+        styles::read(&slug).unwrap().markdown,
+        "# Ai Success\n\n- Use ink.\n"
+    );
+    let info = listed(&slug);
+    assert_eq!(info.by.as_deref(), Some("ai"));
+    assert!(info.error.is_none(), "a successful pass clears the error");
+    assert!(!info.compiling);
+}
+
+#[test]
+fn a_bad_card_records_an_error_and_keeps_the_rules_file() {
+    let _folder = styles::test_folder("ai-refused");
+    let (slug, _) = styles::create("Ai Refused", None).unwrap();
+    let rules = styles::compile(&slug).unwrap().markdown;
+    let oversize = format!("# Big\n{}", "a".repeat(16 * 1024));
+    let no_card: Agent =
+        Arc::new(|_: Document, _: &str| -> Result<Document, String> { Ok(Document::default()) });
+    let cases = [
+        (no_card, "no style_md card"),
+        (agent_returning("   \n".into()), "is empty"),
+        (
+            agent_returning("just prose, no heading\n".into()),
+            "no heading",
+        ),
+        (agent_returning(oversize), "limit is 16 KiB"),
+    ];
+    for (agent, expected) in cases {
+        let answer = compile_with(&json!({"slug": slug}), agent).unwrap();
+        assert_eq!(answer["ai"], "started");
+        wait_until_idle(&slug);
+        let info = listed(&slug);
+        let error = info.error.unwrap_or_default();
+        assert!(error.contains(expected), "{expected}: {error}");
+        assert!(!info.compiling, "{expected}");
+        assert_eq!(styles::read(&slug).unwrap().markdown, rules, "{expected}");
+        assert_eq!(info.by.as_deref(), Some("rules"), "{expected}");
+    }
+}
+
+#[test]
+fn a_second_compile_while_the_pass_runs_answers_already_running_and_list_shows_it() {
+    let folder = styles::test_folder("ai-running");
+    let s = service_in(&folder.dir.join("service"));
+    let (slug, _) = styles::create("Ai Running", None).unwrap();
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Arc::new(Mutex::new(gate));
+    let held: Agent = Arc::new(move |_: Document, _: &str| -> Result<Document, String> {
+        let _ = gate.lock().unwrap().recv();
+        Ok(card("# Held\n"))
+    });
+    let first = compile_with(&json!({"slug": slug}), held.clone()).unwrap();
+    assert_eq!(first["ai"], "started");
+    let second = compile_with(&json!({"slug": slug}), held.clone()).unwrap();
+    assert_eq!(second["ai"], "already running");
+    assert_eq!(second["job"], format!("style:{slug}"));
+    assert!(listed(&slug).compiling);
+    let list = value_of(&s, "return crtalo.styles.list()");
+    let entry = list["styles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|style| style["slug"] == slug.as_str())
+        .unwrap();
+    assert_eq!(entry["compiling"], json!(true), "{list}");
+    assert!(entry["error"].is_null(), "{list}");
+    release.send(()).unwrap();
+    wait_until_idle(&slug);
+    let info = listed(&slug);
+    assert!(!info.compiling);
+    assert_eq!(info.by.as_deref(), Some("ai"));
+}
+
+#[test]
+fn ai_false_starts_no_pass() {
+    let _folder = styles::test_folder("ai-off");
+    let (slug, _) = styles::create("Ai Off", None).unwrap();
+    let never: Agent = Arc::new(|_: Document, _: &str| -> Result<Document, String> {
+        Err("the agent must not run".into())
+    });
+    let answer = compile_with(&json!({"slug": slug, "ai": false}), never).unwrap();
+    assert_eq!(answer["ai"], "off");
+    assert!(answer.get("job").is_none(), "{answer}");
+    assert!(!is_running(&slug));
+    let info = listed(&slug);
+    assert_eq!(info.by.as_deref(), Some("rules"));
+    assert!(info.error.is_none());
 }

@@ -71,8 +71,8 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 | `crtalo.stamp_add({id, ...})` | outside | Save a stamp from the drawing. |
 | `crtalo.skill(file)` | read | One reference file of the skill, such as `'hand-drawing.md'` (or `{file}`). |
 | `crtalo.style(slug)` | read | The guidance of one style: `'default'` for the built-in one, or a person's style by slug (or `{slug}`). Its answer is `{slug, name, builtin, markdown}`. An unknown slug is refused with the list of slugs. Works in drawing runs too, like `crtalo.skill`. |
-| `crtalo.styles.list()` | read | The styles, built-in first, then the person's by name: `slug`, `name`, `summary`, whether it is compiled, stale or built-in. |
-| `crtalo.styles.compile({slug, ai})` | outside | Compile a person's style board into its `style.md`. The rules pass always runs; `ai` (default true) adds the AI pass in the service when an agent is configured, as a job. Refuses `default`. |
+| `crtalo.styles.list()` | read | The styles, built-in first, then the person's by name: `slug`, `name`, `summary`, `compiled`, `stale`, `by` (`rules` or `ai`), `compiling` (an AI pass is running) and `error` (why the last AI pass failed), and whether it is built-in. |
+| `crtalo.styles.compile({slug, ai})` | outside | Compile a person's style board into its `style.md`. The rules pass always runs. `ai` (default true) starts the AI pass in the background when an agent is configured; the answer's `ai` is `started`, `already running` or `off`, and `job` is `style:<slug>`. Check the result with `crtalo.styles.list()`. Refuses `default`. |
 | `crtalo.workspace.begin({id, region \| scene \| elements \| region: "whole", ttl_minutes, lock})` | outside | Opens an uncommitted copy of an area of the drawing. Answers the workspace id. See *Workspaces*. |
 | `crtalo.workspace.commit(ws)` | outside | Applies the workspace's changes as one revision, if the drawing still allows them and the checklist passes. |
 | `crtalo.workspace.discard(ws)` | outside | Drops the workspace and everything in it. The drawing does not change. |

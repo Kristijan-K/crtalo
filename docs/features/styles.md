@@ -28,7 +28,9 @@ The style board is a normal drawing. You can draw on it, move things, undo and s
 The bar above a style board shows `Style board · <name>` and **Save & compile**. Save & compile saves the board and compiles it in two passes:
 
 - **Rules pass.** Crtalo reads the board and writes `style.md` from it: one section per heading, the pin notes, the sticky notes under **Notes for AI**, and the Do and Don't lists. A specimen's kind, colour, size and label are written as short factual lines. This pass always runs, and it needs nothing else.
-- **AI pass.** When the Crtalo service is running and an AI agent is configured, the service then asks the AI to rewrite the rules pass as a finished guide. The AI sees the board and the rules-pass text. If it fails, the rules-pass file stays.
+- **AI pass.** When the Crtalo service is running, the service then starts the AI pass in the background on its AI agent, the one Ask AI uses, and answers at once. The agent gets the board as the drawing and the rules-pass text, and writes the finished guide as one Markdown card, `style_md`. The service checks the card (not empty, at most 16 KiB, with a heading) and keeps it as `style.md` by `ai`. If the agent cannot start, the pass fails, or the board changes while it runs, the rules-pass file stays and `error` says why.
+
+Compile answers `{slug, by, bytes, ai, job}`: `ai` is `started` when the AI pass began, `already running` when one is still running for this style (one pass per style at a time), or `off` with `ai: false`; `job` is `style:<slug>`. `crtalo.styles.list()` shows the result: `compiling` is true while a pass runs (a mark older than an hour, left by a crash, is ignored), `error` is the last failure, and `by` says who wrote `style.md`.
 
 The bar shows `Compiling…`, then `Compiled (rules)` or `Compiled (AI)`, or the error. If the service is not running, Crtalo runs the rules pass only, and the status line says that the AI pass needs the Crtalo service.
 
