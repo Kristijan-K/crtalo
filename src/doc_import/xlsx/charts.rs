@@ -57,6 +57,10 @@ pub(crate) struct ChartSpec {
     pub(crate) title: Option<String>,
     pub(crate) kinds: Vec<ChartKind>,
     pub(crate) three_d: bool,
+    /// A bar chart whose bars run horizontally (`barDir` of `bar`).
+    pub(crate) horizontal: bool,
+    /// Excel's `plotVisOnly`, true by default: hidden rows and columns are not plotted.
+    pub(crate) plot_visible_only: bool,
     pub(crate) series: Vec<Series>,
 }
 
@@ -79,7 +83,7 @@ pub(crate) enum Reason {
 impl Reason {
     pub(crate) fn code(self) -> &'static str {
         match self {
-            Reason::Filtered => "chart_filtered",
+            Reason::Filtered => "chart_hidden_row_not_plotted",
             Reason::MultiRange => "chart_multi_range",
             Reason::CrossSheet => "chart_cross_sheet",
             Reason::UnselectedSheet => "dependency_missing",
@@ -273,8 +277,12 @@ pub(crate) fn parse_chart(src: &dyn PartSource, part: &str) -> XlsxResult<ChartS
                 .map(text_of)
                 .collect::<String>()
         });
+        let plot_visible_only = child(chart, "plotVisOnly")
+            .and_then(|p| p.attribute("val"))
+            .is_none_or(|v| v == "1" || v == "true");
         let mut kinds = Vec::new();
         let mut three_d = false;
+        let mut horizontal = false;
         let mut series = Vec::new();
         if let Some(plot) = child(chart, "plotArea") {
             for node in plot.children().filter(|n| n.is_element()) {
@@ -284,6 +292,7 @@ pub(crate) fn parse_chart(src: &dyn PartSource, part: &str) -> XlsxResult<ChartS
                 }
                 let (kind, is3d) = kind_of(name);
                 three_d |= is3d;
+                horizontal |= child(node, "barDir").and_then(|d| d.attribute("val")) == Some("bar");
                 kinds.push(kind);
                 for ser in named(node, "ser") {
                     if series.len() >= MAX_SERIES {
@@ -297,6 +306,8 @@ pub(crate) fn parse_chart(src: &dyn PartSource, part: &str) -> XlsxResult<ChartS
             title: title.filter(|t| !t.is_empty()),
             kinds,
             three_d,
+            horizontal,
+            plot_visible_only,
             series,
         })
     })
@@ -509,6 +520,8 @@ mod tests {
             title: None,
             kinds: vec![ChartKind::Bar],
             three_d: false,
+            horizontal: false,
+            plot_visible_only: true,
             series: vec![Series {
                 name: None,
                 name_ref: None,

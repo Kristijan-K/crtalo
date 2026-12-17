@@ -7,9 +7,9 @@ use std::fmt;
 
 /// A failure that stops reading one part or the whole workbook.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct XlsxError {
-    pub(crate) code: &'static str,
-    pub(crate) detail: String,
+pub struct XlsxError {
+    pub code: &'static str,
+    pub detail: String,
 }
 
 impl XlsxError {
@@ -27,10 +27,10 @@ impl fmt::Display for XlsxError {
     }
 }
 
-pub(crate) type XlsxResult<T> = Result<T, XlsxError>;
+pub type XlsxResult<T> = Result<T, XlsxError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Severity {
+pub enum Severity {
     Info,
     Warn,
     Block,
@@ -38,24 +38,24 @@ pub(crate) enum Severity {
 
 /// A non-fatal finding, aggregated per (code, sheet, severity).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Issue {
-    pub(crate) code: &'static str,
-    pub(crate) severity: Severity,
-    pub(crate) sheet: Option<String>,
-    pub(crate) count: u64,
-    pub(crate) detail: String,
+pub struct Issue {
+    pub code: &'static str,
+    pub severity: Severity,
+    pub sheet: Option<String>,
+    pub count: u64,
+    pub detail: String,
 }
 
 const DETAIL_MAX_BYTES: usize = 200;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
-pub(crate) struct Issues {
+pub struct Issues {
     items: Vec<Issue>,
 }
 
 impl Issues {
     /// Adds `count` occurrences. The first detail text for a key is kept, truncated.
-    pub(crate) fn add(
+    pub fn add(
         &mut self,
         code: &'static str,
         severity: Severity,
@@ -91,12 +91,12 @@ impl Issues {
         });
     }
 
-    pub(crate) fn items(&self) -> &[Issue] {
+    pub fn items(&self) -> &[Issue] {
         &self.items
     }
 
     /// Total count for one code across sheets and severities.
-    pub(crate) fn count(&self, code: &str) -> u64 {
+    pub fn count(&self, code: &str) -> u64 {
         self.items
             .iter()
             .filter(|i| i.code == code)
@@ -104,7 +104,7 @@ impl Issues {
             .sum()
     }
 
-    pub(crate) fn extend(&mut self, other: Issues) {
+    pub fn extend(&mut self, other: Issues) {
         for item in other.items {
             self.add(
                 item.code,

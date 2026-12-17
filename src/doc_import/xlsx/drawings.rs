@@ -114,6 +114,8 @@ pub(crate) struct DrawingObject {
     pub(crate) hidden: bool,
     /// The chart or image part this object uses, resolved to a package name.
     pub(crate) target: Option<String>,
+    /// Visible part of a picture as `[x, y, w, h]` fractions, when `srcRect` crops it.
+    pub(crate) crop: Option<[f32; 4]>,
 }
 
 fn read_num(node: XmlNode<'_, '_>, name: &'static str, part: &str) -> XlsxResult<f64> {
@@ -200,6 +202,24 @@ fn anchor_rect(
     }
 }
 
+/// Reads an `a:srcRect` crop (`l`, `t`, `r`, `b` in 100,000ths) as crop fractions.
+fn parse_crop(node: super::parts::XmlNode<'_, '_>) -> Option<[f32; 4]> {
+    let read = |name: &str| -> Option<f64> {
+        match node.attribute(name) {
+            None => Some(0.0),
+            Some(value) => value.parse::<f64>().ok(),
+        }
+    };
+    let (l, t, r, b) = (read("l")?, read("t")?, read("r")?, read("b")?);
+    if ![l, t, r, b].iter().all(|v| v.is_finite()) || l < 0.0 || t < 0.0 || r < 0.0 || b < 0.0 {
+        return None;
+    }
+    let (l, t, r, b) = (l / 100_000.0, t / 100_000.0, r / 100_000.0, b / 100_000.0);
+    let w = 1.0 - l - r;
+    let h = 1.0 - t - b;
+    (w > 0.0 && h > 0.0).then(|| [l as f32, t as f32, w as f32, h as f32])
+}
+
 /// Reads one drawing part and resolves each object's chart or image target.
 pub(crate) fn parse_drawing(
     src: &dyn PartSource,
@@ -270,12 +290,20 @@ pub(crate) fn parse_drawing(
                     Some(rel) if !rel.external => Some(resolve_target(part, &rel.target)?),
                     _ => None,
                 };
+                let crop = if kind == ObjKind::Picture {
+                    obj.descendants()
+                        .find(|d| d.is_element() && d.tag_name().name() == "srcRect")
+                        .and_then(parse_crop)
+                } else {
+                    None
+                };
                 out.push(DrawingObject {
                     kind,
                     name,
                     rect_pt: rect,
                     hidden,
                     target,
+                    crop,
                 });
             }
         }
