@@ -13,9 +13,11 @@ use super::xml;
 mod charts_tables;
 mod color_theme;
 mod deck;
+mod fixture;
 mod master;
 mod shapes;
 mod transform;
+mod zip;
 
 #[derive(Default)]
 pub struct MapSource {

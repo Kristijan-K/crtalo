@@ -37,7 +37,7 @@ pub struct Node {
     pub payload: Payload,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Origin {
     Slide,
     Layout,
@@ -52,7 +52,17 @@ pub enum Payload {
     CustomPath { paths: usize, fill: Option<Rgba>, stroke: Option<Stroke> },
     Group,
     /// Connector with stored endpoint references (`stCxn` / `endCxn`): (source shape id, site index).
-    Connector { preset: String, start: Option<(u32, u32)>, end: Option<(u32, u32)>, stroke: Option<Stroke> },
+    Connector {
+        preset: String,
+        start: Option<(u32, u32)>,
+        end: Option<(u32, u32)>,
+        stroke: Option<Stroke>,
+        /// DrawingML preset dash name (`dash`, `dot`, `solid`, ...), as written.
+        dash: Option<String>,
+        /// Line-start (OOXML `headEnd`) and line-end (`tailEnd`) arrow type names, as written.
+        start_head: Option<String>,
+        end_head: Option<String>,
+    },
     /// Picture: part name of the image relationship, plus crop fractions `[l, t, r, b]` in 0..1.
     Picture { image_part: Option<String>, crop: [f64; 4] },
     Table(super::tables::Grid),
@@ -70,6 +80,8 @@ pub struct ShapeData {
     pub text: Option<Vec<Paragraph>>,
     /// Placeholder type when this shape is a placeholder (`title`, `body`, ...).
     pub placeholder: Option<String>,
+    /// Text body orientation (`a:bodyPr/@vert`), for example `vert270`, as written.
+    pub vertical: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -110,6 +122,8 @@ pub struct SlideIR {
     pub label: String,
     /// Slide size in points.
     pub size_pt: [f64; 2],
+    /// Resolved slide background when a solid fill was found on the slide, layout or master.
+    pub background: Option<Rgba>,
     pub nodes: Vec<Node>,
     pub notes: Option<String>,
     pub diags: Vec<super::error::Diag>,

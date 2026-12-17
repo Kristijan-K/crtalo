@@ -169,7 +169,7 @@ fn group_child_maps_through_chofff_and_scale() {
 #[test]
 fn connector_keeps_both_site_references() {
     let (nodes, _) = read();
-    let Payload::Connector { preset, start, end, stroke } = &by_key(&nodes, "3").payload else {
+    let Payload::Connector { preset, start, end, stroke, .. } = &by_key(&nodes, "3").payload else {
         panic!("connector")
     };
     assert_eq!(preset, "bentConnector3");
