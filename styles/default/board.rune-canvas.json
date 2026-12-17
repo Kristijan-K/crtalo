@@ -1,1260 +1,3336 @@
 {
-  "version": 2,
+  "version": 3,
   "meta": {
-    "title": "Default style",
-    "grid_size": 16
+    "title": "Style board - Crtalo default",
+    "grid_size": 16.0
   },
   "viewport": {
-    "pan_x": 0,
-    "pan_y": 0,
-    "zoom": 1
+    "pan_x": 0.0,
+    "pan_y": 0.0,
+    "zoom": 1.0
   },
   "elements": [
     {
       "id": "title",
       "kind": "text",
-      "x": 40,
-      "y": 24,
-      "w": 900,
-      "h": 50,
+      "x": 60.0,
+      "y": 26.0,
+      "w": 1300.0,
+      "h": 50.0,
+      "label": "Style board · Crtalo default (from current skill)",
       "style": {
-        "stroke": "#1e1e1e",
+        "stroke": "auto",
         "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 40,
-        "text_color": "#1e1e1e"
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 34.0,
+        "align": "left"
       },
-      "label": "Default style"
+      "author": "ai"
     },
     {
       "id": "subtitle",
       "kind": "text",
-      "x": 40,
-      "y": 80,
-      "w": 1000,
-      "h": 28,
+      "x": 60.0,
+      "y": 80.0,
+      "w": 1300.0,
+      "h": 30.0,
+      "label": "Specimens + numbered pins + notes for AI  →  compiled into style.md",
       "style": {
-        "stroke": "#495057",
+        "stroke": "auto",
         "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 18,
-        "text_color": "#495057"
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 18.0,
+        "align": "left",
+        "text_color": "#555c63"
       },
-      "label": "Crtalo's house style. The numbered Pin lines are the rules; each section shows an example."
+      "author": "ai"
     },
     {
-      "id": "d1-section",
+      "id": "secA",
       "kind": "rect",
-      "x": 40,
-      "y": 160,
-      "w": 400,
-      "h": 300,
+      "x": 60.0,
+      "y": 130.0,
+      "w": 520.0,
+      "h": 430.0,
       "style": {
-        "stroke": "#adb5bd",
+        "stroke": "#ced4da",
         "fill": "transparent",
-        "stroke_width": 1.5,
-        "corner_radius": 10,
-        "roughness": 0
-      }
-    },
-    {
-      "id": "d1-heading",
-      "kind": "text",
-      "x": 56,
-      "y": 172,
-      "w": 368,
-      "h": 34,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 24,
-        "text_color": "#1e1e1e"
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
       },
-      "label": "Lines"
+      "group": "secA_g",
+      "author": "ai"
     },
     {
-      "id": "d1-legend-0",
+      "id": "secA_h",
       "kind": "text",
-      "x": 56,
-      "y": 214,
-      "w": 368,
-      "h": 22,
+      "x": 78.0,
+      "y": 142.0,
+      "w": 300.0,
+      "h": 30.0,
+      "label": "Lines & brushes",
       "style": {
-        "stroke": "#495057",
+        "stroke": "auto",
         "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 20.0,
+        "align": "left",
         "text_color": "#495057"
       },
-      "label": "Pin 1. Construction: pencil #8d8f98, size 2–2.6."
+      "group": "secA_g",
+      "author": "ai"
     },
     {
-      "id": "d1-legend-1",
-      "kind": "text",
-      "x": 56,
-      "y": 240,
-      "w": 368,
-      "h": 22,
-      "style": {
-        "stroke": "#495057",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
-        "text_color": "#495057"
-      },
-      "label": "Pin 2. Silhouette: ink, size 4–6, long curves."
-    },
-    {
-      "id": "d1-legend-2",
-      "kind": "text",
-      "x": 56,
-      "y": 266,
-      "w": 368,
-      "h": 22,
-      "style": {
-        "stroke": "#495057",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
-        "text_color": "#495057"
-      },
-      "label": "Pin 3. Inner lines: size 2–3, thinner than the outline."
-    },
-    {
-      "id": "d1-ink",
-      "kind": "freehand",
-      "x": 80,
-      "y": 330,
-      "w": 180,
-      "h": 80,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 5,
-        "corner_radius": 12,
-        "roughness": 0
-      },
-      "brush": "ink",
-      "hand": "sketch",
-      "points": [
-        [
-          180,
-          40
-        ],
-        [
-          173.1491579260158,
-          55.3073372946036
-        ],
-        [
-          153.63961030678928,
-          68.2842712474619
-        ],
-        [
-          124.44150891285807,
-          76.9551813004515
-        ],
-        [
-          90,
-          80
-        ],
-        [
-          55.55849108714193,
-          76.9551813004515
-        ],
-        [
-          26.36038969321072,
-          68.2842712474619
-        ],
-        [
-          6.850842073984197,
-          55.3073372946036
-        ],
-        [
-          0,
-          40
-        ],
-        [
-          6.850842073984182,
-          24.6926627053964
-        ],
-        [
-          26.360389693210706,
-          11.715728752538098
-        ],
-        [
-          55.558491087141874,
-          3.044818699548557
-        ],
-        [
-          89.99999999999997,
-          0
-        ],
-        [
-          124.4415089128581,
-          3.044818699548557
-        ],
-        [
-          153.63961030678925,
-          11.715728752538098
-        ],
-        [
-          173.1491579260158,
-          24.6926627053964
-        ],
-        [
-          180,
-          40
-        ]
-      ]
-    },
-    {
-      "id": "d1-pencil",
-      "kind": "freehand",
-      "x": 290,
-      "y": 360,
-      "w": 120,
-      "h": 15,
-      "style": {
-        "stroke": "#8d8f98",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0
-      },
-      "brush": "pencil",
-      "hand": "sketch",
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          80,
-          15
-        ],
-        [
-          120,
-          0
-        ]
-      ]
-    },
-    {
-      "id": "d1-construction",
-      "kind": "ellipse",
-      "x": 280,
-      "y": 400,
-      "w": 120,
-      "h": 40,
-      "style": {
-        "stroke": "#8d8f98",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "dash": "dashed"
-      }
-    },
-    {
-      "id": "d2-section",
+      "id": "secB",
       "kind": "rect",
-      "x": 470,
-      "y": 160,
-      "w": 400,
-      "h": 300,
+      "x": 610.0,
+      "y": 130.0,
+      "w": 660.0,
+      "h": 430.0,
       "style": {
-        "stroke": "#adb5bd",
+        "stroke": "#ced4da",
         "fill": "transparent",
-        "stroke_width": 1.5,
-        "corner_radius": 10,
-        "roughness": 0
-      }
-    },
-    {
-      "id": "d2-heading",
-      "kind": "text",
-      "x": 486,
-      "y": 172,
-      "w": 368,
-      "h": 34,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 24,
-        "text_color": "#1e1e1e"
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
       },
-      "label": "Brushes"
+      "group": "secB_g",
+      "author": "ai"
     },
     {
-      "id": "d2-legend-0",
+      "id": "secB_h",
       "kind": "text",
-      "x": 486,
-      "y": 214,
-      "w": 368,
-      "h": 22,
+      "x": 628.0,
+      "y": 142.0,
+      "w": 300.0,
+      "h": 30.0,
+      "label": "Stages",
       "style": {
-        "stroke": "#495057",
+        "stroke": "auto",
         "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 20.0,
+        "align": "left",
         "text_color": "#495057"
       },
-      "label": "Pin 4. Brushes: ink, pencil, marker, highlighter."
+      "group": "secB_g",
+      "author": "ai"
     },
     {
-      "id": "d2-ink",
-      "kind": "freehand",
-      "x": 500,
-      "y": 350,
-      "w": 330,
-      "h": 4,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 4,
-        "corner_radius": 12,
-        "roughness": 0
-      },
-      "brush": "ink",
-      "hand": "sketch",
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          330,
-          4
-        ]
-      ]
-    },
-    {
-      "id": "d2-pencil",
-      "kind": "freehand",
-      "x": 500,
-      "y": 376,
-      "w": 330,
-      "h": 4,
-      "style": {
-        "stroke": "#8d8f98",
-        "fill": "transparent",
-        "stroke_width": 2.5,
-        "corner_radius": 12,
-        "roughness": 0
-      },
-      "brush": "pencil",
-      "hand": "sketch",
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          330,
-          4
-        ]
-      ]
-    },
-    {
-      "id": "d2-marker",
-      "kind": "freehand",
-      "x": 500,
-      "y": 402,
-      "w": 330,
-      "h": 4,
-      "style": {
-        "stroke": "#f08c00",
-        "fill": "transparent",
-        "stroke_width": 8,
-        "corner_radius": 12,
-        "roughness": 0
-      },
-      "brush": "marker",
-      "hand": "sketch",
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          330,
-          4
-        ]
-      ]
-    },
-    {
-      "id": "d2-highlighter",
-      "kind": "freehand",
-      "x": 500,
-      "y": 428,
-      "w": 330,
-      "h": 4,
-      "style": {
-        "stroke": "#ffd43b",
-        "fill": "transparent",
-        "stroke_width": 14,
-        "corner_radius": 12,
-        "roughness": 0
-      },
-      "brush": "highlighter",
-      "hand": "sketch",
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          330,
-          4
-        ]
-      ]
-    },
-    {
-      "id": "d3-section",
+      "id": "secC",
       "kind": "rect",
-      "x": 900,
-      "y": 160,
-      "w": 400,
-      "h": 300,
+      "x": 1300.0,
+      "y": 130.0,
+      "w": 440.0,
+      "h": 430.0,
       "style": {
-        "stroke": "#adb5bd",
+        "stroke": "#ced4da",
         "fill": "transparent",
-        "stroke_width": 1.5,
-        "corner_radius": 10,
-        "roughness": 0
-      }
-    },
-    {
-      "id": "d3-heading",
-      "kind": "text",
-      "x": 916,
-      "y": 172,
-      "w": 368,
-      "h": 34,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 24,
-        "text_color": "#1e1e1e"
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
       },
-      "label": "Colour"
+      "group": "secC_g",
+      "author": "ai"
     },
     {
-      "id": "d3-legend-0",
+      "id": "secC_h",
       "kind": "text",
-      "x": 916,
-      "y": 214,
-      "w": 368,
-      "h": 22,
+      "x": 1318.0,
+      "y": 142.0,
+      "w": 300.0,
+      "h": 30.0,
+      "label": "Colour",
       "style": {
-        "stroke": "#495057",
+        "stroke": "auto",
         "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 20.0,
+        "align": "left",
         "text_color": "#495057"
       },
-      "label": "Pin 5. Colour: marker passes under the ink."
+      "group": "secC_g",
+      "author": "ai"
     },
     {
-      "id": "d3-legend-1",
-      "kind": "text",
-      "x": 916,
-      "y": 240,
-      "w": 368,
-      "h": 22,
-      "style": {
-        "stroke": "#495057",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
-        "text_color": "#495057"
-      },
-      "label": "Pin 8. Fill: use every colour the request names."
-    },
-    {
-      "id": "d3-marker-swatch",
+      "id": "secD",
       "kind": "rect",
-      "x": 940,
-      "y": 360,
-      "w": 140,
-      "h": 80,
+      "x": 60.0,
+      "y": 590.0,
+      "w": 700.0,
+      "h": 400.0,
+      "style": {
+        "stroke": "#ced4da",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "group": "secD_g",
+      "author": "ai"
+    },
+    {
+      "id": "secD_h",
+      "kind": "text",
+      "x": 78.0,
+      "y": 602.0,
+      "w": 300.0,
+      "h": 30.0,
+      "label": "Diagrams",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 20.0,
+        "align": "left",
+        "text_color": "#495057"
+      },
+      "group": "secD_g",
+      "author": "ai"
+    },
+    {
+      "id": "secE",
+      "kind": "rect",
+      "x": 790.0,
+      "y": 590.0,
+      "w": 480.0,
+      "h": 400.0,
+      "style": {
+        "stroke": "#ced4da",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "group": "secE_g",
+      "author": "ai"
+    },
+    {
+      "id": "secE_h",
+      "kind": "text",
+      "x": 808.0,
+      "y": 602.0,
+      "w": 300.0,
+      "h": 30.0,
+      "label": "Text",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 20.0,
+        "align": "left",
+        "text_color": "#495057"
+      },
+      "group": "secE_g",
+      "author": "ai"
+    },
+    {
+      "id": "secF",
+      "kind": "rect",
+      "x": 1300.0,
+      "y": 590.0,
+      "w": 440.0,
+      "h": 400.0,
+      "style": {
+        "stroke": "#ced4da",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "group": "secF_g",
+      "author": "ai"
+    },
+    {
+      "id": "secF_h",
+      "kind": "text",
+      "x": 1318.0,
+      "y": 602.0,
+      "w": 300.0,
+      "h": 30.0,
+      "label": "Composition",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 20.0,
+        "align": "left",
+        "text_color": "#495057"
+      },
+      "group": "secF_g",
+      "author": "ai"
+    },
+    {
+      "id": "secG",
+      "kind": "rect",
+      "x": 60.0,
+      "y": 1020.0,
+      "w": 1680.0,
+      "h": 200.0,
+      "style": {
+        "stroke": "#ced4da",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "group": "secG_g",
+      "author": "ai"
+    },
+    {
+      "id": "secG_h",
+      "kind": "text",
+      "x": 78.0,
+      "y": 1032.0,
+      "w": 300.0,
+      "h": 30.0,
+      "label": "Notes for AI",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 20.0,
+        "align": "left",
+        "text_color": "#495057"
+      },
+      "group": "secG_g",
+      "author": "ai"
+    },
+    {
+      "id": "bl_ink",
+      "kind": "text",
+      "x": 85.0,
+      "y": 512.0,
+      "w": 110.0,
+      "h": 24.0,
+      "label": "ink",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "bl_pencil",
+      "kind": "text",
+      "x": 210.0,
+      "y": 512.0,
+      "w": 110.0,
+      "h": 24.0,
+      "label": "pencil",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "bl_marker",
+      "kind": "text",
+      "x": 335.0,
+      "y": 512.0,
+      "w": 110.0,
+      "h": 24.0,
+      "label": "marker",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "bl_highlighter",
+      "kind": "text",
+      "x": 460.0,
+      "y": 512.0,
+      "w": 110.0,
+      "h": 24.0,
+      "label": "highlighter",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "sl_0",
+      "kind": "text",
+      "x": 630.0,
+      "y": 505.0,
+      "w": 120.0,
+      "h": 24.0,
+      "label": "construct",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "sl_1",
+      "kind": "text",
+      "x": 790.0,
+      "y": 505.0,
+      "w": 120.0,
+      "h": 24.0,
+      "label": "contour",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "sl_2",
+      "kind": "text",
+      "x": 950.0,
+      "y": 505.0,
+      "w": 120.0,
+      "h": 24.0,
+      "label": "colour",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "sl_3",
+      "kind": "text",
+      "x": 1110.0,
+      "y": 505.0,
+      "w": 120.0,
+      "h": 24.0,
+      "label": "shade + finish",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "cl_marker",
+      "kind": "text",
+      "x": 1335.0,
+      "y": 292.0,
+      "w": 110.0,
+      "h": 24.0,
+      "label": "marker",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "cl_hatch",
+      "kind": "text",
+      "x": 1470.0,
+      "y": 292.0,
+      "w": 110.0,
+      "h": 24.0,
+      "label": "hatch",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "cl_solid",
+      "kind": "text",
+      "x": 1605.0,
+      "y": 292.0,
+      "w": 110.0,
+      "h": 24.0,
+      "label": "solid",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pal_clients",
+      "kind": "rect",
+      "x": 1335.0,
+      "y": 350.0,
+      "w": 76.0,
+      "h": 50.0,
+      "style": {
+        "stroke": "#1971c2",
+        "fill": "#d0ebff",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pall_clients",
+      "kind": "text",
+      "x": 1325.0,
+      "y": 408.0,
+      "w": 96.0,
+      "h": 22.0,
+      "label": "clients",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pal_edge",
+      "kind": "rect",
+      "x": 1435.0,
+      "y": 350.0,
+      "w": 76.0,
+      "h": 50.0,
       "style": {
         "stroke": "#e8590c",
-        "fill": "#ffd8a8",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0
-      }
+        "fill": "#ffe8cc",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "author": "ai"
     },
     {
-      "id": "d3-marker-round",
-      "kind": "ellipse",
-      "x": 1110,
-      "y": 360,
-      "w": 150,
-      "h": 80,
+      "id": "pall_edge",
+      "kind": "text",
+      "x": 1425.0,
+      "y": 408.0,
+      "w": 96.0,
+      "h": 22.0,
+      "label": "edge",
       "style": {
-        "stroke": "#1971c2",
-        "fill": "#d0ebff",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0
-      }
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "text_color": "#555c63"
+      },
+      "author": "ai"
     },
     {
-      "id": "d4-section",
+      "id": "pal_services",
       "kind": "rect",
-      "x": 1330,
-      "y": 160,
-      "w": 400,
-      "h": 300,
-      "style": {
-        "stroke": "#adb5bd",
-        "fill": "transparent",
-        "stroke_width": 1.5,
-        "corner_radius": 10,
-        "roughness": 0
-      }
-    },
-    {
-      "id": "d4-heading",
-      "kind": "text",
-      "x": 1346,
-      "y": 172,
-      "w": 368,
-      "h": 34,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 24,
-        "text_color": "#1e1e1e"
-      },
-      "label": "Light and shade"
-    },
-    {
-      "id": "d4-legend-0",
-      "kind": "text",
-      "x": 1346,
-      "y": 214,
-      "w": 368,
-      "h": 22,
-      "style": {
-        "stroke": "#495057",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
-        "text_color": "#495057"
-      },
-      "label": "Pin 6. Light: one source, decided at colour time."
-    },
-    {
-      "id": "d4-legend-1",
-      "kind": "text",
-      "x": 1346,
-      "y": 240,
-      "w": 368,
-      "h": 22,
-      "style": {
-        "stroke": "#495057",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
-        "text_color": "#495057"
-      },
-      "label": "Pin 7. Shade: darker marker on the far side."
-    },
-    {
-      "id": "d4-shadow",
-      "kind": "rect",
-      "x": 1370,
-      "y": 360,
-      "w": 150,
-      "h": 80,
-      "style": {
-        "stroke": "#868e96",
-        "fill": "#868e96",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0
-      }
-    },
-    {
-      "id": "d4-highlight",
-      "kind": "freehand",
-      "x": 1390,
-      "y": 374,
-      "w": 90,
-      "h": 6,
-      "style": {
-        "stroke": "#ffffff",
-        "fill": "transparent",
-        "stroke_width": 5,
-        "corner_radius": 12,
-        "roughness": 0
-      },
-      "brush": "ink",
-      "hand": "sketch",
-      "points": [
-        [
-          0,
-          6
-        ],
-        [
-          90,
-          0
-        ]
-      ]
-    },
-    {
-      "id": "d4-scribble",
-      "kind": "freehand",
-      "x": 1540,
-      "y": 400,
-      "w": 80,
-      "h": 22,
-      "style": {
-        "stroke": "#8d8f98",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0
-      },
-      "brush": "pencil",
-      "hand": "sketch",
-      "points": [
-        [
-          0,
-          20
-        ],
-        [
-          20,
-          0
-        ],
-        [
-          40,
-          22
-        ],
-        [
-          60,
-          0
-        ],
-        [
-          80,
-          22
-        ]
-      ]
-    },
-    {
-      "id": "d5-section",
-      "kind": "rect",
-      "x": 40,
-      "y": 490,
-      "w": 400,
-      "h": 300,
-      "style": {
-        "stroke": "#adb5bd",
-        "fill": "transparent",
-        "stroke_width": 1.5,
-        "corner_radius": 10,
-        "roughness": 0
-      }
-    },
-    {
-      "id": "d5-heading",
-      "kind": "text",
-      "x": 56,
-      "y": 502,
-      "w": 368,
-      "h": 34,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 24,
-        "text_color": "#1e1e1e"
-      },
-      "label": "Diagrams"
-    },
-    {
-      "id": "d5-legend-0",
-      "kind": "text",
-      "x": 56,
-      "y": 544,
-      "w": 368,
-      "h": 22,
-      "style": {
-        "stroke": "#495057",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
-        "text_color": "#495057"
-      },
-      "label": "Pin 9. Diagrams: read left to right or top down."
-    },
-    {
-      "id": "d5-legend-1",
-      "kind": "text",
-      "x": 56,
-      "y": 570,
-      "w": 368,
-      "h": 22,
-      "style": {
-        "stroke": "#495057",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
-        "text_color": "#495057"
-      },
-      "label": "Pin 10. Palette: at most four hues, one per kind."
-    },
-    {
-      "id": "d5-client",
-      "kind": "rect",
-      "x": 80,
-      "y": 690,
-      "w": 110,
-      "h": 50,
-      "style": {
-        "stroke": "#1971c2",
-        "fill": "#d0ebff",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0
-      },
-      "label": "Client"
-    },
-    {
-      "id": "d5-service",
-      "kind": "rect",
-      "x": 290,
-      "y": 690,
-      "w": 110,
-      "h": 50,
+      "x": 1535.0,
+      "y": 350.0,
+      "w": 76.0,
+      "h": 50.0,
       "style": {
         "stroke": "#9c36b5",
         "fill": "#f3d9fa",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
       },
-      "label": "Service"
+      "author": "ai"
     },
     {
-      "id": "d5-arrow",
-      "kind": "arrow",
-      "x": 190,
-      "y": 715,
-      "w": 100,
-      "h": 0,
+      "id": "pall_services",
+      "kind": "text",
+      "x": 1525.0,
+      "y": 408.0,
+      "w": 96.0,
+      "h": 22.0,
+      "label": "services",
       "style": {
-        "stroke": "#1e1e1e",
+        "stroke": "auto",
         "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "arrow_end": "arrow"
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "text_color": "#555c63"
       },
-      "points": [
-        [
-          0,
-          0
-        ],
-        [
-          100,
-          0
-        ]
-      ]
+      "author": "ai"
     },
     {
-      "id": "d6-section",
+      "id": "pal_data",
       "kind": "rect",
-      "x": 470,
-      "y": 490,
-      "w": 400,
-      "h": 300,
-      "style": {
-        "stroke": "#adb5bd",
-        "fill": "transparent",
-        "stroke_width": 1.5,
-        "corner_radius": 10,
-        "roughness": 0
-      }
-    },
-    {
-      "id": "d6-heading",
-      "kind": "text",
-      "x": 486,
-      "y": 502,
-      "w": 368,
-      "h": 34,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 24,
-        "text_color": "#1e1e1e"
-      },
-      "label": "Words"
-    },
-    {
-      "id": "d6-legend-0",
-      "kind": "text",
-      "x": 486,
-      "y": 544,
-      "w": 368,
-      "h": 22,
-      "style": {
-        "stroke": "#495057",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
-        "text_color": "#495057"
-      },
-      "label": "Pin 11. Words: only when the request asks for them."
-    },
-    {
-      "id": "d6-legend-1",
-      "kind": "text",
-      "x": 486,
-      "y": 570,
-      "w": 368,
-      "h": 22,
-      "style": {
-        "stroke": "#495057",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
-        "text_color": "#495057"
-      },
-      "label": "Pin 12. Type: three sizes; left-align body text."
-    },
-    {
-      "id": "d6-title",
-      "kind": "text",
-      "x": 510,
-      "y": 670,
-      "w": 320,
-      "h": 50,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 40,
-        "text_color": "#1e1e1e"
-      },
-      "label": "Title"
-    },
-    {
-      "id": "d6-body",
-      "kind": "text",
-      "x": 510,
-      "y": 726,
-      "w": 320,
-      "h": 30,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 22,
-        "text_color": "#1e1e1e"
-      },
-      "label": "Body text reads at about 24."
-    },
-    {
-      "id": "d6-caption",
-      "kind": "text",
-      "x": 510,
-      "y": 762,
-      "w": 220,
-      "h": 20,
-      "style": {
-        "stroke": "#868e96",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 14,
-        "text_color": "#868e96"
-      },
-      "label": "Caption"
-    },
-    {
-      "id": "d7-section",
-      "kind": "rect",
-      "x": 900,
-      "y": 490,
-      "w": 400,
-      "h": 300,
-      "style": {
-        "stroke": "#adb5bd",
-        "fill": "transparent",
-        "stroke_width": 1.5,
-        "corner_radius": 10,
-        "roughness": 0
-      }
-    },
-    {
-      "id": "d7-heading",
-      "kind": "text",
-      "x": 916,
-      "y": 502,
-      "w": 368,
-      "h": 34,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 24,
-        "text_color": "#1e1e1e"
-      },
-      "label": "Composition"
-    },
-    {
-      "id": "d7-legend-0",
-      "kind": "text",
-      "x": 916,
-      "y": 544,
-      "w": 368,
-      "h": 22,
-      "style": {
-        "stroke": "#495057",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 13,
-        "text_color": "#495057"
-      },
-      "label": "Pin 13. Composition: one focal point, clear margin."
-    },
-    {
-      "id": "d7-margin",
-      "kind": "rect",
-      "x": 930,
-      "y": 680,
-      "w": 340,
-      "h": 100,
-      "style": {
-        "stroke": "#868e96",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "dash": "dashed"
-      }
-    },
-    {
-      "id": "d7-focus",
-      "kind": "ellipse",
-      "x": 1030,
-      "y": 705,
-      "w": 140,
-      "h": 50,
-      "style": {
-        "stroke": "#e8590c",
-        "fill": "#fff3bf",
-        "stroke_width": 3,
-        "corner_radius": 12,
-        "roughness": 0
-      }
-    },
-    {
-      "id": "d8-section",
-      "kind": "rect",
-      "x": 1330,
-      "y": 490,
-      "w": 400,
-      "h": 300,
-      "style": {
-        "stroke": "#adb5bd",
-        "fill": "transparent",
-        "stroke_width": 1.5,
-        "corner_radius": 10,
-        "roughness": 0
-      }
-    },
-    {
-      "id": "d8-heading",
-      "kind": "text",
-      "x": 1346,
-      "y": 502,
-      "w": 368,
-      "h": 34,
-      "style": {
-        "stroke": "#1e1e1e",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 24,
-        "text_color": "#1e1e1e"
-      },
-      "label": "Annotation"
-    },
-    {
-      "id": "d8-circle",
-      "kind": "ellipse",
-      "x": 1460,
-      "y": 670,
-      "w": 130,
-      "h": 90,
-      "style": {
-        "stroke": "#e03131",
-        "fill": "transparent",
-        "stroke_width": 3,
-        "corner_radius": 12,
-        "roughness": 0
-      }
-    },
-    {
-      "id": "d8-text",
-      "kind": "text",
-      "x": 1360,
-      "y": 762,
-      "w": 340,
-      "h": 22,
-      "style": {
-        "stroke": "#e03131",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 14,
-        "text_color": "#e03131"
-      },
-      "label": "One marker colour for marks: #e03131."
-    },
-    {
-      "id": "do",
-      "kind": "rect",
-      "x": 40,
-      "y": 820,
-      "w": 670,
-      "h": 150,
+      "x": 1635.0,
+      "y": 350.0,
+      "w": 76.0,
+      "h": 50.0,
       "style": {
         "stroke": "#2f9e44",
-        "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 10,
-        "roughness": 0
+        "fill": "#d3f9d8",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
       },
-      "label": "Do"
+      "author": "ai"
     },
     {
-      "id": "do-example",
-      "kind": "freehand",
-      "x": 60,
-      "y": 865.1498750416592,
-      "w": 139.94762749582117,
-      "h": 35.81020488219258,
+      "id": "pall_data",
+      "kind": "text",
+      "x": 1625.0,
+      "y": 408.0,
+      "w": 96.0,
+      "h": 22.0,
+      "label": "data",
       "style": {
-        "stroke": "#1e1e1e",
+        "stroke": "auto",
         "fill": "transparent",
-        "stroke_width": 5,
-        "corner_radius": 12,
-        "roughness": 0
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "text_color": "#555c63"
       },
-      "brush": "ink",
-      "hand": "sketch",
+      "author": "ai"
+    },
+    {
+      "id": "pal_note",
+      "kind": "text",
+      "x": 1335.0,
+      "y": 470.0,
+      "w": 380.0,
+      "h": 50.0,
+      "label": "construct #8d8f98 · ink #1e1e1e · marks #e03131",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "align": "left",
+        "text_color": "#495057"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "d_client",
+      "kind": "rect",
+      "x": 100.0,
+      "y": 700.0,
+      "w": 150.0,
+      "h": 70.0,
+      "label": "Client",
+      "style": {
+        "stroke": "#1971c2",
+        "fill": "#d0ebff",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "d_edge",
+      "kind": "rect",
+      "x": 340.0,
+      "y": 700.0,
+      "w": 150.0,
+      "h": 70.0,
+      "label": "Edge",
+      "style": {
+        "stroke": "#e8590c",
+        "fill": "#ffe8cc",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "d_svc",
+      "kind": "rect",
+      "x": 580.0,
+      "y": 700.0,
+      "w": 150.0,
+      "h": 70.0,
+      "label": "Service",
+      "style": {
+        "stroke": "#9c36b5",
+        "fill": "#f3d9fa",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "d_data",
+      "kind": "database",
+      "x": 590.0,
+      "y": 850.0,
+      "w": 130.0,
+      "h": 100.0,
+      "label": "Data",
+      "style": {
+        "stroke": "#2f9e44",
+        "fill": "#d3f9d8",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "d_svc2",
+      "kind": "rect",
+      "x": 340.0,
+      "y": 865.0,
+      "w": 150.0,
+      "h": 70.0,
+      "label": "Service",
+      "style": {
+        "stroke": "#9c36b5",
+        "fill": "#f3d9fa",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "t_title",
+      "kind": "text",
+      "x": 820.0,
+      "y": 650.0,
+      "w": 420.0,
+      "h": 60.0,
+      "label": "Title 44",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 44.0,
+        "align": "left"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "t_body",
+      "kind": "text",
+      "x": 820.0,
+      "y": 720.0,
+      "w": 420.0,
+      "h": 36.0,
+      "label": "Body text 22, left aligned",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 22.0,
+        "align": "left"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "t_caption",
+      "kind": "text",
+      "x": 820.0,
+      "y": 762.0,
+      "w": 420.0,
+      "h": 24.0,
+      "label": "caption 14 · noun labels in boxes, verbs on arrows",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "align": "left",
+        "text_color": "#555c63"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "c_page",
+      "kind": "rect",
+      "x": 1340.0,
+      "y": 650.0,
+      "w": 360.0,
+      "h": 250.0,
+      "style": {
+        "stroke": "#adb5bd",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "c_note",
+      "kind": "text",
+      "x": 1340.0,
+      "y": 920.0,
+      "w": 360.0,
+      "h": 26.0,
+      "label": "span 60–90% · margin 40–80 · one focal point",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 14.0,
+        "text_color": "#495057"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "note1",
+      "kind": "sticky",
+      "x": 90.0,
+      "y": 1065.0,
+      "w": 300.0,
+      "h": 130.0,
+      "label": "Draw in stages and look between them. Never a whole picture in one program.",
+      "style": {
+        "stroke": "#f59f00",
+        "fill": "#fff3bf",
+        "stroke_width": 2.0,
+        "corner_radius": 4.0,
+        "roughness": 0.0,
+        "font_size": 16.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "note2",
+      "kind": "sticky",
+      "x": 420.0,
+      "y": 1065.0,
+      "w": 300.0,
+      "h": 130.0,
+      "label": "One pull of the pen per stroke. Curves for organic shapes, no fringe of hairs.",
+      "style": {
+        "stroke": "#f59f00",
+        "fill": "#fff3bf",
+        "stroke_width": 2.0,
+        "corner_radius": 4.0,
+        "roughness": 0.0,
+        "font_size": 16.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "note3",
+      "kind": "sticky",
+      "x": 750.0,
+      "y": 1065.0,
+      "w": 300.0,
+      "h": 130.0,
+      "label": "Words only when asked. Short noun labels in boxes, verbs on arrows.",
+      "style": {
+        "stroke": "#f59f00",
+        "fill": "#fff3bf",
+        "stroke_width": 2.0,
+        "corner_radius": 4.0,
+        "roughness": 0.0,
+        "font_size": 16.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "note4",
+      "kind": "sticky",
+      "x": 1080.0,
+      "y": 1065.0,
+      "w": 300.0,
+      "h": 130.0,
+      "label": "One light source. Shade on the far side, cast shadow as a loose pencil scribble.",
+      "style": {
+        "stroke": "#f59f00",
+        "fill": "#fff3bf",
+        "stroke_width": 2.0,
+        "corner_radius": 4.0,
+        "roughness": 0.0,
+        "font_size": 16.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "note5",
+      "kind": "sticky",
+      "x": 1410.0,
+      "y": 1065.0,
+      "w": 300.0,
+      "h": 130.0,
+      "label": "Draw far to near. Stop a line where a nearer part hides it.",
+      "style": {
+        "stroke": "#f59f00",
+        "fill": "#fff3bf",
+        "stroke_width": 2.0,
+        "corner_radius": 4.0,
+        "roughness": 0.0,
+        "font_size": 16.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "a1",
+      "kind": "arrow",
+      "x": 250.0,
+      "y": 735.0,
+      "w": 90.0,
+      "h": 0.0,
+      "label": "submit",
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
       "points": [
         [
-          0,
-          29.850124958340757
+          0.0,
+          0.0
         ],
         [
-          1.984523164937272,
-          22.75736607815338
-        ],
-        [
-          7.825568882829856,
-          16.066771320852922
-        ],
-        [
-          17.191945995545893,
-          10.15770183738448
-        ],
-        [
-          29.552574721607584,
-          5.365205778409859
-        ],
-        [
-          44.206599231298966,
-          1.96102084241204
-        ],
-        [
-          60.323126636076,
-          0.1381665683401252
-        ],
-        [
-          76.98833916527792,
-          0
-        ],
-        [
-          93.25730823853894,
-          1.5543552732626722
-        ],
-        [
-          108.2075725417009,
-          4.7130994153758365
-        ],
-        [
-          120.9914421938621,
-          9.297129542849916
-        ],
-        [
-          130.88406332467247,
-          15.0465281134924
-        ],
-        [
-          137.32451776853082,
-          21.635300423077524
-        ],
-        [
-          139.94762749582117,
-          28.689858720837606
-        ],
-        [
-          138.60466044888693,
-          35.81020488219258
+          90.0,
+          0.0
         ]
-      ]
+      ],
+      "bindings": {
+        "start_id": "d_client",
+        "end_id": "d_edge"
+      },
+      "author": "ai"
     },
     {
-      "id": "do-text",
-      "kind": "text",
-      "x": 260,
-      "y": 880,
-      "w": 430,
-      "h": 30,
+      "id": "a2",
+      "kind": "arrow",
+      "x": 490.0,
+      "y": 735.0,
+      "w": 90.0,
+      "h": 0.0,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "points": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          90.0,
+          0.0
+        ]
+      ],
+      "bindings": {
+        "start_id": "d_edge",
+        "end_id": "d_svc"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "a3",
+      "kind": "arrow",
+      "x": 655.0,
+      "y": 770.0,
+      "w": 0.0,
+      "h": 80.0,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "points": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          80.0
+        ]
+      ],
+      "bindings": {
+        "start_id": "d_svc",
+        "end_id": "d_data"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "a4",
+      "kind": "arrow",
+      "x": 415.0,
+      "y": 770.0,
+      "w": 0.0,
+      "h": 95.0,
+      "style": {
+        "stroke": "#495057",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none",
+        "dash": "dashed"
+      },
+      "points": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          95.0
+        ]
+      ],
+      "bindings": {
+        "start_id": "d_edge",
+        "end_id": "d_svc2"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "s1",
+      "kind": "freehand",
+      "x": 822.0,
+      "y": 830.0,
+      "w": 325.25,
+      "h": 33.28,
       "style": {
         "stroke": "#1e1e1e",
         "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 18,
-        "text_color": "#1e1e1e"
+        "stroke_width": 1.95,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none",
+        "font": "hand",
+        "font_size": 26.0,
+        "align": "left"
       },
-      "label": "Long confident curves that meet end to start."
+      "group": "t_hand",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "sketch",
+      "d": "M2.44 3.48L2.05 7.21L1.68 10.99L1.36 14.80L1.11 18.64L0.97 22.50L1.16 21.13L1.39 19.80L1.68 18.52L2.03 17.30L2.44 16.15L2.91 15.08L3.46 14.10L4.07 13.21L4.77 12.43L5.55 11.77L6.21 11.40L6.82 11.17L7.38 11.08L7.90 11.11L8.35 11.25L8.75 11.51L9.09 11.86L9.37 12.31L9.57 12.84L9.71 13.45L9.78 14.13L9.76 14.88L9.66 16.16L9.55 17.45L9.46 18.73L9.41 20.02L9.43 21.30L9.55 22.58M22.32 12.80L21.95 12.21L21.50 11.70L20.96 11.27L20.37 10.94L19.72 10.70L19.03 10.56L18.31 10.52L17.58 10.59L16.84 10.78L16.11 11.08L15.40 11.50L14.72 12.04L14.08 12.72L13.62 13.45L13.24 14.26L12.94 15.13L12.72 16.03L12.59 16.94L12.54 17.85L12.59 18.73L12.73 19.57L12.97 20.33L13.32 21.02L13.77 21.59L14.33 22.04L15.00 22.34L15.79 22.47L16.52 22.40L17.23 22.17L17.92 21.80L18.59 21.28L19.23 20.63L19.84 19.84L20.42 18.92L20.95 17.88L21.45 16.72L21.91 15.44L22.32 14.06L22.68 12.56L22.98 10.97L22.74 12.21L22.53 13.45L22.35 14.69L22.23 15.91L22.15 17.11L22.14 18.26L22.20 19.35L22.34 20.38L22.57 21.33L22.79 21.73L23.07 22.01L23.40 22.18L23.76 22.23L24.15 22.17L24.54 22.00L24.93 21.73M28.50 10.59L28.15 13.59L27.87 16.53L27.68 19.42L27.58 22.30L27.80 20.95L28.06 19.63L28.36 18.37L28.72 17.17L29.12 16.04L29.58 14.99L30.10 14.02L30.67 13.14L31.31 12.37L32.00 11.71L32.65 11.32L33.25 11.07L33.81 10.95L34.31 10.96L34.76 11.08L35.15 11.31L35.49 11.65L35.76 12.08L35.96 12.60L36.09 13.19L36.16 13.86L36.14 14.60L36.02 15.87L35.89 17.15L35.76 18.42L35.68 19.69L35.67 20.96L35.76 22.22M48.52 13.20L48.03 12.52L47.48 11.94L46.87 11.47L46.21 11.10L45.53 10.85L44.82 10.71L44.10 10.68L43.38 10.78L42.67 10.99L41.99 11.34L41.34 11.81L40.73 12.41L40.18 13.14L39.81 13.91L39.50 14.74L39.26 15.60L39.09 16.48L39.00 17.36L38.98 18.23L39.05 19.07L39.19 19.85L39.42 20.57L39.73 21.20L40.13 21.74L40.62 22.15L41.20 22.42L41.87 22.54L42.64 22.45L43.40 22.22L44.12 21.86L44.82 21.38L45.48 20.79L46.11 20.10L46.68 19.30L47.21 18.40L47.69 17.42L48.11 16.35L48.47 15.21L48.76 13.99M49.94 2.94L49.69 4.56L49.45 6.23L49.22 7.94L49.01 9.68L48.84 11.42L48.69 13.14L48.57 14.83L48.50 16.46L48.48 18.02L48.50 19.49L48.58 20.85L48.66 21.30L48.81 21.65L49.03 21.91L49.31 22.07L49.64 22.13L50.01 22.10L50.40 21.97L50.82 21.74M62.63 3.28L62.40 5.20L62.19 7.17L62.02 9.15L61.89 11.13L61.79 13.09L61.74 15.01L61.74 16.87L61.80 18.65L61.92 20.33L62.02 20.95L62.18 21.43L62.42 21.79L62.72 22.02L63.07 22.11L63.47 22.07L63.92 21.88L64.41 21.55M67.28 16.20L68.70 16.27L70.14 16.22L71.56 16.06L72.95 15.81L74.27 15.48L75.49 15.08L75.48 14.22L75.35 13.44L75.13 12.75L74.82 12.14L74.43 11.64L73.96 11.23L73.45 10.92L72.88 10.72L72.27 10.63L71.64 10.66L70.99 10.80L70.33 11.06L69.64 11.46L69.03 11.97L68.51 12.58L68.07 13.27L67.72 14.03L67.45 14.84L67.27 15.69L67.18 16.55L67.17 17.41L67.25 18.25L67.42 19.06L67.68 19.81L68.03 20.50L68.47 21.10L69.04 21.59L69.67 21.95L70.35 22.17L71.05 22.27L71.78 22.25L72.51 22.11L73.24 21.87L73.96 21.53L74.65 21.09L75.30 20.55L75.90 19.94M82.56 5.88L82.35 7.45L82.11 9.03L81.87 10.60L81.64 12.15L81.42 13.68L81.23 15.16L81.08 16.59L80.98 17.96L80.94 19.26L80.98 20.47L81.15 21.12L81.40 21.64L81.73 22.05L82.10 22.35L82.53 22.54L82.98 22.61L83.46 22.58L83.95 22.43L84.43 22.19L84.91 21.83L85.35 21.38M78.54 11.17L80.33 11.09L82.21 10.92L84.14 10.70L86.10 10.45M92.72 5.67L92.50 7.39L92.27 9.11L92.04 10.82L91.83 12.50L91.64 14.15L91.49 15.74L91.39 17.26L91.36 18.70L91.40 20.03L91.53 20.67L91.76 21.20L92.06 21.62L92.42 21.92L92.83 22.11L93.28 22.20L93.76 22.17L94.25 22.04L94.75 21.80L95.24 21.46L95.71 21.02M88.73 10.77L90.52 10.74L92.39 10.63L94.31 10.45L96.25 10.25M98.83 16.08L100.25 16.13L101.69 16.05L103.12 15.85L104.51 15.56L105.84 15.19L107.06 14.75L107.03 13.87L106.90 13.08L106.66 12.38L106.34 11.77L105.94 11.26L105.47 10.86L104.94 10.56L104.37 10.37L103.76 10.29L103.13 10.33L102.48 10.50L101.82 10.79L101.14 11.20L100.54 11.72L100.02 12.35L99.58 13.07L99.22 13.85L98.95 14.68L98.76 15.55L98.66 16.43L98.64 17.31L98.71 18.17L98.86 19.00L99.10 19.77L99.43 20.48L99.84 21.09L100.35 21.55L100.90 21.88L101.51 22.10L102.14 22.21L102.80 22.22L103.48 22.12L104.16 21.93L104.84 21.65L105.50 21.29L106.15 20.84L106.76 20.33L107.34 19.74M110.97 10.53L110.65 13.57L110.41 16.54L110.25 19.46L110.17 22.36L110.38 21.00L110.63 19.67L110.92 18.40L111.26 17.20L111.64 16.07L112.07 15.03L112.54 14.08L113.07 13.25L113.64 12.53L114.26 11.94L114.84 11.55L115.41 11.26L115.97 11.07L116.53 10.98L117.08 11.01L117.63 11.15L118.17 11.40M121.02 10.66L120.83 12.47L120.66 14.26L120.52 16.03L120.44 17.76L120.44 19.42L120.54 21.02L120.64 21.46L120.81 21.80L121.04 22.04L121.33 22.17L121.65 22.19L122.02 22.11L122.40 21.90L122.81 21.58M121.23 6.26L121.32 6.09L121.42 5.92L121.51 5.75M126.64 10.13L126.31 12.16L126.09 14.16L125.97 16.13L125.93 18.08L125.97 20.01L126.08 21.94L126.17 20.57L126.32 19.24L126.54 17.96L126.82 16.73L127.17 15.58L127.59 14.50L128.08 13.51L128.64 12.61L129.27 11.82L129.99 11.14L130.65 10.77L131.26 10.53L131.82 10.44L132.31 10.46L132.74 10.61L133.11 10.87L133.42 11.22L133.65 11.67L133.82 12.21L133.92 12.82L133.94 13.50L133.89 14.24L133.84 15.53L133.79 16.81L133.76 18.10L133.79 19.38L133.89 20.67L134.09 21.95M146.19 12.25L145.76 11.70L145.26 11.26L144.68 10.92L144.05 10.68L143.37 10.54L142.67 10.51L141.94 10.58L141.20 10.76L140.47 11.03L139.76 11.42L139.07 11.91L138.43 12.50L137.85 13.20L137.47 13.95L137.19 14.74L137.00 15.55L136.90 16.37L136.88 17.19L136.95 17.98L137.11 18.73L137.35 19.44L137.67 20.08L138.07 20.64L138.55 21.11L139.11 21.47L139.74 21.70L140.44 21.80L141.16 21.74L141.84 21.55L142.48 21.22L143.08 20.78L143.65 20.22L144.17 19.57L144.65 18.82L145.09 18.00L145.48 17.10L145.82 16.15L146.12 15.15L146.37 14.10M146.90 10.13L146.75 11.73L146.64 13.37L146.56 15.01L146.49 16.64L146.40 18.26L146.28 19.83L146.10 21.35L145.85 22.81L145.49 24.18L145.14 25.04L144.67 25.81L144.11 26.47L143.47 27.04L142.77 27.50L142.02 27.86L141.23 28.11L140.43 28.25L139.62 28.28L138.83 28.20L138.06 28.01L137.34 27.69L136.67 27.26L136.08 26.71M163.78 10.28L162.93 10.21L162.13 10.27L161.37 10.45L160.66 10.74L160.01 11.14L159.41 11.62L158.87 12.19L158.40 12.83L158.00 13.53L157.67 14.28L157.41 15.08L157.24 15.90L157.15 16.74L157.18 17.71L157.33 18.60L157.57 19.40L157.90 20.12L158.31 20.74L158.79 21.27L159.35 21.71L159.96 22.04L160.63 22.26L161.34 22.38L162.08 22.38L162.88 22.27L163.63 22.04L164.31 21.72L164.93 21.29L165.48 20.78L165.98 20.20L166.40 19.55L166.76 18.84L167.05 18.08L167.26 17.28L167.40 16.45L167.47 15.60L167.46 14.70L167.35 13.87L167.14 13.12L166.83 12.44L166.44 11.86L165.96 11.36L165.40 10.97L164.77 10.68L164.07 10.51L163.31 10.45L162.49 10.51M171.12 10.03L170.69 13.15L170.33 16.19L170.07 19.18L169.92 22.15L170.16 20.75L170.46 19.38L170.80 18.07L171.20 16.82L171.64 15.64L172.15 14.54L172.70 13.52L173.31 12.61L173.98 11.80L174.71 11.11L175.37 10.74L175.98 10.50L176.55 10.41L177.06 10.44L177.52 10.59L177.92 10.86L178.25 11.22L178.52 11.69L178.72 12.24L178.85 12.87L178.90 13.57L178.87 14.33L178.70 15.65L178.52 16.96L178.35 18.28L178.24 19.60L178.20 20.92L178.28 22.24M183.09 3.38L182.74 5.51L182.44 7.69L182.19 9.89L181.99 12.08L181.83 14.24L181.71 16.34L181.65 18.35L181.64 20.24L181.67 20.86L181.79 21.35L181.99 21.73L182.27 21.98L182.62 22.10L183.03 22.08L183.50 21.94L184.03 21.65M184.81 10.41L185.08 11.84L185.40 13.22L185.76 14.53L186.18 15.78L186.65 16.96L187.20 18.05L187.81 19.06L188.50 19.98M193.91 10.45L193.03 12.51L192.10 14.64L191.10 16.82L190.03 19.04L188.88 21.29L187.63 23.56L186.27 25.84L184.80 28.11M204.75 10.34L205.10 12.79L205.58 15.18L206.15 17.52L206.81 19.79L207.54 22.01L208.22 20.13L208.98 18.22L209.79 16.30L210.63 14.39L211.47 12.53L211.90 14.44L212.39 16.39L212.94 18.36L213.57 20.31L214.28 22.23L215.15 19.90L216.09 17.57L217.08 15.23L218.07 12.90L219.03 10.55M222.16 2.90L221.70 7.64L221.32 12.46L221.02 17.33L220.85 22.23L221.04 20.84L221.28 19.49L221.56 18.19L221.91 16.96L222.31 15.80L222.77 14.72L223.30 13.73L223.91 12.85L224.59 12.08L225.36 11.43L226.01 11.09L226.62 10.88L227.19 10.81L227.71 10.86L228.17 11.03L228.58 11.30L228.93 11.68L229.22 12.14L229.44 12.69L229.60 13.32L229.68 14.02L229.69 14.77L229.61 16.08L229.51 17.38L229.41 18.69L229.36 20.00L229.38 21.30L229.49 22.61M232.93 16.32L234.33 16.35L235.76 16.26L237.18 16.09L238.56 15.84L239.87 15.54L241.08 15.19L241.07 14.33L240.95 13.54L240.74 12.84L240.43 12.22L240.05 11.70L239.59 11.27L239.08 10.95L238.52 10.74L237.92 10.64L237.30 10.66L236.65 10.80L235.99 11.07L235.31 11.49L234.70 12.02L234.17 12.65L233.72 13.36L233.35 14.13L233.06 14.96L232.86 15.81L232.74 16.67L232.70 17.53L232.74 18.37L232.88 19.17L233.09 19.92L233.40 20.59L233.79 21.18L234.31 21.66L234.90 22.00L235.55 22.22L236.24 22.31L236.96 22.29L237.70 22.17L238.44 21.94L239.18 21.61L239.90 21.20L240.58 20.70L241.23 20.12M244.81 10.33L244.56 13.42L244.29 16.43L244.03 19.40L243.79 22.35L244.08 20.95L244.40 19.60L244.76 18.30L245.15 17.05L245.58 15.87L246.06 14.76L246.59 13.75L247.16 12.82L247.78 12.00L248.46 11.29L249.09 10.87L249.68 10.59L250.24 10.46L250.75 10.45L251.22 10.57L251.63 10.80L251.99 11.14L252.29 11.58L252.53 12.11L252.70 12.72L252.79 13.40L252.82 14.15L252.67 15.46L252.49 16.77L252.31 18.08L252.16 19.39L252.09 20.70L252.11 22.00M272.77 12.74L272.38 12.16L271.90 11.68L271.33 11.29L270.69 11.01L270.00 10.84L269.27 10.78L268.51 10.83L267.74 11.01L266.98 11.31L266.23 11.75L265.52 12.32L264.86 13.02L264.40 13.72L264.02 14.50L263.73 15.34L263.52 16.22L263.39 17.11L263.36 18.01L263.41 18.88L263.56 19.71L263.81 20.49L264.16 21.17L264.60 21.76L265.15 22.23L265.80 22.55L266.57 22.72L267.21 22.62L267.84 22.40L268.44 22.04L269.03 21.56L269.59 20.97L270.12 20.25L270.64 19.42L271.12 18.49L271.58 17.45L272.01 16.31L272.41 15.08L272.78 13.76L273.12 12.35L273.43 10.86L273.17 12.11L272.93 13.35L272.73 14.59L272.59 15.81L272.50 16.98L272.49 18.11L272.56 19.17L272.71 20.16L272.97 21.05L273.21 21.41L273.50 21.65L273.84 21.77L274.19 21.78L274.56 21.67L274.92 21.46L275.26 21.16M287.45 12.37L287.07 11.89L286.59 11.49L286.04 11.17L285.43 10.92L284.78 10.77L284.11 10.70L283.43 10.74L282.76 10.87L282.12 11.11L281.53 11.46L281.00 11.93L280.54 12.51L280.32 13.08L280.25 13.59L280.31 14.05L280.49 14.45L280.76 14.81L281.12 15.13L281.54 15.42L282.02 15.69L282.53 15.94L283.07 16.17L283.61 16.41L284.13 16.64L284.63 16.88L285.09 17.13L285.61 17.51L286.01 17.94L286.29 18.41L286.45 18.91L286.50 19.43L286.43 19.95L286.26 20.47L285.98 20.96L285.60 21.42L285.12 21.84L284.54 22.19L283.87 22.47L283.11 22.67L282.21 22.73L281.37 22.66L280.58 22.46L279.87 22.15L279.22 21.72L278.67 21.18L278.21 20.53M291.02 3.52L290.59 6.58L290.20 9.70L289.86 12.86L289.58 16.01L289.37 19.13L289.23 22.20M298.09 10.81L296.52 12.02L294.91 13.21L293.27 14.35L291.60 15.42L289.94 16.39L291.91 17.75L293.92 19.18L295.91 20.66L297.84 22.17M300.63 15.88L302.09 15.96L303.58 15.93L305.06 15.81L306.52 15.62L307.91 15.35L309.20 15.03L309.28 14.14L309.23 13.32L309.06 12.59L308.80 11.94L308.44 11.39L308.01 10.93L307.50 10.58L306.93 10.33L306.32 10.20L305.67 10.19L304.99 10.31L304.30 10.55L303.55 10.96L302.88 11.49L302.28 12.13L301.77 12.85L301.34 13.64L300.99 14.48L300.73 15.36L300.56 16.25L300.49 17.14L300.51 18.01L300.63 18.84L300.85 19.62L301.18 20.33L301.61 20.94L302.21 21.46L302.87 21.84L303.57 22.10L304.30 22.23L305.05 22.24L305.80 22.14L306.55 21.93L307.29 21.62L307.99 21.21L308.66 20.71L309.28 20.12M322.08 13.01L321.59 12.32L321.02 11.73L320.41 11.23L319.74 10.84L319.04 10.56L318.32 10.39L317.59 10.34L316.86 10.41L316.14 10.60L315.44 10.91L314.78 11.36L314.16 11.94L313.60 12.66L313.19 13.43L312.86 14.25L312.60 15.11L312.41 16.00L312.30 16.89L312.27 17.76L312.33 18.61L312.46 19.41L312.68 20.14L312.99 20.79L313.39 21.34L313.89 21.78L314.47 22.07L315.16 22.22L315.94 22.16L316.71 21.96L317.45 21.63L318.16 21.17L318.84 20.60L319.48 19.91L320.08 19.12L320.64 18.23L321.14 17.25L321.59 16.18L321.98 15.03L322.31 13.81M323.41 2.69L323.18 4.31L322.95 6.00L322.73 7.72L322.53 9.47L322.34 11.22L322.18 12.95L322.05 14.65L321.96 16.29L321.92 17.86L321.92 19.34L321.98 20.70L322.06 21.15L322.22 21.50L322.45 21.75L322.73 21.90L323.07 21.96L323.44 21.91L323.85 21.77L324.28 21.53",
+      "source": {
+        "format": "text",
+        "text": "hand lettering only when asked"
+      }
     },
     {
-      "id": "do-text-2",
-      "kind": "text",
-      "x": 260,
-      "y": 920,
-      "w": 430,
-      "h": 30,
+      "id": "s2",
+      "kind": "freehand",
+      "x": 90.0,
+      "y": 225.0,
+      "w": 160.0,
+      "h": 110.0,
+      "style": {
+        "stroke": "#8d8f98",
+        "fill": "transparent",
+        "stroke_width": 2.3,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a_construct",
+      "author": "ai",
+      "stage": "construct",
+      "brush": "pencil",
+      "hand": "loose",
+      "closed": true,
+      "d": "M0 55C0 24.62 35.82 0 80 0C124.18 0 160 24.62 160 55C160 85.38 124.18 110 80 110C35.82 110 0 85.38 0 55Z"
+    },
+    {
+      "id": "s3",
+      "kind": "freehand",
+      "x": 169.71,
+      "y": 210.0,
+      "w": 0.58,
+      "h": 140.0,
+      "style": {
+        "stroke": "#8d8f98",
+        "fill": "transparent",
+        "stroke_width": 2.3,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a_construct",
+      "author": "ai",
+      "stage": "construct",
+      "brush": "pencil",
+      "hand": "loose",
+      "d": "M0.29 0C1.29 40 -0.71 100 0.29 140"
+    },
+    {
+      "id": "s4",
+      "kind": "freehand",
+      "x": 290.0,
+      "y": 221.17,
+      "w": 265.0,
+      "h": 98.83,
       "style": {
         "stroke": "#1e1e1e",
         "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 16,
-        "text_color": "#1e1e1e"
+        "stroke_width": 5.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
       },
-      "label": "Marker colour under the ink; one light; a generous margin."
+      "group": "a_silhouette",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "d": "M0 98.83C30 -11.17 130 -21.17 175 28.83C210 68.83 235 78.83 265 48.83"
     },
     {
-      "id": "dont",
-      "kind": "rect",
-      "x": 740,
-      "y": 820,
-      "w": 670,
-      "h": 150,
+      "id": "s5",
+      "kind": "freehand",
+      "x": 300.0,
+      "y": 365.0,
+      "w": 180.0,
+      "h": 15.0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2.5,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a_inner",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "d": "M0 15C60 -20 120 35 180 0"
+    },
+    {
+      "id": "s6",
+      "kind": "freehand",
+      "x": 505.0,
+      "y": 356.0,
+      "w": 21.0,
+      "h": 16.0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a_texture",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "d": "M0 16C7 6 13 2 21 0"
+    },
+    {
+      "id": "s7",
+      "kind": "freehand",
+      "x": 512.0,
+      "y": 368.0,
+      "w": 26.0,
+      "h": 16.0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a_texture",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "d": "M0 16C8 6 16 2 26 0"
+    },
+    {
+      "id": "s8",
+      "kind": "freehand",
+      "x": 522.0,
+      "y": 383.0,
+      "w": 26.0,
+      "h": 13.0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a_texture",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "d": "M0 13C8 5 16 1 26 0"
+    },
+    {
+      "id": "s9",
+      "kind": "freehand",
+      "x": 90.0,
+      "y": 462.74,
+      "w": 105.0,
+      "h": 12.19,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 5.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "brush_ink",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "sketch",
+      "d": "M0 7.26C30 -17.74 70 32.26 105 2.26"
+    },
+    {
+      "id": "s10",
+      "kind": "freehand",
+      "x": 215.0,
+      "y": 462.74,
+      "w": 105.0,
+      "h": 12.19,
+      "style": {
+        "stroke": "#8d8f98",
+        "fill": "transparent",
+        "stroke_width": 2.4,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "brush_pencil",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "pencil",
+      "hand": "sketch",
+      "d": "M0 7.26C30 -17.74 70 32.26 105 2.26"
+    },
+    {
+      "id": "s11",
+      "kind": "freehand",
+      "x": 340.0,
+      "y": 462.74,
+      "w": 105.0,
+      "h": 12.19,
+      "style": {
+        "stroke": "#2c6e8f",
+        "fill": "transparent",
+        "stroke_width": 12.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "brush_marker",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "marker",
+      "hand": "sketch",
+      "d": "M0 7.26C30 -17.74 70 32.26 105 2.26"
+    },
+    {
+      "id": "s12",
+      "kind": "freehand",
+      "x": 465.0,
+      "y": 462.74,
+      "w": 95.0,
+      "h": 12.19,
+      "style": {
+        "stroke": "#fcc419",
+        "fill": "transparent",
+        "stroke_width": 20.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "brush_highlighter",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "highlighter",
+      "hand": "sketch",
+      "d": "M0 7.26C30 -17.74 70 32.26 95 2.26"
+    },
+    {
+      "id": "s13",
+      "kind": "freehand",
+      "x": 632.0,
+      "y": 296.0,
+      "w": 116.0,
+      "h": 104.0,
+      "style": {
+        "stroke": "#8d8f98",
+        "fill": "transparent",
+        "stroke_width": 2.3,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "p1_construct",
+      "author": "ai",
+      "stage": "construct",
+      "brush": "pencil",
+      "hand": "loose",
+      "closed": true,
+      "d": "M0 52C0 23.28 25.97 0 58 0C90.03 0 116 23.28 116 52C116 80.72 90.03 104 58 104C25.97 104 0 80.72 0 52Z"
+    },
+    {
+      "id": "s14",
+      "kind": "freehand",
+      "x": 664.0,
+      "y": 232.0,
+      "w": 52.0,
+      "h": 72.0,
+      "style": {
+        "stroke": "#8d8f98",
+        "fill": "transparent",
+        "stroke_width": 2.3,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "p1_construct",
+      "author": "ai",
+      "stage": "construct",
+      "brush": "pencil",
+      "hand": "loose",
+      "closed": true,
+      "d": "M0 36C0 16.12 11.64 0 26 0C40.36 0 52 16.12 52 36C52 55.88 40.36 72 26 72C11.64 72 0 55.88 0 36Z"
+    },
+    {
+      "id": "s15",
+      "kind": "freehand",
+      "x": 689.71,
+      "y": 210.0,
+      "w": 0.58,
+      "h": 200.0,
+      "style": {
+        "stroke": "#8d8f98",
+        "fill": "transparent",
+        "stroke_width": 2.3,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "p1_construct",
+      "author": "ai",
+      "stage": "construct",
+      "brush": "pencil",
+      "hand": "loose",
+      "d": "M0.29 0C1.29 70 -0.71 140 0.29 200"
+    },
+    {
+      "id": "s17",
+      "kind": "freehand",
+      "x": 799.06,
+      "y": 230.0,
+      "w": 101.88,
+      "h": 170.0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 5.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "p2_body",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M50.94 0C72.94 0 76.94 40 80.94 60C110.94 90 114.94 162 50.94 170C-13.06 162 -9.06 90 20.94 60C24.94 40 28.94 0 50.94 0Z"
+    },
+    {
+      "id": "s18",
+      "kind": "freehand",
+      "x": 851.0,
+      "y": 198.0,
+      "w": 14.0,
+      "h": 32.0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 3.5,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "p2_stem",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "d": "M0 32C2 18 7 8 14 0"
+    },
+    {
+      "id": "s16",
+      "kind": "freehand",
+      "x": 959.11,
+      "y": 230.0,
+      "w": 101.79,
+      "h": 170.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#c0d84a",
+        "stroke_width": 12.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "marker"
+      },
+      "points": [
+        [
+          50.89,
+          0.0
+        ],
+        [
+          57.57,
+          1.41
+        ],
+        [
+          63.04,
+          5.17
+        ],
+        [
+          68.48,
+          12.75
+        ],
+        [
+          73.24,
+          24.39
+        ],
+        [
+          80.89,
+          60.0
+        ],
+        [
+          89.81,
+          71.32
+        ],
+        [
+          96.67,
+          85.29
+        ],
+        [
+          100.78,
+          100.82
+        ],
+        [
+          101.78,
+          116.41
+        ],
+        [
+          99.62,
+          130.59
+        ],
+        [
+          94.8,
+          142.88
+        ],
+        [
+          87.48,
+          152.89
+        ],
+        [
+          77.8,
+          160.96
+        ],
+        [
+          66.16,
+          166.48
+        ],
+        [
+          50.89,
+          170.0
+        ],
+        [
+          35.62,
+          166.48
+        ],
+        [
+          23.98,
+          160.96
+        ],
+        [
+          14.3,
+          152.89
+        ],
+        [
+          6.98,
+          142.88
+        ],
+        [
+          2.16,
+          130.59
+        ],
+        [
+          -0.0,
+          116.41
+        ],
+        [
+          1.0,
+          100.82
+        ],
+        [
+          5.11,
+          85.29
+        ],
+        [
+          11.97,
+          71.32
+        ],
+        [
+          20.89,
+          60.0
+        ],
+        [
+          28.54,
+          24.39
+        ],
+        [
+          33.3,
+          12.75
+        ],
+        [
+          38.74,
+          5.17
+        ],
+        [
+          44.21,
+          1.41
+        ],
+        [
+          50.89,
+          0.0
+        ]
+      ],
+      "group": "p3_body",
+      "author": "ai",
+      "stage": "colour",
+      "brush": "marker",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "s31",
+      "kind": "freehand",
+      "x": 1119.11,
+      "y": 230.0,
+      "w": 101.79,
+      "h": 170.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#c0d84a",
+        "stroke_width": 12.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "marker"
+      },
+      "points": [
+        [
+          50.89,
+          0.0
+        ],
+        [
+          57.57,
+          1.41
+        ],
+        [
+          63.04,
+          5.17
+        ],
+        [
+          68.48,
+          12.75
+        ],
+        [
+          73.24,
+          24.39
+        ],
+        [
+          80.89,
+          60.0
+        ],
+        [
+          89.81,
+          71.32
+        ],
+        [
+          96.67,
+          85.29
+        ],
+        [
+          100.78,
+          100.82
+        ],
+        [
+          101.78,
+          116.41
+        ],
+        [
+          99.62,
+          130.59
+        ],
+        [
+          94.8,
+          142.88
+        ],
+        [
+          87.48,
+          152.89
+        ],
+        [
+          77.8,
+          160.96
+        ],
+        [
+          66.16,
+          166.48
+        ],
+        [
+          50.89,
+          170.0
+        ],
+        [
+          35.62,
+          166.48
+        ],
+        [
+          23.98,
+          160.96
+        ],
+        [
+          14.3,
+          152.89
+        ],
+        [
+          6.98,
+          142.88
+        ],
+        [
+          2.16,
+          130.59
+        ],
+        [
+          -0.0,
+          116.41
+        ],
+        [
+          1.0,
+          100.82
+        ],
+        [
+          5.11,
+          85.29
+        ],
+        [
+          11.97,
+          71.32
+        ],
+        [
+          20.89,
+          60.0
+        ],
+        [
+          28.54,
+          24.39
+        ],
+        [
+          33.3,
+          12.75
+        ],
+        [
+          38.74,
+          5.17
+        ],
+        [
+          44.21,
+          1.41
+        ],
+        [
+          50.89,
+          0.0
+        ]
+      ],
+      "group": "p4_body",
+      "author": "ai",
+      "stage": "colour",
+      "brush": "marker",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "s33",
+      "kind": "freehand",
+      "x": 1439.11,
+      "y": 700.0,
+      "w": 101.79,
+      "h": 170.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#c0d84a",
+        "stroke_width": 12.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "marker"
+      },
+      "points": [
+        [
+          50.89,
+          0.0
+        ],
+        [
+          57.57,
+          1.41
+        ],
+        [
+          63.04,
+          5.17
+        ],
+        [
+          68.48,
+          12.75
+        ],
+        [
+          73.24,
+          24.39
+        ],
+        [
+          80.89,
+          60.0
+        ],
+        [
+          89.81,
+          71.32
+        ],
+        [
+          96.67,
+          85.29
+        ],
+        [
+          100.78,
+          100.82
+        ],
+        [
+          101.78,
+          116.41
+        ],
+        [
+          99.62,
+          130.59
+        ],
+        [
+          94.8,
+          142.88
+        ],
+        [
+          87.48,
+          152.89
+        ],
+        [
+          77.8,
+          160.96
+        ],
+        [
+          66.16,
+          166.48
+        ],
+        [
+          50.89,
+          170.0
+        ],
+        [
+          35.62,
+          166.48
+        ],
+        [
+          23.98,
+          160.96
+        ],
+        [
+          14.3,
+          152.89
+        ],
+        [
+          6.98,
+          142.88
+        ],
+        [
+          2.16,
+          130.59
+        ],
+        [
+          -0.0,
+          116.41
+        ],
+        [
+          1.0,
+          100.82
+        ],
+        [
+          5.11,
+          85.29
+        ],
+        [
+          11.97,
+          71.32
+        ],
+        [
+          20.89,
+          60.0
+        ],
+        [
+          28.54,
+          24.39
+        ],
+        [
+          33.3,
+          12.75
+        ],
+        [
+          38.74,
+          5.17
+        ],
+        [
+          44.21,
+          1.41
+        ],
+        [
+          50.89,
+          0.0
+        ]
+      ],
+      "group": "c_focal",
+      "author": "ai",
+      "stage": "colour",
+      "brush": "marker",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "s34",
+      "kind": "freehand",
+      "x": 1340.0,
+      "y": 186.0,
+      "w": 110.0,
+      "h": 87.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#2c6e8f",
+        "stroke_width": 12.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "marker"
+      },
+      "points": [
+        [
+          0.0,
+          44.0
+        ],
+        [
+          1.35,
+          32.12
+        ],
+        [
+          4.87,
+          22.94
+        ],
+        [
+          10.94,
+          14.74
+        ],
+        [
+          19.41,
+          8.3
+        ],
+        [
+          30.32,
+          3.51
+        ],
+        [
+          44.67,
+          0.49
+        ],
+        [
+          60.0,
+          0.0
+        ],
+        [
+          76.37,
+          1.95
+        ],
+        [
+          88.07,
+          5.46
+        ],
+        [
+          96.84,
+          10.5
+        ],
+        [
+          103.22,
+          16.96
+        ],
+        [
+          107.42,
+          24.97
+        ],
+        [
+          109.83,
+          35.63
+        ],
+        [
+          110.0,
+          49.0
+        ],
+        [
+          107.5,
+          60.64
+        ],
+        [
+          102.29,
+          69.51
+        ],
+        [
+          93.23,
+          77.6
+        ],
+        [
+          80.73,
+          83.47
+        ],
+        [
+          65.29,
+          86.81
+        ],
+        [
+          50.0,
+          87.0
+        ],
+        [
+          32.12,
+          84.25
+        ],
+        [
+          19.62,
+          79.88
+        ],
+        [
+          10.89,
+          74.0
+        ],
+        [
+          4.95,
+          66.51
+        ],
+        [
+          1.31,
+          56.86
+        ],
+        [
+          0.0,
+          44.0
+        ]
+      ],
+      "group": "sw_marker",
+      "author": "ai",
+      "stage": "colour",
+      "brush": "marker",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "s35",
+      "kind": "freehand",
+      "x": 1475.0,
+      "y": 186.0,
+      "w": 110.0,
+      "h": 87.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#e8590c",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "hatch"
+      },
+      "points": [
+        [
+          0.0,
+          44.0
+        ],
+        [
+          1.35,
+          32.12
+        ],
+        [
+          4.87,
+          22.94
+        ],
+        [
+          10.94,
+          14.74
+        ],
+        [
+          19.41,
+          8.3
+        ],
+        [
+          30.32,
+          3.51
+        ],
+        [
+          44.67,
+          0.49
+        ],
+        [
+          60.0,
+          0.0
+        ],
+        [
+          76.37,
+          1.95
+        ],
+        [
+          88.07,
+          5.46
+        ],
+        [
+          96.84,
+          10.5
+        ],
+        [
+          103.22,
+          16.96
+        ],
+        [
+          107.42,
+          24.97
+        ],
+        [
+          109.83,
+          35.63
+        ],
+        [
+          110.0,
+          49.0
+        ],
+        [
+          107.5,
+          60.64
+        ],
+        [
+          102.29,
+          69.51
+        ],
+        [
+          93.23,
+          77.6
+        ],
+        [
+          80.73,
+          83.47
+        ],
+        [
+          65.29,
+          86.81
+        ],
+        [
+          50.0,
+          87.0
+        ],
+        [
+          32.12,
+          84.25
+        ],
+        [
+          19.62,
+          79.88
+        ],
+        [
+          10.89,
+          74.0
+        ],
+        [
+          4.95,
+          66.51
+        ],
+        [
+          1.31,
+          56.86
+        ],
+        [
+          0.0,
+          44.0
+        ]
+      ],
+      "group": "sw_hatch",
+      "author": "ai",
+      "stage": "colour",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "s36",
+      "kind": "freehand",
+      "x": 1610.0,
+      "y": 186.0,
+      "w": 110.0,
+      "h": 87.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#9c36b5",
+        "stroke_width": 1.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "points": [
+        [
+          0.0,
+          44.0
+        ],
+        [
+          1.35,
+          32.12
+        ],
+        [
+          4.87,
+          22.94
+        ],
+        [
+          10.94,
+          14.74
+        ],
+        [
+          19.41,
+          8.3
+        ],
+        [
+          30.32,
+          3.51
+        ],
+        [
+          44.67,
+          0.49
+        ],
+        [
+          60.0,
+          0.0
+        ],
+        [
+          76.37,
+          1.95
+        ],
+        [
+          88.07,
+          5.46
+        ],
+        [
+          96.84,
+          10.5
+        ],
+        [
+          103.22,
+          16.96
+        ],
+        [
+          107.42,
+          24.97
+        ],
+        [
+          109.83,
+          35.63
+        ],
+        [
+          110.0,
+          49.0
+        ],
+        [
+          107.5,
+          60.64
+        ],
+        [
+          102.29,
+          69.51
+        ],
+        [
+          93.23,
+          77.6
+        ],
+        [
+          80.73,
+          83.47
+        ],
+        [
+          65.29,
+          86.81
+        ],
+        [
+          50.0,
+          87.0
+        ],
+        [
+          32.12,
+          84.25
+        ],
+        [
+          19.62,
+          79.88
+        ],
+        [
+          10.89,
+          74.0
+        ],
+        [
+          4.95,
+          66.51
+        ],
+        [
+          1.31,
+          56.86
+        ],
+        [
+          0.0,
+          44.0
+        ]
+      ],
+      "group": "sw_solid",
+      "author": "ai",
+      "stage": "colour",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "s37",
+      "kind": "freehand",
+      "x": 1172.0,
+      "y": 290.0,
+      "w": 49.88,
+      "h": 108.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#7f9a1f",
+        "stroke_width": 12.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "marker"
+      },
+      "group": "p4_body",
+      "author": "ai",
+      "stage": "shade",
+      "brush": "marker",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M24 0C60 28 64 100 0 108C32 88 40 40 24 0Z"
+    },
+    {
+      "id": "s30",
+      "kind": "freehand",
+      "x": 1017.0,
+      "y": 198.87,
+      "w": 49.0,
+      "h": 19.8,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#5c940d",
+        "stroke_width": 12.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "marker"
+      },
+      "points": [
+        [
+          0.0,
+          15.13
+        ],
+        [
+          7.54,
+          7.44
+        ],
+        [
+          16.22,
+          2.49
+        ],
+        [
+          25.83,
+          -0.0
+        ],
+        [
+          35.63,
+          0.23
+        ],
+        [
+          43.69,
+          2.89
+        ],
+        [
+          49.0,
+          7.13
+        ],
+        [
+          40.23,
+          13.96
+        ],
+        [
+          30.55,
+          18.14
+        ],
+        [
+          20.14,
+          19.8
+        ],
+        [
+          9.71,
+          18.76
+        ],
+        [
+          0.0,
+          15.13
+        ]
+      ],
+      "group": "p3_leaf",
+      "author": "ai",
+      "stage": "colour",
+      "brush": "marker",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "s32",
+      "kind": "freehand",
+      "x": 1177.0,
+      "y": 198.87,
+      "w": 49.0,
+      "h": 19.8,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#5c940d",
+        "stroke_width": 12.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "marker"
+      },
+      "points": [
+        [
+          0.0,
+          15.13
+        ],
+        [
+          7.54,
+          7.44
+        ],
+        [
+          16.22,
+          2.49
+        ],
+        [
+          25.83,
+          -0.0
+        ],
+        [
+          35.63,
+          0.23
+        ],
+        [
+          43.69,
+          2.89
+        ],
+        [
+          49.0,
+          7.13
+        ],
+        [
+          40.23,
+          13.96
+        ],
+        [
+          30.55,
+          18.14
+        ],
+        [
+          20.14,
+          19.8
+        ],
+        [
+          9.71,
+          18.76
+        ],
+        [
+          0.0,
+          15.13
+        ]
+      ],
+      "group": "p4_leaf",
+      "author": "ai",
+      "stage": "colour",
+      "brush": "marker",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "s19",
+      "kind": "freehand",
+      "x": 959.06,
+      "y": 230.0,
+      "w": 101.88,
+      "h": 170.0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 5.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "p3_body",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M50.94 0C72.94 0 76.94 40 80.94 60C110.94 90 114.94 162 50.94 170C-13.06 162 -9.06 90 20.94 60C24.94 40 28.94 0 50.94 0Z"
+    },
+    {
+      "id": "s20",
+      "kind": "freehand",
+      "x": 1011.0,
+      "y": 198.0,
+      "w": 14.0,
+      "h": 32.0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 3.5,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "p3_stem",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "d": "M0 32C2 18 7 8 14 0"
+    },
+    {
+      "id": "s21",
+      "kind": "freehand",
+      "x": 1017.0,
+      "y": 198.64,
+      "w": 49.0,
+      "h": 20.04,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2.5,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "p3_leaf",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M0 15.36C15 -4.64 41 -2.64 49 7.36C35 21.36 15 23.36 0 15.36Z"
+    },
+    {
+      "id": "s22",
+      "kind": "freehand",
+      "x": 1119.06,
+      "y": 230.0,
+      "w": 101.88,
+      "h": 170.0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 5.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "p4_body",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M50.94 0C72.94 0 76.94 40 80.94 60C110.94 90 114.94 162 50.94 170C-13.06 162 -9.06 90 20.94 60C24.94 40 28.94 0 50.94 0Z"
+    },
+    {
+      "id": "s23",
+      "kind": "freehand",
+      "x": 1171.0,
+      "y": 198.0,
+      "w": 14.0,
+      "h": 32.0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 3.5,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "p4_stem",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "d": "M0 32C2 18 7 8 14 0"
+    },
+    {
+      "id": "s24",
+      "kind": "freehand",
+      "x": 1177.0,
+      "y": 198.64,
+      "w": 49.0,
+      "h": 20.04,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 2.5,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "p4_leaf",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M0 15.36C15 -4.64 41 -2.64 49 7.36C35 21.36 15 23.36 0 15.36Z"
+    },
+    {
+      "id": "s25",
+      "kind": "freehand",
+      "x": 1340.0,
+      "y": 185.89,
+      "w": 110.21,
+      "h": 87.42,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 3.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "sw_marker",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M0 44.11C0 4.11 40 -0.89 60 0.11C100 2.11 112 19.11 110 49.11C108 82.11 70 89.11 50 87.11C15 84.11 0 72.11 0 44.11Z"
+    },
+    {
+      "id": "s26",
+      "kind": "freehand",
+      "x": 1475.0,
+      "y": 185.89,
+      "w": 110.21,
+      "h": 87.42,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 3.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "sw_hatch",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M0 44.11C0 4.11 40 -0.89 60 0.11C100 2.11 112 19.11 110 49.11C108 82.11 70 89.11 50 87.11C15 84.11 0 72.11 0 44.11Z"
+    },
+    {
+      "id": "s27",
+      "kind": "freehand",
+      "x": 1610.0,
+      "y": 185.89,
+      "w": 110.21,
+      "h": 87.42,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 3.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "sw_solid",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M0 44.11C0 4.11 40 -0.89 60 0.11C100 2.11 112 19.11 110 49.11C108 82.11 70 89.11 50 87.11C15 84.11 0 72.11 0 44.11Z"
+    },
+    {
+      "id": "s28",
+      "kind": "freehand",
+      "x": 1439.06,
+      "y": 700.0,
+      "w": 101.88,
+      "h": 170.0,
+      "style": {
+        "stroke": "#1e1e1e",
+        "fill": "transparent",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "c_focal",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M50.94 0C72.94 0 76.94 40 80.94 60C110.94 90 114.94 162 50.94 170C-13.06 162 -9.06 90 20.94 60C24.94 40 28.94 0 50.94 0Z"
+    },
+    {
+      "id": "s29",
+      "kind": "freehand",
+      "x": 1370.0,
+      "y": 675.0,
+      "w": 300.0,
+      "h": 200.0,
       "style": {
         "stroke": "#e03131",
         "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 10,
-        "roughness": 0
+        "stroke_width": 1.6,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
       },
-      "label": "Don't"
+      "group": "c_margin",
+      "author": "ai",
+      "stage": "construct",
+      "brush": "pencil",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M0 0L300 0L300 200L0 200Z"
     },
     {
-      "id": "dont-text",
-      "kind": "text",
-      "x": 780,
-      "y": 880,
-      "w": 600,
-      "h": 30,
+      "id": "s38",
+      "kind": "freehand",
+      "x": 1118.0,
+      "y": 402.08,
+      "w": 128.0,
+      "h": 14.41,
       "style": {
-        "stroke": "#1e1e1e",
+        "stroke": "#8d8f98",
         "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 18,
-        "text_color": "#1e1e1e"
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
       },
-      "label": "Endless single-loop outlines; fringes of identical hairs."
+      "group": "p4_shadow",
+      "author": "ai",
+      "stage": "shade",
+      "brush": "pencil",
+      "hand": "loose",
+      "d": "M0 5.92C42 -3.08 104 -1.08 128 6.92C96 14.92 34 16.92 8 10.92"
     },
     {
-      "id": "dont-text-2",
-      "kind": "text",
-      "x": 780,
-      "y": 920,
-      "w": 600,
-      "h": 30,
+      "id": "s39",
+      "kind": "freehand",
+      "x": 1132.59,
+      "y": 302.0,
+      "w": 9.41,
+      "h": 64.0,
       "style": {
-        "stroke": "#1e1e1e",
+        "stroke": "#ffffff",
         "fill": "transparent",
-        "stroke_width": 2,
-        "corner_radius": 12,
-        "roughness": 0,
-        "font_size": 16,
-        "text_color": "#1e1e1e"
+        "stroke_width": 5.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
       },
-      "label": "Solid fills that hide the ink; unrequested labels."
+      "group": "p4_highlight",
+      "author": "ai",
+      "stage": "finish",
+      "brush": "ink",
+      "hand": "sketch",
+      "d": "M9.41 0C0.41 20 -2.59 44 2.41 64"
+    },
+    {
+      "id": "s40",
+      "kind": "ellipse",
+      "x": 94.0,
+      "y": 216.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "1",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s41",
+      "parent": "secA",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s43",
+      "kind": "ellipse",
+      "x": 452.0,
+      "y": 236.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "2",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s44",
+      "parent": "secA",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s46",
+      "kind": "ellipse",
+      "x": 356.0,
+      "y": 350.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "3",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s47",
+      "parent": "secA",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s49",
+      "kind": "ellipse",
+      "x": 376.0,
+      "y": 446.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "4",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s50",
+      "parent": "secA",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s52",
+      "kind": "ellipse",
+      "x": 994.0,
+      "y": 329.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "5",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s53",
+      "parent": "secB",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s55",
+      "kind": "ellipse",
+      "x": 1194.0,
+      "y": 336.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "6",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s56",
+      "parent": "secB",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s58",
+      "kind": "ellipse",
+      "x": 1120.0,
+      "y": 314.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "7",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s59",
+      "parent": "secB",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s61",
+      "kind": "ellipse",
+      "x": 1649.0,
+      "y": 216.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "8",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s62",
+      "parent": "secC",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s64",
+      "kind": "ellipse",
+      "x": 1324.0,
+      "y": 336.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "9",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s65",
+      "parent": "pal_clients",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s67",
+      "kind": "ellipse",
+      "x": 279.0,
+      "y": 719.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "10",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s68",
+      "parent": "secD",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s70",
+      "kind": "ellipse",
+      "x": 788.0,
+      "y": 664.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "11",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s71",
+      "parent": "secE",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s73",
+      "kind": "ellipse",
+      "x": 788.0,
+      "y": 830.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "12",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s74",
+      "parent": "secE",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "s76",
+      "kind": "ellipse",
+      "x": 1356.0,
+      "y": 660.0,
+      "w": 32.0,
+      "h": 32.0,
+      "label": "13",
+      "style": {
+        "stroke": "#e03131",
+        "fill": "#e03131",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "text_color": "#ffffff"
+      },
+      "group": "s77",
+      "parent": "c_page",
+      "pin": true,
+      "author": "ai"
+    },
+    {
+      "id": "secH",
+      "kind": "rect",
+      "x": 1780.0,
+      "y": 130.0,
+      "w": 450.0,
+      "h": 860.0,
+      "style": {
+        "stroke": "#ced4da",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "author": "ai"
+    },
+    {
+      "id": "secH_h",
+      "kind": "text",
+      "x": 1798.0,
+      "y": 142.0,
+      "w": 400.0,
+      "h": 30.0,
+      "label": "Pin notes (annotations for AI)",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 20.0,
+        "align": "left",
+        "text_color": "#495057"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt1",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 190.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 1. Construction: pencil #8d8f98, size 2–2.6, loose ovals and axes. Stays faintly visible under the ink.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt2",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 251.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 2. Silhouette: ink 4–6. Long curved strokes that meet end to start; big masses before small.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt3",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 312.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 3. Inner lines 2–3, texture 1–1.5. Texture is clumps at the turns of the form, never a fringe.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt4",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 373.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 4. Brushes: ink for lines, pencil for construction and shade, marker on top, highlighter behind.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt5",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 434.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 5. Colour: marker passes under the ink, streaky where they overlap. Default fill for hand drawings.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt6",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 495.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 6. Shade: one light source. A darker marker pass on the far side, loose pencil scribble for the cast shadow.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt7",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 556.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 7. Highlight: short white ink strokes, size 5–6, on the lit side. Optional, at the finish stage.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt8",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 617.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 8. Fill styles: marker by default, hatch for pen hatching, solid only when a flat colour is asked for.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt9",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 678.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 9. Diagram colour: at most four hues, by meaning; the same outline and fill for every box of one kind.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt10",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 739.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 10. Spacing: 60–120 between boxes, about 130 when an arrow label sits in the gap. Read left to right.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt11",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 800.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 11. Type: three sizes (title, body, caption); title about twice the body. Left align body text.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt12",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 861.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 12. Hand lettering: plain letters only, at the finish stage, and only when the request asks for words.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
+    },
+    {
+      "id": "pt13",
+      "kind": "text",
+      "x": 1800.0,
+      "y": 922.0,
+      "w": 380.0,
+      "h": 56.0,
+      "label": "Pin 13. Composition: one focal point, drawing spans 60–90% of the page, margin 40–80 units.",
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "font_size": 13.0,
+        "align": "left",
+        "text_color": "#343a40"
+      },
+      "author": "ai"
     }
-  ]
+  ],
+  "embed_assets": true
 }
