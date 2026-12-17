@@ -781,7 +781,7 @@ pub(super) fn resume_call(s: &Service, args: &Value, client: &str) -> Result<Val
     let mut outcome = {
         let mut host = drawing_host(&open.folder, &open.draft.assets);
         host.files = true;
-        let mut calls = WithServices::new(&mut host, s, client);
+        let mut calls = WithServices::for_drawing(&mut host, s, client, &drawing);
         script::run_budgeted(&mut open.draft, "", &context, &mut calls, &budget, None)
     };
     outcome.active_ms += parked.active_ms;

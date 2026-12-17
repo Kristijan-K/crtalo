@@ -120,6 +120,7 @@ pub(super) fn call(
         "handoff" => handoff(progress, draft, host, args),
         "validate" => validate(draft, host, args),
         "help" => help(args),
+        "documents" => super::documents::call(progress, draft, host, args),
         other if other.starts_with("merge.") => {
             super::merge_calls::call(progress, draft, host, other, args)
         }
@@ -606,6 +607,18 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
         }
         "templates.delete" => {
             "Deletes a user template folder. Refuses built-in templates and any template currently held by an active job or editor."
+        }
+        "documents.inspect" => {
+            "Admits a file from the service's import folder for a drawing and starts its probe on a worker. Answers the ticket, its state and expiry; poll it with crtalo.documents.status."
+        }
+        "documents.status" => {
+            "A document import ticket's state; once probed, a page of its units (1-based ordinals, up to 100) with capabilities and issues; once ready, its plan id."
+        }
+        "documents.prepare" => {
+            "Freezes the conversion of the selected units (1-based source ordinals) of a probed import for canvas.documents. Runs on a worker; poll status until ready for the plan id."
+        }
+        "documents.discard" => {
+            "Releases a document import ticket and its plans. Idempotent; answers {discarded: true} even for an unknown ticket."
         }
         "recipes.get" => "One saved script recipe: its parameters and its program.",
         "recipes.delete" => "Deletes one saved script recipe.",

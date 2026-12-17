@@ -26533,7 +26533,8 @@ var TOOLS = [
   "handoff",
   "help",
   "validate",
-  "applyFixes"
+  "applyFixes",
+  "documents"
 ];
 var SERVICES = [
   "open",
@@ -26559,6 +26560,10 @@ var SERVICES = [
   "templates.create",
   "templates.open",
   "templates.delete",
+  "documents.inspect",
+  "documents.status",
+  "documents.prepare",
+  "documents.discard",
   "workspace.begin",
   "workspace.commit",
   "workspace.discard",

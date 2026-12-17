@@ -174,6 +174,9 @@ mod tests {
             "templates.create",
             "templates.open",
             "templates.delete",
+            "documents.inspect",
+            "documents.prepare",
+            "documents.discard",
         ] {
             let message = refusal(name, false).unwrap_or_else(|| panic!("{name} allowed"));
             assert!(message.contains("own script call without id"), "{message}");
@@ -187,6 +190,7 @@ mod tests {
             "style",
             "styles.list",
             "templates.list",
+            "documents.status",
         ] {
             assert!(refusal(name, false).is_none(), "{name}");
         }
