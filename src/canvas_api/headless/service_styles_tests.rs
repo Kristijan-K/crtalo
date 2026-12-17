@@ -1,7 +1,10 @@
 //! Service-level tests of the styles functions (docs/next/styles.md section 4): \`crtalo.styles.list\`, \`crtalo.style\`,
 //! \`crtalo.styles.compile\` and the \`style\` argument of \`crtalo.open\`, each run as a real program on both engines.
 use super::super::{Service, tool_call};
+use super::export_orch::ServiceHost;
+use super::persistence::{asset_dir, export_dir, location};
 use super::service_styles::{Agent, compile_with, is_running};
+use crate::canvas_api::render;
 use crate::canvas_api::script;
 use crate::scene::{Document, Element, MarkdownData};
 use crate::styles;
@@ -391,4 +394,142 @@ fn ai_false_starts_no_pass() {
     let info = listed(&slug);
     assert_eq!(info.by.as_deref(), Some("rules"));
     assert!(info.error.is_none());
+}
+
+#[test]
+fn a_style_board_is_drawn_saved_exported_and_compiled_from_a_chat() {
+    let folder = styles::test_folder("service-board");
+    let s = service_in(&folder.dir.join("service"));
+    on_each_engine(|engine| {
+        let created = value_of(
+            &s,
+            &format!("return crtalo.styles.create({{name: 'Board {engine}'}})"),
+        );
+        let slug = created["slug"].as_str().unwrap().to_owned();
+        let id = created["id"].as_str().unwrap().to_owned();
+        assert_eq!(created["name"], format!("Board {engine}"), "{engine}");
+        assert!(
+            created["next"]
+                .as_str()
+                .unwrap()
+                .contains("crtalo.styles.compile"),
+            "{engine}: {created}"
+        );
+        let board = std::path::PathBuf::from(created["board"].as_str().unwrap());
+        assert_eq!(board, styles::board_file(&slug), "{engine}");
+        assert!(board.is_file(), "{engine}: the board file is written");
+        // A drawing run on the new drawing: its edit is saved to the style's board file.
+        let (drawn, error) = script(
+            &s,
+            json!({"id": id, "revision": created["revision"],
+                "code": "canvas.pins({pins: [{at: [200, 240], note: 'Hatch with a 0.4 pen'}]}); return 'drawn'"}),
+        );
+        assert!(!error && drawn["ok"] == true, "{engine}: {drawn}");
+        let saved = fs::read_to_string(&board).unwrap();
+        assert!(
+            saved.contains("Hatch with a 0.4 pen"),
+            "{engine}: the drawing run saves to the board file"
+        );
+        // The export folder is the style's own. The service renders through the app binary, which unit tests cannot
+        // start, so the export's path is checked on the host every export uses (as project_tests does for projects).
+        let dir = folder.dir.join("service").join(&id);
+        let host = ServiceHost {
+            local: render::LocalHost::new(dir.clone(), asset_dir(&dir), &[]),
+            dir: dir.clone(),
+            exports: export_dir(&dir),
+            location: location(&dir),
+            crop: "drawing".into(),
+            scope: "everything".into(),
+            only: Vec::new(),
+        };
+        let path = host.export_path("drawing", "png");
+        assert_eq!(
+            path,
+            styles::exports_of(&slug).join(format!("{slug}-drawing-001.png")),
+            "{engine}"
+        );
+        assert!(
+            styles::exports_of(&slug).is_dir(),
+            "{engine}: made with the style"
+        );
+        let relative = host.location.as_ref().and_then(|l| l.relative(&path));
+        assert_eq!(
+            relative, None,
+            "{engine}: a style has no project-relative path"
+        );
+        // Compiling reads the board as the drawing run saved it.
+        let compiled = value_of(
+            &s,
+            &format!("return crtalo.styles.compile({{slug: '{slug}', ai: false}})"),
+        );
+        assert_eq!(compiled["by"], "rules", "{engine}");
+        let markdown = value_of(&s, &format!("return crtalo.style('{slug}').markdown"));
+        assert!(
+            markdown.as_str().unwrap().contains("Hatch with a 0.4 pen"),
+            "{engine}: {markdown}"
+        );
+    });
+}
+
+#[test]
+fn styles_open_refuses_default_and_reopens_a_style_as_the_same_drawing() {
+    let folder = styles::test_folder("service-board-open");
+    let s = service_in(&folder.dir.join("service"));
+    on_each_engine(|engine| {
+        let refused = failed(&s, "return crtalo.styles.open({slug: 'default'})");
+        assert!(
+            refused.contains("Default can't be edited; crtalo.styles.create({name, from:'default'}) makes a copy."),
+            "{engine}: {refused}"
+        );
+        let copied = value_of(
+            &s,
+            &format!("return crtalo.styles.create({{name: 'Copy {engine}', from: 'default'}})"),
+        );
+        let slug = copied["slug"].as_str().unwrap().to_owned();
+        let first = value_of(
+            &s,
+            &format!("return crtalo.styles.open({{slug: '{slug}'}})"),
+        );
+        let again = value_of(
+            &s,
+            &format!("return crtalo.styles.open({{slug: '{slug}'}})"),
+        );
+        assert_eq!(
+            first["id"], copied["id"],
+            "{engine}: the open drawing is the one made"
+        );
+        assert_eq!(again["id"], first["id"], "{engine}: no duplicate drawing");
+        assert_eq!(first["slug"], slug.as_str(), "{engine}");
+        let unknown = failed(&s, "return crtalo.styles.open({slug: 'nope'})");
+        assert!(unknown.contains("No style 'nope'"), "{engine}: {unknown}");
+    });
+}
+
+#[test]
+fn styles_create_and_open_are_refused_inside_a_drawing_run() {
+    let folder = styles::test_folder("service-board-refused");
+    let s = service_in(&folder.dir.join("service"));
+    on_each_engine(|engine| {
+        let opened = value_of(
+            &s,
+            "return crtalo.open({title: 'Refused', size: [800, 600]})",
+        );
+        let (id, revision) = (opened["id"].clone(), opened["revision"].clone());
+        for code in [
+            "return crtalo.styles.create({name: 'Refused'})",
+            "return crtalo.styles.open({slug: 'refused'})",
+        ] {
+            let (refused, error) =
+                script(&s, json!({"id": id, "revision": revision, "code": code}));
+            assert!(error, "{engine}: {code} should be refused: {refused}");
+            assert!(
+                refused.to_string().contains("without id"),
+                "{engine}: {refused}"
+            );
+        }
+        assert!(
+            styles::list().iter().all(|style| style.slug != "refused"),
+            "{engine}: a refused create makes no style"
+        );
+    });
 }

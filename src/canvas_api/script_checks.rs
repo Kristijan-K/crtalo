@@ -586,6 +586,12 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
         "styles.compile" => {
             "Compiles a person's style board into its style.md (the rules pass, and the AI pass when a service agent is set). Refuses default."
         }
+        "styles.create" => {
+            "Makes a style from the starter board, or from a copy of `from` ('default' or another style's slug), and opens its board as a drawing to draw on. Answers the drawing's id and revision, with the slug, the board path and the next step. Export the board as PNG and show it; compile after the person approves."
+        }
+        "styles.open" => {
+            "Opens an existing style's board as a drawing to edit, with the same answer as crtalo.styles.create. Refuses default: crtalo.styles.create({name, from: 'default'}) makes a copy."
+        }
         "recipes.get" => "One saved script recipe: its parameters and its program.",
         "recipes.delete" => "Deletes one saved script recipe.",
         "recipes.run" => "Starts a saved script recipe as a background job on a drawing.",

@@ -16,6 +16,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Styles mode in the command palette.** A fourth mode after Templates, with **New style…**, Enter to ask with a style, Alt+E to edit its board, Alt+D to duplicate it and Alt+Delete to delete a person's style.
 - **Style picker in Ask AI.** The prompt lists Default and your styles. The chosen style is named in the prompt, and the agent reads it before drawing.
 - **Style functions for agents.** `crtalo.styles.list`, `crtalo.style` (also in drawing runs), `crtalo.styles.compile`, and `crtalo.open({style})`, whose answer names the style and the call that reads it.
+- **Making a style over MCP.** `crtalo.styles.create({name, from})` makes a style and opens its board as a drawing to draw on, and `crtalo.styles.open({slug})` reopens a person's board. The board's exports go to the style's `export` folder, and the crtalo skill's `styles.md` walks an agent through draw, export, approval and compile.
 - **Tutorial card "Make your own style"** in AI & regions.
 
 ### Changed

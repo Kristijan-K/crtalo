@@ -1,13 +1,108 @@
-//! Styles in the headless service (docs/next/styles.md section 4): `crtalo.styles.compile`. The store and the rules
-//! pass are in styles.rs and styles/rules.rs; this module checks the arguments, answers, and starts the AI pass
-//! (docs/next/styles.md 3.2) in a background thread. The AI pass runs on the service's AI client, as prompt_document does.
+//! Styles in the headless service (docs/next/styles.md section 4): `crtalo.styles.create`, `crtalo.styles.open` and
+//! `crtalo.styles.compile`. The store and the rules pass are in styles.rs and styles/rules.rs; this module checks the
+//! arguments, answers, and starts the AI pass (docs/next/styles.md 3.2) in a background thread. The AI pass runs on the
+//! service's AI client, as prompt_document does. A style board opens as an ordinary headless drawing whose location is
+//! the style's own folder (project::Location with `style`), so its edits save to its board file and its exports go to
+//! its `export` folder.
 use super::super::Service;
+use super::dispatch::session;
+use super::lifecycle;
+use super::persistence::result;
 use crate::ai;
+use crate::canvas_api::project;
+use crate::canvas_api::registry::SessionKind;
+use crate::canvas_api::script_service;
 use crate::scene::Document;
 use crate::styles;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
+
+/// What a chat is told after a style board opens: how it draws, exports and compiles.
+const NEXT: &str = "Draw the board with canvas.* in drawing runs, export it with crtalo.export({id, format:'png'}) and show it; after the person approves, crtalo.styles.compile({slug})";
+
+const CREATE_USAGE: &str = "crtalo.styles.create takes {name, from}: crtalo.styles.create({name: 'Ink'}) or crtalo.styles.create({name: 'Ink', from: 'default'})";
+const OPEN_USAGE: &str = "crtalo.styles.open takes {slug}: crtalo.styles.open({slug: 'ink'})";
+
+/// `crtalo.styles.create({name, from})`: makes a style folder with its board (the starter board, or a copy of
+/// `from`: 'default' or another style's slug), then opens the board as a drawing in draw mode.
+pub(super) fn create(s: &Service, args: &Value, client: &str) -> Result<Value, String> {
+    let map = args.as_object().ok_or(CREATE_USAGE)?;
+    if let Some(key) = map.keys().find(|key| *key != "name" && *key != "from") {
+        return Err(format!(
+            "crtalo.styles.create does not take {key}: it takes {{name, from}}"
+        ));
+    }
+    let name = map
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or(CREATE_USAGE)?;
+    let from = match map.get("from") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(slug)) => Some(slug.as_str()),
+        Some(_) => {
+            return Err(
+                "from is the slug of a style, as text: 'default' or another style's slug".into(),
+            );
+        }
+    };
+    let (slug, _board) = styles::create(name, from)?;
+    open_board(s, &slug, client)
+}
+
+/// `crtalo.styles.open({slug})`: opens a person's style board for editing, the same drawing as `create` answers.
+/// The built-in default cannot be edited: it can be copied.
+pub(super) fn open(s: &Service, args: &Value, client: &str) -> Result<Value, String> {
+    let slug = args
+        .as_object()
+        .filter(|map| map.keys().all(|key| key == "slug"))
+        .and_then(|map| map.get("slug"))
+        .and_then(Value::as_str)
+        .ok_or(OPEN_USAGE)?;
+    if slug == styles::DEFAULT {
+        return Err(
+            "Default can't be edited; crtalo.styles.create({name, from:'default'}) makes a copy."
+                .into(),
+        );
+    }
+    open_board(s, slug, client)
+}
+
+/// Opens a style's board as a headless drawing: the job that records the board's location (made once; a second open
+/// finds it), then the ordinary open by id, so the answer and the lock are the drawing's own. The answer adds the
+/// slug, name, board path and the next step.
+fn open_board(s: &Service, slug: &str, client: &str) -> Result<Value, String> {
+    styles::board_path(slug)?;
+    styles::make_exports(slug)?;
+    let name = styles::name_of(slug)?;
+    let wanted = project::Location {
+        folder: styles::folder_of(slug),
+        name: slug.to_owned(),
+        style: Some(slug.to_owned()),
+    };
+    // A new job for the board is claimed under the catalogue lock, as a project file's is: two opens must not make two.
+    let id = {
+        let _catalogue = s
+            .catalogue_lock
+            .lock()
+            .map_err(|_| "Drawing unavailable".to_owned())?;
+        lifecycle::job_with_location(s, &wanted)
+            .map_or_else(|| lifecycle::adopt_location(s, &wanted), Ok)?
+    };
+    let mut answer = script_service::payload(result(session(
+        s,
+        SessionKind::Open,
+        &json!({"id": id}),
+        client,
+    )))?;
+    if let Some(map) = answer.as_object_mut() {
+        map.insert("slug".into(), json!(slug));
+        map.insert("name".into(), json!(name));
+        map.insert("board".into(), json!(styles::board_file(slug)));
+        map.insert("next".into(), json!(NEXT));
+    }
+    Ok(answer)
+}
 
 /// What the AI pass asks the agent: the board as the document and the prompt. It returns the board with the agent's
 /// patch applied. The service passes the configured agent; tests pass a fake.

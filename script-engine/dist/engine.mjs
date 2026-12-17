@@ -26552,6 +26552,8 @@ var SERVICES = [
   "style",
   "styles.list",
   "styles.compile",
+  "styles.create",
+  "styles.open",
   "workspace.begin",
   "workspace.commit",
   "workspace.discard",
