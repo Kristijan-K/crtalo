@@ -32,6 +32,11 @@ pub mod publish;
 pub mod registry;
 pub mod types;
 
+// Format readers. They are not registered with the F00 adapter registry yet; wiring them to
+// the shared lowering and planning stages remains the next integration step.
+pub mod pptx;
+pub mod xlsx;
+
 // Isolated render host (R10): killable helper RPC, capabilities and unavailable-backend fallback.
 // Nothing outside its own tests calls the host until the lead wires the helper entry and the
 // readers land (R10 -> P13/D20).

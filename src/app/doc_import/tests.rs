@@ -7,7 +7,7 @@ use std::sync::Arc;
 use rune::TextEdit;
 
 use super::bridge::{
-    Cancel, Fault, Mode, SourceToken, StyleChoice, UNAVAILABLE_REASON, default_backend,
+    Cancel, Fault, Mode, SourceToken, StagedAsset, StyleChoice, UNAVAILABLE_REASON, default_backend,
 };
 use super::controller::{DocImport, Phase, UnitStatus, parse_ranges};
 use super::events::{Event, JobId, Kind};
@@ -515,4 +515,171 @@ fn the_palette_offers_import_and_explains_when_this_build_cannot_run_it() {
     assert!(availability(&ready, &action).is_ok());
     unavailable.doc_import.backend = ready.doc_import.backend.clone();
     assert!(availability(&unavailable, &action).is_ok());
+}
+
+fn temp_dir(label: &str) -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "crtalo-doc-import-{label}-{}",
+        uuid::Uuid::new_v4().simple()
+    ))
+}
+
+/// One valid PNG staged in `dir`, named by its content address.
+fn staged_png(dir: &std::path::Path, label: &str, side: u32) -> (StagedAsset, Vec<u8>) {
+    let bytes = crate::canvas_api::testing::png(side, side.max(8));
+    let (extension, _) = crate::assets::sniff(&bytes).unwrap();
+    let name = crate::assets::name_for(&bytes, extension);
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join(format!(
+        "{label}-{}.{extension}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::write(&path, &bytes).unwrap();
+    (StagedAsset { name, path }, bytes)
+}
+
+fn window_with_asset(asset: StagedAsset, asset_folder: &std::path::Path) -> AppState {
+    let mut s = state();
+    s.assets = crate::assets::Assets::at(asset_folder.to_path_buf());
+    s.doc_import.backend = Arc::new(FakeBackend {
+        asset: Some(asset),
+        ..FakeBackend::ready()
+    });
+    s
+}
+
+#[test]
+fn assets_are_staged_privately_until_apply_then_installed_in_the_asset_folder() {
+    let stage_dir = temp_dir("stage-ok");
+    let asset_dir = temp_dir("assets-ok");
+    let (asset, bytes) = staged_png(&stage_dir, "picture", 24);
+    let mut s = window_with_asset(asset.clone(), &asset_dir);
+    open(&mut s);
+    convert(&mut s);
+    let before = s.store.document.clone();
+    assert!(
+        !asset_dir.join(&asset.name).exists(),
+        "nothing is written before Apply"
+    );
+    assert_eq!(s.store.document, before);
+    assert_eq!(s.doc_import.apply_blocker(), None);
+
+    assert!(s.doc_import_apply());
+    assert!(s.modal == Modal::None);
+    let installed = asset_dir.join(&asset.name);
+    assert_eq!(std::fs::read(&installed).unwrap(), bytes);
+    assert!(
+        s.store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.kind == "image" && e.image.as_ref().is_some_and(|i| i.asset == asset.name))
+    );
+    assert!(
+        crate::assets::missing_in(&s.store.document, std::slice::from_ref(&asset_dir)).is_empty()
+    );
+    // Undo removes the elements; the content-addressed file stays because undo/redo may need it.
+    s.undo(false);
+    assert_eq!(s.store.document, before);
+    assert!(installed.exists());
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    let _ = std::fs::remove_dir_all(&asset_dir);
+}
+
+#[test]
+fn unsafe_or_mismatched_staged_asset_names_are_refused_before_any_write() {
+    let stage_dir = temp_dir("stage-bad-name");
+    let asset_dir = temp_dir("assets-bad-name");
+    let (mut asset, _) = staged_png(&stage_dir, "picture", 24);
+    asset.name = "../escape.png".into();
+    let mut s = window_with_asset(asset.clone(), &asset_dir);
+    open(&mut s);
+    convert(&mut s);
+    let before = s.store.document.clone();
+    assert!(!s.doc_import_apply());
+    assert_eq!(s.store.document, before);
+    assert_eq!(s.modal, Modal::DocImport);
+    let notice = s.doc_import.notice.clone().unwrap();
+    assert!(
+        notice.contains("content address") || notice.contains("Invalid geometry"),
+        "{notice}"
+    );
+    assert!(!asset_dir.parent().unwrap().join("escape.png").exists());
+    assert!(!asset_dir.join("../escape.png").exists());
+
+    let (mut mismatch, _) = staged_png(&stage_dir, "actual", 24);
+    let (other, _) = staged_png(&stage_dir, "other", 32);
+    mismatch.name = other.name;
+    let mut s = window_with_asset(mismatch, &asset_dir);
+    open(&mut s);
+    convert(&mut s);
+    let before = s.store.document.clone();
+    assert!(!s.doc_import_apply());
+    assert_eq!(s.store.document, before);
+    assert!(
+        s.doc_import
+            .notice
+            .as_deref()
+            .unwrap()
+            .contains("does not match its content name")
+    );
+    assert!(std::fs::read_dir(&asset_dir).map_or(true, |mut d| d.next().is_none()));
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    let _ = std::fs::remove_dir_all(&asset_dir);
+}
+
+#[test]
+fn an_existing_file_with_different_bytes_is_never_overwritten() {
+    let stage_dir = temp_dir("stage-conflict");
+    let asset_dir = temp_dir("assets-conflict");
+    let (asset, _) = staged_png(&stage_dir, "picture", 24);
+    std::fs::create_dir_all(&asset_dir).unwrap();
+    let existing = asset_dir.join(&asset.name);
+    std::fs::write(&existing, b"tampered bytes").unwrap();
+    let mut s = window_with_asset(asset.clone(), &asset_dir);
+    open(&mut s);
+    convert(&mut s);
+    let before = s.store.document.clone();
+    assert!(!s.doc_import_apply());
+    assert_eq!(s.store.document, before);
+    assert_eq!(std::fs::read(&existing).unwrap(), b"tampered bytes");
+    assert!(
+        s.doc_import
+            .notice
+            .as_deref()
+            .unwrap()
+            .contains("already exists")
+    );
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    let _ = std::fs::remove_dir_all(&asset_dir);
+}
+
+#[test]
+fn a_refused_commit_rolls_back_the_asset_it_just_installed() {
+    let stage_dir = temp_dir("stage-refused");
+    let asset_dir = temp_dir("assets-refused");
+    let (asset, _) = staged_png(&stage_dir, "picture", 24);
+    let mut s = window_with_asset(asset.clone(), &asset_dir);
+    open(&mut s);
+    convert(&mut s);
+    let before = s.store.document.clone();
+    // A version preview makes commit refuse before the store changes.
+    s.versions.preview = Some((temp_dir("preview").join("v.json"), before.clone()));
+    assert!(!s.doc_import_apply());
+    assert_eq!(s.store.document, before);
+    assert_eq!(s.modal, Modal::DocImport);
+    assert_eq!(s.doc_import.phase, Phase::Review);
+    assert!(
+        !asset_dir.join(&asset.name).exists(),
+        "the newly installed file was rolled back"
+    );
+    assert!(
+        s.doc_import
+            .notice
+            .as_deref()
+            .unwrap()
+            .contains("version preview")
+    );
+    let _ = std::fs::remove_dir_all(&stage_dir);
+    let _ = std::fs::remove_dir_all(&asset_dir);
 }

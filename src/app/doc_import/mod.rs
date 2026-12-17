@@ -4,6 +4,7 @@
 //!
 //! The backend is reached only through `bridge::ImportBackend`. This build ships the refusing backend,
 //! so the window says what is missing instead of pretending to import.
+pub mod backend;
 pub mod bridge;
 pub mod controller;
 pub mod events;
@@ -128,6 +129,23 @@ impl AppState {
             }
             Phase::Closed | Phase::Applying => {}
         }
+    }
+
+    /// A single document file pasted from the clipboard opens the Import window when a backend is
+    /// available. Returns whether the paste was taken; without a backend the clipboard falls back
+    /// to the named diagnostic in `paste_files`.
+    pub(crate) fn route_pasted_document(&mut self, files: &[PathBuf]) -> bool {
+        let Some(path) = super::paste_route::sole_document(files) else {
+            return false;
+        };
+        if self.gesture.is_some()
+            || self.modal != Modal::None
+            || !self.doc_import.backend.available()
+        {
+            return false;
+        }
+        self.doc_import_begin(path.to_path_buf());
+        true
     }
 
     /// A single dropped document of a supported kind opens the window; anything else is left to the

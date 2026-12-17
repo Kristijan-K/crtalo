@@ -8,12 +8,16 @@
 //!
 //! Before the commit, Apply checks that the drawing still has the revision the review was planned
 //! against. A changed drawing needs a replan, never a silent merge.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::Read;
+use std::path::Path;
 
-use super::bridge::{Additions, Mode, UnitInfo};
+use super::bridge::{Additions, Mode, StagedAsset, UnitInfo};
 use super::controller::{Arrange, Phase};
 use crate::app::AppState;
-use crate::scene::Document;
+use crate::assets;
+use crate::scene::{Document, valid_asset};
 
 /// Gap between placed units, in world units.
 pub const GAP: f32 = 80.0;
@@ -75,6 +79,165 @@ pub fn offsets(
             ]
         })
         .collect()
+}
+
+/// Largest total of images one import may install, in bytes (§8.2 / assets budget).
+const MAX_STAGED_TOTAL: u64 = 256 * 1024 * 1024;
+
+/// One staged image read and checked before any asset folder is touched.
+#[derive(Debug)]
+struct CheckedAsset {
+    name: String,
+    bytes: Vec<u8>,
+}
+
+/// Reads one staged image file safely: the name must be a content address, the path a bounded
+/// regular file (never a link), and the bytes must match the name.
+fn read_staged_asset(asset: &StagedAsset) -> Result<CheckedAsset, String> {
+    if !valid_asset(&asset.name) {
+        return Err("The import has an image name that is not a content address".into());
+    }
+    let meta = fs::symlink_metadata(&asset.path)
+        .map_err(|_| "A staged image file is missing".to_string())?;
+    if !meta.is_file() {
+        return Err("A staged image is not a regular file".into());
+    }
+    if meta.len() > assets::MAX_BYTES {
+        return Err("A staged image is too large".into());
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(0o400000); // O_NOFOLLOW
+    }
+    let file = options
+        .open(&asset.path)
+        .map_err(|_| "A staged image cannot be read".to_string())?;
+    let meta = file
+        .metadata()
+        .map_err(|_| "A staged image cannot be read".to_string())?;
+    if !meta.is_file() || meta.len() > assets::MAX_BYTES {
+        return Err("A staged image is not a regular file or is too large".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(assets::MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "A staged image cannot be read".to_string())?;
+    if bytes.len() as u64 > assets::MAX_BYTES {
+        return Err("A staged image is too large".into());
+    }
+    let (extension, _) =
+        assets::sniff(&bytes).map_err(|e| format!("A staged image is not a valid picture: {e}"))?;
+    let expected = assets::name_for(&bytes, extension);
+    if expected != asset.name {
+        return Err("A staged image does not match its content name".into());
+    }
+    Ok(CheckedAsset {
+        name: expected,
+        bytes,
+    })
+}
+
+/// Checks only the staged images the additions actually reference, before any asset folder write.
+/// Images already present in the drawing's asset store are left alone; a referenced new image
+/// that the backend did not stage is refused rather than committed broken.
+fn checked_assets_for_apply(
+    additions: &[&Additions],
+    store: &assets::Assets,
+) -> Result<Vec<CheckedAsset>, String> {
+    let mut needed = Vec::new();
+    let mut seen = HashSet::new();
+    for additions in additions {
+        for element in &additions.elements {
+            if let Some(image) = &element.image
+                && seen.insert(image.asset.clone())
+            {
+                needed.push(image.asset.clone());
+            }
+        }
+    }
+    let mut staged: HashMap<&str, &StagedAsset> = HashMap::new();
+    for additions in additions {
+        for asset in &additions.assets {
+            staged.entry(asset.name.as_str()).or_insert(asset);
+        }
+    }
+    let mut checked = Vec::new();
+    let mut total = 0u64;
+    for name in needed {
+        if let Some(asset) = staged.get(name.as_str()) {
+            let item = read_staged_asset(asset)?;
+            total = total
+                .checked_add(item.bytes.len() as u64)
+                .ok_or_else(|| "The import's images are too large".to_string())?;
+            if total > MAX_STAGED_TOTAL {
+                return Err("The import's images are larger than 256 MiB".into());
+            }
+            checked.push(item);
+        } else if store.load(&name).is_err() {
+            return Err(format!("The import is missing the image {name}"));
+        }
+    }
+    Ok(checked)
+}
+
+/// Removes files this Apply just created in its private asset folder. Never called for the shared
+/// embedded folder, where an unreferenced file is deferred to GC instead.
+fn remove_created(folder: &Path, created: &[String], keep: impl Fn(&str) -> bool) {
+    if folder == assets::embedded_folder() {
+        return;
+    }
+    for name in created.iter().rev() {
+        if !keep(name) && valid_asset(name) {
+            let _ = fs::remove_file(folder.join(name));
+        }
+    }
+}
+
+/// Installs checked staged images into the drawing's asset store. Existing identical content is
+/// accepted untouched; an existing file with different content is refused, never overwritten.
+fn install_checked(
+    store: &assets::Assets,
+    checked: &[CheckedAsset],
+) -> Result<Vec<String>, String> {
+    let folder = store.folder().to_path_buf();
+    let mut created = Vec::new();
+    for asset in checked {
+        match assets::load_from(std::slice::from_ref(&folder), &asset.name) {
+            Ok(existing) => {
+                if existing == asset.bytes {
+                    continue;
+                }
+                remove_created(&folder, &created, |_| false);
+                return Err(format!(
+                    "An image named {} already exists with different content",
+                    asset.name
+                ));
+            }
+            Err(error) if error == "The image file is missing" => {}
+            Err(error) => {
+                remove_created(&folder, &created, |_| false);
+                return Err(format!(
+                    "An image named {} already exists or cannot be read: {error}",
+                    asset.name
+                ));
+            }
+        }
+        match store.add_bytes(&asset.bytes) {
+            Ok(added) if added.name == asset.name => created.push(asset.name.clone()),
+            Ok(_) => {
+                remove_created(&folder, &created, |_| false);
+                return Err("An imported image was stored under a different name".into());
+            }
+            Err(error) => {
+                remove_created(&folder, &created, |_| false);
+                return Err(format!("Cannot save an imported image: {error}"));
+            }
+        }
+    }
+    Ok(created)
 }
 
 /// The drawing with each part's elements appended in order, shifted by that part's offset. Refuses a
@@ -144,6 +307,22 @@ impl AppState {
                 return false;
             }
         };
+        let additions: Vec<&Additions> = parts.iter().map(|(a, _)| *a).collect();
+        let checked = match checked_assets_for_apply(&additions, &self.assets) {
+            Ok(checked) => checked,
+            Err(message) => {
+                self.doc_import.notice = Some(message);
+                return false;
+            }
+        };
+        let asset_folder = self.assets.folder().to_path_buf();
+        let created = match install_checked(&self.assets, &checked) {
+            Ok(created) => created,
+            Err(message) => {
+                self.doc_import.notice = Some(message);
+                return false;
+            }
+        };
         let elements: usize = parts.iter().map(|(a, _)| a.elements.len()).sum();
         let units = chosen.len();
         let noun = self
@@ -172,6 +351,11 @@ impl AppState {
             self.close_doc_import_after_apply();
             true
         } else {
+            let live: HashSet<&str> = std::iter::once(&self.store.document)
+                .chain(self.store.history())
+                .flat_map(assets::referenced)
+                .collect();
+            remove_created(&asset_folder, &created, |name| live.contains(name));
             let reason = self.error.clone().unwrap_or_else(|| self.status.clone());
             self.doc_import.apply_refused(reason);
             false
@@ -203,6 +387,87 @@ mod tests {
             assets: Vec::new(),
             issues: Vec::new(),
         }
+    }
+
+    #[test]
+    fn staged_asset_checks_refuse_unsafe_names_and_non_regular_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-staged-asset-check-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let bytes = crate::canvas_api::testing::png(8, 8);
+        let actual = dir.join("picture.png");
+        fs::write(&actual, &bytes).unwrap();
+        let valid_name = assets::name_for(&bytes, "png");
+
+        let unsafe_name = StagedAsset {
+            name: "../escape.png".into(),
+            path: actual.clone(),
+        };
+        assert!(
+            read_staged_asset(&unsafe_name)
+                .unwrap_err()
+                .contains("content address")
+        );
+        let wrong_name = StagedAsset {
+            name: assets::name_for(b"other bytes", "png"),
+            path: actual.clone(),
+        };
+        assert!(
+            read_staged_asset(&wrong_name)
+                .unwrap_err()
+                .contains("does not match its content name")
+        );
+        let folder = StagedAsset {
+            name: valid_name.clone(),
+            path: dir.clone(),
+        };
+        assert!(
+            read_staged_asset(&folder)
+                .unwrap_err()
+                .contains("not a regular file")
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::symlink;
+            let link = dir.join("link.png");
+            symlink(&actual, &link).unwrap();
+            let staged_link = StagedAsset {
+                name: valid_name.clone(),
+                path: link,
+            };
+            assert!(
+                read_staged_asset(&staged_link)
+                    .unwrap_err()
+                    .contains("not a regular file")
+            );
+        }
+        let checked = read_staged_asset(&StagedAsset {
+            name: valid_name,
+            path: actual,
+        })
+        .unwrap();
+        assert_eq!(checked.bytes, bytes);
+
+        // A staged file that no element references is not installed or even read.
+        let unreferenced = StagedAsset {
+            name: "../unused.png".into(),
+            path: dir.join("missing.png"),
+        };
+        let plain = Additions {
+            unit: "u".into(),
+            elements: vec![rect("r", 0.0, 0.0)],
+            assets: vec![unreferenced],
+            issues: Vec::new(),
+        };
+        let store = assets::Assets::at(dir.join("assets"));
+        assert!(
+            checked_assets_for_apply(&[&plain], &store)
+                .unwrap()
+                .is_empty()
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

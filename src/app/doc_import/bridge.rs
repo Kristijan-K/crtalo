@@ -280,9 +280,15 @@ impl ImportBackend for NoBackend {
     }
 }
 
-/// The backend a fresh window uses until integration installs a real one.
+/// The backend a fresh window uses. When the format modules are registered with the core, this is
+/// the real bridge; until then it stays the refusing backend so no entry point promises an import
+/// the build cannot carry out.
 pub fn default_backend() -> Arc<dyn ImportBackend> {
-    Arc::new(NoBackend)
+    if super::backend::formats_available() {
+        Arc::new(super::backend::RealBackend::new())
+    } else {
+        Arc::new(NoBackend)
+    }
 }
 
 #[cfg(test)]

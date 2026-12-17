@@ -7,9 +7,9 @@ use std::sync::Mutex;
 
 use crate::app::doc_import::bridge::{
     Additions, Cancel, ConvertOptions, Fault, ImportBackend, Issue, Mode, Probe, RedrawOptions,
-    Severity, SourceFormat, SourceToken, UnitInfo, UnitKind,
+    Severity, SourceFormat, SourceToken, StagedAsset, UnitInfo, UnitKind,
 };
-use crate::scene::Element;
+use crate::scene::{Element, ImageData};
 
 /// The units the fake probe reports, in source order. The third is hidden.
 pub fn units() -> Vec<UnitInfo> {
@@ -43,6 +43,8 @@ pub struct FakeBackend {
     pub probe_error: Option<String>,
     /// When set, the backend says it is not available in this build.
     pub unavailable: bool,
+    /// When set, each unit carries an image element that uses this staged asset.
+    pub asset: Option<StagedAsset>,
     /// Whether AI redraw is offered.
     pub redraw: bool,
     /// The conversions run, in order, as "key:mode:scenes:notes".
@@ -85,6 +87,19 @@ fn elements_for(key: &str, prefix: &str, options: ConvertOptions) -> Vec<Element
         out.push(scene);
     }
     out
+}
+
+fn image_for(key: &str, prefix: &str, asset: &StagedAsset) -> Element {
+    let mut image = Element::new("image", 80.0, 80.0);
+    image.id = format!("{prefix}{key}-image");
+    image.w = 160.0;
+    image.h = 100.0;
+    image.image = Some(ImageData {
+        asset: asset.name.clone(),
+        natural: [160.0, 100.0],
+        ..ImageData::default()
+    });
+    image
 }
 
 impl ImportBackend for FakeBackend {
@@ -154,10 +169,16 @@ impl ImportBackend for FakeBackend {
                         detail: format!("Text on {unit} cannot be read safely"),
                     });
                 }
+                let mut elements = elements_for(unit, "", options);
+                let mut assets = Vec::new();
+                if let Some(asset) = &self.asset {
+                    elements.push(image_for(unit, "", asset));
+                    assets.push(asset.clone());
+                }
                 Ok(Additions {
                     unit: unit.into(),
-                    elements: elements_for(unit, "", options),
-                    assets: Vec::new(),
+                    elements,
+                    assets,
                     issues,
                 })
             }
@@ -170,10 +191,16 @@ impl ImportBackend for FakeBackend {
                         "The agent did not finish within 180 s".into(),
                     ));
                 }
+                let mut elements = elements_for(unit, "ai-", options);
+                let mut assets = Vec::new();
+                if let Some(asset) = &self.asset {
+                    elements.push(image_for(unit, "ai-", asset));
+                    assets.push(asset.clone());
+                }
                 Ok(Additions {
                     unit: unit.into(),
-                    elements: elements_for(unit, "ai-", options),
-                    assets: Vec::new(),
+                    elements,
+                    assets,
                     issues: vec![Issue {
                         code: "ai_redrawn".into(),
                         severity: Severity::Info,

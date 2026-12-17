@@ -28,7 +28,6 @@ mod doc_import;
 mod export;
 mod file_lease;
 mod geometry;
-mod doc_import;
 mod import;
 mod ink;
 mod install;

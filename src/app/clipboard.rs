@@ -312,6 +312,14 @@ impl AppState {
                 _ => return,
             }
         }
+        // A document file opens the Import window when a backend is installed. This runs after the
+        // native payload and style checks above, so our own clipboard stays native and a style-only
+        // paste never imports, and before the foreign classifier can reach a stale window copy.
+        if matches!(intent, PasteIntent::Normal | PasteIntent::InPlace)
+            && self.route_pasted_document(content.files())
+        {
+            return;
+        }
         // The foreign routes classify every form first; the window's own copy is one of them and
         // only applies to a genuinely empty clipboard (see `paste_route::classify`).
         match intent {

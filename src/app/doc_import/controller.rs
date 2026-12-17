@@ -299,9 +299,6 @@ impl DocImport {
             {
                 return Some(issue.detail.clone());
             }
-            if !additions.assets.is_empty() {
-                return Some("Images from this document cannot be saved in this build yet".into());
-            }
         }
         None
     }

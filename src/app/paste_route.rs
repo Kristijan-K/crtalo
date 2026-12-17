@@ -1,11 +1,12 @@
 //! Which form of a paste or drop is the document. Every form the clipboard offers is looked at
 //! before any text limit applies, and the answer is one `Route`, so the caller dispatches once.
 //! The classifier is pure: it reads a `Forms` value, so the precedence table is tested without a
-//! clipboard. Document files are recognised here and routed to their own diagnostic; no document
-//! reader is enabled yet, so the route never turns a document into a fake picture or code card.
+//! clipboard. Document files are recognised here and routed to the Import window when a backend is
+//! available; without one they get the named diagnostic, so the route never turns a document into
+//! a fake picture or code card.
 use crate::import::{self, Format};
 use rune::ClipboardContent;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Document formats recognised for routing. Recognition only: no reader is enabled for them, and
 /// a preview picture that comes with one never stands in for it.
@@ -22,8 +23,8 @@ pub enum Route {
     Native,
     /// The system clipboard is genuinely empty: this window's last copy may be pasted.
     WindowCopy,
-    /// One or more document files. Dispatch is disabled: the files get a diagnostic, and any
-    /// preview picture that came with them is ignored.
+    /// One or more document files. With an import backend installed the file opens the Import
+    /// window; otherwise it gets a diagnostic. Any preview picture that came with it is ignored.
     Document,
     /// A structured HTML table, parsed from its sanitized fragment even when plain text or a
     /// picture comes beside it.
@@ -96,12 +97,22 @@ pub fn classify(forms: &Forms) -> Route {
     }
 }
 
-/// Whether a file is a document format that has no reader yet.
+/// Whether a file is a document format Smart Import routes by extension.
 pub fn is_document(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .is_some_and(|e| DOCUMENT_EXTENSIONS.contains(&e.as_str()))
+}
+
+/// The single document file to open in the Import window: one file on the clipboard whose
+/// extension is a known document format. Multiple files stay an ordinary file paste (the queue
+/// is not part of the paste route yet), and a string that merely looks like a path is never read.
+pub fn sole_document(files: &[PathBuf]) -> Option<&Path> {
+    let [path] = files else {
+        return None;
+    };
+    is_document(path).then_some(path.as_path())
 }
 
 /// Whether a format is a structured reading: a table, chart, timeline or diagram. These are not
@@ -315,5 +326,20 @@ mod tests {
         assert!(!is_document(Path::new("shot.png")));
         assert!(!is_document(Path::new("notes.md")));
         assert!(!is_document(Path::new("pptx")));
+    }
+
+    #[test]
+    fn sole_document_requires_one_known_document_file() {
+        let deck = PathBuf::from("/a/deck.pptx");
+        assert_eq!(
+            sole_document(std::slice::from_ref(&deck)),
+            Some(deck.as_path())
+        );
+        assert_eq!(
+            sole_document(&[deck.clone(), PathBuf::from("/a/more.pdf")]),
+            None
+        );
+        assert_eq!(sole_document(&[PathBuf::from("/a/shot.png")]), None);
+        assert_eq!(sole_document(&[]), None);
     }
 }

@@ -10200,6 +10200,74 @@ fn a_document_file_is_named_and_its_preview_picture_is_not_pasted() {
 }
 
 #[test]
+fn a_pasted_document_opens_the_import_window_when_a_backend_is_available() {
+    let dir = test_directory("paste-route-document-window");
+    std::fs::create_dir_all(&dir).unwrap();
+    let deck = dir.join("deck.pptx");
+    std::fs::write(&deck, b"PK\x03\x04").unwrap();
+    let mut s = state();
+    s.doc_import.backend = std::sync::Arc::new(crate::app::doc_import::fake::FakeBackend::ready());
+    // A stale window copy and a preview bitmap must not win over the document.
+    s.copied = vec![rect_at("copied", 10.0, 10.0)];
+    let mut rt = rt_for(s);
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    let image = rune::ClipboardImage::from_png(png(40)).unwrap();
+    rt.paste_content(
+        rune::ClipboardContent::new(String::new())
+            .with_image(image)
+            .with_files([deck]),
+    );
+    rt.frame(0.02);
+    rt.state.doc_import.settle();
+    rt.frame(0.02);
+    assert_eq!(rt.state.modal, Modal::DocImport);
+    assert_eq!(
+        rt.state.doc_import.phase,
+        crate::app::doc_import::Phase::Select
+    );
+    assert!(
+        rt.state.store.document.elements.is_empty(),
+        "neither the stale window copy nor the preview picture is pasted"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_native_payload_still_beats_a_document_file_on_the_clipboard() {
+    let dir = test_directory("paste-route-native-document");
+    std::fs::create_dir_all(&dir).unwrap();
+    let deck = dir.join("deck.pptx");
+    std::fs::write(&deck, b"PK\x03\x04").unwrap();
+    let element = rect_at("native", 10.0, 10.0);
+    let payload = serde_json::json!({
+        "magic": "crtalo-clipboard",
+        "version": 1,
+        "elements": [element],
+    })
+    .to_string();
+    let mut s = state();
+    s.doc_import.backend = std::sync::Arc::new(crate::app::doc_import::fake::FakeBackend::ready());
+    let mut rt = rt_for(s);
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    rt.paste_content(rune::ClipboardContent::new(payload).with_files([deck]));
+    rt.frame(0.02);
+    assert_eq!(rt.state.modal, Modal::None);
+    assert!(!rt.state.doc_import.is_open());
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.id == "native"),
+        "the native payload is pasted"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn paste_as_reads_the_requested_form_or_says_it_is_missing() {
     use crate::app::clipboard::PasteIntent;
     use crate::app::paste_route::PasteAsTarget;

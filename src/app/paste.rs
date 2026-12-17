@@ -288,9 +288,16 @@ impl AppState {
                 let copied = self.copied.clone();
                 self.paste_elements(copied, at);
             }
-            // The document's own files are reported by `paste_files`; a preview picture that
-            // came with them is not pasted in their place.
-            Route::Document | Route::Files => self.paste_files(content.files(), at),
+            // A document file opens the Import window when a backend is installed (normally done
+            // earlier in `handle_paste_content`; repeated here for direct paste_foreign callers).
+            // A preview picture that came with the file is never pasted in its place. Without a
+            // backend, `paste_files` reports the named diagnostic.
+            Route::Document => {
+                if !self.route_pasted_document(content.files()) {
+                    self.paste_files(content.files(), at);
+                }
+            }
+            Route::Files => self.paste_files(content.files(), at),
             Route::HtmlTable => {
                 let html = content.html().unwrap_or_default();
                 self.paste_html_table(html, at, tx);
@@ -710,9 +717,13 @@ impl AppState {
     /// The elements a single file becomes, at the origin; `share` is the part of the view a
     /// picture may fill.
     fn file_elements(&self, path: &Path, share: f32) -> Result<Vec<Element>, String> {
-        // Recognised so it is named, never read: no document reader is enabled yet.
+        // Recognised so it is named, never read by the picture/code paste path.
         if paste_route::is_document(path) {
-            return Err("document import is not available yet".into());
+            return Err(if self.doc_import.backend.available() {
+                "import one document at a time".into()
+            } else {
+                "document import is not available yet".into()
+            });
         }
         let extension = path
             .extension()
