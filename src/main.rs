@@ -22,6 +22,7 @@ pub mod components;
 mod connect;
 mod content;
 mod display;
+mod doc_import;
 mod export;
 mod file_lease;
 mod geometry;
