@@ -706,7 +706,7 @@ Export stills or video from the command line, no window.
 **Try switching between drawings**
 
 1. Open a drawing with **Ctrl+O** and zoom in on a detail.
-2. Click **+** to start a blank drawing. Press **I** to insert a picture into it.
+2. Press **Ctrl+N** to start a blank drawing. Press **I** to insert a picture into it.
 3. Press **Ctrl+Shift+Tab** to return to the detail at the same zoom. Press **Ctrl+Tab** to go back to the picture.
 4. Toggle **Open images** beside **File**. Use the sidebar to select a drawing even when its pill doesn't fit in the strip.
 5. On the new drawing, press **Ctrl+W**. Choose **Cancel** to keep editing, then **Ctrl+S** to save.

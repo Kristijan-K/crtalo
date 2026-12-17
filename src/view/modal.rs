@@ -473,10 +473,10 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         Modal::ConfirmDiscard => {
             let mut body = body
                 .child(small(p, "UNSAVED DRAWING"))
-                .child(title(p, "Save your drawing first?"))
+                .child(title(p, "Save before closing?"))
                 .child(small(
                     p,
-                    "Your unsaved drawing will be lost if you continue without saving.",
+                    &format!("Discarding loses unsaved changes to {}.", s.image_title(s.active_image())),
                 ));
             if let Some(error) = &s.error {
                 body = body.child(text(error.clone()).wrap().font(type_::LABEL).color(p.ink));
@@ -495,7 +495,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             .on_press(|s: &mut AppState| s.confirm_document_action(false)),
                     )
                     .child(
-                        button(p, "Save & continue", true)
+                        button(p, "Save", true)
                             .key("discard-save")
                             .on_press(|s: &mut AppState| s.confirm_document_action(true)),
                     ),

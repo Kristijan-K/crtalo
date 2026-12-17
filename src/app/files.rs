@@ -1114,7 +1114,7 @@ impl AppState {
         }
     }
 
-    /// Reads the drawing and closes the dialog. An unsaved canvas still asks first.
+    /// Reads the drawing and closes the dialog. An already-open file focuses its existing drawing.
     pub fn files_open(&mut self, path: PathBuf) {
         if let Some(compare) = self.files.as_ref().and_then(|d| d.merge_compare) {
             let started = if compare {
@@ -1126,6 +1126,11 @@ impl AppState {
                 Ok(()) => self.close_files(),
                 Err(e) => self.files_error(e),
             }
+            return;
+        }
+        if let Some(index) = self.open_image_index(&path) {
+            self.close_files();
+            self.switch_image(index);
             return;
         }
         match self.read_for_open(&path) {
@@ -1142,6 +1147,10 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        if let Some(index) = self.open_image_index(&path) {
+            self.switch_image(index);
+            return;
+        }
         match self.read_for_open(&path) {
             Ok(action) => self.request_document_action(action),
             Err(e) => self.error = Some(e),
@@ -1149,11 +1158,6 @@ impl AppState {
     }
 
     pub(super) fn read_for_open(&mut self, path: &Path) -> Result<DocumentAction, String> {
-        // Flush before reading, including when reopening the current file.
-        if let Some(p) = &self.persistence {
-            p.flush()
-                .map_err(|e| format!("Save the current drawing as a copy before switching: {e}"))?;
-        }
         match persistence::load(path) {
             Ok((document, Some(bytes))) => Ok(DocumentAction::Open {
                 path: path.to_path_buf(),

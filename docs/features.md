@@ -110,7 +110,7 @@ The replay bar has a **Draw / Slides** chip for a replay that follows scenes. Sl
 
 ## Open images
 
-**File > New**, **File > Open…** and recent drawings all keep your other drawings open in the same window. Use **+** beside the drawing pills to start another blank drawing. To put a picture *inside* the current drawing, use **Insert > Image** (**I**) instead. See [Images and annotation](#images-and-annotation).
+**File > New**, **File > Open…** and recent drawings all keep your other drawings open in the same window. Use **+** beside the drawing pills to open another file, or **Ctrl+N** to start a blank drawing. To put a picture *inside* the current drawing, use **Insert > Image** (**I**) instead. See [Images and annotation](#images-and-annotation).
 
 Click a pill to switch drawings. The active pill is filled, the filename appears below the strip, and a dot marks unsaved changes. Only as many pills as fit are shown. Toggle **Open images** next to the **File** dropdown to see every open drawing in the sidebar, then click a row to switch.
 

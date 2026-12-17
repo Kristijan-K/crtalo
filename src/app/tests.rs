@@ -162,7 +162,10 @@ pub(crate) fn state() -> AppState {
         pending_connector: None,
         snap_guides: Vec::new(),
         laser_trail: Vec::new(),
-        pending_action: None,
+        images: Default::default(),
+        images_open: false,
+        image_thumbs: Default::default(),
+        saved_revision: 0,
         lease: None,
         lease_notice: None,
         lease_checked: None,
@@ -584,18 +587,25 @@ fn newly_saved_file_tracks_the_current_revision_for_external_changes() {
 }
 
 #[test]
-fn new_warns_before_discard_and_does_not_autosave_the_new_canvas() {
+fn new_keeps_the_other_drawing_and_does_not_autosave_the_new_canvas() {
     let dir = test_directory("new");
     let path = dir.join("saved.json");
     let mut s = state();
     s.insert("rect");
     let unsaved = s.store.document.clone();
     s.new_document();
-    assert!(s.modal == Modal::ConfirmDiscard);
-    s.cancel_document_action();
+    assert_eq!(s.modal, Modal::None);
+    assert_eq!(s.image_count(), 2);
+    assert!(s.image_dirty(0));
+    s.close_image(0);
+    assert_eq!(s.modal, Modal::ConfirmDiscard);
     assert_eq!(s.store.document, unsaved);
-    s.new_document();
+    s.cancel_document_action();
+    assert_eq!(s.active_image(), 1);
+    assert_eq!(s.image_count(), 2);
+    s.close_image(0);
     s.confirm_document_action(false);
+    assert_eq!(s.image_count(), 1);
     assert_eq!(s.store.document, new_drawing());
     assert!(s.persistence.is_none() && s.file.is_none());
 
@@ -701,24 +711,24 @@ fn keyboard_and_dialogs_route_new_open_and_save_as() {
         assert!(!dialog.previews[0].missing);
         assert_eq!(dialog.entries[0].path, target);
     }
-    // Enter opens the selected drawing; the unsaved canvas still asks first.
+    // The existing file is focused, leaving the unsaved ellipse in its own tab.
     rt.key(key(Key::Down));
     rt.frame(0.016);
     rt.key(key(Key::Enter));
     rt.frame(0.016);
-    assert!(rt.state.modal == Modal::ConfirmDiscard);
+    assert_eq!(rt.state.modal, Modal::None);
     assert!(rt.state.files.is_none());
-    assert_eq!(rt.state.store.document.elements[0].kind, "ellipse");
-    rt.key(key(Key::Escape));
-    rt.frame(0.016);
-    assert!(rt.state.modal == Modal::None);
+    assert_eq!(rt.state.image_count(), 2);
+    assert_eq!(rt.state.active_image(), 0);
+    assert!(rt.state.image_dirty(1));
+    rt.state.switch_image(1);
     assert_eq!(rt.state.store.document.elements[0].kind, "ellipse");
     rt.key(command('o', false));
     rt.frame(0.016);
     let open = target.clone();
     rt.update(move |s, _| s.files_open(open.clone()));
     rt.frame(0.016);
-    rt.state.confirm_document_action(false);
+    assert_eq!(rt.state.image_count(), 2);
     assert_eq!(rt.state.store.document.elements[0].kind, "rect");
     assert_eq!(rt.state.file.as_ref(), Some(&target));
     drop(rt);

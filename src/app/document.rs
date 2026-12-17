@@ -1,9 +1,9 @@
 //! Opening, saving, exporting and closing documents.
-use super::{AppState, DocumentAction, Modal, Tool, UNSAVED_STATUS};
+use super::{AppState, DocumentAction, Modal, UNSAVED_STATUS};
 use crate::assets::{self, Assets};
 use crate::geometry;
 use crate::persistence::{self, Persistence};
-use crate::scene::{Document, Store};
+use crate::scene::Document;
 use rune::{CloseResponse, Tx};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -159,110 +159,12 @@ impl AppState {
         Ok(copy)
     }
 
-    pub(super) fn perform_document_action(&mut self, action: DocumentAction) -> Result<(), String> {
-        // Whatever was untitled is being replaced; its recovery copy goes with it.
-        self.forget_recovery();
-        let (document, opened) = match action {
-            DocumentAction::New => (new_drawing(), None),
-            DocumentAction::Open {
-                path,
-                mut document,
-                bytes,
-            } => {
-                migrate_legacy(&path, &mut document);
-                (document, Some((path, bytes)))
-            }
-        };
-        let opening = opened.is_some();
-        let file_viewport = document.viewport.clone();
-        let next = Store::new(document)?;
-        if let Some(p) = &self.persistence {
-            p.flush()
-                .map_err(|e| format!("Save the current drawing as a copy before switching: {e}"))?;
-        }
-        // Revisions, AI requests, and Live Share sessions belong to one open document.
-        self.stop_collab();
-        self.cancel_ai();
-        self.paste_choice = None;
-        self.store = next;
-        self.file_viewport = file_viewport;
-        // The tiles belong to the old drawing: move the camera to the new view at once.
-        self.camera.snap_tile_zoom(&self.store.document.viewport);
-        // A drawing opened here is fitted to the window once the window has measured itself.
-        self.fit_pending = opening && self.fits_opened_drawings;
-        self.persistence = opened.as_ref().map(|(path, bytes)| {
-            Persistence::start(path.clone(), bytes.clone(), self.waker.clone())
-        });
-        self.file = opened.map(|(path, _)| path);
-        self.tick_lease(Instant::now());
-        if let Some(path) = self.file.clone() {
-            self.remember_recent(&path);
-        }
-        self.assets = match &self.file {
-            Some(path) => Assets::for_document(path, self.store.document.embed_assets),
-            None => Assets::untitled(),
-        }
-        .with_waker_of(&self.assets);
-        self.selected.clear();
-        self.region = None;
-        self.tool = Tool::Select;
-        self.cursor = None;
-        self.preview = None;
-        self.versions.preview = None;
-        self.versions.renaming = None;
-        self.saving = false;
-        self.error = None;
-        self.status = if self.file.is_some() {
-            "Opened"
-        } else {
-            UNSAVED_STATUS
-        }
-        .into();
-        if let Some(message) = crate::scene::read_only_refusal(&self.store.document) {
-            self.status = message;
-        }
-        Ok(())
-    }
-
-    pub(super) fn request_document_action(&mut self, action: DocumentAction) {
-        if self.gesture.is_some() || self.modal != Modal::None {
-            return;
-        }
-        // Another drawing replaces this one: an unapplied merge of it is dropped.
-        self.drop_merge_for_document_action();
-        if self.persistence.is_none() && self.store.revision > 0 {
-            self.pending_action = Some(action);
-            self.error = None;
-            self.modal = Modal::ConfirmDiscard;
-        } else if let Err(e) = self.perform_document_action(action) {
-            self.error = Some(e);
-        }
-    }
-
     pub fn new_document(&mut self) {
         self.request_document_action(DocumentAction::New);
     }
 
-    pub fn cancel_document_action(&mut self) {
-        self.pending_action = None;
-        self.modal = Modal::None;
-        self.error = None;
-    }
-
-    pub fn confirm_document_action(&mut self, save: bool) {
-        if save && let Err(e) = self.save_current() {
-            self.error = Some(e);
-            return;
-        }
-        if let Some(action) = self.pending_action.take() {
-            self.modal = Modal::None;
-            if let Err(e) = self.perform_document_action(action) {
-                self.error = Some(e);
-            }
-        }
-    }
-
     pub(super) fn adopt_saved_file(&mut self, path: PathBuf, bytes: Vec<u8>) {
+        self.saved_revision = self.store.revision;
         self.persistence = Some(Persistence::start_at_revision(
             path.clone(),
             Some(bytes),
@@ -320,6 +222,7 @@ impl AppState {
             };
             p.save(document, self.store.revision);
             p.flush()?;
+            self.saved_revision = self.store.revision;
             self.saving = false;
             self.error = None;
             self.status = "Saved locally".into();
@@ -538,6 +441,16 @@ pub(super) fn keep_unsaved_work(s: &mut AppState, dirs: &[PathBuf]) -> Result<()
             }
         }
     }
+    s.with_parked(|image| keep_drawing(image, dirs, &mut failures));
+    keep_drawing(s, dirs, &mut failures);
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
+}
+
+fn keep_drawing(s: &mut AppState, dirs: &[PathBuf], failures: &mut Vec<String>) {
     // A drawing with a file is saved by its autosave, which closing flushes. An untitled drawing is
     // never written until the user saves it.
     let flushed = s.persistence.as_ref().map_or(Ok(()), Persistence::flush);
@@ -557,11 +470,6 @@ pub(super) fn keep_unsaved_work(s: &mut AppState, dirs: &[PathBuf]) -> Result<()
     // An untitled drawing with changes is kept for the next start; the banner offers it back.
     if let Err(e) = first_accepting(dirs, |dir| s.write_recovery_to(dir)) {
         failures.push(format!("could not keep the unsaved drawing: {e}"));
-    }
-    if failures.is_empty() {
-        Ok(())
-    } else {
-        Err(failures.join("; "))
     }
 }
 
@@ -590,6 +498,7 @@ pub fn close(s: &mut AppState, _: &mut Tx) {
     {
         eprintln!("Crtalo: {e}");
     }
+    s.with_parked(AppState::release_lease);
     s.cancel_ai();
     // Removes the private image folder of a drawing that was never saved.
     drop(std::mem::replace(&mut s.assets, Assets::untitled()));

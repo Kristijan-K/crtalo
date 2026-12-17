@@ -12,7 +12,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
-- Keep several drawings in one window. Start another with **+**, switch with the drawing pills or **Ctrl+Tab** (**Ctrl+Shift+Tab** goes back), or jump to the first nine with **Ctrl+1** through **Ctrl+9**. The **Open images** sidebar beside **File** lists every drawing with cached previews. Only the active canvas renders; each drawing keeps its own view and undo history.
+- Keep several drawings in one window. Open another with **+**, switch with the drawing pills or **Ctrl+Tab** (**Ctrl+Shift+Tab** goes back), or jump to the first nine with **Ctrl+1** through **Ctrl+9**. The **Open images** sidebar beside **File** lists every drawing with cached previews. Only the active canvas renders; each drawing keeps its own view and undo history.
 - **Ctrl+W** closes the active drawing. A dot marks unsaved changes, and closing prompts you to **Save**, **Discard** or **Cancel**.
 
 ### Changed
