@@ -49,6 +49,8 @@ pub(crate) struct SheetEntry {
     /// 1-based position in tab order.
     pub(crate) ordinal: u32,
     pub(crate) sheet_id: String,
+    /// The workbook relationship Id. With `sheet_id` it is the stable key for this sheet.
+    pub(crate) rid: String,
     pub(crate) name: String,
     pub(crate) state: SheetState,
     pub(crate) kind: SheetKind,
@@ -143,6 +145,7 @@ impl Book {
                     sheets.push(SheetEntry {
                         ordinal: sheets.len() as u32 + 1,
                         sheet_id: s.attribute("sheetId").unwrap_or_default().to_owned(),
+                        rid: rid.clone(),
                         name: name.to_owned(),
                         state,
                         kind,
