@@ -243,19 +243,14 @@ impl<'a> Walker<'a> {
             None if self.default_text.iter().any(|l| l.size_pt.is_some()) => self.default_text.to_vec(),
             None => self.ctx.text_styles.other.clone(),
         };
-        let layers = vec![shape_lst, layout_lst, master_lst, family_levels];
+        // `p:style/a:fontRef` is the autoshape's own default text colour. It outranks the
+        // presentation and master defaults below it, but not the shape's explicit list styles.
+        let style_layer: Vec<LevelDefaults> = (0..9)
+            .map(|_| LevelDefaults { color: style_colour(sp, "fontRef", &self.ctx.scheme), ..Default::default() })
+            .collect();
+        let layers = vec![shape_lst, style_layer, layout_lst, master_lst, family_levels];
         let tctx = TextCtx { layers: &layers, scheme: &self.ctx.scheme, theme: self.theme };
-        let mut paras = text::paragraphs(body, &tctx);
-        self.apply_style_font(sp, &mut paras);
-        paras
-    }
-
-    /// Fills missing run colours from `p:style/a:fontRef`, the default text colour for autoshapes.
-    fn apply_style_font(&self, sp: Node<'_, '_>, paras: &mut [super::ir::Paragraph]) {
-        let Some(font_color) = style_colour(sp, "fontRef", &self.ctx.scheme) else { return };
-        for run in paras.iter_mut().flat_map(|p| p.runs.iter_mut()) {
-            run.color = run.color.or(Some(font_color));
-        }
+        text::paragraphs(body, &tctx)
     }
 
     fn fill_of(&self, sp: Node<'_, '_>, sppr: Option<Node<'_, '_>>) -> Option<Rgba> {

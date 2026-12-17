@@ -240,3 +240,21 @@ fn keys_are_unique_and_z_follows_traversal() {
     let zs: Vec<u32> = nodes.iter().map(|n| n.z).collect();
     assert!(zs.windows(2).all(|w| w[0] < w[1]), "z strictly follows traversal order");
 }
+
+#[test]
+fn group_nesting_beyond_the_depth_budget_is_refused() {
+    // 130 nested groups exceed the 128-level budget and must fail cleanly, not recurse further.
+    let mut body = String::new();
+    for _ in 0..130 {
+        body.push_str("<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"g\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"10\" cy=\"10\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"10\" cy=\"10\"/></a:xfrm></p:grpSpPr>");
+    }
+    for _ in 0..130 {
+        body.push_str("</p:grpSp>");
+    }
+    let slide = format!("<p:sld {NS}><p:cSld><p:spTree>{body}</p:spTree></p:cSld></p:sld>");
+    let src = deck().with("ppt/slides/slide1.xml", slide);
+    let mut cache = PartCache::new(&src);
+    let ctx = master::resolve(&mut cache, "ppt/slides/slide1.xml").unwrap();
+    let err = shapes::walk_slide(&mut cache, "ppt/slides/slide1.xml", &ctx, &[]).unwrap_err();
+    assert!(matches!(err.code, "budget_exceeded" | "malformed_xml"), "got {}", err.code);
+}

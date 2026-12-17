@@ -75,10 +75,12 @@ pub fn parse(text: &str) -> Result<ChartSpec, PptxError> {
         [one] => {
             let (kind, supported) = kind_of(one.tag_name().name());
             spec.kind = kind;
-            if !supported {
+            if supported {
+                read_series(*one, &mut spec)?;
+            } else {
+                // Unknown plot types expose no native series: the caller falls back to a visual.
                 spec.unsupported = Some("unsupported_chart_type");
             }
-            read_series(*one, &mut spec)?;
         }
         _ => spec.unsupported = Some("combo_chart"),
     }

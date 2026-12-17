@@ -10,6 +10,7 @@ use super::part::{self, PartCache, PartSource, MAX_PART_BYTES};
 use super::rels;
 use super::xml;
 
+mod charts_tables;
 mod color_theme;
 mod deck;
 mod master;

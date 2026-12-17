@@ -27,7 +27,7 @@ fn deck_parts() -> MapSource {
         "<p:presentation {NS}><p:sldMasterIdLst><p:sldMasterId id=\"1\" r:id=\"rId1\"/></p:sldMasterIdLst>\
          <p:sldIdLst><p:sldId id=\"256\" r:id=\"rId3\"/><p:sldId id=\"257\" r:id=\"rId4\"/></p:sldIdLst>\
          <p:sldSz cx=\"12192000\" cy=\"6858000\"/>\
-         <p:defaultTextStyle><a:lvl1pPr><a:defRPr sz=\"1800\"/></a:lvl1pPr></p:defaultTextStyle></p:presentation>"
+         <p:defaultTextStyle><a:lvl1pPr><a:defRPr sz=\"1800\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill></a:defRPr></a:lvl1pPr></p:defaultTextStyle></p:presentation>"
     );
     let slide1 = format!(
         "<p:sld {NS}><p:cSld><p:spTree>\
@@ -36,6 +36,10 @@ fn deck_parts() -> MapSource {
          <p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Text\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr>\
          <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr>\
          <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Plain box</a:t></a:r></a:p></p:txBody></p:sp>\
+         <p:sp><p:nvSpPr><p:cNvPr id=\"4\" name=\"Autoshape\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>\
+         <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></p:spPr>\
+         <p:style><a:lnRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:lnRef><a:fillRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:fillRef><a:effectRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:effectRef><a:fontRef idx=\"minor\"><a:schemeClr val=\"lt1\"/></a:fontRef></p:style>\
+         <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>On dark</a:t></a:r></a:p></p:txBody></p:sp>\
          </p:spTree></p:cSld></p:sld>"
     );
     let slide2 = format!(
@@ -133,6 +137,12 @@ fn visible_slide_has_title_label_notes_and_default_text_size() {
         "text boxes take presentation defaultTextStyle, not master body style"
     );
     assert!(ir.nodes.iter().all(|n| n.origin == Origin::Slide));
+
+    // The autoshape's fontRef (lt1, white) must beat the presentation default colour (tx1, dark).
+    let Payload::Shape(autoshape) = &ir.nodes[2].payload else { panic!("autoshape") };
+    assert_eq!(autoshape.text.as_ref().unwrap()[0].runs[0].color.unwrap().rgb, [0xFF, 0xFF, 0xFF]);
+    // A plain text box has no style reference, so it keeps the default colour.
+    assert_eq!(text_box.text.as_ref().unwrap()[0].runs[0].color.unwrap().rgb, [0x11, 0x11, 0x11]);
 }
 
 #[test]
@@ -144,6 +154,25 @@ fn hidden_slide_keeps_its_ordinal_and_falls_back_to_first_text_line() {
     assert_eq!(ir.ordinal, 2);
     assert_eq!(ir.label, "Hidden body", "no title placeholder: first non-empty text line");
     assert_eq!(ir.notes, None, "no notes slide relationship");
+}
+
+#[test]
+fn long_notes_are_reported_in_full_not_truncated() {
+    let long = "x".repeat(4_001);
+    let src = deck_parts().with(
+        "ppt/notesSlides/notesSlide1.xml",
+        format!(
+            "<p:notes {NS}><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"N\"/><p:cNvSpPr/>\
+             <p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr><p:spPr/>\
+             <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{long}</a:t></a:r></a:p></p:txBody></p:sp>\
+             </p:spTree></p:cSld></p:notes>"
+        ),
+    );
+    let mut cache = PartCache::new(&src);
+    let deck = open(&mut cache).unwrap();
+    let ir = read_slide(&mut cache, &deck, &deck.slides[0]).unwrap();
+    assert_eq!(ir.notes.as_deref().map(|n| n.chars().count()), Some(4_001), "never truncated by the reader");
+    assert!(ir.diags.iter().any(|d| d.code == "notes_too_long"));
 }
 
 #[test]
