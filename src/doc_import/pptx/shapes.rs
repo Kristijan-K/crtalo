@@ -208,8 +208,13 @@ impl<'a> Walker<'a> {
             .and_then(|g| g.attribute("prst"))
             .unwrap_or("rect")
             .to_string();
-        let text = xml::child(sp, NS_P, "txBody").map(|body| self.text_body(body, sp, placeholder.as_deref()));
-        let data = ShapeData { preset, fill, stroke, text, placeholder };
+        let body = xml::child(sp, NS_P, "txBody");
+        let text = body.map(|b| self.text_body(b, sp, placeholder.as_deref()));
+        let vertical = body
+            .and_then(|b| xml::child(b, NS_A, "bodyPr"))
+            .and_then(|b| b.attribute("vert"))
+            .map(str::to_string);
+        let data = ShapeData { preset, fill, stroke, text, placeholder, vertical };
         self.push(sp, scope, key, &xfrm, Payload::Shape(data));
         Ok(())
     }
@@ -321,7 +326,26 @@ impl<'a> Walker<'a> {
         let start = links.and_then(|l| xml::child(l, NS_A, "stCxn")).and_then(site_of);
         let end = links.and_then(|l| xml::child(l, NS_A, "endCxn")).and_then(site_of);
         let stroke = self.stroke_of(cxn, sppr);
-        self.push(cxn, scope, key, &xfrm, Payload::Connector { preset, start, end, stroke });
+        let ln = sppr.and_then(|s| xml::child(s, NS_A, "ln"));
+        let dash = ln
+            .and_then(|l| xml::child(l, NS_A, "prstDash"))
+            .and_then(|d| d.attribute("val"))
+            .map(str::to_string);
+        let start_head = ln
+            .and_then(|l| xml::child(l, NS_A, "headEnd"))
+            .and_then(|h| h.attribute("type"))
+            .map(str::to_string);
+        let end_head = ln
+            .and_then(|l| xml::child(l, NS_A, "tailEnd"))
+            .and_then(|h| h.attribute("type"))
+            .map(str::to_string);
+        self.push(
+            cxn,
+            scope,
+            key,
+            &xfrm,
+            Payload::Connector { preset, start, end, stroke, dash, start_head, end_head },
+        );
         Ok(())
     }
 

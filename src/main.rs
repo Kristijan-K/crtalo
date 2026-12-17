@@ -22,7 +22,7 @@ pub mod components;
 mod connect;
 mod content;
 mod display;
-// Smart Import core (docs/next/smart-import.md). Nothing is wired to a menu or service route yet.
+// Smart Import core and format readers (docs/next/smart-import.md).
 #[allow(dead_code)]
 mod doc_import;
 mod export;

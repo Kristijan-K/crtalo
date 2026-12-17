@@ -14,6 +14,17 @@ use super::rels;
 use super::theme::{self, Theme};
 use super::xml::{self, NS_A, NS_P};
 
+/// Paragraph bullet source for one list level.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Bullet {
+    /// `a:buChar/@char`, already a visible glyph.
+    Char(String),
+    /// `a:buAutoNum/@type`; `None` means no bullet was specified.
+    AutoNum(String),
+    /// Explicit `a:buNone` suppressing an inherited bullet.
+    None,
+}
+
 /// Default run properties for one list level, from `p:txStyles` or a placeholder's `lstStyle`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LevelDefaults {
@@ -25,6 +36,7 @@ pub struct LevelDefaults {
     /// Literal family or resolved `+mj-lt` / `+mn-lt` reference name.
     pub latin: Option<String>,
     pub align: Option<String>,
+    pub bullet: Option<Bullet>,
 }
 
 /// Master text styles: title, body and other, each with nine levels (index 0 = level 1).
@@ -175,11 +187,36 @@ pub fn levels(style: Option<roxmltree::Node<'_, '_>>, scheme: &Scheme) -> Vec<Le
 
 /// Reads one `a:lvlNpPr` into defaults: alignment plus `a:defRPr` run properties.
 pub fn level_from_ppr(ppr: roxmltree::Node<'_, '_>, scheme: &Scheme) -> LevelDefaults {
-    let mut d = LevelDefaults { align: ppr.attribute("algn").map(str::to_string), ..Default::default() };
+    let mut d = LevelDefaults {
+        align: ppr.attribute("algn").map(str::to_string),
+        bullet: bullet_of(ppr),
+        ..Default::default()
+    };
     if let Some(def) = xml::child(ppr, NS_A, "defRPr") {
-        d = LevelDefaults { align: d.align, ..rpr_defaults(def, scheme) };
+        let rpr = rpr_defaults(def, scheme);
+        d = LevelDefaults {
+            size_pt: rpr.size_pt,
+            bold: rpr.bold,
+            italic: rpr.italic,
+            color: rpr.color,
+            latin: rpr.latin,
+            align: d.align,
+            bullet: d.bullet,
+        };
     }
     d
+}
+
+/// Reads a paragraph's own bullet element (`a:buChar`, `a:buAutoNum`, `a:buNone`).
+pub fn bullet_of(ppr: roxmltree::Node<'_, '_>) -> Option<Bullet> {
+    if xml::child(ppr, NS_A, "buNone").is_some() {
+        return Some(Bullet::None);
+    }
+    if let Some(ch) = xml::child(ppr, NS_A, "buChar") {
+        return Some(Bullet::Char(ch.attribute("char")?.to_string()));
+    }
+    let auto = xml::child(ppr, NS_A, "buAutoNum")?;
+    Some(Bullet::AutoNum(auto.attribute("type").unwrap_or("arabicPeriod").to_string()))
 }
 
 /// Run properties from an `a:rPr` or `a:defRPr` element: size, emphasis, colour and Latin font.
@@ -200,5 +237,6 @@ pub fn rpr_defaults(rpr: roxmltree::Node<'_, '_>, scheme: &Scheme) -> LevelDefau
             .and_then(|f| f.children().find(roxmltree::Node::is_element))
             .and_then(|c| color::resolve(c, scheme)),
         align: None,
+        bullet: None,
     }
 }

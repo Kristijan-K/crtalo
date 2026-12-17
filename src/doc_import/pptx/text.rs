@@ -10,7 +10,7 @@ use roxmltree::Node;
 
 use super::color::Scheme;
 use super::ir::{Paragraph, Run};
-use super::master::{level_from_ppr, rpr_defaults, LevelDefaults};
+use super::master::{bullet_of, level_from_ppr, rpr_defaults, Bullet, LevelDefaults};
 use super::theme::Theme;
 use super::xml::{self, NS_A};
 
@@ -33,7 +33,18 @@ pub fn paragraphs(body: Node<'_, '_>, ctx: &TextCtx<'_>) -> Vec<Paragraph> {
             .map_or(0, |v| v.clamp(0, 8));
         let level_idx = usize::try_from(level).unwrap_or(0);
         let para_defaults = ppr.map(|n| level_from_ppr(n, ctx.scheme)).unwrap_or_default();
-        let bullet = ppr.and_then(|n| bullet_prefix(n, &mut autonum[level_idx]));
+        let inherited_align = ctx
+            .layers
+            .iter()
+            .filter_map(|l| l.get(level_idx))
+            .find_map(|d| d.align.clone());
+        let explicit_bullet = ppr.and_then(bullet_of);
+        let inherited_bullet = ctx
+            .layers
+            .iter()
+            .filter_map(|l| l.get(level_idx))
+            .find_map(|d| d.bullet.clone());
+        let bullet = bullet_prefix(explicit_bullet.or(inherited_bullet), &mut autonum[level_idx]);
         for c in &mut autonum[level_idx + 1..] {
             *c = 0;
         }
@@ -48,7 +59,7 @@ pub fn paragraphs(body: Node<'_, '_>, ctx: &TextCtx<'_>) -> Vec<Paragraph> {
         }
         out.push(Paragraph {
             level: u8::try_from(level).unwrap_or(0),
-            align: para_defaults.align.clone(),
+            align: para_defaults.align.clone().or(inherited_align),
             bullet,
             runs,
         });
@@ -121,22 +132,23 @@ pub fn family(name: Option<&str>, theme: &Theme) -> Option<String> {
     }
 }
 
-/// Bullet or number prefix from a paragraph's properties. `None` means no visible bullet
-/// (explicit `buNone`, or no bullet element; master bullet inheritance is not modelled).
-fn bullet_prefix(ppr: Node<'_, '_>, counter: &mut u32) -> Option<String> {
-    if let Some(ch) = xml::child(ppr, NS_A, "buChar") {
-        let c = ch.attribute("char")?;
-        return Some(format!("{c} "));
+/// Bullet or number prefix for one paragraph, from its own properties or an inherited level.
+/// `None` means no visible bullet.
+fn bullet_prefix(bullet: Option<Bullet>, counter: &mut u32) -> Option<String> {
+    match bullet? {
+        Bullet::None => None,
+        Bullet::Char(c) => Some(format!("{c} ")),
+        Bullet::AutoNum(kind) => {
+            *counter += 1;
+            let n = *counter;
+            Some(match kind.as_str() {
+                "arabicParenR" | "arabicParenBoth" => format!("{n}) "),
+                "romanLcPeriod" => format!("{} ", roman(n, false)),
+                // Other numbering schemes are rendered as arabic and reported by the caller.
+                _ => format!("{n}. "),
+            })
+        }
     }
-    let auto = xml::child(ppr, NS_A, "buAutoNum")?;
-    *counter += 1;
-    let n = *counter;
-    Some(match auto.attribute("type") {
-        Some("arabicParenR" | "arabicParenBoth") => format!("{n}) "),
-        Some("romanLcPeriod") => format!("{} ", roman(n, false)),
-        // Other numbering schemes are rendered as arabic and reported by the caller.
-        _ => format!("{n}. "),
-    })
 }
 
 fn roman(n: u32, upper: bool) -> String {

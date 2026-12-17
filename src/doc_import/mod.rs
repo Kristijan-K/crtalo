@@ -40,15 +40,12 @@ pub mod registry;
 pub mod stage;
 pub mod types;
 
-// Format readers. They are not registered with the F00 adapter registry yet; wiring them to
-// the shared lowering and planning stages remains the next integration step.
+// Format readers. They are lowered to native elements by their own modules; wiring them into the
+// host bridge and service backend happens in the app layer.
 pub mod pptx;
 pub mod xlsx;
 
 // Isolated render host (R10): killable helper RPC, capabilities and unavailable-backend fallback.
-// Nothing outside its own tests calls the host until the lead wires the helper entry and the
-// readers land (R10 -> P13/D20).
-#[allow(dead_code)]
 pub(crate) mod render_host;
 
 #[cfg(test)]
