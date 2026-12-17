@@ -3,7 +3,7 @@
 One modal, four modes, opened from the keyboard, the blank canvas and the app's own
 actions. The palette is the searchable front door to everything the editor can do; Find &
 replace works on the drawing's text; quick starts offer way-in buttons on a blank canvas;
-templates are editable starter drawings, built in or saved by the person.
+templates are reusable drawing boards saved by the person.
 
 ## Opening it
 
@@ -74,19 +74,16 @@ the drawing — it never writes it.
 
 ## Templates
 
-Built-in starters (Flowchart, Swimlanes, ERD table, Kanban board, Roadmap, Meeting notes,
-UI wireframe, Storyboard) are ordinary elements. Inserting any template — built-in or the
-person's own — pastes fresh copies with new ids, groups, parents and bindings at the pointer,
-selected, as one undo step; the template itself never changes.
+Templates mode lists your saved templates by name, mirroring Styles mode (there are no built-in templates). See [Templates](templates.md).
 
-- **Enter** inserts the selected template at the pointer.
-- **Alt+N** opens a fresh untitled drawing pre-populated from the template.
-- **Alt+E** opens a saved template's board directly in a tab with a bottom **Save template** bar (no compile).
-- **Alt+D** duplicates any template (built-in or My template) into an editable My template and opens its board.
-- **Alt+Delete** (twice) deletes a My template.
-- **New template…** creates a blank template board and opens it for editing; **Save selection as template** snapshots the selection (or the whole drawing) under a typed name. Pictures come along as embedded assets.
+- **Enter** opens a fresh untitled drawing pre-populated from the selected template.
+- **Alt+I** pastes fresh copies of the template's elements with new ids, groups, parents and bindings into the current drawing at the pointer, selected, as one undo step; the template itself never changes.
+- **Alt+E** opens the template's board directly in a tab with a bottom **Template board** bar and **Save template** (no compile step).
+- **Alt+D** duplicates the template into a new template and opens its board.
+- **Alt+Delete** (twice) deletes a template.
+- **New template…** creates a clean template board and opens it for editing.
 
-User templates live in `<data dir>/templates/<slug>/` (`CRTALO_TEMPLATE_DIR` overrides the folder), right beside `<data dir>/styles/<slug>/`, each with `board.rune-canvas.json` and `meta.json` (legacy flat `<slug>.rune-canvas.json` files are also read). Because they are plain `.rune-canvas.json` files they can be edited, copied between machines, or deleted by hand.
+Templates live in `<data dir>/templates/<slug>/` (`CRTALO_TEMPLATE_DIR` overrides the folder), right beside `<data dir>/styles/<slug>/`, each with `board.rune-canvas.json` and `meta.json` (legacy flat `<slug>.rune-canvas.json` files are also read). Because they are plain `.rune-canvas.json` files they can be edited, copied between machines, or deleted by hand.
 
 ## Styles mode
 
@@ -100,7 +97,7 @@ Styles mode lists the built-in **Default** style first, then the person's styles
 | Alt+D | Duplicates the style, Default included, into a new style and opens its board |
 | Alt+Delete | Deletes a person's style. The first press asks for a second one |
 
-**New style…** asks for a name (as Save as template does), creates the style from the starter board and opens its board. The same actions are palette commands: "New style…", "Duplicate style", "Edit style board" and "Delete style".
+**New style…** asks for a name (as **New template…** does), creates the style from the starter board and opens its board. The same actions are palette commands: "New style…", "Duplicate style", "Edit style board" and "Delete style".
 
 ## Rust API for later waves
 
@@ -119,12 +116,12 @@ the palette itself.
   SearchOptions (query, case, whole word, scope), replace_hits, replace_one. Locked and
   claimed elements are flagged on the hit; the caller commits once. usable from tests, the
   palette, or a future MCP tool unchanged.
-- src/app/templates.rs — BUILTIN table of TemplateDef (id, name, blurb, category, builder
-  returning Vec of Element), plus list_user, save_user and insert helpers over stamps storage.
-  A new starter is a builder function and one table row.
+- src/templates.rs — global template store (`<data dir>/templates/<slug>/` with `board.rune-canvas.json` and `meta.json`, plus legacy flat-file read compatibility): listing, creating, loading, duplicating and deleting templates.
+- src/app/templates.rs — app-level template actions (new drawing from template, paste into drawing, open/duplicate/delete template board).
+- src/app/template_ui.rs — the bottom **Template board** bar and **New template…** prompt.
 - src/app/command_palette.rs — palette state and behaviour (open modes, keys, jump and
   replace, quick-start visibility and dismissal). AppState::open_command_palette,
-  open_find_mode, open_templates_mode and open_save_template_mode are the entry points other
+  open_find_mode and open_templates_mode are the entry points other
   features call; quick_start_visible says whether the blank-canvas card shows.
 
 Command::can treats the palette modal as the canvas behind it (see app/command.rs), which is
@@ -133,12 +130,7 @@ before executing, so handlers still see a plain canvas.
 
 ## MCP and scripting
 
-The palette is an editor window feature; the headless service does not open it. The same
-registries are plain Rust data (list_actions from action_registry::all_actions on a snapshot
-state, search_text via drawing_search::find_hits, and insert_template via
-templates::builtin_elements), but no script function exposes them yet. Scripts drive the
-canvas through the `canvas.*` functions, and templates can be inserted through the ordinary
-paste path, since a template is just elements.
+The palette is an editor window feature; the headless service does not open it. Templates are exposed directly through `script`: `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open` and `crtalo.templates.delete` manage global template boards, `crtalo.open({ template })` starts a new drawing pre-populated from a template, and `canvas.place({ template, at?, box?, group? })` pastes a template's elements into an existing drawing. Palette action listing (`action_registry::all_actions`) and text search (`drawing_search::find_hits`) remain editor-only Rust APIs.
 
 ## Limitations
 

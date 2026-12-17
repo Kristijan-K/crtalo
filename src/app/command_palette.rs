@@ -74,11 +74,10 @@ impl PaletteRow {
     }
 }
 
-/// Which template a templates-mode row inserts or opens.
+/// Which template a templates-mode row opens or creates.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TemplateRowKind {
-    Builtin(&'static str),
-    User(String),
+    Template(String),
     /// Arms the new-template name field to create a blank template board.
     New,
 }
@@ -109,9 +108,8 @@ pub struct CommandPaletteState {
     pub landed: bool,
     /// Selected row in the commands or templates list.
     pub selected: usize,
-    /// The name being typed when saving the selection as a template or creating a new template board.
+    /// The name being typed when creating a new template board.
     pub template_name: TextEdit,
-    pub save_template_armed: bool,
     pub template_naming: bool,
     /// The user template whose Alt+Delete the next press confirms.
     pub template_delete_armed: Option<String>,
@@ -142,7 +140,6 @@ impl Default for CommandPaletteState {
             landed: false,
             selected: 0,
             template_name: TextEdit::new("My template"),
-            save_template_armed: false,
             template_naming: false,
             template_delete_armed: None,
             recent_templates: load_recent_templates(),
@@ -179,35 +176,24 @@ struct QuickStartRecord {
 /// How many recent templates are kept at all; the quick-start card shows three.
 pub const MAX_RECENT_TEMPLATES: usize = 12;
 
-/// One template the person inserted, remembered for the blank-canvas quick starts.
-/// Recorded only on a successful insert, never from merely listing a library.
+/// One template the person used, remembered for recents.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RecentTemplate {
-    /// "builtin", "user" or "shared".
+    /// `"user"`.
     pub kind: String,
-    /// The built-in id, or the slug in its library.
+    /// The slug in the templates library.
     pub key: String,
-    /// The name as it was when inserted, for the button label.
+    /// The name as it was when used, for the label.
     pub name: String,
-    /// The project folder for a shared template; its context when shown.
+    /// Unused legacy field kept for backward-compatible deserialization.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<PathBuf>,
-    /// The shared library's owner label ("Shared · folder"), when known.
+    /// Unused legacy field kept for backward-compatible deserialization.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_label: Option<String>,
 }
 
 impl RecentTemplate {
-    pub fn builtin(id: &str, name: &str) -> Self {
-        Self {
-            kind: "builtin".into(),
-            key: id.into(),
-            name: name.into(),
-            project: None,
-            owner_label: None,
-        }
-    }
-
     pub fn user(slug: &str, name: &str) -> Self {
         Self {
             kind: "user".into(),
@@ -235,7 +221,7 @@ fn clean_recent_text(text: &str, max: usize) -> String {
 /// One stored recent template, checked and bounded, or None when it cannot be
 /// trusted (unknown kind or unbounded key).
 fn clean_recent_template(entry: RecentTemplate) -> Option<RecentTemplate> {
-    if !matches!(entry.kind.as_str(), "builtin" | "user") {
+    if entry.kind != "user" {
         return None;
     }
     let key = clean_recent_text(&entry.key, 80);
@@ -251,9 +237,6 @@ fn clean_recent_template(entry: RecentTemplate) -> Option<RecentTemplate> {
         Some(_) => None,
         None => None,
     };
-    if entry.kind == "shared" && project.is_none() {
-        return None;
-    }
     let owner_label = entry
         .owner_label
         .as_deref()
@@ -418,14 +401,7 @@ impl AppState {
     pub fn quick_start_recent_templates(&self) -> Vec<RecentTemplate> {
         let mut out = Vec::new();
         for entry in &self.command_palette.recent_templates {
-            let offered = match entry.kind.as_str() {
-                "builtin" => super::templates::BUILTIN
-                    .iter()
-                    .any(|def| def.id == entry.key),
-                "user" => true,
-                _ => false,
-            };
-            if offered {
+            if entry.kind == "user" {
                 out.push(entry.clone());
                 if out.len() >= 3 {
                     break;
@@ -455,18 +431,6 @@ impl AppState {
         self.open_palette(PaletteMode::Templates);
     }
 
-    /// Opens Templates mode armed to save: the name field is focused and prefilled.
-    pub fn open_save_template_mode(&mut self) {
-        self.open_palette(PaletteMode::Templates);
-        self.command_palette.save_template_armed = true;
-        self.command_palette.template_naming = false;
-        self.command_palette.template_delete_armed = None;
-        if self.command_palette.template_name.text.trim().is_empty() {
-            self.command_palette.template_name = TextEdit::new("My template");
-        }
-        self.focus_template_name();
-    }
-
     pub(crate) fn open_palette(&mut self, mode: PaletteMode) {
         if self.gesture.is_some() || self.presenting() {
             return;
@@ -482,7 +446,6 @@ impl AppState {
         palette.mode = mode;
         palette.selected = 0;
         palette.status = None;
-        palette.save_template_armed = false;
         palette.template_naming = false;
         palette.template_delete_armed = None;
         palette.style_naming = false;
@@ -526,7 +489,6 @@ impl AppState {
         self.command_palette.mode = mode;
         self.command_palette.selected = 0;
         self.command_palette.status = None;
-        self.command_palette.save_template_armed = false;
         self.command_palette.template_naming = false;
         self.command_palette.template_delete_armed = None;
         self.command_palette.style_naming = false;
@@ -535,13 +497,6 @@ impl AppState {
         if mode == PaletteMode::Find {
             self.refresh_find_hits();
         }
-    }
-
-    fn focus_template_name(&mut self) {
-        self.command_palette.query.focused = false;
-        self.command_palette.replace.focused = false;
-        self.command_palette.template_name.focused = true;
-        self.command_palette.replace_focused = false;
     }
 
     fn focus_find_query(&mut self) {
@@ -571,11 +526,9 @@ impl AppState {
             .collect()
     }
 
-    /// The templates list for the current query: built-ins first, then the person's
-    /// own, then the project's shared templates under their owner label.
+    /// The templates list for the current query: saved templates, then New template….
     pub fn template_rows(&self) -> Vec<TemplateRow> {
         let query = self.command_palette.query.text.trim().to_lowercase();
-        let refusal = crate::scene::read_only_refusal(&self.store.document);
         let matches = |haystacks: &[String]| {
             query.is_empty()
                 || query
@@ -583,32 +536,18 @@ impl AppState {
                     .all(|word| haystacks.iter().any(|h| h.to_lowercase().contains(word)))
         };
         let mut rows = Vec::new();
-        for def in super::templates::BUILTIN {
-            if matches(&[
-                def.name.to_owned(),
-                def.blurb.to_owned(),
-                def.category.to_owned(),
-            ]) {
-                rows.push(TemplateRow {
-                    kind: TemplateRowKind::Builtin(def.id),
-                    title: def.name.to_owned(),
-                    sub: format!("{} · {}", def.category, def.blurb),
-                    reason: refusal.clone(),
-                });
-            }
-        }
         for user in &self.user_templates {
-            if matches(&[user.name.clone(), "my template".into(), "saved".into()]) {
+            if matches(&[user.name.clone(), "template".into(), "saved".into()]) {
                 let count = if user.elements == 0 {
                     "blank".to_owned()
                 } else {
                     format!("{} elements", user.elements)
                 };
                 rows.push(TemplateRow {
-                    kind: TemplateRowKind::User(user.slug.clone()),
+                    kind: TemplateRowKind::Template(user.slug.clone()),
                     title: user.name.clone(),
-                    sub: format!("My template · {count}"),
-                    reason: refusal.clone(),
+                    sub: format!("Template · {count}"),
+                    reason: None,
                 });
             }
         }
@@ -789,28 +728,6 @@ impl AppState {
         self.refresh_find_hits();
     }
 
-    /// Saves the selection (or whole drawing) under the typed template name.
-    pub fn confirm_save_template(&mut self) {
-        let name = self.command_palette.template_name.text.trim().to_owned();
-        if name.is_empty() {
-            self.command_palette.status = Some("Give the template a name first".into());
-            return;
-        }
-        match self.save_as_user_template(&name) {
-            Ok(slug) => {
-                self.command_palette.save_template_armed = false;
-                self.command_palette.status = Some(format!("Saved template “{name}” ({slug})"));
-                self.focus_find_query();
-                self.command_palette.mode = PaletteMode::Templates;
-                self.command_palette.query.focused = true;
-                self.command_palette.template_name.focused = false;
-            }
-            Err(error) => {
-                self.command_palette.status = Some(error);
-            }
-        }
-    }
-
     fn clamp_selected(&mut self, len: usize) {
         if len == 0 {
             self.command_palette.selected = 0;
@@ -844,12 +761,6 @@ impl AppState {
                     self.confirm_new_template_board();
                     return;
                 }
-                if self.command_palette.save_template_armed
-                    && self.command_palette.template_name.focused
-                {
-                    self.confirm_save_template();
-                    return;
-                }
                 let rows = self.template_rows();
                 self.clamp_selected(rows.len());
                 let Some(row) = rows.get(self.command_palette.selected).cloned() else {
@@ -859,18 +770,15 @@ impl AppState {
                     self.command_palette.status = Some(reason.clone());
                     return;
                 }
-                if row.kind == TemplateRowKind::New {
-                    self.arm_new_template_board();
-                    return;
-                }
-                self.close_command_palette();
                 match &row.kind {
-                    TemplateRowKind::Builtin(id) => self.insert_builtin_template(id),
-                    TemplateRowKind::User(slug) => {
-                        let slug = slug.clone();
-                        self.insert_user_template(&slug);
+                    TemplateRowKind::New => {
+                        self.arm_new_template_board();
                     }
-                    TemplateRowKind::New => {}
+                    TemplateRowKind::Template(slug) => {
+                        let slug = slug.clone();
+                        self.close_command_palette();
+                        self.new_drawing_from_template(&slug);
+                    }
                 }
             }
             PaletteMode::Styles => self.style_enter(),
@@ -899,7 +807,7 @@ impl AppState {
         if ev.mods.alt && !cmd && self.style_alt_key(ev) {
             return true;
         }
-        // Templates mode: Alt+N new drawing, Alt+E edits, Alt+D duplicates, Alt+Delete deletes (template_ui.rs).
+        // Templates mode: Alt+I pastes, Alt+E edits, Alt+D duplicates, Alt+Delete deletes (template_ui.rs).
         if ev.mods.alt && !cmd && self.template_alt_key(ev) {
             return true;
         }
@@ -954,17 +862,12 @@ impl AppState {
                 true
             }
             Key::Enter => {
-                // In the new-template or save-template name field, Enter submits rather than inserts.
+                // In the new-template name field, Enter submits rather than opening.
                 if self.command_palette.mode == PaletteMode::Templates
                     && self.command_palette.template_naming
                     && self.command_palette.template_name.focused
                 {
                     self.confirm_new_template_board();
-                } else if self.command_palette.mode == PaletteMode::Templates
-                    && self.command_palette.save_template_armed
-                    && self.command_palette.template_name.focused
-                {
-                    self.confirm_save_template();
                 } else {
                     self.execute_selected(tx);
                 }
@@ -978,7 +881,6 @@ impl AppState {
                     mode.next()
                 };
                 self.command_palette.selected = 0;
-                self.command_palette.save_template_armed = false;
                 self.command_palette.template_naming = false;
                 self.command_palette.template_delete_armed = None;
                 self.command_palette.style_naming = false;
@@ -1337,7 +1239,7 @@ mod tests {
         let mut s = crate::app::tests::state();
         s.command_palette.recent_templates.clear();
         s.record_recent_template(RecentTemplate::user("mine", "Mine"));
-        s.record_recent_template(RecentTemplate::builtin("flowchart", "Flowchart"));
+        s.record_recent_template(RecentTemplate::user("other", "Other"));
         s.record_recent_template(RecentTemplate::user("mine", "Mine, again"));
         let recents = &s.command_palette.recent_templates;
         assert_eq!(recents.len(), 2, "re-inserting moves, never duplicates");

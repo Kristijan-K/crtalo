@@ -573,9 +573,9 @@ pub(crate) fn chart_edit_tool(profile: Profile) -> Tool {
 pub(crate) fn place_tool(profile: Profile) -> Tool {
     let headless = profile == Profile::Headless;
     let description = if headless {
-        r##"Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy) or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     } else {
-        r##"Put an image (base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy) or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp (colors recolour this copy), template or import on the canvas. Imports: Mermaid flowchart, sequence, state, class, ER, pie or xychart; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     };
     // Headless calls take the drawing id as id, so the element id is element_id there; editor calls use id.
     let element_key = if headless { "element_id" } else { "id" };
@@ -587,6 +587,7 @@ pub(crate) fn place_tool(profile: Profile) -> Tool {
             "markdown": text("Markdown source, at most 200,000 characters"),
             "plain": {"type":"boolean"},
             "stamp": text("Saved stamp name (see stamps)"),
+            "template": text("Saved template slug or name to paste at"),
             "colors": {"type":"object","description":"With stamp: palette name to #rrggbb"},
             "mermaid": {"type":"string"},
             "svg": {"type":"string"},
@@ -891,6 +892,7 @@ pub(crate) fn canvas_open_tool(_profile: Profile) -> Tool {
                 "folder": text("Your working directory, absolute. A new drawing is saved in <folder>/.crtalo/drawings and its exports in .crtalo/drawings/export"),
                 "file": text("With folder: open this .rune-canvas.json already in <folder>/.crtalo/drawings"),
                 "style": text("Style to follow for this drawing: its slug (default, or a person's style). Nothing is stored on the drawing; the answer names it and the agent reads it with crtalo.style"),
+                "template": text("Template slug to pre-populate a new drawing (composes with style)"),
             }),
         ),
     }

@@ -597,16 +597,16 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
             "Opens an existing style's board as a drawing to edit, with the same answer as crtalo.styles.create. Refuses default: crtalo.styles.create({name, from: 'default'}) makes a copy."
         }
         "templates.list" => {
-            "Lists all templates: built-in starters first, then user templates sorted by name, each with slug, name, builtin, summary, and elements."
+            "Lists saved templates sorted by name, each with slug, name, summary, and elements."
         }
         "templates.create" => {
-            "Creates a user template (blank, copied from `from`, or snapshotted from an open drawing `from_id`) and opens its board as a drawing to draw on. Answers id, revision, slug, name, board, canvas, and next."
+            "Creates a user template (blank or copied from `from`) and opens its board as a drawing to draw on. Answers id, revision, slug, name, board, canvas, and next."
         }
         "templates.open" => {
-            "Opens an existing user template's board as a drawing to edit, with the same answer as crtalo.templates.create. Refuses built-in templates."
+            "Opens an existing template's board as a drawing to edit, with the same answer as crtalo.templates.create."
         }
         "templates.delete" => {
-            "Deletes a user template folder. Refuses built-in templates and any template currently held by an active job or editor."
+            "Deletes a template folder. Refuses any template currently held by an active job or editor."
         }
         "documents.inspect" => {
             "Admits a file from the service's import folder for a drawing and starts its probe on a worker. Answers the ticket, its state and expiry; poll it with crtalo.documents.status."

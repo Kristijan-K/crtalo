@@ -270,6 +270,7 @@ mod place_parity_tests {
                     "stamp",
                     json!({"stamp": "Logo", "colors": {"Colour 1": "#00ff00"}}),
                 ),
+                ("template", json!({"template": "Retro"})),
                 ("mermaid", json!({"mermaid": "flowchart LR\nA-->B"})),
                 ("svg", json!({"svg": svg})),
                 ("sql", json!({"sql": "CREATE TABLE users (id INT);"})),
@@ -338,6 +339,12 @@ mod place_parity_tests {
                     assert!(
                         failed && text.contains("stamps"),
                         "{profile:?} stamp: {text}"
+                    );
+                } else if *key == "template" {
+                    // A missing template is refused by name, not as an unknown field.
+                    assert!(
+                        failed && text.contains("template"),
+                        "{profile:?} template: {text}"
                     );
                 } else {
                     assert!(!failed, "{profile:?} {key} {args}: {text}");

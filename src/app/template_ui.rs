@@ -1,9 +1,8 @@
 //! Templates in the app: creating, opening, duplicating, deleting template boards,
-//! opening a new drawing from a template, and the template board bottom bar's Save template.
+//! opening a new drawing from a template, pasting a template, and the template board bottom bar's Save template.
 //! Mirrors `style_ui.rs` without compile.
 use super::command_palette::{PaletteMode, TemplateRow, TemplateRowKind};
 use super::{AppState, DocumentAction};
-use crate::scene::Document;
 use rune::{Key, KeyEvent, TextEdit};
 use std::path::PathBuf;
 
@@ -18,6 +17,10 @@ pub struct TemplateBarState {
     pub status: Option<String>,
     /// A save waiting to finish flushing: `(slug, error before save)`.
     pending: Option<(String, Option<String>)>,
+    /// Whether a save was in flight on the previous poll (detects Ctrl+S saves).
+    was_saving: bool,
+    /// Last `saved_revision` observed on the active template board.
+    last_saved_revision: Option<u64>,
 }
 
 /// The palette commands that act on template boards.
@@ -40,7 +43,6 @@ impl AppState {
     pub(crate) fn arm_new_template_board(&mut self) {
         let palette = &mut self.command_palette;
         palette.template_naming = true;
-        palette.save_template_armed = false;
         palette.template_delete_armed = None;
         palette.template_name = TextEdit::new("");
         palette.query.focused = false;
@@ -68,7 +70,6 @@ impl AppState {
     /// Opens a template board file in the window, closing the palette first.
     pub(crate) fn open_template_board(&mut self, board: PathBuf, note: String) {
         self.command_palette.template_naming = false;
-        self.command_palette.save_template_armed = false;
         self.command_palette.template_delete_armed = None;
         self.close_command_palette();
         self.open_recent(board.clone());
@@ -101,15 +102,12 @@ impl AppState {
         rows.get(self.command_palette.selected).cloned()
     }
 
-    /// Alt keys in Templates mode (`Alt+N`, `Alt+E`, `Alt+D`, `Alt+Delete`).
+    /// Alt keys in Templates mode (`Alt+I`, `Alt+E`, `Alt+D`, `Alt+Delete`).
     pub(crate) fn template_alt_key(&mut self, ev: &KeyEvent) -> bool {
         if self.command_palette.mode != PaletteMode::Templates {
             return false;
         }
-        let naming_or_saving = (self.command_palette.template_naming
-            || self.command_palette.save_template_armed)
-            && self.command_palette.template_name.focused;
-        if naming_or_saving {
+        if self.command_palette.template_naming && self.command_palette.template_name.focused {
             return false;
         }
         if matches!(ev.key, Key::Delete) {
@@ -124,8 +122,8 @@ impl AppState {
             _ => None,
         };
         match letter {
-            Some('n') => {
-                self.new_drawing_from_selected_template();
+            Some('i') => {
+                self.paste_selected_template();
                 true
             }
             Some('e') => {
@@ -140,8 +138,33 @@ impl AppState {
         }
     }
 
-    /// `Alt+N` in Templates mode: opens a fresh untitled drawing populated from the selected template.
-    pub fn new_drawing_from_selected_template(&mut self) {
+    /// Opens a fresh untitled drawing populated from `slug`.
+    pub fn new_drawing_from_template(&mut self, slug: &str) {
+        match self.load_user_template(slug) {
+            Ok((document, name, assets_dir)) => {
+                self.record_recent_template(super::command_palette::RecentTemplate::user(
+                    slug, &name,
+                ));
+                self.request_document_action(DocumentAction::NewFromTemplate {
+                    document,
+                    source_assets: assets_dir,
+                });
+            }
+            Err(error) => {
+                self.prune_recent_template("user", slug, None);
+                self.error = Some(error.clone());
+                self.command_palette.status = Some(error);
+            }
+        }
+    }
+
+    /// Pastes a saved template's elements into the current drawing.
+    pub fn paste_template(&mut self, slug: &str) {
+        self.insert_user_template(slug);
+    }
+
+    /// `Alt+I` in Templates mode: pastes the selected template into the current drawing.
+    pub fn paste_selected_template(&mut self) {
         let Some(row) = self.selected_template_row() else {
             return;
         };
@@ -151,50 +174,27 @@ impl AppState {
         }
         match &row.kind {
             TemplateRowKind::New => {
-                self.arm_new_template_board();
+                self.command_palette.status = Some("Pick a template first, then press Alt+I".into());
             }
-            TemplateRowKind::Builtin(id) => {
-                let Some(elements) = super::templates::builtin_elements(id) else {
-                    self.command_palette.status = Some(format!("No template named {id}"));
+            TemplateRowKind::Template(slug) => {
+                if let Some(refusal) = crate::scene::read_only_refusal(&self.store.document) {
+                    self.command_palette.status = Some(refusal);
                     return;
-                };
-                let mut doc = Document::default();
-                doc.embed_assets = true;
-                doc.elements = elements;
-                self.close_command_palette();
-                self.request_document_action(DocumentAction::NewFromTemplate {
-                    document: doc,
-                    source_assets: None,
-                });
-            }
-            TemplateRowKind::User(slug) => {
-                let slug = slug.clone();
-                match self.load_user_template(&slug) {
-                    Ok((document, _, assets_dir)) => {
-                        self.close_command_palette();
-                        self.request_document_action(DocumentAction::NewFromTemplate {
-                            document,
-                            source_assets: assets_dir,
-                        });
-                    }
-                    Err(error) => self.command_palette.status = Some(error),
                 }
+                let slug = slug.clone();
+                self.close_command_palette();
+                self.paste_template(&slug);
             }
         }
     }
 
-    /// `Alt+E` in Templates mode: opens the selected My template's board for editing.
+    /// `Alt+E` in Templates mode: opens the selected template's board for editing.
     pub fn edit_selected_template(&mut self) {
         let Some(row) = self.selected_template_row() else {
             return;
         };
         match &row.kind {
-            TemplateRowKind::Builtin(_) => {
-                self.command_palette.status = Some(
-                    "Built-in templates can't be edited. Alt+D makes a copy you can change.".into(),
-                );
-            }
-            TemplateRowKind::User(slug) => {
+            TemplateRowKind::Template(slug) => {
                 let slug = slug.clone();
                 match self.user_template_board_path(&slug) {
                     Ok(path) => self.open_template_board(path, "Opened the template board".into()),
@@ -207,7 +207,7 @@ impl AppState {
         }
     }
 
-    /// `Alt+D` in Templates mode: duplicates any template into My templates and opens its board.
+    /// `Alt+D` in Templates mode: duplicates the selected template and opens its board.
     pub fn duplicate_selected_template(&mut self) {
         let Some(row) = self.selected_template_row() else {
             return;
@@ -216,23 +216,7 @@ impl AppState {
             TemplateRowKind::New => {
                 self.command_palette.status = Some("Pick a template first, then press Alt+D".into());
             }
-            TemplateRowKind::Builtin(id) => {
-                let Some(elements) = super::templates::builtin_elements(id) else {
-                    self.command_palette.status = Some(format!("No template named {id}"));
-                    return;
-                };
-                let mut doc = Document::default();
-                doc.elements = elements;
-                match self.duplicate_user_template_from(&row.title, doc, None) {
-                    Ok((_, board)) => self.open_template_board(
-                        board,
-                        "Copied the template: its board is open. Change it, then click Save template."
-                            .into(),
-                    ),
-                    Err(error) => self.command_palette.status = Some(error),
-                }
-            }
-            TemplateRowKind::User(slug) => {
+            TemplateRowKind::Template(slug) => {
                 let slug = slug.clone();
                 match self.load_user_template(&slug) {
                     Ok((doc, name, assets_dir)) => {
@@ -251,18 +235,13 @@ impl AppState {
         }
     }
 
-    /// `Alt+Delete` in Templates mode: confirms on first press, deletes My template on second press.
+    /// `Alt+Delete` in Templates mode: confirms on first press, deletes template on second press.
     pub fn delete_selected_template(&mut self) {
         let Some(row) = self.selected_template_row() else {
             return;
         };
         let slug = match &row.kind {
-            TemplateRowKind::User(slug) => slug.clone(),
-            TemplateRowKind::Builtin(_) => {
-                self.command_palette.status =
-                    Some("Built-in templates cannot be deleted".into());
-                return;
-            }
+            TemplateRowKind::Template(slug) => slug.clone(),
             TemplateRowKind::New => {
                 self.command_palette.status =
                     Some("Pick a saved template first, then press Alt+Delete".into());
@@ -276,13 +255,13 @@ impl AppState {
             return;
         }
         self.command_palette.template_delete_armed = None;
-        if self
-            .file
-            .as_deref()
-            .and_then(|path| self.slug_of_user_board(path))
-            .as_deref()
-            == Some(slug.as_str())
-        {
+        let open_in_tab = (0..self.image_count()).any(|i| {
+            self.image_path(i)
+                .and_then(|path| self.slug_of_user_board(path))
+                .as_deref()
+                == Some(slug.as_str())
+        });
+        if open_in_tab {
             self.command_palette.status =
                 Some("Close this template's board first: it is open in this window".into());
             return;
@@ -302,7 +281,7 @@ impl AppState {
             TemplateCommand::NewDrawing => {
                 self.open_templates_mode();
                 self.command_palette.status =
-                    Some("Pick a template, then press Alt+N to start a new drawing from it".into());
+                    Some("Pick a template, then press Enter to start a new drawing from it".into());
             }
             TemplateCommand::Edit => {
                 self.open_templates_mode();
@@ -361,18 +340,32 @@ impl AppState {
                 changed = true;
             } else if !self.saving {
                 self.template_bar.pending = None;
-                let title = self.store.document.meta.title.trim();
-                if self.template_dir.is_none() && !title.is_empty() {
-                    let _ = crate::templates::update_meta_name(&slug, title);
-                }
-                self.refresh_user_templates();
-                // Keep the bar's displayed title in sync with any title edit on the document.
-                self.refresh_template_bar_title();
-                self.template_bar.status = Some("Saved template".into());
+                self.finish_template_board_save(&slug);
+                changed = true;
+            }
+        } else if let Some((slug, _)) = self.template_bar.board.clone() {
+            let save_finished = (self.template_bar.was_saving && !self.saving
+                && self.error.is_none())
+                || self.template_bar.last_saved_revision != Some(self.saved_revision);
+            if save_finished {
+                self.finish_template_board_save(&slug);
                 changed = true;
             }
         }
+        self.template_bar.was_saving = self.saving;
         changed
+    }
+
+    fn finish_template_board_save(&mut self, slug: &str) {
+        self.template_bar.last_saved_revision = Some(self.saved_revision);
+        let title = self.store.document.meta.title.trim();
+        if !title.is_empty() {
+            let _ = crate::templates::update_meta_in(&self.template_folder(), slug, title);
+        }
+        self.refresh_user_templates();
+        // Keep the bar's displayed title in sync with any title edit on the document.
+        self.refresh_template_bar_title();
+        self.template_bar.status = Some("Saved template".into());
     }
 
     fn refresh_template_bar_title(&mut self) {
@@ -394,16 +387,24 @@ impl AppState {
         self.template_bar.board_file = self.file.clone();
         self.template_bar.status = None;
         self.template_bar.pending = None;
+        self.template_bar.was_saving = self.saving;
         self.template_bar.board = self.file.as_deref().and_then(|path| {
             let slug = self.slug_of_user_board(path)?;
-            let title = self.store.document.meta.title.trim();
-            let name = if title.is_empty() {
-                slug.clone()
-            } else {
-                title.to_owned()
-            };
+            let name = crate::templates::name_of_in(&self.template_folder(), &slug)
+                .ok()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| {
+                    let title = self.store.document.meta.title.trim();
+                    if title.is_empty() {
+                        slug.clone()
+                    } else {
+                        title.to_owned()
+                    }
+                });
             Some((slug, name))
         });
+        self.template_bar.last_saved_revision =
+            self.template_bar.board.as_ref().map(|_| self.saved_revision);
         true
     }
 }

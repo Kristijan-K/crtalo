@@ -330,7 +330,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("crtalo.templates.list", "return crtalo.templates.list()"),
     (
         "crtalo.templates.create",
-        "return crtalo.templates.create({ name: 'Architecture Brief', from: 'flowchart' })",
+        "return crtalo.templates.create({ name: 'Sprint Retrospective', summary: 'Columns and action items' })",
     ),
     (
         "crtalo.templates.open",
@@ -797,6 +797,10 @@ pub(crate) fn operations() -> Vec<Operation> {
             _ if function.js == "documents.status" => "`ticket`, and optional `offset` and `limit` (1 to 100)".to_owned(),
             _ if function.js == "documents.prepare" => "`ticket`, `selection` (1-based unit ordinals) and optional `options` (`conversion`, `scenes`, `notes`)".to_owned(),
             _ if function.js == "documents.discard" => "`ticket`".to_owned(),
+            _ if function.js == "templates.list" => "none".to_owned(),
+            _ if function.js == "templates.create" => "{name (string, required), from (string), summary (string)}".to_owned(),
+            _ if function.js == "templates.open" => "{slug (string, required)}".to_owned(),
+            _ if function.js == "templates.delete" => "{slug (string, required)}".to_owned(),
             _ if function.tool == "script" => {
                 "the arguments of the script tool (see tools.md)".to_owned()
             }

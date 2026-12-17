@@ -121,6 +121,7 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `folder` | Your working directory: an absolute path to an existing folder. The drawing and its exports are saved in `<folder>/.crtalo/drawings`. Not with `id` or `live`; with `file` it is required. Without it the drawing stays in Crtalo's private folder and the answer has a warning. |
 | `file` | With `folder`: the name of a drawing already in `<folder>/.crtalo/drawings`, such as `fox.rune-canvas.json`. A plain name ending `.rune-canvas.json`, with no slash, no `..` and no leading dot, and it must be a regular file. Opens it for editing. If that file was opened before, its id comes back. Not with `id` or `live`. |
 | `style` | The slug of a style for this drawing's agent to follow: `default`, or a person's style. Nothing is stored on the drawing; the answer names it with `crtalo.style('<slug>')` to read. An unknown slug is refused before anything opens, with the list of styles. |
+| `template` | The slug of a saved template to pre-populate a new drawing with (cannot combine with `id`, `file`, or `live:true`; composes with `style`). |
 | `size` | `[width, height]` of the page, 50 to 20,000 (default: the monitor's size in pixels, or `[1200, 800]` where no display size is known). With `id` it resizes the page of an existing drawing from its top left, without moving anything or changing the revision; the answer then has `resized: true`. |
 | `paper` | Paper colour, `#rrggbb`. |
 | `theme` | `light` or `dark`. |
@@ -481,7 +482,7 @@ Answer: as for `draw`, plus `chart` with the parsed type, categories, series, da
 
 Drawing run: `canvas.place(args)`, without `id` and `revision`.
 
-Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas. Each call takes one source.
+Puts a picture, code, a Markdown card, a saved stamp, a saved template or an import on the canvas. Each call takes one source.
 
 | Argument | Meaning |
 |---|---|
@@ -495,6 +496,7 @@ Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas.
 | `title` | The title of a code card. |
 | `colors` | With `stamp`: palette entry names to `#rrggbb` colours, for this placed copy only. The stamp file is not changed and other copies keep the stamp's colours. Refused without `stamp`, and a name the stamp lacks is refused with the names it has. |
 | `stamp` | A saved stamp, by name (see `stamps`). Use it only when the person asks for that stamp. Placing a stamp is an independent snapshot, not a component instance: the copies keep their look, group and internal connections but no master/style link, even for an older stamp saved from a component instance. Use `components` `insert` when a linked instance is wanted. |
+| `template` | A saved template, by slug (see `crtalo.templates.list()`). Pastes fresh copies of the template's elements into the current drawing with new ids, groups, parents and bindings, without changing the template. Works with `at`, `box` and `group`. |
 | `mermaid` | Mermaid source. A flowchart, sequence, state, class or ER diagram becomes editable shapes, tables and bound arrows; `pie` and `xychart-beta` / `xychart` become native chart elements. Other kinds (such as a Gantt chart) are refused. |
 | `svg` | SVG markup. Rectangles, ellipses, lines and paths become editable elements, and text stays text. Scripts and external references are refused; images and gradients are skipped with a warning. |
 | `sql` | CREATE TABLE statements: one ERD table per statement, with its keys, and a bound arrow for each reference. |

@@ -14,24 +14,24 @@ use crate::templates;
 use serde_json::{Value, json};
 use std::fs;
 
-const NEXT: &str = "Draw the template canvas with canvas.* in drawing runs and preview with canvas.look or crtalo.export({id, format:'png'}). Edits save straight to the template board — no compile step.";
+const NEXT: &str = "Draw the template board with canvas.* in drawing runs, look with canvas.look, end with canvas.finish({summary}), and preview with crtalo.export({id, format:'png'}). Edits save straight to board.rune-canvas.json — no compile step.";
 
-const CREATE_USAGE: &str = "crtalo.templates.create takes {name, from?, from_id?, summary?}: crtalo.templates.create({name: 'Architecture Brief'})";
+const CREATE_USAGE: &str = "crtalo.templates.create takes {name, from?, summary?}: crtalo.templates.create({name: 'Architecture Brief'})";
 const OPEN_USAGE: &str =
     "crtalo.templates.open takes {slug}: crtalo.templates.open({slug: 'architecture-brief'})";
 const DELETE_USAGE: &str =
     "crtalo.templates.delete takes {slug}: crtalo.templates.delete({slug: 'architecture-brief'})";
 
-/// `crtalo.templates.create({ name, from?, from_id?, summary? })`: creates a user template
+/// `crtalo.templates.create({ name, from?, summary? })`: creates a user template
 /// folder and opens its board as a headless drawing in draw mode.
 pub(super) fn create(s: &Service, args: &Value, client: &str) -> Result<Value, String> {
     let map = args.as_object().ok_or(CREATE_USAGE)?;
     if let Some(key) = map
         .keys()
-        .find(|key| !matches!(key.as_str(), "name" | "from" | "from_id" | "summary"))
+        .find(|key| !matches!(key.as_str(), "name" | "from" | "summary"))
     {
         return Err(format!(
-            "crtalo.templates.create does not take {key}: it takes {{name, from, from_id, summary}}"
+            "crtalo.templates.create does not take {key}: it takes {{name, from, summary}}"
         ));
     }
     let name = map
@@ -39,28 +39,12 @@ pub(super) fn create(s: &Service, args: &Value, client: &str) -> Result<Value, S
         .and_then(Value::as_str)
         .ok_or(CREATE_USAGE)?;
     let from = optional_text(map.get("from"), "from")?;
-    let from_id = optional_text(map.get("from_id"), "from_id")?;
     let summary = optional_text(map.get("summary"), "summary")?;
-    if from.is_some() && from_id.is_some() {
-        return Err("crtalo.templates.create takes either from or from_id, not both".into());
-    }
-    let (slug, _board) = if let Some(source_id) = from_id {
-        let lock = s.drawing_lock(source_id)?;
-        let _guard = lock.lock().map_err(|_| "Drawing unavailable".to_owned())?;
-        let (draft, _job, _dir, _before) =
-            persistence::load(s, source_id).map_err(|e| e.to_string())?;
-        let mut doc = crate::persistence::embedded(&draft.document, &draft.assets)?;
-        doc.embed_assets = true;
-        drop(_guard);
-        templates::create_from_document(name, doc, summary)?
-    } else {
-        templates::create(name, from, summary)?
-    };
+    let (slug, _board) = templates::create(name, from, summary)?;
     open_board(s, &slug, client)
 }
 
-/// `crtalo.templates.open({ slug })`: opens an existing user template board for editing.
-/// Refuses built-in templates.
+/// `crtalo.templates.open({ slug })`: opens an existing template board for editing.
 pub(super) fn open(s: &Service, args: &Value, client: &str) -> Result<Value, String> {
     let slug = args
         .as_object()
@@ -68,16 +52,11 @@ pub(super) fn open(s: &Service, args: &Value, client: &str) -> Result<Value, Str
         .and_then(|map| map.get("slug"))
         .and_then(Value::as_str)
         .ok_or(OPEN_USAGE)?;
-    if templates::is_builtin(slug) {
-        return Err(format!(
-            "Built-in template '{slug}' can't be edited; crtalo.templates.create({{name, from: '{slug}'}}) makes a copy."
-        ));
-    }
     open_board(s, slug, client)
 }
 
-/// `crtalo.templates.delete({ slug })`: deletes a user template folder, refusing built-ins and
-/// any template currently held by an active job, lock, or editor lease.
+/// `crtalo.templates.delete({ slug })`: deletes a template folder, refusing any template
+/// currently held by an active job, lock, or editor lease.
 pub(super) fn delete(s: &Service, args: &Value) -> Result<Value, String> {
     let slug = args
         .as_object()
@@ -85,9 +64,6 @@ pub(super) fn delete(s: &Service, args: &Value) -> Result<Value, String> {
         .and_then(|map| map.get("slug"))
         .and_then(Value::as_str)
         .ok_or(DELETE_USAGE)?;
-    if templates::is_builtin(slug) {
-        return Err("Built-in templates cannot be deleted".into());
-    }
     let name = templates::name_of(slug)?;
     if template_in_use(s, slug) {
         return Err(format!(
@@ -145,7 +121,7 @@ pub(super) fn open_from_template(
     let tmpl_slug = template
         .as_str()
         .or_else(|| template.get("slug").and_then(Value::as_str))
-        .ok_or("template is the slug of a template, as text: crtalo.open({..., template: 'flowchart'})")?;
+        .ok_or("template is the slug of a template, as text: crtalo.open({..., template: 'sprint-retrospective'})")?;
     if args.get("id").is_some_and(|v| !v.is_null()) {
         return Err("template can only be used when opening a new drawing, not with id".into());
     }
@@ -157,6 +133,9 @@ pub(super) fn open_from_template(
     }
 
     let (tmpl_doc, tmpl_name, legacy_assets) = templates::load_document(tmpl_slug)?;
+    // Validate template assets before creating a drawing job so broken assets never leave an orphan job.
+    let probe = crate::assets::Assets::untitled();
+    templates::materialise_document_assets(&tmpl_doc, legacy_assets.as_deref(), &probe)?;
 
     let style_info = match args.get("style").filter(|v| !v.is_null()) {
         Some(style) => {
@@ -187,7 +166,7 @@ pub(super) fn open_from_template(
         .to_owned();
 
     let explicit_paper = args.get("paper").is_some_and(|v| !v.is_null());
-    {
+    let (updated_canvas, updated_paper, updated_revision) = {
         let lock = s.drawing_lock(&new_id)?;
         let _guard = lock.lock().map_err(|_| "Drawing unavailable".to_owned())?;
         let dir = persistence::dir(s, &new_id)?;
@@ -213,13 +192,19 @@ pub(super) fn open_from_template(
         doc.embed_assets = true;
         doc.embedded_assets.clear();
         *draft.document_mut() = doc;
-        draft.paper = paper;
+        draft.paper = paper.clone();
 
         persistence::commit(s, &dir, &mut job, &draft, &before)
             .map_err(|v| script_service::payload(v).err().unwrap_or_else(|| "Failed to save template copy".into()))?;
-    }
+        (draft.canvas, paper, draft.revision)
+    };
 
     if let Some(map) = answer.as_object_mut() {
+        map.insert("canvas".into(), json!(updated_canvas));
+        map.insert("revision".into(), json!(updated_revision));
+        if let Some(paper) = updated_paper {
+            map.insert("paper".into(), json!(paper));
+        }
         map.insert(
             "template".into(),
             json!({"slug": tmpl_slug, "name": tmpl_name}),

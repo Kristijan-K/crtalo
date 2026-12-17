@@ -1,14 +1,12 @@
-//! The templates library: native, editable starter drawings that ship with the app, and the
-//! person's own templates saved from a selection or a whole drawing.
+//! The templates library: user-designed template boards stored in `crate::templates`
+//! (`<data dir>/templates/<slug>/`).
 //!
 //! A template is ordinary drawing elements. Inserting one pastes fresh copies (new ids, fresh
 //! bindings and parents) centred on the pointer as one undo step, so a template already in the
-//! drawing can be inserted again beside the first copy. Storage lives in `crate::templates`
-//! (`<data dir>/templates/<slug>/`).
+//! drawing can be inserted again beside the first copy.
 use super::{AppState, Modal, Tool};
 use crate::assets::Assets;
 use crate::scene::{Document, Element};
-pub use crate::templates::{BUILTIN, builtin_elements};
 use std::path::{Path, PathBuf};
 
 /// A template the person saved, as listed in the library. Its elements are read back on insert.
@@ -23,31 +21,12 @@ pub struct UserTemplate {
 pub fn list_user(dir: &Path) -> Vec<UserTemplate> {
     crate::templates::list_in(dir)
         .into_iter()
-        .filter(|t| !t.builtin)
         .map(|t| UserTemplate {
             slug: t.slug,
             name: t.name,
             elements: t.elements,
         })
         .collect()
-}
-
-/// Saves elements as a user template named `name`. Returns its slug.
-pub fn save_user(
-    dir: &Path,
-    name: &str,
-    elements: Vec<Element>,
-    source: &Assets,
-) -> Result<String, String> {
-    if elements.is_empty() {
-        return Err("Nothing to save as a template yet".into());
-    }
-    let mut doc = Document::default();
-    doc.elements = elements;
-    doc.embed_assets = true;
-    doc = crate::persistence::embedded(&doc, &source.folders())?;
-    let (slug, _) = crate::templates::create_from_document_in(dir, name, doc, None)?;
-    Ok(slug)
 }
 
 impl AppState {
@@ -143,28 +122,6 @@ impl AppState {
         self.store.revision != revision
     }
 
-    /// Inserts a built-in template by id.
-    pub fn insert_builtin_template(&mut self, id: &str) {
-        match builtin_elements(id) {
-            Some(elements) => {
-                if self.insert_template_elements(elements) {
-                    let name = BUILTIN
-                        .iter()
-                        .find(|def| def.id == id)
-                        .map(|def| def.name.to_owned())
-                        .unwrap_or_else(|| id.to_owned());
-                    self.record_recent_template(super::command_palette::RecentTemplate::builtin(
-                        id, &name,
-                    ));
-                }
-            }
-            None => {
-                self.prune_recent_template("builtin", id, None);
-                self.error = Some(format!("No template named {id}"));
-            }
-        }
-    }
-
     /// Loads a saved user template's document, display name, and optional legacy `.assets` folder.
     pub fn load_user_template(
         &self,
@@ -195,25 +152,6 @@ impl AppState {
         if self.insert_template_elements(document.elements) {
             self.record_recent_template(super::command_palette::RecentTemplate::user(slug, &name));
         }
-    }
-
-    /// Saves the selection (or the whole drawing when nothing is selected) as a user template.
-    pub fn save_as_user_template(&mut self, name: &str) -> Result<String, String> {
-        let dir = self.template_folder();
-        let elements: Vec<Element> = if self.selected.is_empty() {
-            self.store.document.elements.clone()
-        } else {
-            self.store
-                .document
-                .elements
-                .iter()
-                .filter(|e| self.selected.contains(&e.id))
-                .cloned()
-                .collect()
-        };
-        let slug = save_user(&dir, name, elements, &self.assets)?;
-        self.refresh_user_templates();
-        Ok(slug)
     }
 }
 
@@ -248,39 +186,19 @@ mod tests {
     }
 
     #[test]
-    fn every_builtin_template_builds_a_valid_editable_drawing() {
-        assert!(BUILTIN.len() >= 6, "the library ships usable starters");
-        for def in BUILTIN {
-            let elements = (def.build)();
-            assert!(!elements.is_empty(), "{} builds something", def.id);
-            let ids: Vec<&str> = elements.iter().map(|e| e.id.as_str()).collect();
-            let mut deduped = ids.clone();
-            deduped.sort();
-            deduped.dedup();
-            assert_eq!(ids.len(), deduped.len(), "{} has unique local ids", def.id);
-            let doc = Document {
-                elements,
-                ..Default::default()
-            };
-            doc.validate()
-                .unwrap_or_else(|e| panic!("{} is not a valid drawing: {e}", def.id));
-            assert!(builtin_elements(def.id).is_some());
-        }
-        assert!(builtin_elements("nope").is_none());
-    }
-
-    #[test]
     fn a_saved_template_round_trips_and_keeps_its_links() {
         let dir = std::env::temp_dir().join(format!(
             "crtalo-templates-{}",
             uuid::Uuid::new_v4().simple()
         ));
-        let source = Assets::untitled();
         let mut a = el("rect", "one", "First", 100.0, 100.0, 120.0, 60.0);
         let mut b = el("rect", "two", "Second", 320.0, 100.0, 120.0, 60.0);
         b.parent = Some("one".to_owned());
         let link = arrow("link", "one", "two", vec![[160.0, 100.0], [260.0, 100.0]]);
-        let slug = save_user(&dir, "My starter", vec![a.clone(), b, link], &source).expect("saves");
+        let mut doc = Document::default();
+        doc.elements = vec![a.clone(), b, link];
+        let (slug, _) =
+            crate::templates::create_from_document_in(&dir, "My starter", doc, None).expect("saves");
         assert_eq!(slug, "my-starter");
         let listed = list_user(&dir);
         assert_eq!(listed.len(), 1);
@@ -302,17 +220,6 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_selection_saves_nothing() {
-        let dir = std::env::temp_dir().join(format!(
-            "crtalo-templates-empty-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        let source = Assets::untitled();
-        assert!(save_user(&dir, "Nothing", Vec::new(), &source).is_err());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn a_missing_or_deleted_user_template_leaves_the_recents() {
         use crate::app::command_palette::RecentTemplate;
         let dir = std::env::temp_dir().join(format!(
@@ -323,29 +230,23 @@ mod tests {
         s.template_dir = Some(dir.clone());
         s.command_palette.recent_templates = vec![
             RecentTemplate::user("gone", "Gone"),
-            RecentTemplate::builtin("flowchart", "Flowchart"),
+            RecentTemplate::user("other", "Other"),
         ];
         // A failed insert (the file is not there) forgets the entry at once.
         s.insert_user_template("gone");
         assert!(s.error.is_some());
         assert_eq!(
             s.command_palette.recent_templates,
-            vec![RecentTemplate::builtin("flowchart", "Flowchart")]
+            vec![RecentTemplate::user("other", "Other")]
         );
 
         // So does a library refresh after the file was deleted by hand.
-        let source = Assets::untitled();
-        save_user(
-            &dir,
-            "Mine",
-            vec![el("rect", "one", "Mine", 0.0, 0.0, 10.0, 10.0)],
-            &source,
-        )
-        .expect("mine saved");
+        let mut doc = Document::default();
+        doc.elements = vec![el("rect", "one", "Mine", 0.0, 0.0, 10.0, 10.0)];
+        crate::templates::create_from_document_in(&dir, "Mine", doc, None).expect("mine saved");
         s.command_palette.recent_templates = vec![
             RecentTemplate::user("mine", "Mine"),
             RecentTemplate::user("deleted", "Deleted"),
-            RecentTemplate::builtin("flowchart", "Flowchart"),
         ];
         s.refresh_user_templates();
         let keys: Vec<&str> = s
@@ -354,7 +255,7 @@ mod tests {
             .iter()
             .map(|e| e.key.as_str())
             .collect();
-        assert_eq!(keys, vec!["mine", "flowchart"]);
+        assert_eq!(keys, vec!["mine"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

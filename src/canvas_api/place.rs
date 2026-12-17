@@ -71,6 +71,7 @@ const FIELDS: &[Field] = &[
     ("markdown", &[]),
     ("plain", &[]),
     ("stamp", &[]),
+    ("template", &[]),
     ("colors", &["colours"]),
     ("mermaid", &[]),
     ("svg", &[]),
@@ -122,7 +123,7 @@ fn palette_colours(call: &Object, problems: &mut Problems) -> HashMap<String, St
 pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
     let mut problems = Problems::default();
     let call = Object::read(arguments, "", FIELDS, &mut problems);
-    let given: Vec<&str> = ["image", "code", "markdown", "stamp"]
+    let given: Vec<&str> = ["image", "code", "markdown", "stamp", "template"]
         .iter()
         .chain(TEXT_FORMATS)
         .chain(CHART_KEY)
@@ -151,7 +152,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         problems.add(
             "arguments",
             if given.is_empty() {
-                "give one of image, code, markdown, stamp, mermaid, svg, sql, compose, openapi, excalidraw, table, timeline or chart"
+                "give one of image, code, markdown, stamp, template, mermaid, svg, sql, compose, openapi, excalidraw, table, timeline or chart"
                     .to_owned()
             } else {
                 format!("give only one of {}", given.join(", "))
@@ -248,6 +249,15 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
             }
             elements
         }
+        "template" => place_template(
+            draft,
+            host,
+            &text.unwrap_or_default(),
+            size,
+            width_only,
+            at,
+            centre,
+        )?,
         "markdown" => {
             let text = text.unwrap_or_default();
             let [natural_w, natural_h] = crate::import::markdown_note_size(&text, plain);
@@ -353,6 +363,124 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         }
     }
     finish_placed(draft, host, what, elements, group, warnings)
+}
+
+/// Resolves a saved template by slug or case-insensitive name, materialises its images into the
+/// target drawing, remaps IDs/bindings/groups, and fits/positions its elements like a stamp.
+fn place_template(
+    draft: &mut Draft,
+    host: &mut dyn Host,
+    query: &str,
+    size: Option<[f32; 2]>,
+    width_only: bool,
+    at: Option<[f32; 2]>,
+    centre: [f32; 2],
+) -> Result<Vec<Element>, Problems> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    let list = crate::templates::list();
+    let trimmed = query.trim();
+    let slug = list
+        .iter()
+        .find(|t| t.slug == trimmed)
+        .or_else(|| list.iter().find(|t| t.name.eq_ignore_ascii_case(trimmed)))
+        .map(|t| t.slug.clone())
+        .ok_or_else(|| {
+            if list.is_empty() {
+                Problems::one(
+                    "template",
+                    format!("No template '{trimmed}'. There are no saved templates yet."),
+                )
+            } else {
+                let slugs: Vec<&str> = list.iter().map(|t| t.slug.as_str()).collect();
+                Problems::one(
+                    "template",
+                    format!("No template '{trimmed}'. The templates are: {}", slugs.join(", ")),
+                )
+            }
+        })?;
+    let (doc, _, legacy_assets) =
+        crate::templates::load_document(&slug).map_err(|e| Problems::one("template", e))?;
+    if doc.elements.is_empty() {
+        return Err(Problems::one(
+            "template",
+            format!("Template '{slug}' is blank; add elements to its board first"),
+        ));
+    }
+
+    let (mut elements, bounds) =
+        super::stamp::fit(&doc, size, width_only, |d| crate::geometry::content_bounds(d, |_| true))
+            .map_err(|e| Problems::one("template", e))?;
+
+    let legacy_folder = legacy_assets
+        .filter(|p| p.is_dir())
+        .map(crate::assets::Assets::at);
+    let mut images = HashMap::new();
+    for name in crate::assets::referenced(&doc) {
+        let bytes = if let Some(encoded) = doc.embedded_assets.get(name) {
+            let bytes = STANDARD
+                .decode(encoded)
+                .map_err(|e| Problems::one("template", format!("The picture {name} in this template cannot be used: {e}")))?;
+            if bytes.len() as u64 > crate::assets::MAX_BYTES
+                || !crate::assets::matches_name(name, &bytes)
+            {
+                return Err(Problems::one(
+                    "template",
+                    format!("The picture {name} in this template cannot be used"),
+                ));
+            }
+            bytes
+        } else if let Some(folder) = &legacy_folder {
+            folder
+                .load(name)
+                .map_err(|e| Problems::one("template", format!("A picture in this template ({name}) cannot be used: {e}")))?
+        } else {
+            return Err(Problems::one(
+                "template",
+                format!("A picture in this template ({name}) is missing"),
+            ));
+        };
+        let extension = name.rsplit('.').next().unwrap_or("png");
+        let placed_asset = host
+            .place_image(&bytes, extension)
+            .map_err(|e| Problems::one("template", e))?;
+        images.insert(name.to_owned(), placed_asset);
+    }
+
+    crate::stamps::make_independent(&mut elements);
+    let ids: HashMap<String, String> = elements
+        .iter()
+        .map(|e| (e.id.clone(), draft.new_id()))
+        .collect();
+    let mut groups: HashMap<String, String> = HashMap::new();
+    for e in &mut elements {
+        e.id = ids[&e.id].clone();
+        e.parent = e.parent.as_ref().and_then(|p| ids.get(p).cloned());
+        if let Some(bindings) = &mut e.bindings {
+            bindings.start_id = bindings
+                .start_id
+                .as_ref()
+                .and_then(|id| ids.get(id).cloned());
+            bindings.end_id = bindings
+                .end_id
+                .as_ref()
+                .and_then(|id| ids.get(id).cloned());
+        }
+        e.group = e.group.as_ref().map(|g| {
+            groups
+                .entry(g.clone())
+                .or_insert_with(|| format!("grp_{}", uuid::Uuid::new_v4().simple()))
+                .clone()
+        });
+        if let Some(image) = &mut e.image
+            && let Some(asset) = images.get(&image.asset)
+        {
+            image.asset = asset.clone();
+        }
+        e.author = Some(Author::Ai);
+    }
+    super::stamp::position(&mut elements, bounds, at, centre);
+    Ok(elements)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -813,5 +941,157 @@ mod chart_place_tests {
         assert!(crate::chart::parse(text).is_ok());
         let error = fails(&mut d, "place", json!({"chart": r#"{"type": "bar""#}));
         assert!(error.contains("not valid JSON"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod template_place_tests {
+    use crate::canvas_api::testing::{fails, png, run};
+    use crate::canvas_api::{Draft, Mode, Profile};
+    use crate::scene::{Bindings, Document, Element, ImageData};
+    use serde_json::json;
+
+    fn sample_doc_with_image() -> (Document, crate::assets::Assets) {
+        let mut doc = Document::default();
+        doc.embed_assets = true;
+        let assets = crate::assets::Assets::untitled();
+        let added = assets.add_bytes(&png(120, 80)).unwrap();
+
+        let mut rect = Element::new("rect", 10.0, 20.0);
+        rect.id = "r1".into();
+        rect.w = 160.0;
+        rect.h = 80.0;
+        rect.label = Some("Card".into());
+        rect.group = Some("grp_orig".into());
+        rect.style_ref = Some("foreign-style".into());
+        rect.component = Some(crate::components::ComponentLink {
+            master_id: "foreign-master".into(),
+            template_id: "foreign-tmpl".into(),
+            root: true,
+            params: Default::default(),
+            last_derived: None,
+            overrides: Default::default(),
+        });
+
+        let mut rect2 = Element::new("rect", 220.0, 20.0);
+        rect2.id = "r2".into();
+        rect2.w = 100.0;
+        rect2.h = 80.0;
+        rect2.group = Some("grp_orig".into());
+
+        let mut arrow = Element::new("arrow", 170.0, 60.0);
+        arrow.id = "a1".into();
+        arrow.w = 50.0;
+        arrow.h = 1.0;
+        arrow.bindings = Some(Bindings {
+            start_id: Some("r1".into()),
+            end_id: Some("r2".into()),
+            ..Bindings::default()
+        });
+
+        let mut img = Element::new("image", 10.0, 120.0);
+        img.id = "img1".into();
+        img.w = 120.0;
+        img.h = 80.0;
+        img.image = Some(ImageData {
+            asset: added.name,
+            natural: [120.0, 80.0],
+            alt: Some("Logo".into()),
+            ..ImageData::default()
+        });
+
+        doc.elements = vec![rect, rect2, arrow, img];
+        let embedded = crate::persistence::embedded(&doc, &assets.folders()).unwrap();
+        (embedded, assets)
+    }
+
+    #[test]
+    fn template_paste_positions_scales_remaps_ids_and_materialises_images() {
+        let _folder = crate::templates::test_folder("place-template");
+        let (doc, _assets) = sample_doc_with_image();
+        crate::templates::create_from_document("Board One", doc, Some("Sample")).unwrap();
+
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+
+        // Normal paste by case-insensitive name
+        let res1 = run(&mut d, "place", json!({"template": "board one"}));
+        assert_eq!(res1["placed"], "template");
+        let ids1: Vec<String> = res1["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids1.len(), 4);
+        assert!(ids1.iter().all(|id| !matches!(id.as_str(), "r1" | "r2" | "a1" | "img1")));
+
+        // Foreign links detached, image materialised into target draft assets, bindings remapped
+        let arrow1 = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "arrow")
+            .unwrap();
+        let b = arrow1.bindings.as_ref().unwrap();
+        assert!(ids1.contains(b.start_id.as_ref().unwrap()));
+        assert!(ids1.contains(b.end_id.as_ref().unwrap()));
+        for id in &ids1 {
+            let el = d.element(id).unwrap();
+            assert!(el.style_ref.is_none());
+            assert!(el.component.is_none());
+        }
+        let img1 = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "image")
+            .unwrap();
+        let asset_name = &img1.image.as_ref().unwrap().asset;
+        assert_eq!(asset_name, &format!("sha256-{}.png", "a".repeat(64)));
+
+        // Repeated paste with `at` & `box` produces distinct IDs and respects group override
+        let res2 = run(
+            &mut d,
+            "place",
+            json!({"template": "board-one", "at": [400, 300], "box": 200, "group": "custom-grp"}),
+        );
+        let ids2: Vec<String> = res2["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(ids2.len(), 4);
+        for id in &ids2 {
+            assert!(!ids1.contains(id), "duplicate id {id}");
+            assert_eq!(
+                d.element(id)
+                    .unwrap()
+                    .group
+                    .as_deref()
+                    .map(|g| d.group_name(g)),
+                Some("custom-grp")
+            );
+        }
+        let bounds = res2["bounds"].as_array().unwrap();
+        assert!((bounds[0].as_f64().unwrap() - 400.0).abs() <= 4.0, "{bounds:?}");
+        assert!((bounds[1].as_f64().unwrap() - 300.0).abs() <= 4.0, "{bounds:?}");
+        assert!(bounds[2].as_f64().unwrap() <= 205.0, "{bounds:?}");
+    }
+
+    #[test]
+    fn template_paste_refuses_blank_and_unknown_templates() {
+        let _folder = crate::templates::test_folder("place-template-errors");
+        crate::templates::create("Empty Board", None, None).unwrap();
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+
+        let blank_err = fails(&mut d, "place", json!({"template": "empty-board"}));
+        assert!(
+            blank_err.contains("is blank; add elements to its board first"),
+            "{blank_err}"
+        );
+
+        let unknown_err = fails(&mut d, "place", json!({"template": "no-such-template"}));
+        assert!(unknown_err.contains("No template 'no-such-template'"), "{unknown_err}");
     }
 }

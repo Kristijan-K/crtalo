@@ -1,7 +1,7 @@
-//! Templates: global starter drawings and user-designed template boards.
+//! Templates: user-designed template boards.
 //!
-//! Built-in starters are embedded in the binary (`BUILTIN`). A person's templates live in
-//! `<data dir>/templates/<slug>/` (right beside `<data dir>/styles/<slug>/`), with:
+//! A person's templates live in `<data dir>/templates/<slug>/` (right beside
+//! `<data dir>/styles/<slug>/`), with:
 //! - `board.rune-canvas.json` (an ordinary drawing with `embed_assets: true`)
 //! - `meta.json` (`{ "name": "...", "summary": "..." }`)
 //! - `export/` (created on demand for headless MCP exports)
@@ -11,7 +11,7 @@
 
 use crate::assets::{Assets, referenced};
 use crate::persistence::{atomic_write, document_bytes, read_document, read_regular_bounded};
-use crate::scene::{Author, Bindings, Document, Element, MarkdownData};
+use crate::scene::Document;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -30,21 +30,11 @@ const MAX_META_BYTES: u64 = 64 * 1024;
 const MAX_NAME_CHARS: usize = 60;
 const MAX_SLUG_CHARS: usize = 48;
 
-/// One built-in starter: a name, a line saying what it is for, and a builder.
-pub struct TemplateDef {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub blurb: &'static str,
-    pub category: &'static str,
-    pub build: fn() -> Vec<Element>,
-}
-
 /// One template as listed by the app and MCP (`crtalo.templates.list`).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TemplateInfo {
     pub slug: String,
     pub name: String,
-    pub builtin: bool,
     pub summary: String,
     pub elements: usize,
 }
@@ -99,38 +89,18 @@ pub fn valid_slug(slug: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-/// Whether `slug` is one of the built-in template ids.
-pub fn is_builtin(slug: &str) -> bool {
-    BUILTIN.iter().any(|t| t.id == slug)
-}
-
-/// The elements of a built-in template by id.
-pub fn builtin_elements(id: &str) -> Option<Vec<Element>> {
-    BUILTIN.iter().find(|t| t.id == id).map(|t| (t.build)())
-}
-
-/// Lists built-in templates first, then user templates in `templates_dir()`.
+/// Lists templates in `templates_dir()`.
 pub fn list() -> Vec<TemplateInfo> {
     list_in(&templates_dir())
 }
 
-/// Lists built-in templates first, then user templates in `root`.
+/// Lists templates in `root`, sorted by name then slug.
 pub fn list_in(root: &Path) -> Vec<TemplateInfo> {
-    let mut out: Vec<TemplateInfo> = BUILTIN
-        .iter()
-        .map(|def| TemplateInfo {
-            slug: def.id.to_owned(),
-            name: def.name.to_owned(),
-            builtin: true,
-            summary: def.blurb.to_owned(),
-            elements: (def.build)().len(),
-        })
-        .collect();
     if !is_plain_dir(root) {
-        return out;
+        return Vec::new();
     }
     let Ok(entries) = fs::read_dir(root) else {
-        return out;
+        return Vec::new();
     };
     let mut seen_slugs = std::collections::HashSet::new();
     let mut people: Vec<TemplateInfo> = Vec::new();
@@ -158,7 +128,7 @@ pub fn list_in(root: &Path) -> Vec<TemplateInfo> {
         let Some(slug) = name.strip_suffix(LEGACY_SUFFIX) else {
             continue;
         };
-        if seen_slugs.contains(slug) || !valid_slug(slug) || is_builtin(slug) {
+        if seen_slugs.contains(slug) || !valid_slug(slug) {
             continue;
         }
         let path = root.join(&name);
@@ -174,19 +144,15 @@ pub fn list_in(root: &Path) -> Vec<TemplateInfo> {
             .cmp(&b.name.to_lowercase())
             .then_with(|| a.slug.cmp(&b.slug))
     });
-    out.extend(people);
-    out
+    people
 }
 
-/// The display name of a template (built-in or user).
+/// The display name of a template.
 pub fn name_of(slug: &str) -> Result<String, String> {
     name_of_in(&templates_dir(), slug)
 }
 
 pub fn name_of_in(root: &Path, slug: &str) -> Result<String, String> {
-    if let Some(def) = BUILTIN.iter().find(|t| t.id == slug) {
-        return Ok(def.name.to_owned());
-    }
     if let Some(folder) = plain_folder(root, slug)
         && let Some(meta) = read_meta(&folder)
     {
@@ -207,13 +173,6 @@ pub fn load_document_in(
     root: &Path,
     slug: &str,
 ) -> Result<(Document, String, Option<PathBuf>), String> {
-    if let Some(def) = BUILTIN.iter().find(|t| t.id == slug) {
-        let mut doc = Document::default();
-        doc.embed_assets = true;
-        doc.meta.title = def.name.to_owned();
-        doc.elements = (def.build)();
-        return Ok((doc, def.name.to_owned(), None));
-    }
     if let Some(folder) = plain_folder(root, slug)
         && let Some(meta) = read_meta(&folder)
     {
@@ -241,7 +200,7 @@ pub fn load_document_in(
 }
 
 /// Creates a new template folder `<slug>/` with `board.rune-canvas.json` and `meta.json`.
-/// When `from` is `None`, creates a blank board; when `Some(slug)`, copies that built-in or user template.
+/// When `from` is `None`, creates a blank board; when `Some(slug)`, copies that template.
 pub fn create(
     name: &str,
     from: Option<&str>,
@@ -309,11 +268,6 @@ pub fn create_from_document_in(
     if base.is_empty() {
         return Err("A template name needs a letter or a digit".into());
     }
-    if is_builtin(&base) {
-        return Err(format!(
-            "'{base}' is a built-in template name; choose another name"
-        ));
-    }
     doc.meta.title = name.to_owned();
     doc.meta.stamp = None;
     doc.meta.lineage = None;
@@ -341,11 +295,6 @@ pub fn board_path(slug: &str) -> Result<PathBuf, String> {
 }
 
 pub fn board_path_in(root: &Path, slug: &str) -> Result<PathBuf, String> {
-    if is_builtin(slug) {
-        return Err(format!(
-            "Built-in template '{slug}' can't be edited; crtalo.templates.create({{name, from: '{slug}'}}) makes a copy."
-        ));
-    }
     if let Some(folder) = plain_folder(root, slug) {
         let board = folder.join(BOARD_FILE);
         if is_plain_file(&board) {
@@ -419,7 +368,7 @@ pub fn slug_of_board_in(root: &Path, path: &Path) -> Option<String> {
             return None;
         }
         let slug = folder.file_name()?.to_str()?;
-        return (valid_slug(slug) && !is_builtin(slug)).then(|| slug.to_owned());
+        return valid_slug(slug).then(|| slug.to_owned());
     }
     if let Some(slug) = file_name.strip_suffix(LEGACY_SUFFIX) {
         let parent = path.parent()?;
@@ -427,15 +376,19 @@ pub fn slug_of_board_in(root: &Path, path: &Path) -> Option<String> {
         if canonical_parent != canonical_root {
             return None;
         }
-        return (valid_slug(slug) && !is_builtin(slug)).then(|| slug.to_owned());
+        return valid_slug(slug).then(|| slug.to_owned());
     }
     None
 }
 
 /// Updates `meta.json`'s `name` field for a folder-based template.
 pub fn update_meta_name(slug: &str, name: &str) -> Result<(), String> {
-    let root = templates_dir();
-    let Some(folder) = plain_folder(&root, slug) else {
+    update_meta_in(&templates_dir(), slug, name)
+}
+
+/// Updates `meta.json`'s `name` field for a folder-based template in `root`.
+pub fn update_meta_in(root: &Path, slug: &str, name: &str) -> Result<(), String> {
+    let Some(folder) = plain_folder(root, slug) else {
         return Ok(());
     };
     let name = name.trim();
@@ -447,16 +400,13 @@ pub fn update_meta_name(slug: &str, name: &str) -> Result<(), String> {
     write_meta(&folder, meta)
 }
 
-/// Deletes a user template (folder or legacy flat file + `.assets`). Refuses built-ins.
+/// Deletes a template (folder or legacy flat file + `.assets`).
 pub fn delete(slug: &str) -> Result<(), String> {
     delete_in(&templates_dir(), slug)
 }
 
 pub fn delete_in(root: &Path, slug: &str) -> Result<(), String> {
     crate::migrate::write_allowed()?;
-    if is_builtin(slug) {
-        return Err("Built-in templates cannot be deleted".into());
-    }
     if let Some(folder) = plain_folder(root, slug) {
         fs::remove_dir_all(&folder)
             .map_err(|e| format!("Cannot delete {}: {e}", folder.display()))?;
@@ -534,7 +484,6 @@ fn user_folder_info(folder: &Path, slug: &str) -> Option<TemplateInfo> {
     Some(TemplateInfo {
         slug: slug.to_owned(),
         name: meta.name,
-        builtin: false,
         summary: meta.summary,
         elements: doc.elements.len(),
     })
@@ -551,14 +500,13 @@ fn legacy_file_info(path: &Path, slug: &str) -> Option<TemplateInfo> {
     Some(TemplateInfo {
         slug: slug.to_owned(),
         name,
-        builtin: false,
         summary: String::new(),
         elements: doc.elements.len(),
     })
 }
 
 fn legacy_file_path(root: &Path, slug: &str) -> Option<PathBuf> {
-    if !valid_slug(slug) || is_builtin(slug) || !is_plain_dir(root) {
+    if !valid_slug(slug) || !is_plain_dir(root) {
         return None;
     }
     let path = root.join(format!("{slug}{LEGACY_SUFFIX}"));
@@ -567,11 +515,17 @@ fn legacy_file_path(root: &Path, slug: &str) -> Option<PathBuf> {
 
 fn unknown_template_in(root: &Path, slug: &str) -> String {
     let names: Vec<String> = list_in(root).into_iter().map(|t| t.slug).collect();
-    format!("No template '{slug}'. Templates: {}", names.join(", "))
+    if names.is_empty() {
+        format!(
+            "No template '{slug}'. No templates saved yet; create one with crtalo.templates.create({{name: '...'}})."
+        )
+    } else {
+        format!("No template '{slug}'. Templates: {}", names.join(", "))
+    }
 }
 
 fn plain_folder(root: &Path, slug: &str) -> Option<PathBuf> {
-    if !valid_slug(slug) || is_builtin(slug) || !is_plain_dir(root) {
+    if !valid_slug(slug) || !is_plain_dir(root) {
         return None;
     }
     let folder = root.join(slug);
@@ -614,7 +568,7 @@ fn claim_folder(root: &Path, base: &str) -> Result<(String, PathBuf), String> {
             let keep: String = base.chars().take(MAX_SLUG_CHARS - suffix.len()).collect();
             format!("{}{suffix}", keep.trim_end_matches('-'))
         };
-        if is_builtin(&slug) || legacy_file_path(root, &slug).is_some() {
+        if legacy_file_path(root, &slug).is_some() {
             continue;
         }
         let folder = root.join(&slug);
@@ -660,295 +614,6 @@ fn write_meta(folder: &Path, value: Value) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?;
     atomic_write(&folder.join(META_FILE), &bytes)
 }
-
-// ---------------------------------------------------------------------------
-// Built-in starters
-// ---------------------------------------------------------------------------
-
-fn el(kind: &str, id: &str, label: &str, cx: f32, cy: f32, w: f32, h: f32) -> Element {
-    let mut e = Element::new(kind, cx, cy);
-    e.id = id.to_owned();
-    e.w = w;
-    e.h = h;
-    e.label = (!label.is_empty()).then(|| label.to_owned());
-    e.author = Some(Author::User);
-    e
-}
-
-fn arrow(id: &str, from: &str, to: &str, points: Vec<[f32; 2]>) -> Element {
-    let (mut left, mut top, mut right, mut bottom) = (
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    );
-    for [x, y] in &points {
-        left = left.min(*x);
-        top = top.min(*y);
-        right = right.max(*x);
-        bottom = bottom.max(*y);
-    }
-    let mut e = Element::new("arrow", (left + right) / 2.0, (top + bottom) / 2.0);
-    e.id = id.to_owned();
-    e.w = (right - left).max(1.0);
-    e.h = (bottom - top).max(1.0);
-    e.points = points;
-    e.bindings = Some(Bindings {
-        start_id: Some(from.to_owned()),
-        end_id: Some(to.to_owned()),
-        ..Bindings::default()
-    });
-    e.author = Some(Author::User);
-    e
-}
-
-fn flowchart() -> Vec<Element> {
-    vec![
-        el("ellipse", "t-start", "Start", 0.0, -280.0, 170.0, 64.0),
-        el("rect", "t-step", "Process step", 0.0, -150.0, 230.0, 64.0),
-        el("diamond", "t-decide", "Decision?", 0.0, -10.0, 200.0, 110.0),
-        el("rect", "t-other", "Other path", 300.0, -10.0, 200.0, 64.0),
-        el("ellipse", "t-end", "End", 0.0, 150.0, 170.0, 64.0),
-        arrow("t-a1", "t-start", "t-step", vec![[0.0, -248.0], [0.0, -182.0]]),
-        arrow("t-a2", "t-step", "t-decide", vec![[0.0, -118.0], [0.0, -65.0]]),
-        arrow("t-a3", "t-decide", "t-end", vec![[0.0, 45.0], [0.0, 118.0]]),
-        arrow("t-a4", "t-decide", "t-other", vec![[100.0, -10.0], [200.0, -10.0]]),
-        arrow(
-            "t-a5",
-            "t-other",
-            "t-end",
-            vec![[300.0, 22.0], [300.0, 118.0], [88.0, 150.0]],
-        ),
-    ]
-}
-
-fn swimlanes() -> Vec<Element> {
-    let mut out = Vec::new();
-    for (i, label) in ["Requester", "Team", "Reviewer"].iter().enumerate() {
-        let y = -170.0 + i as f32 * 170.0;
-        let mut lane =
-            crate::architecture::lane(0.0, y, crate::scene::LaneOrientation::Horizontal, label);
-        lane.id = format!("t-lane{i}");
-        lane.w = 760.0;
-        lane.author = Some(Author::User);
-        out.push(lane);
-    }
-    let mut step = el("rect", "t-swim-step", "First step", -220.0, -170.0, 200.0, 60.0);
-    step.parent = Some("t-lane0".to_owned());
-    out.push(step);
-    out.push(arrow(
-        "t-swim-a",
-        "t-swim-step",
-        "t-lane1",
-        vec![[-120.0, -140.0], [-120.0, -30.0]],
-    ));
-    out
-}
-
-fn erd() -> Vec<Element> {
-    use crate::architecture::Field;
-    let fields = [
-        Field {
-            name: "id".into(),
-            field_type: "uuid".into(),
-            key: "PK".into(),
-            ..Default::default()
-        },
-        Field {
-            name: "name".into(),
-            field_type: "text".into(),
-            key: "".into(),
-            ..Default::default()
-        },
-        Field {
-            name: "created_at".into(),
-            field_type: "timestamp".into(),
-            key: "".into(),
-            ..Default::default()
-        },
-    ];
-    match crate::architecture::erd("entity", &fields, 0.0, 0.0) {
-        Ok(mut e) => {
-            e.id = "t-erd".to_owned();
-            e.author = Some(Author::User);
-            vec![e]
-        }
-        Err(_) => Vec::new(),
-    }
-}
-
-fn kanban() -> Vec<Element> {
-    let mut out = Vec::new();
-    for (i, (title, cards)) in [
-        ("To do", vec!["First card", "Second card"]),
-        ("Doing", vec!["Work in progress"]),
-        ("Done", vec!["Finished thing"]),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let x = -260.0 + i as f32 * 260.0;
-        out.push(el("rect", &format!("t-col{i}"), title, x, 0.0, 230.0, 440.0));
-        for (j, card) in cards.iter().enumerate() {
-            let mut sticky = el(
-                "sticky",
-                &format!("t-card{i}-{j}"),
-                card,
-                x,
-                -150.0 + j as f32 * 170.0,
-                190.0,
-                140.0,
-            );
-            sticky.parent = Some(format!("t-col{i}"));
-            out.push(sticky);
-        }
-    }
-    out
-}
-
-fn meeting() -> Vec<Element> {
-    let mut note = el("markdown", "t-notes", "", -190.0, 0.0, 420.0, 340.0);
-    note.markdown = Some(MarkdownData {
-        text: "# Meeting title\n\n- Goal:\n- Decisions:\n- Notes:\n".to_owned(),
-        plain: false,
-    });
-    vec![
-        el("text", "t-meet-title", "Meeting notes", -190.0, -220.0, 300.0, 40.0),
-        note,
-        el("sticky", "t-act-1", "Action: someone — by when?", 240.0, -120.0, 200.0, 150.0),
-        el("sticky", "t-act-2", "Action: someone — by when?", 240.0, 60.0, 200.0, 150.0),
-    ]
-}
-
-fn roadmap() -> Vec<Element> {
-    let phases = [
-        ("Now", -390.0),
-        ("Next", -130.0),
-        ("Later", 130.0),
-        ("Future", 390.0),
-    ];
-    let mut out = Vec::new();
-    out.push(el("text", "t-road-title", "Roadmap", 0.0, -170.0, 300.0, 40.0));
-    for (i, (label, x)) in phases.iter().enumerate() {
-        out.push(el("rect", &format!("t-phase{i}"), label, *x, 0.0, 220.0, 110.0));
-        out.push(el(
-            "diamond",
-            &format!("t-mile{i}"),
-            "Milestone",
-            *x,
-            140.0,
-            150.0,
-            76.0,
-        ));
-    }
-    for i in 0..phases.len() - 1 {
-        let x1 = phases[i].1 + 110.0;
-        let x2 = phases[i + 1].1 - 110.0;
-        out.push(arrow(
-            &format!("t-road-a{i}"),
-            &format!("t-phase{i}"),
-            &format!("t-phase{}", i + 1),
-            vec![[x1, 0.0], [x2, 0.0]],
-        ));
-    }
-    out
-}
-
-fn wireframe() -> Vec<Element> {
-    vec![
-        el("ui_navbar", "t-nav", "Navigation", 0.0, -210.0, 560.0, 64.0),
-        el("ui_card", "t-card", "Card title", 0.0, 20.0, 480.0, 260.0),
-        el("ui_input", "t-input", "Enter text…", 0.0, -30.0, 300.0, 46.0),
-        el("ui_button", "t-button", "Continue", 0.0, 60.0, 180.0, 44.0),
-    ]
-}
-
-fn storyboard() -> Vec<Element> {
-    let mut out = Vec::new();
-    out.push(el("text", "t-story-title", "Storyboard", 0.0, -200.0, 320.0, 40.0));
-    for i in 0..3 {
-        let x = -360.0 + i as f32 * 360.0;
-        out.push(el(
-            "frame",
-            &format!("t-frame{i}"),
-            &format!("Scene {}", i + 1),
-            x,
-            -20.0,
-            320.0,
-            210.0,
-        ));
-        out.push(el(
-            "sticky",
-            &format!("t-shot{i}"),
-            "What happens here?",
-            x,
-            170.0,
-            240.0,
-            120.0,
-        ));
-    }
-    out
-}
-
-/// The built-in starters, in library order.
-pub const BUILTIN: &[TemplateDef] = &[
-    TemplateDef {
-        id: "flowchart",
-        name: "Flowchart",
-        blurb: "Start, steps, a decision and two paths",
-        category: "Diagram",
-        build: flowchart,
-    },
-    TemplateDef {
-        id: "swimlanes",
-        name: "Swimlanes",
-        blurb: "Three horizontal lanes with a first step",
-        category: "Diagram",
-        build: swimlanes,
-    },
-    TemplateDef {
-        id: "erd",
-        name: "ERD table",
-        blurb: "An entity with key and text fields",
-        category: "Diagram",
-        build: erd,
-    },
-    TemplateDef {
-        id: "kanban",
-        name: "Kanban board",
-        blurb: "To do, Doing and Done columns with cards",
-        category: "Planning",
-        build: kanban,
-    },
-    TemplateDef {
-        id: "roadmap",
-        name: "Roadmap",
-        blurb: "Now to Future phases with milestones",
-        category: "Planning",
-        build: roadmap,
-    },
-    TemplateDef {
-        id: "meeting",
-        name: "Meeting notes",
-        blurb: "Agenda note with two action stickies",
-        category: "Notes",
-        build: meeting,
-    },
-    TemplateDef {
-        id: "wireframe",
-        name: "UI wireframe",
-        blurb: "Navbar, card, input and button to rearrange",
-        category: "Sketch",
-        build: wireframe,
-    },
-    TemplateDef {
-        id: "storyboard",
-        name: "Storyboard",
-        blurb: "Three frames for a presentation or video",
-        category: "Sketch",
-        build: storyboard,
-    },
-];
 
 /// Test folders: each test holds the lock until dropped.
 #[cfg(test)]

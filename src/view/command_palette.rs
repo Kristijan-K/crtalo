@@ -422,23 +422,20 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
     for (index, entry) in rows.iter().enumerate().skip(from).take(to - from) {
         let disabled = entry.reason.is_some();
         let deleting = match &entry.kind {
-            TemplateRowKind::User(slug) => armed_delete.as_deref() == Some(slug.as_str()),
-            _ => false,
+            TemplateRowKind::Template(slug) => armed_delete.as_deref() == Some(slug.as_str()),
+            TemplateRowKind::New => false,
         };
         let sub = if deleting {
             format!("Press Alt+Delete again to delete {}", entry.title)
         } else {
             entry.sub.clone()
         };
-        let mut name_line = row().w_full().items_center().gap(6.0).child(
+        let name_line = row().w_full().items_center().gap(6.0).child(
             text(entry.title.clone())
                 .font(p.font_body())
                 .color(if disabled { p.muted } else { p.ink })
                 .max_lines(1),
         );
-        if matches!(entry.kind, TemplateRowKind::Builtin(_)) {
-            name_line = name_line.child(small(p, "built-in"));
-        }
         let mut line = row()
             .key(format!("palette-template-{}", index))
             .w_full()
@@ -465,7 +462,7 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
         if let Some(reason) = &entry.reason {
             line = line.child(small(p, reason.clone()).truncate());
         } else if index == selected && entry.kind != TemplateRowKind::New {
-            line = line.child(small(p, "Enter inserts"));
+            line = line.child(small(p, "Enter new drawing"));
         }
         line = line.on_press_tx(move |s: &mut AppState, tx| {
             s.command_palette.selected = index;
@@ -479,7 +476,7 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
         .child(title(p, "Templates"))
         .child(small(
             p,
-            "Templates are pre-configured canvases. Enter inserts at pointer; Alt+N starts a new drawing; Alt+E edits the board.",
+            "Templates are reusable canvases. Enter starts a new drawing; Alt+I pastes into the current one; Alt+E edits the board.",
         ))
         .child(
             field(
@@ -514,48 +511,10 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                             .on_press(|s: &mut AppState| s.confirm_new_template_board()),
                     ),
             );
-    } else if s.command_palette.save_template_armed {
-        out = out
-            .child(small(p, "Save the selection (or the whole drawing) as your template:").wrap())
-            .child(
-                row()
-                    .w_full()
-                    .gap(8.0)
-                    .items_center()
-                    .child(field(
-                        p,
-                        &s.command_palette.template_name,
-                        "palette-template-name",
-                        "Template name",
-                        "Template name…",
-                        palette_template_name_edit,
-                    ))
-                    .child(
-                        button(p, "Save template", true)
-                            .key("palette-template-save")
-                            .on_press(|s: &mut AppState| s.confirm_save_template()),
-                    ),
-            );
-    } else {
-        out = out.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .child(
-                    button(p, "Save selection as template…", false)
-                        .key("palette-template-save-open")
-                        .on_press(|s: &mut AppState| s.open_save_template_mode()),
-                )
-                .child(
-                    button(p, "New drawing from template (Alt+N)", false)
-                        .key("palette-template-new-drawing")
-                        .on_press(|s: &mut AppState| s.new_drawing_from_selected_template()),
-                ),
-        );
     }
     out = out.child(small(
         p,
-        "Enter insert · Alt+N new drawing · Alt+E edit board · Alt+D duplicate · Alt+Delete twice to delete",
+        "Enter new drawing · Alt+I paste · Alt+E edit board · Alt+D duplicate · Alt+Delete twice to delete",
     ));
     out.child(list_box(h, p, to - from, 52.0, body).key("palette-templates-list"))
 }
@@ -991,9 +950,21 @@ mod tests {
         assert!(!has(&rt, "quick-start-draw"), "dismissed card is gone");
         assert!(has(&rt, "empty-hint"), "the classic one-line hint remains");
 
-        // Templates still opens the library from the palette; the storyboard starter
-        // still inserts seven selected elements (via the template itself, not a card button).
-        let mut rt = rt_sized(state(), 1400.0, 900.0);
+        // Templates opens the library from the palette; a saved template can be
+        // pasted with Alt+I or opened as a new drawing with Enter.
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-pal-tpl-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut tdoc = crate::scene::Document::default();
+        tdoc.elements
+            .push(crate::scene::Element::new("rect", 0.0, 0.0));
+        crate::templates::create_from_document_in(&dir, "Starter", tdoc, None).unwrap();
+
+        let mut s = state();
+        s.template_dir = Some(dir.clone());
+        let mut rt = rt_sized(s, 1400.0, 900.0);
         rt.update(|s, _| s.open_templates_mode());
         rt.frame(0.02);
         assert!(rt.state.palette_open());
@@ -1001,15 +972,15 @@ mod tests {
         assert!(has(&rt, "palette-templates"));
         assert!(has(&rt, "palette-template-0"));
 
-        let mut rt = rt_sized(state(), 1400.0, 900.0);
-        rt.update(|s, _| s.insert_builtin_template("storyboard"));
+        rt.update(|s, _| s.paste_template("starter"));
         rt.frame(0.02);
         assert_eq!(
             rt.state.store.document.elements.len(),
-            7,
-            "storyboard starter inserted"
+            1,
+            "user template pasted"
         );
-        assert!(!rt.state.selected.is_empty(), "the starter lands selected");
+        assert!(!rt.state.selected.is_empty(), "the template lands selected");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1052,11 +1023,22 @@ mod tests {
         );
 
         // Recent templates are no longer offered on the card, and the stored
-        // history is preserved untouched; inserting a template still works
+        // history is preserved untouched; pasting a template still works
         // through the palette's Templates mode.
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-qs-tpl-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut tdoc = crate::scene::Document::default();
+        tdoc.elements
+            .push(crate::scene::Element::new("rect", 0.0, 0.0));
+        crate::templates::create_from_document_in(&dir, "Mine", tdoc, None).unwrap();
+
         let mut s = state();
+        s.template_dir = Some(dir.clone());
         s.command_palette.recent_templates = vec![
-            RecentTemplate::builtin("flowchart", "Flowchart"),
+            RecentTemplate::user("other", "Other"),
             RecentTemplate::user("mine", "Mine"),
         ];
         let mut rt = rt_sized(s, 920.0, 700.0);
@@ -1067,17 +1049,18 @@ mod tests {
             2,
             "stored recent-template history is untouched"
         );
-        rt.update(|s, _| s.insert_builtin_template("flowchart"));
+        rt.update(|s, _| s.paste_template("mine"));
         rt.frame(0.02);
         assert_eq!(
             rt.state.store.document.elements.len(),
-            10,
-            "the flowchart starter landed"
+            1,
+            "the user template landed"
         );
         assert!(!rt.state.selected.is_empty());
         assert_eq!(
-            rt.state.command_palette.recent_templates[0].key, "flowchart",
-            "using it again keeps it first"
+            rt.state.command_palette.recent_templates[0].key, "mine",
+            "using it again moves it first"
         );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
