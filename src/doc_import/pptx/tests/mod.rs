@@ -124,6 +124,10 @@ fn external_relationship_targets_are_never_resolved() {
     let mut cache = PartCache::new(&src);
     let pres_rels = rels::load(&mut cache, Some("ppt/presentation.xml")).unwrap();
     assert_eq!(pres_rels.get("rId7").unwrap().target, None);
+    assert!(
+        cache.take_diags().iter().any(|d| d.code == "external_relationship_ignored"),
+        "skipped external targets must be reported"
+    );
     assert_eq!(pres_rels.target_of("rId5", "slide"), Some("ppt/slides/slide2.xml"));
 }
 

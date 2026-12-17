@@ -104,7 +104,13 @@ pub fn load<S: PartSource>(
             };
             let external = node.attribute("TargetMode") == Some("External");
             let kind = ty.rsplit('/').next().unwrap_or("").to_string();
-            let target = if external { None } else { resolve_target(base, raw)? };
+            let target = if external {
+                // Never fetched. Reported once per part so the user sees what was skipped.
+                warnings.push(Diag::warn("external_relationship_ignored", format!("{rels_name} {kind}")));
+                None
+            } else {
+                resolve_target(base, raw)?
+            };
             // Duplicate IDs are malformed; keep the first and report the rest.
             if rels.by_id.contains_key(id) {
                 warnings.push(Diag::warn("duplicate_relationship_id", id.to_string()));
@@ -117,12 +123,4 @@ pub fn load<S: PartSource>(
         cache.warn(d.code, d.detail);
     }
     Ok(rels)
-}
-
-/// Convenience used by the package layer: report external relationships once.
-pub fn note_externals(rels: &Rels, diags: &mut Vec<Diag>) {
-    let n = rels.by_id.values().filter(|r| r.target.is_none()).count();
-    if n > 0 {
-        diags.push(Diag::warn("external_relationship_ignored", format!("{n} external")));
-    }
 }
