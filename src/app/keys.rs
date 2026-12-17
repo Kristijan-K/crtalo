@@ -99,6 +99,29 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.modal == Modal::Files {
         return s.files_key(ev, tx);
     }
+    // Smart Import keeps the keyboard while it is open: Escape backs out or cancels, Enter runs its
+    // primary action when that is enabled, and the drawing's shortcuts never see the rest.
+    if s.modal == Modal::DocImport {
+        if matches!(ev.key, Key::Escape) {
+            s.doc_import_escape();
+            return true;
+        }
+        if matches!(ev.key, Key::Enter) && !has_cmd(ev) {
+            return s.doc_import_primary();
+        }
+        // Typing and editing keys fall through to the range and instruction fields; every other key stops here.
+        let editing = matches!(
+            ev.key,
+            Key::Text(_)
+                | Key::Backspace
+                | Key::Delete
+                | Key::Left
+                | Key::Right
+                | Key::Home
+                | Key::End
+        );
+        return !editing || has_cmd(ev);
+    }
     // The command palette keeps its own keys while it is open: navigation, modes, and
     // typing into its fields (which fall through when palette_key returns false).
     if s.modal == Modal::CommandPalette {

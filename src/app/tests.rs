@@ -153,6 +153,9 @@ pub(crate) fn state() -> AppState {
         md_scroll: HashMap::new(),
         spinner: 0,
         waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        doc_import: crate::app::doc_import::DocImport::new(std::sync::Arc::new(
+            std::sync::Mutex::new(None),
+        )),
         gesture: None,
         suppress_pointer_drag: false,
         hold_preview_ready: false,

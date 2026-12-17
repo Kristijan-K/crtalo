@@ -7,6 +7,7 @@ mod chart_panel;
 mod chrome;
 mod command_palette;
 mod components_panel;
+mod doc_import;
 mod export;
 mod files;
 mod guide;
@@ -448,6 +449,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             // Files dropped from another app never move the pointer, so the drop's own point is
             // where they go, unless a panel covers it: then they go to the nearest free canvas point.
             // Only a drop without a position falls back to the last pointer.
+            // One dropped presentation, PDF or workbook opens the Import window. See doc_import/mod.rs.
+            if s.route_dropped_document(files) {
+                return;
+            }
             if s.ask_about_dropped_drawing(files) {
                 return;
             }
@@ -633,6 +638,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(setup_wizard(s, &p, w, h));
     } else if s.modal == Modal::CommandPalette {
         root = root.child(command_palette::palette(s, w, h, &p));
+    } else if s.modal == Modal::DocImport {
+        root = doc_import::dialog(root, s, w, h, &p);
     } else if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }

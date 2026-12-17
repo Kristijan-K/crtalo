@@ -99,6 +99,8 @@ pub enum UiAction {
     MergeDrawing,
     /// File > Compare with…: the same review, read-only.
     CompareDrawing,
+    /// File > Import document…: choose units of a PowerPoint, PDF or workbook, review, then import once.
+    ImportDocument,
     New,
     ToggleImages,
     NextImage,
@@ -203,6 +205,14 @@ pub fn extension_actions() -> Vec<Action> {
             "diff compare drawings review",
             None,
             ActionKind::Ui(UiAction::CompareDrawing),
+        ),
+        Action::plain(
+            "file.import_document",
+            "Import document…",
+            "File",
+            "import document presentation slides deck powerpoint pptx pdf spreadsheet excel xlsx sheet pages convert",
+            None,
+            ActionKind::Ui(UiAction::ImportDocument),
         ),
         Action::plain(
             "collab.live_connections",
@@ -1581,6 +1591,16 @@ pub fn availability(s: &AppState, action: &Action) -> Result<(), String> {
 fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
     let busy_modal = s.modal != Modal::None && s.modal != Modal::CommandPalette;
     match ui {
+        // Import explains an unavailable build itself, rather than offering an action that cannot run.
+        UiAction::ImportDocument => {
+            if !s.doc_import.backend.available() {
+                Err(super::doc_import::bridge::UNAVAILABLE_REASON.into())
+            } else if busy_modal {
+                Err("Close the current dialog first".into())
+            } else {
+                Ok(())
+            }
+        }
         UiAction::NextImage | UiAction::PreviousImage if s.image_count() < 2 => {
             Err("Only one image open".into())
         }
@@ -2056,6 +2076,7 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
         UiAction::OpenExternal => s.open_external_dialog(tx),
         UiAction::Share => s.start_share(tx),
         UiAction::MergeDrawing => s.merge_drawing(tx, false),
+        UiAction::ImportDocument => s.open_doc_import_picker(tx),
         UiAction::CompareDrawing => s.merge_drawing(tx, true),
         UiAction::LiveConnections => s.open_live_connections(),
         UiAction::StopAllLiveLinks => s.share_links_run(crate::app::share_links::LinkOp::StopAll),
