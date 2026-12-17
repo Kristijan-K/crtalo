@@ -77,6 +77,7 @@ pub(crate) fn claim_project_location(
         folder: folder.to_path_buf(),
         name: String::new(),
         style: None,
+        template: None,
     }
     .drawings();
     let first = project::claim_name(&drawings, title);
@@ -101,6 +102,7 @@ pub(crate) fn claim_project_location(
             folder: folder.to_path_buf(),
             name,
             style: None,
+            template: None,
         };
         if !taken(&candidate.document())
             && !taken(
@@ -138,6 +140,7 @@ fn adopt(s: &Service, folder: &str, file: &str) -> Result<String, String> {
         folder: folder.clone(),
         name,
         style: None,
+        template: None,
     };
     project::verify(&wanted)?;
     let document = wanted.document();

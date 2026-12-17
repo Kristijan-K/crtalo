@@ -775,6 +775,27 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
         tool: "script",
         effect: Effect::Outside,
     },
+    // Templates: global starters and user template boards (script_service.rs and headless/service_templates.rs).
+    ServiceFn {
+        js: "templates.list",
+        tool: "script",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "templates.create",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "templates.open",
+        tool: "script",
+        effect: Effect::Outside,
+    },
+    ServiceFn {
+        js: "templates.delete",
+        tool: "script",
+        effect: Effect::Outside,
+    },
     // Workspaces (docs/next/script-workspaces.md section 3). begin, commit and discard change state outside a
     // drawing transaction, so a drawing run refuses them; list and status only read.
     ServiceFn {

@@ -88,7 +88,7 @@ impl Parked {
                 document.meta.title = "Untitled drawing".into();
                 document.embed_assets = true;
                 let assets = Assets::untitled().with_waker_of(&s.assets);
-                super::templates::shared::materialise_document_assets(
+                crate::templates::materialise_document_assets(
                     &document,
                     source_assets.as_deref(),
                     &assets,
@@ -156,7 +156,6 @@ impl AppState {
     pub(crate) fn is_internal_board_path(&self, path: &Path) -> bool {
         crate::styles::slug_of_board(path).is_some()
             || self.slug_of_user_board(path).is_some()
-            || super::templates::shared::slug_of_shared_board(path).is_some()
     }
 
     pub fn image_count(&self) -> usize {

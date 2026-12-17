@@ -595,6 +595,18 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
         "styles.open" => {
             "Opens an existing style's board as a drawing to edit, with the same answer as crtalo.styles.create. Refuses default: crtalo.styles.create({name, from: 'default'}) makes a copy."
         }
+        "templates.list" => {
+            "Lists all templates: built-in starters first, then user templates sorted by name, each with slug, name, builtin, summary, and elements."
+        }
+        "templates.create" => {
+            "Creates a user template (blank, copied from `from`, or snapshotted from an open drawing `from_id`) and opens its board as a drawing to draw on. Answers id, revision, slug, name, board, canvas, and next."
+        }
+        "templates.open" => {
+            "Opens an existing user template's board as a drawing to edit, with the same answer as crtalo.templates.create. Refuses built-in templates."
+        }
+        "templates.delete" => {
+            "Deletes a user template folder. Refuses built-in templates and any template currently held by an active job or editor."
+        }
         "recipes.get" => "One saved script recipe: its parameters and its program.",
         "recipes.delete" => "Deletes one saved script recipe.",
         "recipes.run" => "Starts a saved script recipe as a background job on a drawing.",

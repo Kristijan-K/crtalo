@@ -11,17 +11,12 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     if s.modal != Modal::None {
         return root;
     }
-    let Some((_, name, is_shared)) = &s.template_bar.board else {
+    let Some((_, name)) = &s.template_bar.board else {
         return root;
     };
     let bar_w = (BAR_W * p.scale).round().min((w - 24.0).max(280.0));
     let left = ((w - bar_w) / 2.0).round().max(8.0);
     let top = (h - 84.0 * p.scale).round().max(76.0);
-    let prefix = if *is_shared {
-        "Project template"
-    } else {
-        "Template board"
-    };
     let mut card = panel(p)
         .key("template-board-bar")
         .role("toolbar")
@@ -35,7 +30,7 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .items_center()
                 .gap(8.0)
                 .child(
-                    text(format!("{prefix} · {name}"))
+                    text(format!("Template board · {name}"))
                         .font(p.font_body())
                         .color(p.ink)
                         .truncate()

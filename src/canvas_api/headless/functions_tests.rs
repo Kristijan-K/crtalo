@@ -275,6 +275,8 @@ fn every_registry_operation_is_bound_documented_and_its_example_runs() {
     // The styles folder is the user's too: the style examples read and compile a style in a test folder.
     let _styles = crate::styles::test_folder("functions-parity");
     crate::styles::create("Example", None).unwrap();
+    let _templates = crate::templates::test_folder("functions-parity");
+    crate::templates::create("Example", None, None).unwrap();
     crate::stamps::set_test_dir(Some(
         std::env::temp_dir().join(format!("crtalo-fn-stamps-{}", Uuid::new_v4().simple())),
     ));

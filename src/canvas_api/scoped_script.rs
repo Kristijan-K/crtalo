@@ -689,6 +689,7 @@ impl Host for ScopedHost<'_> {
             "skill" => super::script_service::skill(args),
             "style" => super::script_service::style(args),
             "styles.list" => super::script_service::styles_list(args),
+            "templates.list" => super::script_service::templates_list(args),
             other => Err(format!(
                 "crtalo.{other} is not available inside a scoped script; crtalo.skill reads a reference file, and everything else is refused in this run"
             )),

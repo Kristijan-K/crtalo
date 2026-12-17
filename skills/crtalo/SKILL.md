@@ -21,6 +21,7 @@ Read only what the task needs.
 |---|---|
 | How the drawing should look: line, colour, light, words, composition, for any drawing | the style: `crtalo.style()` (the default style the person chose), or the one the person or prompt names; `crtalo.styles.list()` lists them |
 | Make or change a style: a style board, then style.md | `styles.md` |
+| Start a drawing from a template, or make/edit/delete global templates | `templates.md` |
 | Hand drawing of an animal, person, object or scene | `hand-drawing.md`, then `examples/fox-sleeping.json` |
 | Where things go: auto-layout, combining shapes, placement checks (the look itself is in the style) | `composition.md` |
 | Words: lettering vs typeset text, hierarchy, fitting labels in boxes | `typography.md` |

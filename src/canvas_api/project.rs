@@ -1,6 +1,6 @@
 //! Drawings kept in the project a chat works in: `<folder>/.crtalo/drawings`, with exports in
 //! `export/`. The service's own bookkeeping stays in the job folder; see `headless.rs`.
-use crate::styles;
+use crate::{styles, templates};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -16,39 +16,49 @@ pub struct Location {
     /// board and the exports its `export` folder: the project folders do not apply. Older records have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<String>,
+    /// The slug of a template board. The folder is the template's folder, the editable file its board and the
+    /// exports its `export` folder: the project folders do not apply. Older records have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
 }
 
 impl Location {
-    /// `<folder>/.crtalo/drawings`; for a style board, the style's folder that holds its board.
+    /// `<folder>/.crtalo/drawings`; for a style or template board, its own folder that holds its board.
     pub fn drawings(&self) -> PathBuf {
-        match self.style {
-            Some(_) => self.folder.clone(),
-            None => self.folder.join(".crtalo").join("drawings"),
+        if self.style.is_some() || self.template.is_some() {
+            self.folder.clone()
+        } else {
+            self.folder.join(".crtalo").join("drawings")
         }
     }
 
     /// Where every export of this drawing is written.
     pub fn exports(&self) -> PathBuf {
-        match &self.style {
-            Some(slug) => styles::exports_of(slug),
-            None => self.drawings().join("export"),
+        if let Some(slug) = &self.style {
+            styles::exports_of(slug)
+        } else if let Some(slug) = &self.template {
+            templates::exports_of(slug)
+        } else {
+            self.drawings().join("export")
         }
     }
 
-    /// The editable file, `<drawings>/<name>.rune-canvas.json`; for a style, its board file.
+    /// The editable file, `<drawings>/<name>.rune-canvas.json`; for a style or template, its board file.
     pub fn document(&self) -> PathBuf {
-        match &self.style {
-            Some(slug) => styles::board_file(slug),
-            None => self
-                .drawings()
-                .join(format!("{}.rune-canvas.json", self.name)),
+        if let Some(slug) = &self.style {
+            styles::board_file(slug)
+        } else if let Some(slug) = &self.template {
+            templates::board_file(slug)
+        } else {
+            self.drawings()
+                .join(format!("{}.rune-canvas.json", self.name))
         }
     }
 
-    /// The path below the folder, joined with '/', or None when it is not inside the folder. A style board has no
-    /// project-relative path.
+    /// The path below the folder, joined with '/', or None when it is not inside the folder. A style or
+    /// template board has no project-relative path.
     pub fn relative(&self, path: &Path) -> Option<String> {
-        if self.style.is_some() {
+        if self.style.is_some() || self.template.is_some() {
             return None;
         }
         let rest = path.strip_prefix(&self.folder).ok()?;
@@ -150,6 +160,9 @@ pub fn verify(location: &Location) -> Result<(), String> {
     if let Some(slug) = &location.style {
         return verify_style(location, slug);
     }
+    if let Some(slug) = &location.template {
+        return verify_template(location, slug);
+    }
     if !valid_name(&location.name) {
         return Err("The drawing's recorded name is not a valid file name".into());
     }
@@ -170,6 +183,21 @@ fn verify_style(location: &Location, slug: &str) -> Result<(), String> {
         return Err("The style board's recorded place does not match its style".into());
     }
     styles::board_path(slug)?;
+    match fs::symlink_metadata(location.exports()) {
+        Ok(_) => require_plain_dir(&location.exports())?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Cannot check the export folder: {e}")),
+    }
+    Ok(())
+}
+
+/// A template board's location: its folder is the template's folder (the one the templates store makes and checks),
+/// and its board and exports are read through the templates store, which refuses symlinks.
+fn verify_template(location: &Location, slug: &str) -> Result<(), String> {
+    if location.name != slug || location.folder != templates::folder_of(slug) {
+        return Err("The template board's recorded place does not match its template".into());
+    }
+    templates::board_path(slug)?;
     match fs::symlink_metadata(location.exports()) {
         Ok(_) => require_plain_dir(&location.exports())?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -475,18 +503,21 @@ mod tests {
             folder: root.clone(),
             name: "fox".into(),
             style: None,
+            template: None,
         };
         assert!(verify(&good).is_ok());
         let bad_name = Location {
             folder: root.clone(),
             name: "Fox".into(),
             style: None,
+            template: None,
         };
         assert!(verify(&bad_name).is_err());
         let empty = Location {
             folder: root.clone(),
             name: String::new(),
             style: None,
+            template: None,
         };
         assert!(verify(&empty).is_err());
         fs::remove_dir_all(root.join(".crtalo/drawings/export")).unwrap();
@@ -515,6 +546,7 @@ mod tests {
             folder: dir.join("styles/ink"),
             name: "ink".into(),
             style: Some("ink".into()),
+            template: None,
         };
         write(&dir, &board).unwrap();
         let text = fs::read_to_string(dir.join(LOCATION_FILE)).unwrap();
@@ -532,6 +564,7 @@ mod tests {
             folder: dir.join("proj"),
             name: "fox".into(),
             style: None,
+            template: None,
         };
         write(&dir, &location).unwrap();
         assert_eq!(read(&dir).unwrap(), Some(location.clone()));

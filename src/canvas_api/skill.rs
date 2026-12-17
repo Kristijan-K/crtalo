@@ -23,6 +23,10 @@ pub const FILES: &[File] = &[
         text: include_str!("../../skills/crtalo/styles.md"),
     },
     File {
+        path: "templates.md",
+        text: include_str!("../../skills/crtalo/templates.md"),
+    },
+    File {
         path: "hand-drawing.md",
         text: include_str!("../../skills/crtalo/hand-drawing.md"),
     },

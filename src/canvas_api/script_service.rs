@@ -126,6 +126,15 @@ pub(crate) fn styles_list(args: &Value) -> Result<Value, String> {
     Ok(json!({"styles": crate::styles::list(), "default": crate::styles::default_slug()}))
 }
 
+/// `crtalo.templates.list()`: built-in starters first, then user templates sorted by name. Takes no arguments.
+pub(crate) fn templates_list(args: &Value) -> Result<Value, String> {
+    let none = args.is_null() || args.as_object().is_some_and(serde_json::Map::is_empty);
+    if !none {
+        return Err("crtalo.templates.list takes no arguments".into());
+    }
+    Ok(json!({"templates": crate::templates::list()}))
+}
+
 /// `crtalo.skill(file)` or `crtalo.skill({file})`: one reference file of the crtalo skill.
 pub(crate) fn skill(args: &Value) -> Result<Value, String> {
     let arguments = match args {
@@ -162,6 +171,9 @@ mod tests {
             "styles.create",
             "styles.open",
             "styles.set_default",
+            "templates.create",
+            "templates.open",
+            "templates.delete",
         ] {
             let message = refusal(name, false).unwrap_or_else(|| panic!("{name} allowed"));
             assert!(message.contains("own script call without id"), "{message}");
@@ -174,6 +186,7 @@ mod tests {
             "skill",
             "style",
             "styles.list",
+            "templates.list",
         ] {
             assert!(refusal(name, false).is_none(), "{name}");
         }
