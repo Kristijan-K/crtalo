@@ -22,6 +22,9 @@ pub mod components;
 mod connect;
 mod content;
 mod display;
+// Standalone Smart Import provenance, refresh planning and source retention (H41/H43/H44).
+#[allow(dead_code)]
+mod doc_import;
 mod export;
 mod file_lease;
 mod geometry;
