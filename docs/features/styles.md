@@ -13,11 +13,13 @@ Crtalo ships one style, **Default**. It is built into the app, and it is the loo
 ## Making a style
 
 1. Open the command palette with Ctrl+Shift+P, press Tab until the mode is **Styles**, and choose **New style…**. Type a name. Crtalo creates the style from the starter board and opens its board in the window.
-2. Replace the examples on the board with your own. Draw one section per kind of thing you want to describe (lines, colour, light, words, composition) as a rectangle or frame with a heading text at its top, and put example elements inside it.
-3. Pin a number on each example that needs explaining, and write its note as a text in the same group as the pin. The note says what the example shows, for example "Pin 2: the outline is one long stroke that closes at its start".
-4. Add sticky notes for anything the AI should know that does not fit a section.
+2. Rename the board, then replace each example with your own. Keep one section per kind of thing you want to describe.
+3. Write each pin's note as text in the same group as the pin. The note says what the example shows, for example "Pin 2: the outline is one long stroke that closes at its start".
+4. Use the sticky notes for anything the AI should know that does not fit a section.
 5. Add Do and Don't areas: a rectangle or frame labelled **Do**, and one labelled **Don't**, each holding the examples that belong there.
 6. Click **Save & compile** on the style board bar.
+
+The starter board is titled **New style**, with the subtitle "Rename this board, replace each example, and write a note on each pin. Pin notes become rules in style.md." It lays out six sections in two rows of three: **Lines & brushes**, **Stages** and **Colour** on the top row; **Diagrams**, **Text** and **Composition** below. Each section has its heading, one example drawing and a numbered pin (1 to 6) with a placeholder note beside it, such as "Describe the line: brush, size, colour". The bottom row, **Notes for AI**, holds one yellow sticky, "Write a general rule for the AI here", beside an empty **Do** box and an empty **Don't** box. Replace the examples and the placeholder notes, and fill the Do and Don't boxes with examples of your own.
 
 The style board is a normal drawing. You can draw on it, move things, undo and save it like any other drawing, and it lives in the styles folder (see below).
 
