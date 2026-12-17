@@ -1048,6 +1048,7 @@ fn run_agent(s: &Service, doc: Document, prompt: &str, mode: ai::Mode) -> Result
             model: String::new(),
             assets: None,
             region: None,
+            style: None,
         },
         tx,
         Arc::new(Mutex::new(None)),

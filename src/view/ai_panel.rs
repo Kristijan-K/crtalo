@@ -208,12 +208,77 @@ pub(super) fn panel_view(
         col().w_full().child(model_chip)
     };
 
+    let style_name = match &s.ai_panel.ask_style {
+        Some(slug) => s
+            .ai_panel
+            .styles
+            .iter()
+            .find(|style| &style.slug == slug)
+            .map_or_else(|| slug.clone(), |style| style.name.clone()),
+        None => "Default".to_owned(),
+    };
+    let style_chip = row()
+        .key("ai-panel-style")
+        .w_full()
+        .gap(p.sp(6.0).max(4.0))
+        .items_center()
+        .px(p.sp(9.0).max(6.0))
+        .py(p.sp(5.0).max(3.0))
+        .radius(p.sp(7.0).max(5.0))
+        .fill(p.wash)
+        .border(1.0, p.border)
+        .hover_border(p.accent)
+        .role("button")
+        .label(format!("Style: {style_name} (this ask only)"))
+        .checked(s.ai_panel.style_picker_open)
+        .focusable(true)
+        .help("Choose the style this ask follows. Styles are made and kept in the palette's Styles mode.")
+        .on_press(|s: &mut AppState| s.toggle_style_picker())
+        .child(small(p, "STYLE"))
+        .child(
+            text(style_name)
+                .font(p.font_body())
+                .color(p.ink)
+                .truncate()
+                .grow(1.0),
+        )
+        .child(small(p, if s.ai_panel.style_picker_open { "▴" } else { "▾" }));
+    let style_section = if s.ai_panel.style_picker_open {
+        let chosen = s.ai_panel.ask_style.clone();
+        let mut options = col()
+            .key("ai-style-options")
+            .w_full()
+            .gap(2.0)
+            .child(style_option(p, "Default", "", chosen.is_none()));
+        for (index, style) in s
+            .ai_panel
+            .styles
+            .iter()
+            .filter(|style| !style.builtin)
+            .enumerate()
+        {
+            let active = chosen.as_deref() == Some(style.slug.as_str());
+            options = options.child(
+                style_option(p, &style.name, &style.slug, active)
+                    .key(format!("ai-style-option-{index}")),
+            );
+        }
+        col()
+            .w_full()
+            .gap(p.sp(6.0).max(4.0))
+            .child(style_chip)
+            .child(options)
+    } else {
+        col().w_full().child(style_chip)
+    };
+
     let body = col()
         .key("ai-panel-body")
         .gap(gap)
         .w_full()
         .child(header)
         .child(model_section)
+        .child(style_section)
         .child(small(p, scope))
         .child(prompt)
         .child(actions);
@@ -707,6 +772,48 @@ fn ask_model_dropdown(s: &AppState, p: &Palette) -> El {
 }
 
 /// One row of the Ask model dropdown.
+/// One row of the Style picker: the style's name and slug, with a check on the one chosen.
+fn style_option(p: &Palette, name: &str, slug: &str, active: bool) -> El {
+    let slug_owned = slug.to_owned();
+    let pick = if slug.is_empty() {
+        crate::styles::DEFAULT.to_owned()
+    } else {
+        slug.to_owned()
+    };
+    row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .px(p.sp(9.0).max(6.0))
+        .py(p.sp(6.0).max(4.0))
+        .radius(p.sp(6.0).max(4.0))
+        .fill(if active {
+            p.wash
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .role("menuitem")
+        .label(name.to_owned())
+        .checked(active)
+        .focusable(true)
+        .on_press(move |s: &mut AppState| s.pick_ask_style(&pick))
+        .child(
+            text(name.to_owned())
+                .font(p.font_body())
+                .color(p.ink)
+                .truncate()
+                .grow(1.0),
+        )
+        .child(small(
+            p,
+            if slug_owned.is_empty() {
+                "built-in"
+            } else {
+                ""
+            },
+        ))
+}
+
 fn ask_model_option(
     p: &Palette,
     key: &str,

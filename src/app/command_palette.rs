@@ -21,6 +21,7 @@ pub enum PaletteMode {
     Commands,
     Find,
     Templates,
+    Styles,
 }
 
 impl PaletteMode {
@@ -29,6 +30,7 @@ impl PaletteMode {
             PaletteMode::Commands => "Commands",
             PaletteMode::Find => "Find & replace",
             PaletteMode::Templates => "Templates",
+            PaletteMode::Styles => "Styles",
         }
     }
 
@@ -36,23 +38,26 @@ impl PaletteMode {
         match self {
             PaletteMode::Commands => PaletteMode::Find,
             PaletteMode::Find => PaletteMode::Templates,
-            PaletteMode::Templates => PaletteMode::Commands,
+            PaletteMode::Templates => PaletteMode::Styles,
+            PaletteMode::Styles => PaletteMode::Commands,
         }
     }
 
     pub fn prev(self) -> PaletteMode {
         match self {
-            PaletteMode::Commands => PaletteMode::Templates,
+            PaletteMode::Commands => PaletteMode::Styles,
             PaletteMode::Find => PaletteMode::Commands,
             PaletteMode::Templates => PaletteMode::Find,
+            PaletteMode::Styles => PaletteMode::Templates,
         }
     }
 
     #[allow(dead_code)]
-    pub const ORDER: [PaletteMode; 3] = [
+    pub const ORDER: [PaletteMode; 4] = [
         PaletteMode::Commands,
         PaletteMode::Find,
         PaletteMode::Templates,
+        PaletteMode::Styles,
     ];
 }
 
@@ -129,6 +134,13 @@ pub struct CommandPaletteState {
     pub recent_templates: Vec<RecentTemplate>,
     /// A one-line explanation: why an action is disabled, what a replace did, and so on.
     pub status: Option<String>,
+    /// The Styles list as last read (Default first). Refreshed each time the palette opens.
+    pub styles: Vec<crate::styles::StyleInfo>,
+    /// The name being typed for a new style, while the name field is armed.
+    pub style_name: TextEdit,
+    pub style_naming: bool,
+    /// The style whose Alt+Delete the next press confirms.
+    pub style_delete_armed: Option<String>,
 }
 
 impl Default for CommandPaletteState {
@@ -155,6 +167,10 @@ impl Default for CommandPaletteState {
             shared_project_resolved: None,
             recent_templates: load_recent_templates(),
             status: None,
+            styles: Vec::new(),
+            style_name: TextEdit::new(""),
+            style_naming: false,
+            style_delete_armed: None,
         }
     }
 }
@@ -517,7 +533,7 @@ impl AppState {
         );
     }
 
-    fn open_palette(&mut self, mode: PaletteMode) {
+    pub(crate) fn open_palette(&mut self, mode: PaletteMode) {
         if self.gesture.is_some() || self.presenting() {
             return;
         }
@@ -528,10 +544,14 @@ impl AppState {
         self.context_menu = None;
         self.refresh_user_templates();
         self.refresh_shared_templates();
+        self.command_palette.styles = crate::styles::list();
         let palette = &mut self.command_palette;
         palette.mode = mode;
         palette.selected = 0;
         palette.status = None;
+        palette.style_naming = false;
+        palette.style_delete_armed = None;
+        palette.style_name.focused = false;
         palette.replace_focused = false;
         palette.query.focused = true;
         palette.replace.focused = false;
@@ -574,6 +594,8 @@ impl AppState {
         self.command_palette.template_dest_shared = false;
         self.command_palette.shared_overwrite_slug = None;
         self.command_palette.copy_overwrite_slug = None;
+        self.command_palette.style_naming = false;
+        self.command_palette.style_delete_armed = None;
         self.focus_find_query();
         if mode == PaletteMode::Find {
             self.refresh_find_hits();
@@ -1030,6 +1052,7 @@ impl AppState {
                     }
                 }
             }
+            PaletteMode::Styles => self.style_enter(),
             PaletteMode::Find => {
                 self.step_hit(true);
             }
@@ -1049,6 +1072,10 @@ impl AppState {
         }
         if matches!(ev.key, Key::Escape) {
             self.close_command_palette();
+            return true;
+        }
+        // Styles mode: Alt+E edits, Alt+D duplicates, Alt+Delete deletes (style_ui.rs).
+        if ev.mods.alt && !cmd && self.style_alt_key(ev) {
             return true;
         }
         // Alt+S switches the save destination; Alt+C copies the selected template
@@ -1075,13 +1102,18 @@ impl AppState {
         }
         match self.command_palette.mode {
             PaletteMode::Find => self.find_key(ev, tx),
-            PaletteMode::Commands | PaletteMode::Templates => self.list_key(ev, tx),
+            PaletteMode::Commands | PaletteMode::Templates | PaletteMode::Styles => {
+                self.list_key(ev, tx)
+            }
         }
     }
 
     fn list_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        // Any key but Alt+Delete (taken before this) moves or types: the Alt+Delete confirmation lapses.
+        self.command_palette.style_delete_armed = None;
         let len = match self.command_palette.mode {
             PaletteMode::Templates => self.template_rows().len(),
+            PaletteMode::Styles => self.style_rows().len(),
             _ => self.palette_rows().len(),
         };
         match &ev.key {
@@ -1141,6 +1173,7 @@ impl AppState {
                 self.command_palette.template_dest_shared = false;
                 self.command_palette.shared_overwrite_slug = None;
                 self.command_palette.copy_overwrite_slug = None;
+                self.command_palette.style_naming = false;
                 self.focus_find_query();
                 if self.command_palette.mode == PaletteMode::Find {
                     self.refresh_find_hits();

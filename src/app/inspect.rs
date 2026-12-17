@@ -1313,7 +1313,7 @@ impl AppState {
         // untrusted canvas text/labels (e.g. "callout", "diagram") narrow the repair toolset.
         let mode = crate::ai::Mode::Tidy;
         let model = self.ai_panel.ask_model.trim().to_owned();
-        let claim = match self.queue_job(mode, prompt, area, model, Some(tag)) {
+        let claim = match self.queue_job(mode, prompt, area, model, Some(tag), None) {
             None => {
                 self.inspect.message =
                     "Ask AI to fix could not start: its area is already being worked on.".into();
