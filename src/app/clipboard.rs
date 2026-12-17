@@ -1,6 +1,7 @@
 //! Copy, cut, paste, duplicate and the clipboard's own JSON format.
 use super::command::Tool;
-use super::{AppState, Modal};
+use super::paste_route::PasteAsTarget;
+use super::{AppState, Modal, Popover};
 use crate::scene::{Element, Style};
 use rune::{ClipboardContent, Tx};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,8 @@ pub enum PasteIntent {
     Normal,
     InPlace,
     Style,
+    /// Edit → Paste as…: read the clipboard as this target, or report that it has no such form.
+    As(PasteAsTarget),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -146,6 +149,34 @@ impl AppState {
         tx.request_paste();
     }
 
+    /// Edit → Paste as…: the clipboard read as `target`. The clipboard is read through the same
+    /// hook as every paste.
+    pub(crate) fn request_paste_as(&mut self, tx: &mut Tx, target: PasteAsTarget) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        self.paste_intent = PasteIntent::As(target);
+        tx.request_paste();
+    }
+
+    /// Open Edit → Paste as…: read the clipboard once and list the readings it really offers.
+    /// Only the forms present are enabled; choosing a row calls `request_paste_as`. The menu
+    /// keeps the small enabled/reason rows, never the clipboard bytes themselves.
+    pub(crate) fn request_paste_as_menu(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() || self.modal != Modal::None || self.presenting() {
+            return;
+        }
+        self.context_menu = None;
+        self.popover = Some(Popover::PasteAs);
+        self.paste_as_menu = None;
+        tx.read_clipboard(|s: &mut AppState, content, _tx| {
+            if s.popover == Some(Popover::PasteAs) && s.modal == Modal::None && s.gesture.is_none()
+            {
+                s.paste_as_menu = Some(super::paste_route::paste_as_options(content));
+            }
+        });
+    }
+
     /// Ctrl+Alt+V: paste the last copied style onto the current selection.
     pub(super) fn request_paste_style(&mut self, tx: &mut Tx) {
         if self.gesture.is_some() || self.modal != Modal::None || self.selected.is_empty() {
@@ -257,15 +288,18 @@ impl AppState {
             && payload.magic == MAGIC
         {
             match intent {
+                PasteIntent::As(_) => {}
                 PasteIntent::Style => {
                     self.apply_style_to_selection(
                         payload
                             .style
                             .or_else(|| payload.elements.first().map(|e| e.style.clone())),
                     );
+                    return;
                 }
                 PasteIntent::Normal if !payload.elements.is_empty() => {
                     self.paste_elements(payload.elements, self.cursor_world());
+                    return;
                 }
                 PasteIntent::InPlace if !payload.elements.is_empty() => {
                     let ids = self.insert_elements(payload.elements, [0.0, 0.0]);
@@ -273,21 +307,20 @@ impl AppState {
                         self.selected = ids;
                         self.tool = Tool::Select;
                     }
+                    return;
                 }
-                _ => {}
+                _ => return,
             }
-            return;
         }
-        if intent == PasteIntent::Style {
-            return;
+        // The foreign routes classify every form first; the window's own copy is one of them and
+        // only applies to a genuinely empty clipboard (see `paste_route::classify`).
+        match intent {
+            PasteIntent::Style => {}
+            PasteIntent::As(target) => self.paste_as(content, target, self.cursor_world(), tx),
+            PasteIntent::Normal | PasteIntent::InPlace => {
+                self.paste_foreign(content, self.cursor_world(), tx);
+            }
         }
-        // Nothing readable on the system clipboard: fall back to what this window last copied.
-        if content.text().trim().is_empty() && !self.copied.is_empty() {
-            let copied = self.copied.clone();
-            self.paste_elements(copied, self.cursor_world());
-            return;
-        }
-        self.paste_foreign(content, self.cursor_world(), tx);
     }
 
     /// Insert copied elements centred on `at`, select them and switch to the select tool.

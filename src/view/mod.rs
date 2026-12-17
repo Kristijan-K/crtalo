@@ -25,6 +25,7 @@ mod minimap;
 mod modal;
 #[cfg(test)]
 mod panel_tests;
+mod paste_as;
 mod paste_chooser;
 mod present;
 mod presentation_settings;
@@ -297,6 +298,7 @@ const CHROME_KEYS: &[&str] = &[
     "replay-bar",
     "guide-card",
     "paste-chooser",
+    "paste-as-menu",
     "file-menu",
     "diagram-menu",
     "more-tools",
@@ -582,6 +584,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(Popover::Share) => {
             root = root.child(share::popover(s, &p, w, h));
         }
+        Some(Popover::PasteAs) => {
+            root = root.child(paste_as::popover(s, &p, w, h));
+        }
         _ => {}
     }
     if let Some(banner) = live_connections::banner(s, w, &p) {
@@ -770,6 +775,7 @@ const MENU: &[(&str, Command)] = &[
     ("Copy", Command::Copy),
     ("Cut", Command::Cut),
     ("Paste", Command::Paste),
+    ("Paste as…", Command::PasteAs),
     ("Bring to front", Command::BringToFront),
     ("Bring forward", Command::BringForward),
     ("Send backward", Command::SendBackward),

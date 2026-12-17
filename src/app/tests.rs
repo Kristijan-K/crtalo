@@ -61,6 +61,7 @@ pub(crate) fn state() -> AppState {
         paste_intent: PasteIntent::default(),
         copied: Vec::new(),
         paste_choice: None,
+        paste_as_menu: None,
         mine_hand: None,
         stamp_dir: None,
         stamps: Vec::new(),
@@ -9879,5 +9880,357 @@ fn rotated_freehand_selection_outline_matches_its_handle_box() {
         (outline[3] - expected).abs() < 0.5,
         "height={} expected={expected}",
         outline[3]
+    );
+}
+
+// Clipboard routing: every form the clipboard offers is classified before any is read, and the
+// window's own copy only fills a genuinely empty clipboard.
+
+fn copy_rect_then_paste(content: rune::ClipboardContent) -> AppState {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.selected = vec!["a".into()];
+    let mut rt = rt_for(s);
+    rt.key(cmd('c', Mods::default()));
+    rt.frame(0.01);
+    rt.pointer_move(900.0, 500.0);
+    rt.frame(0.02);
+    rt.paste_content(content);
+    rt.frame(0.03);
+    rt.state
+}
+
+#[test]
+fn an_image_on_the_clipboard_beats_the_window_copy() {
+    let image = rune::ClipboardImage::from_png(png(40)).unwrap();
+    let s = copy_rect_then_paste(rune::ClipboardContent::new(String::new()).with_image(image));
+    let rects = s
+        .store
+        .document
+        .elements
+        .iter()
+        .filter(|e| e.kind == "rect")
+        .count();
+    assert_eq!(rects, 1, "the copied rectangle is not pasted again");
+    assert_eq!(s.store.document.elements.last().unwrap().kind, "image");
+}
+
+#[test]
+fn a_picture_file_on_the_clipboard_beats_the_window_copy() {
+    let dir = test_directory("paste-route-file");
+    std::fs::create_dir_all(&dir).unwrap();
+    let picture = dir.join("shot.png");
+    std::fs::write(&picture, png(32)).unwrap();
+    let s = copy_rect_then_paste(rune::ClipboardContent::new(String::new()).with_files([picture]));
+    let rects = s
+        .store
+        .document
+        .elements
+        .iter()
+        .filter(|e| e.kind == "rect")
+        .count();
+    assert_eq!(rects, 1, "the copied rectangle is not pasted again");
+    assert_eq!(s.store.document.elements.last().unwrap().kind, "image");
+}
+
+#[test]
+fn a_whitespace_only_clipboard_is_still_empty_for_the_window_copy() {
+    let s = copy_rect_then_paste(rune::ClipboardContent::new("  \n\t "));
+    let rects = s
+        .store
+        .document
+        .elements
+        .iter()
+        .filter(|e| e.kind == "rect")
+        .count();
+    assert_eq!(rects, 2, "the copied rectangle is pasted");
+}
+
+#[test]
+fn an_html_only_table_is_pasted_as_a_table() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    let html = "<meta name=ProgId content=Excel.Sheet><table><tr><th>Name</th><th>Qty</th></tr><tr><td>apple</td><td>2</td></tr></table>";
+    rt.paste_content(rune::ClipboardContent::new(String::new()).with_html(html));
+    rt.frame(0.02);
+    assert!(rt.state.error.is_none(), "{:?}", rt.state.error);
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.kind == "table"),
+        "a table element is placed"
+    );
+    // rune's sanitizer drops the <meta> ProgId before the app sees the HTML, so the source
+    // application is not known on this path (a gap in H40); the cell count still is.
+    assert_eq!(rt.state.status, "Pasted Table (4 cells)");
+    assert!(rt.state.paste_choice.as_ref().is_some_and(|c| c.from_html));
+}
+
+#[test]
+fn an_office_table_with_its_text_and_picture_is_read_once_as_the_table() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    let html = "<table><tr><th>Name</th><th>Qty</th></tr><tr><td>apple</td><td>2</td></tr></table>";
+    let image = rune::ClipboardImage::from_png(png(40)).unwrap();
+    let content = rune::ClipboardContent::new("wrong\ttext\nnot\tthe\ttable")
+        .with_html(html)
+        .with_image(image);
+    rt.paste_content(content);
+    rt.frame(0.02);
+    let kinds: Vec<&str> = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .map(|e| e.kind.as_str())
+        .collect();
+    assert_eq!(
+        kinds.iter().filter(|k| **k == "table").count(),
+        1,
+        "{kinds:?}"
+    );
+    assert!(
+        !kinds.contains(&"image"),
+        "the preview picture is not pasted: {kinds:?}"
+    );
+    let table = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.kind == "table")
+        .and_then(|e| e.table.as_ref())
+        .expect("table data");
+    assert_eq!(
+        table.rows,
+        vec![
+            vec!["Name".to_string(), "Qty".to_string()],
+            vec!["apple".to_string(), "2".to_string()]
+        ],
+        "the cells come from the HTML, not the plain text"
+    );
+}
+
+#[test]
+fn an_html_table_on_the_clipboard_beats_the_window_copy() {
+    let html = "<table><tr><td>one</td><td>two</td></tr></table>";
+    let s = copy_rect_then_paste(rune::ClipboardContent::new(String::new()).with_html(html));
+    assert_eq!(
+        s.store
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "rect")
+            .count(),
+        1,
+        "the copied rectangle is not pasted again"
+    );
+    assert!(
+        s.store.document.elements.iter().any(|e| e.kind == "table"),
+        "the HTML table is pasted"
+    );
+}
+
+#[test]
+fn a_document_on_the_clipboard_beats_the_window_copy() {
+    let dir = test_directory("paste-route-document-stale");
+    std::fs::create_dir_all(&dir).unwrap();
+    let deck = dir.join("deck.pptx");
+    std::fs::write(&deck, b"PK\x03\x04").unwrap();
+    let image = rune::ClipboardImage::from_png(png(40)).unwrap();
+    let s = copy_rect_then_paste(
+        rune::ClipboardContent::new(String::new())
+            .with_image(image)
+            .with_files([deck]),
+    );
+    assert_eq!(
+        s.store.document.elements.len(),
+        1,
+        "neither the document nor its preview nor the window copy is pasted"
+    );
+    assert!(
+        s.status.contains("document import is not available"),
+        "{}",
+        s.status
+    );
+}
+
+#[test]
+fn structured_text_past_the_plain_text_limit_is_read_whole() {
+    let mut text = String::from("A\tB\tC\tD\n");
+    let filler = "x".repeat(56);
+    for i in 0..150 {
+        text.push_str(&format!("item{i:03}\t{filler}\t{filler}\t{filler}\n"));
+    }
+    assert!(
+        text.chars().count() > 20_000,
+        "fixture is over the plain-text limit"
+    );
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    rt.paste_content(rune::ClipboardContent::new(text));
+    rt.frame(0.02);
+    assert!(
+        !rt.state.status.contains("Only the first 20000"),
+        "structured text is not cut: {}",
+        rt.state.status
+    );
+    let table = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.kind == "table")
+        .and_then(|e| e.table.as_ref())
+        .expect("a table");
+    assert_eq!(table.rows.len(), 151, "the header and all 150 rows survive");
+    assert_eq!(table.rows[150][1], filler);
+}
+
+#[test]
+fn paste_as_text_on_a_native_copy_reads_it_as_text_instead_of_ignoring_the_intent() {
+    use crate::app::clipboard::PasteIntent;
+    use crate::app::paste_route::PasteAsTarget;
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    let payload = r#"{"magic":"crtalo-clipboard","version":1,"elements":[]}"#;
+    rt.state.paste_intent = PasteIntent::As(PasteAsTarget::Text);
+    rt.paste_content(rune::ClipboardContent::new(payload));
+    rt.frame(0.02);
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.kind == "text"),
+        "Paste as Text reads the native payload's text"
+    );
+}
+
+#[test]
+fn paste_as_menu_is_built_from_actual_forms_and_runs_the_chosen_reading() {
+    let clipboard = rune::clipboard::memory();
+    clipboard.set_content(rune::ClipboardContent::new("just words"));
+    let mut rt = rt_for(state());
+    rt.use_clipboard(&clipboard);
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    rt.update(|s, tx| s.run(Command::PasteAs, tx));
+    rt.frame(0.02);
+    rt.frame(0.04);
+    assert_eq!(rt.state.popover, Some(Popover::PasteAs));
+    let rows = rt
+        .state
+        .paste_as_menu
+        .clone()
+        .expect("the clipboard read filled the menu");
+    let enabled: Vec<(&str, bool)> = rows.iter().map(|o| (o.label, o.enabled)).collect();
+    assert_eq!(
+        enabled,
+        vec![
+            ("Table", false),
+            ("Picture", false),
+            ("Text", true),
+            ("Code", true)
+        ]
+    );
+    assert!(on_screen(&rt, "paste-as-menu"));
+    // A disabled row does nothing.
+    let [x, y, w, h] = rect_on_screen(&rt, "paste-as-picture");
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.06);
+    assert!(rt.state.store.document.elements.is_empty());
+    assert_eq!(rt.state.popover, Some(Popover::PasteAs));
+    // An enabled row closes the menu and pastes the chosen reading.
+    let [x, y, w, h] = rect_on_screen(&rt, "paste-as-text");
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.08);
+    rt.frame(0.10);
+    assert_eq!(rt.state.popover, None);
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    assert_eq!(rt.state.store.document.elements[0].kind, "text");
+}
+
+#[test]
+fn html_without_a_table_is_reported_not_silently_dropped() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    rt.paste_content(rune::ClipboardContent::new(String::new()).with_html("<p>Hello</p>"));
+    rt.frame(0.02);
+    assert!(rt.state.store.document.elements.is_empty());
+    assert!(rt.state.error.is_some(), "the refusal names the problem");
+}
+
+#[test]
+fn a_document_file_is_named_and_its_preview_picture_is_not_pasted() {
+    let dir = test_directory("paste-route-document");
+    std::fs::create_dir_all(&dir).unwrap();
+    let deck = dir.join("deck.pptx");
+    std::fs::write(&deck, b"PK\x03\x04").unwrap();
+    let image = rune::ClipboardImage::from_png(png(40)).unwrap();
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    rt.paste_content(
+        rune::ClipboardContent::new(String::new())
+            .with_image(image)
+            .with_files([deck]),
+    );
+    rt.frame(0.02);
+    assert!(rt.state.store.document.elements.is_empty());
+    assert!(
+        rt.state.status.contains("document import is not available"),
+        "{}",
+        rt.state.status
+    );
+}
+
+#[test]
+fn paste_as_reads_the_requested_form_or_says_it_is_missing() {
+    use crate::app::clipboard::PasteIntent;
+    use crate::app::paste_route::PasteAsTarget;
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    rt.state.paste_intent = PasteIntent::As(PasteAsTarget::Picture);
+    rt.paste_content(rune::ClipboardContent::new("just words"));
+    rt.frame(0.02);
+    assert!(rt.state.store.document.elements.is_empty());
+    assert_eq!(
+        rt.state.error.as_deref(),
+        Some("The clipboard has no picture")
+    );
+    rt.state.paste_intent = PasteIntent::As(PasteAsTarget::Code);
+    rt.paste_content(rune::ClipboardContent::new("fn main() {}"));
+    rt.frame(0.03);
+    assert!(!rt.state.store.document.elements.is_empty());
+}
+
+#[test]
+fn prose_past_the_plain_text_limit_says_it_was_cut() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    let long = "lorem ipsum dolor ".repeat(1_500);
+    rt.paste_content(rune::ClipboardContent::new(long));
+    rt.frame(0.02);
+    assert!(
+        rt.state.status.contains("Only the first 20000 characters"),
+        "{}",
+        rt.state.status
     );
 }
