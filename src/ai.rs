@@ -9,6 +9,7 @@ use crate::canvas_api::{
     render,
 };
 mod cli;
+pub mod import;
 mod opencode;
 pub use crate::canvas_api::{Mode, Scope};
 use crate::mcp::{self, Run, ServerState};

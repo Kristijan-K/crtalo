@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 //! Smart Import core: turns an accepted source file (PowerPoint, PDF, workbook) into native Crtalo
 //! elements through one pipeline — intake, probe, extract, lower, plan, validate, publish.
 //!
@@ -43,6 +44,7 @@ pub mod types;
 // Format readers. They are lowered to native elements by their own modules; wiring them into the
 // host bridge and service backend happens in the app layer.
 pub mod pptx;
+pub mod redraw;
 pub mod xlsx;
 
 // Isolated render host (R10): killable helper RPC, capabilities and unavailable-backend fallback.
@@ -59,3 +61,14 @@ pub use xlsx::{
 mod fake;
 #[cfg(test)]
 mod tests;
+=======
+//! Smart Import: source documents become native, reviewable drawing content.
+//!
+//! Only the AI unit redraw core lives here so far (`redraw`). Readers, lowering and the
+//! editor/headless hosts belong to other packages and are not part of this tree.
+//!
+//! The UI host that drives a job is not wired into the app yet, so the module is allowed to be
+//! unused by the binary until that lands.
+#![allow(dead_code)]
+pub mod redraw;
+>>>>>>> feat/si-ai
