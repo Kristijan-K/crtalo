@@ -12,7 +12,25 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Highlights
 
-- Development in progress after `0.16.1`.
+- Development in progress after `0.16.2`.
+
+## [0.16.2] - 2026-12-18
+
+### Highlights
+
+- **macOS DMG size fix.** Pass an explicit `-size` with 64 MiB headroom to `hdiutil create` so the `x86_64` DMG image never runs out of space while copying `Crtalo.app`.
+
+### Before updating
+
+- **No manual migration is required.**
+
+### Fixed
+
+- **macOS `x86_64` DMG packaging.** Added explicit `-size` calculation to `hdiutil create` in `.github/workflows/release.yml`.
+
+### Upgrade notes
+
+- **No drawing-format or settings migration is needed.** All `0.16.0` features and fixes are included.
 
 ## [0.16.1] - 2026-12-18
 

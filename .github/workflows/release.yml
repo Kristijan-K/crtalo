@@ -178,9 +178,10 @@ jobs:
           ln -s /Applications dmg-root/Applications
           mkdir -p dist
           dmg="dist/Crtalo-${ver}-macos-${{ matrix.arch }}.dmg"
+          size_mb=$(( $(du -sm dmg-root | awk '{print $1}') + 64 ))
           sleep 2
           for attempt in 1 2 3 4 5; do
-            if hdiutil create -volname "Crtalo" -srcfolder dmg-root -ov -format UDZO "${dmg}"; then
+            if hdiutil create -volname "Crtalo" -srcfolder dmg-root -size "${size_mb}m" -ov -format UDZO "${dmg}"; then
               break
             fi
             if [[ "${attempt}" -eq 5 ]]; then
