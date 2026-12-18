@@ -230,7 +230,7 @@ impl Theme {
         if Self::contrast_ratio(self.ink, effective_bg) >= 4.5 {
             return self.ink;
         }
-        let dark_ink = hex("#20243a");
+        let dark_ink = hex("#282839");
         let light_ink = Color::WHITE;
         if Self::contrast_ratio(dark_ink, effective_bg)
             >= Self::contrast_ratio(light_ink, effective_bg)
