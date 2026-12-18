@@ -1,7 +1,8 @@
 //! The command palette modal: a searchable list of every action, Find & replace for the
-//! drawing's text, and the templates library, in one card. Ctrl+Shift+P opens it, Ctrl+F opens
-//! it in Find mode, Tab moves between modes while it is open. The view only draws state; all
-//! decisions live in app/command_palette.rs and app/action_registry.rs.
+//! drawing's text, templates and styles, in one card. Ctrl+Shift+P opens it, Ctrl+F opens it
+//! in Find mode; Tab / Shift+Tab move between modes, except in Find, where Tab switches
+//! between the Find and Replace fields. The view only draws state; all decisions live in
+//! app/command_palette.rs and app/action_registry.rs.
 use super::{Palette, button, panel, small, title};
 use crate::app::AppState;
 use crate::app::command_palette::PaletteMode;
@@ -18,14 +19,20 @@ pub(super) fn palette(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .padding(p.sp(16.0).max(10.0))
         .gap(p.sp(10.0).max(6.0))
         .role("dialog")
-        .label("Command palette");
+        .label("Command palette")
+        // Rune's focus traversal would otherwise take Tab and Shift+Tab while the search field
+        // has focus, before on_key sees them: route palette keys in the preview phase so Find's
+        // Tab field switch and the palette's mode switching always work.
+        .on_key_preview(|s: &mut AppState, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
+            s.palette_key(ev, tx)
+        });
     card = card
         .child(
             row()
                 .w_full()
                 .items_center()
                 .gap(8.0)
-                .child(small(p, "COMMANDS"))
+                .child(small(p, s.command_palette.mode.label().to_uppercase()))
                 .child(el().grow(1.0))
                 .child(small(p, &*shortcut_label("Ctrl+Shift+P"))),
         )
@@ -79,10 +86,18 @@ pub(super) fn palette(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .wrap_anywhere(),
         );
     }
-    card = card.child(super::muted_wrap(
-        p,
-        &*shortcut_label("↑↓ navigate · Enter run · Tab switch · Esc close · Ctrl+F find"),
-    ));
+    let hint = match s.command_palette.mode {
+        PaletteMode::Find => {
+            "Tab switches Find / Replace fields · ↑↓ hits · Enter next · Esc close · click a tab for another mode"
+        }
+        PaletteMode::Commands => {
+            "↑↓ navigate · Enter run · Shift+Tab opens Styles, again Templates · Tab opens Find · Esc close"
+        }
+        PaletteMode::Templates | PaletteMode::Styles => {
+            "↑↓ navigate · Enter run · Tab / Shift+Tab switch mode · Esc close"
+        }
+    };
+    card = card.child(super::muted_wrap(p, &*shortcut_label(hint)));
     el().key("palette-shade")
         .absolute(0.0, 0.0)
         .size(w, h)
@@ -485,7 +500,10 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
         );
     if s.command_palette.template_naming {
         out = out
-            .child(super::muted_wrap(p, "Name the new template. Its blank board opens next:"))
+            .child(super::muted_wrap(
+                p,
+                "Name the new template. Its blank board opens next:",
+            ))
             .child(
                 row()
                     .key("palette-template-naming")
@@ -595,7 +613,10 @@ fn styles(s: &AppState, p: &Palette, h: f32) -> El {
         ));
     if s.command_palette.style_naming {
         out = out
-            .child(super::muted_wrap(p, "Name the new style. Its board opens next."))
+            .child(super::muted_wrap(
+                p,
+                "Name the new style. Its board opens next.",
+            ))
             .child(
                 row()
                     .key("palette-style-naming")
@@ -862,6 +883,70 @@ mod tests {
     }
 
     #[test]
+    fn palette_modes_and_find_fields_route_while_the_search_field_is_focused() {
+        let mut rt = rt_sized(labelled(), 1400.0, 900.0);
+        send_key(&mut rt, cmd_key('p', true));
+        assert_eq!(rt.state.command_palette.mode, PaletteMode::Commands);
+        assert!(rt.state.command_palette.query.focused);
+        let shift_tab = KeyEvent {
+            key: Key::Tab,
+            mods: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+        };
+        let tab = KeyEvent {
+            key: Key::Tab,
+            mods: Mods::default(),
+        };
+        // Shift+Tab from Commands reaches Styles and twice Templates despite the focused field.
+        send_key(&mut rt, shift_tab.clone());
+        assert_eq!(rt.state.command_palette.mode, PaletteMode::Styles);
+        send_key(&mut rt, shift_tab);
+        assert_eq!(rt.state.command_palette.mode, PaletteMode::Templates);
+        // Tab goes forward Templates -> Styles -> Commands -> Find.
+        send_key(&mut rt, tab.clone());
+        assert_eq!(rt.state.command_palette.mode, PaletteMode::Styles);
+        send_key(&mut rt, tab.clone());
+        assert_eq!(rt.state.command_palette.mode, PaletteMode::Commands);
+        send_key(&mut rt, tab.clone());
+        assert_eq!(rt.state.command_palette.mode, PaletteMode::Find);
+        // Typing still goes to the focused Find field.
+        send_key(
+            &mut rt,
+            KeyEvent {
+                key: Key::Text("fox".into()),
+                mods: Mods::default(),
+            },
+        );
+        assert_eq!(rt.state.command_palette.query.text, "fox");
+        assert_eq!(rt.state.command_palette.hits.len(), 2);
+        // In Find, Tab and Shift+Tab move between the Find and Replace fields and stay in Find.
+        assert!(!rt.state.command_palette.replace_focused);
+        send_key(&mut rt, tab.clone());
+        assert_eq!(rt.state.command_palette.mode, PaletteMode::Find);
+        assert!(rt.state.command_palette.replace_focused);
+        assert!(rt.state.command_palette.replace.focused);
+        assert!(!rt.state.command_palette.query.focused);
+        send_key(&mut rt, tab);
+        assert_eq!(rt.state.command_palette.mode, PaletteMode::Find);
+        assert!(!rt.state.command_palette.replace_focused);
+        assert!(rt.state.command_palette.query.focused);
+        send_key(
+            &mut rt,
+            KeyEvent {
+                key: Key::Tab,
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            },
+        );
+        assert_eq!(rt.state.command_palette.mode, PaletteMode::Find);
+        assert!(rt.state.command_palette.query.focused);
+    }
+
+    #[test]
     fn ctrl_f_find_jumps_between_hits_from_the_keyboard() {
         let mut rt = rt_sized(labelled(), 1400.0, 900.0);
         send_key(&mut rt, cmd_key('f', false));
@@ -948,10 +1033,8 @@ mod tests {
 
         // Templates opens the library from the palette; a saved template can be
         // pasted with Alt+I or opened as a new drawing with Enter.
-        let dir = std::env::temp_dir().join(format!(
-            "crtalo-pal-tpl-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("crtalo-pal-tpl-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut tdoc = crate::scene::Document::default();
         tdoc.elements
@@ -1021,10 +1104,8 @@ mod tests {
         // Recent templates are no longer offered on the card, and the stored
         // history is preserved untouched; pasting a template still works
         // through the palette's Templates mode.
-        let dir = std::env::temp_dir().join(format!(
-            "crtalo-qs-tpl-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("crtalo-qs-tpl-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut tdoc = crate::scene::Document::default();
         tdoc.elements

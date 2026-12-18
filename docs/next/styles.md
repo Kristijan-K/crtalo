@@ -137,11 +137,14 @@ A fourth mode after Templates (Tab cycles Commands, Find, Templates, Styles). Ro
 
 ### 5.2 Style board window
 
-When the window's document is `<styles dir>/<slug>/board.rune-canvas.json`, a slim bar shows `Style board · <name>`
-with **Save & compile**. Save & compile saves the board, then asks the running headless service to run
-`crtalo.styles.compile({slug})`; when the service is not running it runs the rules pass locally and the status line
-says the AI pass needs the Crtalo service. The bar shows `Compiling…`, then `Compiled (rules)`, `Compiled (AI)` or
-the error.
+When the window's document is `<styles dir>/<slug>/board.rune-canvas.json`, a slim **Style board** bar along the
+bottom edge of the window shows `Style board · <name>`, **Rules only**, **Save & compile**, and a disclosure that
+Save & compile sends the board to the AI agent while Rules only compiles locally and sends nothing. Save & compile
+saves the board, then asks the running headless service to run `crtalo.styles.compile({slug})`; when the service is
+not running it runs the rules pass locally and the status line says the AI pass needs the Crtalo service. The bar
+shows `Compiling…`, then `Compiled (rules) · AI pass running…`, follows the background AI pass through
+`crtalo.styles.list()` without stale updates from a board you left, and ends at `Compiled (AI)` or the error.
+**Rules only** saves and runs the local rules pass alone. `compile` answers `job` only when the AI pass runs.
 
 ### 5.3 Ask AI style picker
 

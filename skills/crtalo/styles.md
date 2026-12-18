@@ -88,18 +88,22 @@ Each numbered step is one program. Look between the drawing steps.
    go back to step 2 (or step 6 to edit a board made earlier) and export again.
 
 6. Compile after approval. A service-level run. The rules pass always runs; the AI pass starts in the background
-   when a service agent is set:
+   when a service agent is set, sending the board and rules-pass draft to that AI agent:
 
    `return crtalo.styles.compile({slug: 'ink-sketch'})`
 
-   The answer's `ai` is `started`, `already running` or `off`.
+   The answer's `by` is `rules`, and `ai` is `started`, `already running` or `off`; `job` is present
+   (`style:ink-sketch`) when the AI pass runs and omitted for `ai: false`. Use
+   `return crtalo.styles.compile({slug: 'ink-sketch', ai: false})` for the local rules pass only — nothing is
+   sent to the AI.
 
-7. Read the Markdown and show it to the person:
+7. Wait for the background AI pass, then read the Markdown and show it to the person:
 
-   `return crtalo.style('ink-sketch').markdown`
+   `return crtalo.styles.list()`
 
-   While the AI pass runs, `crtalo.styles.list()` shows `compiling: true`; `error` names why a pass failed, and
-   the rules-pass file stays. `by` says who wrote `style.md`: `rules` or `ai`.
+   While the AI pass runs, the style shows `compiling: true`; poll `crtalo.styles.list()` (not rapidly) until
+   `compiling` is false. Then `error` names why a pass failed (the rules-pass file stays), and `by` says who
+   wrote `style.md`: `rules` or `ai`. Read it with `return crtalo.style('ink-sketch').markdown`.
 
 ## Later, and from the default
 

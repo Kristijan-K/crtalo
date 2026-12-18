@@ -478,6 +478,7 @@ impl AppState {
         self.command_palette.query.focused = false;
         self.command_palette.replace.focused = false;
         self.command_palette.template_name.focused = false;
+        self.command_palette.style_name.focused = false;
         self.command_palette.replace_focused = false;
     }
 
@@ -501,17 +502,21 @@ impl AppState {
     }
 
     fn focus_find_query(&mut self) {
-        self.command_palette.replace_focused = false;
-        self.command_palette.query.focused = true;
-        self.command_palette.replace.focused = false;
-        self.command_palette.template_name.focused = false;
+        let palette = &mut self.command_palette;
+        palette.replace_focused = false;
+        palette.query.focused = true;
+        palette.replace.focused = false;
+        palette.template_name.focused = false;
+        palette.style_name.focused = false;
     }
 
     fn focus_find_replace(&mut self) {
-        self.command_palette.replace_focused = true;
-        self.command_palette.query.focused = false;
-        self.command_palette.replace.focused = true;
-        self.command_palette.template_name.focused = false;
+        let palette = &mut self.command_palette;
+        palette.replace_focused = true;
+        palette.query.focused = false;
+        palette.replace.focused = true;
+        palette.template_name.focused = false;
+        palette.style_name.focused = false;
     }
 
     /// The commands list for the current query, with each row's availability. The view draws
@@ -876,19 +881,12 @@ impl AppState {
             }
             Key::Tab => {
                 let mode = self.command_palette.mode;
-                self.command_palette.mode = if ev.mods.shift {
+                let next = if ev.mods.shift {
                     mode.prev()
                 } else {
                     mode.next()
                 };
-                self.command_palette.selected = 0;
-                self.command_palette.template_naming = false;
-                self.command_palette.template_delete_armed = None;
-                self.command_palette.style_naming = false;
-                self.focus_find_query();
-                if self.command_palette.mode == PaletteMode::Find {
-                    self.refresh_find_hits();
-                }
+                self.switch_palette_mode(next);
                 true
             }
             _ => false,
@@ -970,6 +968,43 @@ mod tests {
         b.locked = true;
         s.store.document.elements = vec![a, b];
         s
+    }
+
+    #[test]
+    fn shift_tab_from_commands_goes_to_styles_then_templates_and_find_keeps_tab() {
+        let mut s = state_with_text();
+        let shift_tab = || KeyEvent {
+            key: Key::Tab,
+            mods: rune::Mods {
+                shift: true,
+                ..Default::default()
+            },
+        };
+        let tab = || KeyEvent {
+            key: Key::Tab,
+            mods: rune::Mods::default(),
+        };
+        s.open_command_palette();
+        assert_eq!(s.command_palette.mode, PaletteMode::Commands);
+        assert!(s.palette_key(&shift_tab(), &mut Tx::default()));
+        assert_eq!(s.command_palette.mode, PaletteMode::Styles);
+        assert!(s.palette_key(&shift_tab(), &mut Tx::default()));
+        assert_eq!(s.command_palette.mode, PaletteMode::Templates);
+        // Tab from Commands enters Find; there Tab / Shift+Tab stay in Find to move between fields.
+        s.open_command_palette();
+        assert!(s.palette_key(&tab(), &mut Tx::default()));
+        assert_eq!(s.command_palette.mode, PaletteMode::Find);
+        assert!(!s.command_palette.replace_focused);
+        assert!(s.palette_key(&tab(), &mut Tx::default()));
+        assert_eq!(s.command_palette.mode, PaletteMode::Find);
+        assert!(s.command_palette.replace_focused);
+        assert!(s.palette_key(&tab(), &mut Tx::default()));
+        assert_eq!(s.command_palette.mode, PaletteMode::Find);
+        assert!(!s.command_palette.replace_focused);
+        assert!(s.palette_key(&shift_tab(), &mut Tx::default()));
+        assert_eq!(s.command_palette.mode, PaletteMode::Find);
+        assert!(!s.command_palette.replace_focused);
+        assert!(s.command_palette.query.focused);
     }
 
     #[test]

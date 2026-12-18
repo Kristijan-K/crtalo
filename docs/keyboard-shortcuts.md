@@ -41,7 +41,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Alt+T | Timeline |
 | Alt+C | Chart |
 | Shift+M | Markdown note |
-| ```` | Code card at the pointer (the backtick key) |
+| `` ` `` | Code card at the pointer (the backtick key) |
 | `I` | Image from a file: choose a PNG, JPEG, WebP or SVG and it lands centred on the pointer |
 | `U`, then `B` / `I` / `K` / `N` / `M` | UI button, input, card, navbar or modal |
 | **Selection and editing** | |
@@ -111,7 +111,9 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+Shift+P | Command palette: every command, searchable |
 | File → Import document… | Smart Import picker (Command Palette also lists it; in the import window Enter converts/imports and Esc backs out or cancels) |
 
-**Templates mode** (Ctrl+Shift+P, then Tab twice or Shift+Tab once)
+**Palette modes.** Ctrl+Shift+P opens **Commands**. From Commands, **Shift+Tab** goes back to **Styles**, and a second **Shift+Tab** to **Templates** (Commands → Styles → Templates). **Tab** from Commands opens **Find & replace**, where **Tab** / **Shift+Tab** move between the Find and Replace fields and keep the mode on Find (Find consumes Tab). The four mode tabs can also be clicked.
+
+**Templates mode** (Ctrl+Shift+P, then Shift+Tab twice from Commands, or click the Templates tab)
 
 | Keys | Action |
 |---|---|
@@ -121,7 +123,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Alt+D | Duplicate the template into a new one and open its board |
 | Alt+Delete | Delete a template (press twice) |
 
-**Styles mode** (Ctrl+Shift+P, then Tab to Styles)
+**Styles mode** (Ctrl+Shift+P, then Shift+Tab once from Commands, or click the Styles tab)
 
 | Keys | Action |
 |---|---|
@@ -130,13 +132,20 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Alt+E | Edit the style's board (not Default) |
 | Alt+D | Duplicate the style into a new one and open it |
 | Alt+Delete | Delete a person's style (press twice) |
-| Alt+F | Open the File menu |
-| **AI** | |
+
+**AI**
+
+| Keys | Action |
+|---|---|
 | Ctrl+K | Open the AI panel near the pointer |
 | Alt+D | Toggle AI changes overlay (when changes exist) |
 | Esc | Close the AI panel |
 | Shift+Esc | Stop the newest AI job |
-| **Presenting (F5)** | |
+
+**Presenting (F5)**
+
+| Keys | Action |
+|---|---|
 | Right, Down, Space, click, PageDown | Next slide |
 | Left, Up, Backspace, PageUp | Previous slide |
 | R | Replay the current slide |
@@ -147,7 +156,11 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Esc | Leave presentation |
 | F5 | Start the presentation from the first slide |
 | Shift+F5 | Start the presentation from the selected scene (or from the first slide when none is selected) |
-| **Replay bar** | |
+
+**Replay bar**
+
+| Keys | Action |
+|---|---|
 | Space | Play or pause |
 | Esc | Close the replay |
 

@@ -11,7 +11,10 @@ templates are reusable drawing boards saved by the person.
 | --- | --- |
 | Ctrl+Shift+P | Command palette, Commands mode (also toggles it shut) |
 | Ctrl+F | Command palette, Find & replace mode |
-| Tab / Shift+Tab inside the palette | Next / previous mode: Commands, Find & replace, Templates, Styles (inside Find, Tab switches between the Find and Replace fields instead) |
+| Shift+Tab from Commands | Goes back one mode to **Styles**, and a second press to **Templates** (Commands → Styles → Templates) |
+| Tab / Shift+Tab in Templates, Styles or Commands | Next / previous mode: Commands, Find & replace, Templates, Styles. Tab from Commands enters Find & replace |
+| Tab / Shift+Tab in Find & replace | Switches between the **Find** and **Replace** fields; the mode stays Find & replace and the input keeps the keys |
+| Click a mode tab | Switches directly to Commands, Find & replace, Templates or Styles, keeping the search text |
 
 While the palette is open: Up/Down and PageUp/PageDown move, Home/End jump to the ends,
 Enter runs or inserts, Esc closes. In Find mode Enter jumps to the next hit, Shift+Enter to
@@ -19,6 +22,12 @@ the previous, Alt+Enter replaces the current hit, and Ctrl+Enter replaces all of
 Typing goes to the focused field. Result lists are windowed around the selection, so the
 highlighted row is always on screen; the counts line above the hits says where you are in
 the full list.
+
+The four mode tabs are clickable buttons as well as keyboard stops, and the footer hint
+changes with the mode. Find consumes Tab and Shift+Tab for its Find / Replace fields, so
+the reliable keyboard path from Commands to the other modes is **Shift+Tab**: once for
+Styles and twice for Templates. From Commands, **Tab** enters Find & replace; click a
+tab (or press Esc) to leave it.
 
 ## Commands mode
 
@@ -74,7 +83,7 @@ the drawing — it never writes it.
 
 ## Templates
 
-Templates mode lists your saved templates by name, mirroring Styles mode (there are no built-in templates). See [Templates](templates.md).
+Templates mode lists your saved templates by name, mirroring Styles mode (there are no built-in templates). Open it with Ctrl+Shift+P then **Shift+Tab** twice from Commands (or click the Templates tab, or run **New template…**). See [Templates](templates.md).
 
 - **Enter** opens a fresh untitled drawing pre-populated from the selected template.
 - **Alt+I** pastes fresh copies of the template's elements with new ids, groups, parents and bindings into the current drawing at the pointer, selected, as one undo step; the template itself never changes.
@@ -87,7 +96,7 @@ Templates live in `<data dir>/templates/<slug>/` (`CRTALO_TEMPLATE_DIR` override
 
 ## Styles mode
 
-Styles mode lists the built-in **Default** style first, then the person's styles by name. Each row shows the name, the summary and a badge: `built-in`, `needs compile` (its board has changed since it was last compiled) or nothing. The default style, the one Ask AI and agents read when no style is named, also shows a `default` badge. A style is a short written guide the AI reads before it draws; see [Styles](styles.md).
+Styles mode opens with Ctrl+Shift+P then **Shift+Tab** once from Commands (or the Styles tab, or **New style…**). It lists the built-in **Default** style first, then the person's styles by name. Each row shows the name, the summary and a badge: `built-in`, `needs compile` (its board has changed since it was last compiled) or nothing. The default style, the one Ask AI and agents read when no style is named, also shows a `default` badge. A style is a short written guide the AI reads before it draws; see [Styles](styles.md).
 
 | Keys | Does |
 | --- | --- |

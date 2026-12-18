@@ -636,14 +636,14 @@ Ask AI once; it draws, diagrams, annotates or tidies inside the scope you choose
 
 ### Make your own style
 
-**ID** `make-a-style` · **Shortcut** `Ctrl+Shift+P, Tab` · **Icon** `style`
+**ID** `make-a-style` · **Shortcut** `Ctrl+Shift+P, Shift+Tab` · **Icon** `style`
 
 Write a style board that tells the AI how your drawings should look.
 
-1. Press Ctrl+Shift+P, press Tab until Styles is selected, then choose New style… and type a name.
+1. Press Ctrl+Shift+P, press Shift+Tab to select Styles, then choose New style… and type a name.
 2. On the style board, replace the example sections with your own examples.
 3. Pin a number on each example that needs explaining, and write its note as text in the same group.
-4. Click Save & compile; the bar shows Compiled (rules) or Compiled (AI) when it is done.
+4. Click Save & compile; the bar shows Compiled (rules) while the AI pass runs, then Compiled (AI) or the error, or click Rules only to compile locally without sending the board to AI.
 5. In Ask AI, open the Style picker and choose your style before you press Run.
 
 **Keywords:** style, styles, look, guide, board, compile, Save & compile, default, AI, Ask AI, palette
