@@ -3,62 +3,88 @@
 //! behaviour live in crate::app::layoutui; this module only draws it. Nothing
 //! here recomputes a layout: the view reads the cached summary and preview.
 use super::{Palette, button, panel, scroll_body, small, title};
-use crate::app::layoutui::{LAYOUT_GAP_STEP, columns_relevant, root_relevant};
+use crate::app::layoutui::{
+    DirectionMode, LAYOUT_GAP_STEP, ScopeProfile, SpacingMode, columns_relevant, direction_mode,
+    engine_unavailable_reason, reroute_relevant, root_relevant, spacing_mode,
+};
 use crate::app::{AppState, LayoutScope};
 use crate::canvas_api::auto_layout::{Direction, LayoutKind};
 use rune::tok::type_;
-use rune::{El, col, row, text, text_input};
+use rune::{El, col, el, row, text, text_input};
 
-/// (kind, chip label, one-line description of what the engine does)
-const KIND_INFO: [(LayoutKind, &str, &str); 11] = [
-    (
-        LayoutKind::Auto,
-        "Auto",
-        "Pick from lanes, tables, edges or a grid",
-    ),
-    (
-        LayoutKind::Flow,
-        "Flow",
-        "Layered by connections, predecessors first",
-    ),
-    (
-        LayoutKind::Graph,
-        "Graph",
-        "Dependency ranks left to right; cycles become back edges",
-    ),
-    (LayoutKind::Tree, "Tree", "A tidy rooted tree or org chart"),
-    (
-        LayoutKind::MindMap,
-        "Mind map",
-        "One centre root, branches balanced left and right",
-    ),
-    (
-        LayoutKind::Radial,
-        "Radial",
-        "Concentric rings around a centre",
-    ),
-    (
-        LayoutKind::Swimlane,
-        "Swimlane",
-        "In rank order inside each lane",
-    ),
-    (
-        LayoutKind::Erd,
-        "ERD",
-        "Tables layered by their relationships",
-    ),
-    (
-        LayoutKind::Sequence,
-        "Sequence",
-        "Participants in one row, lifelines first",
-    ),
-    (LayoutKind::Grid, "Grid", "Row-major grid in equal cells"),
-    (
-        LayoutKind::Masonry,
-        "Masonry",
-        "Each box joins the shortest column",
-    ),
+/// Panel engine order (Graph is merged into Flow in the UI).
+const PANEL_KINDS: [LayoutKind; 10] = [
+    LayoutKind::Auto,
+    LayoutKind::Flow,
+    LayoutKind::Tree,
+    LayoutKind::MindMap,
+    LayoutKind::Radial,
+    LayoutKind::Swimlane,
+    LayoutKind::Erd,
+    LayoutKind::Sequence,
+    LayoutKind::Grid,
+    LayoutKind::Masonry,
 ];
+
+fn engine_label(kind: LayoutKind, profile: &ScopeProfile) -> &'static str {
+    match kind {
+        LayoutKind::Auto => "Auto",
+        LayoutKind::Flow if profile.edge_count == 0 => "Line",
+        LayoutKind::Flow | LayoutKind::Graph => "Flow",
+        LayoutKind::Tree => "Tree",
+        LayoutKind::MindMap => "Mind map",
+        LayoutKind::Radial => "Radial",
+        LayoutKind::Swimlane => "Swimlane",
+        LayoutKind::Erd => "ERD",
+        LayoutKind::Sequence => "Sequence",
+        LayoutKind::Grid => "Grid",
+        LayoutKind::Masonry => "Masonry",
+    }
+}
+
+fn engine_help(kind: LayoutKind, resolved: LayoutKind, profile: &ScopeProfile) -> String {
+    if kind == LayoutKind::Auto {
+        let picked = engine_label(resolved, profile);
+        let reason = match (resolved, profile.edge_count) {
+            (LayoutKind::Grid, 0) => "equal-sized unconnected shapes",
+            (LayoutKind::Flow, 0) => "aligned shapes",
+            (LayoutKind::Flow | LayoutKind::Graph, _) => "connected flow",
+            (LayoutKind::Tree, _) => "rooted hierarchy",
+            (LayoutKind::Swimlane, _) => "swimlane containers",
+            (LayoutKind::Erd, _) => "database tables",
+            _ => "drawing structure",
+        };
+        return format!("Auto picked {picked} ({reason})");
+    }
+    match kind {
+        LayoutKind::Flow if profile.edge_count == 0 => {
+            "Single horizontal row or vertical column".to_owned()
+        }
+        LayoutKind::Flow | LayoutKind::Graph => {
+            "Layered by connections; switch direction anytime".to_owned()
+        }
+        LayoutKind::Tree => "A tidy rooted tree or org chart".to_owned(),
+        LayoutKind::MindMap => "One centre topic, connected branches left and right".to_owned(),
+        LayoutKind::Radial => "Concentric rings around a highlighted centre".to_owned(),
+        LayoutKind::Swimlane => "In rank order inside each lane".to_owned(),
+        LayoutKind::Erd => "Tables layered by their relationships".to_owned(),
+        LayoutKind::Sequence => "Participants in one row, lifelines first".to_owned(),
+        LayoutKind::Grid => "Row-major grid in equal cells".to_owned(),
+        LayoutKind::Masonry => "Each box joins the shortest column".to_owned(),
+        LayoutKind::Auto => "Pick from lanes, tables, edges or a grid".to_owned(),
+    }
+}
+
+fn muted_chip(p: &Palette, key: String, label: &str, reason: &str) -> El {
+    el().key(key)
+        .label(format!("{label} ({reason})"))
+        .help(reason.to_owned())
+        .padding(5.0)
+        .radius(6.0)
+        .border(1.0, p.border.alpha(0.5))
+        .fill(p.wash.alpha(0.45))
+        .child(text(label.to_owned()).font(type_::LABEL).color(p.muted.alpha(0.75)))
+}
 
 pub(super) fn panel_width(w: f32, scale: f32) -> f32 {
     (300.0 * scale)
@@ -148,13 +174,27 @@ pub(super) fn panel_view(
         .key("layout-header")
         .gap(small_gap)
         .w_full()
-        .items_start()
+        .items_center()
         .child(
             col()
                 .gap(2.0)
                 .grow(1.0)
                 .child(small(p, "LAYOUT"))
                 .child(title(p, "Auto-layout")),
+        )
+        .child(
+            button(
+                p,
+                if ui.preview_on { "Preview ON" } else { "Preview OFF" },
+                ui.preview_on,
+            )
+            .key("layout-preview-toggle")
+            .label("Preview on canvas")
+            .help("Show the plan on the drawing; nothing changes until Apply")
+            .on_press(|s: &mut AppState| {
+                let on = !s.layoutui.preview_on;
+                s.set_layout_preview(on);
+            }),
         )
         .child(
             button(p, "×", false)
@@ -226,78 +266,184 @@ pub(super) fn panel_view(
         );
     }
 
-    // Engine chips, then the chosen engine in one line.
+    let resolved_kind = s.resolved_layout_kind();
+    let effective_kind = if ui.kind == LayoutKind::Graph {
+        LayoutKind::Flow
+    } else {
+        ui.kind
+    };
+
+    // Engine chips: applicable first, then muted unavailable ones with reasons.
     let mut engines = row()
         .key("layout-kind-row")
         .gap(small_gap)
         .w_full()
         .flex_wrap();
-    for &(kind, label, _) in &KIND_INFO {
-        engines = engines.child(
-            chip(
+    let mut disabled_chips = Vec::new();
+    for &kind in &PANEL_KINDS {
+        let label = engine_label(kind, &ui.profile);
+        if let Some(reason) = engine_unavailable_reason(kind, &ui.profile) {
+            disabled_chips.push(muted_chip(
                 p,
                 format!("layout-kind-{}", kind.name()),
                 label,
-                ui.kind == kind,
-            )
-            .on_press(move |s: &mut AppState| s.set_layout_kind(kind)),
-        );
+                reason,
+            ));
+        } else {
+            engines = engines.child(
+                chip(
+                    p,
+                    format!("layout-kind-{}", kind.name()),
+                    label,
+                    effective_kind == kind,
+                )
+                .on_press(move |s: &mut AppState| s.set_layout_kind(kind)),
+            );
+        }
     }
-    let (_, _, engine_help) = KIND_INFO
-        .iter()
-        .find(|(kind, _, _)| *kind == ui.kind)
-        .copied()
-        .unwrap_or(KIND_INFO[0]);
-    let engines = col().gap(5.0).child(engines).child(
-        small(p, engine_help)
+    let help_text = engine_help(effective_kind, resolved_kind, &ui.profile);
+    let mut engines_col = col().gap(5.0).w_full().child(engines).child(
+        small(p, help_text)
             .w_full()
             .wrap()
             .key("layout-kind-help"),
     );
-
-    // Direction chips: kind default, or an explicit rank direction.
-    let dirs: [(Option<Direction>, &str); 5] = [
-        (None, "Kind default"),
-        (Some(Direction::TopDown), "Top-down"),
-        (Some(Direction::LeftRight), "Left-right"),
-        (Some(Direction::RightLeft), "Right-left"),
-        (Some(Direction::BottomUp), "Bottom-up"),
-    ];
-    let mut direction_row = row()
-        .key("layout-dir-row")
-        .gap(small_gap)
-        .w_full()
-        .flex_wrap();
-    for (value, label) in dirs {
-        let key = match value {
-            None => "layout-dir-default",
-            Some(Direction::TopDown) => "layout-dir-tb",
-            Some(Direction::LeftRight) => "layout-dir-lr",
-            Some(Direction::RightLeft) => "layout-dir-rl",
-            Some(Direction::BottomUp) => "layout-dir-bt",
-        };
-        direction_row = direction_row.child(
-            chip(p, key.to_owned(), label, ui.direction == value)
-                .on_press(move |s: &mut AppState| s.set_layout_direction(value)),
-        );
+    if !disabled_chips.is_empty() {
+        let mut disabled_row = row()
+            .key("layout-kind-disabled-row")
+            .gap(small_gap)
+            .w_full()
+            .flex_wrap();
+        for c in disabled_chips {
+            disabled_row = disabled_row.child(c);
+        }
+        engines_col = engines_col
+            .child(small(p, "Needs arrows, lanes, tables, or varied sizes:"))
+            .child(disabled_row);
     }
-    let direction = col().gap(5.0).child(direction_row).child(
-        small(
-            p,
-            "Kind default: Graph, ERD and Sequence run left-to-right; the rest run top-down.",
-        )
-        .w_full()
-        .wrap(),
-    );
 
-    let gaps = col()
-        .gap(5.0)
-        .w_full()
-        .child(gap_row(p, "Horizontal gap", &ui.h_gap_text, true))
-        .child(gap_row(p, "Vertical gap", &ui.v_gap_text, false));
+    // Direction chips: only shown when the resolved engine supports direction.
+    let dir_mode = direction_mode(resolved_kind, &ui.profile);
+    let default_dir = match resolved_kind {
+        LayoutKind::Graph | LayoutKind::Erd | LayoutKind::Sequence => Direction::LeftRight,
+        _ => Direction::TopDown,
+    };
+    let active_dir = ui.direction.unwrap_or(default_dir);
+    let direction_section = match dir_mode {
+        DirectionMode::None => None,
+        DirectionMode::LineTwoWay => {
+            let is_vert = matches!(active_dir, Direction::LeftRight | Direction::RightLeft);
+            let r = row()
+                .key("layout-dir-row")
+                .gap(small_gap)
+                .w_full()
+                .flex_wrap()
+                .child(
+                    chip(p, "layout-dir-tb".to_owned(), "Horizontal", !is_vert)
+                        .on_press(|s: &mut AppState| s.set_layout_direction(Some(Direction::TopDown))),
+                )
+                .child(
+                    chip(p, "layout-dir-lr".to_owned(), "Vertical", is_vert)
+                        .on_press(|s: &mut AppState| s.set_layout_direction(Some(Direction::LeftRight))),
+                );
+            Some(section(p, "DIRECTION", r))
+        }
+        DirectionMode::MindMapThreeWay => {
+            let balanced = matches!(
+                ui.direction,
+                None | Some(Direction::TopDown) | Some(Direction::BottomUp)
+            );
+            let right_only = ui.direction == Some(Direction::LeftRight);
+            let left_only = ui.direction == Some(Direction::RightLeft);
+            let r = row()
+                .key("layout-dir-row")
+                .gap(small_gap)
+                .w_full()
+                .flex_wrap()
+                .child(
+                    chip(p, "layout-dir-default".to_owned(), "Balanced (L+R)", balanced)
+                        .on_press(|s: &mut AppState| s.set_layout_direction(None)),
+                )
+                .child(
+                    chip(p, "layout-dir-lr".to_owned(), "Right only", right_only)
+                        .on_press(|s: &mut AppState| s.set_layout_direction(Some(Direction::LeftRight))),
+                )
+                .child(
+                    chip(p, "layout-dir-rl".to_owned(), "Left only", left_only)
+                        .on_press(|s: &mut AppState| s.set_layout_direction(Some(Direction::RightLeft))),
+                );
+            Some(section(p, "DIRECTION", r))
+        }
+        DirectionMode::SequenceTwoWay => {
+            let r = row()
+                .key("layout-dir-row")
+                .gap(small_gap)
+                .w_full()
+                .flex_wrap()
+                .child(
+                    chip(
+                        p,
+                        "layout-dir-lr".to_owned(),
+                        "Left-right",
+                        active_dir != Direction::RightLeft,
+                    )
+                    .on_press(|s: &mut AppState| s.set_layout_direction(Some(Direction::LeftRight))),
+                )
+                .child(
+                    chip(
+                        p,
+                        "layout-dir-rl".to_owned(),
+                        "Right-left",
+                        active_dir == Direction::RightLeft,
+                    )
+                    .on_press(|s: &mut AppState| s.set_layout_direction(Some(Direction::RightLeft))),
+                );
+            Some(section(p, "DIRECTION", r))
+        }
+        DirectionMode::FourWay => {
+            let dirs: [(Direction, &str, &str); 4] = [
+                (Direction::TopDown, "layout-dir-tb", "Top-down"),
+                (Direction::LeftRight, "layout-dir-lr", "Left-right"),
+                (Direction::RightLeft, "layout-dir-rl", "Right-left"),
+                (Direction::BottomUp, "layout-dir-bt", "Bottom-up"),
+            ];
+            let mut r = row()
+                .key("layout-dir-row")
+                .gap(small_gap)
+                .w_full()
+                .flex_wrap();
+            for (value, key, label) in dirs {
+                r = r.child(
+                    chip(p, key.to_owned(), label, active_dir == value)
+                        .on_press(move |s: &mut AppState| s.set_layout_direction(Some(value))),
+                );
+            }
+            Some(section(p, "DIRECTION", r))
+        }
+    };
 
+    let sp_mode = spacing_mode(resolved_kind);
+    let gaps = match sp_mode {
+        SpacingMode::SingleRing => col()
+            .gap(5.0)
+            .w_full()
+            .child(gap_row(p, "Ring spacing", &ui.h_gap_text, true)),
+        SpacingMode::HorizontalOnly => col()
+            .gap(5.0)
+            .w_full()
+            .child(gap_row(p, "Horizontal gap", &ui.h_gap_text, true)),
+        SpacingMode::Both => col()
+            .gap(5.0)
+            .w_full()
+            .child(gap_row(p, "Horizontal gap", &ui.h_gap_text, true))
+            .child(gap_row(p, "Vertical gap", &ui.v_gap_text, false)),
+    };
+
+    let has_columns = columns_relevant(resolved_kind);
+    let has_root = root_relevant(resolved_kind);
+    let has_reroute = reroute_relevant(&ui.profile);
     let mut options = col().gap(5.0).w_full();
-    if columns_relevant(ui.kind) {
+    if has_columns {
         let value = match ui.columns {
             Some(n) => n.to_string(),
             None => "Auto".to_owned(),
@@ -323,43 +469,54 @@ pub(super) fn panel_view(
                 ),
         );
     }
-    if root_relevant(ui.kind) {
+    if has_root {
+        let root_title = match resolved_kind {
+            LayoutKind::MindMap | LayoutKind::Radial => "Centre",
+            LayoutKind::Sequence => "First",
+            _ => "Root",
+        };
         let name = s
             .layout_root_name()
-            .unwrap_or_else(|| "Inferred".to_owned());
-        options = options.child(
-            row()
-                .gap(6.0)
-                .items_center()
+            .unwrap_or_else(|| "Auto".to_owned());
+        options = options
+            .child(
+                row()
+                    .gap(6.0)
+                    .items_center()
+                    .w_full()
+                    .child(small(p, root_title).grow(1.0))
+                    .child(small(p, name).key("layout-root-value").truncate())
+                    .child(
+                        button(p, "‹", false)
+                            .key("layout-root-prev")
+                            .label("Previous root")
+                            .on_press(|s: &mut AppState| s.cycle_layout_root(-1)),
+                    )
+                    .child(
+                        button(p, "›", false)
+                            .key("layout-root-next")
+                            .label("Next root")
+                            .on_press(|s: &mut AppState| s.cycle_layout_root(1)),
+                    )
+                    .child(
+                        button(p, "Auto", ui.root.is_none())
+                            .key("layout-root-clear")
+                            .label("Infer the root")
+                            .on_press(|s: &mut AppState| s.clear_layout_root()),
+                    ),
+            )
+            .child(
+                small(
+                    p,
+                    format!("Click any shape on canvas to pick {root_title}"),
+                )
                 .w_full()
-                .child(small(p, "Root").grow(1.0))
-                .child(small(p, name).key("layout-root-value").truncate())
-                .child(
-                    button(p, "‹", false)
-                        .key("layout-root-prev")
-                        .label("Previous root")
-                        .on_press(|s: &mut AppState| s.cycle_layout_root(-1)),
-                )
-                .child(
-                    button(p, "›", false)
-                        .key("layout-root-next")
-                        .label("Next root")
-                        .on_press(|s: &mut AppState| s.cycle_layout_root(1)),
-                )
-                .child(
-                    button(p, "Auto", false)
-                        .key("layout-root-clear")
-                        .label("Infer the root")
-                        .on_press(|s: &mut AppState| s.clear_layout_root()),
-                ),
-        );
+                .wrap()
+                .key("layout-root-hint"),
+            );
     }
-    let options = section(p, "OPTIONS", options);
-
-    let toggles = col()
-        .gap(5.0)
-        .w_full()
-        .child(
+    if has_reroute {
+        options = options.child(
             chip(
                 p,
                 "layout-route-toggle".to_owned(),
@@ -368,27 +525,16 @@ pub(super) fn panel_view(
             )
             .help("Reroute bound connectors orthogonally around boxes after laying out")
             .on_press(|s: &mut AppState| s.toggle_layout_route()),
-        )
-        .child(
-            chip(
-                p,
-                "layout-preview-toggle".to_owned(),
-                "Preview on canvas",
-                ui.preview_on,
-            )
-            .help("Show the plan on the drawing; nothing changes until Apply")
-            .on_press(|s: &mut AppState| {
-                let on = !s.layoutui.preview_on;
-                s.set_layout_preview(on);
-            }),
         );
+    }
+    let options_section = (has_columns || has_root || has_reroute).then(|| section(p, "OPTIONS", options));
 
-    // The cached plan. The view never computes one.
+    // Compact plan strip (no shortcut boilerplate).
     let mut plan = col().gap(4.0).w_full();
     match (&ui.summary, ui.preview_doc.is_some(), ui.preview_on) {
         (Some(summary), true, _) => {
             plan = plan.child(
-                text(summary.line())
+                text(summary.line_for(ui.kind, &ui.profile))
                     .key("layout-summary")
                     .font(type_::BODY)
                     .color(p.ink)
@@ -409,20 +555,12 @@ pub(super) fn panel_view(
                     format!("+ {} more warnings", summary.warnings.len() - 2),
                 ));
             }
-            plan = plan.child(
-                small(p, "Previewing — the drawing changes only on Apply.")
-                    .w_full()
-                    .wrap(),
-            );
         }
         (_, _, false) => {
             plan = plan.child(
-                small(
-                    p,
-                    "Preview is off — the drawing is unchanged. Turn it on to see the plan.",
-                )
-                .w_full()
-                .wrap(),
+                small(p, "Preview is off — turn Preview ON to see the plan.")
+                    .w_full()
+                    .wrap(),
             );
         }
         _ => {
@@ -443,40 +581,36 @@ pub(super) fn panel_view(
                 .wrap(),
         );
     }
-    plan = plan.child(
-        small(
-            p,
-            "Alt+Shift+L closes · Alt+Shift+R reroutes connectors only · Esc cancels a preview",
-        )
-        .w_full()
-        .wrap(),
-    );
-    let plan = section(p, "PLAN", plan);
 
-    let body = col()
+    let mut body = col()
         .key("layout-body")
         .gap(gap)
         .w_full()
         .child(scope_section)
-        .child(section(p, "PREVIEW", toggles))
-        .child(plan)
-        .child(section(p, "ENGINE", engines))
-        .child(options)
-        .child(section(p, "DIRECTION", direction))
-        .child(section(p, "GAPS", gaps));
+        .child(section(p, "LAYOUT", engines_col));
+    if let Some(dir_sec) = direction_section {
+        body = body.child(dir_sec);
+    }
+    if let Some(opt_sec) = options_section {
+        body = body.child(opt_sec);
+    }
+    body = body.child(section(p, "SPACING", gaps)).child(plan);
 
-    let footer = row()
+    let mut footer = row()
         .key("layout-footer")
         .gap(small_gap)
         .w_full()
-        .flex_wrap()
-        .child(
+        .flex_wrap();
+    if has_reroute {
+        footer = footer.child(
             button(p, "Reroute only", false)
                 .key("layout-reroute-only")
                 .label("Reroute bound connectors only")
                 .help("Reroute bound connectors around boxes without moving anything")
                 .on_press(|s: &mut AppState| s.reroute_connectors_only()),
-        )
+        );
+    }
+    footer = footer
         .child(
             button(p, "Cancel", false)
                 .key("layout-cancel")
@@ -588,7 +722,6 @@ mod tests {
             "layout-scope-drawing",
             "layout-kind-auto",
             "layout-kind-flow",
-            "layout-kind-graph",
             "layout-kind-tree",
             "layout-kind-mindmap",
             "layout-kind-radial",
@@ -597,20 +730,31 @@ mod tests {
             "layout-kind-sequence",
             "layout-kind-grid",
             "layout-kind-masonry",
-            "layout-dir-default",
-            "layout-dir-tb",
-            "layout-dir-lr",
             "layout-h-gap",
             "layout-v-gap",
-            "layout-route-toggle",
             "layout-preview-toggle",
             "layout-summary",
-            "layout-reroute-only",
             "layout-cancel",
             "layout-apply",
         ] {
             assert!(has(&rt, key), "{key} is on the panel");
         }
+        assert!(
+            !has(&rt, "layout-kind-graph"),
+            "graph is merged into flow in the UI"
+        );
+        assert!(
+            !has(&rt, "layout-dir-row"),
+            "grid has no dead direction controls"
+        );
+        assert!(
+            !has(&rt, "layout-route-toggle"),
+            "no bound connectors so reroute toggle is hidden"
+        );
+        assert!(
+            !has(&rt, "layout-reroute-only"),
+            "no bound connectors so reroute only is hidden"
+        );
         assert!(
             rt.state.layout_preview_active(),
             "opening previews on the canvas"

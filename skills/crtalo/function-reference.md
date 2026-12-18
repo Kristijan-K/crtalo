@@ -607,7 +607,7 @@ Runs a deterministic native layout engine over existing elements — no model, a
 | `region` | `[x, y, w, h]` in world units: lay out what is mostly inside it, starting at its top-left. Mutually exclusive with `ids`. |
 | `scope` | `selection`, `ids`, `region` or `drawing` (the whole drawing; the default when neither `ids` nor `region` is given). |
 | `kind` | `auto`, `flow`, `graph`, `tree`, `mindmap`, `radial`, `swimlane`, `erd`, `sequence`, `grid` or `masonry`. `graph` cycles are drawn as back edges, never looped. |
-| `direction` | `tb` (top-down, the default for `flow` and `tree`), `lr`, `rl` or `bt`; `graph` and `erd` default to `lr`. |
+| `direction` | `tb` (top-down, the default for `flow` and `tree`), `lr`, `rl` or `bt`; `graph` and `erd` default to `lr`. For `mindmap`, `tb` (default) balances branches left and right, `lr` places all branches right, and `rl` places all branches left. |
 | `gap` | Gap on both axes, 0 to 1,000 (default 48), when `h_gap` and `v_gap` are absent. |
 | `h_gap` | Horizontal gap, 0 to 1,000. |
 | `v_gap` | Vertical gap, 0 to 1,000. |

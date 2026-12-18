@@ -926,18 +926,34 @@ fn mindmap_positions(
         branch_pos.push((pos, union_rects(&rects)));
     }
     let gap = opts.h_gap.max(opts.v_gap);
-    // Greedy balance: each branch joins the currently shorter side, first to the right.
+    // Greedy balance by default; LeftRight puts all branches right, RightLeft puts all left.
     let mut left: Vec<usize> = Vec::new();
     let mut right: Vec<usize> = Vec::new();
     let mut left_h = 0.0_f32;
     let mut right_h = 0.0_f32;
-    for (bi, (_, rect)) in branch_pos.iter().enumerate() {
-        if left_h < right_h {
-            left.push(bi);
-            left_h += rect[3];
-        } else {
-            right.push(bi);
-            right_h += rect[3];
+    match opts.direction {
+        Some(Direction::LeftRight) => {
+            for (bi, (_, rect)) in branch_pos.iter().enumerate() {
+                right.push(bi);
+                right_h += rect[3];
+            }
+        }
+        Some(Direction::RightLeft) => {
+            for (bi, (_, rect)) in branch_pos.iter().enumerate() {
+                left.push(bi);
+                left_h += rect[3];
+            }
+        }
+        _ => {
+            for (bi, (_, rect)) in branch_pos.iter().enumerate() {
+                if left_h < right_h {
+                    left.push(bi);
+                    left_h += rect[3];
+                } else {
+                    right.push(bi);
+                    right_h += rect[3];
+                }
+            }
         }
     }
     let mut out = vec![origin; nodes.len()];
@@ -1021,11 +1037,13 @@ fn radial_positions(
         .max()
         .unwrap_or(0);
     if order.len() < nodes.len() {
-        warnings.push(format!(
-            "{} node(s) are not connected to the centre {} and sit on the outer ring",
-            nodes.len() - order.len(),
-            nodes[centre].id
-        ));
+        if !es.is_empty() {
+            warnings.push(format!(
+                "{} node(s) are not connected to the centre {} and sit on the outer ring",
+                nodes.len() - order.len(),
+                nodes[centre].id
+            ));
+        }
         for i in 0..nodes.len() {
             if layer[i] == usize::MAX {
                 layer[i] = max_layer + 1;
@@ -1710,6 +1728,8 @@ pub struct LaidOut {
     pub bounds: Option<Rect>,
     pub kind: LayoutKind,
     pub direction: Direction,
+    /// The element id used as root/centre/first when the engine is rooted.
+    pub resolved_root: Option<String>,
     pub warnings: Vec<String>,
 }
 
@@ -2830,6 +2850,41 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
             .map(|e| [e.x, e.y, e.w, e.h])
             .collect::<Vec<_>>(),
     );
+    let resolved_root = match kind {
+        LayoutKind::Tree | LayoutKind::MindMap => {
+            if let Some(r) = opts.root.as_ref().filter(|r| content_ids.contains(*r)) {
+                Some(r.clone())
+            } else {
+                let (parents, _) = tree_parents(&specs, &elem_edges);
+                (0..specs.len())
+                    .find(|&i| parents[i].is_none())
+                    .or_else(|| (!specs.is_empty()).then_some(0))
+                    .map(|i| specs[i].id.clone())
+            }
+        }
+        LayoutKind::Radial => opts
+            .root
+            .as_ref()
+            .filter(|r| content_ids.contains(*r))
+            .cloned()
+            .or_else(|| specs.first().map(|s| s.id.clone())),
+        LayoutKind::Sequence => {
+            if let Some(r) = opts.root.as_ref().filter(|r| content_ids.contains(*r)) {
+                Some(r.clone())
+            } else {
+                let mut order: Vec<usize> = (0..specs.len()).collect();
+                order.sort_by_key(|&i| {
+                    let tall = specs[i].size[1] > specs[i].size[0] * 2.0;
+                    (!tall, i)
+                });
+                if direction == Direction::RightLeft {
+                    order.reverse();
+                }
+                order.first().map(|&i| specs[i].id.clone())
+            }
+        }
+        _ => None,
+    };
     LaidOut {
         document: next,
         moved: final_moved,
@@ -2839,6 +2894,7 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
         bounds: Some(bounds),
         kind,
         direction,
+        resolved_root,
         warnings,
     }
 }

@@ -49,24 +49,93 @@ pub enum LayoutScope {
     Drawing,
 }
 
-/// Whether the root picker applies to this engine kind.
+/// Structural properties of the captured scope, used to gate engines and options
+/// so the panel only offers controls that actually apply.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScopeProfile {
+    pub box_count: usize,
+    pub edge_count: usize,
+    pub bound_connector_count: usize,
+    pub lane_count: usize,
+    pub erd_table_count: usize,
+    pub has_varied_sizes: bool,
+    pub has_lifeline_shape: bool,
+}
+
+/// Which direction control a resolved engine actually supports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectionMode {
+    None,
+    FourWay,
+    LineTwoWay,
+    MindMapThreeWay,
+    SequenceTwoWay,
+}
+
+/// Which spacing controls a resolved engine actually uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpacingMode {
+    Both,
+    SingleRing,
+    HorizontalOnly,
+}
+
+/// Why an engine is unavailable for this scope, or `None` when it can run meaningfully.
+pub fn engine_unavailable_reason(kind: LayoutKind, profile: &ScopeProfile) -> Option<&'static str> {
+    match kind {
+        LayoutKind::Auto | LayoutKind::Grid | LayoutKind::Radial => None,
+        LayoutKind::Flow => None, // Acts as "Line" when edge_count == 0
+        LayoutKind::Graph | LayoutKind::Tree | LayoutKind::MindMap => (profile.edge_count == 0)
+            .then_some("Needs arrows connecting shapes"),
+        LayoutKind::Masonry => (!profile.has_varied_sizes)
+            .then_some("Boxes are the same size — same as Grid"),
+        LayoutKind::Swimlane => (profile.lane_count == 0).then_some("Needs swimlane containers"),
+        LayoutKind::Erd => (profile.erd_table_count == 0).then_some("Needs database tables"),
+        LayoutKind::Sequence => (profile.edge_count == 0 && !profile.has_lifeline_shape)
+            .then_some("Needs arrows or lifeline shapes"),
+    }
+}
+
+/// Which direction control the resolved engine supports.
+pub fn direction_mode(kind: LayoutKind, profile: &ScopeProfile) -> DirectionMode {
+    match kind {
+        LayoutKind::Flow if profile.edge_count == 0 => DirectionMode::LineTwoWay,
+        LayoutKind::Flow | LayoutKind::Graph | LayoutKind::Tree | LayoutKind::Erd => {
+            DirectionMode::FourWay
+        }
+        LayoutKind::MindMap => DirectionMode::MindMapThreeWay,
+        LayoutKind::Sequence => DirectionMode::SequenceTwoWay,
+        LayoutKind::Auto | LayoutKind::Radial | LayoutKind::Swimlane | LayoutKind::Grid | LayoutKind::Masonry => {
+            DirectionMode::None
+        }
+    }
+}
+
+/// Which spacing controls the resolved engine uses.
+pub fn spacing_mode(kind: LayoutKind) -> SpacingMode {
+    match kind {
+        LayoutKind::Radial => SpacingMode::SingleRing,
+        LayoutKind::Sequence => SpacingMode::HorizontalOnly,
+        _ => SpacingMode::Both,
+    }
+}
+
+/// Whether the root picker applies to this resolved engine kind.
 pub fn root_relevant(kind: LayoutKind) -> bool {
     matches!(
         kind,
-        LayoutKind::Auto
-            | LayoutKind::Tree
-            | LayoutKind::MindMap
-            | LayoutKind::Radial
-            | LayoutKind::Sequence
+        LayoutKind::Tree | LayoutKind::MindMap | LayoutKind::Radial | LayoutKind::Sequence
     )
 }
 
-/// Whether the columns stepper applies to this engine kind.
+/// Whether the columns stepper applies to this resolved engine kind.
 pub fn columns_relevant(kind: LayoutKind) -> bool {
-    matches!(
-        kind,
-        LayoutKind::Auto | LayoutKind::Grid | LayoutKind::Masonry
-    )
+    matches!(kind, LayoutKind::Grid | LayoutKind::Masonry)
+}
+
+/// Whether connector rerouting controls apply to this scope.
+pub fn reroute_relevant(profile: &ScopeProfile) -> bool {
+    profile.bound_connector_count > 0
 }
 
 /// One computed plan, as the panel summarises it. Built with the plan, never
@@ -79,31 +148,75 @@ pub struct LayoutSummary {
     pub changed: usize,
     pub moved: usize,
     pub rerouted: usize,
+    pub resolved_root: Option<String>,
     pub warnings: Vec<String>,
 }
 
 impl LayoutSummary {
-    /// One line for the panel and the status bar.
-    pub fn line(&self) -> String {
-        let kind = match self.kind {
-            LayoutKind::Auto => "Auto-layout".to_owned(),
-            other => other.name().to_owned(),
+    /// Context-aware summary line that notes `Auto -> <kind>` and omits
+    /// direction or `0 rerouted` when they do not apply.
+    pub fn line_for(&self, requested_kind: LayoutKind, profile: &ScopeProfile) -> String {
+        let resolved_name = match (self.kind, profile.edge_count) {
+            (LayoutKind::Flow, 0) => "Line",
+            (LayoutKind::Graph, _) => "Flow",
+            _ => self.kind.name(),
         };
-        let dir = match self.direction {
-            Direction::TopDown => "top-down",
-            Direction::LeftRight => "left-right",
-            Direction::RightLeft => "right-left",
-            Direction::BottomUp => "bottom-up",
+        let kind_label = if requested_kind == LayoutKind::Auto && self.kind != LayoutKind::Auto {
+            format!("Auto \u{2192} {}", title_case_kind(resolved_name))
+        } else {
+            title_case_kind(resolved_name).to_owned()
+        };
+        let dir_part = match direction_mode(self.kind, profile) {
+            DirectionMode::None => String::new(),
+            DirectionMode::MindMapThreeWay => match self.direction {
+                Direction::LeftRight => " (right)".to_owned(),
+                Direction::RightLeft => " (left)".to_owned(),
+                _ => " (balanced)".to_owned(),
+            },
+            DirectionMode::LineTwoWay => match self.direction {
+                Direction::LeftRight | Direction::RightLeft => " (vertical)".to_owned(),
+                _ => " (horizontal)".to_owned(),
+            },
+            DirectionMode::FourWay | DirectionMode::SequenceTwoWay => {
+                let d = match self.direction {
+                    Direction::TopDown => "top-down",
+                    Direction::LeftRight => "left-right",
+                    Direction::RightLeft => "right-left",
+                    Direction::BottomUp => "bottom-up",
+                };
+                format!(" ({d})")
+            }
         };
         if self.changed == 0 {
-            format!("{kind} ({dir}) — already laid out")
-        } else {
+            format!("{kind_label}{dir_part} \u{2014} already laid out")
+        } else if self.rerouted > 0 {
             format!(
-                "{kind} ({dir}) — {moved} moved, {rerouted} rerouted",
+                "{kind_label}{dir_part} \u{00b7} {moved} moved, {rerouted} rerouted",
                 moved = self.moved,
                 rerouted = self.rerouted,
             )
+        } else {
+            format!("{kind_label}{dir_part} \u{00b7} {moved} moved", moved = self.moved)
         }
+    }
+}
+
+fn title_case_kind(name: &str) -> &'static str {
+    match name {
+        "auto" => "Auto",
+        "flow" => "Flow",
+        "graph" => "Flow",
+        "tree" => "Tree",
+        "mindmap" => "Mind map",
+        "radial" => "Radial",
+        "swimlane" => "Swimlane",
+        "erd" => "ERD",
+        "sequence" => "Sequence",
+        "grid" => "Grid",
+        "masonry" => "Masonry",
+        "Line" => "Line",
+        "Flow" => "Flow",
+        _ => "Auto-layout",
     }
 }
 
@@ -134,6 +247,8 @@ pub struct LayoutUi {
     pub scope_region: Option<[f32; 4]>,
     /// Why the captured scope is empty, when it is.
     pub scope_note: Option<String>,
+    /// Structural profile of the captured scope for gating engines and options.
+    pub profile: ScopeProfile,
     pub kind: LayoutKind,
     /// None follows the kind default (graph and ERD left-to-right, the rest top-down).
     pub direction: Option<Direction>,
@@ -171,6 +286,7 @@ impl Default for LayoutUi {
             scope_ids: Vec::new(),
             scope_region: None,
             scope_note: None,
+            profile: ScopeProfile::default(),
             kind: LayoutKind::Auto,
             direction: None,
             h_gap: 48.0,
@@ -201,11 +317,41 @@ fn format_gap(value: f32) -> String {
     }
 }
 
-/// A display name for a root candidate: its label when it has one, else its id.
-fn root_label(e: &crate::scene::Element) -> String {
+fn friendly_kind_name(kind: &str) -> &'static str {
+    match kind {
+        "ellipse" => "Circle",
+        "rect" => "Box",
+        "diamond" => "Diamond",
+        "sticky" => "Sticky",
+        "text" => "Text",
+        "database" => "Database",
+        "code" => "Code",
+        "table" => "Table",
+        "markdown" => "Markdown",
+        "timeline" => "Timeline",
+        "chart" => "Chart",
+        "image" => "Image",
+        "ui_button" => "Button",
+        "ui_input" => "Input",
+        "ui_card" => "Card",
+        "ui_modal" => "Modal",
+        "ui_navbar" => "Navbar",
+        _ => "Shape",
+    }
+}
+
+/// A display name for a root candidate: its label when it has one, else a
+/// human-readable shape kind + index (never a raw internal id).
+fn root_label(
+    e: &crate::scene::Element,
+    kind_counts: &mut std::collections::HashMap<&'static str, usize>,
+) -> String {
+    let kind_name = friendly_kind_name(&e.kind);
+    let idx = kind_counts.entry(kind_name).or_insert(0);
+    *idx += 1;
     match e.label.as_deref().map(str::trim) {
         Some(label) if !label.is_empty() => label.to_owned(),
-        _ => e.id.clone(),
+        _ => format!("{kind_name} #{idx}"),
     }
 }
 
@@ -267,18 +413,90 @@ impl AppState {
         let wanted: std::collections::BTreeSet<&str> = ids.iter().map(String::as_str).collect();
         let mut candidates = Vec::new();
         let mut labels = Vec::new();
+        let mut kind_counts = std::collections::HashMap::new();
+        let mut min_w = f32::INFINITY;
+        let mut max_w = f32::NEG_INFINITY;
+        let mut min_h = f32::INFINITY;
+        let mut max_h = f32::NEG_INFINITY;
+        let mut box_count = 0usize;
+        let mut lane_count = 0usize;
+        let mut erd_table_count = 0usize;
+        let mut has_lifeline_shape = false;
+
+        let lane_ids: std::collections::BTreeSet<&str> = document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "lane")
+            .map(|e| e.id.as_str())
+            .collect();
+
         for e in &document.elements {
-            if wanted.contains(e.id.as_str()) && is_layout_box(&e.kind) {
+            if !wanted.contains(e.id.as_str()) || e.hidden {
+                continue;
+            }
+            if e.kind == "lane" {
+                lane_count += 1;
+            }
+            if e.kind == "table" && e.table.as_ref().is_some_and(|t| !t.row_ids.is_empty()) {
+                erd_table_count += 1;
+            }
+            if !e.pin && is_layout_box(&e.kind) {
+                box_count += 1;
+                min_w = min_w.min(e.w);
+                max_w = max_w.max(e.w);
+                min_h = min_h.min(e.h);
+                max_h = max_h.max(e.h);
+                if e.h > e.w * 2.0 {
+                    has_lifeline_shape = true;
+                }
+                if e.parent.as_deref().is_some_and(|p| lane_ids.contains(p)) {
+                    lane_count += 1;
+                }
                 candidates.push(e.id.clone());
-                labels.push(root_label(e));
+                labels.push(root_label(e, &mut kind_counts));
             }
         }
+        let mut edge_count = 0usize;
+        let mut bound_connector_count = 0usize;
+        for e in &document.elements {
+            if !matches!(e.kind.as_str(), "line" | "arrow") || e.hidden {
+                continue;
+            }
+            let Some(b) = &e.bindings else {
+                continue;
+            };
+            let start_in = b.start_id.as_deref().is_some_and(|s| wanted.contains(s));
+            let end_in = b.end_id.as_deref().is_some_and(|s| wanted.contains(s));
+            if start_in && end_in && b.start_id != b.end_id {
+                edge_count += 1;
+            }
+            if !e.locked && e.rotation == 0.0 && (wanted.contains(e.id.as_str()) || start_in || end_in) {
+                bound_connector_count += 1;
+            }
+        }
+        let has_varied_sizes =
+            box_count >= 2 && ((max_w - min_w) > 1.0 || (max_h - min_h) > 1.0);
+        let profile = ScopeProfile {
+            box_count,
+            edge_count,
+            bound_connector_count,
+            lane_count,
+            erd_table_count,
+            has_varied_sizes,
+            has_lifeline_shape,
+        };
+
         let ui = &mut self.layoutui;
         ui.scope = scope;
         ui.scope_ids = ids;
         ui.scope_region = region;
+        ui.profile = profile;
         ui.root_candidates = candidates;
         ui.root_labels = labels;
+        if engine_unavailable_reason(ui.kind, &profile).is_some() {
+            ui.kind = LayoutKind::Auto;
+            ui.direction = None;
+        }
         if ui
             .root
             .as_ref()
@@ -372,9 +590,10 @@ impl AppState {
             changed,
             moved: laid.moved.len(),
             rerouted: laid.rerouted.len(),
+            resolved_root: laid.resolved_root,
             warnings: laid.warnings,
         };
-        let line = summary.line();
+        let line = summary.line_for(self.layoutui.kind, &self.layoutui.profile);
         let ui = &mut self.layoutui;
         ui.summary = Some(summary);
         ui.preview_revision = Some(self.store.revision);
@@ -487,7 +706,10 @@ impl AppState {
         self.layoutui.preview_on = true;
         self.recompute_layout_preview();
         self.status = match &self.layoutui.summary {
-            Some(summary) => format!("Auto-layout · {}", summary.line()),
+            Some(summary) => format!(
+                "Auto-layout \u{00b7} {}",
+                summary.line_for(self.layoutui.kind, &self.layoutui.profile)
+            ),
             None => self
                 .layoutui
                 .scope_note
@@ -542,9 +764,26 @@ impl AppState {
         if self.layout_blocked() {
             return;
         }
+        if engine_unavailable_reason(kind, &self.layoutui.profile).is_some() {
+            return;
+        }
         self.layoutui.kind = kind;
+        self.layoutui.direction = None;
         self.layoutui.error = None;
         self.recompute_layout_preview();
+    }
+
+    /// The resolved engine kind (if `Auto`, returns what `Auto` inferred when available).
+    pub fn resolved_layout_kind(&self) -> LayoutKind {
+        if self.layoutui.kind == LayoutKind::Auto {
+            self.layoutui
+                .summary
+                .as_ref()
+                .map(|s| s.kind)
+                .unwrap_or(LayoutKind::Auto)
+        } else {
+            self.layoutui.kind
+        }
     }
 
     /// Switches the direction (None follows the kind default) and re-plans.
@@ -566,12 +805,21 @@ impl AppState {
     }
 
     /// Steps one gap by the panel step (clamped to 0 to 1000) and re-plans.
+    /// In `SingleRing` spacing mode (Radial), updates both horizontal and vertical
+    /// gaps together so ring spacing behaves as one control.
     pub fn step_layout_gap(&mut self, horizontal: bool, delta: f32) {
         if self.layout_blocked() {
             return;
         }
         self.layoutui.error = None;
-        if horizontal {
+        if spacing_mode(self.resolved_layout_kind()) == SpacingMode::SingleRing {
+            let next = (self.layoutui.h_gap + delta).clamp(GAP_MIN, GAP_MAX);
+            self.layoutui.h_gap = next;
+            self.layoutui.v_gap = next;
+            let text = format_gap(next);
+            self.layoutui.h_gap_text = TextEdit::new(text.clone());
+            self.layoutui.v_gap_text = TextEdit::new(text);
+        } else if horizontal {
             let next = (self.layoutui.h_gap + delta).clamp(GAP_MIN, GAP_MAX);
             self.layoutui.h_gap = next;
             self.layoutui.h_gap_text = TextEdit::new(format_gap(next));
@@ -602,7 +850,13 @@ impl AppState {
         match parsed {
             Some(value) => {
                 self.layoutui.error = None;
-                if horizontal {
+                if spacing_mode(self.resolved_layout_kind()) == SpacingMode::SingleRing {
+                    self.layoutui.h_gap = value;
+                    self.layoutui.v_gap = value;
+                    let fmt = format_gap(value);
+                    self.layoutui.h_gap_text = TextEdit::new(fmt.clone());
+                    self.layoutui.v_gap_text = TextEdit::new(fmt);
+                } else if horizontal {
                     self.layoutui.h_gap = value;
                     self.layoutui.h_gap_text = TextEdit::new(format_gap(value));
                 } else {
@@ -672,20 +926,60 @@ impl AppState {
         self.recompute_layout_preview();
     }
 
-    /// The label shown for the current root choice.
+    /// The label shown for a given element id when it is a root candidate.
+    pub fn layout_label_for(&self, id: &str) -> Option<String> {
+        let index = self.layoutui.root_candidates.iter().position(|c| c == id)?;
+        Some(
+            self.layoutui
+                .root_labels
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| "Shape".to_owned()),
+        )
+    }
+
+    /// The label shown for the current root choice (explicit or inferred).
     pub fn layout_root_name(&self) -> Option<String> {
-        let root = self.layoutui.root.as_ref()?;
-        let index = self.layoutui.root_candidates.iter().position(|c| c == root);
-        match index {
-            Some(i) => Some(
-                self.layoutui
-                    .root_labels
-                    .get(i)
-                    .cloned()
-                    .unwrap_or_else(|| root.clone()),
-            ),
-            None => Some(root.clone()),
+        let root = self
+            .layoutui
+            .root
+            .as_ref()
+            .or_else(|| self.layoutui.summary.as_ref().and_then(|s| s.resolved_root.as_ref()))?;
+        self.layout_label_for(root)
+    }
+
+    /// The resolved root element id for canvas highlighting, if a rooted engine is active.
+    pub fn layout_resolved_root_id(&self) -> Option<&str> {
+        if !root_relevant(self.resolved_layout_kind()) {
+            return None;
         }
+        self.layoutui
+            .root
+            .as_deref()
+            .or_else(|| self.layoutui.summary.as_ref().and_then(|s| s.resolved_root.as_deref()))
+    }
+
+    /// Picks a root/centre element directly from a canvas click when the panel is open
+    /// on a rooted engine. Returns true when a candidate was clicked and handled.
+    pub fn layout_pick_root_at(&mut self, point: [f32; 2]) -> bool {
+        if !self.layoutui.open
+            || self.layout_blocked()
+            || !root_relevant(self.resolved_layout_kind())
+            || self.layoutui.root_candidates.is_empty()
+        {
+            return false;
+        }
+        let doc = self.drawn_document();
+        let candidates = &self.layoutui.root_candidates;
+        let hit = crate::geometry::hit_where(doc, point[0], point[1], |e| {
+            candidates.iter().any(|c| c == &e.id)
+        });
+        let Some(id) = hit else {
+            return false;
+        };
+        self.layoutui.root = Some(id);
+        self.recompute_layout_preview();
+        true
     }
 
     /// Applies the planned layout as one undo step and closes the panel.
@@ -721,6 +1015,7 @@ impl AppState {
             changed,
             moved: laid.moved.len(),
             rerouted: laid.rerouted.len(),
+            resolved_root: laid.resolved_root,
             warnings: laid.warnings.clone(),
         };
         if changed == 0 {
@@ -1125,5 +1420,54 @@ mod tests {
         assert!(!s.layout_preview_active());
         s.apply_auto_layout();
         assert!(!s.store.can_undo(), "nothing was committed");
+    }
+
+    #[test]
+    fn unconnected_equal_circles_gate_engines_and_use_friendly_root_names() {
+        let mut s = state();
+        for i in 0..5 {
+            let mut c = Element::new("ellipse", 40.0 + i as f32 * 80.0, 100.0);
+            c.id = format!("el_raw_{i}");
+            c.w = 64.0;
+            c.h = 64.0;
+            s.store.document.elements.push(c);
+            s.selected.push(format!("el_raw_{i}"));
+        }
+        s.open_auto_layout();
+        let p = &s.layoutui.profile;
+        assert_eq!(p.box_count, 5);
+        assert_eq!(p.edge_count, 0);
+        assert_eq!(p.bound_connector_count, 0);
+        assert!(!p.has_varied_sizes);
+        assert!(engine_unavailable_reason(LayoutKind::Tree, p).is_some());
+        assert!(engine_unavailable_reason(LayoutKind::MindMap, p).is_some());
+        assert!(engine_unavailable_reason(LayoutKind::Masonry, p).is_some());
+        assert!(engine_unavailable_reason(LayoutKind::Radial, p).is_none());
+        assert!(engine_unavailable_reason(LayoutKind::Grid, p).is_none());
+
+        s.set_layout_kind(LayoutKind::Radial);
+        assert_eq!(s.layout_resolved_root_id(), Some("el_raw_0"));
+        assert_eq!(s.layout_root_name().as_deref(), Some("Circle #1"));
+
+        // Click Circle #3 on the canvas preview to make it Centre
+        let c2 = preview_el(&s, "el_raw_2").clone();
+        assert!(s.layout_pick_root_at([c2.x + c2.w / 2.0, c2.y + c2.h / 2.0]));
+        assert_eq!(s.layoutui.root.as_deref(), Some("el_raw_2"));
+        assert_eq!(s.layout_root_name().as_deref(), Some("Circle #3"));
+    }
+
+    #[test]
+    fn mindmap_directions_balance_or_place_branches_on_one_side() {
+        let mut s = messy();
+        s.selected = vec!["a".into(), "b".into(), "c".into()];
+        s.open_auto_layout();
+        s.set_layout_kind(LayoutKind::MindMap);
+        s.set_layout_direction(Some(Direction::LeftRight));
+        let root_x = preview_el(&s, "a").x;
+        assert!(preview_el(&s, "b").x > root_x, "LeftRight places branches right");
+
+        s.set_layout_direction(Some(Direction::RightLeft));
+        let root_x = preview_el(&s, "a").x;
+        assert!(preview_el(&s, "b").x < root_x, "RightLeft places branches left");
     }
 }

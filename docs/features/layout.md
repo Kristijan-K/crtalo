@@ -13,7 +13,7 @@ the editable kinds they were; nothing is flattened into a picture.
 | `flow` | Hierarchical layered flow by longest-path ranks | `tb` |
 | `graph` | Dependency graph by ranks, left to right; cycles become back edges | `lr` |
 | `tree` | Tidy rooted tree/forest (org chart top-down) | `tb` |
-| `mindmap` | Single centre root, branch subtrees balanced left/right | centre |
+| `mindmap` | Single centre root, branch subtrees balanced left/right (`tb`), all right (`lr`), or all left (`rl`) | centre (balanced) |
 | `radial` | Concentric BFS rings around a centre node | top start angle |
 | `swimlane` | Nodes grouped by their lane, in rank order along each lane | lane orientation |
 | `erd` | Entity layering: LR ranks, hubs first, lone children aligned to their parent | `lr` |

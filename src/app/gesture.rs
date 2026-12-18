@@ -1180,6 +1180,9 @@ impl AppState {
         if self.image_tool_down(point) {
             return;
         }
+        if self.layout_pick_root_at(point) {
+            return;
+        }
         // A change may not start on what an AI job owns or is working on (design §4). Panning, the
         // hand, the laser, selecting and the eyedropper change nothing, so they still start there.
         if drag_edits(self.tool, crate::tablet::eraser_down()) {

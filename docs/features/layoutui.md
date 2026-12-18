@@ -29,19 +29,18 @@ chip is pressed again, so clicking around does not retarget a preview.
 | Control | Keys | Meaning |
 |---|---|---|
 | Scope chips | layout-scope-selection / -region / -drawing | Selection, marked region, or whole drawing. Region needs a marked region (Z tool) and says so in the panel when missing. |
-| Engine chips | layout-kind-auto, -flow, -graph, -tree, -mindmap, -radial, -swimlane, -erd, -sequence, -grid, -masonry | All eleven engines. Auto infers lanes, ERD tables, chains/trees/graphs, or a grid. |
-| Direction chips | layout-dir-default, -tb, -lr, -rl, -bt | Kind default (graph/ERD/sequence left-to-right, the rest top-down) or an explicit rank direction. |
-| Gap steppers and fields | layout-h-gap / layout-v-gap with layout-h-gap-less/-more, layout-v-gap-less/-more | Horizontal and vertical gaps, 0–1000, step 8. Typing alone never re-plans; Enter submits. |
-| Columns stepper | layout-columns-less/-more, value layout-columns-value | Grid/masonry only; back to Auto at zero. Region scope also offers its width to derive columns. |
-| Root picker | layout-root-prev / -next / -clear, value layout-root-value | Tree, mind map, radial, sequence (and Auto). Cycles the boxes in scope; Auto clears to inferred. |
-| Reroute toggle | layout-route-toggle | Reroute bound connectors around boxes after placing (default on). |
-| Preview toggle | layout-preview-toggle | Show the plan on the canvas. Off restores the drawing exactly. |
-| Reroute only | layout-reroute-only | Footer button for the standalone reroute below. |
+| Layout chips | layout-kind-auto, -flow, -tree, -mindmap, -radial, -swimlane, -erd, -sequence, -grid, -masonry | Context-aware engines: Flow merges Graph (and appears as Line when unconnected); engines missing arrows, lanes, tables, or varied sizes are muted with the reason. |
+| Direction chips | layout-dir-default, -tb, -lr, -rl, -bt | Shown only when the resolved engine supports direction: 4-way for Flow/Tree/ERD, Horizontal/Vertical for Line, Balanced/Right/Left for Mind map, Left-right/Right-left for Sequence. |
+| Spacing steppers and fields | layout-h-gap / layout-v-gap with layout-h-gap-less/-more, layout-v-gap-less/-more | Horizontal and vertical gaps (0–1000, step 8), single Ring spacing for Radial, or Horizontal gap only for Sequence. |
+| Columns stepper | layout-columns-less/-more, value layout-columns-value | Shown only when Grid or Masonry is resolved; back to Auto at zero. |
+| Root / Centre picker | layout-root-prev / -next / -clear, value layout-root-value | Shown only when Tree, Mind map, Radial or Sequence is resolved. Shows friendly names (`Circle #1`), highlights the root on the canvas with a badge, and lets you click any shape on the canvas to pick it. |
+| Reroute toggle | layout-route-toggle | Shown in Options only when bound connectors exist in scope (default on). |
+| Preview toggle | layout-preview-toggle | Compact header pill (`Preview ON` / `Preview OFF`). Off restores the drawing exactly. |
+| Reroute only | layout-reroute-only | Footer button shown when bound connectors exist in scope. |
 | Cancel / Close | layout-cancel, layout-close | Discard the preview and close. Esc discards a preview first, then closes. |
 | Apply | layout-apply | Commit the plan as one undo step (Ctrl+Z) and close. Already-laid-out plans commit nothing. |
 
-The Plan section shows the resolved engine and direction, moved and rerouted
-counts, and the engine warnings (cycles, container overflow).
+The compact Plan strip above the footer shows the resolved engine (e.g. `Auto → Grid · 9 moved`), direction when applicable, and engine warnings. While a preview is active on a rooted engine, the canvas draws an accent halo and floating pill badge (`★ Centre · Circle #1`) over the active root/centre.
 
 ## Preview, cancel, apply, undo
 

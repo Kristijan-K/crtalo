@@ -204,16 +204,18 @@ Scan for clipped text, overlaps, low contrast and broken bindings, then fix or a
 
 **ID** `auto-layout` · **Shortcut** `Alt+Shift+L` · **Icon** `layout`
 
-Preview and apply a deterministic flow, tree, graph or grid layout in one undo.
+Preview and apply context-aware flow, tree, mind map, radial or grid layouts in one undo.
 
 1. Press Alt+Shift+L, click Layout on the selection or region bar, or choose Auto-layout… in the Insert menu; the panel previews immediately on the captured selection, region or drawing.
-2. Pick an engine: auto, flow, graph, tree, mindmap, radial, swimlane, erd, sequence, grid or masonry; auto infers lanes, ERD, chains, trees, graphs or a grid.
-3. Adjust direction, horizontal and vertical gaps 0–1000, columns for grid or masonry, root, and reroute connectors; Preview shows the plan while the drawing and undo stack stay untouched.
-4. Apply re-plans fresh and commits as one undo step; Esc or turning Preview off discards it unchanged, and locked or rotated elements never move.
-5. Bindings, groups, parents and styles are preserved and bound connectors route orthogonally around boxes; Alt+Shift+R reroutes connectors only.
+2. Only engines that apply to the scope stay active (unconnected shapes offer Auto, Grid, Line and Radial; arrows unlock Flow, Tree and Mind map; lanes and tables unlock Swimlane and ERD).
+3. Direction, Options and Spacing (0–1000) adapt to the resolved engine: Flow offers 4-way directions, Mind map offers Balanced, Right only or Left only, Radial uses one Ring spacing control, and connector rerouting appears only when bound connectors exist.
+4. For rooted layouts (Tree, Mind map, Radial, Sequence), the active root or centre is highlighted on the canvas with a badge and friendly name; click any shape on the canvas to make it the root.
+5. Apply re-plans fresh and commits as one undo step; Esc or turning Preview off discards it unchanged, and Alt+Shift+R reroutes bound connectors without moving any box.
 6. The same deterministic engine is canvas.auto_layout with pure layout.graph, flow, tree and radial helpers; no model or randomness is used.
 
-**Keywords:** auto layout, auto-layout, layout, flow, graph, tree, mindmap, radial, swimlane, erd, sequence, grid, masonry, preview, apply, connectors, reroute, Alt+Shift+L, Alt+Shift+R, canvas.auto_layout
+**Keywords:** auto layout, auto-layout, layout, flow, line, tree, mindmap, radial, swimlane, erd, sequence, grid, masonry, preview, apply, root, centre, connectors, reroute, Alt+Shift+L, Alt+Shift+R, canvas.auto_layout
+
+**Demo:** [demo/auto-layout-tour.mp4](../demo/auto-layout-tour.mp4)
 
 ### Boolean shapes
 

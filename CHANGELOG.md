@@ -12,6 +12,14 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Highlights
 
+- Development in progress after `0.15.0`.
+
+## [0.15.0] - 2026-12-18
+
+### Highlights
+
+- **Context-aware Auto-layout panel and canvas root picking.** The Auto-layout panel (`Alt+Shift+L`) now enables only engines that apply to the scope, adapts Direction, Options and Spacing to the resolved engine, highlights the active Root/Centre on the canvas with a friendly name badge (`Circle #1` instead of raw internal IDs), and lets you click any shape on the canvas to make it the root. Mind map now supports `Balanced (L+R)`, `Right only` (`lr`), and `Left only` (`rl`).
+
 - **Several drawings in one window.** Open more with **+**, switch with pills, thumbnails, **Ctrl+Tab** or **Ctrl+1–9**, and close with **Ctrl+W**.
 - **Styles and global template boards.** Styles guide the AI before it draws; templates are reusable full-canvas boards for starting or pasting drawings.
 - **Smart Import for PowerPoint, PDF and Excel.** Convert slides, pages and worksheets into editable scenes, tables, charts and shapes, with a rendered review before one undoable import.
@@ -66,6 +74,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Clean merges auto-apply.** Blank-canvas, unrelated side-by-side and zero-conflict merges now apply immediately in one undo step with a status line (for example "Merged Ana's copy cleanly · 3 changes" or "Placed … beside drawing"); only merges that need decisions open the review. `canvas.merge.begin` auto-applies clean, blank and unrelated merges by default; pass `auto_apply: false` to keep a pending merge, and a pending merge that is clean is adopted when opened.
 - **Non-blocking conflict review.** The canvas stays live for panning and zooming while choosing or reviewing; the Choosing panel offers **Manual merge**, **AI merge** on demand, **Place side-by-side** and **Cancel**. Review opens on the **Conflicts** filter when conflicts exist, with All, Conflicts, Theirs and Ours filters.
 - **Clearer review previews.** Hovering **Ours**, **Theirs** or **Both** previews that choice on the canvas before clicking, unresolved conflicts show a translucent ghost of Theirs, and clean changes expand to inline Ours/Theirs previews with **Keep ours** / **Take theirs**. Metadata and library conflicts show readable Ours/Theirs rows. **AI merge** runs only when chosen (per box or **AI merge all conflicts**) and requires a configured agent.
+
+#### Auto-layout
+
+- **Context-aware Auto-layout panel and canvas root picking.** Unconnected shapes keep `Auto`, `Grid`, `Line` and `Radial` active while muting arrow/lane/table-only engines with the reason; `Graph` is merged into `Flow`; `Direction` appears only for engines that use it (including `Balanced (L+R)` / `Right only` / `Left only` for Mind map); `Radial` uses a single `Ring spacing` control; connector rerouting controls appear only when bound connectors exist; and rooted layouts highlight their active Root/Centre directly on the canvas with a friendly badge and click-to-pick interaction. Includes a new **Auto-layout diagrams** tutorial replay (`demo/auto-layout-tour.mp4`).
 
 #### Help and onboarding
 

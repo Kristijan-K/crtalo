@@ -269,6 +269,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
         overlays = overlays.child(layer);
     }
     overlays = super::scenes::overlay(overlays, s, p, w, h, &overlay_viewport);
+    overlays = layout_root_overlay(overlays, s, doc, p, w, h, &overlay_viewport);
     overlays = changes(overlays, s, p, w, h, &overlay_viewport);
     overlays = gesture_preview(overlays, s, context, theme, p, w, h, &overlay_viewport);
     overlays = connector_preview(overlays, s, p, theme, w, h, &overlay_viewport);
@@ -1175,6 +1176,68 @@ fn dash_line(shape: Shape, a: [f32; 2], b: [f32; 2], colour: Color) -> Shape {
 
 /// The marked region: everything outside it is dimmed, and its edge is dashed with a handle at
 /// each corner. While the Region tool is dragging, the same picture follows the pointer.
+fn layout_root_overlay(
+    mut root: El,
+    s: &AppState,
+    doc: &Document,
+    p: &Palette,
+    w: f32,
+    h: f32,
+    viewport: &Viewport,
+) -> El {
+    if !s.layoutui.open || !s.layout_preview_active() {
+        return root;
+    }
+    let Some(root_id) = s.layout_resolved_root_id() else {
+        return root;
+    };
+    let Some(e) = doc.elements.iter().find(|e| e.id == root_id) else {
+        return root;
+    };
+    let [x0, y0] = to_screen(viewport, e.x, e.y);
+    let [x1, y1] = to_screen(viewport, e.x + e.w, e.y + e.h);
+    if x1 < -20.0 || y1 < -20.0 || x0 > w + 20.0 || y0 > h + 20.0 {
+        return root;
+    }
+    let pad = 5.0;
+    let bx = (x0 - pad).max(4.0);
+    let by = (y0 - pad).max(4.0);
+    let bw = ((x1 + pad) - bx).max(16.0);
+    let bh = ((y1 + pad) - by).max(16.0);
+    root = root.child(
+        el().key("layout-root-halo")
+            .absolute(bx, by)
+            .size(bw, bh)
+            .radius(8.0)
+            .border(2.5, p.accent)
+            .fill(p.accent.alpha(0.08)),
+    );
+    let role = match s.resolved_layout_kind() {
+        crate::canvas_api::auto_layout::LayoutKind::MindMap
+        | crate::canvas_api::auto_layout::LayoutKind::Radial => "Centre",
+        crate::canvas_api::auto_layout::LayoutKind::Sequence => "First",
+        _ => "Root",
+    };
+    let name = s
+        .layout_label_for(root_id)
+        .unwrap_or_else(|| "Shape".to_owned());
+    let badge = format!("\u{2605} {role} \u{00b7} {name}");
+    let badge_y = (by - 28.0).max(8.0);
+    root = root.child(
+        el().key("layout-root-badge")
+            .absolute(bx, badge_y)
+            .padding(5.0)
+            .radius(6.0)
+            .fill(p.accent)
+            .child(
+                rune::text(badge)
+                    .font(rune::tok::type_::LABEL)
+                    .color(Color::WHITE),
+            ),
+    );
+    root
+}
+
 fn region(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &Viewport) -> El {
     let Some([left, top, right, bottom]) = s.region_world() else {
         return root;
