@@ -327,6 +327,45 @@ fn a_program_with_no_drawing_reads_a_skill_file_through_crtalo_skill() {
 }
 
 #[test]
+fn a_program_reads_an_oversized_skill_file_in_pages_and_a_section_on_both_engines() {
+    let root = scratch("skill-pages");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let walked = value_of(
+            &s,
+            "const first = crtalo.skill({file: 'scripting.md'});
+             let page = first, pages = 0, expected = 0, chained = true;
+             while (true) {
+               pages += 1;
+               if (page.offset !== expected || page.text.length === 0) chained = false;
+               if (page.next_offset === null) break;
+               expected = page.next_offset;
+               page = crtalo.skill({file: 'scripting.md', offset: expected});
+             }
+             return {pages, chained, paged: first.paged, same_end: page.end === first.file_bytes};",
+        );
+        assert!(walked["pages"].as_u64().unwrap() >= 2, "{engine}: {walked}");
+        assert_eq!(walked["chained"], true, "{engine}: {walked}");
+        assert_eq!(walked["paged"], true, "{engine}: {walked}");
+        assert_eq!(walked["same_end"], true, "{engine}: {walked}");
+        let section = value_of(
+            &s,
+            "return crtalo.skill({file: 'scripting.md', section: 'Recipes'}).section",
+        );
+        assert_eq!(section, json!({"title": "Recipes", "level": 2}), "{engine}");
+        let past = value_of(
+            &s,
+            "try { crtalo.skill({file: 'scripting.md', offset: 99999999}); return 'read' } catch (e) { return e.message }",
+        );
+        assert!(
+            past.as_str().unwrap().contains("past the end"),
+            "{engine}: {past}"
+        );
+    });
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn the_capabilities_list_the_javascript_functions_not_the_old_tools() {
     let caps =
         crate::canvas_api::registry::capabilities(Profile::Headless, crate::canvas_api::Mode::Draw);
