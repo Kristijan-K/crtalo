@@ -33,7 +33,7 @@ use std::path::Path;
 
 pub use columns::TextBlock;
 #[allow(unused_imports)]
-pub use display::{Affine, Encoded, ExtractedImage, RectPt};
+pub use display::{Affine, Encoded, ExtractedImage, PathSeg, RectPt};
 pub use error::{Fault, Issue, IssueLog, Res, Severity};
 pub use limits::{Deadline, Limits};
 pub use ocr::{OcrOptions, OcrWord};
@@ -100,6 +100,8 @@ pub struct ImageRef {
     pub bbox: RectPt,
     /// Stable reason code (for example `partly_covered`, `image_mask_unsupported`).
     pub reason: &'static str,
+    /// Paint order across the page.
+    pub order: u32,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -122,7 +124,9 @@ pub struct PageStats {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShapeKind {
     Rect,
+    Ellipse,
     Line,
+    Path,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -135,6 +139,16 @@ pub struct Shape {
     pub stroke: Option<[u8; 3]>,
     /// Stroke width in display points.
     pub stroke_width: f64,
+    /// Fill/shape opacity (`0.0..=1.0`).
+    pub opacity: f32,
+    /// Corner radius in display points for rounded rectangles.
+    pub corner_radius: f64,
+    /// Exact endpoints in display points for 2-point lines.
+    pub line_pts: Option<[[f64; 2]; 2]>,
+    /// Path segments in display points when `kind == ShapeKind::Path`.
+    pub segs: Vec<PathSeg>,
+    /// Whether the path is closed (`kind == ShapeKind::Path`).
+    pub closed: bool,
     /// Paint order across the page.
     pub order: u32,
 }
@@ -145,6 +159,10 @@ pub struct PreservedRegion {
     pub bbox: RectPt,
     /// Stable reason code; never contains source text.
     pub reason: &'static str,
+    /// Earliest paint order of content merged into this region.
+    pub order_min: u32,
+    /// Latest paint order of content merged into this region.
+    pub order_max: u32,
 }
 
 /// Everything the reader produced for one page, before it becomes editor elements.
@@ -250,7 +268,12 @@ impl<'a> PdfReader<'a> {
             // Nothing from this page is exposed; the whole page becomes one preserved region.
             ir.refused = Some(why);
             ir.unreadable.push([0.0, 0.0, size[0], size[1]]);
-            ir.preserved.push(PreservedRegion { bbox: [0.0, 0.0, size[0], size[1]], reason: "page_refused" });
+            ir.preserved.push(PreservedRegion {
+                bbox: [0.0, 0.0, size[0], size[1]],
+                reason: "page_refused",
+                order_min: 0,
+                order_max: 0,
+            });
             issues.add("page_refused", Severity::Block, page, 1, "page refused: not exposed natively");
             ir.issues = issues.into_items();
             return Ok(ir);
@@ -351,23 +374,16 @@ impl<'a> PdfReader<'a> {
                 } else {
                     visible
                 };
-                ir.preserved.push(PreservedRegion { bbox: visible, reason: "clipped_shape" });
+                ir.preserved.push(PreservedRegion { bbox: visible, reason: "clipped_shape", order_min: p.order, order_max: p.order });
                 continue;
             }
             if p.uncertain {
-                ir.preserved.push(PreservedRegion { bbox: p.bbox, reason: "uncertain_shape" });
-                continue;
-            }
-            if !p.straight_axis {
-                ir.preserved.push(PreservedRegion { bbox: p.bbox, reason: "unsupported_shape" });
+                ir.preserved.push(PreservedRegion { bbox: p.bbox, reason: "uncertain_shape", order_min: p.order, order_max: p.order });
                 continue;
             }
             let w = (p.bbox[2] - p.bbox[0]).abs();
             let h = (p.bbox[3] - p.bbox[1]).abs();
-            if p.fill && !p.opaque {
-                ir.preserved.push(PreservedRegion { bbox: p.bbox, reason: "translucent_shape" });
-                continue;
-            }
+            let opacity = if p.fill { p.fill_alpha as f32 } else { 1.0 };
             if p.rect && (p.fill || p.stroke) {
                 ir.shapes.push(Shape {
                     bbox: p.bbox,
@@ -375,21 +391,85 @@ impl<'a> PdfReader<'a> {
                     fill: if p.fill { Some(p.fill_rgb) } else { None },
                     stroke: if p.stroke { Some(p.stroke_rgb) } else { None },
                     stroke_width: if p.stroke { p.line_width.max(0.1) } else { 0.0 },
+                    opacity,
+                    corner_radius: 0.0,
+                    line_pts: None,
+                    segs: Vec::new(),
+                    closed: true,
                     order: p.order,
                 });
-            } else if !p.rect && ((h <= 1.5 && w >= 6.0) || (w <= 1.5 && h >= 6.0)) && p.stroke {
+            } else if p.corner_radius > 0.0 && (p.fill || p.stroke) {
+                ir.shapes.push(Shape {
+                    bbox: p.bbox,
+                    kind: ShapeKind::Rect,
+                    fill: if p.fill { Some(p.fill_rgb) } else { None },
+                    stroke: if p.stroke { Some(p.stroke_rgb) } else { None },
+                    stroke_width: if p.stroke { p.line_width.max(0.1) } else { 0.0 },
+                    opacity,
+                    corner_radius: p.corner_radius,
+                    line_pts: None,
+                    segs: Vec::new(),
+                    closed: true,
+                    order: p.order,
+                });
+            } else if p.ellipse && (p.fill || p.stroke) {
+                ir.shapes.push(Shape {
+                    bbox: p.bbox,
+                    kind: ShapeKind::Ellipse,
+                    fill: if p.fill { Some(p.fill_rgb) } else { None },
+                    stroke: if p.stroke { Some(p.stroke_rgb) } else { None },
+                    stroke_width: if p.stroke { p.line_width.max(0.1) } else { 0.0 },
+                    opacity,
+                    corner_radius: 0.0,
+                    line_pts: None,
+                    segs: Vec::new(),
+                    closed: true,
+                    order: p.order,
+                });
+            } else if let Some(pts) = p.line_pts.filter(|_| p.stroke && !p.fill) {
                 ir.shapes.push(Shape {
                     bbox: p.bbox,
                     kind: ShapeKind::Line,
                     fill: None,
                     stroke: Some(p.stroke_rgb),
                     stroke_width: p.line_width.max(0.1),
+                    opacity: 1.0,
+                    corner_radius: 0.0,
+                    line_pts: Some(pts),
+                    segs: Vec::new(),
+                    closed: false,
                     order: p.order,
                 });
-            } else if !p.rect && p.fill {
-                ir.preserved.push(PreservedRegion { bbox: p.bbox, reason: "unsupported_shape" });
+            } else if !p.rect && p.straight_axis && ((h <= 1.5 && w >= 6.0) || (w <= 1.5 && h >= 6.0)) && p.stroke {
+                ir.shapes.push(Shape {
+                    bbox: p.bbox,
+                    kind: ShapeKind::Line,
+                    fill: None,
+                    stroke: Some(p.stroke_rgb),
+                    stroke_width: p.line_width.max(0.1),
+                    opacity: 1.0,
+                    corner_radius: 0.0,
+                    line_pts: None,
+                    segs: Vec::new(),
+                    closed: false,
+                    order: p.order,
+                });
+            } else if !p.segs.is_empty() && (p.fill || p.stroke) {
+                ir.shapes.push(Shape {
+                    bbox: p.bbox,
+                    kind: ShapeKind::Path,
+                    fill: if p.fill { Some(p.fill_rgb) } else { None },
+                    stroke: if p.stroke { Some(p.stroke_rgb) } else { None },
+                    stroke_width: if p.stroke { p.line_width.max(0.1) } else { 0.0 },
+                    opacity,
+                    corner_radius: 0.0,
+                    line_pts: None,
+                    segs: p.segs.clone(),
+                    closed: p.closed,
+                    order: p.order,
+                });
             } else {
-                ir.preserved.push(PreservedRegion { bbox: p.bbox, reason: "unsupported_shape" });
+                ir.preserved.push(PreservedRegion { bbox: p.bbox, reason: "unsupported_shape", order_min: p.order, order_max: p.order });
             }
         }
         if hidden_shapes > 0 {
@@ -404,12 +484,12 @@ impl<'a> PdfReader<'a> {
             let covered_partly = scan.paths.iter().any(|p| (p.opaque || p.uncertain) && p.order > img.order && rect_area(&display::rect_intersect(&p.bbox, &img.bbox)) > 0.0)
                 || scan.images.iter().any(|o| (o.opaque || o.uncertain) && o.order > img.order && rect_area(&display::rect_intersect(&o.bbox, &img.bbox)) > 0.0);
             if covered_partly {
-                ir.image_refs.push(ImageRef { bbox: img.bbox, reason: "partly_covered" });
+                ir.image_refs.push(ImageRef { bbox: img.bbox, reason: "partly_covered", order: img.order });
                 ir.stats.images_preserved += 1;
                 continue;
             }
             if img.inline {
-                ir.image_refs.push(ImageRef { bbox: img.bbox, reason: "inline_image" });
+                ir.image_refs.push(ImageRef { bbox: img.bbox, reason: "inline_image", order: img.order });
                 ir.stats.images_preserved += 1;
                 continue;
             }
@@ -417,12 +497,12 @@ impl<'a> PdfReader<'a> {
                 continue;
             }
             if !rect_contains(&page_rect, &img.bbox, 0.5) {
-                ir.image_refs.push(ImageRef { bbox: display::rect_intersect(&img.bbox, &page_rect), reason: "clipped_image" });
+                ir.image_refs.push(ImageRef { bbox: display::rect_intersect(&img.bbox, &page_rect), reason: "clipped_image", order: img.order });
                 ir.stats.images_preserved += 1;
                 continue;
             }
             if !axis_placement(img) {
-                ir.image_refs.push(ImageRef { bbox: img.bbox, reason: "transformed_image" });
+                ir.image_refs.push(ImageRef { bbox: img.bbox, reason: "transformed_image", order: img.order });
                 ir.stats.images_preserved += 1;
                 continue;
             }
@@ -432,7 +512,7 @@ impl<'a> PdfReader<'a> {
                     ir.stats.images_extracted += 1;
                 }
                 Err(f) => {
-                    ir.image_refs.push(ImageRef { bbox: img.bbox, reason: fault_reason(&f) });
+                    ir.image_refs.push(ImageRef { bbox: img.bbox, reason: fault_reason(&f), order: img.order });
                     ir.stats.images_preserved += 1;
                 }
             }
@@ -450,12 +530,29 @@ impl<'a> PdfReader<'a> {
         // A complete preserved ledger: every region that was not lowered natively appears once.
         for r in &ir.unreadable {
             if !ir.preserved.iter().any(|p| p.bbox == *r && p.reason == "unreadable_text") {
-                ir.preserved.push(PreservedRegion { bbox: *r, reason: "unreadable_text" });
+                let (mut omin, mut omax) = (u32::MAX, 0u32);
+                let mut found = false;
+                for g in &scan.glyphs {
+                    if g.unreadable || g.vertical || g.clip == 2 || g.text.is_none() {
+                        let gb = g.bbox();
+                        if gb[0] <= r[2] + 1.0 && r[0] <= gb[2] + 1.0 && gb[1] <= r[3] + 1.0 && r[1] <= gb[3] + 1.0 {
+                            omin = omin.min(g.order);
+                            omax = omax.max(g.order);
+                            found = true;
+                        }
+                    }
+                }
+                if !found {
+                    omin = 0;
+                    omax = u32::MAX;
+                }
+                ir.preserved.push(PreservedRegion { bbox: *r, reason: "unreadable_text", order_min: omin, order_max: omax });
             }
         }
         for r in &ir.image_refs {
-            ir.preserved.push(PreservedRegion { bbox: r.bbox, reason: r.reason });
+            ir.preserved.push(PreservedRegion { bbox: r.bbox, reason: r.reason, order_min: r.order, order_max: r.order });
         }
+        ir.preserved = merge_preserved(&ir.preserved, 4.0);
         ir.issues = issues.into_items();
         Ok(ir)
     }
@@ -476,6 +573,41 @@ fn merge_boxes(rects: &[RectPt], tol: f64) -> Vec<RectPt> {
             if close {
                 cur = [cur[0].min(o[0]), cur[1].min(o[1]), cur[2].max(o[2]), cur[3].max(o[3])];
                 out.remove(i);
+                i = 0;
+            } else {
+                i += 1;
+            }
+        }
+        out.push(cur);
+    }
+    out
+}
+
+/// Merges overlapping or near preserved regions, unioning their bboxes and paint-order ranges.
+pub(crate) fn merge_preserved(regions: &[PreservedRegion], tol: f64) -> Vec<PreservedRegion> {
+    let mut out: Vec<PreservedRegion> = Vec::new();
+    for r in regions {
+        if rect_area(&r.bbox) <= 1e-9 {
+            continue;
+        }
+        let mut cur = r.clone();
+        let mut i = 0;
+        while i < out.len() {
+            let o = &out[i];
+            let close = cur.bbox[0] <= o.bbox[2] + tol
+                && o.bbox[0] <= cur.bbox[2] + tol
+                && cur.bbox[1] <= o.bbox[3] + tol
+                && o.bbox[1] <= cur.bbox[3] + tol;
+            if close {
+                let o = out.remove(i);
+                cur.bbox = [
+                    cur.bbox[0].min(o.bbox[0]),
+                    cur.bbox[1].min(o.bbox[1]),
+                    cur.bbox[2].max(o.bbox[2]),
+                    cur.bbox[3].max(o.bbox[3]),
+                ];
+                cur.order_min = cur.order_min.min(o.order_min);
+                cur.order_max = cur.order_max.max(o.order_max);
                 i = 0;
             } else {
                 i += 1;

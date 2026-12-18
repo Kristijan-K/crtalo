@@ -291,7 +291,7 @@ fn pictures_load_or_say_why_not() {
     assert!(matches!(assets.picture(&name), Picture::Ready(_)));
     let missing = format!("sha256-{}.png", "0".repeat(64));
     assert!(matches!(assets.picture(&missing), Picture::Broken(_)));
-    for i in 0..200 {
+    for i in 0..(MAX_DECODED + 50) {
         assets.picture(&format!("sha256-{i:064x}.png"));
     }
     assert!(assets.decoded.lock().unwrap().slots.len() <= MAX_DECODED);
@@ -357,4 +357,127 @@ fn embedded_images_unused_for_thirty_days_are_pruned() {
     );
     let missing = folder.0.join("not-there");
     assert_eq!(prune_embedded(&missing, now, EMBEDDED_MAX_AGE), 0);
+}
+
+#[test]
+fn more_than_64_small_images_stay_cached_without_evicting_each_other() {
+    let dir = Folder::new();
+    let assets = Assets::at(dir.0.join("a.assets")).blocking();
+    let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='9' height='9' fill='#000000'/></svg>";
+    let name = assets.add_bytes(svg).unwrap().name;
+    for i in 0..100u32 {
+        let swap = ColorSwap {
+            from: "#000000".into(),
+            to: format!("#{i:06x}"),
+            name: None,
+        };
+        assert!(matches!(
+            assets.picture_as(&name, &[swap], 256),
+            Picture::Ready(_)
+        ));
+    }
+    assert_eq!(assets.decoded.lock().unwrap().slots.len(), 100);
+}
+
+#[test]
+fn current_epoch_ready_images_are_not_evicted_by_loading_or_older_epoch_prune() {
+    let dir = Folder::new();
+    let assets = Assets::at(dir.0.join("a.assets"));
+    let cache = ImageCache::new(Arc::new(|| {}));
+    let large = || {
+        let img = cache.rgba(4096, 4096, vec![0; 4096 * 4096 * 4]);
+        let _ = img.wait();
+        Picture::Ready(img)
+    };
+    let key = |label: &str| -> PictureKey { (dir.0.clone(), label.to_owned(), 0, 0) };
+
+    let old_a = key("old_a");
+    let old_b = key("old_b");
+    let old_c = key("old_c");
+    let cur_a = key("cur_a");
+    let cur_b = key("cur_b");
+    let cur_c = key("cur_c");
+    let cur_d = key("cur_d");
+
+    {
+        let mut decoded = assets.decoded.lock().unwrap();
+        for (idx, k) in [&old_a, &old_b, &old_c].into_iter().enumerate() {
+            decoded.slots.insert(
+                k.clone(),
+                Slot {
+                    picture: large(),
+                    since: Instant::now(),
+                    used: idx as u64 + 1,
+                    last_epoch: 0,
+                },
+            );
+        }
+    }
+
+    // Advance to epoch 1 and insert current-epoch Ready images.
+    assets.begin_frame();
+    {
+        let mut decoded = assets.decoded.lock().unwrap();
+        assert_eq!(decoded.epoch, 1);
+        for (idx, k) in [&cur_a, &cur_b].into_iter().enumerate() {
+            decoded.slots.insert(
+                k.clone(),
+                Slot {
+                    picture: large(),
+                    since: Instant::now(),
+                    used: idx as u64 + 10,
+                    last_epoch: 1,
+                },
+            );
+        }
+        // Over MAX_CACHE_BYTES: older-epoch slots are evicted in LRU order (old_a, old_b first).
+        decoded.prune(&cur_b);
+        assert!(!decoded.slots.contains_key(&old_a));
+        assert!(!decoded.slots.contains_key(&old_b));
+        assert!(decoded.slots.contains_key(&old_c));
+        assert!(decoded.slots.contains_key(&cur_a));
+        assert!(decoded.slots.contains_key(&cur_b));
+
+        // Adding another current-epoch Ready image evicts the remaining older-epoch slot (old_c).
+        decoded.slots.insert(
+            cur_c.clone(),
+            Slot {
+                picture: large(),
+                since: Instant::now(),
+                used: 12,
+                last_epoch: 1,
+            },
+        );
+        decoded.prune(&cur_c);
+        assert!(!decoded.slots.contains_key(&old_c));
+        assert!(decoded.slots.contains_key(&cur_a));
+        assert!(decoded.slots.contains_key(&cur_b));
+        assert!(decoded.slots.contains_key(&cur_c));
+
+        // Even when over MAX_CACHE_BYTES, current-epoch Ready slots are not evicted while <= MAX_DECODED.
+        decoded.slots.insert(
+            cur_d.clone(),
+            Slot {
+                picture: large(),
+                since: Instant::now(),
+                used: 13,
+                last_epoch: 1,
+            },
+        );
+        decoded.prune(&cur_d);
+        assert!(decoded.slots.contains_key(&cur_a));
+        assert!(decoded.slots.contains_key(&cur_b));
+        assert!(decoded.slots.contains_key(&cur_c));
+        assert!(decoded.slots.contains_key(&cur_d));
+    }
+
+    // Inserting a Loading placeholder via picture_as must not evict any Ready slot.
+    let before = assets.decoded.lock().unwrap().slots.len();
+    let _ = assets.picture("sha256-0000000000000000000000000000000000000000000000000000000000000001.png");
+    let decoded = assets.decoded.lock().unwrap();
+    assert_eq!(decoded.slots.len(), before + 1);
+    assert!(decoded.slots.contains_key(&cur_a));
+    assert!(decoded.slots.contains_key(&cur_b));
+    assert!(decoded.slots.contains_key(&cur_c));
+    assert!(decoded.slots.contains_key(&cur_d));
 }

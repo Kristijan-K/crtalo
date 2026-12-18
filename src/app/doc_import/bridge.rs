@@ -255,6 +255,8 @@ pub enum Fault {
     Failed(String),
 }
 
+pub use crate::doc_import::formats::PdfMode;
+
 /// The conversion choices that change what a unit's elements are. Layout choices (grid, columns)
 /// never reach the backend: placing units is the publish step's job.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -263,6 +265,8 @@ pub struct ConvertOptions {
     pub scenes: bool,
     /// Speaker notes go into the scene settings. Never into visible elements.
     pub notes: bool,
+    /// PDF conversion mode: editable native objects or flattened page images.
+    pub pdf_mode: PdfMode,
 }
 
 /// The only things the window asks of a backend.
@@ -374,6 +378,7 @@ mod tests {
                 ConvertOptions {
                     scenes: true,
                     notes: true,
+                    pdf_mode: PdfMode::Editable,
                 },
                 None,
                 &cancel,

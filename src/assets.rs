@@ -20,12 +20,12 @@ use uuid::Uuid;
 
 /// The largest image file, in bytes.
 pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_SVG_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_SVG_BYTES: usize = 4 * 1024 * 1024;
 /// The largest side Rune decodes.
 const MAX_SIDE: u32 = 8_192;
 const MAX_PIXELS: u64 = 48_000_000;
 /// Decoded images kept; the least recently drawn go first.
-const MAX_DECODED: usize = 64;
+const MAX_DECODED: usize = 2048;
 /// Approximate pixel and mip memory retained by our cache, excluding pictures currently drawn.
 const MAX_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 /// Reading/validation jobs; Rune bounds its own decoder workers separately.
@@ -52,6 +52,7 @@ struct Slot {
     picture: Picture,
     since: Instant,
     used: u64,
+    last_epoch: u64,
 }
 
 /// One decoded picture: its folder and name, then the colour map hash (0 for a picture with no
@@ -72,6 +73,7 @@ pub fn svg_pixels(side: f32) -> u32 {
 struct Decoded {
     slots: HashMap<PictureKey, Slot>,
     clock: u64,
+    epoch: u64,
 }
 
 /// A ready picture of the same asset, colours and folder, at the nearest other size: drawn while
@@ -103,20 +105,34 @@ impl Decoded {
                 })
                 .map(|[w, h]| u64::from(w) * u64::from(h) * 16 / 3)
                 .sum();
-            if self.slots.len() <= MAX_DECODED
-                && (bytes <= MAX_CACHE_BYTES || self.slots.len() <= 1)
-            {
+            let over_count = self.slots.len() > MAX_DECODED;
+            let over_bytes = bytes > MAX_CACHE_BYTES && self.slots.len() > 1;
+            if !over_count && !over_bytes {
                 break;
             }
-            let Some(oldest) = self
+            // Prefer evicting older-epoch non-Loading slots in LRU order. Never evict Loading
+            // slots or current-epoch Ready slots unless we are over MAX_DECODED.
+            let Some((oldest, is_protected)) = self
                 .slots
                 .iter()
                 .filter(|(key, _)| *key != keep)
-                .min_by_key(|(_, slot)| slot.used)
-                .map(|(name, _)| name.clone())
+                .min_by_key(|(_, slot)| {
+                    let is_loading = matches!(slot.picture, Picture::Loading);
+                    let is_current = slot.last_epoch >= self.epoch;
+                    (is_loading, is_current, slot.used)
+                })
+                .map(|(name, slot)| {
+                    let is_loading = matches!(slot.picture, Picture::Loading);
+                    let is_current_ready =
+                        slot.last_epoch >= self.epoch && matches!(slot.picture, Picture::Ready(_));
+                    (name.clone(), is_loading || is_current_ready)
+                })
             else {
                 break;
             };
+            if is_protected && !over_count {
+                break;
+            }
             self.slots.remove(&oldest);
         }
     }
@@ -710,6 +726,14 @@ impl Assets {
         Ok(())
     }
 
+    /// Advance the decoded-cache epoch so slots touched in the new frame are protected from
+    /// byte-budget eviction ahead of older-epoch entries.
+    pub fn begin_frame(&self) {
+        if let Ok(mut decoded) = self.decoded.lock() {
+            decoded.epoch = decoded.epoch.wrapping_add(1);
+        }
+    }
+
     /// The picture for an asset, at the default SVG size and with no colour swaps. The first request
     /// starts loading it; the window wakes when it is ready.
     pub fn picture(&self, name: &str) -> Picture {
@@ -738,15 +762,19 @@ impl Assets {
         };
         decoded.clock += 1;
         let clock = decoded.clock;
+        let epoch = decoded.epoch;
         if let Some(slot) = decoded.slots.get_mut(&key) {
             let stale = matches!(slot.picture, Picture::Broken(_)) && slot.since.elapsed() > RETRY;
             if !stale {
                 slot.used = clock;
+                slot.last_epoch = epoch;
                 let picture = settle(slot);
                 let nearby = matches!(picture, Picture::Loading)
                     .then(|| nearby_ready(&decoded, &key))
                     .flatten();
-                decoded.prune(&key);
+                if !matches!(picture, Picture::Loading) {
+                    decoded.prune(&key);
+                }
                 return nearby.unwrap_or(picture);
             }
         }
@@ -768,9 +796,9 @@ impl Assets {
                 picture: Picture::Loading,
                 since: Instant::now(),
                 used: clock,
+                last_epoch: epoch,
             },
         );
-        decoded.prune(&key);
         drop(decoded);
         let owned = name.to_owned();
         let (cache, slots, waker) = (self.cache.clone(), self.decoded.clone(), self.waker.clone());

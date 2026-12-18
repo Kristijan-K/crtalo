@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 
 use super::bridge::{
     Additions, Cancel, ContentChoice, ConvertOptions, Fault as BridgeFault, ImageChoice,
-    ImportBackend, Issue, LayoutChoice, Mode, Probe, RedrawOptions, RenderedReference, Severity,
-    SourceFormat, SourceToken, StagedAsset, StyleChoice, UNAVAILABLE_REASON, UnitInfo, UnitKind,
+    ImportBackend, Issue, LayoutChoice, Mode, PdfMode, Probe, RedrawOptions, RenderedReference,
+    Severity, SourceFormat, SourceToken, StagedAsset, StyleChoice, UNAVAILABLE_REASON, UnitInfo,
+    UnitKind,
 };
 use crate::agents::Agent;
 use crate::ai;
@@ -735,11 +736,12 @@ impl ImportBackend for RealBackend {
             include_hidden: unit_info.hidden,
             scene_order: unit_info.ordinal.max(1),
         };
-        let converted = formats::convert_unit(
+        let converted = formats::convert_unit_with_pdf_mode(
             &source.bytes,
             source.format,
             unit_info.ordinal,
             &convert_opts,
+            options.pdf_mode,
             &assets,
             &source.stage.dir,
             &|| cancel.is_cancelled(),
@@ -936,7 +938,20 @@ impl RealBackend {
         }
         let elements = remap_elements(&self.seed, source.token, unit_key, elements)?;
         let assets = source.stage.staged_assets(&converted.assets)?;
-        let issues = converted.issues.iter().map(to_bridge_issue).collect();
+        let mut issues: Vec<Issue> = converted.issues.iter().map(to_bridge_issue).collect();
+        if elements.len() > 200 || assets.len() > 64 {
+            issues.push(Issue {
+                code: "high_unit_complexity".into(),
+                severity: Severity::Warn,
+                unit: Some(unit_key.to_owned()),
+                count: elements.len().max(assets.len()) as u32,
+                detail: format!(
+                    "this unit produced {} elements and {} images; consider Page images mode or narrowing the page range",
+                    elements.len(),
+                    assets.len()
+                ),
+            });
+        }
         Ok(Additions {
             unit: unit_key.to_owned(),
             elements,
@@ -1346,6 +1361,7 @@ mod tests {
                 ConvertOptions {
                     scenes: true,
                     notes: true,
+                    pdf_mode: PdfMode::Editable,
                 },
                 None,
                 &Cancel::new(),
@@ -1378,6 +1394,7 @@ mod tests {
                 ConvertOptions {
                     scenes: false,
                     notes: true,
+                    pdf_mode: PdfMode::Editable,
                 },
                 None,
                 &Cancel::new(),
@@ -1409,6 +1426,7 @@ mod tests {
                 ConvertOptions {
                     scenes: true,
                     notes: false,
+                    pdf_mode: PdfMode::Editable,
                 },
                 None,
                 &Cancel::new(),
@@ -1447,6 +1465,7 @@ mod tests {
                 ConvertOptions {
                     scenes: true,
                     notes: false,
+                    pdf_mode: PdfMode::Editable,
                 },
                 None,
                 &Cancel::new(),
@@ -1491,6 +1510,7 @@ mod tests {
                 ConvertOptions {
                     scenes: true,
                     notes: true,
+                    pdf_mode: PdfMode::Editable,
                 },
                 None,
                 &Cancel::new(),
@@ -1816,6 +1836,7 @@ mod extension_tests {
                 ConvertOptions {
                     scenes: true,
                     notes: false,
+                    pdf_mode: PdfMode::Editable,
                 },
                 None,
                 &Cancel::new(),

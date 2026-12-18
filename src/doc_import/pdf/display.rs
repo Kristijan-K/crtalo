@@ -114,6 +114,15 @@ impl Glyph {
     }
 }
 
+/// A single path segment in display points (top-left origin, y down).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PathSeg {
+    Move([f64; 2]),
+    Line([f64; 2]),
+    Cubic([f64; 2], [f64; 2], [f64; 2]),
+    Close,
+}
+
 /// A painted path, kept for rules, tables and occlusion.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PathObj {
@@ -124,6 +133,8 @@ pub struct PathObj {
     pub straight_axis: bool,
     pub fill: bool,
     pub stroke: bool,
+    /// Non-stroking alpha (`0.0..=1.0`).
+    pub fill_alpha: f64,
     /// Opaque fill with normal blending and no soft mask: it hides what it covers.
     pub opaque: bool,
     pub order: u32,
@@ -133,6 +144,16 @@ pub struct PathObj {
     pub stroke_rgb: [u8; 3],
     /// Line width in display points (scaled by the CTM at paint time).
     pub line_width: f64,
+    /// Corner radius in display points when the path is a rounded rectangle.
+    pub corner_radius: f64,
+    /// True when the path is an axis-aligned ellipse or circle.
+    pub ellipse: bool,
+    /// Exact endpoints in display points when the path is a single 2-point line.
+    pub line_pts: Option<[[f64; 2]; 2]>,
+    /// Recorded segments for simple bounded vector paths (`<= 256` segments).
+    pub segs: Vec<PathSeg>,
+    /// Whether the path is closed (`h` / `s` / `b` / `re` or filled).
+    pub closed: bool,
     /// The painted shape is not fully known here (complex clip, shading, transparency group).
     pub uncertain: bool,
 }
