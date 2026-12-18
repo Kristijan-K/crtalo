@@ -2,7 +2,7 @@
 
 This is the human-readable index of the tutorial cards. The machine-readable source is
 [`src/tutorials.rs`](../src/tutorials.rs); both are grouped by the same categories, in the same
-order, with the same ids.
+order, with the same ids. This file is generated from the catalog by `tutorials::render_markdown`.
 
 Each card has a stable id for lookup, a short title, a one-sentence summary, an exact shortcut
 (or an em dash when there is none), a visual icon key, three to six short steps written for
@@ -10,31 +10,46 @@ someone already in the app, searchable keywords, and an optional verified demo. 
 browser can search titles, summaries, shortcuts, keywords and categories with
 `tutorials::search(query)`, or look up a topic with `tutorials::find(id)`.
 
-## First-run path
+## Beginner workflows
 
-Read these in order for a quick start:
+Start here for the everyday path from a first mark to sharing a result:
 
 1. [First five minutes](#first-five-minutes)
 2. [Open & save files](#open--save-files)
 3. [Pen, brushes & hands](#pen-brushes--hands)
-4. [Export PNG, SVG, PDF](#export-png-svg-pdf)
+4. [Shapes, text & frames](#shapes-text--frames)
+5. [Command palette](#command-palette)
+6. [Templates & boards](#templates--boards)
+7. [Paste anything](#paste-anything)
+8. [Paste as…](#paste-as)
+9. [Find & replace text](#find--replace-text)
+10. [Auto-layout diagrams](#auto-layout-diagrams)
+11. [Boolean shapes](#boolean-shapes)
+12. [Check drawing quality](#check-drawing-quality)
+13. [Merge drawings](#merge-drawings)
+14. [Resolve conflicts & compare](#resolve-conflicts--compare)
+15. [Export PNG, SVG, PDF](#export-png-svg-pdf)
+16. [Share a drawing live](#share-a-drawing-live)
+17. [Persistent share links](#persistent-share-links)
+18. [Manage live connections](#manage-live-connections)
 
 ## Categories
 
 | Category | Cards |
 |---|---:|
 | First steps | 3 |
+| Everyday workflows | 9 |
 | Drawing & ink | 6 |
 | Shapes & connectors | 5 |
 | Select & arrange | 4 |
 | Insert & structure | 7 |
-| Paste & import | 5 |
+| Paste & import | 6 |
 | Images & annotation | 8 |
-| AI & regions | 7 |
+| AI & regions | 8 |
 | Replay & presentation | 3 |
 | Export | 3 |
 | Files & recovery | 3 |
-| Share & collaborate | 1 |
+| Share & collaborate | 3 |
 | Chats & service | 7 |
 | Stamps & reuse | 2 |
 
@@ -59,8 +74,6 @@ Draw a mark, move around, undo, and find every shortcut.
 
 Open recent files, save safely, and keep images with the drawing.
 
-Choose **Guide me** to highlight the controls in the editor.
-
 1. Click + beside File or press Ctrl+O. Pick a recent drawing or browse for another.
 2. Click a numbered pill or press Ctrl+1–9. The active drawing’s name appears below.
 3. Cycle with Ctrl+Tab or Ctrl+Shift+Tab. Each drawing keeps its edits, undo history and zoom.
@@ -82,6 +95,140 @@ Switch the window theme without changing drawing exports.
 4. Only the window changes; drawings and exports keep their own setting.
 
 **Keywords:** theme, dark, light, omarchy, system, appearance, colours, settings
+
+## Everyday workflows
+
+### Templates & boards
+
+**ID** `templates` · **Shortcut** `Ctrl+Shift+P` · **Icon** `template`
+
+Reuse a saved drawing board as a template for new drawings or a paste.
+
+1. Open the palette with Ctrl+Shift+P; Shift+Tab once shows Styles and twice shows Templates (or click the Templates tab).
+2. Choose New template…, type a name up to 60 characters, and draw on the clean template board like any drawing.
+3. Click Save template or press Ctrl+S; the board saves directly with no compile step.
+4. In Templates mode, Enter starts a fresh untitled drawing from the template, and Alt+I pastes fresh copies at the pointer as one undo step.
+5. Alt+E opens the board to edit, Alt+D duplicates it, and Alt+Delete pressed twice deletes it; there are no built-in templates.
+6. Templates live in <data dir>/templates/<slug>/; a board over 16 MiB and symlinked files are refused, and agents use crtalo.templates.list/create/open/delete, crtalo.open({template}) and canvas.place({template}).
+
+**Keywords:** templates, template, template board, board, reusable, reuse, new template, paste template, Alt+I, Alt+E, Alt+D, Ctrl+Shift+P, Shift+Tab, CRTALO_TEMPLATE_DIR, 16 MiB, 60 characters
+
+### Merge drawings
+
+**ID** `merge` · **Shortcut** — · **Icon** `merge`
+
+Bring another drawing into the open one and apply the combined result as one undo.
+
+1. Choose File → Merge drawing… (or the palette's Merge drawing, also found by compose, combine, add drawing or diff) and pick another drawing.
+2. Read the summary; choose Add to merge to queue several drawings, shown in order with “2 of 3”. Blank, unrelated and conflict-free merges apply at once as one undo.
+3. When conflicts or overlaps need a choice, the non-blocking panel offers Manual merge, AI merge (needs a configured agent), Place side-by-side or Cancel.
+4. Review added, changed and deleted marks; resolve numbered conflicts with Ours, Theirs, Both, AI merge or Edit, then Apply merge as one undo; Cancel leaves the drawing unchanged.
+5. Save as, Save local copy and crtalo.import_copy record lineage, so copies merge back three-way; File → Compare with… shows the review read-only.
+
+**Keywords:** merge, merge drawing, combine, compose, add drawing, diff, lineage, copy, three-way, multiple, undo, review
+
+### Resolve conflicts & compare
+
+**ID** `conflict-compare` · **Shortcut** — · **Icon** `conflict`
+
+Choose Ours, Theirs, Both or a hand edit for conflicts, and compare the three versions.
+
+1. In merge review, orange numbered boxes mark conflicts where both copies changed the same thing differently.
+2. On a conflict box pick Ours, Theirs, Both, AI merge (needs a configured agent), or Edit to change its elements with the normal tools.
+3. Pick Compare to see base (or No shared history), ours and theirs side by side at one scale; Compare again or Esc closes it.
+4. The Merge panel filters All, Conflicts, Theirs and Ours; Keep ours on an applied change restores your version.
+5. Unresolved boxes keep yours with Apply and keep ours for N unresolved; Apply merge is one undo step, and Cancel leaves everything as it was.
+6. File → Compare with… opens the same review read-only; a window in a view-only or ended live session cannot merge.
+
+**Keywords:** conflict, conflicts, compare, ours, theirs, both, base, merge, review, edit, AI merge, unresolved, apply merge
+
+### Paste as…
+
+**ID** `paste-as` · **Shortcut** — · **Icon** `clipboard`
+
+Choose how the clipboard lands from only the readings it really offers.
+
+1. Open Edit → Paste as… from the right-click menu or the Command Palette; there is no single shortcut.
+2. Crtalo reads the clipboard once and lists Table, Picture, Text and Code; each row is enabled only when that representation is actually present.
+3. An unavailable row stays listed with its reason; choose an enabled reading to paste it at the pointer as one undo step.
+4. A copied Office or web table uses its HTML when present and lands as one table; a picture, code file or document is no longer replaced by this window's last copy.
+5. Document files on the clipboard open Smart Import when a reader is available; ordinary Markdown, JSON and HTML pastes keep their note or code behaviour.
+
+**Keywords:** paste as, paste as…, clipboard, table, picture, text, code, readings, right-click, palette, HTML, disabled, import document
+
+### Command palette
+
+**ID** `palette` · **Shortcut** `Ctrl+Shift+P` · **Icon** `palette`
+
+Search every command, mode and action from one keyboard panel.
+
+1. Press Ctrl+Shift+P for Commands mode (it also toggles the palette shut), or Ctrl+F for Find & replace.
+2. From Commands, Shift+Tab once opens Styles and twice reaches Templates; Tab enters Find & replace, where Tab and Shift+Tab switch between the Find and Replace fields.
+3. Type to search; whole words across title, category, keywords and id must all match, title matches rank above keywords, and known shortcuts show as keycaps.
+4. Unavailable actions stay listed and greyed with the reason; press Enter to see the reason in the status line. Up/Down, PageUp/PageDown, Home/End, Enter and Esc move and run.
+5. On a blank canvas the quick starts card offers Draw, Open file, Insert image, Ask AI, Commands, up to three recent drawings and Dismiss; run Show quick starts to bring it back, and Templates are never offered there.
+
+**Keywords:** palette, command palette, search, commands, modes, find, templates, styles, quick starts, Ctrl+Shift+P, Ctrl+F, Shift+Tab
+
+### Find & replace text
+
+**ID** `find-replace` · **Shortcut** `Ctrl+F` · **Icon** `search`
+
+Search and replace labels, notes, table cells and code across the drawing.
+
+1. Press Ctrl+F to open Find & replace; inside Find, Tab switches between the Find and Replace fields.
+2. Type a query and toggle case-sensitive or whole-word; scope cycles All drawing, Selection, Visible and the marked Region (skipped when none is marked).
+3. Search covers labels, code card text and titles, table cells, Markdown notes, timeline, chart and kept source text, and picture alt text and source, in drawing order.
+4. Enter or clicking a hit selects and centres its element; Enter again moves to the next hit and Shift+Enter to the previous.
+5. Replace changes the current hit; Ctrl+Enter or Replace all changes every editable hit in one undo step, while locked and AI-claimed hits are listed but skipped.
+6. Replace is literal text, not regular expressions; searching a chart or timeline source edits it and the editor validates it when opened, and ids, styles and the document title are not searched.
+
+**Keywords:** find, replace, replace all, search text, labels, notes, table, markdown, code, timeline, chart, case sensitive, whole word, scope, selection, region, undo
+
+### Check drawing quality
+
+**ID** `quality-inspector` · **Shortcut** `Alt+I` · **Icon** `quality`
+
+Scan for clipped text, overlaps, low contrast and broken bindings, then fix or ask AI.
+
+1. Press Alt+I or click Inspect beside AI to open the quality panel; it scans when opened or stale, and Esc closes it first.
+2. It deterministically checks clipped text, overlaps, contrast, connector crossings, spacing, off-canvas content, bindings, scenes and export detail without changing the drawing.
+3. Filter by Full, Selection or Region scope, severity or category, and cycle Detail at to change the assumed export size; Alt+J and Alt+K walk findings.
+4. Click a row or Go to to select and focus a finding; Apply fix previews the exact change first, and Confirm apply revalidates then commits as one undo step.
+5. Ask AI to fix starts a job confined to that one finding and never widens to the whole drawing; locked, claimed or read-only drawings refuse fixes with the reason.
+6. Agents call read-only canvas.inspect in scripts; canvas.finish revalidates the drawing and blocking findings stop a finish until fixed or named in accept.
+
+**Keywords:** inspect, inspector, quality, quality inspector, Alt+I, clipped text, overlap, contrast, connector, spacing, off canvas, bindings, scenes, fix, ask AI, canvas.inspect
+
+### Auto-layout diagrams
+
+**ID** `auto-layout` · **Shortcut** `Alt+Shift+L` · **Icon** `layout`
+
+Preview and apply a deterministic flow, tree, graph or grid layout in one undo.
+
+1. Press Alt+Shift+L, click Layout on the selection or region bar, or choose Auto-layout… in the Insert menu; the panel previews immediately on the captured selection, region or drawing.
+2. Pick an engine: auto, flow, graph, tree, mindmap, radial, swimlane, erd, sequence, grid or masonry; auto infers lanes, ERD, chains, trees, graphs or a grid.
+3. Adjust direction, horizontal and vertical gaps 0–1000, columns for grid or masonry, root, and reroute connectors; Preview shows the plan while the drawing and undo stack stay untouched.
+4. Apply re-plans fresh and commits as one undo step; Esc or turning Preview off discards it unchanged, and locked or rotated elements never move.
+5. Bindings, groups, parents and styles are preserved and bound connectors route orthogonally around boxes; Alt+Shift+R reroutes connectors only.
+6. The same deterministic engine is canvas.auto_layout with pure layout.graph, flow, tree and radial helpers; no model or randomness is used.
+
+**Keywords:** auto layout, auto-layout, layout, flow, graph, tree, mindmap, radial, swimlane, erd, sequence, grid, masonry, preview, apply, connectors, reroute, Alt+Shift+L, Alt+Shift+R, canvas.auto_layout
+
+### Boolean shapes
+
+**ID** `boolean` · **Shortcut** `Alt+Shift+U / Alt+Shift+S` · **Icon** `boolean`
+
+Combine closed shapes with Union, Intersect, Subtract or XOR into editable outlines.
+
+1. Select at least two closed shapes: rects, ellipses, diamonds or closed freehand outlines; locked, hidden and open shapes do not count.
+2. Press Alt+Shift+U for Union, Alt+Shift+I for Intersect, Alt+Shift+S for Subtract or Alt+Shift+O for XOR, or use the selection bar or right-click menu.
+3. The first selected shape is the subject: Subtract cuts the others from it, and the result keeps its style, label, earliest stacking place and parent.
+4. The result is clean closed freehand outline geometry with holes kept as holes and disjoint pieces as separate elements; it can be combined again, and one undo restores the operands.
+5. Bound connectors and pins rebind to the matching result piece and child notes follow; an empty result removes the operands and creates nothing.
+6. Results over 64 rings are refused before anything changes; locked, hidden, claimed, read-only and version-preview drawings refuse atomically; scripts use canvas.revise with boolean op and ids.
+
+**Keywords:** boolean, union, intersect, subtract, xor, shapes, outline, holes, subject, Alt+Shift+U, Alt+Shift+I, Alt+Shift+S, Alt+Shift+O, paths, canvas.revise
 
 ## Drawing & ink
 
@@ -293,7 +440,7 @@ Move around a large drawing without changing the document.
 
 Add lanes, drop shapes inside, and reorder without breakage.
 
-1. Open Insert ▾ and choose Horizontal or Vertical swimlanes….
+1. Open Insert ▾ and choose Horizontal or Vertical swimlanes.
 2. Set the number of lanes, then choose Insert.
 3. Double-click a lane name to rename it, and drag handles to resize.
 4. Drag a shape in to join a lane; right-click a lane to reorder.
@@ -306,7 +453,7 @@ Add lanes, drop shapes inside, and reorder without breakage.
 
 Edit table fields in place and bind relationships to rows.
 
-1. Open Insert ▾ > ERD table…, pick the field count, and place it.
+1. Open Insert ▾ > ERD table, pick the field count, and place it.
 2. Double-click the table, or press Ctrl+E, and edit the title line.
 3. Keep each row's #number, and add fields as + name | type | PK.
 4. Drag an arrow end onto a row to bind the relationship.
@@ -319,7 +466,7 @@ Edit table fields in place and bind relationships to rows.
 
 Make an editable grid and chart its rows.
 
-1. Open Insert ▾ > Table… and choose rows and columns.
+1. Open Insert ▾ > Table and choose rows and columns.
 2. The first row is the header; double-click to edit the grid.
 3. One row per line, with as many cells as there are columns.
 4. Select a table and choose Chart this for a linked chart.
@@ -332,7 +479,7 @@ Make an editable grid and chart its rows.
 
 Lay out lanes, tracks, and events, then edit them in place.
 
-1. Open Insert ▾ > Timeline… and choose lanes and tracks.
+1. Open Insert ▾ > Timeline and choose lanes and tracks.
 2. Lanes are columns, tracks are coloured lines, events are dots.
 3. Select it and use Edit timeline to add or rename parts.
 4. Ctrl+E edits the plain text source, and Ctrl+Enter saves.
@@ -400,12 +547,27 @@ Paste at the pointer and pick how the content lands.
 Turn PowerPoint slides, PDF pages and Excel sheets into editable scenes and tables.
 
 1. Choose File → Import document…, or paste or drop a .pptx, .pdf or .xlsx file.
-2. Pick the slides, pages or worksheets; type a range such as 2, 5-7, and tick hidden units only if you want them.
-3. Convert and check the Original / Result review; slides and pages become scenes, while worksheets become sections with tables and charts.
-4. Use Import to add everything in one undoable edit; images are embedded in the drawing.
-5. AI redraw is optional per unit and needs a configured agent; limits are 64 MiB a file, and legacy, encrypted or macro files are refused.
+2. Pick the slides, pages or worksheets; type a range such as 2, 5-7, and tick Show hidden only if you want those units.
+3. Convert and review the result; an Original pane appears only when an independent original rendering is available, otherwise it is labelled Converted preview.
+4. Use Import to add everything in one undoable edit; images are embedded in the drawing and saving works offline.
+5. AI redraw is optional per unit, needs a configured agent and keeps the automatic result as fallback; limits are 64 MiB a file, and legacy, encrypted or macro files are refused.
 
-**Keywords:** smart import, import document, PowerPoint, pptx, PDF, Excel, xlsx, slides, pages, sheets, scenes, tables, drop, paste, review
+**Keywords:** smart import, import document, PowerPoint, pptx, PDF, Excel, xlsx, slides, pages, sheets, scenes, tables, drop, paste, review, original, converted preview
+
+### AI redraw an imported slide
+
+**ID** `import-ai-redraw` · **Shortcut** — · **Icon** `ai`
+
+Redraw one imported unit with your configured AI agent while keeping the automatic result.
+
+1. In the Smart Import review, open the AI REDRAW section for the unit in focus; it is available only when a working agent is configured in Settings.
+2. Choose Style (Original, Clean, Hand-drawn or a saved style), Content (Preserve exactly, Simplify or Rewrite), Layout (Preserve, Improve or Redesign), Images (Reuse or Redraw) and up to 8,000 characters of instructions.
+3. The choices and agent are frozen when you press Run AI redraw for this unit; changing them later drops redraws shaped by them but never the automatic results.
+4. Only that unit's sanitized text, object facts and approved local images are sent; speaker notes, hidden slides, other units and source files are not.
+5. The answer is verified for scope, locked elements, text, numbers, assets and validity; failure, timeout, cancel or an unverified answer keeps the automatic result and reports why.
+6. No AI call runs automatically; a build with no configured agent still imports automatically and shows why the redraw controls are unavailable.
+
+**Keywords:** smart import, import, AI redraw, redraw, review, original, clean, hand-drawn, preserve, simplify, rewrite, layout, images, instructions, fallback, settings, agent
 
 ### Paste diagrams as shapes
 
@@ -439,7 +601,7 @@ Drop a text, Markdown, or CSV file in as a note or table.
 
 Place a PNG, JPEG, WebP, or SVG as a drawing asset.
 
-1. Press I, or choose Image… in the toolbar's More menu.
+1. Press I, or choose Image in the Insert menu.
 2. Pick a PNG, JPEG, WebP, or SVG file.
 3. The picture lands centred on the pointer and joins the assets.
 4. Limits: 32 MB, 8,192 pixels a side, 48 million pixels total.
@@ -586,12 +748,13 @@ Point Crtalo at a signed-in OpenCode service and a model.
 
 Know exactly what an AI run sends and where it goes.
 
-1. Drawing, saving, export, and replay never call a model.
-2. An AI run sends your prompt and the frozen canvas.
-3. A vision model also receives a PNG of the canvas.
-4. Data goes to your OpenCode service and its model provider.
+1. Drawing, saving, export, replay and the script tool never call a model.
+2. An AI run sends your prompt and the frozen canvas as structured data; vision models also get a PNG, while Antigravity and Gemini CLI receive text only.
+3. Ask AI, image generation when requested, and Save & compile's AI pass send only to your chosen agent and its provider; the AI pass gets the style board and rules text.
+4. Smart Import converts locally; AI redraw sends one unit's sanitized draft and never speaker notes, hidden slides, other slides or source files.
+5. Headless MCP prompts and skill resources are local templates until your chat's model acts on them; data then goes to that agent and its provider.
 
-**Keywords:** AI, privacy, security, data, prompt, canvas, PNG, vision, OpenCode, session
+**Keywords:** AI, privacy, security, data, prompt, canvas, PNG, vision, OpenCode, Claude Code, Codex, Antigravity, Gemini CLI, session, style, AI pass, Save & compile, Smart Import, AI redraw, local
 
 ### Tidy a region
 
@@ -640,13 +803,28 @@ Ask AI once; it draws, diagrams, annotates or tidies inside the scope you choose
 
 Write a style board that tells the AI how your drawings should look.
 
-1. Press Ctrl+Shift+P, press Shift+Tab to select Styles, then choose New style… and type a name.
+1. Press Ctrl+Shift+P, then Shift+Tab once for Styles (or click the Styles tab), choose New style… and type a name.
 2. On the style board, replace the example sections with your own examples.
 3. Pin a number on each example that needs explaining, and write its note as text in the same group.
-4. Click Save & compile; the bar shows Compiled (rules) while the AI pass runs, then Compiled (AI) or the error, or click Rules only to compile locally without sending the board to AI.
+4. Click Save & compile; the rules pass always writes style.md, and with the service and agent running the bar shows Compiled (rules) · AI pass running… then Compiled (AI) or the error; click Rules only to compile locally without sending the board to AI.
 5. In Ask AI, open the Style picker and choose your style before you press Run.
 
 **Keywords:** style, styles, look, guide, board, compile, Save & compile, default, AI, Ask AI, palette
+
+### Choose the default style
+
+**ID** `default-style` · **Shortcut** `Ctrl+Shift+P, Shift+Tab` · **Icon** `style`
+
+Pick or restore the style Ask AI and agents read when no style is named.
+
+1. Press Ctrl+Shift+P, then Shift+Tab once for Styles (or click the Styles tab); Shift+Tab twice reaches Templates.
+2. Press Alt+S or run Set default style; the row shows a default badge, Ask AI's Style picker opens on it for each new ask, and agents read it with crtalo.style().
+3. Alt+S on the built-in row restores the built-in Default; Default is read-only, so duplicate it with Alt+D to edit a copy.
+4. Only a compiled style can be the default; an uncompiled one refuses with Save & compile its board first, which writes its style.md.
+5. crtalo.styles.set_default({slug}) sets it over MCP and {slug: 'default'} restores the built-in; crtalo.styles.list names the default, kept in styles/settings.json.
+6. Deleting the default style resets it to Default; a style is guidance only, the request wins where it differs, and it is never stored on the drawing.
+
+**Keywords:** default style, default, style, styles, Alt+S, set default, built-in, duplicate, style board, Ask AI, agents, crtalo.style, set_default, settings.json, palette
 
 ## Replay & presentation
 
@@ -712,9 +890,10 @@ Export PNG, SVG, or PDF with the crop, theme, and size you pick.
 Render a replay video with an optional drawn app window.
 
 1. Choose MP4 or GIF in File > Export…, or Export… on the replay bar.
-2. Set the length from 2 to 60 seconds.
-3. Turn on Pen tip to keep the moving pen in the crop.
-4. Choose a fixed camera or scenes, and an optional app window.
+2. Set the length from 2 to 300 seconds in Draw; in Slides use each scene's own times or Slide time.
+3. In Draw, turn on Pen tip to keep the moving pen in the crop.
+4. Choose a fixed camera or scenes with optional captions, and an optional drawn app window.
+5. Slides shows finished scenes without the pen and needs MP4 or GIF, scenes or frames, and the scenes camera; otherwise the dialog falls back to Draw and export refuses Slides without scenes.
 
 **Keywords:** export, MP4, GIF, video, replay, camera, scenes, captions, app window, pen tip
 
@@ -734,14 +913,6 @@ Export stills or video from the command line, no window.
 **Keywords:** headless, command line, CLI, export, snap, video, ffmpeg, --export, --snap
 
 ## Files & recovery
-
-**Try switching between drawings**
-
-1. Open a drawing with **Ctrl+O** and zoom in on a detail.
-2. Press **Ctrl+N** to start a blank drawing. Press **I** to insert a picture into it.
-3. Press **Ctrl+Shift+Tab** to return to the detail at the same zoom. Press **Ctrl+Tab** to go back to the picture.
-4. Toggle **Open images** beside **File**. Use the sidebar to select a drawing even when its pill doesn't fit in the strip.
-5. On the new drawing, press **Ctrl+W**. Choose **Cancel** to keep editing, then **Ctrl+S** to save.
 
 ### Open & save dialog
 
@@ -790,15 +961,43 @@ Autosave saved files and recover unsaved work after a crash.
 
 Draw together on one drawing, straight between computers, with a link.
 
-1. Click Share at the top right; the join link is copied.
-2. Send the link only to people you want in the drawing.
-3. They paste it under Open > External and choose Connect.
-4. Everyone sees each other's cursors; edits save to your file.
-5. In the Share popover, pick Can edit or View only, or Stop sharing.
+1. Click Share at the top right; the Share chooser offers Quick link for this open window or Persistent link… for a link kept by the Crtalo service.
+2. Choose Quick link; the join link is copied to the clipboard as a credential.
+3. Send the link only to people you want in the drawing; they paste it under Open > External and choose Connect.
+4. Everyone sees each other's cursors and selections as edits happen; the host's drawing file saves the changes.
+5. In the Share popover, pick Can edit or View only, or Stop sharing; a guest whose session ends becomes read-only and can save a local copy.
 
-**Keywords:** share, live share, collaborate, together, link, join, guest, host, p2p, view only, cursor, external
+**Keywords:** share, live share, collaborate, together, link, join, guest, host, p2p, view only, cursor, external, chooser, quick link, persistent link
 
-See [Live Share](features/live-share.md) for access, connections and privacy.
+### Persistent share links
+
+**ID** `persistent-share` · **Shortcut** — · **Icon** `share`
+
+Keep a share link alive through the Crtalo service even with no window open.
+
+1. Save the drawing and click Share; in the chooser pick Persistent link… instead of Quick link.
+2. Name it, choose Can edit or View only, pick 1, 7 or 30 days (30 by default), then click Create and copy link.
+3. The link works while the Crtalo service runs; if it is not installed or stopped, the form offers Install and start the Crtalo service or Start service, and nothing is created until it runs.
+4. Send the link carefully: anyone who has it can join until it expires, is paused, revoked or rotated; guests need Crtalo 0.14.0 or later.
+5. Three days before expiry the Share button reads Expires in N days · Renew; Renew restarts the lifetime with the same link, and there is no never option.
+6. The drawing must be saved first; links are managed in File → Live connections or with crtalo share create/list/pause/resume/renew/rotate/revoke/stop-all.
+
+**Keywords:** persistent link, persistent share, share, link, expiry, renew, rotate, revoke, service, 30 days, guest, view only, can edit, share chooser
+
+### Manage live connections
+
+**ID** `live-connections` · **Shortcut** — · **Icon** `live`
+
+See, pause, rotate, renew or revoke every live link from one dialog.
+
+1. Open File → Live connections…, the palette entry Live connections, or Manage… in the Share popover.
+2. The current window's quick session sits at the top with Stop sharing; each persistent link shows Active, Paused, Expired, Drawing missing or Service offline plus its access setting.
+3. Expand Now to Kick a connected guest, check Join log and Last used, switch Can edit or View only, and Renew its end date; Merge a copy… opens the linked drawing and asks which copy to merge.
+4. Copy link, Pause or Resume, Rotate (a new secret; the old link stops and connected guests are removed) and Revoke (press twice; it also deletes the link's join log).
+5. Turning Allow persistent links off pauses every link and blocks new ones; Stop all pauses every link and disconnects every guest at once.
+6. The dialog refreshes every two seconds; a guest on a paused link stays read-only and becomes editable again when the owner resumes it.
+
+**Keywords:** live connections, links, active, paused, expired, drawing missing, service offline, kick, join log, last used, merge a copy, stop all, allow persistent links, rotate, revoke, renew
 
 ## Chats & service
 
@@ -847,12 +1046,12 @@ See the area a chat's workspace holds, and release it when you need it.
 
 Submit a plan or prompt, poll the job, and read results.
 
-1. POST /v1/jobs with the bearer token and a plan or prompt.
-2. The service answers 202 with a job ID.
-3. GET /v1/jobs/{id} shows queued, running, or done.
-4. Fetch files from /v1/jobs/{id}/files/{name} with the same token.
+1. POST /v1/jobs with the bearer token and exactly one of plan or prompt.
+2. The service answers 202 with a job ID; at most four active jobs run at once.
+3. GET /v1/jobs/{id} reports queued, running, succeeded or failed, with stage, any error and the ready artifacts.
+4. Fetch files from /v1/jobs/{id}/files/{name} with the same token; on restart a job whose owner is gone is marked failed at stage interrupted.
 
-**Keywords:** HTTP, API, job, jobs, POST, plan, prompt, poll, artifact, curl, 202
+**Keywords:** HTTP, API, job, jobs, POST, plan, prompt, poll, artifact, curl, 202, queued, running, succeeded, failed, interrupted
 
 ### Drawing tools for chats
 
@@ -875,11 +1074,12 @@ Give a chat tools for drawing, diagrams, layout, and export.
 Keep both versions and adopt the one you choose, by digest.
 
 1. Headless drawings and editor windows do not sync automatically.
-2. If the editor saved first, headless refuses to overwrite either file.
-3. Save the chosen file and its assets somewhere safe.
-4. Adopt it with `crtalo.open` (`id`, `accept_external`, the revision, and the exact digest).
+2. If the editor saved first, headless refuses to overwrite either file and returns a conflict with external_digest.
+3. Preserve the chosen drawing with its recorded revision, canvas.json and baseline-<revision>-<digest>.rune-canvas.json copies; for an older version 2 backup also copy its drawing.assets folder.
+4. After the owner explicitly chooses the file, call crtalo.open with id, accept_external: true, the recorded revision and the exact external_digest from the conflict error.
+5. The digest binds approval to those exact bytes: if the file changes before approval the call is refused with the new digest, so ask the owner again; this is not a merge.
 
-**Keywords:** conflict, headless, editor, accept_external, digest, revision, merge, backup, baseline
+**Keywords:** conflict, headless, editor, accept_external, external_digest, digest, revision, merge, backup, baseline, crtalo.open
 
 ### Import a drawing copy
 
