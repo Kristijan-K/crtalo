@@ -7,11 +7,36 @@ description: Draw, sketch, illustrate, diagram, chart or annotate with Crtalo, t
 
 Crtalo keeps each drawing on this computer as an editable document. You work on it through one MCP tool, `script`, on the `crtalo-headless` server. Every step is a JavaScript program: `canvas.<tool>(args)` edits the drawing, `crtalo.<name>(args)` opens, exports, lists and reads things outside it, and `layout.<name>(...)` does geometry. Each answer lists measured bounds, coverage and warnings. Read the warnings before you go on.
 
-Read `scripting.md` before the first program. It says how a program runs, what it returns and how a failure is kept or rolled back. `functions.md` has every function's arguments and a runnable example. `tools.md` has each drawing tool's arguments in full.
+The quickstart below is enough for a simple drawing. Other references are on demand, not a required read: open `scripting.md` when a program fails or a result needs explaining, `functions.md` for a function's arguments and a runnable example, and `tools.md` for a drawing tool's full arguments and warning codes.
 
 Batch related work in one program: many shapes and arrows in one `canvas.shapes` call, a whole slide deck in one program, a bulk edit selected with `canvas.query`. A single edit is also a `script` call; it is not a different kind of call. Look at the result, then correct it with small programs (`canvas.erase`, `canvas.revise`). Check `kept` versus `rolled_back` on failure and use the returned `revision`. One program may advance the revision several times.
 
-`canvas.state()` also answers `capabilities`: the scripting gates, the engine, the session lifetime and the limits. A live window must allow scripting too. The in-app editor agent has the same `canvas.*` functions, scoped to its window (see `live-editing.md`), and its programs take no `id` or `revision`.
+`canvas.state()` also answers `capabilities`: the scripting gates, the engine, the session lifetime and the limits. A live window must allow scripting too. The in-app editor agent has the same `canvas.*` functions, scoped to its window (see `live-editing.md`). Inside its programs there is no `id` or `revision`. A `script` call on a drawing open in a window is still routed by that drawing's `id`, as for any headless drawing.
+
+## Quickstart
+
+```js
+// 1. Service-level run (no id): open a project drawing, keep the id and revision.
+return crtalo.open({title: 'Sleeping fox', brief: 'a sleeping fox on a rug', mode: 'draw', folder: '/abs/path/to/project'})
+
+// 2. Service-level run: read the default style, or the one the person names.
+return crtalo.style()
+
+// 3. Drawing run (id + latest revision): the silhouette, then look before any detail.
+canvas.draw({stage: 'contour', strokes: [/* one or two long strokes for the outline */]})
+return canvas.look({crop: 'page'})
+
+// 4. Drawing run: detail, colour, shade, then finish (a headless run's finish is a check).
+canvas.draw({stage: 'detail', strokes: [/* eye, ear, folds */]})
+return canvas.finish({summary: 'Sleeping fox'})
+
+// 5. Service-level run: export, then give the absolute path from the answer.
+return crtalo.export({id, format: 'png', crop: 'page'})
+```
+
+### Reading a reference in parts
+
+`crtalo.skill('file')` returns a whole reference file. For a large one (`functions.md`, `tools.md`, `scripting.md`), read only the part you need: `crtalo.skill({file, section: 'Heading text'})` returns one section, or `crtalo.skill({file, offset})` returns the next part from a character offset. Each part carries `next_offset`; repeat with it until `next_offset` is null. Same paths over MCP: `crtalo://skill/<file>`.
 
 ## Pick the reference
 
@@ -55,7 +80,7 @@ Styles are guidance: the look (line, colour, light, words, composition) comes fr
 2. Read the style before the first drawing run: `return crtalo.style()`, the default style the person chose, or the style the person or prompt names, and follow it. The request wins where they differ. Skip this only for a service-level run that does not draw.
 3. Make changes in stages, one drawing run per stage. Each run passes `id` and the latest `revision`. Draw the big masses first, then the detail. Give every object its own `group` (or, for diagrams, its own id).
 4. `canvas.look` after the outline, and again before you finish. `canvas.inspect` gives measured problems; `canvas.look({crop})` checks details. For slides, start with `contact_sheet: true`, then check individual slides at export size. Correct issues with `canvas.revise`, then check again.
-5. End the drawing's program with `return canvas.finish({summary})`. Check `finished`, not just whether the call succeeded. Resolve any blocking findings and finish again. Only use `accept` for warning codes you deliberately keep, and explain why.
+5. End the drawing's program with `return canvas.finish({summary})`. Check `finished`, not just whether the call succeeded. In a headless run, resolve any blocking findings and finish again. In an editor or live run, `finish` is terminal: it ends the run as one undo step, and the drawing refuses further scripts, so resolve the findings before you call it. Only use `accept` for warning codes you deliberately keep, and explain why.
 6. Export in its own service-level run: `return crtalo.export({id, format: 'png'})`, and an `mp4` or `gif` when a replay was asked for, using `seconds` or `speed` and `camera: 'scenes'` for a tour. A video is a job: poll it with `return crtalo.wait({id, seconds: 60})`. Exports of a project drawing go to `<folder>/.crtalo/drawings/export/`, named `<name>-<label>-<nnn>.<ext>`, and are never overwritten. Give the person the absolute `path` from the answer (and the `relative_path`, when there is one).
 
 ## Rules that prevent most failures

@@ -53,7 +53,7 @@ A program error does not always mean "nothing happened". Read the answer before 
 
 ## Effort budgets
 
-Planning guidance, not server parameters (see `scripting.md`): **minimal** — up to 3 programs and 1–2 looks, every requested element present and legible; **standard** (default) — up to 6 programs and 2–4 looks, correct the biggest visible defects; **polished** — up to 12 programs and 3–6 looks, refine until satisfying or the budget ends. Safety and required looks come first at every level; if the brief cannot fit, say so rather than silently omitting it.
+Planning guidance, not server parameters (see `scripting.md`, "Effort"): **minimal** — up to 3 programs and 1–2 optional looks, every requested element present and legible; **standard** (default) — up to 6 programs and 2–4 optional looks, correct the biggest visible defects; **polished** — up to 12 programs and 3–6 optional looks, refine until satisfying or the budget ends. Required stages and the look before each finish come first at every level and are not counted against the budget; if the brief cannot fit, say so rather than silently omitting it.
 
 ## Engines and fallbacks
 

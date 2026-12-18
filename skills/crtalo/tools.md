@@ -685,7 +685,7 @@ Answer: as for `draw`, plus the op's fields (`master_id`, `ids`, `root_id`, `gro
 
 Drawing run: `canvas.finish(args)`, without `id` and `revision`.
 
-Checks the drawing and reports what still needs attention. It does not stop you from calling more tools afterwards: a finished drawing can still be looked at, exported or changed.
+Checks the drawing and reports what still needs attention. In a headless run it is only a check: you can still look at, export or change the drawing afterwards, and finish again. In an editor or live run it is terminal: it ends the run as one undo step, and the drawing refuses further scripts ("already finished"). Resolve its findings before you call it there.
 
 | Argument | Meaning |
 |---|---|
