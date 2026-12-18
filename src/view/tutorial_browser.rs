@@ -657,12 +657,27 @@ fn steps(
                 .on_press(move |s: &mut AppState| back(s)),
         )
         .child(el().grow(1.0));
-    if t.id == "open-save-start" {
-        header = header.child(
-            button(p, "Guide me", true)
+    if crate::app::guide::tutorial_walkthrough(t.id).is_some() {
+        let card_id = t.id;
+        let guide = button(p, "Guide me", true)
+            .key("tutorial-guide")
+            .label(format!("Guide me through {}", plain(t.title)))
+            .on_press(move |s: &mut AppState| {
+                s.start_tutorial_tour(card_id);
+            });
+        // Card-id and legacy files keys wrap the one button, so tests and the accessible
+        // tree can find the walkthrough by either the card or the generic control.
+        let mut wrapped = row()
+            .key(format!("tutorial-guide-{}", t.id))
+            .items_center()
+            .child(guide);
+        if t.id == "open-save-start" {
+            wrapped = row()
                 .key("tutorial-guide-files")
-                .on_press(AppState::start_files_tour),
-        );
+                .items_center()
+                .child(wrapped);
+        }
+        header = header.child(wrapped);
     }
     card = card.child(
         header.child(
@@ -1251,6 +1266,27 @@ mod tests {
         assert!(has(&rt, "tutorial-browser"));
         assert!(has(&rt, "tutorial-search"));
         assert!(has(&rt, &format!("tutorial-card-{}", first.id)));
+    }
+
+    fn maybe_played_details(s: &AppState, _cx: &mut Cx<AppState>) -> El {
+        let demo = Demo {
+            player: s.tutorials.demo.as_ref(),
+            ..demo_of(s)
+        };
+        browser(
+            1200.0,
+            800.0,
+            &palette(),
+            &s.edit,
+            s.tutorials.selected,
+            None,
+            query_edit,
+            select,
+            back,
+            close,
+            category,
+            demo,
+        )
     }
 
     fn small_view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
@@ -1899,5 +1935,79 @@ mod tests {
             labels.iter().filter(|label| **label == "Instance").count() >= 2,
             "linked instances follow the master: {labels:?}"
         );
+    }
+    #[test]
+    fn guide_me_is_offered_only_for_tutorials_with_a_real_walkthrough() {
+        for (card, walkthrough) in [
+            ("first-five-minutes", "first-steps"),
+            ("open-save-start", "files"),
+            ("swimlanes", "diagram"),
+            ("smart-import", "smart-import"),
+            ("live-share", "share"),
+            ("present", "present"),
+            ("export-drawing", "export"),
+            ("make-a-style", "style"),
+            ("style-panel", "style-panel"),
+        ] {
+            if crate::tutorials::find(card).is_none() {
+                continue;
+            }
+            let mut s = state();
+            s.select_tutorial(card);
+            let rt = render(s, maybe_played_details, 1200.0, 800.0);
+            assert!(has(&rt, "tutorial-guide"), "{card} has a Guide me button");
+            assert!(
+                has(&rt, &format!("tutorial-guide-{card}")),
+                "{card} has its id-keyed Guide me wrapper"
+            );
+            assert_eq!(element(&rt, "tutorial-guide").role, "button");
+            if card == "open-save-start" {
+                assert!(has(&rt, "tutorial-guide-files"));
+            }
+            assert!(
+                crate::app::guide::tutorial_walkthrough(card).is_some_and(|w| w.id == walkthrough),
+                "{card} maps to {walkthrough}"
+            );
+        }
+
+        // A card without a walkthrough offers no dead Guide me button.
+        if crate::tutorials::find("themes").is_some() {
+            let mut s = state();
+            s.select_tutorial("themes");
+            let rt = render(s, maybe_played_details, 1200.0, 800.0);
+            assert!(!has(&rt, "tutorial-guide"));
+            assert!(!has(&rt, "tutorial-guide-themes"));
+        }
+    }
+
+    #[test]
+    fn clicking_guide_me_opens_the_cards_walkthrough_from_the_library() {
+        let Some(card) = crate::tutorials::TUTORIALS
+            .iter()
+            .find(|t| crate::app::guide::tutorial_walkthrough(t.id).is_some())
+        else {
+            return;
+        };
+        let mut s = state();
+        s.guide.testing = false;
+        s.open_tutorial_library();
+        s.select_tutorial(card.id);
+        let mut rt = render(s, maybe_played_details, 1200.0, 800.0);
+        assert!(has(&rt, &format!("tutorial-guide-{}", card.id)));
+        click(&mut rt, "tutorial-guide");
+        assert!(
+            rt.state
+                .guide
+                .tour
+                .as_ref()
+                .is_some_and(|t| !t.is_welcome()),
+            "{} opens its walkthrough",
+            card.id
+        );
+        assert_eq!(
+            rt.state.guide.tour.as_ref().unwrap().walkthrough,
+            crate::app::guide::tutorial_walkthrough(card.id).unwrap().id
+        );
+        assert!(rt.state.tutorials.demo.is_none());
     }
 }

@@ -325,6 +325,8 @@ impl AppState {
         let Some(offer) = self.recovery.offer.clone() else {
             return;
         };
+        // Answering a recovery offer takes precedence over the first-run welcome.
+        self.guide.recovery_seen = true;
         let (document, _) = match persistence::load(&offer.path) {
             Ok(loaded) => loaded,
             Err(e) => {
@@ -364,6 +366,8 @@ impl AppState {
         let Some(offer) = self.recovery.offer.take() else {
             return;
         };
+        // Answering a recovery offer takes precedence over the first-run welcome.
+        self.guide.recovery_seen = true;
         if let Err(e) = move_to_trash(&trash_for(&offer.path), &offer.path, SystemTime::now()) {
             self.error = Some(e);
         }

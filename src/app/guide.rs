@@ -30,8 +30,8 @@ pub enum Requirement {
 }
 
 /// One stop on the tour. `targets` are real element keys, in preference order; a target the
-/// responsive toolbar hid is skipped and the step becomes optional.
-#[derive(Clone, Copy)]
+/// responsive toolbar hid is skipped and another laid-out target (or fallback) is used instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Step {
     pub title: &'static str,
     pub body: &'static str,
@@ -39,7 +39,55 @@ pub struct Step {
     pub requirement: Requirement,
 }
 
-// The Files tutorial starts here and shares the final stops of the welcome tour.
+/// A named sequence of steps. The welcome tour, the separate files tour and the tutorial
+/// walkthroughs all share the same step model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Walkthrough {
+    pub id: &'static str,
+    pub steps: &'static [Step],
+}
+
+/// The six brief welcome steps.
+pub const STEPS: &[Step] = &[
+    Step {
+        title: "Draw",
+        body: "Click Pen (P) and sketch anywhere on the canvas.",
+        targets: &["tool-pen"],
+        requirement: Requirement::Pen,
+    },
+    Step {
+        title: "Shapes",
+        body: "Pick Rectangle (R) or Arrow (A) and drag one out to build diagrams.",
+        targets: &["tool-rect", "tool-arrow"],
+        requirement: Requirement::Mark,
+    },
+    Step {
+        title: "Select & style",
+        body: "Press V, click a mark, then change colour, fill or width in the style panel.",
+        targets: &["tool-select", "style-panel"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Import",
+        body: "Drop or paste a file, or use Insert ▾ or File → Import document….",
+        targets: &["diagram-menu-trigger", "file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Save & export",
+        body: "Ctrl+S saves; File also opens Save as, Export and Present.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Explore",
+        body: "Open ? for shortcuts, tutorials and setup — or continue drawing locally.",
+        targets: &["help", "settings"],
+        requirement: Requirement::None,
+    },
+];
+
+// The Files tutorial has its own tour, separate from the welcome path.
 const FILE_BAR: Step = Step {
     title: "One bar for your drawings",
     body: "File shares the bar with numbered drawings. The name below belongs to the active canvas.",
@@ -47,61 +95,7 @@ const FILE_BAR: Step = Step {
     requirement: Requirement::None,
 };
 
-pub const STEPS: &[Step] = &[
-    Step {
-        title: "Draw with Pen",
-        body: "Click Pen (D) and sketch anywhere on the canvas.",
-        targets: &["tool-pen"],
-        requirement: Requirement::Pen,
-    },
-    Step {
-        title: "Add shapes & arrows",
-        body: "Pick Rectangle (R) or Arrow (A) and drag one out to build diagrams.",
-        targets: &["tool-rect", "tool-arrow"],
-        requirement: Requirement::Mark,
-    },
-    Step {
-        title: "Insert diagrams & cards",
-        body: "Open Insert to drop in swimlanes, ERD tables, charts, timelines, code cards, or images.",
-        targets: &["diagram-menu-trigger"],
-        requirement: Requirement::None,
-    },
-    Step {
-        title: "Layers & Scenes",
-        body: "Open Layers to reorder or group elements — and switch on Scenes to organize slides.",
-        targets: &["layers-toggle"],
-        requirement: Requirement::None,
-    },
-    Step {
-        title: "Frame a Scene",
-        body: "Use the Scene tool to frame parts of your canvas for presentations and camera-tracked replays.",
-        targets: &["tool-scene", "layers-toggle"],
-        requirement: Requirement::None,
-    },
-    Step {
-        title: "Ask AI",
-        body: "Ask AI (Ctrl+K) draws, diagrams, annotates or tidies. Select or mark a region to limit where it works.",
-        targets: &["open-ai"],
-        requirement: Requirement::None,
-    },
-    Step {
-        title: "Share live",
-        body: "Click Share to copy a link; whoever opens it draws on this drawing with you.",
-        targets: &["share-toggle"],
-        requirement: Requirement::None,
-    },
-    Step {
-        title: "Settings",
-        body: "Unlike the AI panel, Settings (⚙) configures app preferences: theme, AI model, and OpenCode.",
-        targets: &["settings"],
-        requirement: Requirement::None,
-    },
-    Step {
-        title: "Help & Tutorial library",
-        body: "Click ? for keyboard shortcuts, the visual Tutorial library, or to replay this tour.",
-        targets: &["help"],
-        requirement: Requirement::None,
-    },
+pub const FILES_STEPS: &[Step] = &[
     FILE_BAR,
     Step {
         title: "Open another drawing",
@@ -135,39 +129,377 @@ pub const STEPS: &[Step] = &[
     },
 ];
 
-/// The tour's place: which step, which ones were tried, and the revision each started from.
+const FIRST_STEPS: &[Step] = &[
+    Step {
+        title: "Draw a mark",
+        body: "Pick Pen (P) and drag on the canvas.",
+        targets: &["tool-pen"],
+        requirement: Requirement::Pen,
+    },
+    Step {
+        title: "Add a shape",
+        body: "Pick Rectangle (R) or Arrow (A) and drag one out.",
+        targets: &["tool-rect", "tool-arrow"],
+        requirement: Requirement::Mark,
+    },
+    Step {
+        title: "Select & undo",
+        body: "Press V to select a mark, and Ctrl+Z to undo any edit.",
+        targets: &["tool-select", "undo"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Pan & zoom",
+        body: "Space+drag pans; Ctrl+scroll or the controls at bottom right zoom.",
+        targets: &["zoom-level", "fit"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Find shortcuts",
+        body: "Press ? for every shortcut and the Tutorial library.",
+        targets: &["help"],
+        requirement: Requirement::None,
+    },
+];
+
+const DIAGRAM_GUIDE: &[Step] = &[
+    Step {
+        title: "Open Insert",
+        body: "Open Insert ▾ for swimlanes, ERD tables, charts, timelines and more.",
+        targets: &["diagram-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Add boxes",
+        body: "Pick Rectangle (R), Diamond (G) or Ellipse (O) and drag one out.",
+        targets: &["tool-rect", "tool-diamond", "tool-ellipse"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Connect shapes",
+        body: "Pick Arrow (A) or Line (L) and click two shapes to bind them.",
+        targets: &["tool-arrow", "tool-line"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Tidy & align",
+        body: "Select shapes (V) to tidy, align or make a scene from the selection bar.",
+        targets: &["selection-bar", "tool-select"],
+        requirement: Requirement::None,
+    },
+];
+
+const SMART_IMPORT_GUIDE: &[Step] = &[
+    Step {
+        title: "Import a file",
+        body: "Open File → Import document… for .pptx, .pdf or .xlsx, or drop or paste one.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Review & apply",
+        body: "Pick slides, pages or sheets, check the review, then Import adds one undoable edit.",
+        targets: &["undo", "file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Optional AI redraw",
+        body: "AI redraw is optional per slide and uses the agent chosen in setup.",
+        targets: &["settings", "open-ai"],
+        requirement: Requirement::None,
+    },
+];
+
+const SHARE_GUIDE: &[Step] = &[
+    Step {
+        title: "Copy a link",
+        body: "Click Share at the top right; the join link is copied.",
+        targets: &["share-toggle"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Join a drawing",
+        body: "Guests paste the link under File → Open external… and press Connect.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Control access",
+        body: "In the Share popover choose Can edit or View only, or Stop sharing.",
+        targets: &["share-toggle"],
+        requirement: Requirement::None,
+    },
+];
+
+const PRESENT_GUIDE: &[Step] = &[
+    Step {
+        title: "Start presenting",
+        body: "Press F5 or open File → Present to show full-screen slides.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Choose slides",
+        body: "Scenes, then frames, then the whole page supply the slides.",
+        targets: &["tool-scene", "layers-toggle"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Presenter settings",
+        body: "File → Presentation settings… sets controls, notes and timing.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+];
+
+const EXPORT_GUIDE: &[Step] = &[
+    Step {
+        title: "Open Export",
+        body: "Open File → Export… or press Ctrl+Shift+E.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Pick format & crop",
+        body: "Choose PNG, SVG or PDF, then Drawing, Page or Selection.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Theme, size, destination",
+        body: "Pick a theme and size; the new file never replaces another one.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+];
+
+const TEMPLATES_GUIDE: &[Step] = &[
+    Step {
+        title: "Open Templates",
+        body: "Open File → Templates… or Ctrl+Shift+P and Shift+Tab twice to Templates.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Open a board",
+        body: "Choose New template… or Alt+E to edit a template on its board.",
+        targets: &["template-board-bar", "file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Save template",
+        body: "Arrange the board, then click Save template on the bottom bar.",
+        targets: &[
+            "template-board-save",
+            "template-board-bar",
+            "file-menu-trigger",
+        ],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Insert it",
+        body: "Use Templates in the palette: Enter opens a new drawing, Alt+I pastes here.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+];
+
+const STYLE_GUIDE: &[Step] = &[
+    Step {
+        title: "Open Styles",
+        body: "Open File → Styles… or Ctrl+Shift+P and Shift+Tab once to Styles.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Open a style board",
+        body: "Choose New style… or Alt+E to edit a style's board.",
+        targets: &["style-board-bar", "file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Save & compile",
+        body: "Write examples on the board, then click Save & compile (or Rules only for local rules).",
+        targets: &["style-board-compile", "file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Use it in Ask AI",
+        body: "In Ask AI, pick your style in the Style picker before running.",
+        targets: &["open-ai"],
+        requirement: Requirement::None,
+    },
+];
+
+const STYLE_PANEL_GUIDE: &[Step] = &[
+    Step {
+        title: "Show the style panel",
+        body: "Pick Pen (P), a shape tool, or select a mark to open its style panel.",
+        targets: &["style-panel", "tool-pen"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Stroke & fill",
+        body: "Change STROKE, FILL, WIDTH and OPACITY for new or selected items.",
+        targets: &["stroke-hex-row", "style-panel", "tool-pen"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "More options",
+        body: "Open More for dash, arrow ends, corner radius and text colour.",
+        targets: &["style-more", "style-panel", "tool-pen"],
+        requirement: Requirement::None,
+    },
+];
+
+/// Every walkthrough offered from a tutorial card's Guide me button.
+pub const WALKTHROUGHS: &[Walkthrough] = &[
+    Walkthrough {
+        id: "files",
+        steps: FILES_STEPS,
+    },
+    Walkthrough {
+        id: "first-steps",
+        steps: FIRST_STEPS,
+    },
+    Walkthrough {
+        id: "diagram",
+        steps: DIAGRAM_GUIDE,
+    },
+    Walkthrough {
+        id: "smart-import",
+        steps: SMART_IMPORT_GUIDE,
+    },
+    Walkthrough {
+        id: "share",
+        steps: SHARE_GUIDE,
+    },
+    Walkthrough {
+        id: "present",
+        steps: PRESENT_GUIDE,
+    },
+    Walkthrough {
+        id: "export",
+        steps: EXPORT_GUIDE,
+    },
+    Walkthrough {
+        id: "templates",
+        steps: TEMPLATES_GUIDE,
+    },
+    Walkthrough {
+        id: "style",
+        steps: STYLE_GUIDE,
+    },
+    Walkthrough {
+        id: "style-panel",
+        steps: STYLE_PANEL_GUIDE,
+    },
+];
+
+/// Find a walkthrough by its canonical id.
+pub fn walkthrough(id: &str) -> Option<&'static Walkthrough> {
+    WALKTHROUGHS.iter().find(|w| w.id == id)
+}
+
+/// The Guide me walkthrough for a tutorial card id, if the card has one. New cards
+/// (templates, styles) are matched by their stable ids and common aliases.
+pub fn tutorial_walkthrough(tutorial_id: &str) -> Option<&'static Walkthrough> {
+    let id = match tutorial_id {
+        "first-five-minutes" | "first-steps" => "first-steps",
+        "open-save-start" | "files" | "open-save-files" => "files",
+        "smart-import" | "import-document" | "doc-import" | "import-presentation" => "smart-import",
+        "live-share" | "share" | "share-live" | "collaborate" | "sharing" => "share",
+        "present" | "presentation" | "present-full-screen" => "present",
+        "export-drawing" | "export" | "export-replay" => "export",
+        "style-panel" | "stroke-fill-opacity" => "style-panel",
+        "make-a-style" | "styles" | "style" | "style-card" | "ai-style" | "style-board"
+        | "use-a-style" => "style",
+        "diagram" | "diagrams" | "make-a-diagram" | "swimlanes" | "erd-tables"
+        | "insert-shapes" | "paste-diagrams" | "connectors-bind" => "diagram",
+        "templates" | "template" | "template-boards" | "template-board" | "use-templates"
+        | "make-a-template" | "reusable-templates" | "custom-templates" => "templates",
+        id if id.contains("template") => "templates",
+        id if id.contains("style") => "style",
+        id if id.contains("diagram") => "diagram",
+        id if id.contains("present") => "present",
+        id if id.starts_with("export") => "export",
+        id if id.contains("share") => "share",
+        id if id.contains("smart") && id.contains("import") => "smart-import",
+        _ => return None,
+    };
+    walkthrough(id)
+}
+
+/// The canonical walkthrough id for a tutorial card, for the view's Guide me button.
+pub fn tutorial_walkthrough_id(tutorial_id: &str) -> Option<&'static str> {
+    tutorial_walkthrough(tutorial_id).map(|w| w.id)
+}
+
+/// The tour's place: which walkthrough, which step, which ones were tried, and the revision each
+/// started from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tour {
+    /// Always 0 today; kept so the view and older callers can count from the start of a walkthrough.
     pub first: usize,
     pub step: usize,
-    done: [bool; STEPS.len()],
-    entry_revision: [u64; STEPS.len()],
-    entry_elements: [usize; STEPS.len()],
+    /// The walkthrough's canonical id: "welcome", "files", or a tutorial walkthrough id.
+    pub walkthrough: &'static str,
+    steps: &'static [Step],
+    done: Vec<bool>,
+    entry_revision: Vec<u64>,
+    entry_elements: Vec<usize>,
 }
 
 impl Tour {
     fn new(revision: u64, elements: usize) -> Self {
+        Self::for_walkthrough("welcome", STEPS, revision, elements)
+    }
+
+    fn for_walkthrough(
+        walkthrough: &'static str,
+        steps: &'static [Step],
+        revision: u64,
+        elements: usize,
+    ) -> Self {
         let mut tour = Self {
             first: 0,
             step: 0,
-            done: [false; STEPS.len()],
-            entry_revision: [u64::MAX; STEPS.len()],
-            entry_elements: [usize::MAX; STEPS.len()],
+            walkthrough,
+            steps,
+            done: vec![false; steps.len()],
+            entry_revision: vec![u64::MAX; steps.len()],
+            entry_elements: vec![usize::MAX; steps.len()],
         };
         tour.enter(0, revision, elements);
         tour
     }
 
     fn enter(&mut self, step: usize, revision: u64, elements: usize) {
-        if step < STEPS.len() && self.entry_revision[step] == u64::MAX {
+        if step < self.steps.len() && self.entry_revision[step] == u64::MAX {
             self.entry_revision[step] = revision;
             self.entry_elements[step] = elements;
-            self.done[step] = STEPS[step].requirement == Requirement::None;
+            self.done[step] = self.steps[step].requirement == Requirement::None;
         }
     }
 
     pub fn is_done(&self, step: usize) -> bool {
         self.done.get(step).copied().unwrap_or(false)
+    }
+
+    pub fn len(&self) -> usize {
+        self.steps.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
+    pub fn is_welcome(&self) -> bool {
+        self.walkthrough == "welcome"
+    }
+
+    pub fn current_step(&self) -> Option<&'static Step> {
+        self.steps.get(self.step)
     }
 
     fn mark(&mut self, step: usize) {
@@ -216,13 +548,35 @@ fn dir_has_entries(path: &Path) -> bool {
     std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
 }
 
+/// Entries in the config folder that belong to the installed service or to onboarding state
+/// itself, not to someone who has already used Crtalo.
+const NON_USER_CONFIG_ENTRIES: &[&str] = &[
+    "service-token",
+    "service-token.tmp",
+    "onboarding.json",
+    "onboarding.json.tmp",
+];
+
+/// Whether the config folder holds something a person created: settings, a hand profile, etc.
+/// An empty folder or one holding only the service token is not evidence of a returning user.
+fn config_has_user_entries(path: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        !name.starts_with('.') && !NON_USER_CONFIG_ENTRIES.contains(&name.as_ref())
+    })
+}
+
 /// Whether anything on disk says this person has used Crtalo before.
 pub fn has_existing_user_evidence(paths: &EvidencePaths) -> bool {
     let exists = |path: &Option<PathBuf>| path.as_deref().is_some_and(Path::exists);
     paths
         .config_dir
         .as_deref()
-        .is_some_and(|p| p.exists() || dir_has_entries(p))
+        .is_some_and(config_has_user_entries)
         || exists(&paths.settings)
         || exists(&paths.recents)
         || exists(&paths.hand)
@@ -384,6 +738,8 @@ pub struct Guide {
     pub evidence: bool,
     /// A newer build wrote the state file; never overwrite it.
     foreign_state: bool,
+    /// Recovery was offered or answered in this run; the welcome never opens over or after it.
+    pub(crate) recovery_seen: bool,
     /// Unit-test helper state (a test process must not auto-open a welcome).
     pub(crate) testing: bool,
     path: Option<PathBuf>,
@@ -399,6 +755,7 @@ impl Default for Guide {
             existing_work: false,
             evidence: false,
             foreign_state: false,
+            recovery_seen: false,
             testing: true,
             path: None,
         }
@@ -421,6 +778,7 @@ impl Guide {
             existing_work,
             evidence,
             foreign_state,
+            recovery_seen: false,
             // A unit-test process must not pop a welcome if it builds a real AppState.
             testing: cfg!(test),
             path,
@@ -438,7 +796,7 @@ impl Guide {
     }
 
     pub fn current_step(&self) -> Option<&'static Step> {
-        self.tour.as_ref().and_then(|tour| STEPS.get(tour.step))
+        self.tour.as_ref().and_then(|tour| tour.current_step())
     }
 
     fn save(&mut self) {
@@ -460,12 +818,17 @@ impl Guide {
 impl AppState {
     /// Opens the welcome after recovery detection has run, and only for a blank first start.
     pub fn auto_welcome(&mut self) {
+        // A waiting recovery copy is a decision for the person. It, and any answer to it,
+        // comes before the welcome and keeps the welcome from opening later in this run.
+        if self.recovery.offer.is_some() {
+            self.guide.recovery_seen = true;
+        }
         let facts = StartupFacts {
             scripted: self.guide.scripted,
             testing: self.guide.testing,
             file_open: self.file.is_some(),
             has_elements: self.guide.existing_work || !self.store.document.elements.is_empty(),
-            recovery: self.recovery.offer.is_some(),
+            recovery: self.recovery.offer.is_some() || self.guide.recovery_seen,
             evidence: self.guide.evidence,
             welcome_seen: self.guide.welcome_seen,
             foreign_state: self.guide.foreign_state,
@@ -477,9 +840,9 @@ impl AppState {
         if quiet || !should_show_welcome(&facts) {
             return;
         }
+        // Showing is not an answer: the record is written only when the person starts the
+        // tour or skips it, so an interrupted first run is still welcomed next time.
         self.modal = Modal::Welcome;
-        self.guide.welcome_seen = true;
-        self.guide.save();
     }
 
     /// The welcome's primary action: close it and start the hands-on tour.
@@ -496,8 +859,8 @@ impl AppState {
         self.guide.save();
     }
 
-    /// Starts or restarts the tour. It never edits the drawing and never opens another dialog
-    /// over the canvas.
+    /// Starts or restarts the welcome tour. It never edits the drawing and never opens another
+    /// dialog over the canvas.
     pub fn start_tour(&mut self) {
         self.modal = Modal::None;
         self.popover = None;
@@ -509,32 +872,53 @@ impl AppState {
         ));
     }
 
-    pub fn start_files_tour(&mut self) {
+    /// Starts a named walkthrough from the library, closing the library and any other dialog.
+    /// Returns false when the id is not a known walkthrough.
+    pub fn start_walkthrough(&mut self, id: &'static str) -> bool {
+        let Some(walkthrough) = walkthrough(id).or_else(|| tutorial_walkthrough(id)) else {
+            return false;
+        };
         self.close_tutorial_library();
-        self.start_tour();
-        let first = STEPS
-            .iter()
-            .position(|step| step.targets == FILE_BAR.targets)
-            .expect("File bar starts the files tutorial");
-        if let Some(tour) = self.guide.tour.as_mut() {
-            tour.first = first;
-            tour.step = first;
-            tour.enter(
-                first,
-                self.store.revision,
-                self.store.document.elements.len(),
-            );
-        }
+        self.modal = Modal::None;
+        self.popover = None;
+        self.context_menu = None;
+        self.prompt.focused = false;
+        self.guide.tour = Some(Tour::for_walkthrough(
+            walkthrough.id,
+            walkthrough.steps,
+            self.store.revision,
+            self.store.document.elements.len(),
+        ));
+        true
+    }
+
+    /// The separate Open & save files walkthrough.
+    #[allow(dead_code)] // Kept as the direct entry point for tests and older callers.
+    pub fn start_files_tour(&mut self) {
+        let _ = self.start_walkthrough("files");
+    }
+
+    /// Starts the Guide me walkthrough for a tutorial card, if it has one.
+    pub fn start_tutorial_tour(&mut self, tutorial_id: &str) -> bool {
+        let Some(id) = tutorial_walkthrough_id(tutorial_id) else {
+            return false;
+        };
+        self.start_walkthrough(id)
     }
 
     pub fn skip_tour(&mut self) {
-        if self.guide.tour.take().is_some_and(|tour| tour.first == 0) {
+        if let Some(tour) = self.guide.tour.take()
+            && tour.is_welcome()
+        {
             self.guide.save();
         }
     }
 
     pub fn finish_tour(&mut self) {
-        if self.guide.tour.take().is_some_and(|tour| tour.first != 0) {
+        let Some(tour) = self.guide.tour.take() else {
+            return;
+        };
+        if !tour.is_welcome() {
             return;
         }
         self.guide.tour_completed = true;
@@ -543,7 +927,7 @@ impl AppState {
 
     pub fn guide_back(&mut self) {
         if let Some(tour) = self.guide.tour.as_mut()
-            && tour.step > tour.first
+            && tour.step > 0
         {
             tour.step -= 1;
         }
@@ -552,15 +936,16 @@ impl AppState {
     /// Marks the current step tried when its real action has happened. Called after a commit
     /// and a region mark, so a stroke counts as soon as it lands.
     pub fn guide_tick(&mut self) {
-        let Some(tour) = self.guide.tour.as_mut() else {
+        let Some(tour) = self.guide.tour.as_ref() else {
             return;
         };
         let step = tour.step;
-        let Some(definition) = STEPS.get(step) else {
+        let Some(definition) = tour.current_step() else {
             return;
         };
+        let requirement = definition.requirement;
         let (revision, elements) = tour.baseline(step);
-        let done = match definition.requirement {
+        let done = match requirement {
             Requirement::Pen => {
                 self.tool == Tool::Pen
                     && self.store.revision > revision
@@ -571,7 +956,7 @@ impl AppState {
             }
             Requirement::None => true,
         };
-        if done {
+        if done && let Some(tour) = self.guide.tour.as_mut() {
             tour.mark(step);
         }
     }
@@ -590,7 +975,7 @@ impl AppState {
         let Some(tour) = self.guide.tour.as_ref() else {
             return;
         };
-        if tour.step + 1 >= STEPS.len() {
+        if tour.is_empty() || tour.step + 1 >= tour.len() {
             self.finish_tour();
             return;
         }
@@ -752,7 +1137,7 @@ mod tests {
     fn existing_user_evidence_does_not_depend_on_settings_alone() {
         let dir =
             std::env::temp_dir().join(format!("crtalo-evidence-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(dir.join("config")).unwrap();
         let none = EvidencePaths {
             config_dir: Some(dir.join("config")),
             settings: Some(dir.join("config/settings.json")),
@@ -760,7 +1145,28 @@ mod tests {
             hand: Some(dir.join("config/hand.json")),
             stamps: Some(dir.join("data/stamps")),
         };
-        assert!(!has_existing_user_evidence(&none));
+        assert!(
+            !has_existing_user_evidence(&none),
+            "an empty config folder is not evidence of a returning user"
+        );
+
+        // A service token written by the installer or connect command is not user evidence.
+        std::fs::write(dir.join("config/service-token"), b"token").unwrap();
+        assert!(
+            !has_existing_user_evidence(&none),
+            "the config token alone is not evidence"
+        );
+        // Nor is the onboarding record itself.
+        std::fs::write(dir.join("config/onboarding.json"), b"{}").unwrap();
+        assert!(
+            !has_existing_user_evidence(&none),
+            "onboarding state alone is not evidence"
+        );
+
+        // Any real config file a person created is evidence, even when settings are missing.
+        std::fs::write(dir.join("config/hand.json"), b"{}").unwrap();
+        assert!(has_existing_user_evidence(&none));
+        std::fs::remove_file(dir.join("config/hand.json")).unwrap();
 
         // Recents alone are enough, even when settings were never written.
         std::fs::create_dir_all(dir.join("data")).unwrap();
@@ -810,45 +1216,39 @@ mod tests {
     }
 
     #[test]
-    fn the_tour_has_short_steps_over_real_controls() {
+    fn the_welcome_tour_has_six_brief_steps_over_real_controls() {
+        assert_eq!(STEPS.len(), 6, "welcome tour is six brief steps");
+        let titles: Vec<&str> = STEPS.iter().map(|step| step.title).collect();
+        assert_eq!(
+            titles,
+            [
+                "Draw",
+                "Shapes",
+                "Select & style",
+                "Import",
+                "Save & export",
+                "Explore"
+            ]
+        );
         let targets: Vec<&str> = STEPS
             .iter()
             .flat_map(|step| step.targets.iter().copied())
             .collect();
-        // Every control the user asked about is named somewhere on the tour, including the
-        // Layers/Scenes panel, the Scene tool, Ask AI, Share, Settings and Help.
         for key in [
             "tool-pen",
             "tool-rect",
             "tool-arrow",
+            "tool-select",
+            "style-panel",
             "diagram-menu-trigger",
-            "layers-toggle",
-            "tool-scene",
-            "open-ai",
-            "share-toggle",
-            "settings",
-            "help",
-            "chrome-brand",
-            "image-open",
-            "images-toggle",
-            "image-pill-1",
-            "image-row-1",
-            "image-close-1",
             "file-menu-trigger",
+            "help",
+            "settings",
         ] {
-            assert!(targets.contains(&key), "{key} is part of the tour");
+            assert!(targets.contains(&key), "{key} is part of the welcome tour");
         }
         assert!(!targets.contains(&"tool-region"), "the region step is gone");
-        assert!(
-            !targets.contains(&"beautify"),
-            "Beautify is gone from the tour"
-        );
-        assert!(
-            STEPS.iter().all(|step| !step.body.contains("Beautify")
-                && !step.body.contains("Ctrl+Enter")
-                && !step.body.contains("Shift+C")),
-            "the tour no longer names Beautify or its shortcuts"
-        );
+        assert!(!targets.contains(&"beautify"), "Beautify is gone");
         for step in STEPS {
             assert!(!step.body.is_empty());
             assert!(
@@ -857,7 +1257,6 @@ mod tests {
                 step.body
             );
         }
-        // Only the two hands-on steps ask for a real action; the rest are a look.
         let required = STEPS
             .iter()
             .filter(|step| step.requirement != Requirement::None)
@@ -865,6 +1264,105 @@ mod tests {
         assert_eq!(required, 2);
         assert_eq!(STEPS[0].requirement, Requirement::Pen);
         assert_eq!(STEPS[1].requirement, Requirement::Mark);
+    }
+
+    #[test]
+    fn the_files_tour_stays_separate_from_the_welcome_tour() {
+        let targets: Vec<&str> = FILES_STEPS
+            .iter()
+            .flat_map(|step| step.targets.iter().copied())
+            .collect();
+        for key in [
+            "chrome-brand",
+            "image-open",
+            "images-toggle",
+            "image-pill-1",
+            "image-row-1",
+            "image-close-1",
+            "file-menu-trigger",
+        ] {
+            assert!(targets.contains(&key), "{key} is part of the files tour");
+        }
+        assert!(
+            STEPS
+                .iter()
+                .all(|step| !step.targets.contains(&"image-open")),
+            "the files tour no longer leaks into the welcome tour"
+        );
+        let files = walkthrough("files").expect("files walkthrough");
+        assert_eq!(files.steps.len(), 6);
+        assert_eq!(files.steps[0].targets, &["chrome-brand"]);
+    }
+
+    #[test]
+    fn tutorial_cards_have_real_walkthroughs_including_new_template_and_style_ids() {
+        for (card, id) in [
+            ("first-five-minutes", "first-steps"),
+            ("open-save-start", "files"),
+            ("swimlanes", "diagram"),
+            ("smart-import", "smart-import"),
+            ("live-share", "share"),
+            ("present", "present"),
+            ("export-drawing", "export"),
+            ("templates", "templates"),
+            ("style", "style"),
+            ("style-card", "style"),
+            ("make-a-style", "style"),
+            ("style-panel", "style-panel"),
+        ] {
+            let found = tutorial_walkthrough(card)
+                .unwrap_or_else(|| panic!("{card} has a Guide me walkthrough"));
+            assert_eq!(found.id, id, "{card} maps to {id}");
+            assert!(!found.steps.is_empty());
+        }
+        assert!(tutorial_walkthrough("themes").is_none());
+        for walkthrough in WALKTHROUGHS {
+            assert!(!walkthrough.steps.is_empty());
+            for step in walkthrough.steps {
+                assert!(!step.title.is_empty());
+                assert!(!step.body.is_empty());
+                assert!(
+                    step.body.len() <= 120,
+                    "{} step body stays brief: {}",
+                    walkthrough.id,
+                    step.body
+                );
+                assert!(
+                    !step.targets.is_empty(),
+                    "{} step has a real highlight target",
+                    walkthrough.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn showing_the_welcome_writes_no_record_until_the_person_answers() {
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-welcome-answer-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let path = dir.join("onboarding.json");
+        let mut s = crate::app::tests::state();
+        s.snapshot_only = false;
+        s.guide.testing = false;
+        s.guide.welcome_seen = false;
+        s.guide.evidence = false;
+        s.guide.existing_work = false;
+        s.guide.path = Some(path.clone());
+        s.auto_welcome();
+        assert_eq!(s.modal, Modal::Welcome);
+        assert!(!s.guide.welcome_seen);
+        assert!(
+            !path.exists(),
+            "merely opening the welcome must not record it"
+        );
+        s.welcome_skip();
+        assert!(s.guide.welcome_seen);
+        let (record, foreign) = Record::read(&path);
+        assert!(!foreign);
+        assert!(record.welcome_seen, "answering records the welcome as seen");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

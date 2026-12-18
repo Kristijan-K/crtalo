@@ -4,7 +4,7 @@
 //! previous frame's real layout for keyed controls; the shade is four rectangles around the
 //! target, so the target itself keeps taking clicks and the canvas stays usable.
 use super::{Palette, button, centred, panel, small, title};
-use crate::app::guide::{Requirement, STEPS};
+use crate::app::guide::Requirement;
 use crate::app::{AppState, Modal};
 use crate::shortcut_text::shortcut_label;
 use rune::tok::type_;
@@ -26,6 +26,9 @@ pub(super) fn welcome(_s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .gap(10.0)
         .role("dialog")
         .label("Welcome to Crtalo")
+        // A modal focus trap: Tab cycles the two answers and clicks cannot reach the chrome
+        // behind the shade. Escape takes the same quiet way out as Start drawing.
+        .modal(false, |s: &mut AppState| s.welcome_skip())
         .child(title(p, "Welcome to Crtalo"))
         .child(
             text("Sketch, diagram and annotate locally. Open several drawings and switch by number in the File bar.")
@@ -90,30 +93,17 @@ fn union(rects: &[[f32; 4]]) -> Option<[f32; 4]> {
     }))
 }
 
-/// A step's spotlight: its first laid-out target, plus any neighbour within a toolbar row.
-/// A far-away fallback (the Scene tool at the top vs Layers at the bottom) is never folded in,
-/// so the spotlight never stretches across the whole window.
+/// A step's spotlight: the first laid-out target in preference order. Fallbacks only replace a
+/// hidden or conditional primary control, so a sidebar, board bar or style panel never lights up
+/// together with the launcher it replaces, and a far-away fallback never stretches the
+/// spotlight across the whole window.
 fn spotlight_rects(targets: &[&str], cx: &Cx<AppState>) -> Vec<[f32; 4]> {
-    let mut rects: Vec<[f32; 4]> = Vec::new();
     for key in targets {
-        let Some(rect) = cx.window_layout(key) else {
-            continue;
-        };
-        let rect = padded(rect, 5.0);
-        match rects.last_mut() {
-            None => rects.push(rect),
-            Some(cluster) => {
-                let near = rect[0] <= cluster[0] + cluster[2] + 120.0
-                    && cluster[0] <= rect[0] + rect[2] + 120.0
-                    && rect[1] <= cluster[1] + cluster[3] + 120.0
-                    && cluster[1] <= rect[1] + rect[3] + 120.0;
-                if near {
-                    *cluster = union(&[*cluster, rect]).unwrap_or(rect);
-                }
-            }
+        if let Some(rect) = cx.window_layout(key) {
+            return vec![padded(rect, 5.0)];
         }
     }
-    rects
+    Vec::new()
 }
 
 /// Draws the active tour above the chrome. Called by the window view; a modal dialog hides it
@@ -217,7 +207,12 @@ pub(super) fn tour(
     }
 
     let card_width = 320.0_f32.min((w - 32.0).max(260.0));
-    let estimate = 212.0_f32;
+    let last = tour.step + 1 == tour.len();
+    let estimate = if tour.is_welcome() && last {
+        252.0_f32
+    } else {
+        212.0_f32
+    };
     let gap = 14.0;
     let (x, y) = match bounds {
         Some(b) => {
@@ -248,9 +243,8 @@ pub(super) fn tour(
         ),
     };
 
-    let count = STEPS.len();
+    let count = tour.len();
     let index = tour.step;
-    let last = index + 1 == count;
     let done = tour.is_done(index);
 
     let mut dots = row().gap(4.0).items_center();
@@ -328,6 +322,34 @@ pub(super) fn tour(
         );
     if let Some((hint, color)) = hint {
         card = card.child(text(hint).font(type_::LABEL).color(color));
+    }
+    if tour.is_welcome() && last {
+        // The tour ends with optional paths into setup and the library; Done and Skip stay
+        // side by side with them, so AI and tutorials are never required.
+        let optional = row()
+            .key("guide-optional")
+            .gap(8.0)
+            .items_center()
+            .w_full()
+            .child(
+                button(p, "Set up AI…", false)
+                    .key("guide-setup")
+                    .label("Set up AI and chat, optional")
+                    .on_press(|s: &mut AppState| {
+                        s.finish_tour();
+                        s.open_setup_guide();
+                    }),
+            )
+            .child(
+                button(p, "Tutorials", false)
+                    .key("guide-tutorials")
+                    .label("Open the Tutorial library")
+                    .on_press(|s: &mut AppState| {
+                        s.finish_tour();
+                        s.open_tutorial_library();
+                    }),
+            );
+        card = card.child(optional);
     }
     root.child(card.child(actions))
 }
