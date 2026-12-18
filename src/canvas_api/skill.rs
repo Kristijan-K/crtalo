@@ -524,6 +524,32 @@ mod tests {
                 (heading, body)
             })
             .collect();
+        // The Contents line lists exactly the functions the sections are headed by, in order.
+        fn inline_code(text: &str) -> Vec<String> {
+            text.split('`')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect()
+        }
+        let contents = doc
+            .lines()
+            .find(|line| line.starts_with("Contents:"))
+            .expect("Contents line");
+        let listed = inline_code(
+            contents
+                .split_once("[Functions](#functions):")
+                .expect("Functions in Contents")
+                .1,
+        );
+        let headed: Vec<String> = sections
+            .iter()
+            .flat_map(|(heading, _)| inline_code(heading))
+            .collect();
+        assert_eq!(
+            listed, headed,
+            "Contents does not match the section headings"
+        );
         for tool in crate::canvas_api::registry::catalogue(Profile::Headless) {
             let name = tool["name"].as_str().expect("tool name");
             let entry = crate::canvas_api::registry::find(name).expect("registered tool");
