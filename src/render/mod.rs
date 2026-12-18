@@ -128,7 +128,7 @@ impl Theme {
     }
 
     /// The canvas colours of the window's theme.
-    fn from_chrome(chrome: &Chrome) -> Self {
+    pub fn from_chrome(chrome: &Chrome) -> Self {
         Self {
             dark: chrome.dark,
             ink: chrome.ink.color(),

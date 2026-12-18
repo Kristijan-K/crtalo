@@ -1,7 +1,7 @@
 //! Editable CSV, TSV, Markdown and HTML tables.
 use super::{
     build::{self, Canvas},
-    colour, text,
+    text,
 };
 use crate::scene::{Align, Hand, TableData};
 
@@ -301,7 +301,12 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
             .push("Table was truncated to fit the canvas".into());
     }
     let [w, h] = build::table_size(&rows, canvas.scale());
-    let e = canvas.shape("table", [0.0, 0.0, w, h], colour::BLUE, "");
+    let e = canvas.add("table", [0.0, 0.0, w, h]);
+    e.style.stroke = "auto".into();
+    e.style.fill = "auto".into();
+    e.style.text_color = None;
+    e.style.corner_radius = 8.0;
+    e.style.stroke_width = 1.0;
     e.table = Some(TableData {
         rows,
         header: true,

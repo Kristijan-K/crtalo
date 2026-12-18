@@ -76,6 +76,7 @@ pub struct Options {
     pub at: [f32; 2],
     pub hand: Hand,
     pub dark: bool,
+    pub theme: Option<crate::render::Theme>,
 }
 
 impl Default for Options {
@@ -84,6 +85,7 @@ impl Default for Options {
             at: [0.0, 0.0],
             hand: Hand::Clean,
             dark: false,
+            theme: None,
         }
     }
 }
@@ -288,6 +290,10 @@ fn finish(
             text: source.into(),
         });
     }
+    let theme = options
+        .theme
+        .unwrap_or_else(|| crate::render::Theme::on_paper(None, options.dark));
+    crate::contrast::adapt_imported_elements(&mut canvas.elements, &theme);
     let doc = Document {
         elements: canvas.elements.clone(),
         ..Document::default()
@@ -416,6 +422,7 @@ mod api_tests {
             at: [100.0, 200.0],
             hand: Hand::Sketch,
             dark: false,
+            theme: None,
         };
         let source = "```mermaid\nflowchart LR\nA-->B\n```";
         let a = import(Format::Mermaid, source, &options).unwrap();

@@ -61,7 +61,16 @@ fn import_text(
         }
         other => return Err(format!("Placing {other} is not supported.")),
     };
-    let imported = crate::import::import(kind, text, &Options { at, hand, dark })?;
+    let imported = crate::import::import(
+        kind,
+        text,
+        &Options {
+            at,
+            hand,
+            dark,
+            theme: None,
+        },
+    )?;
     Ok((imported.elements, imported.warnings))
 }
 
