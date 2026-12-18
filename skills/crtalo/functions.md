@@ -52,7 +52,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
 | `canvas_apply_patch` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Scripts edit with canvas.revise and canvas.shapes. Replaced by `canvas.revise`. | - | - |
 | `auto_layout` | tool | `canvas.auto_layout` | headless drawing runs; editor agent runs; live window runs (diagram, tidy) | edit |
-| `script` | service | `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.status`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze` | see each function's section | see each function's section |
+| `script` | service | `crtalo.style`, `crtalo.styles.list`, `crtalo.styles.compile`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.set_default`, `crtalo.templates.list`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.status`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `crtalo.jobs.script`, `crtalo.jobs.cancel`, `crtalo.jobs.list`, `crtalo.recipes.save`, `crtalo.recipes.list`, `crtalo.recipes.get`, `crtalo.recipes.delete`, `crtalo.recipes.run`, `crtalo.ask`, `crtalo.runs.list`, `crtalo.merge.analyze`, `crtalo.help`, `crtalo.progress` | see each function's section | see each function's section |
 
 ## canvas: drawing tools
 
@@ -1226,6 +1226,30 @@ Says what a merge of two drawings would be (three-way, two-way, matched or unrel
 
 ```js
 return crtalo.merge.analyze({ ours: '<drawing>', theirs: '<drawing>' })
+```
+
+### `crtalo.help`
+
+Lists the tool functions, toolkit functions and service functions, or with a name gives its arguments and an example. Works in drawing and service-level runs.
+
+- Arguments: an optional tool or function name
+- Works in: service-level runs, headless drawing runs, and editor and live window runs
+- Effect: read
+
+```js
+return crtalo.help('progress').name
+```
+
+### `crtalo.progress`
+
+Records a background job's latest progress: {note, look}; with look:true it saves a PNG snapshot of the current draft for crtalo.job and crtalo.wait. Non-background runs answer ok as a no-op.
+
+- Arguments: `{note}` (string) and `look` (boolean); a no-op in a non-background run
+- Works in: service-level runs, headless drawing runs, and editor and live window runs
+- Effect: read
+
+```js
+return crtalo.progress({ note: 'halfway', look: false })
 ```
 
 ## layout: geometry

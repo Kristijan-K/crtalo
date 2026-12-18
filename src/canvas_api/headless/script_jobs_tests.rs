@@ -394,7 +394,12 @@ fn a_background_run_cancelled_with_keep_keeps_what_ran_and_with_rollback_restore
                 "{engine} {on_error}: {asked}"
             );
             let done = f.finished();
-            assert_eq!(done["status"], "failed", "{engine} {on_error}: {done}");
+            assert_eq!(done["status"], "cancelled", "{engine} {on_error}: {done}");
+            assert_eq!(
+                done["result"]["rolled_back"],
+                on_error == "rollback",
+                "{engine} {on_error}: the cancel keeps kept/rolled_back info: {done}"
+            );
             assert_eq!(
                 done["result"]["error"]["kind"], "Cancelled",
                 "{engine} {on_error}: {done}"
@@ -646,6 +651,229 @@ fn a_background_run_saves_its_checklist_keeps_its_handoff_and_gates_its_finish()
         assert!(
             done["result"].to_string().contains("Which layout?"),
             "{engine}: {done}"
+        );
+    }
+    unscripted();
+}
+
+#[test]
+fn a_write_during_a_background_job_names_the_job_and_saves_nothing() {
+    for engine in engines() {
+        scripting(engine);
+        let f = Fixture::new();
+        let base = f.revision();
+        let held = testing::hold(&f.id);
+        let started = f.start_background(json!({
+            "revision": base,
+            "background": true,
+            "code": "canvas.shapes({shapes: [{id: 'bg', kind: 'rect', at: [0, 0], box: [80, 50]}]}); return 1"
+        }));
+        assert_eq!(started["status"], "running", "{engine}: {started}");
+        let write = match f.script(json!({
+            "revision": base,
+            "on_error": "keep",
+            "code": "canvas.shapes({shapes: [{id: 'mine', kind: 'rect', at: [20, 20], box: [40, 30]}]}); return 1"
+        })) {
+            Ok(answer) | Err(answer) => answer,
+        };
+        assert_eq!(write["ok"], false, "{engine}: {write}");
+        assert_eq!(write["rolled_back"], true, "{engine}: {write}");
+        assert_ne!(write["kept"], true, "{engine}: {write}");
+        assert_eq!(write["saved"], false, "{engine}: {write}");
+        let failed = format!("{}{}", write["failed_call"], write["error"]);
+        assert!(
+            failed.contains(&format!("background script job {} is running", f.id)),
+            "{engine}: expected the busy job message, got {write}"
+        );
+        assert!(
+            !failed.contains("named a revision other than the current"),
+            "{engine}: wrong message: {write}"
+        );
+        held.release();
+        let done = f.finished();
+        assert_eq!(done["status"], "succeeded", "{engine}: {done}");
+    }
+    unscripted();
+}
+
+#[test]
+fn background_progress_records_steps_and_is_returned_by_wait_and_job() {
+    for engine in engines() {
+        scripting(engine);
+        let f = Fixture::new();
+        let base = f.revision();
+        let held = testing::hold(&f.id);
+        let started = f.start_background(json!({
+            "revision": base,
+            "background": true,
+            "code": "crtalo.progress({note: 'one'}); const r = crtalo.progress({note: 'two', look: true}); return r"
+        }));
+        assert_eq!(started["status"], "running", "{engine}: {started}");
+        let mut polled = f.wait(0.1);
+        for _ in 0..100 {
+            if polled["progress"]["step"] == 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            polled = f.wait(0.1);
+        }
+        assert_eq!(polled["progress"]["step"], 2, "{engine}: {polled}");
+        assert_eq!(polled["progress"]["note"], "two", "{engine}: {polled}");
+        assert!(
+            polled["progress"]["revision"].is_u64(),
+            "{engine}: {polled}"
+        );
+        assert!(polled["progress"]["at"].is_u64(), "{engine}: {polled}");
+        let job = run(
+            &f.service,
+            "script",
+            json!({"code": format!("return crtalo.job({{job_id: '{}'}})", f.id)}),
+        )
+        .unwrap();
+        assert_eq!(job["value"]["progress"]["step"], 2, "{engine}: {job}");
+        held.release();
+        let done = f.finished();
+        assert_eq!(done["status"], "succeeded", "{engine}: {done}");
+        assert_eq!(done["progress"]["step"], 2, "{engine}: {done}");
+        assert_eq!(done["result"]["value"]["step"], 2, "{engine}: {done}");
+        assert_eq!(done["result"]["value"]["ok"], true, "{engine}: {done}");
+
+        // With look:true the snapshot is served as an image content item by wait and crtalo.job.
+        fs::write(
+            f.dir().join("progress.png"),
+            [137u8, 80, 78, 71, 13, 10, 26, 10],
+        )
+        .unwrap();
+        let mut record = read_job(&f.service, &f.id).unwrap();
+        record.progress.as_mut().unwrap()["look"] = json!(true);
+        write_job(&f.service, &record).unwrap();
+        let waited = tool(
+            &f.service,
+            "wait",
+            &json!({"id": f.id, "seconds": 0, "preview": false}),
+        )
+        .unwrap();
+        let content = waited["content"].as_array().unwrap();
+        assert!(
+            content
+                .iter()
+                .any(|item| item["type"] == "image" && item["mimeType"] == "image/png"),
+            "{engine}: wait image {content:?}"
+        );
+        let job = tool(
+            &f.service,
+            "script",
+            &json!({"code": format!("return crtalo.job({{job_id: '{}'}})", f.id)}),
+        )
+        .unwrap();
+        let content = job["content"].as_array().unwrap();
+        assert!(
+            content
+                .iter()
+                .any(|item| item["type"] == "image" && item["mimeType"] == "image/png"),
+            "{engine}: crtalo.job image {content:?}"
+        );
+    }
+    unscripted();
+}
+
+#[test]
+fn a_locked_workspace_is_refused_while_a_background_job_runs_and_a_lease_refusal_keeps_the_work() {
+    for engine in engines() {
+        scripting(engine);
+        let f = Fixture::new();
+        let base = f.revision();
+        let held = testing::hold(&f.id);
+        let started = f.start_background(json!({
+            "revision": base,
+            "background": true,
+            "code": "canvas.shapes({shapes: [{id: 'job_work', kind: 'rect', at: [30, 30], box: [80, 50], label: 'Job work'}]}); return 7"
+        }));
+        assert_eq!(started["status"], "running", "{engine}: {started}");
+        // A locked workspace begin during the job is refused, naming the job and how to proceed.
+        let refused = run(
+            &f.service,
+            "script",
+            json!({"code": format!("return crtalo.workspace.begin({{id: '{}', region: 'whole'}})", f.id)}),
+        )
+        .unwrap_err();
+        assert!(
+            said(&refused).contains(&format!("background script job {} is running", f.id))
+                && said(&refused).contains("crtalo.wait")
+                && said(&refused).contains("cancel"),
+            "{engine}: {refused}"
+        );
+        // An unlocked workspace may begin; it holds no lease so the job still saves.
+        let unlocked = run(
+            &f.service,
+            "script",
+            json!({"code": format!("return crtalo.workspace.begin({{id: '{}', region: [0, 0, 100, 100], lock: false}})", f.id)}),
+        )
+        .unwrap();
+        let unlocked_id = unlocked["value"]["workspace"].as_str().unwrap().to_owned();
+        let _ = run(
+            &f.service,
+            "script",
+            json!({"code": format!("return crtalo.workspace.discard({{workspace: '{unlocked_id}'}})")}),
+        );
+        held.release();
+        let done = f.finished();
+        assert_eq!(done["status"], "succeeded", "{engine}: {done}");
+
+        // Now a lease already holds the whole drawing when a job saves: the work is kept in a workspace.
+        let begun = run(
+            &f.service,
+            "script",
+            json!({"code": format!("return crtalo.workspace.begin({{id: '{}', region: 'whole'}})", f.id)}),
+        )
+        .unwrap();
+        let locked_id = begun["value"]["workspace"].as_str().unwrap().to_owned();
+        let before = f.revision();
+        let started = f.start_background(json!({
+            "revision": before,
+            "background": true,
+            "code": "canvas.shapes({shapes: [{id: 'rescued', kind: 'rect', at: [300, 80], box: [90, 50], label: 'Rescued'}]}); return 9"
+        }));
+        assert_eq!(started["status"], "running", "{engine}: {started}");
+        let done = f.finished();
+        assert_eq!(done["status"], "failed", "{engine}: {done}");
+        let ws = done["result"]["workspace"]
+            .as_str()
+            .or_else(|| done["result"]["rescued_workspace"].as_str())
+            .unwrap_or_else(|| panic!("no rescued workspace: {done}"));
+        assert!(ws.starts_with(&f.id), "{engine}: {done}");
+        assert!(
+            done["result"]["say"]
+                .to_string()
+                .contains("crtalo.workspace.commit")
+                && done["result"]["say"].to_string().contains(ws),
+            "{engine}: {done}"
+        );
+        // The drawing is unchanged until the rescued workspace is committed; after freeing the locked
+        // one, committing it restores the job's shape.
+        assert!(
+            !said(&f.call("get_state", json!({})).unwrap()).contains("rescued"),
+            "{engine}"
+        );
+        run(
+            &f.service,
+            "script",
+            json!({"code": format!("return crtalo.workspace.discard({{workspace: '{locked_id}'}})")}),
+        )
+        .unwrap();
+        let committed = run(
+            &f.service,
+            "script",
+            json!({"code": format!("return crtalo.workspace.commit({{workspace: '{ws}'}})")}),
+        )
+        .unwrap();
+        assert_eq!(
+            committed["value"]["committed"], true,
+            "{engine}: {committed}"
+        );
+        assert!(
+            said(&f.call("get_state", json!({})).unwrap()).contains("rescued"),
+            "{engine}"
         );
     }
     unscripted();

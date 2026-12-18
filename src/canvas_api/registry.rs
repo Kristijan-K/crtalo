@@ -908,6 +908,18 @@ pub const SERVICE_FUNCTIONS: &[ServiceFn] = &[
         tool: "script",
         effect: Effect::ReadOnly,
     },
+    // Help reads the function catalogue; progress records a background job's latest step (a no-op
+    // elsewhere). Both read-only, so every drawing run and service-level run may call them.
+    ServiceFn {
+        js: "help",
+        tool: "script",
+        effect: Effect::ReadOnly,
+    },
+    ServiceFn {
+        js: "progress",
+        tool: "script",
+        effect: Effect::ReadOnly,
+    },
 ];
 
 /// The service function names a run binds, in table order (`crtalo.<name>`, dotted for nested ones).

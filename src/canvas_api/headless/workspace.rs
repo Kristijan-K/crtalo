@@ -153,6 +153,12 @@ pub(super) struct Record {
     pub(super) session: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) spec: Option<Value>,
+    /// The draft's look counters when it was last saved here, so a run resumed after a pause still knows the
+    /// ask crops showed the drawing (no stale no_look warning).
+    #[serde(default)]
+    pub(super) looks: u32,
+    #[serde(default)]
+    pub(super) strokes_since_look: u32,
     pub(super) saves: u64,
     /// The background run's record, when one was started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -369,6 +375,7 @@ pub(super) struct Program {
     pub(super) clear: Vec<String>,
     pub(super) reset: bool,
     pub(super) keep: bool,
+    pub(super) error_pause: bool,
     pub(super) timeout_ms: u64,
 }
 
@@ -430,11 +437,16 @@ fn program_of(rest: &Value, timeout_ms: u64) -> Result<Program, Value> {
             "library and clear: [\"library\"] conflict: give one or the other",
         ));
     }
+    let mut error_pause = false;
     let keep = match rest.get("on_error") {
         None | Some(Value::Null) => true,
         Some(Value::String(mode)) if mode == "keep" => true,
         Some(Value::String(mode)) if mode == "rollback" => false,
-        Some(_) => return Err(failure("on_error must be keep or rollback")),
+        Some(Value::String(mode)) if mode == "pause" => {
+            error_pause = true;
+            true
+        }
+        Some(_) => return Err(failure("on_error must be keep, rollback or pause")),
     };
     let reset = match rest.get("reset") {
         None | Some(Value::Null) => false,
@@ -447,6 +459,7 @@ fn program_of(rest: &Value, timeout_ms: u64) -> Result<Program, Value> {
         clear,
         reset,
         keep,
+        error_pause,
         timeout_ms,
     })
 }
@@ -511,6 +524,8 @@ pub(super) fn open_for_run(s: &Service, drawing: &str, workspace: &str) -> Resul
     current.base = view.clone();
     current.scope = scope_of(&lease.area, &view);
     current.spec = record.spec.clone();
+    current.looks = record.looks;
+    current.strokes_since_look = record.strokes_since_look;
     current.claims = None;
     Ok(Opened {
         workspace: workspace.to_owned(),
@@ -547,6 +562,7 @@ pub(super) fn context_for(open: &Opened, program: &Program) -> script::Context {
         keep: program.keep,
         spec: open.record.spec.clone(),
         pausable: super::pause::has_room(&open.folder),
+        error_pause: program.error_pause,
         ..script::Context::default()
     }
 }
@@ -655,6 +671,8 @@ pub(super) fn finish_run(
     record.memory = outcome.memory.clone();
     record.session = outcome.session.as_ref().map(|bytes| STANDARD.encode(bytes));
     record.spec = open.draft.spec.clone();
+    record.looks = open.draft.looks;
+    record.strokes_since_look = open.draft.strokes_since_look;
     record.saves += 1;
     lease.expires_at = now() + lease.ttl_minutes * 60;
     write_json(
@@ -673,13 +691,14 @@ pub(super) fn finish_run(
 }
 
 /// The program a resumed run ends with: its flags, since its code ran in the segments before the pause.
-pub(super) fn resumed_program(keep: bool, timeout_ms: u64) -> Program {
+pub(super) fn resumed_program(keep: bool, timeout_ms: u64, error_pause: bool) -> Program {
     Program {
         code: String::new(),
         library: None,
         clear: Vec::new(),
         reset: false,
         keep,
+        error_pause,
         timeout_ms,
     }
 }
@@ -743,6 +762,11 @@ fn run_now(
     let (flag, busy) = enter(workspace).map_err(failure)?;
     let mut open = open_for_run(s, drawing, workspace)?;
     let context = context_for(&open, program);
+    if program.error_pause && !context.pausable {
+        return Err(failure(
+            "on_error pause needs a run that can pause, but this drawing already holds the most paused runs (8) or its workspace slots are full: cancel a waiting run first.",
+        ));
+    }
     let budget = script::Budget {
         timeout_ms: program.timeout_ms,
         cancel: Some(flag),
@@ -808,8 +832,13 @@ fn start_background(
     };
     let (flag, busy) = enter(workspace).map_err(failure)?;
     let mut open = open_for_run(s, drawing, workspace)?;
-    set_job(s, drawing, workspace, Some(JobRecord::running()), true).map_err(failure)?;
     let context = context_for(&open, program);
+    if program.error_pause && !context.pausable {
+        return Err(failure(
+            "on_error pause needs a run that can pause, but this drawing already holds the most paused runs (8) or its workspace slots are full: cancel a waiting run first.",
+        ));
+    }
+    set_job(s, drawing, workspace, Some(JobRecord::running()), true).map_err(failure)?;
     let budget = script::Budget {
         timeout_ms: seconds * 1000,
         cancel: Some(flag),
@@ -830,10 +859,14 @@ fn start_background(
             match ran {
                 Ok(outcome) => match finish_run(&state, &open, &program, &outcome) {
                     Ok(answer) => {
+                        let cancelled = outcome.error.as_ref().and_then(|e| e["kind"].as_str())
+                            == Some("Cancelled");
                         let status = if outcome.paused.is_some() {
                             "waiting"
                         } else if outcome.ok {
                             "succeeded"
+                        } else if cancelled {
+                            "cancelled"
                         } else {
                             "failed"
                         };
@@ -1022,7 +1055,22 @@ fn begin(s: &Service, args: &Value) -> Result<Value, Value> {
     let _guard = lock.lock().map_err(|_| failure("Drawing unavailable"))?;
     let folder = dir(s, &drawing).map_err(failure)?;
     let _file = crate::persistence::lock_document(&document_path(&folder)).map_err(failure)?;
-    let (current, _job, folder, _before) = load(s, &drawing).map_err(|e| e.to_mcp())?;
+    let (current, job, folder, _before) = load(s, &drawing).map_err(|e| e.to_mcp())?;
+    // A background script job holds the whole drawing: a locked workspace begun during it would refuse the job's
+    // one final save and lose all its work, so a locked begin waits until the job finishes or is cancelled.
+    if locks && script_jobs::is_script_run(&job) {
+        return Err(failure(format!(
+            "background script job {} is running on this drawing, and a locked workspace ({}) would refuse its final save and lose the job's work. Wait for it with crtalo.wait({{id: \"{}\"}}), or cancel it with script {{\"cancel\": \"{}\"}}, before beginning a locked workspace. A workspace with lock: false can begin now, or begin after the job finishes.",
+            drawing,
+            if whole_asked {
+                "the whole drawing".to_owned()
+            } else {
+                "any area".to_owned()
+            },
+            drawing,
+            drawing
+        )));
+    }
     // A drawing job (drawing-wide, T3) may be running: reads and workspace runs go on from the last saved revision;
     // a save of the drawing by that job is checked against the leases when it lands.
     let leases = list_leases(&folder);
@@ -1078,6 +1126,8 @@ fn begin(s: &Service, args: &Value) -> Result<Value, Value> {
         memory: saved.memory,
         session: None,
         spec: saved.spec,
+        looks: 0,
+        strokes_since_look: 0,
         saves: 0,
         job: None,
     };

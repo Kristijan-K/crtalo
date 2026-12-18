@@ -45,7 +45,7 @@ mod schema;
 pub mod scoped_script;
 pub mod script;
 pub(crate) mod script_args;
-mod script_checks;
+pub(crate) mod script_checks;
 mod script_graph;
 pub(crate) mod script_layout;
 pub(crate) mod script_limits;
@@ -418,6 +418,20 @@ pub trait Host {
     /// answer; the default answers none.
     fn service(&mut self, name: &str, _args: &Value) -> Result<Value, String> {
         Err(format!("crtalo.{name} is not available in this run"))
+    }
+    /// Whether this run is a background drawing job, which may record `crtalo.progress` steps.
+    fn background_progress(&self) -> bool {
+        false
+    }
+    /// Records one `crtalo.progress` step on a background job's record; `picture` is the PNG look of the
+    /// current draft when the call asked for one. Non-background hosts leave the default no-op answer.
+    fn progress(
+        &mut self,
+        _args: &Value,
+        _revision: u64,
+        _picture: Option<&[u8]>,
+    ) -> Result<Value, String> {
+        Ok(json!({"ok": true, "progress": false}))
     }
     /// The folder a merge may read a drawing file from: the service's import folder, when it has one.
     fn import_root(&self) -> Option<PathBuf> {

@@ -15,6 +15,11 @@ and a suggested fix. It never changes the drawing.
 | shapes_overlap | blocking at 50% of the smaller shape, warning from 15% | Two boxes partly covering each other (pictures only against pictures) |
 | shape_hidden | blocking | A shape wholly covered by a later opaque shape |
 | label_overlap | blocking from 35% of the smaller label | Labels running together, or a label mostly buried under a later opaque shape |
+| timeline_label_overlap | warning | Two labels inside a timeline element overlap each other (also reported by finish) |
+| arrow_label_overlap | warning | A connector's label runs into a shape box (also reported by finish) |
+| opposite_arrows | warning | Two arrows between the same bound pair drawn on top of each other in opposite directions (also reported by finish) |
+| duplicate_arrows | warning | Two arrows in the same direction between the same bound pair drawn on top of each other (also reported by finish) |
+| callout_covers_label | warning | A callout/note box or connector covers a chart or timeline label/value (also reported by finish) |
 | connector_crossing | warning | Two connectors crossing away from any shared junction |
 | connector_crosses_shape | warning | A connector passing through a box it is not attached to |
 | spacing_tight | info | Top-level shapes nearer than 6 units apart |

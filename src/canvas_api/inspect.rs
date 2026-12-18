@@ -664,6 +664,9 @@ pub fn inspect_document_for_target(
         check_scene_clips(&mut ctx, considered);
     }
     check_overlaps(&mut ctx, considered);
+    check_timeline_labels(&mut ctx);
+    check_opposite_arrows(&mut ctx, considered);
+    check_callout_covers_label(&mut ctx, considered);
     check_crossings(&mut ctx, considered);
     check_spacing(&mut ctx, considered);
     check_contrast(&mut ctx, considered);
@@ -1575,6 +1578,398 @@ fn check_overlaps(ctx: &mut Ctx, considered: usize) {
                 details: json!({"reason": "label_under_shape"}),
             });
             break;
+        }
+    }
+    // A connector's label running into a shape box.
+    let mut owners: Vec<usize> = ctx.labels.keys().copied().collect();
+    owners.sort_unstable();
+    for owner in owners {
+        if !matches!(ctx.doc.elements[owner].kind.as_str(), "arrow" | "line") {
+            continue;
+        }
+        let label_rect = ctx.labels[&owner].rect;
+        let label_area = geometry::area(label_rect);
+        if label_area <= 0.0 {
+            continue;
+        }
+        for &(j, r) in &boxes {
+            if j == owner || ctx.related(owner, j) {
+                continue;
+            }
+            let shared = geometry::overlap_area(label_rect, r);
+            if shared / label_area < 0.2 {
+                continue;
+            }
+            let owner_id = ctx.doc.elements[owner].id.clone();
+            let shape_id = ctx.doc.elements[j].id.clone();
+            let l = label_rect[0].max(r[0]);
+            let t = label_rect[1].max(r[1]);
+            let rr = (label_rect[0] + label_rect[2]).min(r[0] + r[2]);
+            let bb = (label_rect[1] + label_rect[3]).min(r[1] + r[3]);
+            let rect: Rect = [l, t, (rr - l).max(1.0), (bb - t).max(1.0)];
+            let text = ctx.doc.elements[owner].label.as_deref().unwrap_or("");
+            ctx.push(Finding {
+                code: "arrow_label_overlap".into(),
+                severity: Severity::Warning,
+                ids: vec![owner_id.clone(), shape_id.clone()],
+                at: Some(centre_of(rect)),
+                rect: Some(label_rect),
+                say: format!(
+                    "The label \"{}\" on {} runs into {}, so the words and the box collide. Shorten the label or reroute the connector.",
+                    text, owner_id, shape_id
+                ),
+                fix: json!({"action": format!("Shorten the label on {} or reroute it so it does not overlap {}.", owner_id, shape_id)}),
+                details: json!({"reason": "arrow_label_shape", "overlap_share": r3(shared / label_area)}),
+            });
+        }
+    }
+}
+
+/// The glyph rectangle of an expanded chart or timeline text child: where its words actually sit.
+fn virtual_label_rect(e: &Element) -> Option<Rect> {
+    let placed = text::place(e)?;
+    let glyph_w = placed
+        .lines
+        .iter()
+        .map(|l| text::advance(l, placed.look))
+        .fold(0.0_f32, f32::max)
+        .min(placed.width);
+    let glyph_x = e.x
+        + placed.at[0]
+        + match crate::geometry::align(e) {
+            Align::Left => 0.0,
+            Align::Center => (placed.width - glyph_w) / 2.0,
+            Align::Right => placed.width - glyph_w,
+        };
+    Some([
+        glyph_x,
+        e.y + placed.at[1],
+        glyph_w.max(1.0),
+        placed.height(),
+    ])
+}
+
+/// The visible text labels inside a chart or timeline element, with their glyph rectangles.
+fn expanded_labels(ctx: &Ctx, i: usize) -> Vec<(String, Rect)> {
+    let e = &ctx.doc.elements[i];
+    let parts = match e.kind.as_str() {
+        "timeline" => crate::timeline::expand(e, e.timeline.as_ref().and_then(|t| t.until)),
+        "chart" => {
+            let shown = crate::chart::linked(e, &|id| ctx.doc.elements.iter().find(|x| x.id == id))
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| e.clone());
+            crate::chart::expand(&shown, None)
+        }
+        _ => return Vec::new(),
+    };
+    parts
+        .iter()
+        .filter(|part| part.kind == "text")
+        .filter_map(|part| {
+            let label = part.label.as_deref()?.trim();
+            if label.is_empty() {
+                return None;
+            }
+            Some((label.to_owned(), virtual_label_rect(part)?))
+        })
+        .collect()
+}
+
+/// Two timeline event labels overlapping each other (the timeline lays them out without checking).
+fn check_timeline_labels(ctx: &mut Ctx) {
+    let timelines: Vec<usize> = (0..ctx.doc.elements.len())
+        .filter(|&i| ctx.visible(i) && ctx.doc.elements[i].kind == "timeline")
+        .collect();
+    for owner in timelines {
+        let labels = expanded_labels(ctx, owner);
+        if labels.len() < 2 || labels.len() > 300 {
+            continue;
+        }
+        let mut reported = 0usize;
+        'pairs: for a in 0..labels.len() {
+            for b in a + 1..labels.len() {
+                let (ref ta, ra) = labels[a];
+                let (ref tb, rb) = labels[b];
+                let shared = geometry::overlap_area(ra, rb);
+                let smaller = geometry::area(ra).min(geometry::area(rb));
+                if smaller <= 0.0 || shared / smaller < 0.15 {
+                    continue;
+                }
+                let l = ra[0].max(rb[0]);
+                let t = ra[1].max(rb[1]);
+                let r = (ra[0] + ra[2]).min(rb[0] + rb[2]);
+                let bt = (ra[1] + ra[3]).min(rb[1] + rb[3]);
+                let rect: Rect = [l, t, (r - l).max(1.0), (bt - t).max(1.0)];
+                ctx.push(Finding {
+                    code: "timeline_label_overlap".into(),
+                    severity: Severity::Warning,
+                    ids: vec![ctx.doc.elements[owner].id.clone()],
+                    at: Some(centre_of(rect)),
+                    rect: Some(rect),
+                    say: format!(
+                        "Timeline labels \"{}\" and \"{}\" overlap on {}, so their words run together. Shorten or stagger them, or give the events more room.",
+                        ta, tb, ctx.doc.elements[owner].id
+                    ),
+                    fix: json!({"action": format!("Shorten or stagger the overlapping timeline labels \"{}\" and \"{}\" on {} (edit the timeline source).", ta, tb, ctx.doc.elements[owner].id)}),
+                    details: json!({
+                        "reason": "timeline_labels",
+                        "labels": [ta, tb],
+                        "overlap_share": r3(shared / smaller),
+                    }),
+                });
+                reported += 1;
+                if reported >= 12 {
+                    break 'pairs;
+                }
+            }
+        }
+    }
+}
+
+/// Two arrows between the same pair of bound elements whose paths lie on top of each other (usually the
+/// forward and the opposite direction drawn separately instead of one double-headed arrow).
+fn check_opposite_arrows(ctx: &mut Ctx, considered: usize) {
+    struct Arrow {
+        idx: usize,
+        start: String,
+        end: String,
+        path: Vec<Point>,
+    }
+    let arrows: Vec<Arrow> = (0..considered)
+        .filter(|&i| ctx.visible(i) && ctx.doc.elements[i].kind == "arrow")
+        .filter_map(|i| {
+            let e = &ctx.doc.elements[i];
+            let bindings = e.bindings.as_ref()?;
+            let start = bindings.start_id.clone().filter(|s| !s.is_empty())?;
+            let end = bindings.end_id.clone().filter(|s| !s.is_empty())?;
+            let path = crate::geometry::arrow_points_with(&ctx.index, e);
+            (path.len() >= 2).then_some(Arrow {
+                idx: i,
+                start,
+                end,
+                path,
+            })
+        })
+        .collect();
+    let near_share = |a: &[Point], b: &[Point]| -> f32 {
+        let mut total = 0.0_f32;
+        let mut near = 0.0_f32;
+        for seg in a.windows(2) {
+            let length = geometry::distance(seg[0], seg[1]);
+            if length <= 0.01 {
+                continue;
+            }
+            let steps = ((length / 8.0).ceil() as usize).max(1);
+            for k in 0..steps {
+                let t = (k as f32 + 0.5) / steps as f32;
+                let p = [
+                    seg[0][0] + (seg[1][0] - seg[0][0]) * t,
+                    seg[0][1] + (seg[1][1] - seg[0][1]) * t,
+                ];
+                total += length / steps as f32;
+                let mut closest = f32::INFINITY;
+                for other in b.windows(2) {
+                    closest = closest.min(point_segment_distance(p, other[0], other[1]));
+                    if closest <= 6.0 {
+                        break;
+                    }
+                }
+                if closest <= 6.0 {
+                    near += length / steps as f32;
+                }
+            }
+        }
+        if total <= 0.0 { 0.0 } else { near / total }
+    };
+    for x in 0..arrows.len() {
+        for y in x + 1..arrows.len() {
+            let (a, b) = (&arrows[x], &arrows[y]);
+            let same_pair = a.start == b.start && a.end == b.end;
+            let opposite = a.start == b.end && a.end == b.start;
+            if !same_pair && !opposite {
+                continue;
+            }
+            let shorter = path_length(&a.path).min(path_length(&b.path)).max(0.01);
+            let near = if path_length(&a.path) <= path_length(&b.path) {
+                near_share(&a.path, &b.path)
+            } else {
+                near_share(&b.path, &a.path)
+            };
+            if near < 0.55 {
+                continue;
+            }
+            let (ea, eb) = (&ctx.doc.elements[a.idx], &ctx.doc.elements[b.idx]);
+            let code = if opposite {
+                "opposite_arrows"
+            } else {
+                "duplicate_arrows"
+            };
+            let mid = if a.path.len() >= 2 {
+                let total = path_length(&a.path);
+                crate::geometry::along(&a.path, total / 2.0)
+            } else {
+                ctx.centre(a.idx)
+            };
+            ctx.push(Finding {
+                code: code.into(),
+                severity: Severity::Warning,
+                ids: vec![ea.id.clone(), eb.id.clone()],
+                at: Some(mid),
+                rect: None,
+                say: format!(
+                    "{} and {} are drawn on top of each other between {} and {}{}, so only one line reads. Use one double-headed arrow (arrow_start and arrow_end), or reroute the two apart.",
+                    ea.id, eb.id, a.start, a.end,
+                    if opposite { " in opposite directions" } else { "" }
+                ),
+                fix: json!({"action": format!("Keep one arrow between {} and {} (set arrow_start/arrow_end for both directions), or move the two paths apart so the shorter one ({shorter:.0} units) does not lie on the other.", a.start, a.end)}),
+                details: json!({"reason": if opposite { "opposite" } else { "duplicate" }, "overlap_share": r3(near)}),
+            });
+        }
+    }
+}
+
+fn point_segment_distance(p: Point, a: Point, b: Point) -> f32 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let len2 = dx * dx + dy * dy;
+    if len2 <= 0.0001 {
+        return geometry::distance(p, a);
+    }
+    let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0);
+    geometry::distance(p, [a[0] + dx * t, a[1] + dy * t])
+}
+
+fn path_length(path: &[Point]) -> f32 {
+    path.windows(2)
+        .map(|s| geometry::distance(s[0], s[1]))
+        .sum()
+}
+
+/// A callout's note box or arrow covering a chart or timeline's value/event label.
+fn check_callout_covers_label(ctx: &mut Ctx, considered: usize) {
+    let expanded: Vec<(usize, Vec<(String, Rect)>)> = (0..considered)
+        .filter(|&i| {
+            ctx.visible(i) && matches!(ctx.doc.elements[i].kind.as_str(), "chart" | "timeline")
+        })
+        .map(|i| (i, expanded_labels(ctx, i)))
+        .filter(|(_, labels)| !labels.is_empty())
+        .collect();
+    let boxes: Vec<usize> = (0..considered)
+        .filter(|&i| {
+            ctx.visible(i)
+                && !ctx.doc.elements[i].pin
+                && BOX_KINDS.contains(&ctx.doc.elements[i].kind.as_str())
+        })
+        .collect();
+    let connectors: Vec<usize> = (0..considered)
+        .filter(|&i| {
+            ctx.visible(i) && matches!(ctx.doc.elements[i].kind.as_str(), "arrow" | "line")
+        })
+        .collect();
+    for (owner, labels) in expanded {
+        let owner_bounds = to_rect(ctx.bounds[owner]);
+        let owner_id = ctx.doc.elements[owner].id.clone();
+        let mut reported = 0usize;
+        for (label, label_rect) in &labels {
+            let label_area = geometry::area(*label_rect);
+            if label_area <= 0.0 {
+                continue;
+            }
+            for &j in &boxes {
+                if j == owner || j <= owner || ctx.related(owner, j) {
+                    continue;
+                }
+                let r = to_rect(ctx.bounds[j]);
+                if r[0] <= owner_bounds[0] + 1.0
+                    && r[1] <= owner_bounds[1] + 1.0
+                    && r[0] + r[2] >= owner_bounds[0] + owner_bounds[2] - 1.0
+                    && r[1] + r[3] >= owner_bounds[1] + owner_bounds[3] - 1.0
+                {
+                    continue;
+                }
+                let shared = geometry::overlap_area(*label_rect, r);
+                if shared / label_area < 0.25 {
+                    continue;
+                }
+                let l = label_rect[0].max(r[0]);
+                let t = label_rect[1].max(r[1]);
+                let rr = (label_rect[0] + label_rect[2]).min(r[0] + r[2]);
+                let bb = (label_rect[1] + label_rect[3]).min(r[1] + r[3]);
+                let rect: Rect = [l, t, (rr - l).max(1.0), (bb - t).max(1.0)];
+                ctx.push(Finding {
+                    code: "callout_covers_label".into(),
+                    severity: Severity::Warning,
+                    ids: vec![ctx.doc.elements[j].id.clone(), owner_id.clone()],
+                    at: Some(centre_of(rect)),
+                    rect: Some(rect),
+                    say: format!(
+                        "{} covers the {} label \"{}\" on {}, so the value cannot be read. Move the callout or note box away from the label.",
+                        ctx.doc.elements[j].id,
+                        if ctx.doc.elements[owner].kind == "chart" { "chart" } else { "timeline" },
+                        label,
+                        owner_id
+                    ),
+                    fix: json!({"action": format!("Move {} off the label \"{}\" on {}.", ctx.doc.elements[j].id, label, owner_id)}),
+                    details: json!({"reason": "box_over_label", "label": label, "overlap_share": r3(shared / label_area)}),
+                });
+                reported += 1;
+                if reported >= 8 {
+                    break;
+                }
+            }
+            if reported >= 8 {
+                break;
+            }
+            for &j in &connectors {
+                if j == owner || ctx.related(owner, j) {
+                    continue;
+                }
+                let e = &ctx.doc.elements[j];
+                let path = crate::geometry::arrow_points_with(&ctx.index, e);
+                let mut hit: Option<(Point, f32)> = None;
+                for seg in path.windows(2) {
+                    let seg_len = geometry::distance(seg[0], seg[1]);
+                    if seg_len <= 0.01 {
+                        continue;
+                    }
+                    let label_bounds = [
+                        label_rect[0],
+                        label_rect[1],
+                        label_rect[0] + label_rect[2],
+                        label_rect[1] + label_rect[3],
+                    ];
+                    if let Some((t0, t1)) = clip_segment(seg[0], seg[1], label_bounds) {
+                        let inside = (t1 - t0) * seg_len;
+                        if inside > 6.0 && inside > hit.map_or(0.0, |h| h.1) {
+                            hit = Some((point_at(seg[0], seg[1], t0), inside));
+                        }
+                    }
+                }
+                let Some((at, _)) = hit else {
+                    continue;
+                };
+                ctx.push(Finding {
+                    code: "callout_covers_label".into(),
+                    severity: Severity::Warning,
+                    ids: vec![e.id.clone(), owner_id.clone()],
+                    at: Some(at),
+                    rect: Some(*label_rect),
+                    say: format!(
+                        "{} crosses the {} label \"{}\" on {}, covering it. Reroute the callout arrow away from the label.",
+                        e.id,
+                        if ctx.doc.elements[owner].kind == "chart" { "chart" } else { "timeline" },
+                        label,
+                        owner_id
+                    ),
+                    fix: json!({"action": format!("Reroute {} around the label \"{}\" on {}.", e.id, label, owner_id)}),
+                    details: json!({"reason": "arrow_over_label", "label": label}),
+                });
+                reported += 1;
+                if reported >= 8 {
+                    break;
+                }
+            }
         }
     }
 }
@@ -3437,6 +3832,173 @@ mod tests {
                 "inspect changed the drawing"
             );
         }
+    }
+
+    #[test]
+    fn timeline_label_overlap_is_reported_in_inspect_and_finish() {
+        let mut doc = Document::default();
+        let mut tl = el("timeline", "story", 40.0, 40.0, 700.0, 420.0);
+        tl.timeline = Some(crate::scene::TimelineData {
+            text: "timeline
+lane work Work
+track a #e03131 Alpha
+2020 start a work Start
+2024 event a Salyut 1 launch mission
+2024 event a Apollo 11 mission
+"
+            .into(),
+            until: None,
+        });
+        doc.elements.push(tl);
+        let report = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.code == "timeline_label_overlap")
+            .unwrap_or_else(|| panic!("timeline label overlap missing: {:?}", report.by_code()));
+        assert!(finding.ids.contains(&"story".to_owned()), "{finding:?}");
+        // The same defect is repeated by finish on a headless draft.
+        let mut draft = Draft::new(doc, 0, Profile::Headless, Mode::Diagram);
+        draft.canvas = [0.0, 0.0, 1200.0, 800.0];
+        let finished = run(&mut draft, "finish", json!({"summary": "timeline"}));
+        assert!(
+            finished["warnings"]
+                .as_array()
+                .is_some_and(|w| w.iter().any(|w| w["code"] == "timeline_label_overlap")),
+            "{finished}"
+        );
+    }
+
+    #[test]
+    fn an_arrow_label_overlapping_a_shape_is_reported() {
+        let mut doc = Document::default();
+        let mut edge = el("arrow", "edge", 0.0, 0.0, 360.0, 0.0);
+        edge.points = vec![[40.0, 140.0], [420.0, 140.0]];
+        edge.label = Some("assigns courier".into());
+        edge.style.font_size = Some(16.0);
+        doc.elements.push(edge);
+        let mut box_el = el("rect", "box", 200.0, 120.0, 150.0, 50.0);
+        box_el.label = Some("Box".into());
+        doc.elements.push(box_el);
+        let report = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.code == "arrow_label_overlap")
+            .unwrap_or_else(|| panic!("arrow label overlap missing: {:?}", report.findings));
+        assert!(
+            finding.ids.contains(&"edge".to_owned()) && finding.ids.contains(&"box".to_owned())
+        );
+    }
+
+    #[test]
+    fn opposite_arrows_on_top_of_each_other_are_reported() {
+        let mut doc = Document::default();
+        doc.elements.push(el("rect", "a", 40.0, 80.0, 120.0, 70.0));
+        doc.elements.push(el("rect", "b", 500.0, 80.0, 120.0, 70.0));
+        let mut forward = el("arrow", "go", 0.0, 0.0, 340.0, 0.0);
+        forward.points = vec![[160.0, 115.0], [500.0, 115.0]];
+        forward.bindings = Some(crate::scene::Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("b".into()),
+            ..Default::default()
+        });
+        let mut back = el("arrow", "back", 0.0, 0.0, 340.0, 0.0);
+        back.points = vec![[500.0, 115.0], [160.0, 115.0]];
+        back.bindings = Some(crate::scene::Bindings {
+            start_id: Some("b".into()),
+            end_id: Some("a".into()),
+            ..Default::default()
+        });
+        doc.elements.push(forward);
+        doc.elements.push(back);
+        let report = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.code == "opposite_arrows")
+            .unwrap_or_else(|| panic!("opposite arrows missing: {:?}", report.findings));
+        assert!(finding.ids.contains(&"go".to_owned()) && finding.ids.contains(&"back".to_owned()));
+    }
+
+    #[test]
+    fn a_callout_box_or_arrow_covering_a_chart_value_label_is_reported() {
+        let mut chart = el("chart", "sales", 40.0, 40.0, 600.0, 360.0);
+        chart.chart = Some(crate::scene::ChartData {
+            text: "chart bar
+title Bakery sales
+labels values
+data
+Month,Sales
+Jan,120
+Feb,150
+"
+            .into(),
+            reveal: None,
+        });
+        let parts = crate::chart::expand(&chart, None);
+        let value = parts
+            .iter()
+            .find(|p| p.kind == "text" && p.label.as_deref() == Some("120"))
+            .expect("a chart value label");
+        let vr = virtual_label_rect(value).expect("a glyph rect for the value label");
+        // A callout note box drawn over the value.
+        let mut doc = Document::default();
+        doc.elements.push(chart.clone());
+        let mut note = el("rect", "callout_note", vr[0], vr[1], vr[2], vr[3]);
+        note.label = Some("Best month".into());
+        doc.elements.push(note);
+        let report = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| {
+                f.code == "callout_covers_label" && f.ids.contains(&"callout_note".to_owned())
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "callout box over chart label missing: {:?}",
+                    report.findings
+                )
+            });
+        assert!(finding.ids.contains(&"sales".to_owned()));
+        // A callout arrow drawn through the value.
+        let mut doc = Document::default();
+        doc.elements.push(chart);
+        let mut arrow = el("arrow", "callout_arrow", 0.0, 0.0, 0.0, 0.0);
+        let y = vr[1] + vr[3] / 2.0;
+        arrow.points = vec![[vr[0] - 40.0, y], [vr[0] + vr[2] + 40.0, y]];
+        doc.elements.push(arrow);
+        let report = inspect_document_for_target(
+            &doc,
+            InspectTarget::Page([0.0, 0.0, 1200.0, 800.0]),
+            &InspectOptions::default(),
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|f| f.code == "callout_covers_label"
+                    && f.ids.contains(&"callout_arrow".to_owned())),
+            "callout arrow over chart label missing: {:?}",
+            report.findings
+        );
     }
 
     #[test]

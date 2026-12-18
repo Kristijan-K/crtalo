@@ -4,7 +4,7 @@ This is the detailed reference for the functions called inside the single `scrip
 
 Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema. See `scripting.md` for how a program is written, and `functions.md` for every function's signature and a runnable example.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Functions](#functions): `crtalo.open`, `canvas.get_state`, `canvas.draw`, `canvas.fill`, `canvas.letter`, `canvas.shapes`, `canvas.diagram`, `canvas.edit_content`, `canvas.look`, `canvas.revise`, `canvas.pins`, `canvas.callouts`, `canvas.scenes`, `canvas.timeline_edit`, `canvas.chart_edit`, `canvas.place`, `canvas.picture`, `canvas.stamps`, `crtalo.stamps`, `crtalo.stamp_add`, `canvas.layout_align`, `canvas.tidy`, `canvas.auto_layout`, `canvas.inspect`, `canvas.components`, `canvas.finish`, `crtalo.export`, `crtalo.workspace.begin`, `crtalo.workspace.commit`, `crtalo.workspace.discard`, `crtalo.workspace.list`, `crtalo.workspace.status`, `crtalo.wait`, `crtalo.list`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job`, `crtalo.import_copy`, `script`, `crtalo.preview.apply`, `crtalo.preview.discard`, `crtalo.help`, `crtalo.progress`.
 
 
 ## Rules for every call
@@ -120,7 +120,7 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `id` | Continue this drawing: a saved drawing's id, or the job id of a `crtalo.create_drawing` plan. Do not combine with `live`. |
 | `title` | Name in `list` and in the document (default "Untitled drawing"). |
 | `brief` | The person's request. Colours and words are checked against it. |
-| `folder` | Your working directory: an absolute path to an existing folder. The drawing and its exports are saved in `<folder>/.crtalo/drawings`. Not with `id` or `live`; with `file` it is required. Without it the drawing stays in Crtalo's private folder and the answer has a warning. |
+| `folder` | Your working directory: an absolute path to an existing folder. The drawing and its exports are saved in `<folder>/.crtalo/drawings`. A missing folder is refused with a clear message (create it first, `mkdir -p`); it is not created silently. Not with `id` or `live`; with `file` it is required. Without it the drawing stays in Crtalo's private folder and the answer has a warning. |
 | `file` | With `folder`: the name of a drawing already in `<folder>/.crtalo/drawings`, such as `fox.rune-canvas.json`. A plain name ending `.rune-canvas.json`, with no slash, no `..` and no leading dot, and it must be a regular file. Opens it for editing. If that file was opened before, its id comes back. Not with `id` or `live`. |
 | `style` | The slug of a style for this drawing's agent to follow: `default`, or a person's style. Nothing is stored on the drawing; the answer names it with `crtalo.style('<slug>')` to read. An unknown slug is refused before anything opens, with the list of styles. |
 | `template` | The slug of a saved template to pre-populate a new drawing with (cannot combine with `id`, `file`, or `live:true`; composes with `style`). |
@@ -746,7 +746,7 @@ Waits for a job (an export, or a `crtalo.create_drawing` plan) and returns it.
 | `seconds` | How long to wait, up to 60 (default 20). Returns earlier when the job is no longer running; a long render can still be `running` when it returns, so call `crtalo.wait` again. |
 | `preview` | `true` (default) includes the preview picture when there is one. |
 
-Answer: the job: `id`, `status`, `stage`, `error`, `document_path`, `png_path`, `mp4_path`, `gif_path`.
+Answer: the job: `id`, `status`, `stage`, `error`, `document_path`, `png_path`, `mp4_path`, `gif_path`, and `progress` (the latest `crtalo.progress` step: `step`, `note`, `at`, `revision`, `look`). A background job that paused at `crtalo.ask` (or `on_error: "pause"`) answers `status: "waiting"`, `kind`, `run`, `question`, `options`, `findings`, `error`, `failed_call` and its crop/error pictures as image content items; continue it with `script {resume: run, answer}`. A job with a `look: true` progress snapshot carries that picture as an image content item too.
 
 ### `crtalo.list`
 
@@ -801,7 +801,7 @@ Reads a job. Use it after `crtalo.create_drawing` or an export.
 | `job_id` | The job id. |
 | `include_preview` | `true` adds the preview picture when it is at most 2 MB. |
 
-Answer: the job, as for `crtalo.wait`, and the picture when asked for.
+Answer: the job, as for `crtalo.wait` (including its `progress` field), and the preview picture when asked for; a `look: true` progress snapshot is an image content item too.
 
 ### `crtalo.import_copy`
 
@@ -817,16 +817,16 @@ Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the 
 
 The tool itself. Each `script` call runs one program, with `id` and `revision` or `workspace` for a drawing, or none for a service-level run.
 
-The only tool the server lists. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas` and the services as `crtalo.<name>` functions. Scripting is on unless `CRTALO_SCRIPT` is set to an off value; then every call fails with that reason. Time: `timeout_ms` sets one call's run time limit (a whole number from 1 to 120000 ms; the default is 20000, and anything else is refused by name). `background` set to `true` (not with `preview`, and not for a drawing open in a window) starts the run as a job and answers at once with `status: "running"` and `job` (the drawing's id); its limit is `max_seconds` (1 to 300; default 120). Poll it in a service-level run with `crtalo.wait({id: job})`: its final answer is the job's `result`. A run in a workspace (`workspace` in place of `revision`) is polled with `crtalo.workspace.status` instead, and cancelled with `cancel` (the workspace id), as its own job. While it runs, reads answer from the last saved revision and every write is refused, naming the job. `cancel` (a job id, or a waiting run's `r_...` id, and no other field) stops the job, following its `on_error`, or drops the waiting run. In a drawing, workspace or background run, `await crtalo.ask({question, crops, findings, options, ttl_minutes})` pauses the program until `script {resume, answer}` continues it with the answer as the value `await` returns; `crtalo.runs.list({id?})` lists the waiting runs. Both script engines pause: the Rust engine saves a paused run with psychoscript's suspend, and each run resumes on the engine that paused it. See `scripting.md`, "Pause and ask". See `scripting.md`, "Time limits and background runs". Its edits are saved together with one new revision. After an uncaught error what ran before it is kept by default (`on_error: "keep"`); `on_error: "rollback"` makes the call all or nothing. `canvas.erase({ids})` or `canvas.erase({in: [x, y, w, h]})` deletes by id, group or rectangle. `canvas.components({...})` is available in both the `ts` and `rust` engines with the same ops and scope rules as the direct tool (see `components`); Boolean is `canvas.revise` in both. See `scripting.md` for the API and examples.
+The only tool the server lists. Runs a JavaScript program against one drawing, with the drawing tools as functions on `canvas` and the services as `crtalo.<name>` functions. Scripting is on unless `CRTALO_SCRIPT` is set to an off value; then every call fails with that reason. Time: `timeout_ms` sets one call's run time limit (a whole number from 1 to 120000 ms; the default is 20000, and anything else is refused by name). `background` set to `true` (not with `preview`, and not for a drawing open in a window) starts the run as a job and answers at once with `status: "running"` and `job` (the drawing's id); its limit is `max_seconds` (1 to 300; default 120). Poll it in a service-level run with `crtalo.wait({id: job})`: its final answer is the job's `result`. A run in a workspace (`workspace` in place of `revision`) is polled with `crtalo.workspace.status` instead, and cancelled with `cancel` (the workspace id), as its own job. While it runs, reads answer from the last saved revision and every write is refused, naming the job. `cancel` (a job id, or a waiting run's `r_...` id, and no other field) stops the job, following its `on_error`, or drops the waiting run. In a drawing, workspace or background run, `await crtalo.ask({question, crops, findings, options, ttl_minutes})` pauses the program until `script {resume, answer}` continues it with the answer as the value `await` returns; `crtalo.runs.list({id?})` lists the waiting runs. Both script engines pause: the Rust engine saves a paused run with psychoscript's suspend, and each run resumes on the engine that paused it. See `scripting.md`, "Pause and ask". See `scripting.md`, "Time limits and background runs". Its edits are saved together with one new revision. After an uncaught error what ran before it is kept by default (`on_error: "keep"`); `on_error: "rollback"` makes the call all or nothing; `on_error: "pause"` waits at the failed statement (`status: "waiting"`, `kind: "error"`, `error`, `failed_call`, a picture) with nothing saved, and `script {resume, answer}` continues with `{retry: true}` (re-run the statement) or `{skip: true}` (continue past it with undefined). `canvas.erase({ids})` or `canvas.erase({in: [x, y, w, h]})` deletes by id, group or rectangle. `canvas.components({...})` is available in both the `ts` and `rust` engines with the same ops and scope rules as the direct tool (see `components`); Boolean is `canvas.revise` in both. See `scripting.md` for the API and examples.
 
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required. The drawing, and the `revision` from the newest answer. A stale one is refused. |
-| `resume` | A waiting run's id (`r_...`), as its waiting answer gave it. Continues the program that paused at `crtalo.ask` with `answer`; it takes no `code`, `library`, `id` or time limit. See `scripting.md`, "Pause and ask". |
-| `answer` | With `resume`: the JSON the waiting `crtalo.ask` call returns. |
+| `resume` | A waiting run's id (`r_...`), as its waiting answer gave it. Continues the program that paused at `crtalo.ask` or `on_error: "pause"` with `answer`; it takes no `code`, `library`, `id` or time limit. See `scripting.md`, "Pause and ask". |
+| `answer` | With `resume`: the JSON the waiting `crtalo.ask` call returns, or `{retry: true}` / `{skip: true}` for a run waiting at an uncaught error. |
 | `workspace` | The id of a workspace (`crtalo.workspace.begin`) on this drawing, in place of `revision`: the run edits the workspace's copy, not the drawing, and nothing is saved until the workspace is committed. Not with `preview` or `apply_preview`. See `scripting.md`, "Workspaces". |
 | `code` | The program, JavaScript, at most 200,000 characters. |
-| `on_error` | `keep` (default) saves a consistent checkpoint when available; `rollback` makes a failed run all-or-nothing. |
+| `on_error` | `keep` (default) saves a consistent checkpoint when available; `rollback` makes a failed run all-or-nothing; `pause` waits at an uncaught error in a drawing, workspace or background run, and resuming with `{retry: true}` re-runs the failed statement or `{skip: true}` continues past it with undefined. |
 | `reset` | `true` starts a fresh session for this drawing. |
 | `clear` | A list naming saved pieces to clear with this run's checkpoint: `"memory"`, `"library"`, `"declarations"`. Code may be omitted for a clear-only call. A rolled-back run clears nothing; the answer echoes `clear` with `clear_persisted`. |
 | `library` | JavaScript helpers stored with the drawing and run when a session is built. `clear: ["library"]` drops them; an empty string is absent and changes nothing. |
@@ -842,7 +842,7 @@ The only tool the server lists. Runs a JavaScript program against one drawing, w
 
 Answer on success: `ok` true, `value`, `logs`, `calls`, `warnings` and `revision`. `engine` identifies `ts` or `rust`; `session: true` indicates a persistent TS session. Top-level declarations persist between TS calls for the same drawing. Both engines have `library` and JSON `memory`; see `scripting.md`. Every answer also carries `engine_info`: engine and API versions, `duration_ms` and `queue_ms`, call counts, `session_bytes`, `memory_bytes`, worker pid and peak RSS when a TS worker ran, `pictures_dropped`, and every budget. A run retains at most the latest six `canvas.look` pictures, dropping older ones as it goes.
 
-Answer on failure: `isError` true, `ok` false, and `error` with `kind` and `message`; `location` (`line`, `column`), `failed_call`, `warnings` and `caught_errors` (tool errors the program caught) are included when known. Each warning is tagged `when`: `"current"` when it still describes the saved drawing (success or `kept`), `"historical"` when the run rolled back. With `kept: true` the work before the error was saved; use the returned `revision`. With `rolled_back: true` nothing was saved and `revision` is unchanged.
+Answer on failure: `isError` true, `ok` false, and `error` with `kind` and `message`; `location` (`line`, `column`), `failed_call`, `warnings` and `caught_errors` (tool errors the program caught) are included when known. Each warning is tagged `when`: `"current"` when it still describes the saved drawing (success or `kept`), `"historical"` when the run rolled back. With `kept: true` the work before the error was saved; use the returned `revision`. With `rolled_back: true` nothing was saved and `revision` is unchanged. A service-level run includes `effects`: every outside-effect call that succeeded with its `{name, result}`. When a program fails after one of those, `rolled_back` is false and `say` tells you to reuse the results (drawing ids, paths) rather than repeating them. A read-only run never answers `kept: true`: it saved nothing, so it adds `saved: false` and reports `rolled_back: true`.
 
 A program cannot call `script` itself. The session and job actions (`canvas_open`, `export`, `wait`, `list`, `import_copy`, `open_in_editor`, `create_drawing`, `get_drawing`, `apply_preview`) are `crtalo.open`, `crtalo.export`, `crtalo.wait`, `crtalo.list`, `crtalo.import_copy`, `crtalo.open_in_editor`, `crtalo.create_drawing`, `crtalo.job` and `crtalo.preview.apply` in a service-level run; `finish` and `stamps` are callable inside a drawing program (`canvas.finish`, `canvas.stamps`). The workspace, background job and recipe functions are service-level too: `crtalo.workspace.begin`, `commit`, `discard`, `list` and `status`; `crtalo.jobs.script`, `cancel` and `list`; `crtalo.recipes.save`, `list`, `get`, `delete` and `run`. Those that change state are refused by name in a drawing run. A drawing open in a live window runs through that window's scoped runner instead (when scripting is enabled in the window process too): no sidecars are read or written, and `preview: true` / `apply_preview` on it are refused rather than delegated. A run that changes only the saved sidecars (library, memory or session) keeps the revision, so an edit based on it still applies; a preview made against the old sidecars is refused as changed.
 
@@ -860,3 +860,25 @@ Commits exactly the edit a preview returned, without running the tool or script 
 | `token` | Alias of `preview_token`. |
 | `discard` | `true` deletes the preview without applying it. |
 
+### `crtalo.help`
+
+Any run (drawing or service-level): `crtalo.help()` or `crtalo.help(name)`.
+
+Lists every function a program can call, or describes one function's arguments and example. Works in service-level runs as well as drawing runs; `canvas.help()` is the drawing-run spelling.
+
+| Argument | Meaning |
+|---|---|
+| name | Optional tool or function name, as text or `{tool}` / `{name}`: a canvas tool such as `shapes`, a toolkit function such as `applyFixes`, or a service function such as `crtalo.wait`. |
+
+### `crtalo.progress`
+
+Any run: `crtalo.progress({note, look})`.
+
+In a background script job it records the latest progress on the job record, which `crtalo.wait` and `crtalo.job` return. With `look: true` it also saves a PNG snapshot of the current draft, returned as an image content item by `wait` and `crtalo.job`. In a foreground run or a service-level run it is a no-op that answers `ok`.
+
+| Argument | Meaning |
+|---|---|
+| `note` | Short text describing the current step. |
+| `look` | `true` to snapshot the draft as the progress picture; default false. |
+
+Answer: `ok: true`, `progress: true` in a background job (`step`, `note`, `at`, `revision`, `look`, and `image` when a snapshot was saved), or `progress: false` as a no-op. `look_error` is included when the snapshot could not be rendered; the step is still recorded.

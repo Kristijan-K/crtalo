@@ -26579,7 +26579,9 @@ var SERVICES = [
   "recipes.run",
   "ask",
   "runs.list",
-  "merge.analyze"
+  "merge.analyze",
+  "help",
+  "progress"
 ];
 var isRunId = (v) => typeof v === "string" || typeof v === "number" && Number.isSafeInteger(v);
 var DEFAULT_TIMEOUT_MS = 20000;
@@ -26917,7 +26919,7 @@ function createEngine(io, log = () => {}) {
       throw new Error("script: the drawing is not reachable from here");
     run.calls += 1;
     const number = run.calls;
-    io.send(kind === "ask" ? { type: "ask", run: run.run, call: number, args } : { type: "call", run: run.run, call: number, tool, args });
+    io.send(kind === "ask" ? { type: "ask", run: run.run, call: number, args } : kind === "error_pause" ? { type: "error_pause", run: run.run, call: number, args } : { type: "call", run: run.run, call: number, tool, args });
     for (;; ) {
       const line = io.read();
       if (line === null)
@@ -26958,6 +26960,20 @@ function createEngine(io, log = () => {}) {
     pauseRequest(key);
     return new Promise(() => {});
   }, { type: "async", idempotent: true });
+  const errorPause = fn((args, host) => {
+    const key = host.key;
+    if (resumeAnswer !== null && resumeAnswer.key === key) {
+      const { answer } = resumeAnswer;
+      resumeAnswer = null;
+      return answer;
+    }
+    if (pauseRequest === null)
+      throw new Error("the error pause hook can only run inside a program");
+    const request = args[0] === undefined ? {} : args[0];
+    call("error_pause", request, "error_pause");
+    pauseRequest(key);
+    return new Promise(() => {});
+  }, { type: "async", idempotent: true });
   function globals() {
     const crtalo = serviceGlobals(call, sentServices ?? SERVICES, ask);
     if (sentScope === "service")
@@ -26966,6 +26982,7 @@ function createEngine(io, log = () => {}) {
       canvas: canvasGlobals(call, sentTools ?? TOOLS),
       crtalo,
       layout: layoutGlobals(call),
+      __crtalo_error_pause: errorPause,
       memory: memoryGlobal(() => {
         if (active === null)
           throw new Error("memory is unavailable");

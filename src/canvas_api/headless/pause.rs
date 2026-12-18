@@ -100,6 +100,30 @@ struct Parked {
     /// The latest final save that was refused (the run stays waiting): what it was refused for, and when.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_refusal: Option<Refusal>,
+    /// `ask` for `crtalo.ask`, `error` for `on_error: "pause"` (records written before this field are asks).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    wait_kind: String,
+    /// The error an error pause waits on: `{kind, message, location?}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    error: Option<Value>,
+    /// The failed tool call of an error pause, when there was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failed_call: Option<Value>,
+    /// Picture files of the waiting answer, beside this record (their names in the paused folder).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pictures: Vec<String>,
+    /// Whether the run was started with `on_error: "pause"`, kept for its resumes.
+    #[serde(default)]
+    error_pause: bool,
+}
+
+/// The waiting kind of a record written before waiting kinds existed.
+fn wait_kind(parked: &Parked) -> &str {
+    if parked.wait_kind.is_empty() {
+        "ask"
+    } else {
+        &parked.wait_kind
+    }
 }
 
 /// A refused final save, kept on the waiting run so the person can see why it did not finish.
@@ -287,6 +311,7 @@ pub(super) struct DrawingPause<'a> {
     pub(super) library: &'a Option<String>,
     pub(super) clear: &'a [String],
     pub(super) keep: bool,
+    pub(super) error_pause: bool,
     pub(super) timeout_ms: u64,
 }
 
@@ -380,8 +405,50 @@ fn remove_files(drawing: &Path, parked: &Parked) {
     if parked.kind == "drawing" {
         workspace::remove_files(drawing, &parked.workspace);
     }
+    for name in &parked.pictures {
+        let _ = std::fs::remove_file(folder_of(drawing).join(name));
+    }
     let _ = std::fs::remove_file(record_path(drawing, &parked.run));
     let _ = std::fs::remove_file(state_path(drawing, &parked.run));
+}
+
+/// Writes the waiting answer's pictures beside the paused record, returning their names.
+fn save_pictures(drawing: &Path, run: &str, pictures: &[Picture]) -> Result<Vec<String>, String> {
+    let mut names = Vec::new();
+    for (i, picture) in pictures.iter().enumerate() {
+        if picture.mime != "image/png" || picture.bytes.len() > 4_000_000 {
+            continue;
+        }
+        let name = format!("{run}.picture-{i}.png");
+        crate::persistence::atomic_write(&folder_of(drawing).join(&name), &picture.bytes)?;
+        names.push(name);
+    }
+    Ok(names)
+}
+
+/// Reads the pictures a paused run saved beside its record.
+fn read_pictures(drawing: &Path, parked: &Parked) -> Vec<Picture> {
+    parked
+        .pictures
+        .iter()
+        .filter_map(|name| {
+            let bytes =
+                crate::persistence::read_regular_bounded(&folder_of(drawing).join(name), 4_000_000)
+                    .ok()
+                    .flatten()?;
+            Some(Picture {
+                mime: "image/png",
+                bytes,
+            })
+        })
+        .collect()
+}
+
+/// The crop pictures of a waiting run, for `wait` on a paused background job.
+pub(super) fn job_pictures(drawing: &Path, run: &str) -> Vec<Picture> {
+    read(drawing, run)
+        .map(|parked| read_pictures(drawing, &parked))
+        .unwrap_or_default()
 }
 
 /// Drops every paused run that holds a workspace's draft (a discard of that workspace).
@@ -456,27 +523,56 @@ fn refuse_program(args: &Value) -> Result<(), Value> {
 /// The waiting answer: what the program asked, the crop pictures, and how to answer or cancel.
 fn waiting(parked: &Parked, pictures: Vec<Picture>) -> ToolResult {
     let ask = &parked.ask;
-    let mut value = json!({
-        "status": "waiting",
-        "run": parked.run,
-        "id": parked.drawing,
-        "question": ask["question"],
-        "findings": ask["findings"],
-        "options": ask["options"],
-        "crops": ask["crops_rendered"],
-        "crops_omitted": ask["crops_omitted"],
-        "crop_errors": ask["crop_errors"],
-        "revision": parked.revision,
-        "expires_at": parked.expires_at,
-        "ttl_minutes": parked.ttl_minutes,
-        "resumes": parked.resumes,
-        "active_ms": parked.active_ms,
-        "saved": false,
-        "say": format!(
-            "The run waits for an answer, and nothing is saved: its draft is held uncommitted. Look at the pictures and findings, then send script {{\"resume\": \"{}\", \"answer\": <JSON>}}; the answer is what await crtalo.ask(...) returns. script {{\"cancel\": \"{}\"}} discards it. It expires after {} minutes without a resume.",
-            parked.run, parked.run, parked.ttl_minutes
-        ),
-    });
+    let wait_kind = wait_kind(parked);
+    let mut value = if wait_kind == "error" {
+        let error = parked.error.clone().unwrap_or_else(|| json!({}));
+        let message = error["message"].as_str().unwrap_or("the script failed");
+        let mut value = json!({
+            "status": "waiting",
+            "kind": "error",
+            "run": parked.run,
+            "id": parked.drawing,
+            "error": error,
+            "failed_call": parked.failed_call,
+            "revision": parked.revision,
+            "expires_at": parked.expires_at,
+            "ttl_minutes": parked.ttl_minutes,
+            "resumes": parked.resumes,
+            "active_ms": parked.active_ms,
+            "saved": false,
+            "say": format!(
+                "The run waited at an uncaught error, and nothing is saved: its draft is held uncommitted. {message} Send script {{\"resume\": \"{}\", \"answer\": {{\"retry\": true}}}} to run the failed statement again, or {{\"skip\": true}} to continue past it with undefined; script {{\"cancel\": \"{}\"}} discards it. It expires after {} minutes without a resume.",
+                parked.run, parked.run, parked.ttl_minutes
+            ),
+        });
+        if let Some(failed) = &parked.failed_call {
+            value["failed_call"] = failed.clone();
+        }
+        value
+    } else {
+        json!({
+            "status": "waiting",
+            "kind": "ask",
+            "run": parked.run,
+            "id": parked.drawing,
+            "question": ask["question"],
+            "findings": ask["findings"],
+            "options": ask["options"],
+            "crops": ask["crops_rendered"],
+            "crops_omitted": ask["crops_omitted"],
+            "crop_errors": ask["crop_errors"],
+            "revision": parked.revision,
+            "expires_at": parked.expires_at,
+            "ttl_minutes": parked.ttl_minutes,
+            "resumes": parked.resumes,
+            "active_ms": parked.active_ms,
+            "saved": false,
+            "say": format!(
+                "The run waits for an answer, and nothing is saved: its draft is held uncommitted. Look at the pictures and findings, then send script {{\"resume\": \"{}\", \"answer\": <JSON>}}; the answer is what await crtalo.ask(...) returns. script {{\"cancel\": \"{}\"}} discards it. It expires after {} minutes without a resume.",
+                parked.run, parked.run, parked.ttl_minutes
+            ),
+        })
+    };
     if parked.kind == "workspace" {
         value["workspace"] = json!(parked.workspace);
     }
@@ -535,6 +631,8 @@ pub(super) fn park_drawing(
         memory: paused.memory.clone(),
         session: None,
         spec: pause.draft.spec.clone(),
+        looks: pause.draft.looks,
+        strokes_since_look: pause.draft.strokes_since_look,
         saves: 0,
         job: None,
     };
@@ -550,6 +648,7 @@ pub(super) fn park_drawing(
         run: Some(run.clone()),
         released: false,
     };
+    let pictures = save_pictures(drawing, &run, &paused.pictures).map_err(failure)?;
     let parked = Parked {
         run: run.clone(),
         drawing: id.to_owned(),
@@ -570,6 +669,11 @@ pub(super) fn park_drawing(
         base: Some(base_of(drawing, pause.saved).map_err(failure)?),
         restore: None,
         last_refusal: None,
+        wait_kind: paused.kind.clone(),
+        error: paused.error.clone(),
+        failed_call: paused.failed_call.clone(),
+        pictures,
+        error_pause: pause.error_pause || paused.error_pause,
     };
     workspace::write_json(
         &workspace::record_path(drawing, &workspace_id),
@@ -588,6 +692,9 @@ pub(super) fn park_drawing(
 }
 
 fn ttl_of(paused: &Paused) -> u64 {
+    if paused.kind == "error" {
+        return script_pause::DEFAULT_TTL_MINUTES;
+    }
     paused.ask["ttl_minutes"]
         .as_u64()
         .unwrap_or(script_pause::DEFAULT_TTL_MINUTES)
@@ -651,6 +758,8 @@ pub(super) fn park_workspace(
     record.own = own;
     record.memory = outcome.memory.clone();
     record.spec = open.draft.spec.clone();
+    record.looks = open.draft.looks;
+    record.strokes_since_look = open.draft.strokes_since_look;
     record.saves += 1;
     let ttl = ttl_of(paused);
     let expires_at = workspace::now() + ttl * 60;
@@ -667,6 +776,12 @@ pub(super) fn park_workspace(
         workspace::LEASE_LIMIT,
     )
     .map_err(failure)?;
+    if let Some(old) = &earlier {
+        for name in &old.pictures {
+            let _ = std::fs::remove_file(folder_of(&folder).join(name));
+        }
+    }
+    let pictures = save_pictures(&folder, &run, &paused.pictures).map_err(failure)?;
     let parked = Parked {
         run,
         drawing: open.drawing.clone(),
@@ -689,6 +804,11 @@ pub(super) fn park_workspace(
         base: None,
         restore: Some(restore),
         last_refusal: None,
+        wait_kind: paused.kind.clone(),
+        error: paused.error.clone(),
+        failed_call: paused.failed_call.clone(),
+        pictures,
+        error_pause: program.error_pause || paused.error_pause,
     };
     write_parked(&folder, &parked, &paused.state).map_err(failure)?;
     Ok(waiting(&parked, paused.pictures.clone()))
@@ -747,6 +867,15 @@ pub(super) fn resume_call(s: &Service, args: &Value, client: &str) -> Result<Val
                 "The script engine was updated since run {run} paused, so its saved state cannot be resumed. The paused run was cleaned up: run the script again."
             )));
         }
+        if wait_kind(&parked) == "error" {
+            let retry = parked_action(&answer, "retry");
+            let skip = parked_action(&answer, "skip");
+            if !retry && !skip {
+                return Err(failure(format!(
+                    "Run {run} waits at an error. Resume it with answer {{\"retry\": true}} to run the failed statement again, or {{\"skip\": true}} to continue past it with undefined."
+                )));
+            }
+        }
         let state = read_state(&folder, &run).map_err(failure)?;
         (parked, state)
     };
@@ -754,7 +883,8 @@ pub(super) fn resume_call(s: &Service, args: &Value, client: &str) -> Result<Val
     let (flag, _busy) = workspace::enter(&parked.workspace).map_err(failure)?;
     // The draft as it waits: refused by name when the drawing changed what it changed since the pause.
     let mut open = workspace::open_for_run(s, &drawing, &parked.workspace)?;
-    let program = workspace::resumed_program(parked.keep, parked.timeout_ms);
+    let error_pause = parked.error_pause || wait_kind(&parked) == "error";
+    let program = workspace::resumed_program(parked.keep, parked.timeout_ms, error_pause);
     let key = if parked.kind == "drawing" {
         drawing.clone()
     } else {
@@ -767,6 +897,7 @@ pub(super) fn resume_call(s: &Service, args: &Value, client: &str) -> Result<Val
         keep: parked.keep,
         spec: open.record.spec.clone(),
         pausable: true,
+        error_pause,
         resume: Some(Resume {
             state,
             call: parked.call.clone(),
@@ -812,6 +943,11 @@ pub(super) fn resume_call(s: &Service, args: &Value, client: &str) -> Result<Val
     Ok(done.to_mcp())
 }
 
+/// Whether a resume answer asks for `retry` or `skip` (a boolean flag, true).
+fn parked_action(answer: &Value, name: &str) -> bool {
+    answer.get(name).and_then(Value::as_bool) == Some(true)
+}
+
 /// A drawing run's later pause: its implicit workspace keeps the new draft and the run waits again.
 fn park_again_drawing(
     s: &Service,
@@ -840,6 +976,8 @@ fn park_again_drawing(
     record.own = own;
     record.memory = outcome.memory.clone();
     record.spec = open.draft.spec.clone();
+    record.looks = open.draft.looks;
+    record.strokes_since_look = open.draft.strokes_since_look;
     record.saves += 1;
     let mut lease = lease;
     lease.expires_at = expires_at;
@@ -855,6 +993,10 @@ fn park_again_drawing(
         workspace::LEASE_LIMIT,
     )
     .map_err(failure)?;
+    for name in &parked.pictures {
+        let _ = std::fs::remove_file(folder_of(&folder).join(name));
+    }
+    let pictures = save_pictures(&folder, &parked.run, &paused.pictures).map_err(failure)?;
     let next = Parked {
         ask: paused.ask.clone(),
         call: paused.call.clone(),
@@ -864,6 +1006,11 @@ fn park_again_drawing(
         resumes: outcome.resumes,
         active_ms: outcome.active_ms,
         calls: outcome.calls as u64,
+        wait_kind: paused.kind.clone(),
+        error: paused.error.clone(),
+        failed_call: paused.failed_call.clone(),
+        pictures,
+        error_pause: paused.error_pause,
         ..parked.clone()
     };
     write_parked(&folder, &next, &paused.state).map_err(failure)?;
@@ -1076,8 +1223,10 @@ pub(super) fn list(s: &Service, args: &Value) -> Result<Value, String> {
                 "id": parked.drawing,
                 "engine": script_pause::engine_of(&parked.engine),
                 "kind": parked.kind,
+                "wait_kind": wait_kind(&parked),
                 "workspace": if parked.kind == "workspace" { json!(parked.workspace) } else { Value::Null },
                 "question": parked.ask["question"],
+                "error": parked.error,
                 "created_at": parked.created_at,
                 "expires_at": parked.expires_at,
                 "resumes": parked.resumes,
@@ -1114,5 +1263,22 @@ pub(crate) mod testing {
     /// The saved state of a waiting run, for tests (it is the engine's bytes).
     pub(crate) fn state_of(drawing: &Path, run: &str) -> Option<Vec<u8>> {
         read_state(drawing, run).ok()
+    }
+
+    /// Gives a waiting run one picture file, as rendered crops would, and records it on the paused run.
+    pub(crate) fn give_picture(drawing: &Path, run: &str, bytes: Vec<u8>) {
+        if let Ok(mut parked) = read(drawing, run) {
+            let pictures = vec![Picture {
+                mime: "image/png",
+                bytes,
+            }];
+            if let Ok(names) = save_pictures(drawing, run, &pictures) {
+                for old in &parked.pictures {
+                    let _ = std::fs::remove_file(folder_of(drawing).join(old));
+                }
+                parked.pictures = names;
+                let _ = write_record(drawing, &parked);
+            }
+        }
     }
 }

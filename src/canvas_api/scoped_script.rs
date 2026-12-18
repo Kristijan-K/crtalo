@@ -360,6 +360,7 @@ impl ScopedScriptSession {
             // An editor or live run is never paused: the editor's own model answers its questions.
             pausable: false,
             resume: None,
+            error_pause: false,
         };
         let mut scoped = ScopedHost {
             inner: host,
@@ -691,6 +692,8 @@ impl Host for ScopedHost<'_> {
             "style" => super::script_service::style(args),
             "styles.list" => super::script_service::styles_list(args),
             "templates.list" => super::script_service::templates_list(args),
+            "help" => super::script_checks::help(args),
+            "progress" => Ok(json!({"ok": true, "progress": false})),
             other => Err(format!(
                 "crtalo.{other} is not available inside this scoped script. crtalo.skill, crtalo.style, crtalo.styles.list and crtalo.templates.list only read the skill, styles and templates; open, export, import and other service calls change things outside this draft and are refused in this run. Nothing was changed."
             )),

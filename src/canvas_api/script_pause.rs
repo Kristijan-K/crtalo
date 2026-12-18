@@ -27,6 +27,9 @@ const RUN_PREFIX: &str = "r_";
 /// Why a run that cannot pause refuses `crtalo.ask`.
 pub(crate) const REFUSED: &str = "crtalo.ask pauses a drawing run on a headless drawing: a script on it, a workspace run or a background run. It is refused in a service-level run, in an editor or open-window run, in a preview, in a run that names a stale revision, and where the drawing already holds the most paused runs (8).";
 
+/// Why a run refuses the error pause of `on_error: "pause"`.
+pub(crate) const ERROR_REFUSED: &str = "on_error pause waits at an uncaught error only in a drawing, workspace or background run that can pause; it is refused here.";
+
 /// A run's continuation: its saved state, the call that paused it, and what that call returns now.
 #[derive(Clone, Debug, Default)]
 pub struct Resume {
@@ -39,11 +42,19 @@ pub struct Resume {
 /// it held. `pictures` are the crops of the request, rendered when the run stopped.
 #[derive(Clone, Debug, Default)]
 pub struct Paused {
+    /// `ask` for `crtalo.ask`, `error` for an uncaught error under `on_error: "pause"`.
+    pub kind: String,
     pub state: Vec<u8>,
     pub call: String,
     pub ask: Value,
     pub memory: Map<String, Value>,
     pub pictures: Vec<Picture>,
+    /// The error when that is why the run waits (`{kind, message, location?}`).
+    pub error: Option<Value>,
+    /// The tool call that ended the run uncaught, when the error was a tool call's.
+    pub failed_call: Option<Value>,
+    /// Whether the run was started with `on_error: "pause"`, so later uncaught errors pause again after a resume.
+    pub error_pause: bool,
 }
 
 /// The request a program makes with `crtalo.ask(args)`, checked and bounded: a question (required), crops (as
@@ -86,6 +97,45 @@ pub(crate) fn decide(context: &Context, args: &Value) -> Result<Value, String> {
         return Err(REFUSED.into());
     }
     request(args)
+}
+
+/// The error object the hidden error hook sends: name, message and stack from the program's catch.
+pub(crate) fn decode_error(args: &Value) -> Value {
+    let name = args.get("name").and_then(Value::as_str).unwrap_or("Error");
+    let message = args
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("the script failed");
+    let stack = args.get("stack").and_then(Value::as_str).unwrap_or("");
+    let location = stack.find("<program>:").and_then(|at| {
+        let rest = &stack[at + "<program>:".len()..];
+        let line_end = rest.find(|c: char| !c.is_ascii_digit())?;
+        let line: u32 = rest[..line_end].parse().ok()?;
+        let rest = rest[line_end..].strip_prefix(':')?;
+        let col_end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        let column: u32 = rest[..col_end].parse().ok()?;
+        Some(json!({"line": line, "column": column}))
+    });
+    let text = if message.contains(name) {
+        message.to_owned()
+    } else {
+        format!("{name}: {message}")
+    };
+    let mut error = json!({"kind": "ExecutionFailure", "message": text});
+    if let Some(location) = location {
+        error["location"] = location;
+    }
+    error
+}
+
+/// Whether this run may pause on an uncaught error, and the error object it pauses with.
+pub(crate) fn decide_error(context: &Context, args: &Value) -> Result<Value, String> {
+    if !context.pausable || !context.error_pause {
+        return Err(ERROR_REFUSED.into());
+    }
+    Ok(decode_error(args))
 }
 
 /// The build a saved state was written by, as `engine:build`: the TypeScript engine's bundle (which carries its
@@ -163,9 +213,13 @@ pub(super) fn render_crops(
     pictures
 }
 
-/// The paused run the engine's `suspended` line describes, with the request its `ask` message carried.
-pub(super) fn paused_from(message: &Value, ask: Option<Value>) -> Result<Paused, String> {
-    let ask = ask.ok_or("the script engine paused a run without an ask")?;
+/// The paused run the engine's `suspended` line describes, with the request its `ask` or `error_pause` message
+/// carried (kind "ask" or "error").
+pub(super) fn paused_from(
+    message: &Value,
+    pending: Option<(String, Value)>,
+) -> Result<Paused, String> {
+    let (kind, body) = pending.ok_or("the script engine paused a run without an ask or error")?;
     let state = STANDARD
         .decode(message["state"].as_str().unwrap_or_default())
         .map_err(|_| "the script engine sent a saved state that is not base64".to_owned())?;
@@ -177,12 +231,17 @@ pub(super) fn paused_from(message: &Value, ask: Option<Value>) -> Result<Paused,
         Value::Object(map) => map.clone(),
         _ => Map::new(),
     };
+    let error = (kind == "error").then_some(body.clone());
     Ok(Paused {
+        kind,
         state,
         call,
-        ask,
+        ask: if error.is_some() { json!({}) } else { body },
         memory,
         pictures: Vec::new(),
+        error,
+        failed_call: None,
+        error_pause: false,
     })
 }
 

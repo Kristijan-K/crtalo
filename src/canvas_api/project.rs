@@ -84,9 +84,21 @@ pub fn check_folder(folder: &str, private: &[PathBuf]) -> Result<PathBuf, String
     if !path.is_absolute() {
         return Err(REFUSED_FOLDER.into());
     }
-    let canonical = fs::canonicalize(path).map_err(|_| REFUSED_FOLDER.to_string())?;
+    let canonical = fs::canonicalize(path).map_err(|_| {
+        if path.is_absolute() {
+            format!(
+                "folder {} does not exist or is not a folder: create it first (mkdir -p) or pass an existing folder",
+                path.display()
+            )
+        } else {
+            REFUSED_FOLDER.to_string()
+        }
+    })?;
     if !fs::metadata(&canonical).is_ok_and(|m| m.is_dir()) {
-        return Err(REFUSED_FOLDER.into());
+        return Err(format!(
+            "folder {} is not a folder: pass an existing folder",
+            path.display()
+        ));
     }
     if canonical.parent().is_none() {
         return Err("folder cannot be the filesystem root".into());

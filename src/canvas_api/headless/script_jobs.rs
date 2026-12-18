@@ -82,6 +82,8 @@ pub(super) struct Launch {
     pub(super) clear: Vec<String>,
     pub(super) reset: bool,
     pub(super) keep: bool,
+    /// `on_error: "pause"`: an uncaught error waits instead of ending the job.
+    pub(super) error_pause: bool,
     /// The run's time limit, in seconds (`max_seconds`).
     pub(super) seconds: u64,
     /// The drawing revision the run starts from; a save happens only while it still holds.
@@ -188,6 +190,7 @@ pub(super) fn start(
     );
     // A background run may ask the model and wait, like an interactive one (pause.rs).
     context.pausable = super::pause::has_room(&dir);
+    context.error_pause = launch.error_pause;
     let answer = json!({
         "id": id,
         "job": id,
@@ -211,7 +214,7 @@ pub(super) fn start(
                 host.files = true;
                 // The service functions answer here as in an interactive run (their refusals included).
                 let mut calls =
-                    service_calls::WithServices::for_drawing(&mut host, &state, &client, &id);
+                    service_calls::WithServices::for_background(&mut host, &state, &client, &id);
                 script::run_budgeted(&mut run, &launch.code, &context, &mut calls, &budget, slot)
             }));
             pause_before_finish(&id);
@@ -294,6 +297,7 @@ fn finish(
             library: &launch.library,
             clear: &launch.clear,
             keep: launch.keep,
+            error_pause: launch.error_pause,
             timeout_ms: launch.seconds * 1000,
         };
         match super::pause::park_drawing(s, id, &dir, pause, outcome) {
@@ -316,9 +320,12 @@ fn finish(
         return;
     }
     // A leased area is not written by a background run either (docs/next/script-workspaces.md section 3.2).
+    // Its draft is not thrown away: the work is kept as an unlocked workspace the agent can commit later.
     if let Some(message) = super::workspace::direct_refusal(&dir, &current.document, &run.document)
     {
-        return fail(s, id, &message);
+        return salvage_lease_refusal(
+            s, &mut job, id, &dir, &current, &run, saved, launch, outcome, &message,
+        );
     }
     let attempt = Attempt {
         id,
@@ -331,8 +338,24 @@ fn finish(
     };
     match save_run(s, &attempt, &mut job, &mut run, outcome) {
         Ok(answer) => {
-            job.status = if outcome.ok { "succeeded" } else { "failed" }.into();
-            job.stage = if outcome.ok { "complete" } else { "failed" }.into();
+            let cancelled = !outcome.ok
+                && outcome.error.as_ref().and_then(|e| e["kind"].as_str()) == Some("Cancelled");
+            job.status = if outcome.ok {
+                "succeeded"
+            } else if cancelled {
+                "cancelled"
+            } else {
+                "failed"
+            }
+            .into();
+            job.stage = if outcome.ok {
+                "complete"
+            } else if cancelled {
+                "cancelled"
+            } else {
+                "failed"
+            }
+            .into();
             job.error = (!outcome.ok).then(|| outcome_message(outcome));
             job.result = Some(answer.value);
             let _ = write_job(s, &job);
@@ -346,6 +369,95 @@ fn finish(
             fail(s, id, &message);
         }
     }
+}
+
+/// Keeps a background job's draft when a lease refuses its final save: writes it as an unlocked workspace
+/// (whole drawing) the agent can commit after freeing the conflicting area, and records that in the job result.
+#[allow(clippy::too_many_arguments)]
+fn salvage_lease_refusal(
+    s: &Service,
+    job: &mut Job,
+    id: &str,
+    dir: &Path,
+    current: &Draft,
+    run: &Draft,
+    saved: &script::Context,
+    launch: &Launch,
+    outcome: &script::ScriptOutcome,
+    message: &str,
+) {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let workspace = super::workspace::new_id(id);
+    let at = super::workspace::now();
+    let ttl = 30u64;
+    let clears_library = launch.clear.iter().any(|c| c == "library");
+    let library = if clears_library {
+        String::new()
+    } else {
+        launch
+            .library
+            .clone()
+            .unwrap_or_else(|| saved.library.clone())
+    };
+    let record = super::workspace::Record {
+        base_revision: current.revision,
+        base: (*current.document).clone(),
+        own: super::leases::changes_between(&current.document, &run.document),
+        library,
+        memory: outcome.memory.clone(),
+        session: outcome.session.as_ref().map(|bytes| STANDARD.encode(bytes)),
+        spec: run.spec.clone(),
+        looks: run.looks,
+        strokes_since_look: run.strokes_since_look,
+        saves: 1,
+        job: None,
+    };
+    let lease = super::leases::Lease {
+        workspace: workspace.clone(),
+        base_revision: current.revision,
+        area: super::leases::StoredArea::Whole,
+        locks: false,
+        ttl_minutes: ttl,
+        created_at: at,
+        expires_at: at + ttl * 60,
+        running: false,
+        run: None,
+        released: false,
+    };
+    let saved = super::workspace::write_json(
+        &super::workspace::record_path(dir, &workspace),
+        &record,
+        super::workspace::MAX_RECORD_BYTES,
+    )
+    .and_then(|()| {
+        super::workspace::write_json(
+            &super::workspace::lease_path(dir, &workspace),
+            &lease,
+            super::workspace::LEASE_LIMIT,
+        )
+    });
+    if let Err(error) = saved {
+        return fail(
+            s,
+            id,
+            &format!("{message} Its work could not be kept as a workspace: {error}"),
+        );
+    }
+    let say = format!(
+        "{message} The job's work was not discarded: it is kept in workspace {workspace}. Commit or discard the workspace holding the area, then apply this work with crtalo.workspace.commit({{workspace: \"{workspace}\"}}); discard it with crtalo.workspace.discard({{workspace: \"{workspace}\"}})."
+    );
+    job.status = "failed".into();
+    job.stage = "failed".into();
+    job.error = Some(say.clone());
+    job.result = Some(json!({
+        "ok": false,
+        "error": {"kind": "SaveRefused", "message": message},
+        "workspace": workspace,
+        "rescued_workspace": workspace,
+        "saved": "workspace",
+        "say": say,
+    }));
+    let _ = write_job(s, job);
 }
 
 /// The message an unsuccessful run failed with.

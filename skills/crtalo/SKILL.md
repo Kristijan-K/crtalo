@@ -20,7 +20,8 @@ Batch related work in one program: many shapes and arrows in one `canvas.shapes`
 return crtalo.open({title: 'Sleeping fox', brief: 'a sleeping fox on a rug', mode: 'draw', folder: '/abs/path/to/project'})
 
 // 2. Service-level run: read the default style, or the one the person names.
-return crtalo.style()
+// It answers {slug, name, markdown, ...}; read .markdown, it is an object, not a string.
+return crtalo.style().markdown
 
 // 3. Drawing run (id + latest revision): the silhouette, then look before any detail.
 canvas.draw({stage: 'contour', strokes: [/* one or two long strokes for the outline */]})
@@ -33,6 +34,17 @@ return canvas.finish({summary: 'Sleeping fox'})
 // 5. Service-level run: export, then give the absolute path from the answer.
 return crtalo.export({id, format: 'png', crop: 'page'})
 ```
+
+## Work loop
+
+- **Open in its own tiny service-level run.** Call `return crtalo.open({title, brief, mode, folder})` alone and keep the `id` and `revision` it returns. One outside effect per small run, return its result immediately, and never put fragile code after `crtalo.open` in the same run: if the program fails later, the drawing already exists and the failure's `effects` list its `id` (reuse it, do not open it again).
+- **One stage per drawing run, helpers kept in the session.** Each drawing call passes the latest `revision` and does one stage (contour, detail, colour, fixes). Declare reusable helpers once in the top-level session (or `library`); they persist between drawing runs on the default engine.
+- **Reflect at stage ends.** End a stage with `await crtalo.ask({question, crops: ['drawing']})` when you need a model/person decision from the picture; the run waits with the crop pictures and nothing saved, and `script {resume: run, answer}` continues it.
+- **Long work runs in the background.** Start it with `background: true` and `max_seconds`, record steps with `crtalo.progress({note, look: true})`, and poll with `crtalo.wait({id})` (the latest progress and look picture are in its answer). Cancel with `script {cancel: job}`; use `on_error: "keep"` when a stopped run should keep what it made.
+- **Pivot in a workspace.** Begin `crtalo.workspace.begin({id, region})` on a separate region, edit with `script {id, workspace, code}`, then `crtalo.workspace.commit({workspace})`; the drawing is untouched until commit.
+- **Retry an error without losing state.** Use `on_error: "pause"`: an uncaught error waits as `status: "waiting", kind: "error"` carrying the error, `failed_call`, location and a picture. Resume with `script {resume: run, answer: {retry: true}}` to re-run the failed statement, or `{skip: true}` to continue past it.
+- **Finish only when inspect is clean.** Run `canvas.inspect` (or read `canvas.finish`'s warnings) and fix every reported collision or clipped label before `canvas.finish`; accept a warning code only when you chose it on purpose.
+- **Read the style as an object.** `crtalo.style()` returns `{slug, name, markdown, ...}` (and `crtalo.style(slug)` the named one); read its `markdown` text. It is not a string.
 
 ### Reading a reference in parts
 
@@ -77,7 +89,7 @@ Styles are guidance: the look (line, colour, light, words, composition) comes fr
 ## The loop
 
 1. Open the drawing in a service-level run: `return crtalo.open({title, brief, mode, size, folder})`. Set `brief` to the person's request, so colours and words can be checked against it. Pass `folder` set to your working directory, as an absolute path, so the drawing is saved in that project. Keep the returned `id` and `revision`. `mode` is `draw` for a sketch in pen strokes, `diagram` for clean shapes and arrows, `annotate` for marks over a picture, `tidy` to clean up. Without `folder` the drawing stays in Crtalo's private folder, and the answer warns you.
-2. Read the style before the first drawing run: `return crtalo.style()`, the default style the person chose, or the style the person or prompt names, and follow it. The request wins where they differ. Skip this only for a service-level run that does not draw.
+2. Read the style before the first drawing run: `return crtalo.style().markdown` (or the style the person or prompt names: `crtalo.style('<slug>').markdown`), the default style the person chose, and follow it. The request wins where they differ. Skip this only for a service-level run that does not draw.
 3. Make changes in stages, one drawing run per stage. Each run passes `id` and the latest `revision`. Draw the big masses first, then the detail. Give every object its own `group` (or, for diagrams, its own id).
 4. `canvas.look` after the outline, and again before you finish. `canvas.inspect` gives measured problems; `canvas.look({crop})` checks details. For slides, start with `contact_sheet: true`, then check individual slides at export size. Correct issues with `canvas.revise`, then check again.
 5. End the drawing's program with `return canvas.finish({summary})`. Check `finished`, not just whether the call succeeded. In a headless run, resolve any blocking findings and finish again. In an editor or live run, `finish` is terminal: it ends the run as one undo step, and the drawing refuses further scripts, so resolve the findings before you call it. Only use `accept` for warning codes you deliberately keep, and explain why.

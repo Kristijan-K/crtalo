@@ -161,6 +161,7 @@ fn check_on_draft(engine: &str, op: &Operation) -> Result<(), String> {
             spec: None,
             pausable: false,
             resume: None,
+            error_pause: false,
         };
         script::run_in(draft, code, &context, host)
     };

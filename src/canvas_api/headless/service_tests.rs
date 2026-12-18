@@ -564,6 +564,133 @@ fn a_background_job_is_started_and_polled_from_a_service_level_script_alone() {
 }
 
 #[test]
+fn a_failed_service_run_reports_its_outside_effects_and_never_claims_they_rolled_back() {
+    let root = scratch("effects");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let folder = crate::test_folders::visible_root("effects-project")
+            .join(format!("{engine}-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&folder).unwrap();
+        let code = format!(
+            "const a = crtalo.open({{title: 'Effect A', folder: {}}}); const b = crtalo.open({{title: 'Effect B', folder: {}}}); return [a.id, b.id];",
+            json!(folder.to_str().unwrap()),
+            json!(folder.to_str().unwrap())
+        );
+        let (answer, error) = script(&s, json!({"code": code}));
+        assert!(!error && answer["ok"] == true, "{engine}: {answer}");
+        let effects = answer["effects"].as_array().expect("effects on success");
+        assert_eq!(effects.len(), 2, "{engine}: {answer}");
+        assert_eq!(effects[0]["name"], "open", "{engine}: {answer}");
+        let a = effects[0]["result"]["id"].as_str().unwrap().to_owned();
+        let b = effects[1]["result"]["id"].as_str().unwrap().to_owned();
+        assert!(
+            a.len() == 32 && b.len() == 32 && a != b,
+            "{engine}: {answer}"
+        );
+
+        let failed_code = format!(
+            "const s = crtalo.open({{title: 'Still here', folder: {}}}); null.x;",
+            json!(folder.to_str().unwrap())
+        );
+        let (failed, error) = script(&s, json!({"code": failed_code}));
+        assert!(error && failed["ok"] == false, "{engine}: {failed}");
+        assert_eq!(failed["rolled_back"], false, "{engine}: {failed}");
+        let effects = failed["effects"].as_array().expect("effects on failure");
+        assert_eq!(effects.len(), 1, "{engine}: {failed}");
+        assert_eq!(effects[0]["name"], "open", "{engine}: {failed}");
+        let id = effects[0]["result"]["id"].as_str().unwrap();
+        assert_eq!(id.len(), 32, "{engine}: {failed}");
+        let say = failed["say"].as_str().unwrap_or("");
+        assert!(
+            say.contains("already happened") && say.contains("Reuse"),
+            "{engine}: {failed}"
+        );
+        // The drawing really exists and is listed, so the agent can reuse it.
+        let listed = value_of(&s, "return crtalo.list({query: 'Still here'})");
+        assert!(listed.to_string().contains(id), "{engine}: {listed}");
+        let _ = fs::remove_dir_all(&folder);
+    });
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn help_progress_reference_hints_and_missing_open_folders_answer_clearly() {
+    let root = scratch("ergonomics");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        // crtalo.help works in a service-level run and describes drawing and crtalo functions.
+        let list = value_of(&s, "return crtalo.help()");
+        assert!(
+            list.as_array().is_some_and(|a| !a.is_empty()),
+            "{engine}: {list}"
+        );
+        let shapes = value_of(&s, "return crtalo.help('shapes')");
+        assert_eq!(shapes["name"], "shapes", "{engine}: {shapes}");
+        let wait = value_of(&s, "return crtalo.help('crtalo.wait')");
+        assert_eq!(wait["name"], "crtalo.wait", "{engine}: {wait}");
+        // progress is a no-op outside a background job, and still validates its shape.
+        let noop = value_of(&s, "return crtalo.progress({note: 'nope', look: false})");
+        assert_eq!(noop["ok"], true, "{engine}: {noop}");
+        assert_eq!(noop["progress"], false, "{engine}: {noop}");
+
+        for identifier in ["tools", "script", "canvas"] {
+            let (answer, _) = script(&s, json!({"code": format!("return {identifier}")}));
+            let message = answer["error"]["message"].as_str().unwrap_or("");
+            assert!(
+                message.contains("a program cannot call the script tool or tools.*; pass id and revision as tool arguments to run against a drawing; canvas.* exists only in a drawing run"),
+                "{engine} {identifier}: {answer}"
+            );
+        }
+
+        let missing = root.join("not-created-yet");
+        let (answer, _) = script(
+            &s,
+            json!({"code": format!("return crtalo.open({{title: 'Missing', folder: {}}})", json!(missing.to_str().unwrap()))}),
+        );
+        let message = answer["error"]["message"].as_str().unwrap_or("");
+        assert!(
+            message.contains("does not exist") && message.contains("create it first"),
+            "{engine}: {answer}"
+        );
+        assert!(
+            !missing.exists(),
+            "{engine}: nothing was created for a missing folder"
+        );
+    });
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_read_only_run_that_fails_says_nothing_was_kept() {
+    let root = scratch("read-only-fail");
+    let s = service_in(&root);
+    on_each_engine(|engine| {
+        let opened = value_of(&s, "return crtalo.open({title: 'ReadOnlyFail'})");
+        let id = opened["id"].as_str().unwrap().to_owned();
+        let first = opened["revision"].clone();
+        let (edited, error) = script(
+            &s,
+            json!({"id": id, "revision": first, "code": "canvas.shapes({shapes:[{id:'a', kind:'rect', at:[0,0], box:[50,40]}]}); return 1"}),
+        );
+        assert!(!error && edited["ok"] == true, "{engine}: {edited}");
+        let current = edited["revision"].clone();
+        let (failed, error) = script(
+            &s,
+            json!({"id": id, "revision": first, "code": "canvas.shapes({shapes:[{id:'b', kind:'rect', at:[60,60], box:[50,40]}]}); throw new Error('ro boom')", "on_error": "keep"}),
+        );
+        assert!(error && failed["ok"] == false, "{engine}: {failed}");
+        assert_eq!(failed["rolled_back"], true, "{engine}: {failed}");
+        assert_ne!(
+            failed["kept"], true,
+            "{engine}: a read-only run kept nothing: {failed}"
+        );
+        assert_eq!(failed["saved"], false, "{engine}: {failed}");
+        assert_eq!(failed["revision"], current, "{engine}: {failed}");
+    });
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn a_script_finish_applies_the_saved_checklist_gate_on_both_engines() {
     // canvas.finish inside a program is the same finish as the tool's: the checklist it saved
     // refuses it with spec_failed until the checks pass (finish_warnings in script_spec.rs).

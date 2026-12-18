@@ -565,7 +565,7 @@ fn jobs_script_starts_a_background_run_and_jobs_cancel_and_list_manage_it_on_bot
         let asked = value_of(&s, &format!("return crtalo.jobs.cancel({})", json!(id)));
         assert_eq!(asked["status"], "cancelling", "{engine}: {asked}");
         let done = finished_job(&s, &id);
-        assert_eq!(done["status"], "failed", "{engine}: {done}");
+        assert_eq!(done["status"], "cancelled", "{engine}: {done}");
         // The run kept what it drew before the cancel, so the drawing has moved on from the revision it opened at.
         let fresh = done["result"]["revision"].clone();
 
@@ -577,7 +577,7 @@ fn jobs_script_starts_a_background_run_and_jobs_cancel_and_list_manage_it_on_bot
             .iter()
             .find(|j| j["job"] == json!(id))
             .unwrap_or_else(|| panic!("{engine}: {all}"));
-        assert_eq!(entry["status"], "failed", "{engine}: {entry}");
+        assert_eq!(entry["status"], "cancelled", "{engine}: {entry}");
         assert_eq!(entry["ok"], false, "{engine}: {entry}");
 
         // A job id that names no drawing lists nothing; a listing takes only id.
@@ -982,17 +982,17 @@ fn jobs_list_shows_a_workspace_job_and_jobs_cancel_stops_it_as_script_cancel_doe
         let all = value_of(&s, "return crtalo.jobs.list()");
         assert!(entry_in(&all).is_some(), "{engine}: {all}");
 
-        // jobs.cancel stops it the way script {cancel} does, and it ends failed, having written only its copy.
+        // jobs.cancel stops it the way script {cancel} does, and it ends cancelled, having written only its copy.
         let asked = value_of(&s, &format!("return crtalo.jobs.cancel({})", json!(ws)));
         assert_eq!(asked["status"], "cancelling", "{engine}: {asked}");
         let done = finished_workspace_job(&s, &ws);
-        assert_eq!(done["status"], "failed", "{engine}: {done}");
+        assert_eq!(done["status"], "cancelled", "{engine}: {done}");
         let listed = value_of(
             &s,
             &format!("return crtalo.jobs.list({})", json!({"id": id})),
         );
         let entry = entry_in(&listed).unwrap_or_else(|| panic!("{engine}: {listed}"));
-        assert_eq!(entry["status"], "failed", "{engine}: {entry}");
+        assert_eq!(entry["status"], "cancelled", "{engine}: {entry}");
         assert_eq!(entry["ok"], false, "{engine}: {entry}");
 
         // Once it has ended, both routes refuse a cancel by name.

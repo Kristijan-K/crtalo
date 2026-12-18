@@ -73,6 +73,16 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Update previews surface upgrade actions.** Before installing an update, `Before updating` (or `Upgrade notes`) actions are lifted out of the notes into a prominent panel above the release notes, grouped by release and labelled with how many actions and skipped releases they cover. Long cumulative notes scroll separately, so restart, reload and migration steps are visible first. The post-update What's new page shows the same actions too.
 - **What's new in the command palette.** **What's new** opens Help straight on the What's new tab.
 
+#### Script loop, progress and inspection
+
+- **Service-level effects are never hidden.** A service-level run answers `effects`: every outside-effect call (open, export, workspace begin, …) that succeeded with its returned value. If the program fails after one, the answer says `rolled_back: false` and a `say` tells the agent to reuse those results (drawing ids, paths) instead of repeating them.
+- **`on_error: "pause"` waits on uncaught errors.** In drawing, workspace and background runs on both engines, an uncaught error turns into a waiting run (`status: "waiting"`, `kind: "error"`, `error`, `failed_call`, location, a picture) with nothing saved. `script {resume: run, answer: {retry: true}}` re-runs the failed statement, and `{skip: true}` continues past it with undefined; ttl, cancel and rebase rules match `crtalo.ask`.
+- **Background job progress.** `crtalo.progress({note, look})` records `{step, note, at, revision, look}` on a background job and, with `look: true`, saves a PNG snapshot; `crtalo.wait` and `crtalo.job` return it as an image content item. Foreground runs answer ok as a no-op.
+- **Paused background waits carry their pictures.** `crtalo.wait` (and the wait tool) on a job paused at `crtalo.ask` returns the question, options and crop pictures, like a direct waiting answer.
+- **`crtalo.help()` works in service-level runs**, alongside `canvas.help()` in drawing runs.
+- **New inspection checks.** `timeline_label_overlap`, `arrow_label_overlap`, `opposite_arrows`, `duplicate_arrows` and `callout_covers_label` report timeline label collisions, connector labels colliding with boxes, opposite arrows drawn on top of each other, and callout boxes/arrows over chart or timeline labels, in both `inspect` and `finish`.
+- **Skill work loop.** `SKILL.md` and `scripting.md` add a work loop and worked example for tiny service-level opens, one stage per drawing run, reflecting with `crtalo.ask({crops})`, background progress, workspace pivots, `on_error: "pause"`, clean inspect before finish, and treating `crtalo.style()` as an object.
+
 ### Changed
 
 - New, Open and recent drawings now leave the previous drawing open in the same window.
@@ -81,6 +91,11 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Fixed
 
+- **A background job's final save refused by a lease keeps its work.** A locked workspace can no longer begin while a background script job runs (it is refused naming the job, with wait/cancel steps); if a lease still refuses the job's save, the job's draft is kept in an unlocked workspace and its result names the workspace to commit or discard.
+- **Writes during a background job get the right message on the TypeScript engine**, naming the job instead of a stale revision; a read-only run that fails answers `rolled_back: true`/`saved: false` instead of `kept: true`.
+- **Cancelled jobs report `status: "cancelled"`**, keeping `kept`/`rolled_back` in the result.
+- **Ask crops and error-pause pictures count as a look**, and workspace records keep the look counters across a pause so a resumed run gets no stale `no_look` warning.
+- **ReferenceError hints and clear missing-folder errors.** A service-level program naming `tools`, `script` or `canvas` gets a hint to pass `id`/`revision` as tool arguments and use `canvas.*` only in a drawing run; `crtalo.open` with a missing folder says to create it first (`mkdir -p`) instead of a generic refusal.
 - **Style board Save & compile follows the background AI pass.** After the initial rules response the bar shows `Compiled (rules) · AI pass running…`, then `Compiled (AI)` or the AI pass error; results for a board you switched away from are ignored. The bar discloses that Save & compile sends the board to the AI agent and adds **Rules only** for a local rules-only compile that sends nothing.
 - **Command palette mode keys work while its search field has focus.** Find keeps Tab / Shift+Tab for its Find and Replace fields; from Commands, Shift+Tab reliably opens Styles and a second press Templates. The palette hints, shortcut reference, templates and styles docs match.
 - **Text no longer clips or overflows across menus, dialogs and panels.** Wrapped notes, labels, errors and long paths or tokens fit inside their cards; single-line inputs scroll horizontally; long labels truncate with an ellipsis before a keycap is cut. This covers Files, Export, command palette, chart, table, timeline, stamp, presentation, live connections, doc import, quick start, recovery, setup, lease, inline text, AI, automation and Help surfaces.
