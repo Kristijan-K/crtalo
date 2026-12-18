@@ -1,5 +1,5 @@
 //! Tests for template boards: empty state, creating a blank template board,
-//! saving via bar & Ctrl+S, pasting (Alt+I), opening a new drawing (Enter),
+//! saving via bar & Ctrl+S, pasting (Enter / Alt+I), opening a new drawing (Ctrl+Enter),
 //! editing (Alt+E), duplicating (Alt+D), deleting (Alt+Delete, including parked-tab refusal),
 //! and tab fit-on-open.
 use super::*;
@@ -140,9 +140,19 @@ fn save_template_board_and_ctrl_s_update_user_templates_and_bar_status() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn ctrl_enter() -> KeyEvent {
+    KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    }
+}
+
 #[test]
-fn enter_opens_new_drawing_and_alt_i_pastes_into_current_drawing() {
-    let dir = temp_dir("enter-and-alt-i");
+fn enter_pastes_ctrl_enter_opens_new_drawing_and_alt_i_pastes() {
+    let dir = temp_dir("enter-and-ctrl-enter");
     let mut s = state();
     s.template_dir = Some(dir.clone());
     s.fits_opened_drawings = true;
@@ -158,10 +168,20 @@ fn enter_opens_new_drawing_and_alt_i_pastes_into_current_drawing() {
     first_doc.elements.push(rect_at("existing", 0.0, 0.0));
     s.commit(first_doc);
 
-    // Enter starts a new untitled drawing from the selected template.
+    // Enter pastes the selected template into the current drawing.
     s.open_templates_mode();
-    assert_eq!(s.template_rows()[0].kind, TemplateRowKind::Template("starter".into()));
+    assert_eq!(
+        s.template_rows()[0].kind,
+        TemplateRowKind::Template("starter".into())
+    );
     assert!(press(&mut s, plain(Key::Enter)));
+    assert!(!s.palette_open());
+    assert_eq!(s.image_count(), 1);
+    assert_eq!(s.store.document.elements.len(), 2);
+
+    // Ctrl+Enter starts a new untitled drawing from the selected template.
+    s.open_templates_mode();
+    assert!(press(&mut s, ctrl_enter()));
     assert!(!s.palette_open());
     assert_eq!(s.image_count(), 2);
     assert_eq!(s.active_image(), 1);
@@ -173,7 +193,7 @@ fn enter_opens_new_drawing_and_alt_i_pastes_into_current_drawing() {
         "entered_image applies pending fit immediately when canvas_size is known"
     );
 
-    // Alt+I pastes the selected template into the current drawing.
+    // Alt+I still pastes the selected template into the current drawing as an alias.
     s.open_templates_mode();
     assert!(press(&mut s, alt('i')));
     assert!(!s.palette_open());
@@ -228,7 +248,7 @@ fn alt_e_alt_d_and_alt_delete_manage_templates_including_parked_tabs() {
             .status
             .as_deref()
             .unwrap_or("")
-            .contains("Press Alt+Delete again")
+            .contains("Alt+Delete again")
     );
     assert!(press(&mut s, alt_delete()));
     assert!(

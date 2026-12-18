@@ -115,13 +115,13 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 
 **Templates mode** (Ctrl+Shift+P, then Shift+Tab twice from Commands, or click the Templates tab)
 
-| Keys | Action |
+| Keys / Click | Action |
 |---|---|
-| Enter | Start a fresh untitled drawing from the selected template |
-| Alt+I | Paste the template into the current drawing at the pointer |
-| Alt+E | Edit the template's board |
+| Click / Enter / Alt+I | Paste the template into the current drawing at the pointer |
+| Ctrl+click / Ctrl+Enter | Start a fresh untitled drawing from the selected template |
+| Edit button / Alt+E | Edit the template's board |
 | Alt+D | Duplicate the template into a new one and open its board |
-| Alt+Delete | Delete a template (press twice) |
+| Delete button / Alt+Delete | Delete a template (click or press twice) |
 
 **Styles mode** (Ctrl+Shift+P, then Shift+Tab once from Commands, or click the Styles tab)
 

@@ -107,8 +107,8 @@ Reuse a saved drawing board as a template for new drawings or a paste.
 1. Open the palette with Ctrl+Shift+P; Shift+Tab once shows Styles and twice shows Templates (or click the Templates tab).
 2. Choose New template…, type a name up to 60 characters, and draw on the clean template board like any drawing.
 3. Click Save template or press Ctrl+S; the board saves directly with no compile step.
-4. In Templates mode, Enter starts a fresh untitled drawing from the template, and Alt+I pastes fresh copies at the pointer as one undo step.
-5. Alt+E opens the board to edit, Alt+D duplicates it, and Alt+Delete pressed twice deletes it; there are no built-in templates.
+4. In Templates mode, Click or Enter pastes fresh copies into the current drawing at the pointer as one undo step (Alt+I also pastes), and Ctrl+click or Ctrl+Enter starts a fresh untitled drawing from the template.
+5. Click Edit or press Alt+E to open the board, Alt+D duplicates it, and click Delete twice or press Alt+Delete twice to delete it; there are no built-in templates.
 6. Templates live in <data dir>/templates/<slug>/; a board over 16 MiB and symlinked files are refused, and agents use crtalo.templates.list/create/open/delete, crtalo.open({template}) and canvas.place({template}).
 
 **Keywords:** templates, template, template board, board, reusable, reuse, new template, paste template, Alt+I, Alt+E, Alt+D, Ctrl+Shift+P, Shift+Tab, CRTALO_TEMPLATE_DIR, 16 MiB, 60 characters

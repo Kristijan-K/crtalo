@@ -298,7 +298,7 @@ const TEMPLATES_GUIDE: &[Step] = &[
     },
     Step {
         title: "Insert it",
-        body: "Use Templates in the palette: Enter opens a new drawing, Alt+I pastes here.",
+        body: "Use Templates in the palette: Click or Enter pastes here, Ctrl+click or Ctrl+Enter opens a new drawing.",
         targets: &["file-menu-trigger"],
         requirement: Requirement::None,
     },

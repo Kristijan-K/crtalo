@@ -163,6 +163,40 @@ impl AppState {
         self.insert_user_template(slug);
     }
 
+    /// Pastes `slug` from the palette, refusing cleanly (keeping the palette open) on read-only drawings.
+    pub fn paste_template_from_palette(&mut self, slug: &str) {
+        if let Some(refusal) = crate::scene::read_only_refusal(&self.store.document) {
+            self.command_palette.status = Some(refusal);
+            return;
+        }
+        self.close_command_palette();
+        self.paste_template(slug);
+    }
+
+    /// Starts a fresh untitled drawing from `slug` and closes the palette.
+    pub fn new_drawing_from_template_in_palette(&mut self, slug: &str) {
+        self.close_command_palette();
+        self.new_drawing_from_template(slug);
+    }
+
+    /// `Ctrl+Enter` in Templates mode: opens a fresh untitled drawing from the selected template.
+    pub fn new_drawing_from_selected_template(&mut self) {
+        let Some(row) = self.selected_template_row() else {
+            return;
+        };
+        if let Some(reason) = &row.reason {
+            self.command_palette.status = Some(reason.clone());
+            return;
+        }
+        match &row.kind {
+            TemplateRowKind::New => self.arm_new_template_board(),
+            TemplateRowKind::Template(slug) => {
+                let slug = slug.clone();
+                self.new_drawing_from_template_in_palette(&slug);
+            }
+        }
+    }
+
     /// `Alt+I` in Templates mode: pastes the selected template into the current drawing.
     pub fn paste_selected_template(&mut self) {
         let Some(row) = self.selected_template_row() else {
@@ -177,14 +211,17 @@ impl AppState {
                 self.command_palette.status = Some("Pick a template first, then press Alt+I".into());
             }
             TemplateRowKind::Template(slug) => {
-                if let Some(refusal) = crate::scene::read_only_refusal(&self.store.document) {
-                    self.command_palette.status = Some(refusal);
-                    return;
-                }
                 let slug = slug.clone();
-                self.close_command_palette();
-                self.paste_template(&slug);
+                self.paste_template_from_palette(&slug);
             }
+        }
+    }
+
+    /// Opens the template board for `slug`, closing the palette first.
+    pub fn edit_template(&mut self, slug: &str) {
+        match self.user_template_board_path(slug) {
+            Ok(path) => self.open_template_board(path, "Opened the template board".into()),
+            Err(error) => self.command_palette.status = Some(error),
         }
     }
 
@@ -196,10 +233,7 @@ impl AppState {
         match &row.kind {
             TemplateRowKind::Template(slug) => {
                 let slug = slug.clone();
-                match self.user_template_board_path(&slug) {
-                    Ok(path) => self.open_template_board(path, "Opened the template board".into()),
-                    Err(error) => self.command_palette.status = Some(error),
-                }
+                self.edit_template(&slug);
             }
             TemplateRowKind::New => {
                 self.command_palette.status = Some("Pick a template first, then press Alt+E".into());
@@ -235,6 +269,41 @@ impl AppState {
         }
     }
 
+    /// Two-step delete for a saved template: arms on first call, deletes on second call.
+    pub fn delete_template(&mut self, slug: &str, title: &str) {
+        if self.command_palette.template_delete_armed.as_deref() != Some(slug) {
+            self.command_palette.template_delete_armed = Some(slug.to_owned());
+            self.command_palette.status = Some(format!(
+                "Click Delete again or press Alt+Delete again to delete {title}"
+            ));
+            return;
+        }
+        self.command_palette.template_delete_armed = None;
+        let open_in_tab = (0..self.image_count()).any(|i| {
+            self.image_path(i)
+                .and_then(|path| self.slug_of_user_board(path))
+                .as_deref()
+                == Some(slug)
+        });
+        if open_in_tab {
+            self.command_palette.status =
+                Some("Close this template's board first: it is open in this window".into());
+            return;
+        }
+        match self.delete_user_template(slug) {
+            Ok(()) => {
+                let len = self.template_rows().len();
+                if len == 0 {
+                    self.command_palette.selected = 0;
+                } else if self.command_palette.selected >= len {
+                    self.command_palette.selected = len - 1;
+                }
+                self.command_palette.status = Some(format!("Deleted “{title}”"));
+            }
+            Err(error) => self.command_palette.status = Some(error),
+        }
+    }
+
     /// `Alt+Delete` in Templates mode: confirms on first press, deletes template on second press.
     pub fn delete_selected_template(&mut self) {
         let Some(row) = self.selected_template_row() else {
@@ -248,30 +317,7 @@ impl AppState {
                 return;
             }
         };
-        if self.command_palette.template_delete_armed.as_deref() != Some(slug.as_str()) {
-            self.command_palette.template_delete_armed = Some(slug);
-            self.command_palette.status =
-                Some(format!("Press Alt+Delete again to delete {}", row.title));
-            return;
-        }
-        self.command_palette.template_delete_armed = None;
-        let open_in_tab = (0..self.image_count()).any(|i| {
-            self.image_path(i)
-                .and_then(|path| self.slug_of_user_board(path))
-                .as_deref()
-                == Some(slug.as_str())
-        });
-        if open_in_tab {
-            self.command_palette.status =
-                Some("Close this template's board first: it is open in this window".into());
-            return;
-        }
-        match self.delete_user_template(&slug) {
-            Ok(()) => {
-                self.command_palette.status = Some(format!("Deleted “{}”", row.title));
-            }
-            Err(error) => self.command_palette.status = Some(error),
-        }
+        self.delete_template(&slug, &row.title);
     }
 
     /// Palette commands for templates.
@@ -280,13 +326,15 @@ impl AppState {
             TemplateCommand::New => self.open_new_template_mode(),
             TemplateCommand::NewDrawing => {
                 self.open_templates_mode();
-                self.command_palette.status =
-                    Some("Pick a template, then press Enter to start a new drawing from it".into());
+                self.command_palette.status = Some(
+                    "Pick a template, then Ctrl+click or press Ctrl+Enter to start a new drawing from it"
+                        .into(),
+                );
             }
             TemplateCommand::Edit => {
                 self.open_templates_mode();
                 self.command_palette.status =
-                    Some("Pick a template, then press Alt+E to open its board".into());
+                    Some("Pick a template, then click Edit or press Alt+E to open its board".into());
             }
             TemplateCommand::Duplicate => {
                 if let Some((slug, _)) = self.template_bar.board.clone()
@@ -307,8 +355,10 @@ impl AppState {
             }
             TemplateCommand::Delete => {
                 self.open_templates_mode();
-                self.command_palette.status =
-                    Some("Pick a saved template, then press Alt+Delete twice to delete it".into());
+                self.command_palette.status = Some(
+                    "Pick a saved template, then click Delete twice or press Alt+Delete twice to delete it"
+                        .into(),
+                );
             }
         }
     }

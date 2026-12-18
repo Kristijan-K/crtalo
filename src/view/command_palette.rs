@@ -8,7 +8,9 @@ use crate::app::AppState;
 use crate::app::command_palette::PaletteMode;
 use crate::app::style_ui::StyleRowKind;
 use crate::shortcut_text::shortcut_label;
-use rune::{Color, El, TextEdit, col, el, row, text};
+use rune::{Color, Cursor, El, TextEdit, Tx, col, el, row, text};
+
+const DANGER: &str = "#d1443c";
 
 pub(super) fn palette(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let width = 640.0_f32.min((w - 24.0).max(280.0));
@@ -20,6 +22,11 @@ pub(super) fn palette(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .gap(p.sp(10.0).max(6.0))
         .role("dialog")
         .label("Command palette")
+        // Absorb clicks on non-interactive parts of the card so they don't fall through to
+        // palette-shade and dismiss the modal (e.g. clicking between Edit and Delete).
+        .on_press(|_: &mut AppState| {})
+        .preserve_focus_on_press(true)
+        .cursor(Cursor::Default)
         // Rune's focus traversal would otherwise take Tab and Shift+Tab while the search field
         // has focus, before on_key sees them: route palette keys in the preview phase so Find's
         // Tab field switch and the palette's mode switching always work.
@@ -93,7 +100,10 @@ pub(super) fn palette(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         PaletteMode::Commands => {
             "↑↓ navigate · Enter run · Shift+Tab opens Styles, again Templates · Tab opens Find · Esc close"
         }
-        PaletteMode::Templates | PaletteMode::Styles => {
+        PaletteMode::Templates => {
+            "↑↓ navigate · Enter paste · Ctrl+Enter new drawing · Tab / Shift+Tab switch mode · Esc close"
+        }
+        PaletteMode::Styles => {
             "↑↓ navigate · Enter run · Tab / Shift+Tab switch mode · Esc close"
         }
     };
@@ -120,17 +130,25 @@ fn field(
     key: &'static str,
     label: &'static str,
     placeholder: &'static str,
+    autofocus: bool,
     on_edit: fn(&mut AppState) -> &mut TextEdit,
+    on_change: Option<fn(&mut AppState, &mut Tx)>,
 ) -> El {
-    super::single_line_input(p, edit, key, label)
-        .autofocus()
+    let mut input = super::single_line_input(p, edit, key, label)
         .on_edit(on_edit)
         .placeholder(placeholder, p.muted)
         .grow(1.0)
         .h(38.0)
         .padding(8.0)
         .radius(8.0)
-        .fill(p.wash)
+        .fill(p.wash);
+    if autofocus {
+        input = input.autofocus();
+    }
+    if let Some(change) = on_change {
+        input = input.on_input_change(change);
+    }
+    input
 }
 
 fn list_max_h(h: f32, p: &Palette) -> f32 {
@@ -233,7 +251,9 @@ fn commands(s: &AppState, p: &Palette, h: f32) -> El {
             "palette-query",
             "Search commands",
             "Search every action…",
+            true,
             palette_query_edit,
+            Some(on_palette_query_change),
         ))
         .child(list_box(h, p, to - from, 34.0, body))
 }
@@ -334,7 +354,9 @@ fn find(s: &AppState, p: &Palette, h: f32) -> El {
                 "palette-find-query",
                 "Find",
                 "Text to find…",
-                palette_find_query_edit,
+                !s.command_palette.replace_focused,
+                palette_query_edit,
+                Some(on_palette_find_query_change),
             ),
         )
         .child(
@@ -344,7 +366,9 @@ fn find(s: &AppState, p: &Palette, h: f32) -> El {
                 "palette-find-replace",
                 "Replace with",
                 "Replace with…",
+                s.command_palette.replace_focused,
                 palette_replace_edit,
+                None,
             ),
         )
         .child(
@@ -414,6 +438,59 @@ fn find(s: &AppState, p: &Palette, h: f32) -> El {
         ))
 }
 
+fn danger(p: &Palette) -> Color {
+    rune::color::hex(DANGER).unwrap_or(p.accent)
+}
+
+fn template_row_button(
+    p: &Palette,
+    label: &str,
+    danger_hover: bool,
+    armed_danger: bool,
+) -> El {
+    let d = danger(p);
+    let (fill, edge, hover_fill, hover_edge, ink) = if armed_danger {
+        (
+            d.alpha(if p.dark { 0.28 } else { 0.14 }),
+            d.alpha(0.80),
+            d.alpha(if p.dark { 0.38 } else { 0.22 }),
+            d,
+            d,
+        )
+    } else if danger_hover {
+        (
+            p.wash.alpha(0.70),
+            p.border,
+            d.alpha(if p.dark { 0.22 } else { 0.10 }),
+            d.alpha(0.65),
+            p.ink,
+        )
+    } else {
+        (
+            p.wash.alpha(0.70),
+            p.border,
+            p.wash,
+            p.accent.alpha(0.55),
+            p.ink,
+        )
+    };
+    col()
+        .center()
+        .px(p.sp(8.0).max(6.0))
+        .py(p.sp(4.0).max(3.0))
+        .radius(p.sp(6.0).max(4.0))
+        .fill(fill)
+        .border(1.0, edge)
+        .hover_fill(hover_fill)
+        .hover_border(hover_edge)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
+        .preserve_focus_on_press(true)
+        .child(text(label.to_owned()).font(p.font_label()).color(ink))
+}
+
 fn templates(s: &AppState, p: &Palette, h: f32) -> El {
     use crate::app::command_palette::TemplateRowKind;
     let rows = s.template_rows();
@@ -435,7 +512,11 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
             TemplateRowKind::New => false,
         };
         let sub = if deleting {
-            format!("Press Alt+Delete again to delete {}", entry.title)
+            shortcut_label(&format!(
+                "Click Delete again or press Alt+Delete again to delete {}",
+                entry.title
+            ))
+            .into_owned()
         } else {
             entry.sub.clone()
         };
@@ -445,39 +526,92 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                 .color(if disabled { p.muted } else { p.ink })
                 .truncate(),
         );
+        let pick_kind = entry.kind.clone();
+        let pick = col()
+            .key(format!("palette-template-pick-{}", index))
+            .gap(1.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .pl(p.sp(10.0).max(7.0))
+            .pr(4.0)
+            .py(p.sp(8.0).max(5.0))
+            .cursor(Cursor::Pointer)
+            .role("menuitem")
+            .label(entry.title.clone())
+            .focusable(true)
+            .control_click_presses()
+            .child(name_line)
+            .child(small(p, sub).truncate())
+            .on_press_tx(move |s: &mut AppState, tx| {
+                s.command_palette.selected = index;
+                match &pick_kind {
+                    TemplateRowKind::New => s.arm_new_template_board(),
+                    TemplateRowKind::Template(slug) => {
+                        let mods = tx.mods();
+                        if mods.ctrl || mods.cmd {
+                            s.new_drawing_from_template_in_palette(slug);
+                        } else {
+                            s.paste_template_from_palette(slug);
+                        }
+                    }
+                }
+            });
         let mut line = row()
             .key(format!("palette-template-{}", index))
             .w_full()
             .items_center()
             .gap(8.0)
-            .px(p.sp(10.0).max(7.0))
-            .py(p.sp(8.0).max(5.0))
+            .pr(p.sp(8.0).max(6.0))
             .radius(7.0)
             .fill(if index == selected {
                 p.wash
             } else {
                 Color::TRANSPARENT
             })
-            .role("menuitem")
-            .label(entry.title.clone())
-            .focusable(true)
-            .child(
-                col()
-                    .gap(1.0)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .child(name_line)
-                    .child(small(p, sub).truncate()),
-            );
+            .hover_fill(if index == selected {
+                p.wash
+            } else {
+                p.wash.alpha(0.45)
+            })
+            .child(pick);
         if let Some(reason) = &entry.reason {
             line = line.child(small(p, reason.clone()).truncate());
-        } else if index == selected && entry.kind != TemplateRowKind::New {
-            line = line.child(small(p, "Enter new drawing"));
+        } else if let TemplateRowKind::Template(slug) = &entry.kind {
+            let edit_slug = slug.clone();
+            let delete_slug = slug.clone();
+            let delete_title = entry.title.clone();
+            let actions = row()
+                .items_center()
+                .gap(6.0)
+                .child(
+                    template_row_button(p, "Edit", false, false)
+                        .key(format!("palette-template-edit-{slug}"))
+                        .help(&*shortcut_label("Edit template board (Alt+E)"))
+                        .on_press(move |s: &mut AppState| {
+                            s.command_palette.selected = index;
+                            s.edit_template(&edit_slug);
+                        }),
+                )
+                .child(
+                    template_row_button(
+                        p,
+                        if deleting { "Delete?" } else { "Delete" },
+                        true,
+                        deleting,
+                    )
+                    .key(format!("palette-template-delete-{slug}"))
+                    .help(&*shortcut_label(if deleting {
+                        "Click again to permanently delete this template"
+                    } else {
+                        "Delete template (click twice or Alt+Delete twice)"
+                    }))
+                    .on_press(move |s: &mut AppState| {
+                        s.command_palette.selected = index;
+                        s.delete_template(&delete_slug, &delete_title);
+                    }),
+                );
+            line = line.child(actions);
         }
-        line = line.on_press_tx(move |s: &mut AppState, tx| {
-            s.command_palette.selected = index;
-            s.execute_selected(tx);
-        });
         body = body.child(line);
     }
     let mut out = col()
@@ -486,18 +620,20 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
         .child(title(p, "Templates"))
         .child(super::muted_wrap(
             p,
-            "Templates are reusable canvases. Enter starts a new drawing; Alt+I pastes into the current one; Alt+E edits the board.",
-        ))
-        .child(
-            field(
-                p,
-                &s.command_palette.query,
-                "palette-template-query",
-                "Search templates",
-                "Search templates…",
-                palette_query_edit,
+            &*shortcut_label(
+                "Templates are reusable canvases. Click or press Enter to paste here; Ctrl+click or Ctrl+Enter starts a new drawing.",
             ),
-        );
+        ))
+        .child(field(
+            p,
+            &s.command_palette.query,
+            "palette-template-query",
+            "Search templates",
+            "Search templates…",
+            !s.command_palette.template_naming,
+            palette_query_edit,
+            Some(on_palette_query_change),
+        ));
     if s.command_palette.template_naming {
         out = out
             .child(super::muted_wrap(
@@ -516,7 +652,9 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
                         "palette-template-name",
                         "Template name",
                         "Template name…",
+                        true,
                         palette_template_name_edit,
+                        None,
                     ))
                     .child(
                         button(p, "Create template", true)
@@ -527,7 +665,9 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
     }
     out = out.child(super::muted_wrap(
         p,
-        "Enter new drawing · Alt+I paste · Alt+E edit board · Alt+D duplicate · Alt+Delete twice to delete",
+        &*shortcut_label(
+            "Click / Enter paste · Ctrl+click / Ctrl+Enter new drawing · Alt+E edit · Alt+D duplicate · Alt+Delete twice to delete",
+        ),
     ));
     out.child(list_box(h, p, to - from, 52.0, body).key("palette-templates-list"))
 }
@@ -609,7 +749,9 @@ fn styles(s: &AppState, p: &Palette, h: f32) -> El {
             "palette-style-query",
             "Search styles",
             "Search styles…",
+            !s.command_palette.style_naming,
             palette_query_edit,
+            Some(on_palette_query_change),
         ));
     if s.command_palette.style_naming {
         out = out
@@ -629,7 +771,9 @@ fn styles(s: &AppState, p: &Palette, h: f32) -> El {
                         "palette-style-name",
                         "Style name",
                         "Style name…",
+                        true,
                         palette_style_name_edit,
+                        None,
                     ))
                     .child(
                         button(p, "Create style", true)
@@ -650,14 +794,16 @@ fn palette_style_name_edit(s: &mut AppState) -> &mut TextEdit {
 }
 
 fn palette_query_edit(s: &mut AppState) -> &mut TextEdit {
-    s.command_palette.selected = 0;
     &mut s.command_palette.query
 }
 
-fn palette_find_query_edit(s: &mut AppState) -> &mut TextEdit {
+fn on_palette_query_change(s: &mut AppState, _tx: &mut Tx) {
+    s.command_palette.selected = 0;
+}
+
+fn on_palette_find_query_change(s: &mut AppState, _tx: &mut Tx) {
     s.command_palette.current_hit = 0;
     s.refresh_find_hits();
-    &mut s.command_palette.query
 }
 
 fn palette_replace_edit(s: &mut AppState) -> &mut TextEdit {
@@ -1138,6 +1284,233 @@ mod tests {
             rt.state.command_palette.recent_templates[0].key, "mine",
             "using it again moves it first"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn make_template_dir(tag: &str, names: &[(&str, usize)]) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "crtalo-pal-tpl-{tag}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, count) in names {
+            let mut doc = crate::scene::Document::default();
+            for i in 0..*count {
+                let mut r = rect_at(&format!("r-{i}"), i as f32 * 40.0, 0.0);
+                r.label = Some(format!("{name}-{i}"));
+                doc.elements.push(r);
+            }
+            crate::templates::create_from_document_in(&dir, name, doc, None).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn templates_arrow_navigation_advances_past_second_and_typing_resets_selection() {
+        let dir = make_template_dir(
+            "arrows",
+            &[("Alpha", 1), ("Beta", 2), ("Gamma", 3), ("Delta", 4)],
+        );
+        let mut s = state();
+        s.template_dir = Some(dir.clone());
+        let mut rt = rt_sized(s, 1400.0, 900.0);
+        rt.update(|s, _| s.open_templates_mode());
+        rt.frame(0.02);
+
+        // Five rows total: 4 templates (alphabetical: Alpha, Beta, Delta, Gamma) + New template….
+        assert_eq!(rt.state.template_rows().len(), 5);
+        assert_eq!(rt.state.command_palette.selected, 0);
+
+        let down = KeyEvent {
+            key: Key::Down,
+            mods: Mods::default(),
+        };
+        let up = KeyEvent {
+            key: Key::Up,
+            mods: Mods::default(),
+        };
+        for expected in 1..=4 {
+            send_key(&mut rt, down.clone());
+            assert_eq!(
+                rt.state.command_palette.selected, expected,
+                "Down reaches row {expected} while search field has focus"
+            );
+        }
+        // Moving back up lands on row 3 (Gamma), then row 2 (Delta).
+        send_key(&mut rt, up.clone());
+        assert_eq!(rt.state.command_palette.selected, 3);
+        send_key(&mut rt, up);
+        assert_eq!(rt.state.command_palette.selected, 2);
+
+        // Pressing Enter acts on the highlighted row (Delta, 4 elements), not row 0.
+        send_key(
+            &mut rt,
+            KeyEvent {
+                key: Key::Enter,
+                mods: Mods::default(),
+            },
+        );
+        assert!(!rt.state.palette_open());
+        assert_eq!(
+            rt.state.store.document.elements.len(),
+            4,
+            "Enter pasted Delta (4 elements), not Alpha (1 element)"
+        );
+
+        // Reopen, move down to index 2, then type a letter: typing resets selected to 0.
+        rt.update(|s, _| s.open_templates_mode());
+        rt.frame(0.02);
+        send_key(&mut rt, down.clone());
+        send_key(&mut rt, down.clone());
+        assert_eq!(rt.state.command_palette.selected, 2);
+        send_key(
+            &mut rt,
+            KeyEvent {
+                key: Key::Text("g".into()),
+                mods: Mods::default(),
+            },
+        );
+        assert_eq!(
+            rt.state.command_palette.selected, 0,
+            "editing the query resets selection to the first match"
+        );
+
+        // Commands mode also advances past the second row while its search field is focused.
+        rt.update(|s, _| s.open_command_palette());
+        rt.frame(0.02);
+        for expected in 1..=3 {
+            send_key(&mut rt, down.clone());
+            assert_eq!(
+                rt.state.command_palette.selected, expected,
+                "Commands mode Down reaches row {expected}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn templates_click_pastes_ctrl_click_opens_new_drawing_and_buttons_edit_or_delete() {
+        let dir = make_template_dir("mouse", &[("Alpha", 1), ("Beta", 2), ("Gamma", 3)]);
+        let mut s = state();
+        s.template_dir = Some(dir.clone());
+        s.canvas_size = [1200.0, 800.0];
+        let mut existing = s.store.document.clone();
+        existing.elements.push(rect_at("seed", 0.0, 0.0));
+        s.commit(existing);
+
+        let mut rt = rt_sized(s, 1400.0, 900.0);
+        rt.update(|s, _| s.open_templates_mode());
+        rt.frame(0.02);
+
+        // Saved templates show Edit and Delete buttons; New template… does not.
+        assert!(has(&rt, "palette-template-edit-alpha"));
+        assert!(has(&rt, "palette-template-delete-alpha"));
+        assert!(has(&rt, "palette-template-edit-beta"));
+        assert!(has(&rt, "palette-template-delete-beta"));
+        assert!(has(&rt, "palette-template-pick-3"));
+        assert!(!has(&rt, "palette-template-edit-new"));
+
+        // Clicking the gap between Edit and Delete does not paste or close the palette.
+        let edit_r = rect_of(&rt, "palette-template-edit-alpha");
+        let del_r = rect_of(&rt, "palette-template-delete-alpha");
+        let gap_x = (edit_r[0] + edit_r[2] + del_r[0]) * 0.5;
+        let gap_y = edit_r[1] + edit_r[3] * 0.5;
+        rt.pointer_down(gap_x, gap_y);
+        rt.pointer_up(gap_x, gap_y);
+        rt.frame(0.02);
+        assert!(
+            rt.state.palette_open(),
+            "clicking gap between Edit and Delete leaves palette open"
+        );
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+
+        // Plain mouse click on Beta pastes Beta's 2 elements into the current drawing.
+        click(&mut rt, "palette-template-pick-1");
+        assert!(!rt.state.palette_open());
+        assert_eq!(rt.state.image_count(), 1);
+        assert_eq!(
+            rt.state.store.document.elements.len(),
+            3,
+            "seed (1) + pasted Beta (2)"
+        );
+
+        // Ctrl+click on Gamma opens a fresh untitled drawing with Gamma's 3 elements.
+        rt.update(|s, _| s.open_templates_mode());
+        rt.frame(0.02);
+        let ctrl = Mods {
+            ctrl: true,
+            ..Mods::default()
+        };
+        rt.physical_input(rune::PhysicalInput::Modifiers(ctrl));
+        click(&mut rt, "palette-template-pick-2");
+        rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+        rt.frame(0.02);
+        assert!(!rt.state.palette_open());
+        assert_eq!(rt.state.image_count(), 2, "opened a new drawing tab");
+        assert!(rt.state.file.is_none(), "new drawing is untitled");
+        assert_eq!(rt.state.store.document.elements.len(), 3);
+
+        // Clicking Edit on Beta (while row 0 is selected) opens Beta's template board directly.
+        rt.update(|s, _| s.open_templates_mode());
+        rt.frame(0.02);
+        assert_eq!(rt.state.command_palette.selected, 0);
+        click(&mut rt, "palette-template-edit-beta");
+        assert!(!rt.state.palette_open());
+        rt.update(|s, _| {
+            s.poll_template_board();
+        });
+        assert_eq!(
+            rt.state.template_bar.board,
+            Some(("beta".into(), "Beta".into())),
+            "Edit opened Beta's board"
+        );
+
+        // Clicking Delete twice on Gamma (not open in any tab) arms then deletes it.
+        rt.update(|s, _| s.open_templates_mode());
+        rt.frame(0.02);
+        click(&mut rt, "palette-template-delete-gamma");
+        assert!(rt.state.palette_open());
+        assert_eq!(
+            rt.state.command_palette.template_delete_armed.as_deref(),
+            Some("gamma")
+        );
+        assert_eq!(rt.state.user_templates.len(), 3);
+        click(&mut rt, "palette-template-delete-gamma");
+        assert!(rt.state.palette_open());
+        assert_eq!(rt.state.user_templates.len(), 2);
+        assert!(!has(&rt, "palette-template-delete-gamma"));
+
+        // Clicking Delete twice on Beta (currently open in a tab) refuses safely.
+        click(&mut rt, "palette-template-delete-beta");
+        click(&mut rt, "palette-template-delete-beta");
+        assert_eq!(rt.state.user_templates.len(), 2);
+        assert!(
+            rt.state
+                .command_palette
+                .status
+                .as_deref()
+                .unwrap_or("")
+                .contains("open in this window")
+        );
+
+        // Arrow navigation still works right after clicking Delete.
+        let down = KeyEvent {
+            key: Key::Down,
+            mods: Mods::default(),
+        };
+        rt.update(|s, _| s.command_palette.selected = 0);
+        rt.frame(0.02);
+        send_key(&mut rt, down.clone());
+        send_key(&mut rt, down);
+        assert_eq!(rt.state.command_palette.selected, 2);
+
+        // Clicking outside the dialog card on the shade still closes the palette.
+        rt.pointer_down(4.0, 4.0);
+        rt.pointer_up(4.0, 4.0);
+        rt.frame(0.02);
+        assert!(!rt.state.palette_open());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -85,11 +85,11 @@ the drawing — it never writes it.
 
 Templates mode lists your saved templates by name, mirroring Styles mode (there are no built-in templates). Open it with Ctrl+Shift+P then **Shift+Tab** twice from Commands (or click the Templates tab, or run **New template…**). See [Templates](templates.md).
 
-- **Enter** opens a fresh untitled drawing pre-populated from the selected template.
-- **Alt+I** pastes fresh copies of the template's elements with new ids, groups, parents and bindings into the current drawing at the pointer, selected, as one undo step; the template itself never changes.
-- **Alt+E** opens the template's board directly in a tab with a bottom **Template board** bar and **Save template** (no compile step).
+- **Click** or **Enter** (or **Alt+I**) pastes fresh copies of the template's elements with new ids, groups, parents and bindings into the current drawing at the pointer, selected, as one undo step; the template itself never changes.
+- **Ctrl+click** or **Ctrl+Enter** opens a fresh untitled drawing pre-populated from the selected template.
+- **Edit** (or **Alt+E**) opens the template's board directly in a tab with a bottom **Template board** bar and **Save template** (no compile step).
 - **Alt+D** duplicates the template into a new template and opens its board.
-- **Alt+Delete** (twice) deletes a template.
+- **Delete** (twice) or **Alt+Delete** (twice) deletes a template.
 - **New template…** creates a clean template board and opens it for editing.
 
 Templates live in `<data dir>/templates/<slug>/` (`CRTALO_TEMPLATE_DIR` overrides the folder), right beside `<data dir>/styles/<slug>/`, each with `board.rune-canvas.json` and `meta.json` (legacy flat `<slug>.rune-canvas.json` files are also read). Because they are plain `.rune-canvas.json` files they can be edited, copied between machines, or deleted by hand.

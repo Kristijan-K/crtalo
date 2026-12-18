@@ -782,8 +782,7 @@ impl AppState {
                     }
                     TemplateRowKind::Template(slug) => {
                         let slug = slug.clone();
-                        self.close_command_palette();
-                        self.new_drawing_from_template(&slug);
+                        self.paste_template_from_palette(&slug);
                     }
                 }
             }
@@ -834,6 +833,8 @@ impl AppState {
             PaletteMode::Styles => self.style_rows().len(),
             _ => self.palette_rows().len(),
         };
+        self.clamp_selected(len);
+        let cmd = ev.mods.cmd || ev.mods.ctrl;
         match &ev.key {
             Key::Up => {
                 self.command_palette.selected = self.command_palette.selected.saturating_sub(1);
@@ -874,6 +875,11 @@ impl AppState {
                     && self.command_palette.template_name.focused
                 {
                     self.confirm_new_template_board();
+                } else if self.command_palette.mode == PaletteMode::Templates
+                    && cmd
+                    && !ev.mods.alt
+                {
+                    self.new_drawing_from_selected_template();
                 } else {
                     self.execute_selected(tx);
                 }

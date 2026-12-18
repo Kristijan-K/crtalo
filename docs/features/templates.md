@@ -17,13 +17,13 @@ A template board is a normal drawing. You can undo, redo, zoom and edit it like 
 
 Open Templates mode (**Ctrl+Shift+P**, then **Shift+Tab** twice from Commands, or click the **Templates** tab) and pick a template:
 
-| Keys | Does |
+| Keys / Click | Does |
 |---|---|
-| `Enter` | Starts a fresh untitled drawing pre-populated from the template (the template itself stays untouched) |
-| `Alt+I` | Pastes the template's elements into the current drawing at the pointer, with new ids, groups, parents and bindings, as one undo step |
-| `Alt+E` | Opens the template's board in a tab so you can edit it directly |
+| `Click` / `Enter` / `Alt+I` | Pastes the template's elements into the current drawing at the pointer, with new ids, groups, parents and bindings, as one undo step |
+| `Ctrl+click` / `Ctrl+Enter` | Starts a fresh untitled drawing pre-populated from the template (the template itself stays untouched) |
+| `Edit` button / `Alt+E` | Opens the template's board in a tab so you can edit it directly |
 | `Alt+D` | Duplicates the template into a new template and opens its board |
-| `Alt+Delete` | Deletes the template. The first press asks for a second press to confirm |
+| `Delete` button / `Alt+Delete` | Deletes the template. The first click/press asks for a second one to confirm |
 
 The same actions are also available as palette commands (**New template…**, **Edit template board**, **Duplicate template**, **Delete template**).
 
