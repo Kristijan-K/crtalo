@@ -1290,6 +1290,11 @@ impl AppState {
         self.guide_tick();
         committed
     }
+
+    /// Close the global error banner. New errors replace it, and it stays until dismissed.
+    pub fn dismiss_error(&mut self) {
+        self.error = None;
+    }
 }
 
 /// How far before a segment's first frame the clock may read and still be before it. A frame is

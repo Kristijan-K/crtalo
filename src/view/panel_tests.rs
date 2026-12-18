@@ -4526,3 +4526,26 @@ fn modals_banners_and_popovers_keep_text_inside_cards() {
         );
     }
 }
+
+#[test]
+fn the_error_banner_has_a_close_button_that_dismisses_it() {
+    let long = "Cannot discover OpenCode models: Cannot run opencode: No such file or directory (os error 2)";
+    for (w, h) in [(420.0, 350.0), (1200.0, 800.0)] {
+        let mut s = state();
+        s.error = Some(long.into());
+        let mut rt = rt_sized(s, w, h);
+        let banner = rect_of(&rt, "error-banner");
+        let close = rect_of(&rt, "error-close");
+        assert!(
+            inside(close, banner),
+            "{w}x{h}: close {close:?} outside banner {banner:?}"
+        );
+        assert!(
+            inside(banner, [0.0, 0.0, w, h]),
+            "{w}x{h}: banner {banner:?} outside window"
+        );
+        click(&mut rt, "error-close");
+        assert!(rt.state.error.is_none(), "{w}x{h}: the error is dismissed");
+        assert!(!has(&rt, "error-banner"), "{w}x{h}: the banner is gone");
+    }
+}
