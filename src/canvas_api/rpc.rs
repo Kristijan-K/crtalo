@@ -137,18 +137,24 @@ mod tests {
             uris.contains(&GUIDE) && uris.contains(&"crtalo://skill/SKILL.md"),
             "{uris:?}"
         );
+        assert!(uris.contains(&"crtalo://skill/function-reference.md"));
+        assert!(!uris.contains(&"crtalo://skill/tools.md"));
         let read = ask(
+            Profile::Headless,
+            "resources/read",
+            json!({"uri":"crtalo://skill/function-reference.md"}),
+        );
+        assert_eq!(read["result"]["contents"][0]["mimeType"], "text/markdown");
+        let text = read["result"]["contents"][0]["text"].as_str().unwrap();
+        assert!(text.contains("### `canvas.draw`"), "{text:.300}");
+        assert!(text.contains("### `crtalo.open`"), "{text:.300}");
+        // The old resource URI still reads the same file under its canonical name.
+        let legacy = ask(
             Profile::Headless,
             "resources/read",
             json!({"uri":"crtalo://skill/tools.md"}),
         );
-        assert_eq!(read["result"]["contents"][0]["mimeType"], "text/markdown");
-        assert!(
-            read["result"]["contents"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("### `draw`")
-        );
+        assert_eq!(legacy["result"]["contents"][0]["text"], text);
         let example = ask(
             Profile::Headless,
             "resources/read",

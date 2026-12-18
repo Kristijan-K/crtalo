@@ -7,7 +7,7 @@ description: Draw, sketch, illustrate, diagram, chart or annotate with Crtalo, t
 
 Crtalo keeps each drawing on this computer as an editable document. You work on it through one MCP tool, `script`, on the `crtalo-headless` server. Every step is a JavaScript program: `canvas.<tool>(args)` edits the drawing, `crtalo.<name>(args)` opens, exports, lists and reads things outside it, and `layout.<name>(...)` does geometry. Each answer lists measured bounds, coverage and warnings. Read the warnings before you go on.
 
-The quickstart below is enough for a simple drawing. Other references are on demand, not a required read: open `scripting.md` when a program fails or a result needs explaining, `functions.md` for a function's arguments and a runnable example, and `tools.md` for a drawing tool's full arguments and warning codes.
+The quickstart below is enough for a simple drawing. Other references are on demand, not a required read: open `scripting.md` when a program fails or a result needs explaining, `functions.md` for a function's arguments and a runnable example, and `function-reference.md` for a drawing tool's full arguments and warning codes.
 
 Batch related work in one program: many shapes and arrows in one `canvas.shapes` call, a whole slide deck in one program, a bulk edit selected with `canvas.query`. A single edit is also a `script` call; it is not a different kind of call. Look at the result, then correct it with small programs (`canvas.erase`, `canvas.revise`). Check `kept` versus `rolled_back` on failure and use the returned `revision`. One program may advance the revision several times.
 
@@ -36,7 +36,7 @@ return crtalo.export({id, format: 'png', crop: 'page'})
 
 ### Reading a reference in parts
 
-`crtalo.skill('file')` returns a whole reference file. For a large one (`functions.md`, `tools.md`, `scripting.md`), read only the part you need: `crtalo.skill({file, section: 'Heading text'})` returns one section, or `crtalo.skill({file, offset})` returns the next part from a character offset. Each part carries `next_offset`; repeat with it until `next_offset` is null. Same paths over MCP: `crtalo://skill/<file>`.
+`crtalo.skill('file')` returns a whole reference file. For a large one (`functions.md`, `function-reference.md`, `scripting.md`), read only the part you need: `crtalo.skill({file, section: 'canvas.draw'})` returns one section by a heading title or slug, or `crtalo.skill({file, offset})` returns the next part from a byte offset. Each part carries `next_offset`; repeat with it until `next_offset` is null. Same paths over MCP: `crtalo://skill/<file>`.
 
 ## Pick the reference
 
@@ -51,7 +51,7 @@ Read only what the task needs.
 | Where things go: auto-layout, combining shapes, placement checks (the look itself is in the style) | `composition.md` |
 | Words: lettering vs typeset text, hierarchy, fitting labels in boxes | `typography.md` |
 | Graphs, routing, grids, gaps, alignment and lanes | `layout.md`, `examples/auto-layout-diagram.json` |
-| Reusable masters, linked instances, ports, named styles and tokens | `tools.md`, `examples/component-library.json` |
+| Reusable masters, linked instances, ports, named styles and tokens | `function-reference.md`, `examples/component-library.json` |
 | Flowchart, sequence, boxes and arrows, UI wireframe | `diagrams.md` |
 | Swimlanes, database cylinder, ERD tables and cardinalities, Mermaid or SQL import | `architecture.md` |
 | Lanes, tracks and events over time: a life, a project history, a clock replay | `timeline.md` |
@@ -60,7 +60,7 @@ Read only what the task needs.
 | PNG, SVG, PDF, MP4, GIF, replay speed/hold, crops, waiting for a job, where files go | `export-and-replay.md` |
 | Writing a program: its functions, the answer, failures, state kept between programs | `scripting.md` |
 | Every function's signature, where it works, and an example that runs | `functions.md` |
-| Exact arguments, result fields, errors, warnings and recovery | `tools.md` |
+| Exact arguments, result fields, errors, warnings and recovery | `function-reference.md` |
 | A scene-tracked replay (feature tour) or full-screen presentation | `export-and-replay.md`, then `examples/feature-tour-scenes.json` |
 | Slide decks and presenting: one message per slide, framing scenes, timing, rehearsal | `presentations.md` |
 | Several edits in one program, workspaces, savepoints and self-correction | `automation.md`, then `scripting.md` |
@@ -88,7 +88,7 @@ Styles are guidance: the look (line, colour, light, words, composition) comes fr
 - Coordinates are world units: x grows right, y grows down. A new page fills the monitor in pixels (1200 by 800 where no display size is known) unless `size` says otherwise.
 - A stale `revision` runs read-only: its reads answer, every change is refused. Take the `revision` from the newest answer and run the program again.
 - A failed program may have saved earlier operations: check `kept` or `rolled_back` and the returned revision before continuing, as explained in `scripting.md`. Send only the part that had not run.
-- Warnings are the tool telling you what to fix. Each code has a fix in `tools.md` and in the reference for the task.
+- Warnings are the tool telling you what to fix. Each code has a fix in `function-reference.md` and in the reference for the task.
 - `canvas.tidy` is the deterministic Region Tidy: exact `ids` or a `region`, no model, same result every time. It only grids, levels, spaces and straightens; it is not the AI Tidy and never redraws a sketch.
 - `canvas.auto_layout({preview: true})` returns proposed positions and routes. Repeat without `preview` to apply. For a larger headless edit, run the program with `preview: true` and `on_error: "rollback"`, review the images and changed ids, then commit that exact result once with `crtalo.preview.apply({id, preview_token})`.
 - Write words only when the request asks for them. Unrequested words get an `unasked_label` warning.

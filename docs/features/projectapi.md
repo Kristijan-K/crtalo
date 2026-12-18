@@ -20,7 +20,7 @@ drawing as id and the element as element_id; editor/live calls use id for the
 element. On a headless drawing, mutating ops also accept `preview: true`:
 nothing is saved, the answer carries the added/modified/deleted ids and
 before/after pictures with a `preview_token`, and `crtalo.preview.apply` commits
-that exact result (see skills/crtalo/tools.md). Masters live in this one
+that exact result (see skills/crtalo/function-reference.md). Masters live in this one
 drawing; the library ops below are a manual snapshot exchange with no
 automatic cross-drawing synchronisation.
 

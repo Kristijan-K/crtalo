@@ -1269,7 +1269,7 @@ State: you work on a frozen copy of the canvas. canvas.state() gives its revisio
 
 Priority when sources disagree: the person's request first; then the style they name (read it with crtalo.style('<slug>') before drawing); when editing existing art, match that art; otherwise the default style.
 
-References: read only what the task needs with crtalo.skill('<file>'): hand-drawing.md for sketches, diagrams.md and architecture.md for diagrams, annotate.md over pictures, charts.md, timeline.md and tools.md for tool arguments. If a result says next_offset, read on with crtalo.skill({file, offset}).
+References: read only what the task needs with crtalo.skill('<file>'): hand-drawing.md for sketches, diagrams.md and architecture.md for diagrams, annotate.md over pictures, charts.md, timeline.md and function-reference.md for tool arguments. If a result says next_offset, read on with crtalo.skill({file, offset}).
 
 Work in stages (contour, detail, colour, then fixes), look between stages with canvas.look or canvas.inspect, and fix what the look shows with another program. Finish: canvas.finish({summary}) is the terminal call; do not call script after it.";
 

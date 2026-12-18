@@ -133,8 +133,10 @@ struct Section {
     end: usize,
 }
 
-/// The section whose heading slug (`3. Checks` is `3-checks`) or title is `wanted`, outside code
-/// fences. Its range runs to the next heading of the same or a higher level, or to the end.
+/// The section whose heading slug (`3. Checks` is `3-checks`), or the slug of any backticked name
+/// in its heading (`### `canvas.stamps` and `crtalo.stamps`` answers to either), or its title is
+/// `wanted`, outside code fences. Its range runs to the next heading of the same or a higher
+/// level, or to the end.
 fn find_section(text: &str, wanted: &str) -> Result<Section, String> {
     let mut headings: Vec<(usize, usize, String)> = Vec::new();
     let mut fenced = false;
@@ -149,9 +151,9 @@ fn find_section(text: &str, wanted: &str) -> Result<Section, String> {
         at += line.len();
     }
     let key = slug(wanted);
-    let index = headings
-        .iter()
-        .position(|(_, _, title)| !key.is_empty() && slug(title) == key);
+    let index = headings.iter().position(|(_, _, title)| {
+        !key.is_empty() && heading_keys(title).iter().any(|alias| alias == &key)
+    });
     let Some(index) = index else {
         let names: Vec<&str> = headings
             .iter()
@@ -174,6 +176,25 @@ fn find_section(text: &str, wanted: &str) -> Result<Section, String> {
         start,
         end,
     })
+}
+
+/// A heading's slug and the slug of each inline-code name in it. A heading such as
+/// `` `canvas.stamps` and `crtalo.stamps` `` is addressable by either function name.
+fn heading_keys(title: &str) -> Vec<String> {
+    let mut keys = vec![slug(title)];
+    let mut rest = title;
+    while let Some(open) = rest.find('`') {
+        rest = &rest[open + 1..];
+        let Some(close) = rest.find('`') else {
+            break;
+        };
+        let key = slug(&rest[..close]);
+        if !key.is_empty() && !keys.contains(&key) {
+            keys.push(key);
+        }
+        rest = &rest[close + 1..];
+    }
+    keys
 }
 
 /// The level and title of an ATX heading line (`## Title`), or None for any other line.
@@ -276,7 +297,7 @@ mod tests {
 
     #[test]
     fn an_oversized_file_comes_in_pages_that_join_back_to_the_whole() {
-        for name in ["scripting.md", "tools.md"] {
+        for name in ["scripting.md", "function-reference.md"] {
             let full = skill::file(name).unwrap().text;
             assert!(full.len() > PAGE_BYTES, "{name} must need paging");
             let mut d = draft(Profile::Headless);
@@ -338,6 +359,42 @@ mod tests {
             message.contains("Sections:") && message.contains("Recipes"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn function_reference_sections_answer_to_the_names_programs_call() {
+        let mut d = draft(Profile::Headless);
+        for (section, heading) in [
+            ("canvas.draw", "### `canvas.draw`"),
+            ("crtalo.open", "### `crtalo.open`"),
+            ("crtalo.workspace.commit", "### `crtalo.workspace.begin`"),
+            ("canvas.stamps", "### `canvas.stamps` and `crtalo.stamps`"),
+            ("crtalo.stamps", "### `canvas.stamps` and `crtalo.stamps`"),
+            (
+                "crtalo.preview.discard",
+                "### `crtalo.preview.apply` and `crtalo.preview.discard`",
+            ),
+            ("script", "### `script` tool"),
+        ] {
+            let value = run(
+                &mut d,
+                "read_skill",
+                json!({"file":"function-reference.md","section":section}),
+            );
+            let text = value["text"].as_str().unwrap();
+            assert!(text.starts_with(heading), "{section}: {text}");
+            assert!(value["next_offset"].is_null(), "{section}: {value}");
+        }
+        // Existing readers that still name the old file keep working and get the canonical path.
+        let old = run(&mut d, "read_skill", json!({"file":"tools.md"}));
+        let canonical = run(
+            &mut d,
+            "read_skill",
+            json!({"file":"function-reference.md"}),
+        );
+        assert_eq!(old["file"], "function-reference.md");
+        assert_eq!(old["text"], canonical["text"]);
+        assert_eq!(old["next_offset"], canonical["next_offset"]);
     }
 
     #[test]

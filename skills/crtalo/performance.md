@@ -1,6 +1,6 @@
 # Performance and size budgets
 
-Use this reference to keep a drawing cheap to build, look at, save and export. Limits below are the server's (see the Limits, Errors and Warnings tables in `tools.md` for the full list); the budgets are how to stay comfortably inside them.
+Use this reference to keep a drawing cheap to build, look at, save and export. Limits below are the server's (see the Limits, Errors and Warnings tables in `function-reference.md` for the full list); the budgets are how to stay comfortably inside them.
 
 ## Stroke and element budgets
 

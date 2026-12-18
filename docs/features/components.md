@@ -226,7 +226,7 @@ and set_selected_component_param — rather than a second model.
 
 `canvas.components({op, ...})` wraps the same pure API (one op per
 call; see docs/features/projectapi.md for the full contract and
-skills/crtalo/tools.md for every argument). Mutating ops accept
+skills/crtalo/function-reference.md for every argument). Mutating ops accept
 `preview: true` on a headless drawing, so the exact result can be
 inspected and then applied with `crtalo.preview.apply`; the function
 (both the TypeScript and Rust engines) calls the same ops

@@ -1,6 +1,6 @@
 # Live editing, the editor agent and scope
 
-Use this reference when you are not making an independent headless drawing: the in-app editor agent working on the drawing already open in the person's window, or a chat drawing live in an open window. The normal headless loop (`SKILL.md`) is the default; this file is the adaptations. The argument lists per function are in `tools.md` and `functions.md`; where this file and a schema disagree, the schema wins.
+Use this reference when you are not making an independent headless drawing: the in-app editor agent working on the drawing already open in the person's window, or a chat drawing live in an open window. The normal headless loop (`SKILL.md`) is the default; this file is the adaptations. The argument lists per function are in `function-reference.md` and `functions.md`; where this file and a schema disagree, the schema wins.
 
 One editor window can hold several drawings. When directing someone to a drawing, have them select it in **Open images** beside **File** and check the filename below the pills. **Ctrl+O** opens another drawing; **I** inserts a picture into the active drawing.
 

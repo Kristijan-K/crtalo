@@ -63,8 +63,8 @@ pub const FILES: &[File] = &[
         text: include_str!("../../skills/crtalo/functions.md"),
     },
     File {
-        path: "tools.md",
-        text: include_str!("../../skills/crtalo/tools.md"),
+        path: "function-reference.md",
+        text: include_str!("../../skills/crtalo/function-reference.md"),
     },
     File {
         path: "composition.md",
@@ -224,8 +224,15 @@ pub const FILES: &[File] = &[
     },
 ];
 
-/// The file at this path inside the skill folder.
+/// The file at this path inside the skill folder. `tools.md` is the old name of
+/// `function-reference.md`; it still resolves so existing skill readers keep working, and the answer
+/// always names the canonical path.
 pub fn file(path: &str) -> Option<&'static File> {
+    let path = if path == "tools.md" {
+        "function-reference.md"
+    } else {
+        path
+    };
     FILES.iter().find(|file| file.path == path)
 }
 
@@ -501,27 +508,86 @@ mod tests {
     }
 
     #[test]
-    fn tools_md_documents_every_tool_and_argument() {
-        let doc = file("tools.md").expect("tools.md").text;
+    fn function_reference_documents_every_tool_and_argument_by_called_name() {
+        let doc = file("function-reference.md")
+            .expect("function-reference.md")
+            .text;
         // Check the script tool's section too, even though a default server
         // (and a plain `cargo test`) runs with scripting off: force it on
         // for this thread so its arguments are documented either way.
         crate::canvas_api::script::force_enabled(Some(true));
+        let sections: Vec<(&str, &str)> = doc
+            .split("\n### ")
+            .skip(1)
+            .map(|part| {
+                let (heading, body) = part.split_once('\n').unwrap_or((part, ""));
+                (heading, body)
+            })
+            .collect();
+        // The Contents line lists exactly the functions the sections are headed by, in order.
+        fn inline_code(text: &str) -> Vec<String> {
+            text.split('`')
+                .skip(1)
+                .step_by(2)
+                .map(str::to_owned)
+                .collect()
+        }
+        let contents = doc
+            .lines()
+            .find(|line| line.starts_with("Contents:"))
+            .expect("Contents line");
+        let listed = inline_code(
+            contents
+                .split_once("[Functions](#functions):")
+                .expect("Functions in Contents")
+                .1,
+        );
+        let headed: Vec<String> = sections
+            .iter()
+            .flat_map(|(heading, _)| inline_code(heading))
+            .collect();
+        assert_eq!(
+            listed, headed,
+            "Contents does not match the section headings"
+        );
         for tool in crate::canvas_api::registry::catalogue(Profile::Headless) {
             let name = tool["name"].as_str().expect("tool name");
-            let heading = format!("### \u{60}{name}\u{60}");
-            let start = doc
-                .find(&heading)
-                .unwrap_or_else(|| panic!("tools.md has no section {heading}"));
-            let rest = &doc[start + heading.len()..];
-            let section = &rest[..rest.find("\n### ").unwrap_or(rest.len())];
+            let entry = crate::canvas_api::registry::find(name).expect("registered tool");
+            // The heading must name every JavaScript function the registry binds to this operation,
+            // not its internal tool name.
+            let calls: Vec<String> = if name == crate::canvas_api::registry::SCRIPT_TOOL {
+                vec!["script".into()]
+            } else {
+                let mut calls = Vec::new();
+                if entry.script == crate::canvas_api::registry::ScriptBinding::Tool {
+                    calls.push(format!("canvas.{name}"));
+                }
+                for function in crate::canvas_api::registry::SERVICE_FUNCTIONS
+                    .iter()
+                    .filter(|function| function.tool == name)
+                {
+                    calls.push(format!("crtalo.{}", function.js));
+                }
+                assert!(!calls.is_empty(), "{name}: no script name to look for");
+                calls
+            };
+            let (heading, section) = sections
+                .iter()
+                .find(|(heading, _)| {
+                    calls
+                        .iter()
+                        .all(|call| heading.contains(&format!("`{call}`")))
+                })
+                .unwrap_or_else(|| {
+                    panic!("function-reference.md has no section headed by {calls:?}")
+                });
             let properties = tool["inputSchema"]["properties"]
                 .as_object()
                 .expect("properties");
             for argument in properties.keys() {
                 assert!(
-                    section.contains(&format!("\u{60}{argument}\u{60}")),
-                    "tools.md section {name} does not document {argument}"
+                    section.contains(&format!("`{argument}`")),
+                    "function-reference.md section {heading} does not document {argument}"
                 );
             }
         }

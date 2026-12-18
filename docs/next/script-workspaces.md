@@ -108,7 +108,7 @@ Rules:
   run. It is not a `canvas.stamp_add` binding on purpose: it saves a stamp file outside the drawing, and a drawing
   run's rollback must never claim to undo that (registry.rs, the `stamp_add` entry). The engine's tool list is sent
   with every run, so the "needs a rebuild" comment was stale, but the choice is by effect, not by rebuild.
-- Resolved, was a known drift: `tools.md` lists `stamps` as callable (`canvas.stamps({})` in a drawing run,
+- Resolved, was a known drift: `function-reference.md` lists `stamps` as callable (`canvas.stamps({})` in a drawing run,
   `crtalo.stamps()` in a service-level run).
 - Ship a signature sheet for `canvas.*`, `layout.*` and `crtalo.*`, generated from the registry.
 - Update `guide.md`, server instructions, MCP prompts, README, `docs/agents.md`, `release/skill.md`,
