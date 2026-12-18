@@ -914,7 +914,9 @@ fn check_arguments(name: &str) -> &'static str {
         "score" => "options `{weights}`",
         "expect" | "spec.set" => "`checks`, a list of checks",
         "spec.get" | "spec.check" | "graph" | "texts" => "none",
-        "merge.begin" => "`from` ({path} or {drawing}), `mode` (auto, separate or compare) and `auto_apply` (default true)",
+        "merge.begin" => {
+            "`from` ({path} or {drawing}), `mode` (auto, separate or compare) and `auto_apply` (default true)"
+        }
         "merge.look" | "merge.resolve" => "`hunk`, and for resolve `take` or `elements`",
         "merge.apply" => "optional `unresolved`: ours or theirs",
         "merge.status" | "merge.abort" => "none",
