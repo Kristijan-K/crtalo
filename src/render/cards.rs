@@ -169,7 +169,7 @@ pub(crate) fn lane_title_place(e: &Element, content: &str) -> Placed {
 
 /// A lane title's colour: its own text colour, else the ink that reads on the header band.
 pub(crate) fn lane_title_color(e: &Element, theme: &Theme) -> Color {
-    let band = theme.color(&e.style.fill);
+    let band = theme.lane_band(e);
     e.style
         .text_color
         .as_deref()
@@ -181,8 +181,8 @@ pub(crate) fn lane_title_color(e: &Element, theme: &Theme) -> Color {
 pub fn lane(local: &Local, e: &Element, theme: &Theme) -> El {
     let z = local.zoom;
     let (bw, bh) = lane_band(e);
-    let ink = theme.color(&e.style.stroke);
-    let band = theme.color(&e.style.fill);
+    let ink = theme.lane_stroke(e);
+    let band = theme.lane_band(e);
     let mut out = card(local, e)
         .child(el().absolute(0.0, 0.0).size(bw * z, bh * z).fill(band))
         .border(shapes::line_width(e, z).unwrap_or(0.0), ink);
@@ -212,13 +212,8 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     let table = e.table.as_ref()?;
     let layout = geometry::table_layout(e)?;
     let (w, h) = (e.w * z, e.h * z);
-    let ink = theme.color(&e.style.stroke);
-    let line = if e.style.stroke == "auto" {
-        ink.alpha(0.28)
-    } else {
-        ink
-    };
-    let header = theme.color(&e.style.fill);
+    let line = theme.table_rule(e);
+    let header = theme.table_header(e);
     let mut out = card(local, e)
         .fill(theme.panel)
         .clip_rounded(e.style.corner_radius * z);
@@ -272,11 +267,7 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
                 continue;
             }
             let heading = r < header_rows;
-            let base_color = match (&e.style.text_color, heading && header.a > 0.1) {
-                (Some(c), _) => theme.color(c),
-                (None, true) => theme.on(header),
-                (None, false) => theme.on(theme.panel),
-            };
+            let base_color = theme.table_cell_text(e, heading, header);
             let alpha_scale = if heading { 0.48 } else { 0.34 };
             let bar_color = base_color.alpha((base_color.a * alpha_scale).clamp(0.0, 1.0));
             if bar_color.a <= 0.0 {
@@ -336,11 +327,7 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
                 },
                 weight: if heading { 600.0 } else { 450.0 },
             };
-            let color = match (&e.style.text_color, heading && header.a > 0.1) {
-                (Some(c), _) => theme.color(c),
-                (None, true) => theme.on(header),
-                (None, false) => theme.on(theme.panel),
-            };
+            let color = theme.table_cell_text(e, heading, header);
             let spanning = r < header_rows && spans_all(row, &layout);
             for (c, cell) in row.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
                 let (left, right) = if spanning {
@@ -406,6 +393,22 @@ pub(crate) fn code_theme(dark: bool) -> CodeTheme {
             band: c("#ece7ff"),
             syntax: SyntaxTheme::neutral(false),
         }
+    }
+}
+
+pub(crate) fn code_theme_for(theme: &Theme, dark_override: Option<bool>) -> CodeTheme {
+    let dark = dark_override.unwrap_or(theme.dark);
+    if dark == theme.dark {
+        CodeTheme {
+            card: theme.panel,
+            border: theme.border,
+            text: theme.ink,
+            faint: theme.muted,
+            band: theme.wash,
+            syntax: SyntaxTheme::neutral(theme.dark),
+        }
+    } else {
+        code_theme(dark)
     }
 }
 
@@ -539,7 +542,7 @@ pub fn markdown(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     let z = local.zoom;
     let md = e.markdown.as_ref()?;
     let dark = markdown_dark(e, theme);
-    let look = code_theme(dark);
+    let look = code_theme_for(theme, Some(dark));
     let card_fill = if e.style.fill == "auto" {
         look.card
     } else {
@@ -669,7 +672,7 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
         None => theme.dark,
     };
     let card_fill = if e.style.fill == "auto" {
-        code_theme(app_dark).card
+        code_theme_for(theme, Some(app_dark)).card
     } else {
         theme.color(&e.style.fill)
     };
@@ -678,7 +681,7 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     } else {
         app_dark
     };
-    let look = code_theme(dark);
+    let look = code_theme_for(theme, Some(dark));
     let text_color = e.style.text_color.as_deref().map(|c| theme.color(c));
     let (border, lw) = if e.style.stroke == "auto" {
         (look.border, (1.0 * z).max(0.7))

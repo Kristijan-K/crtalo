@@ -21,8 +21,8 @@ const SWATCH: f32 = 10.0;
 const ENTRY_GAP: f32 = 18.0;
 /// The least height a label written inside a stacked segment needs: one line of the tick text, with room to spare.
 const LABEL_FIT: f32 = 16.0;
-const GRID: &str = "#dee2e6";
-const AXIS: &str = "#495057";
+const GRID: &str = "#8a93b238";
+const AXIS: &str = "auto";
 const WHITE: &str = "#ffffff";
 /// Samples per function: about two per pixel of width, within these bounds.
 const MIN_SAMPLES: usize = 32;

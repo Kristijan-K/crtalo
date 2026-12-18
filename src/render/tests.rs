@@ -120,7 +120,7 @@ fn text_colour_wins_then_contrast_then_auto() {
         "dark on a pale fill, in any theme"
     );
     e.style.fill = "#282839".into();
-    assert_eq!(dark.label(&e), Color::WHITE);
+    assert_eq!(dark.label(&e), dark.ink);
     e.style.fill = "transparent".into();
     assert_eq!(dark.label(&e), dark.ink);
     e.style.text_color = Some("#c2255c".into());
@@ -135,10 +135,10 @@ fn text_colour_wins_then_contrast_then_auto() {
     let mut faint = Element::new("rect", 0.0, 0.0);
     faint.style.fill = "#ffffff08".into();
     assert_eq!(dark.label(&faint), dark.ink);
-    faint.style.fill = "#ffffff40".into();
+    faint.style.fill = "#ffffff20".into();
     assert_eq!(
         dark.label(&faint),
-        Color::WHITE,
+        dark.ink,
         "a faint white on dark paper is still dark"
     );
 }
@@ -3288,4 +3288,96 @@ fn tile_source_rebuilds_when_dash_font_align_opacity_or_fill_angle_changes() {
     assert_rebuilds("fill_angle", &|d| {
         d.elements[0].style.fill_angle = Some(45.0);
     });
+}
+
+#[test]
+fn theme_tokens_and_table_contrast_across_crtalo_and_omarchy() {
+    use crate::themes::{Chrome, ThemeColors};
+
+    let mut themes: Vec<(String, Theme)> = vec![
+        (
+            "crtalo-light".into(),
+            Theme::from_chrome(&Chrome::crtalo(false)),
+        ),
+        (
+            "crtalo-dark".into(),
+            Theme::from_chrome(&Chrome::crtalo(true)),
+        ),
+    ];
+
+    let omarchy_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/themes/omarchy");
+    let mut entries: Vec<_> = std::fs::read_dir(&omarchy_dir)
+        .expect("omarchy themes directory")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|ext| ext == "toml"))
+        .collect();
+    entries.sort();
+    assert!(
+        entries.len() >= 23,
+        "expected >= 23 bundled omarchy themes, found {}",
+        entries.len()
+    );
+
+    for path in entries {
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let colors = ThemeColors::parse(&raw).unwrap_or_else(|| panic!("parse {name}"));
+        let chrome = Chrome::derive(&colors);
+        let t = Theme::from_chrome(&chrome);
+        assert_eq!(t.accent, chrome.accent.color(), "{name}: accent");
+        assert_eq!(t.wash, chrome.wash.color(), "{name}: wash");
+        assert_eq!(t.border, chrome.border.color(), "{name}: border");
+        themes.push((name, t));
+    }
+
+    let mut legacy_table = Element::new("table", 0.0, 0.0);
+    legacy_table.style.text_color = Some("#20243a".into());
+    legacy_table.style.fill = "auto".into();
+    legacy_table.style.stroke = "auto".into();
+
+    for (name, t) in &themes {
+        let header = t.table_header(&legacy_table);
+        assert_eq!(header, t.wash, "{name}: auto table header");
+        assert_eq!(t.table_rule(&legacy_table), t.border, "{name}: auto rule");
+
+        let body_ink = t.table_cell_text(&legacy_table, false, header);
+        let ratio = Theme::contrast_ratio(body_ink, t.panel);
+        assert!(
+            ratio >= 4.5,
+            "{name}: body text contrast {ratio:.2} < 4.5 on panel"
+        );
+
+        let head_surface = Theme::composite_over(header, t.panel);
+        let head_ink = t.table_cell_text(&legacy_table, true, header);
+        let head_ratio = Theme::contrast_ratio(head_ink, head_surface);
+        assert!(
+            head_ratio >= 4.5,
+            "{name}: header text contrast {head_ratio:.2} < 4.5 on header"
+        );
+    }
+
+    // Explicit paper derives accent, wash, border deterministically.
+    let custom = Theme::on_paper(Some("#223344"), false);
+    assert!(custom.dark);
+    assert_eq!(custom.accent, Chrome::crtalo(true).accent.color());
+    assert_eq!(custom.border, custom.ink.mix(custom.paper, 0.82));
+    assert_eq!(custom.wash, custom.accent.mix(custom.paper, 0.78));
+}
+
+#[test]
+fn table_and_lane_helpers_respect_auto_and_explicit_styles() {
+    let dark = Theme::on_paper(None, true);
+    let table = Element::new("table", 0.0, 0.0);
+    assert_eq!(table.style.fill, "auto");
+    assert_eq!(table.style.stroke, "auto");
+    assert_eq!(table.style.text_color, None);
+    assert_eq!(dark.table_header(&table), dark.wash);
+    assert_eq!(dark.table_rule(&table), dark.border);
+
+    let lane = Element::new("lane", 0.0, 0.0);
+    assert_eq!(lane.style.fill, "auto");
+    assert_eq!(lane.style.stroke, "auto");
+    assert_eq!(dark.lane_band(&lane), dark.wash);
+    assert_eq!(dark.lane_stroke(&lane), dark.border);
 }

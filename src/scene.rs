@@ -876,13 +876,15 @@ impl Element {
                 style.corner_radius = 4.0;
             }
             "lane" => {
-                style.stroke = "#8e9bb3".into();
-                style.fill = "#e9eff9".into();
+                style.stroke = "auto".into();
+                style.fill = "auto".into();
                 style.stroke_width = 1.0;
                 style.corner_radius = 0.0;
             }
             "table" => {
                 style.stroke = "auto".into();
+                style.fill = "auto".into();
+                style.text_color = None;
                 style.stroke_width = 1.0;
                 style.corner_radius = 8.0;
             }
