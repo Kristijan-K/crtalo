@@ -636,6 +636,7 @@ pub(super) fn run(
     let slot = &slot_guard.slot;
     let queue_ms = (key_wait + worker_started.elapsed()).as_millis() as u64;
     let mut progress = Progress::for_run(context.service, context.read_only);
+    progress.busy = context.busy_job.clone();
     let (mut outcome, pid, peak_rss) = {
         let mut pid = None;
         let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
@@ -661,16 +662,29 @@ pub(super) fn run(
         if broken && let Some(process) = guard.take() {
             process.stop();
         }
-        // A run that paused asks for its crops now, while the draft is still this run's (script_pause.rs).
+        // A run that paused asks for its crops (or an error pause asks for a picture of the draft) now, while the
+        // draft is still this run's (script_pause.rs).
         let result = match result {
             Ok(mut done) => {
                 if let Some(paused) = done.pause.as_mut() {
-                    paused.pictures = super::script_pause::render_crops(
-                        &mut progress,
-                        draft,
-                        host,
-                        &mut paused.ask,
-                    );
+                    paused.failed_call = progress.failed_call();
+                    paused.error_pause = context.error_pause;
+                    if paused.kind == "error" {
+                        let before = progress.pictures.len() + progress.pictures_dropped;
+                        if progress.tool(draft, host, "look", &json!({})).is_ok()
+                            && progress.pictures.len() + progress.pictures_dropped > before
+                            && let Some(picture) = progress.pictures.last()
+                        {
+                            paused.pictures.push(picture.clone());
+                        }
+                    } else {
+                        paused.pictures = super::script_pause::render_crops(
+                            &mut progress,
+                            draft,
+                            host,
+                            &mut paused.ask,
+                        );
+                    }
                 }
                 Ok(done)
             }
@@ -784,8 +798,9 @@ fn talk(
     let mut peak_rss: Option<u64> = None;
     // When a cancel was first seen: the engine gets the grace to reach its next call before it is stopped.
     let mut cancel_seen: Option<Instant> = None;
-    // The request of the `ask` this run made last, kept for the `suspended` line that follows it.
-    let mut pending_ask: Option<Value> = None;
+    // The request of the `ask` or `error_pause` this run made last, kept for the `suspended` line that follows it:
+    // (kind, request/error).
+    let mut pending_pause: Option<(String, Value)> = None;
     if write_line(process, &request, silence).is_err() {
         let failure = Failure::new(
             "Internal",
@@ -834,7 +849,7 @@ fn talk(
                         };
                         let answer = match decided {
                             Ok(request) => {
-                                pending_ask = Some(request);
+                                pending_pause = Some(("ask".into(), request));
                                 Ok(json!({"pause": true}))
                             }
                             Err(error) => Err(error),
@@ -847,18 +862,42 @@ fn talk(
                         }
                         deadline = Instant::now() + silence;
                     }
-                    // The run stopped at its ask and its state is saved; the caller parks it.
+                    // The hidden error hook of on_error "pause": an uncaught error asks to wait.
+                    Some("error_pause") => {
+                        let decided = if script::cancelled(&timing.cancel) {
+                            Err(CANCELLED.to_owned())
+                        } else {
+                            super::script_pause::decide_error(context, &message["args"])
+                        };
+                        let answer = match decided {
+                            Ok(error) => {
+                                pending_pause = Some(("error".into(), error));
+                                Ok(json!({"pause": true}))
+                            }
+                            Err(error) => Err(error),
+                        };
+                        let reply = reply_message(run, &message["call"], answer);
+                        if write_line(process, &reply, silence).is_err() {
+                            let failure =
+                                Failure::new("Internal", "could not answer a call of the program");
+                            return (Err(failure), Vec::new(), true, peak_rss);
+                        }
+                        deadline = Instant::now() + silence;
+                    }
+                    // The run stopped at its ask or error and its state is saved; the caller parks it.
                     Some("suspended") => {
-                        let result =
-                            match super::script_pause::paused_from(&message, pending_ask.take()) {
-                                Ok(paused) => Ok(Completed {
-                                    value: Value::Null,
-                                    memory: paused.memory.clone(),
-                                    session: None,
-                                    pause: Some(paused),
-                                }),
-                                Err(text) => Err(Failure::new("Internal", text)),
-                            };
+                        let result = match super::script_pause::paused_from(
+                            &message,
+                            pending_pause.take(),
+                        ) {
+                            Ok(paused) => Ok(Completed {
+                                value: Value::Null,
+                                memory: paused.memory.clone(),
+                                session: None,
+                                pause: Some(paused),
+                            }),
+                            Err(text) => Err(Failure::new("Internal", text)),
+                        };
                         return (result, Vec::new(), false, peak_rss);
                     }
                     Some("call") => {

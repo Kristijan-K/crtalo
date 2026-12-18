@@ -49,7 +49,7 @@ Each drawing tool is a function on `canvas`. Its arguments are the same as the M
 
 Functions: `draw fill letter shapes revise place pins scenes callouts layout_align tidy auto_layout diagram picture edit_content timeline_edit chart_edit components get_state look inspect finish stamps erase`. `finish` checks the drawing and reports what is still wrong. In a headless run it is only a check: later calls still run. In an editor or live run it is terminal: it is the last call, it ends the run as one undo step, and the drawing then refuses further scripts with "already finished". `canvas.place({ template, at?, box?, group? })` also pastes a saved template into the current drawing as fresh copies. `set_mode` and `generate_image` are functions of the editor agent's run only: a headless program and a live chat have neither (a live chat's mode is the one its claim opened with). `auto_layout` is a counted tool call that edits the draft (its `preview: true` plans without changing anything or spending a revision); scope and locks apply exactly as for a direct call. `inspect` is read-only and spends no revision: it checks the drawing as the calls before it in the program left it and returns the same paged findings (with suggested `fix` calls it never applies for you) as the direct tool. It re-inspects the whole drawing on every call, so call it once per stage, not in a loop over an unchanged drawing.
 
-Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`, `crtalo.import_copy`, `crtalo.create_drawing`, `crtalo.open_in_editor`, `crtalo.stamp_add`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.compile`, `crtalo.styles.set_default`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `crtalo.preview.apply` and `crtalo.preview.discard` change something outside the drawing, so a drawing run refuses them. Run them in their own service-level `script` call, which has no id (see *The crtalo namespace*). The read-only functions (`crtalo.list`, `crtalo.job`, `crtalo.wait`, `crtalo.stamps`, `crtalo.skill`, `crtalo.style`, `crtalo.styles.list`, `crtalo.templates.list`, `crtalo.documents.status`, `crtalo.runs.list`) work in a headless run. An editor or live run answers only four of them: `crtalo.skill`, `crtalo.style`, `crtalo.styles.list` and `crtalo.templates.list`. Every other `crtalo.*` call is refused there by name. `crtalo.ask` pauses a drawing, workspace or background run (see *Pause and ask*). Document import in a drawing run is `canvas.documents({op: 'reference' | 'import', plan, …})` with a plan from `crtalo.documents.prepare`; import adds scenes only in a whole-drawing run.
+Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`, `crtalo.import_copy`, `crtalo.create_drawing`, `crtalo.open_in_editor`, `crtalo.stamp_add`, `crtalo.styles.create`, `crtalo.styles.open`, `crtalo.styles.compile`, `crtalo.styles.set_default`, `crtalo.templates.create`, `crtalo.templates.open`, `crtalo.templates.delete`, `crtalo.documents.inspect`, `crtalo.documents.prepare`, `crtalo.documents.discard`, `crtalo.preview.apply` and `crtalo.preview.discard` change something outside the drawing, so a drawing run refuses them. Run them in their own service-level `script` call, which has no id (see *The crtalo namespace*). The read-only functions (`crtalo.list`, `crtalo.job`, `crtalo.wait`, `crtalo.stamps`, `crtalo.skill`, `crtalo.style`, `crtalo.styles.list`, `crtalo.templates.list`, `crtalo.documents.status`, `crtalo.runs.list`, `crtalo.help`, `crtalo.progress`) work in a headless run. An editor or live run answers only these reads: `crtalo.skill`, `crtalo.style`, `crtalo.styles.list`, `crtalo.templates.list`, `crtalo.help` and `crtalo.progress` (a no-op there). Every other `crtalo.*` call is refused there by name. `crtalo.ask` pauses a drawing, workspace or background run (see *Pause and ask*). Document import in a drawing run is `canvas.documents({op: 'reference' | 'import', plan, …})` with a plan from `crtalo.documents.prepare`; import adds scenes only in a whole-drawing run.
 
 ## The crtalo namespace and service-level runs
 
@@ -609,9 +609,71 @@ Rules:
 - **Restarts.** A waiting run survives a restart of the service, and a fresh engine process resumes it. A run saved by another build of the engine (an update) cannot resume: the service removes it at its start and logs it, and a resume that finds it says "the engine was updated" and cleans it up. Run the script again.
 - **Engines.** Each waiting run is pinned to the engine that paused it. The TypeScript build pin is its bundle, and the Rust one is the psychoscript version and the crtalo commit. A resume on the other engine (for example with `CRTALO_SCRIPT_ENGINE=rust` set after a TypeScript pause) is refused by name, and nothing runs.
 - **Where it cannot pause.** `crtalo.ask` is refused by name in a service-level run, in an editor or open-window run, in a preview, in a run with a stale revision (it reads only), and in a library. The refusal is a catchable error at the `await`, so a program can fall back: `try { await crtalo.ask(...) } catch (e) { ... }`.
-- **Background runs.** `script {id, revision, background: true, code}` with an ask ends its job as `waiting` with the run id; `crtalo.wait` returns it, and `script {resume}` continues it like any other run.
+- **Background runs.** `script {id, revision, background: true, code}` with an ask ends its job as `waiting` with the run id; `crtalo.wait` returns it (with the question, options and crop pictures), and `script {resume}` continues it like any other run.
+- **Errors can wait too.** In a drawing, workspace or background run, `on_error: "pause"` turns an uncaught error into a waiting run with `status: "waiting"`, `kind: "error"`, the `error` (message, location), `failed_call` and a picture of the drawing; nothing is saved. `script {resume: run, answer: {retry: true}}` re-runs the failed statement, and `{skip: true}` continues past it with undefined. Same ttl, cancel and rebase rules as an ask.
 
 Arguments of `crtalo.ask`: `question` (required, at most 1,000 characters), `crops` (rectangles, ids or keywords such as `drawing`, at most four are rendered), `findings` and `options` (short lists, shown as given), and `ttl_minutes`.
+
+## Worked example: open, stage, reflect, pivot
+
+This loop keeps each outside effect in its own tiny run and each drawing stage in a drawing run. Read the style first: `crtalo.style()` returns an object `{slug, name, markdown, ...}`, not a string, so read its `markdown` field.
+
+```js
+// 1. Tiny service-level run: one outside effect, return immediately. Never put fragile code after open:
+// if it fails, the drawing already exists and the answer lists it in effects (reuse its id).
+const style = crtalo.style().markdown; // an object, not a string
+const d = crtalo.open({title: 'Bakery', brief: 'a bakery counter diagram', mode: 'diagram', folder: '/abs/project'});
+return {id: d.id, revision: d.revision, style_slug: crtalo.style().slug};
+```
+
+```js
+// 2. Drawing run (id + revision): one stage; helpers declared at top level stay in the TS session.
+function box(id, x, y, label) {
+  return {id, kind: 'rect', at: [x, y], box: [140, 70], label};
+}
+canvas.shapes({shapes: [box('counter', 40, 160, 'Counter'), box('oven', 360, 160, 'Oven')]});
+return canvas.look({crop: 'page'});
+```
+
+```js
+// 3. Drawing run at the end of a stage: reflect on the picture before going on.
+await crtalo.ask({question: 'Does this layout read left to right?', crops: ['drawing'], options: ['yes', 'adjust']});
+return canvas.ids();
+```
+
+```js
+// 4. Long work as a background job: progress is visible through crtalo.wait; cancel with on_error keep.
+//    Start: script {id, revision, background: true, max_seconds: 240, on_error: 'keep', code}
+crtalo.progress({note: 'placing 30 labels', look: true});
+for (let i = 0; i < 30; i++) {
+  canvas.shapes({shapes: [box('item' + i, 40 + (i % 6) * 170, 300 + Math.floor(i / 6) * 90, 'Item ' + i)]});
+  if (i % 10 === 0) crtalo.progress({note: 'placed ' + i});
+}
+return {placed: 30};
+//    Poll from a service-level run: return crtalo.wait({id: '<drawing>', seconds: 30});
+//    Its answer carries progress {step, note, at, revision, look} and the look picture as an image.
+//    Stop with script {cancel: '<drawing>'}; on_error keep preserves what was drawn.
+```
+
+```js
+// 5. Pivot in a workspace on a separate region (service-level begin, then drawing runs with workspace).
+return crtalo.workspace.begin({id: '<drawing>', region: [0, 520, 520, 260]});
+// script {id, workspace, code}: build the alternative in that copy, then crtalo.workspace.commit({workspace}).
+```
+
+```js
+// 6. Retry instead of losing the run: on_error: 'pause' waits on the uncaught error with a picture.
+//    Resume with script {resume: run, answer: {retry: true}} (re-run the failed statement)
+//    or {skip: true} (continue past it with undefined). The draft is not saved while it waits.
+canvas.revise({move: [{ids: ['counter'], by: [10, 0]}]});
+```
+
+```js
+// 7. Finish only when inspect is clean (or the warning is accepted on purpose).
+const report = canvas.inspect({min_severity: 'blocking'});
+if (report.findings.length > 0) return {blocking: report.findings, done: false};
+return canvas.finish({summary: 'Bakery counter'});
+```
 
 ## Recipes
 

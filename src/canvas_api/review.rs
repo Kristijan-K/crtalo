@@ -307,8 +307,19 @@ fn blocking_findings(draft: &Draft) -> Vec<Value> {
             .collect()
     };
     let mut findings: Vec<Value> = report
-        .blocking()
-        .into_iter()
+        .findings
+        .iter()
+        .filter(|f| {
+            f.severity == super::inspect::Severity::Blocking
+                || matches!(
+                    f.code.as_str(),
+                    "timeline_label_overlap"
+                        | "arrow_label_overlap"
+                        | "opposite_arrows"
+                        | "duplicate_arrows"
+                        | "callout_covers_label"
+                )
+        })
         .filter(|f| {
             (!f.ids.is_empty() && f.ids.iter().any(|id| scope.contains(id.as_str())))
                 || (f.code == "blank_result"

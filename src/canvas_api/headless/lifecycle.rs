@@ -179,6 +179,7 @@ pub(super) fn adopt_location(s: &Service, wanted: &project::Location) -> Result<
         png_path: None,
         mp4_path: None,
         result: None,
+        progress: None,
     };
     write_job(s, &job)?;
     Ok(id)
@@ -494,6 +495,7 @@ pub(super) fn open(s: &Service, args: &Value, client: &str) -> Result<Value, Val
         png_path: None,
         mp4_path: None,
         result: None,
+        progress: None,
     };
     write_job(s, &job).map_err(failure)?;
     let mut reply = json!({"id":id,"revision":0,"title":draft.document.meta.title,"canvas":draft.canvas,"document_path":path});
@@ -582,6 +584,7 @@ fn write_copy(
         png_path: None,
         mp4_path: None,
         result: None,
+        progress: None,
     };
     write_job(s, &job)?;
     Ok(
@@ -767,6 +770,34 @@ pub(super) fn wait(s: &Service, args: &Value) -> Result<Value, Value> {
     };
     let mut answer =
         ToolResult::ok(serde_json::to_value(&job).map_err(|e| failure(e.to_string()))?);
+    // A job paused at crtalo.ask (or an error) answers its waiting fields and crop pictures too.
+    if job.status == "waiting"
+        && let Some(result) = job.result.as_ref()
+    {
+        for key in [
+            "kind",
+            "run",
+            "question",
+            "findings",
+            "options",
+            "crops",
+            "crops_omitted",
+            "crop_errors",
+            "error",
+            "failed_call",
+            "say",
+            "saved",
+        ] {
+            if let Some(value) = result.get(key).filter(|v| !v.is_null()) {
+                answer.value[key] = value.clone();
+            }
+        }
+        if let Some(run) = result["run"].as_str() {
+            for picture in super::pause::job_pictures(&s.root.join(&id), run) {
+                answer.pictures.push(picture);
+            }
+        }
+    }
     // After a PNG export the preview is that file; before one, the last look.
     let exported = job.png_path.as_deref().map(PathBuf::from).filter(|p| {
         p.extension().is_some_and(|e| e == "png")
@@ -793,6 +824,18 @@ pub(super) fn wait(s: &Service, args: &Value) -> Result<Value, Value> {
     if preview
         && job.png.is_some()
         && let Some(bytes) = bytes
+    {
+        answer.pictures.push(canvas_api::Picture {
+            mime: "image/png",
+            bytes,
+        });
+    }
+    // The latest crtalo.progress picture of a background script job.
+    if job
+        .progress
+        .as_ref()
+        .is_some_and(|progress| progress["look"] == true)
+        && let Some(bytes) = read(&s.root.join(&id).join("progress.png"))
     {
         answer.pictures.push(canvas_api::Picture {
             mime: "image/png",

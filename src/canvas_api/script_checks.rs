@@ -523,8 +523,8 @@ impl Host for DryHost<'_> {
     }
 }
 
-/// `canvas.help()` lists the functions; `canvas.help(name)` gives one's arguments and an example.
-fn help(args: &Value) -> Result<Value, String> {
+/// `canvas.help()` / `crtalo.help()` lists the functions; `help(name)` gives one's arguments and an example.
+pub(crate) fn help(args: &Value) -> Result<Value, String> {
     let name = match args {
         Value::String(text) => Some(text.as_str()),
         Value::Object(map) => map
@@ -627,6 +627,12 @@ pub(crate) fn service_summary(function: &registry::ServiceFn) -> String {
             "Pauses a drawing, workspace or background run until a model answers: the answer is what the await returns, and nothing is saved. The waiting answer carries the question and the crop pictures; continue it with script {resume: run, answer}, or drop it with script {cancel: run}."
         }
         "runs.list" => "The paused runs still waiting, all of them or one drawing's with {id}.",
+        "help" => {
+            "Lists the tool functions, toolkit functions and service functions, or with a name gives its arguments and an example. Works in drawing and service-level runs."
+        }
+        "progress" => {
+            "Records a background job's latest progress: {note, look}; with look:true it saves a PNG snapshot of the current draft for crtalo.job and crtalo.wait. Non-background runs answer ok as a no-op."
+        }
         _ => return tool_summary(function.tool),
     };
     own.to_owned()
@@ -667,9 +673,9 @@ fn describe(name: &str) -> Result<Value, String> {
     if registry::SCRIPT_EXTRAS.contains(&name) {
         return Ok(json!({"name": name, "kind": "shorthand", "summary": shorthand_summary(name)}));
     }
-    if let Some(js) = name.strip_prefix("crtalo.")
-        && let Some(function) = registry::service_fn(js)
-    {
+    if let Some(function) = registry::service_fn(name.strip_prefix("crtalo.").unwrap_or(name)) {
+        let name = format!("crtalo.{}", function.js);
+        let name = name.as_str();
         // A service function is described from the tool it answers, so its arguments are that tool's.
         let schema = registry::find(function.tool).map(|entry| (entry.schema)(Profile::Headless));
         let description = schema.as_ref().map(|t| t.description).unwrap_or("");
@@ -689,11 +695,11 @@ fn describe(name: &str) -> Result<Value, String> {
     }
     if name.starts_with("crtalo.") {
         return Err(format!(
-            "help: no crtalo function named {name}; canvas.help() lists them"
+            "help: no crtalo function named {name}; crtalo.help() lists them"
         ));
     }
     Err(format!(
-        "help: no canvas function named {name}; canvas.help() lists them"
+        "help: no canvas function named {name}; canvas.help() or crtalo.help() lists them"
     ))
 }
 

@@ -857,14 +857,250 @@ fn a_background_run_ends_waiting_and_resumes_body(engine: &str) {
     )
     .unwrap();
     assert_eq!(polled["value"]["status"], "waiting", "{polled}");
+    assert_eq!(polled["value"]["question"], "bg?", "{polled}");
+    assert_eq!(polled["value"]["result"]["question"], "bg?", "{polled}");
+    assert_eq!(polled["value"]["saved"], false, "{polled}");
     let run = polled["value"]["result"]["run"]
         .as_str()
         .unwrap()
         .to_owned();
+    // A crop picture saved with the paused run comes back as an image content item on wait,
+    // and the waiting fields (question, options) are at the top level of the job answer.
+    pause_test::give_picture(&f.dir(), &run, vec![137, 80, 78, 71, 13, 10, 26, 10]);
+    let reply = tool(
+        &f.service,
+        "script",
+        &json!({"code": format!("return crtalo.wait({{id: '{}', seconds: 1}})", f.id)}),
+    )
+    .unwrap();
+    let content = reply["content"].as_array().unwrap();
+    assert!(
+        content
+            .iter()
+            .any(|item| item["type"] == "image" && item["mimeType"] == "image/png"),
+        "{content:?}"
+    );
+    let value: Value = serde_json::from_str(content[0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(value["value"]["status"], "waiting", "{value}");
+    assert_eq!(value["value"]["question"], "bg?", "{value}");
     assert!(run.starts_with("r_"));
     let done = f.resume(&run, json!("ok")).unwrap();
     assert_eq!(done["ok"], true, "{done}");
     assert!(f.ids().contains(&"bg".to_owned()));
+}
+
+#[test]
+fn on_error_pause_waits_on_the_uncaught_error_and_skip_continues() {
+    each_engine(on_error_pause_waits_on_the_uncaught_error_and_skip_continues_body);
+}
+
+fn on_error_pause_waits_on_the_uncaught_error_and_skip_continues_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let base = f.revision();
+    let before = f.file();
+    let answer = call(
+        &f.service,
+        "script",
+        json!({
+            "id": f.id,
+            "revision": base,
+            "on_error": "pause",
+            "code": "canvas.shapes({shapes: [{id: 'kept', kind: 'rect', at: [300, 300], box: [100, 60], label: 'Kept'}]});\ncanvas.revise({delete: ['missing']});\nreturn 'after'"
+        }),
+    )
+    .unwrap();
+    let run = waiting_run(&answer);
+    assert_eq!(answer["kind"], "error", "{engine}: {answer}");
+    assert_eq!(answer["saved"], false, "{engine}: {answer}");
+    assert!(
+        answer["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("missing"),
+        "{engine}: {answer}"
+    );
+    assert_eq!(answer["error"]["location"]["line"], 2, "{engine}: {answer}");
+    assert_eq!(
+        answer["failed_call"]["tool"], "revise",
+        "{engine}: {answer}"
+    );
+    assert_eq!(f.revision(), base, "{engine}: a pause saves nothing");
+    assert_eq!(
+        f.file(),
+        before,
+        "{engine}: the drawing file did not change"
+    );
+    let listed = f.runs();
+    assert_eq!(listed.len(), 1, "{engine}: {listed:?}");
+    assert_eq!(listed[0]["wait_kind"], "error", "{engine}: {listed:?}");
+
+    let done = f.resume(&run, json!({"skip": true})).unwrap();
+    assert_eq!(done["ok"], true, "{engine}: {done}");
+    assert_eq!(done["value"], "after", "{engine}: {done}");
+    assert!(f.ids().contains(&"kept".to_owned()), "{engine}: {done}");
+    assert!(f.revision() > base, "{engine}: the resumed run saved");
+    assert_eq!(f.runs().len(), 0, "{engine}: the run ended");
+}
+
+#[test]
+fn on_error_pause_retry_runs_the_failed_statement_again() {
+    each_engine(on_error_pause_retry_runs_the_failed_statement_again_body);
+}
+
+fn on_error_pause_retry_runs_the_failed_statement_again_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let answer = call(
+        &f.service,
+        "script",
+        json!({
+            "id": f.id,
+            "revision": f.revision(),
+            "on_error": "pause",
+            "code": "{\nmemory.set('tries', (memory.get('tries') || 0) + 1);\nif (memory.get('tries') < 2) throw new Error('try again');\n}\nreturn memory.get('tries')"
+        }),
+    )
+    .unwrap();
+    let run = waiting_run(&answer);
+    assert_eq!(answer["kind"], "error", "{engine}: {answer}");
+    assert!(
+        answer["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("try again"),
+        "{engine}: {answer}"
+    );
+    let done = f.resume(&run, json!({"retry": true})).unwrap();
+    assert_eq!(done["ok"], true, "{engine}: {done}");
+    assert_eq!(done["value"], 2, "{engine}: {done}");
+}
+
+#[test]
+fn on_error_pause_refuses_a_bad_resume_answer_and_can_be_cancelled() {
+    each_engine(on_error_pause_refuses_a_bad_resume_answer_and_can_be_cancelled_body);
+}
+
+fn on_error_pause_refuses_a_bad_resume_answer_and_can_be_cancelled_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let answer = call(
+        &f.service,
+        "script",
+        json!({"id": f.id, "revision": f.revision(), "on_error": "pause", "code": "throw new Error('stop here'); return 1"}),
+    )
+    .unwrap();
+    let run = waiting_run(&answer);
+    let refused = f.resume(&run, json!({"action": "keep"})).unwrap_err();
+    assert!(refused.to_string().contains("retry"), "{engine}: {refused}");
+    assert_eq!(
+        f.runs().len(),
+        1,
+        "{engine}: still waiting after a bad answer"
+    );
+    let cancelled = call(&f.service, "script", json!({"cancel": run})).unwrap();
+    assert_eq!(cancelled["cancelled"], true, "{engine}: {cancelled}");
+    assert_eq!(f.runs().len(), 0, "{engine}: cancel dropped it");
+}
+
+#[test]
+fn on_error_pause_works_in_a_workspace_and_a_background_run() {
+    each_engine(on_error_pause_works_in_a_workspace_and_a_background_run_body);
+}
+
+fn on_error_pause_works_in_a_workspace_and_a_background_run_body(engine: &str) {
+    let Some(f) = Fixture::new(engine) else {
+        return;
+    };
+    let begun = call(
+        &f.service,
+        "script",
+        json!({"code": format!("return crtalo.workspace.begin({{id: '{}', region: 'whole'}})", f.id)}),
+    )
+    .unwrap();
+    let workspace = begun["value"]["workspace"].as_str().unwrap().to_owned();
+    let paused = call(
+        &f.service,
+        "script",
+        json!({"id": f.id, "workspace": workspace, "on_error": "pause", "code": "throw new Error('workspace fail'); return 1"}),
+    )
+    .unwrap();
+    let run = waiting_run(&paused);
+    assert_eq!(paused["kind"], "error", "{engine}: {paused}");
+    assert_eq!(
+        paused["workspace"],
+        workspace.as_str(),
+        "{engine}: {paused}"
+    );
+    let done = f.resume(&run, json!({"skip": true})).unwrap();
+    assert_eq!(done["ok"], true, "{engine}: {done}");
+    assert_eq!(f.runs().len(), 0, "{engine}: {done}");
+    call(
+        &f.service,
+        "script",
+        json!({"code": format!("return crtalo.workspace.discard({{workspace: '{workspace}'}})")}),
+    )
+    .unwrap();
+
+    let base = f.revision();
+    let mut started = None;
+    for _ in 0..100 {
+        match call(
+            &f.service,
+            "script",
+            json!({"id": f.id, "revision": base, "background": true, "max_seconds": 30, "on_error": "pause", "code": "canvas.shapes({shapes: [{id: 'bg', kind: 'rect', at: [300, 300], box: [90, 50], label: 'Bg'}]}); throw new Error('bg fail'); return 1"}),
+        ) {
+            Ok(answer) => {
+                started = Some(answer);
+                break;
+            }
+            Err(error)
+                if error["error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("workers are busy") =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+    let started = started.expect("a free worker");
+    assert_eq!(started["status"], "running", "{engine}: {started}");
+    let mut polled = call(
+        &f.service,
+        "script",
+        json!({"code": format!("return crtalo.wait({{id: '{}', seconds: 20}})", f.id)}),
+    )
+    .unwrap();
+    for _ in 0..50 {
+        if polled["value"]["status"] == "waiting" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        polled = call(
+            &f.service,
+            "script",
+            json!({"code": format!("return crtalo.wait({{id: '{}', seconds: 1}})", f.id)}),
+        )
+        .unwrap();
+    }
+    assert_eq!(polled["value"]["status"], "waiting", "{engine}: {polled}");
+    assert_eq!(polled["value"]["kind"], "error", "{engine}: {polled}");
+    assert!(
+        polled["value"]["error"]["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("bg fail"),
+        "{engine}: {polled}"
+    );
+    let run = polled["value"]["run"].as_str().unwrap().to_owned();
+    let done = f.resume(&run, json!({"skip": true})).unwrap();
+    assert_eq!(done["ok"], true, "{engine}: {done}");
+    assert!(f.ids().contains(&"bg".to_owned()), "{engine}: {done}");
 }
 
 #[test]

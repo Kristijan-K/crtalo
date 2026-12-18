@@ -55,6 +55,15 @@ pub(super) struct WithServices<'a, H: Host> {
     client: &'a str,
     /// The drawing this run edits, when it is a drawing run (`canvas.documents` resolves plans for it).
     drawing: Option<&'a str>,
+    /// Outside-effect service calls that succeeded in this run (`{name, result}`), in order. A service-level
+    /// run that fails after one of these reports it instead of claiming everything rolled back.
+    effects: Vec<Value>,
+    /// Images returned by service calls (`wait`/`job` progress or crop pictures) for the run's answer.
+    pictures: Vec<crate::canvas_api::Picture>,
+    /// Whether this run is a background drawing job (only it records `crtalo.progress`).
+    background: bool,
+    /// The latest `crtalo.progress` step number of this background job.
+    progress_step: u64,
 }
 
 impl<'a, H: Host> WithServices<'a, H> {
@@ -64,6 +73,10 @@ impl<'a, H: Host> WithServices<'a, H> {
             service,
             client,
             drawing: None,
+            effects: Vec::new(),
+            pictures: Vec::new(),
+            background: false,
+            progress_step: 0,
         }
     }
 
@@ -80,7 +93,35 @@ impl<'a, H: Host> WithServices<'a, H> {
             service,
             client,
             drawing: Some(drawing),
+            effects: Vec::new(),
+            pictures: Vec::new(),
+            background: false,
+            progress_step: 0,
         }
+    }
+
+    /// The host of a background drawing job: as `for_drawing`, and `crtalo.progress` records its steps on the
+    /// drawing's job record.
+    pub(super) fn for_background(
+        inner: &'a mut H,
+        service: &'a Service,
+        client: &'a str,
+        drawing: &'a str,
+    ) -> Self {
+        Self {
+            background: true,
+            ..Self::for_drawing(inner, service, client, drawing)
+        }
+    }
+
+    /// The outside-effect calls this run made.
+    pub(super) fn effects(&self) -> &[Value] {
+        &self.effects
+    }
+
+    /// The images service calls returned during this run.
+    pub(super) fn pictures(&self) -> &[crate::canvas_api::Picture] {
+        &self.pictures
     }
 }
 
@@ -110,7 +151,59 @@ impl<H: Host> Host for WithServices<'_, H> {
         self.inner.generate_image(request)
     }
     fn service(&mut self, name: &str, args: &Value) -> Result<Value, String> {
-        answer(self.service, name, args, self.client)
+        let (result, pictures) = answer(self.service, name, args, self.client);
+        self.pictures.extend(pictures);
+        if let Ok(value) = &result
+            && crate::canvas_api::registry::service_fn(name).is_some_and(|function| {
+                function.effect == crate::canvas_api::registry::Effect::Outside
+            })
+        {
+            self.effects
+                .push(json!({"name": name, "result": value.clone()}));
+        }
+        result
+    }
+    fn background_progress(&self) -> bool {
+        self.background
+    }
+    fn progress(
+        &mut self,
+        args: &Value,
+        revision: u64,
+        picture: Option<&[u8]>,
+    ) -> Result<Value, String> {
+        if !self.background {
+            return Ok(json!({"ok": true, "progress": false}));
+        }
+        let Some(id) = self.drawing else {
+            return Ok(json!({"ok": true, "progress": false}));
+        };
+        let note = args.get("note").and_then(Value::as_str).unwrap_or("");
+        let look = args.get("look").and_then(Value::as_bool).unwrap_or(false);
+        self.progress_step += 1;
+        let step = self.progress_step;
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let mut progress = json!({
+            "step": step,
+            "note": note,
+            "at": at,
+            "revision": revision,
+            "look": look,
+        });
+        if let Some(bytes) = picture {
+            let path = self.service.root.as_ref().join(id).join("progress.png");
+            crate::persistence::atomic_write(&path, bytes)?;
+            progress["image"] = json!("progress.png");
+        }
+        let mut job = super::super::read_job(self.service, id)?;
+        job.progress = Some(progress.clone());
+        super::super::write_job(self.service, &job)?;
+        let mut answer = progress;
+        answer["ok"] = json!(true);
+        answer["progress"] = json!(true);
+        Ok(answer)
     }
     fn import_root(&self) -> Option<PathBuf> {
         self.service
@@ -135,74 +228,108 @@ impl<H: Host> Host for WithServices<'_, H> {
     }
 }
 
+/// A plain value answer (no image content).
+fn plain(
+    result: Result<Value, String>,
+) -> (Result<Value, String>, Vec<crate::canvas_api::Picture>) {
+    (result, Vec::new())
+}
+
+/// Turns an MCP tool reply into the program's value and the images it carried.
+fn reply_parts(reply: Value) -> (Result<Value, String>, Vec<crate::canvas_api::Picture>) {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let mut pictures = Vec::new();
+    if let Some(items) = reply["content"].as_array() {
+        for item in items {
+            if item["type"] == "image"
+                && let Some(data) = item["data"].as_str()
+                && let Ok(bytes) = STANDARD.decode(data)
+            {
+                pictures.push(crate::canvas_api::Picture {
+                    mime: "image/png",
+                    bytes,
+                });
+            }
+        }
+    }
+    (script_service::payload(reply), pictures)
+}
+
 /// One `crtalo.<name>` call, answered by the service: the tool's own handler, its MCP answer turned
-/// into the value the program gets (script_service::payload).
-fn answer(s: &Service, name: &str, args: &Value, client: &str) -> Result<Value, String> {
-    let reply = match name {
-        "open" => return open(s, args, client),
-        "list" => result(session(s, SessionKind::List, args, client)),
-        "import_copy" => result(session(s, SessionKind::ImportCopy, args, client)),
-        "create_drawing" => crate::service::create_drawing(s, args),
-        "job" => crate::service::job_status(s, args),
-        "wait" => result(session(s, SessionKind::Wait, args, client)),
-        "export" => result(session(s, SessionKind::Export, args, client)),
-        "open_in_editor" => result(session(s, SessionKind::OpenInEditor, args, client)),
-        "preview.apply" => result(session(s, SessionKind::ApplyPreview, args, client)),
+/// into the value the program gets (script_service::payload) and any images it carried.
+fn answer(
+    s: &Service,
+    name: &str,
+    args: &Value,
+    client: &str,
+) -> (Result<Value, String>, Vec<crate::canvas_api::Picture>) {
+    match name {
+        "open" => plain(open(s, args, client)),
+        "list" => reply_parts(result(session(s, SessionKind::List, args, client))),
+        "import_copy" => reply_parts(result(session(s, SessionKind::ImportCopy, args, client))),
+        "create_drawing" => reply_parts(crate::service::create_drawing(s, args)),
+        "job" => reply_parts(crate::service::job_status(s, args)),
+        "wait" => reply_parts(result(session(s, SessionKind::Wait, args, client))),
+        "export" => reply_parts(result(session(s, SessionKind::Export, args, client))),
+        "open_in_editor" => {
+            reply_parts(result(session(s, SessionKind::OpenInEditor, args, client)))
+        }
+        "preview.apply" => reply_parts(result(session(s, SessionKind::ApplyPreview, args, client))),
         "preview.discard" => {
             let Some(map) = args.as_object() else {
-                return Err("crtalo.preview.discard takes {id, preview_token}".into());
+                return plain(Err(
+                    "crtalo.preview.discard takes {id, preview_token}".into()
+                ));
             };
             let mut discard = map.clone();
             discard.insert("discard".into(), json!(true));
-            result(session(
+            reply_parts(result(session(
                 s,
                 SessionKind::ApplyPreview,
                 &Value::Object(discard),
                 client,
-            ))
+            )))
         }
-        "stamps" => result(session(s, SessionKind::Stamps, args, client)),
-        "stamp_add" => result(drawing_call(s, "stamp_add", args)),
-        "workspace.begin" => result(super::workspace::call(s, "begin", args)),
-        "workspace.commit" => result(super::workspace::call(s, "commit", args)),
-        "workspace.discard" => result(super::workspace::call(s, "discard", args)),
-        "workspace.list" => result(super::workspace::call(s, "list", args)),
-        "workspace.status" => result(super::workspace::call(s, "status", args)),
-        "merge.analyze" => return super::merge::analyze(s, args),
-        "skill" => return script_service::skill(args),
-        "style" => return script_service::style(args),
-        "styles.list" => return script_service::styles_list(args),
-        "styles.compile" => return service_styles::compile(s, args),
-        "styles.create" => return service_styles::create(s, args, client),
-        "styles.open" => return service_styles::open(s, args, client),
-        "styles.set_default" => return service_styles::set_default(args),
-        "templates.list" => return script_service::templates_list(args),
-        "templates.create" => return service_templates::create(s, args, client),
-        "templates.open" => return service_templates::open(s, args, client),
-        "templates.delete" => return service_templates::delete(s, args),
-        "documents.inspect" => return service_documents::inspect(s, args),
-        "documents.status" => return service_documents::status(s, args),
-        "documents.prepare" => return service_documents::prepare(s, args),
-        "documents.discard" => return service_documents::discard(s, args),
-        "jobs.script" => return service_jobs::script(s, args, client),
-        "jobs.cancel" => return service_jobs::cancel(s, args, client),
-        "jobs.list" => return service_jobs::list(s, args),
-        "recipes.save" => return service_recipes::save(s, args, client),
-        "recipes.list" => return service_recipes::list(args),
-        "recipes.get" => return service_recipes::get(args),
-        "recipes.delete" => return service_recipes::delete(args),
-        "recipes.run" => return service_recipes::run(s, args, client),
-        "runs.list" => return super::pause::list(s, args),
+        "stamps" => reply_parts(result(session(s, SessionKind::Stamps, args, client))),
+        "stamp_add" => reply_parts(result(drawing_call(s, "stamp_add", args))),
+        "workspace.begin" => reply_parts(result(super::workspace::call(s, "begin", args))),
+        "workspace.commit" => reply_parts(result(super::workspace::call(s, "commit", args))),
+        "workspace.discard" => reply_parts(result(super::workspace::call(s, "discard", args))),
+        "workspace.list" => reply_parts(result(super::workspace::call(s, "list", args))),
+        "workspace.status" => reply_parts(result(super::workspace::call(s, "status", args))),
+        "merge.analyze" => plain(super::merge::analyze(s, args)),
+        "help" => plain(crate::canvas_api::script_checks::help(args)),
+        "progress" => plain(Ok(json!({"ok": true, "progress": false}))),
+        "skill" => plain(script_service::skill(args)),
+        "style" => plain(script_service::style(args)),
+        "styles.list" => plain(script_service::styles_list(args)),
+        "styles.compile" => plain(service_styles::compile(s, args)),
+        "styles.create" => plain(service_styles::create(s, args, client)),
+        "styles.open" => plain(service_styles::open(s, args, client)),
+        "styles.set_default" => plain(service_styles::set_default(args)),
+        "templates.list" => plain(script_service::templates_list(args)),
+        "templates.create" => plain(service_templates::create(s, args, client)),
+        "templates.open" => plain(service_templates::open(s, args, client)),
+        "templates.delete" => plain(service_templates::delete(s, args)),
+        "documents.inspect" => plain(service_documents::inspect(s, args)),
+        "documents.status" => plain(service_documents::status(s, args)),
+        "documents.prepare" => plain(service_documents::prepare(s, args)),
+        "documents.discard" => plain(service_documents::discard(s, args)),
+        "jobs.script" => plain(service_jobs::script(s, args, client)),
+        "jobs.cancel" => plain(service_jobs::cancel(s, args, client)),
+        "jobs.list" => plain(service_jobs::list(s, args)),
+        "recipes.save" => plain(service_recipes::save(s, args, client)),
+        "recipes.list" => plain(service_recipes::list(args)),
+        "recipes.get" => plain(service_recipes::get(args)),
+        "recipes.delete" => plain(service_recipes::delete(args)),
+        "recipes.run" => plain(service_recipes::run(s, args, client)),
+        "runs.list" => plain(super::pause::list(s, args)),
         // Both engines answer `ask` in the run itself (script_ts.rs, script_rust_pause.rs): nothing sends it here.
-        "ask" => {
-            return Err(
-                "crtalo.ask is answered by the script run that calls it, not by a service call."
-                    .into(),
-            );
-        }
-        other => return Err(format!("crtalo.{other} is not a Crtalo function")),
-    };
-    script_service::payload(reply)
+        "ask" => plain(Err(
+            "crtalo.ask is answered by the script run that calls it, not by a service call.".into(),
+        )),
+        other => plain(Err(format!("crtalo.{other} is not a Crtalo function"))),
+    }
 }
 
 /// `crtalo.open({..., style})`: opens the drawing as any open does, and answers the style it names too. The style is
@@ -291,9 +418,30 @@ pub(super) fn run(s: &Service, args: &Value, client: &str) -> Result<Value, Valu
         cancel: None,
     };
     let outcome = script::run_budgeted(&mut draft, code, &context, &mut host, &budget, None);
+    let effects = host.effects().to_vec();
+    let pictures = host.pictures().to_vec();
     let mut answer = script::tool_result(&outcome, 0);
     if let Some(map) = answer.value.as_object_mut() {
         map.remove("revision");
+        map.insert("effects".into(), json!(effects));
+        if !outcome.ok && !effects.is_empty() {
+            map.insert("rolled_back".into(), json!(false));
+            let names: Vec<String> = effects
+                .iter()
+                .map(|e| e["name"].as_str().unwrap_or("?").to_owned())
+                .collect();
+            map.insert(
+                "say".into(),
+                json!(format!(
+                    "The program failed, but these outside-effect calls already happened and cannot be rolled back: {}. Reuse their results (drawing ids, paths) instead of calling them again; do not repeat {}.",
+                    names.join(", "),
+                    names.join(", ")
+                )),
+            );
+        }
+    }
+    if !pictures.is_empty() {
+        answer.pictures.extend(pictures);
     }
     Ok(answer.to_mcp())
 }

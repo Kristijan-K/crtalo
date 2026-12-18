@@ -420,6 +420,11 @@ const EXAMPLES: &[(&str, &str)] = &[
         "canvas.shapes({ shapes: [{ id: 'maybe', kind: 'rect', at: [300, 40], box: [120, 80], label: 'Maybe' }] }); const answer = await crtalo.ask({ question: 'Keep the Maybe box?', options: ['keep', 'drop'] }); if (answer.action === 'drop') canvas.erase({ ids: ['maybe'] }); return answer",
     ),
     ("crtalo.runs.list", "return crtalo.runs.list({})"),
+    ("crtalo.help", "return crtalo.help('progress').name"),
+    (
+        "crtalo.progress",
+        "return crtalo.progress({ note: 'halfway', look: false })",
+    ),
     // Layout helpers.
     (
         "layout.row",
@@ -649,7 +654,14 @@ fn works_for_tool(entry: &Entry) -> String {
 }
 
 /// The service functions an editor or live (scoped) run answers, as `ScopedScriptSession::service` does.
-const SCOPED_READS: &[&str] = &["skill", "style", "styles.list", "templates.list"];
+const SCOPED_READS: &[&str] = &[
+    "skill",
+    "style",
+    "styles.list",
+    "templates.list",
+    "help",
+    "progress",
+];
 
 /// The one-line summary of `crtalo.skill`, which pages: the registry's own line does not name the paging.
 const SKILL_SUMMARY: &str = "Reads one file of the Crtalo skill, or one markdown section of it, as text. Answers file, text, section (its title and level, or null), offset, end, file_bytes, total_bytes, paged and next_offset. A read returns at most 24 KiB: when next_offset is not null, call again with {file, offset: next_offset} (and the same section) until it is null.";
@@ -806,6 +818,10 @@ pub(crate) fn operations() -> Vec<Operation> {
                 "`question` (string, required), `crops` (as canvas.handoff takes them), `findings`, `options`, `ttl_minutes` (1 to 1440; default 30)".to_owned()
             }
             _ if function.js == "runs.list" => "`id` (a drawing id, or all drawings)".to_owned(),
+            _ if function.js == "help" => "an optional tool or function name".to_owned(),
+            _ if function.js == "progress" => {
+                "`{note}` (string) and `look` (boolean); a no-op in a non-background run".to_owned()
+            }
             _ if function.js == "documents.inspect" => "`id` (a drawing id) and `path` (an absolute file in the service's import folder)".to_owned(),
             _ if function.js == "documents.status" => "`ticket`, and optional `offset` and `limit` (1 to 100)".to_owned(),
             _ if function.js == "documents.prepare" => "`ticket`, `selection` (1-based unit ordinals) and optional `options` (`conversion`, `scenes`, `notes`)".to_owned(),

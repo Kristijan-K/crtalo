@@ -155,6 +155,9 @@ pub struct Context {
     pub pausable: bool,
     /// Continue a paused run from its saved state instead of running `code` (script_pause.rs). None for a new run.
     pub resume: Option<super::script_pause::Resume>,
+    /// `on_error: "pause"`: an uncaught error turns into a waiting run instead of ending (script_pause.rs,
+    /// headless/pause.rs). The program is wrapped so each top-level statement can pause and be retried or skipped.
+    pub error_pause: bool,
 }
 
 /// What one run did.
@@ -299,6 +302,15 @@ pub(crate) fn run_budgeted(
         script_ts::runtime().map_or(Engine::Rust(None), Engine::Ts)
     } else {
         choose_engine()
+    };
+    // on_error "pause" wraps each top-level statement so an uncaught error pauses at the error hook and can be
+    // retried or skipped; a resumed run continues its saved state, which already has that wrapper.
+    let wrapped;
+    let code = if context.error_pause && context.resume.is_none() && !code.trim().is_empty() {
+        wrapped = transform_error_pause(code);
+        wrapped.as_str()
+    } else {
+        code
     };
     let mut outcome = match engine {
         Engine::Ts(runtime) => script_ts::run(
@@ -452,6 +464,7 @@ fn run_budget(
     // A run that may pause, and a resumed run's state and answer (script_rust_pause.rs).
     let pausing = super::script_rust_pause::Shared::new(
         context.pausable,
+        context.error_pause,
         cancel.clone(),
         context.resume.as_ref().map(|resume| resume.answer.clone()),
     );
@@ -587,6 +600,251 @@ pub(super) struct Completed {
     pub(super) pause: Option<super::script_pause::Paused>,
 }
 
+/// Wraps each top-level statement of `code` in a retry/skip guard for `on_error: "pause"`: an uncaught error is
+/// handed to the hidden async host function `__crtalo_error_pause`, which pauses the run; on resume it returns
+/// `{retry: true}` (run the statement again) or `{skip: true}` (carry on past it, with the statement's value
+/// undefined). Only statements, not declarations of functions/classes, are wrapped; `const`/`let` become
+/// `var` so a declaration inside the try block stays visible to later statements. Line breaks are preserved, so
+/// locations stay on their original lines.
+pub(super) fn transform_error_pause(code: &str) -> String {
+    let bytes = code.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(code.len() + code.len() / 4);
+    let mut copied = 0usize;
+    let mut stmt_start: Option<usize> = None;
+    let mut last_code = 0usize;
+    let mut depth: i32 = 0;
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut line_comment = false;
+    let mut block_comment = false;
+    let mut template = false;
+    let mut n = 0usize;
+    let mut pending_continuation = false;
+    let flush = |out: &mut String, copied: &mut usize, start: usize, end: usize, n: &mut usize| {
+        let raw = &code[start..end];
+        let trimmed = raw.trim();
+        let first = trimmed.trim_start();
+        let (s_off, e_off) = {
+            let leading = raw.len() - raw.trim_start().len();
+            let trailing = raw.len() - raw.trim_end().len();
+            (start + leading, end - trailing)
+        };
+        let stmt = &code[s_off..e_off];
+        let skip_wrap = first.starts_with("function ")
+            || first.starts_with("async function ")
+            || first.starts_with("class ");
+        if skip_wrap {
+            out.push_str(&code[*copied..end]);
+            *copied = end;
+            return;
+        }
+        out.push_str(&code[*copied..s_off]);
+        let id = {
+            let id = *n;
+            *n += 1;
+            id
+        };
+        let id = id.to_string();
+        let mut body = stmt.to_owned();
+        if body.starts_with("const ") || body.starts_with("let ") {
+            body = format!("var {}", &body[6..]);
+        }
+        let prefix = "{let __cr_rN=true;while(__cr_rN){__cr_rN=false;try{".replace('N', &id);
+        let suffix = "}catch(__cr_eN){const __cr_aN=await __crtalo_error_pause({name:(__cr_eN&&__cr_eN.name)||'Error',message:(__cr_eN&&__cr_eN.message!==undefined)?String(__cr_eN.message):String(__cr_eN),stack:(__cr_eN&&__cr_eN.stack)?String(__cr_eN.stack):''});if(__cr_aN&&__cr_aN.retry){__cr_rN=true}else if(!(__cr_aN&&__cr_aN.skip)){throw __cr_eN}}}}".replace('N', &id);
+        out.push_str(&prefix);
+        out.push_str(&body);
+        out.push_str(&suffix);
+        out.push_str(&code[e_off..end]);
+        *copied = end;
+    };
+    while i < len {
+        let b = bytes[i];
+        if line_comment {
+            if b == b'\n' {
+                line_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if block_comment {
+            if b == b'*' && i + 1 < len && bytes[i + 1] == b'/' {
+                block_comment = false;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if template {
+            if b == b'\\' {
+                i += 2;
+                last_code = i.min(len);
+                continue;
+            }
+            if b == b'`' {
+                template = false;
+            }
+            i += 1;
+            last_code = i;
+            continue;
+        }
+        if let Some(q) = quote {
+            if b == b'\\' {
+                i += 2;
+                last_code = i.min(len);
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+            i += 1;
+            last_code = i;
+            continue;
+        }
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            line_comment = true;
+            i += 2;
+            continue;
+        }
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            block_comment = true;
+            i += 2;
+            continue;
+        }
+        if b == b'\'' || b == b'"' {
+            if stmt_start.is_none() {
+                stmt_start = Some(i);
+            }
+            quote = Some(b);
+            i += 1;
+            last_code = i;
+            continue;
+        }
+        if b == b'`' {
+            if stmt_start.is_none() {
+                stmt_start = Some(i);
+            }
+            template = true;
+            i += 1;
+            last_code = i;
+            continue;
+        }
+        if b.is_ascii_whitespace() {
+            if b == b'\n'
+                && depth == 0
+                && let Some(start) = stmt_start
+            {
+                pending_continuation = false;
+                // A line whose last code token clearly continues on the next line stays in the statement.
+                let before = code[start..i].trim_end();
+                let last = before.as_bytes().last().copied().unwrap_or(0);
+                let next = {
+                    let mut j = i + 1;
+                    while j < len && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let rest = &code[j..];
+                    let mut word = String::new();
+                    for ch in rest.chars().take(10) {
+                        if ch.is_ascii_alphabetic() {
+                            word.push(ch);
+                        } else {
+                            break;
+                        }
+                    }
+                    let first = rest.as_bytes().first().copied().unwrap_or(0);
+                    (first, word)
+                };
+                let continues = matches!(
+                    last,
+                    b'=' | b'+'
+                        | b'-'
+                        | b'*'
+                        | b'/'
+                        | b'%'
+                        | b','
+                        | b'.'
+                        | b'?'
+                        | b':'
+                        | b'&'
+                        | b'|'
+                        | b'('
+                        | b'['
+                        | b'{'
+                        | b'<'
+                        | b'>'
+                ) || matches!(
+                    next.0,
+                    b'.' | b'?'
+                        | b':'
+                        | b'='
+                        | b'+'
+                        | b'-'
+                        | b'*'
+                        | b'/'
+                        | b'%'
+                        | b'&'
+                        | b'|'
+                        | b','
+                        | b')'
+                        | b']'
+                        | b'}'
+                ) || matches!(next.1.as_str(), "else" | "catch" | "finally");
+                if !continues {
+                    flush(&mut out, &mut copied, start, last_code.max(start), &mut n);
+                    stmt_start = None;
+                } else {
+                    pending_continuation = true;
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if b == b';' && depth == 0 {
+            if stmt_start.is_none() {
+                stmt_start = Some(i);
+            }
+            i += 1;
+            last_code = i;
+            if let Some(start) = stmt_start {
+                flush(&mut out, &mut copied, start, i, &mut n);
+                stmt_start = None;
+            }
+            continue;
+        }
+        if b == b'(' || b == b'[' || b == b'{' {
+            if stmt_start.is_none() {
+                stmt_start = Some(i);
+            }
+            depth += 1;
+            i += 1;
+            last_code = i;
+            continue;
+        }
+        if b == b')' || b == b']' || b == b'}' {
+            if stmt_start.is_none() {
+                stmt_start = Some(i);
+            }
+            depth = (depth - 1).max(0);
+            i += 1;
+            last_code = i;
+            continue;
+        }
+        let _ = pending_continuation;
+        if stmt_start.is_none() {
+            stmt_start = Some(i);
+        }
+        i += 1;
+        last_code = i;
+    }
+    if let Some(start) = stmt_start {
+        flush(&mut out, &mut copied, start, last_code.max(start), &mut n);
+    }
+    out.push_str(&code[copied..]);
+    out
+}
+
 /// The outcome of a run from how it ended, its logs and its tool calls. A failure is kept only
 /// with a complete checkpoint; otherwise the draft goes back to `before`.
 pub(super) fn conclude(
@@ -602,6 +860,8 @@ pub(super) fn conclude(
     let caught_errors = progress.caught_errors.clone();
     let caught_count = progress.caught_count;
     let pictures_dropped = progress.pictures_dropped;
+    let read_only = progress.read_only;
+    let service = progress.service;
     // A program that returns `canvas.handoff(...)` ends its run as needs_decision (the run is kept).
     let handoff = result
         .as_ref()
@@ -652,11 +912,20 @@ pub(super) fn conclude(
             engine,
             ..ScriptOutcome::default()
         },
-        Err(failure) => {
-            // Keep what ran before the error, unless the run asked to be all or nothing or nothing ran.
-            // A lost engine cannot give us its memory or session. Keeping only the drawing
-            // would silently pair it with stale state (or even erase the old memory).
-            let kept = keep && !failure.in_library && failure.partial.is_some();
+        Err(mut failure) => {
+            if failure.message.contains("ReferenceError")
+                && (failure.message.contains("'tools'")
+                    || failure.message.contains("'script'")
+                    || failure.message.contains("'canvas'"))
+            {
+                failure.message.push_str(
+                    " Hint: a program cannot call the script tool or tools.*; pass id and revision as tool arguments to run against a drawing; canvas.* exists only in a drawing run.",
+                );
+            }
+            let _ = service;
+            // Keep what ran before the error, unless the run asked to be all or nothing, nothing ran, or
+            // this was a read-only run (which saves nothing: nothing was changed to keep).
+            let kept = keep && !failure.in_library && failure.partial.is_some() && !read_only;
             if !kept {
                 *draft = before;
             }
@@ -945,6 +1214,11 @@ pub(super) enum Work {
         ask: Value,
         shared: Arc<super::script_rust_pause::Shared>,
     },
+    /// The hidden error hook of `on_error: "pause"` on the Rust engine: the run pauses at the uncaught error.
+    ErrorPause {
+        error: Value,
+        shared: Arc<super::script_rust_pause::Shared>,
+    },
 }
 
 /// A request from a host function on the worker thread, answered on the calling thread.
@@ -1086,23 +1360,107 @@ impl Progress {
                 self.last_error = None;
                 json!(ids)
             }),
-            Work::Service { name, args } => self.service(host, &name, &args),
+            Work::Service { name, args } => self.service(draft, host, &name, &args),
             Work::Pause { ask, shared } => {
                 super::script_rust_pause::pause(self, draft, host, ask, &shared)
             }
+            Work::ErrorPause { error, shared } => {
+                super::script_rust_pause::pause_error(self, draft, host, error, &shared)
+            }
         }
+    }
+
+    /// The uncaught tool error that ended this run so far, as the failed_call fields, when it is still the last error.
+    pub(super) fn failed_call(&self) -> Option<Value> {
+        self.last_error.as_ref().map(|(call, tool, _, problems)| {
+            let mut failed = json!({"call": call, "tool": tool});
+            if let Some(problems) = problems {
+                failed["problems"] = problems.clone();
+            }
+            failed
+        })
+    }
+
+    /// `crtalo.progress`: a no-op in a foreground or service-level run; in a background job it renders the optional
+    /// look picture and records the step on the job record.
+    fn progress(
+        &mut self,
+        draft: &mut Draft,
+        host: &mut dyn Host,
+        args: &Value,
+    ) -> Result<Value, String> {
+        let Some(map) = args.as_object() else {
+            return Err("crtalo.progress takes {note, look}".into());
+        };
+        for key in map.keys() {
+            if !matches!(key.as_str(), "note" | "look") {
+                return Err(format!(
+                    "crtalo.progress: {key} is not an argument; it takes note and look"
+                ));
+            }
+        }
+        let note = match map.get("note") {
+            None | Some(Value::Null) => "",
+            Some(Value::String(text)) => text.as_str(),
+            Some(_) => return Err("crtalo.progress: note must be text".into()),
+        };
+        let look = match map.get("look") {
+            None | Some(Value::Null) => false,
+            Some(Value::Bool(on)) => *on,
+            Some(_) => return Err("crtalo.progress: look must be true or false".into()),
+        };
+        if !host.background_progress() {
+            return Ok(json!({
+                "ok": true,
+                "progress": false,
+                "say": "This is not a background job, so progress is a no-op here."
+            }));
+        }
+        let mut look_error: Option<String> = None;
+        let picture = if look {
+            match self.tool(draft, host, "look", &json!({})) {
+                Ok(_) => self.pictures.last().cloned(),
+                Err(error) => {
+                    look_error = Some(error);
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let mut answer = host.progress(
+            &json!({"note": note, "look": look}),
+            draft.revision,
+            picture.as_ref().map(|p| p.bytes.as_slice()),
+        )?;
+        if let Some(error) = look_error
+            && let Some(map) = answer.as_object_mut()
+        {
+            map.insert("look_error".into(), json!(error));
+        }
+        Ok(answer)
     }
 
     /// `crtalo.<name>(args)`: refused by its effect when this is a drawing run (see
     /// script_service::refusal), otherwise answered by the host. A refusal or a failure is a thrown
     /// error the program can catch, and counts as a call.
-    fn service(&mut self, host: &mut dyn Host, name: &str, args: &Value) -> Reply {
+    fn service(
+        &mut self,
+        draft: &mut Draft,
+        host: &mut dyn Host,
+        name: &str,
+        args: &Value,
+    ) -> Reply {
         let call = self.start()?;
-        let answer = match super::script_service::refusal(name, self.service) {
-            Some(message) => Err(message),
-            None => host
-                .service(name, args)
-                .map_err(|message| format!("crtalo.{name}: {message}")),
+        let answer = if name == "progress" {
+            self.progress(draft, host, args)
+        } else {
+            match super::script_service::refusal(name, self.service) {
+                Some(message) => Err(message),
+                None => host
+                    .service(name, args)
+                    .map_err(|message| format!("crtalo.{name}: {message}")),
+            }
         };
         match answer {
             Ok(value) => {
@@ -1464,6 +1822,13 @@ fn globals(
     let mut all = Vec::new();
     if !service {
         all.push(("canvas", HostValue::object(canvas_entries(tx))));
+        all.push((
+            "__crtalo_error_pause",
+            HostValue::from(super::script_rust_pause::error_function(
+                tx.clone(),
+                pausing.clone(),
+            )),
+        ));
     }
     all.push(("crtalo", crtalo_global(tx, pausing)));
     all.push(("layout", layout_global()));

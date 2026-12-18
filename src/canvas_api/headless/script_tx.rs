@@ -177,15 +177,26 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
     }
     // A fresh session drops the top-level declarations kept from earlier runs.
     // A failing run keeps what it did before the error unless it asks to be all or nothing.
+    // "pause" waits at an uncaught error, like an ask (pause.rs).
+    let mut error_pause = false;
     let keep = match rest.get("on_error") {
         None | Some(Value::Null) => true,
         Some(Value::String(mode)) if mode == "keep" => true,
         Some(Value::String(mode)) if mode == "rollback" => false,
-        Some(_) => return Err(failure("on_error must be keep or rollback")),
+        Some(Value::String(mode)) if mode == "pause" => {
+            error_pause = true;
+            true
+        }
+        Some(_) => return Err(failure("on_error must be keep, rollback or pause")),
     };
     // A preview never saves, so a kept partial run would have no defined result to
     // apply: preview requires rollback (the default in preview).
-    if preview && rest.get("on_error").and_then(Value::as_str) == Some("keep") {
+    if preview
+        && matches!(
+            rest.get("on_error").and_then(Value::as_str),
+            Some("keep" | "pause")
+        )
+    {
         return Err(failure(
             "preview requires on_error: \"rollback\"; a preview never saves, so a kept partial run has nothing to apply",
         ));
@@ -304,12 +315,18 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
                 draft.revision
             )));
         }
+        if error_pause && !super::pause::has_room(&dir) {
+            return Err(failure(
+                "on_error pause needs a run that can pause, but this drawing already holds the most paused runs (8) or its workspace slots are full: cancel a waiting run first.",
+            ));
+        }
         let launch = super::script_jobs::Launch {
             code: code.to_owned(),
             library: library.clone(),
             clear: clear.clone(),
             reset,
             keep,
+            error_pause,
             seconds,
             base: revision,
         };
@@ -342,6 +359,12 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
     // crtalo.ask may pause a saved run that can be resumed: not a preview, a stale revision, or a drawing that
     // already holds the most paused runs (pause.rs).
     context.pausable = !preview && !read_only && super::pause::has_room(&dir);
+    if error_pause && !context.pausable {
+        return Err(failure(
+            "on_error pause needs a run that can pause, but this run cannot: a stale revision, a preview, a service-level run, or a drawing that already holds the most paused runs (8) refuses it. Read the drawing again or cancel a waiting run, then run it without on_error: \"pause\".",
+        ));
+    }
+    context.error_pause = error_pause;
     // A failed run has put the draft back, unless it kept what it did (on_error "keep"); then that is saved.
     // The service functions answer through the same host (their drawing-run refusals apply here).
     let budget = script::Budget {
@@ -362,6 +385,7 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
             library: &library,
             clear: &clear,
             keep,
+            error_pause,
             timeout_ms,
         };
         return super::pause::park_drawing(s, &id, &dir, pause, &outcome)
@@ -372,6 +396,7 @@ pub(super) fn script_call(s: &Service, args: &Value, client: &str) -> Result<Val
         // answer names the current revision, so the program can be repeated with it to change anything.
         let mut answer = script::tool_result(&outcome, draft.revision);
         answer.value["read_only"] = json!(true);
+        answer.value["saved"] = json!(false);
         match &busy_job {
             Some(job) => {
                 answer.value["busy_job"] = json!(job);
@@ -576,6 +601,7 @@ pub(super) fn run_context(
         busy_job: None,
         pausable: false,
         resume: None,
+        error_pause: false,
     }
 }
 

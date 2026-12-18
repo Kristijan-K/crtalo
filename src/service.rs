@@ -271,6 +271,9 @@ struct Job {
     /// A background script run's answer (headless/script_jobs.rs), once the run has ended. Absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     result: Option<Value>,
+    /// The latest `crtalo.progress` step of a background script run (headless/service_calls.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    progress: Option<Value>,
 }
 #[derive(Clone)]
 struct Service {
@@ -821,6 +824,7 @@ fn submit(s: &Service, req: JobRequest) -> Result<Job, String> {
         png_path: None,
         mp4_path: None,
         result: None,
+        progress: None,
     };
     let created = private_dir(&s.root.join(&id))
         .and_then(|()| match &location {
@@ -1243,6 +1247,15 @@ fn job_status(s: &Service, args: &Value) -> Value {
     if args.get("include_preview").and_then(Value::as_bool) == Some(true)
         && job.png.is_some()
         && let Ok(bytes) = fs::read(s.root.join(id).join("preview.png"))
+        && bytes.len() <= 2_000_000
+    {
+        content.push(json!({"type":"image","data":STANDARD.encode(bytes),"mimeType":"image/png"}));
+    }
+    if job
+        .progress
+        .as_ref()
+        .is_some_and(|progress| progress["look"] == true)
+        && let Ok(bytes) = fs::read(s.root.join(id).join("progress.png"))
         && bytes.len() <= 2_000_000
     {
         content.push(json!({"type":"image","data":STANDARD.encode(bytes),"mimeType":"image/png"}));
@@ -2105,6 +2118,7 @@ mod tests {
                 png_path: None,
                 mp4_path: None,
                 result: None,
+                progress: None,
             };
             fs::create_dir_all(dir.join(&job.id)).unwrap();
             write_job(&service, &job).unwrap();

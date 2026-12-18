@@ -36,7 +36,7 @@ export const SERVICES = [
   "documents.inspect", "documents.status", "documents.prepare", "documents.discard",
   "workspace.begin", "workspace.commit", "workspace.discard", "workspace.list", "workspace.status",
   "jobs.script", "jobs.cancel", "jobs.list", "recipes.save", "recipes.list", "recipes.get", "recipes.delete", "recipes.run",
-  "ask", "runs.list", "merge.analyze",
+  "ask", "runs.list", "merge.analyze", "help", "progress",
 ] as const
 
 /** Which globals a run gets: a drawing run has canvas, and a service run (no drawing) has crtalo and layout only. */
@@ -111,6 +111,8 @@ export type Outgoing =
   | { type: "call"; run: RunId; call: number; tool: string; args: Json }
   /** `crtalo.ask(args)`: asks Crtalo whether this run may pause; the reply is `{pause: true}` or an error. */
   | { type: "ask"; run: RunId; call: number; args: Json }
+  /** The hidden error hook of on_error pause: asks Crtalo to pause at an uncaught error. */
+  | { type: "error_pause"; run: RunId; call: number; args: Json }
   /**
    * The run paused at `call` (its call key). `state` is the saved snapshot, base64 of its bytes; `memory` is the run's
    * memory at the pause. Its logs stay in the snapshot and come back with the final answer.

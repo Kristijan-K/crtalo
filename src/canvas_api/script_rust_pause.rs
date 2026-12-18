@@ -24,6 +24,8 @@ use std::task::{Context as TaskContext, Poll, Waker};
 
 /// The call a Rust run pauses in, as the saved record names it.
 const CALL: &str = "crtalo.ask";
+/// The hidden error hook's name, as the saved record names it.
+const ERROR_CALL: &str = "crtalo.error_pause";
 /// The message a cancelled run throws (the same text the TypeScript engine uses).
 const CANCELLED: &str = "the run was cancelled";
 
@@ -31,6 +33,7 @@ const CANCELLED: &str = "the run was cancelled";
 /// interrupted call returns, the suspender of the program, and the pause the calling thread made.
 pub(super) struct Shared {
     pausable: bool,
+    error_pause: bool,
     cancel: Option<Arc<AtomicBool>>,
     answer: Mutex<Option<Value>>,
     suspender: Mutex<Option<Suspender>>,
@@ -53,11 +56,13 @@ impl Shared {
     /// The shared state of one run segment. `answer` is set when the segment resumes a paused run.
     pub(super) fn new(
         pausable: bool,
+        error_pause: bool,
         cancel: Option<Arc<AtomicBool>>,
         answer: Option<Value>,
     ) -> Arc<Self> {
         Arc::new(Self {
             pausable,
+            error_pause,
             cancel,
             answer: Mutex::new(answer),
             suspender: Mutex::new(None),
@@ -122,6 +127,46 @@ pub(super) fn ask_function(tx: mpsc::Sender<Request>, shared: Arc<Shared>) -> Ho
     .idempotent()
 }
 
+/// The hidden `__crtalo_error_pause(args)` hook of `on_error: "pause"`: async and idempotent like `crtalo.ask`.
+pub(super) fn error_function(tx: mpsc::Sender<Request>, shared: Arc<Shared>) -> HostFunction {
+    HostFunction::new_async(move |args: Vec<HostValue>, _call: Call| {
+        begin_error(&tx, &shared, args.first())
+    })
+    .idempotent()
+}
+
+/// The first part of an error-hook call: an answer from a resumed run, a refusal, or a request to pause here.
+fn begin_error(tx: &mpsc::Sender<Request>, shared: &Arc<Shared>, arg: Option<&HostValue>) -> Ask {
+    if let Some(answer) = guard(&shared.answer).take() {
+        return Ask::Ready(Some(Ok(HostValue::from_json(&answer))));
+    }
+    if !shared.pausable || !shared.error_pause {
+        return Ask::Ready(Some(Err(HostError::located(
+            "Error",
+            script_pause::ERROR_REFUSED,
+        ))));
+    }
+    let error = match script::plain(arg) {
+        Some(args) => script_pause::decode_error(&args),
+        None => script_pause::decode_error(&Value::Null),
+    };
+    let (reply, _answer) = mpsc::channel();
+    let sent = tx.send(Request {
+        work: Work::ErrorPause {
+            error,
+            shared: shared.clone(),
+        },
+        reply,
+    });
+    match sent {
+        Ok(()) => Ask::Waiting(shared.clone()),
+        Err(_) => Ask::Ready(Some(Err(HostError::located(
+            "Error",
+            "script: the drawing is not reachable from here",
+        )))),
+    }
+}
+
 /// The first part of an `ask` call: an answer from a resumed run, a refusal, or a request to the calling thread to
 /// pause the run here.
 fn begin(tx: &mpsc::Sender<Request>, shared: &Arc<Shared>, arg: Option<&HostValue>) -> Ask {
@@ -174,11 +219,15 @@ pub(super) fn pause(
 ) -> script::Reply {
     let pictures = script_pause::render_crops(progress, draft, host, &mut ask);
     *guard(&shared.paused) = Some(Paused {
+        kind: "ask".into(),
         state: Vec::new(),
         call: CALL.to_owned(),
         ask,
         memory: Map::new(),
         pictures,
+        error: None,
+        failed_call: None,
+        error_pause: shared.error_pause,
     });
     let stopped = if script::cancelled(&shared.cancel) {
         Err(CANCELLED.to_owned())
@@ -186,6 +235,59 @@ pub(super) fn pause(
         let suspender = guard(&shared.suspender).clone();
         match suspender {
             None => Err("crtalo.ask: the program is not running, so it cannot pause".to_owned()),
+            Some(suspender) => match suspender.suspend(Some(MAX_SNAPSHOT_BYTES)) {
+                Ok(RunOutcome::Suspended(_)) => Ok(()),
+                Ok(RunOutcome::Done(_)) => Err("the run ended before it could pause".to_owned()),
+                Err(error) => Err(error.message),
+            },
+        }
+    };
+    if let Err(message) = stopped {
+        guard(&shared.paused).take();
+        shared.fail(message);
+    }
+    Ok(Value::Null)
+}
+
+/// The calling thread's half of an error pause: renders one picture of the draft, records the error and its failed
+/// call, then suspends the program at the hidden error hook. A suspend that fails ends the wait with a thrown error.
+pub(super) fn pause_error(
+    progress: &mut Progress,
+    draft: &mut Draft,
+    host: &mut dyn Host,
+    error: Value,
+    shared: &Shared,
+) -> script::Reply {
+    let failed_call = progress.failed_call();
+    let mut pictures = Vec::new();
+    let before = progress.pictures.len() + progress.pictures_dropped;
+    if progress
+        .tool(draft, host, "look", &serde_json::json!({}))
+        .is_ok()
+        && progress.pictures.len() + progress.pictures_dropped > before
+        && let Some(picture) = progress.pictures.last()
+    {
+        pictures.push(picture.clone());
+    }
+    *guard(&shared.paused) = Some(Paused {
+        kind: "error".into(),
+        state: Vec::new(),
+        call: ERROR_CALL.to_owned(),
+        ask: serde_json::json!({}),
+        memory: Map::new(),
+        pictures,
+        error: Some(error),
+        failed_call,
+        error_pause: shared.error_pause,
+    });
+    let stopped = if script::cancelled(&shared.cancel) {
+        Err(CANCELLED.to_owned())
+    } else {
+        let suspender = guard(&shared.suspender).clone();
+        match suspender {
+            None => {
+                Err("on_error pause: the program is not running, so it cannot pause".to_owned())
+            }
             Some(suspender) => match suspender.suspend(Some(MAX_SNAPSHOT_BYTES)) {
                 Ok(RunOutcome::Suspended(_)) => Ok(()),
                 Ok(RunOutcome::Done(_)) => Err("the run ended before it could pause".to_owned()),

@@ -89,8 +89,9 @@ name is callable here — a schema test
 pins that parity, and the Rust and TypeScript engine tool lists must both match it.
 There is no canvas.script (no recursion: it is simply not defined),
 no crtalo.open or crtalo.export (service functions are refused in a window run). The only
-crtalo.* functions that answer are the reads crtalo.skill, crtalo.style, crtalo.styles.list
-and crtalo.templates.list; every other crtalo.* call is refused by name. The gateway's
+crtalo.* functions that answer are the reads crtalo.skill, crtalo.style, crtalo.styles.list,
+crtalo.templates.list, crtalo.help and crtalo.progress (a no-op there); every other crtalo.*
+call is refused by name. The gateway's
 drawing id routes a headless `script` call to the window, and is never a program
 argument. And canvas.generate_image is the editor agent's own function (live chats have
 none): generate with it, then place the returned asset from a program.
