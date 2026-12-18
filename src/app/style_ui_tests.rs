@@ -709,6 +709,46 @@ fn stale_compile_updates_are_ignored_after_switching_board() {
 }
 
 #[test]
+fn a_finished_compile_refreshes_the_hint_and_style_lists() {
+    let _folder = test_folder("compile-refreshes-hint");
+    let slug = compiled_style("Ink");
+    edit_board(&slug);
+    let mut s = state();
+    s.file = Some(styles::board_path(&slug).expect("board"));
+    s.poll_style_board();
+    assert!(
+        s.style_bar.hint.is_some(),
+        "a stale board starts with the compile hint"
+    );
+    let (tx, rx) = channel();
+    s.style_bar.rx = Some(rx);
+    s.style_bar.busy = true;
+    let generation = s.style_bar.generation;
+    styles::compile(&slug).expect("compiled");
+    let _ = tx.send(CompileMessage {
+        slug: slug.clone(),
+        generation,
+        result: Ok("Compiled (AI)".into()),
+        done: true,
+    });
+    s.poll_style_board();
+    assert_eq!(s.style_bar.status.as_deref(), Some("Compiled (AI)"));
+    assert_eq!(
+        s.style_bar.hint, None,
+        "the finished compile clears the hint"
+    );
+    assert_eq!(
+        s.command_palette
+            .styles
+            .iter()
+            .find(|style| style.slug == slug)
+            .map(|style| style.stale),
+        Some(false),
+        "the palette sees the compiled style at once"
+    );
+}
+
+#[test]
 fn rules_only_compiles_locally_without_contacting_the_service_or_ai() {
     let _folder = test_folder("rules-only-local");
     styles::create("Ink", None).expect("created");
