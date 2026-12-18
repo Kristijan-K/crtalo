@@ -41,6 +41,14 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - Removed the 8 built-in starter templates (`flowchart`, `swimlanes`, `erd`, `kanban`, `roadmap`, `meeting`, `wireframe`, `storyboard`), **Save selection as template**, and project-shared templates (`.crtalo/templates/`).
 
+### Fixed
+
+- **Large skill files page.** `crtalo.skill` returns at most 24 KiB a call. An oversized file (`functions.md`, `tools.md`, `scripting.md`) comes in parts with `next_offset`; repeat with `{file, offset: next_offset}` until it is null. `{file, section}` returns one heading's section, paged the same way. The skill's `SKILL.md`, `scripting.md` and `functions.md` describe this.
+- **Scoped reads and the style sheet.** The generated `functions.md` now documents the paging arguments, the scoped reads (`crtalo.skill`, `crtalo.style`, `crtalo.styles.list`, `crtalo.templates.list`) and the script function arguments accurately, and the default style is read as look data.
+- **Ask AI refuses stale styles.** A style that has not been compiled, or whose source changed since its last compile, is refused with the reason instead of being sent to the agent; follow-up prompts keep the style the job started with.
+- **Editor prompt and profile.** The editor agent's prompt is shorter and names the real path for scoped refusals; the schema says the editor may generate a picture when asked; headless discovery hints are updated to match.
+- **Agent workflow docs** (`docs/agents.md`, `docs/features/scoped.md`, the crtalo skill's workflow references) are reconciled with the source.
+
 ### Upgrade notes
 
 - Run `/reload` in OpenCode chats so agents see the new functions and the updated skill text.
