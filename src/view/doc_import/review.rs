@@ -18,6 +18,7 @@ use super::{
 pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette, canvas: Option<Chrome>) -> El {
     let d = &s.doc_import;
     let (width, height) = card_size(w, h, 1120.0, 740.0);
+    let (rail_w, side_w) = review_column_widths(width);
     let stale = d.stale(s.store.revision);
     let chosen = d.chosen();
     let kind = d.units().first().map(|u| u.kind);
@@ -66,9 +67,18 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette, canvas: Option<Chr
         .min_w(0.0)
         .min_h(0.0)
         .gap(12.0)
-        .child(rail(s, p, focus.as_deref()))
-        .child(centre(s, p, focus.as_deref(), width, height, canvas))
-        .child(side(s, p, focus.as_deref(), &issues));
+        .child(rail(s, p, focus.as_deref(), rail_w))
+        .child(centre(
+            s,
+            p,
+            focus.as_deref(),
+            width,
+            height,
+            rail_w,
+            side_w,
+            canvas,
+        ))
+        .child(side(s, p, focus.as_deref(), &issues, side_w));
     let card = card.child(body);
 
     let card = if stale {
@@ -129,8 +139,21 @@ pub(super) fn card(s: &AppState, w: f32, h: f32, p: &Palette, canvas: Option<Chr
     ))
 }
 
+/// Column widths that leave the previews usable in narrow windows too.
+fn review_column_widths(width: f32) -> (f32, f32) {
+    if width >= 960.0 {
+        (200.0, 300.0)
+    } else if width >= 760.0 {
+        (168.0, 236.0)
+    } else if width >= 620.0 {
+        (132.0, 196.0)
+    } else {
+        (100.0, 150.0)
+    }
+}
+
 /// The left rail: every selected unit with its state. Pressing one focuses it in the review.
-fn rail(s: &AppState, p: &Palette, focus: Option<&str>) -> El {
+fn rail(s: &AppState, p: &Palette, focus: Option<&str>, width: f32) -> El {
     let d = &s.doc_import;
     let mut list = col().w_full().gap(4.0);
     for key in d.selected_keys() {
@@ -161,17 +184,20 @@ fn rail(s: &AppState, p: &Palette, focus: Option<&str>) -> El {
         );
     }
     col()
-        .w(200.0)
+        .w(width)
         .child(scroll_body("doc-import-rail", list).grow(1.0))
 }
 
 /// The centre: zoom controls and the preview for the unit in focus.
+#[allow(clippy::too_many_arguments)]
 fn centre(
     s: &AppState,
     p: &Palette,
     focus: Option<&str>,
     width: f32,
     height: f32,
+    rail_w: f32,
+    side_w: f32,
     canvas: Option<Chrome>,
 ) -> El {
     let d = &s.doc_import;
@@ -204,8 +230,8 @@ fn centre(
                 s.doc_import.compare_zoom = z;
             },
         ));
-    let pane_w = (width - 36.0 - 200.0 - 300.0 - 24.0).max(180.0);
-    let pane_h = (height - 250.0).max(180.0);
+    let pane_w = (width - 36.0 - rail_w - side_w - 24.0).max(120.0);
+    let pane_h = (height - 210.0).max(140.0);
     col()
         .grow(1.0)
         .min_w(0.0)
@@ -216,7 +242,13 @@ fn centre(
 }
 
 /// The right side: the options, the unit's issues and actions, and its AI section. Scrolls as a whole.
-fn side(s: &AppState, p: &Palette, focus: Option<&str>, issues: &[(String, Issue)]) -> El {
+fn side(
+    s: &AppState,
+    p: &Palette,
+    focus: Option<&str>,
+    issues: &[(String, Issue)],
+    width: f32,
+) -> El {
     let mut list = col().w_full().gap(4.0).child(note(p, "ISSUES", false));
     let unit_issues: Vec<&(String, Issue)> = issues
         .iter()
@@ -265,7 +297,7 @@ fn side(s: &AppState, p: &Palette, focus: Option<&str>, issues: &[(String, Issue
         .child(unit_actions(s, p, focus))
         .child(redraw::section(s, p, focus));
     col()
-        .w(300.0)
+        .w(width)
         .child(scroll_body("doc-import-review-side", body).grow(1.0))
 }
 

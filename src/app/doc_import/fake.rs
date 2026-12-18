@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use crate::app::doc_import::bridge::{
     Additions, Cancel, ConvertOptions, Fault, ImportBackend, Issue, Mode, Probe, RedrawOptions,
-    Severity, SourceFormat, SourceToken, StagedAsset, UnitInfo, UnitKind,
+    RenderedReference, Severity, SourceFormat, SourceToken, StagedAsset, UnitInfo, UnitKind,
 };
 use crate::scene::{Element, ImageData};
 
@@ -45,6 +45,8 @@ pub struct FakeBackend {
     pub unavailable: bool,
     /// When set, each unit carries an image element that uses this staged asset.
     pub asset: Option<StagedAsset>,
+    /// When set, the unit's Original preview is rendered from this staged image.
+    pub reference: Option<StagedAsset>,
     /// Whether AI redraw is offered.
     pub redraw: bool,
     /// The conversions run, in order, as "key:mode:scenes:notes".
@@ -210,6 +212,27 @@ impl ImportBackend for FakeBackend {
                     }],
                 })
             }
+        }
+    }
+
+    fn reference(
+        &self,
+        _source: SourceToken,
+        _unit: &str,
+        cancel: &Cancel,
+    ) -> Result<RenderedReference, Fault> {
+        if cancel.is_cancelled() {
+            return Err(Fault::Cancelled);
+        }
+        match &self.reference {
+            Some(asset) => Ok(RenderedReference {
+                asset: asset.clone(),
+                pixels: [160, 90],
+                renderer: "fake renderer".into(),
+            }),
+            None => Err(Fault::Unavailable(
+                "Original not rendered: this test backend has no reference renderer".into(),
+            )),
         }
     }
 

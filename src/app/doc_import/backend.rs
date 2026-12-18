@@ -17,14 +17,17 @@ use std::time::{Duration, Instant};
 
 use super::bridge::{
     Additions, Cancel, ContentChoice, ConvertOptions, Fault as BridgeFault, ImageChoice,
-    ImportBackend, Issue, LayoutChoice, Mode, Probe, RedrawOptions, Severity, SourceFormat,
-    SourceToken, StagedAsset, StyleChoice, UNAVAILABLE_REASON, UnitInfo, UnitKind,
+    ImportBackend, Issue, LayoutChoice, Mode, Probe, RedrawOptions, RenderedReference, Severity,
+    SourceFormat, SourceToken, StagedAsset, StyleChoice, UNAVAILABLE_REASON, UnitInfo, UnitKind,
 };
 use crate::agents::Agent;
 use crate::ai;
 use crate::assets;
 use crate::doc_import::formats::{self, ConvertedUnit, FormatError, InputFormat};
 use crate::doc_import::plan::ids::IdAllocator;
+#[cfg(test)]
+use crate::doc_import::render_host::HelperCommand;
+use crate::doc_import::render_host::{Fault as RenderFault, RenderHost, RenderRequest, Target};
 use crate::doc_import::types::{Format, Severity as CoreSeverity, UnitKey};
 use crate::scene::{Author, Document, Element};
 
@@ -154,6 +157,138 @@ enum RedrawMode {
     Driver(Arc<dyn RedrawDriver>),
 }
 
+/// Longest edge of a review reference render, in pixels (design §4.2: 1,600 px references).
+const REFERENCE_LONG_EDGE_PX: u32 = 1_600;
+/// Deadline for one reference page render.
+const REFERENCE_DEADLINE: Duration = Duration::from_secs(30);
+
+/// One independently rendered reference image of a source unit.
+#[derive(Clone, Debug)]
+pub struct ReferenceRaster {
+    pub png: Vec<u8>,
+    pub pixels: [u32; 2],
+    pub renderer: String,
+}
+
+/// Strategy for rendering a source unit independently of its conversion. Production uses the
+/// isolated Poppler render host; tests inject a fake or a test-configured host.
+pub trait ReferenceDriver: Send + Sync {
+    fn render_pdf(
+        &self,
+        input: &Path,
+        page: u32,
+        unit: &str,
+        work_root: &Path,
+        cancel: &Cancel,
+    ) -> Result<ReferenceRaster, BridgeFault>;
+}
+
+/// The isolated Poppler renderer used by the app: the helper process is killable and every
+/// Poppler child runs inside the Linux sandbox (see `doc_import::render_host`).
+#[derive(Default)]
+pub struct LiveReference {
+    #[cfg(test)]
+    helper: Option<HelperCommand>,
+}
+
+impl LiveReference {
+    #[cfg(test)]
+    pub(crate) fn with_helper(helper: HelperCommand) -> Self {
+        Self {
+            helper: Some(helper),
+        }
+    }
+
+    fn helper_command(&self) -> std::io::Result<crate::doc_import::render_host::HelperCommand> {
+        #[cfg(test)]
+        if let Some(helper) = &self.helper {
+            return Ok(helper.clone());
+        }
+        crate::doc_import::render_host::binary_helper_command()
+    }
+}
+
+impl ReferenceDriver for LiveReference {
+    fn render_pdf(
+        &self,
+        input: &Path,
+        page: u32,
+        unit: &str,
+        work_root: &Path,
+        cancel: &Cancel,
+    ) -> Result<ReferenceRaster, BridgeFault> {
+        if cancel.is_cancelled() {
+            return Err(BridgeFault::Cancelled);
+        }
+        let command = self.helper_command().map_err(|e| {
+            BridgeFault::Failed(format!("Cannot start the PDF reference renderer: {e}"))
+        })?;
+        crate::canvas_api::render::private_directory(work_root).map_err(|e| {
+            BridgeFault::Failed(format!("Cannot create the PDF reference folder: {e}"))
+        })?;
+        let host = RenderHost::new(command, work_root.to_path_buf());
+        let request = RenderRequest {
+            unit,
+            input,
+            page,
+            target: Target::Reference,
+            long_edge_px: REFERENCE_LONG_EDGE_PX,
+            clip: None,
+            transparent: false,
+            deadline: REFERENCE_DEADLINE,
+        };
+        let rendered = host
+            .render(&request, Some(cancel.flag()))
+            .map_err(reference_fault)?;
+        Ok(ReferenceRaster {
+            png: rendered.png,
+            pixels: [rendered.width_px, rendered.height_px],
+            renderer: rendered.renderer,
+        })
+    }
+}
+
+fn reference_fault(fault: RenderFault) -> BridgeFault {
+    match fault {
+        RenderFault::Unavailable { reason } => {
+            BridgeFault::Unavailable(format!("PDF original not rendered: {reason}"))
+        }
+        RenderFault::Cancelled => BridgeFault::Cancelled,
+        RenderFault::Timeout => BridgeFault::Failed("PDF original render timed out".into()),
+        RenderFault::Crashed { detail } => {
+            BridgeFault::Failed(format!("PDF original render failed: {detail}"))
+        }
+        RenderFault::Malformed { detail }
+        | RenderFault::TooLarge { detail }
+        | RenderFault::Io { detail } => {
+            BridgeFault::Failed(format!("PDF original render failed: {detail}"))
+        }
+        RenderFault::Rejected { message, .. } => {
+            BridgeFault::Failed(format!("PDF original render was refused: {message}"))
+        }
+    }
+}
+
+/// A reference driver that reports unavailability, used by tests that do not exercise rendering.
+#[cfg(test)]
+struct UnavailableReference;
+
+#[cfg(test)]
+impl ReferenceDriver for UnavailableReference {
+    fn render_pdf(
+        &self,
+        _input: &Path,
+        _page: u32,
+        _unit: &str,
+        _work_root: &Path,
+        _cancel: &Cancel,
+    ) -> Result<ReferenceRaster, BridgeFault> {
+        Err(BridgeFault::Unavailable(
+            "Original not rendered: no test reference renderer is configured".into(),
+        ))
+    }
+}
+
 /// The real backend: private source snapshots and the shared format converters.
 pub struct RealBackend {
     root: PathBuf,
@@ -161,6 +296,7 @@ pub struct RealBackend {
     next: AtomicU64,
     sources: Mutex<HashMap<u64, Arc<Source>>>,
     redraw: RedrawMode,
+    reference: Arc<dyn ReferenceDriver>,
 }
 
 impl Default for RealBackend {
@@ -183,6 +319,7 @@ impl RealBackend {
             next: AtomicU64::new(0),
             sources: Mutex::new(HashMap::new()),
             redraw: RedrawMode::Live(LiveRedraw::new(ai::Settings::default(), None)),
+            reference: Arc::new(LiveReference::default()),
         }
     }
 
@@ -190,6 +327,17 @@ impl RealBackend {
     pub(crate) fn at(root: PathBuf) -> Self {
         let mut backend = Self::new();
         backend.root = root;
+        backend.reference = Arc::new(UnavailableReference);
+        backend
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at_with_reference_driver(
+        root: PathBuf,
+        reference: Arc<dyn ReferenceDriver>,
+    ) -> Self {
+        let mut backend = Self::at(root);
+        backend.reference = reference;
         backend
     }
 
@@ -197,6 +345,17 @@ impl RealBackend {
     pub(crate) fn at_root_with_driver(root: PathBuf, driver: Arc<dyn RedrawDriver>) -> Self {
         let mut backend = Self::at(root);
         backend.redraw = RedrawMode::Driver(driver);
+        backend
+    }
+
+    #[cfg(test)]
+    pub(crate) fn at_root_with_drivers(
+        root: PathBuf,
+        driver: Arc<dyn RedrawDriver>,
+        reference: Arc<dyn ReferenceDriver>,
+    ) -> Self {
+        let mut backend = Self::at_root_with_driver(root, driver);
+        backend.reference = reference;
         backend
     }
 
@@ -243,6 +402,12 @@ struct Source {
     bytes: Arc<[u8]>,
     units: Vec<formats::ProbeUnit>,
     stage: Arc<Stage>,
+    /// Private copy of the source PDF used as renderer input, written at most once.
+    pdf_input: Mutex<Option<PathBuf>>,
+    /// Rendering capability failure remembered for this source, so remaining units fail fast.
+    reference_unavailable: Mutex<Option<String>>,
+    /// Approved reference PNG bytes already rendered for a unit, keyed by unit key.
+    references: Mutex<HashMap<String, Vec<u8>>>,
 }
 
 /// A private directory for one source's content-addressed staged assets.
@@ -508,6 +673,9 @@ impl ImportBackend for RealBackend {
             bytes: Arc::from(bytes),
             units: probed.units.clone(),
             stage,
+            pdf_input: Mutex::new(None),
+            reference_unavailable: Mutex::new(None),
+            references: Mutex::new(HashMap::new()),
         });
         let units = probed
             .units
@@ -600,6 +768,29 @@ impl ImportBackend for RealBackend {
         result
     }
 
+    fn reference(
+        &self,
+        source: SourceToken,
+        unit: &str,
+        cancel: &Cancel,
+    ) -> Result<RenderedReference, BridgeFault> {
+        if cancel.is_cancelled() {
+            return Err(BridgeFault::Cancelled);
+        }
+        let source = self
+            .lock_sources()?
+            .get(&source.0)
+            .cloned()
+            .ok_or_else(|| BridgeFault::Failed("The import source is no longer open".into()))?;
+        let unit_info = source
+            .units
+            .iter()
+            .find(|u| u.key == unit)
+            .cloned()
+            .ok_or_else(|| BridgeFault::Failed("That unit is not in this document".into()))?;
+        self.render_reference(&source, &unit_info, cancel)
+    }
+
     fn discard(&self, source: SourceToken) {
         if let Ok(mut sources) = self.sources.lock() {
             let _ = sources.remove(&source.0);
@@ -612,6 +803,122 @@ impl ImportBackend for RealBackend {
 }
 
 impl RealBackend {
+    /// Renders one unit independently of conversion. Only PDF pages have a safe local reference
+    /// renderer in this build; every other format reports that honestly.
+    fn render_reference(
+        &self,
+        source: &Source,
+        unit_info: &formats::ProbeUnit,
+        cancel: &Cancel,
+    ) -> Result<RenderedReference, BridgeFault> {
+        if cancel.is_cancelled() {
+            return Err(BridgeFault::Cancelled);
+        }
+        let InputFormat::Core(Format::Pdf) = source.format else {
+            return Err(BridgeFault::Unavailable(format!(
+                "Original not rendered: no safe local reference renderer for {} in this build",
+                source.format.label()
+            )));
+        };
+        if let Some(reason) = source
+            .reference_unavailable
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+        {
+            return Err(BridgeFault::Unavailable(reason));
+        }
+        source.stage.ensure_dir()?;
+        let input = {
+            let mut slot = source
+                .pdf_input
+                .lock()
+                .map_err(|_| BridgeFault::Failed("The PDF render input is unavailable".into()))?;
+            if let Some(path) = slot.clone() {
+                path
+            } else {
+                let path = source.stage.dir.join("reference-source.pdf");
+                crate::canvas_api::render::replace_private(&path, &source.bytes).map_err(|e| {
+                    BridgeFault::Failed(format!("Cannot stage the PDF for rendering: {e}"))
+                })?;
+                *slot = Some(path.clone());
+                path
+            }
+        };
+        let work_root = source.stage.dir.join("reference-render");
+        let raster = match self.reference.render_pdf(
+            &input,
+            unit_info.ordinal,
+            &unit_info.key,
+            &work_root,
+            cancel,
+        ) {
+            Ok(raster) => raster,
+            Err(BridgeFault::Unavailable(reason)) => {
+                if let Ok(mut slot) = source.reference_unavailable.lock() {
+                    *slot = Some(reason.clone());
+                }
+                return Err(BridgeFault::Unavailable(reason));
+            }
+            Err(error) => return Err(error),
+        };
+        if cancel.is_cancelled() {
+            return Err(BridgeFault::Cancelled);
+        }
+        let assets = source.stage.assets()?;
+        let added = assets.add_bytes(&raster.png).map_err(|e| {
+            BridgeFault::Failed(format!("The PDF original image could not be staged: {e}"))
+        })?;
+        if !crate::scene::valid_asset(&added.name) {
+            return Err(BridgeFault::Failed(
+                "The PDF original image has an unsafe name".into(),
+            ));
+        }
+        let path = source.stage.path_for(&added.name);
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|_| BridgeFault::Failed("The staged PDF original image is missing".into()))?;
+        if !meta.is_file() {
+            return Err(BridgeFault::Failed(
+                "The staged PDF original image is not a regular file".into(),
+            ));
+        }
+        if let Ok(mut cache) = source.references.lock() {
+            cache.insert(unit_info.key.clone(), raster.png);
+        }
+        Ok(RenderedReference {
+            asset: StagedAsset {
+                name: added.name,
+                path,
+            },
+            pixels: raster.pixels,
+            renderer: raster.renderer,
+        })
+    }
+
+    /// Reference bytes for an AI redraw's comparison channel, when a real reference was rendered.
+    /// Rendering failures leave the redraw without a reference; the automatic result is unchanged.
+    fn reference_bytes_for_redraw(
+        &self,
+        source: &Source,
+        unit_info: &formats::ProbeUnit,
+        cancel: &Cancel,
+    ) -> Option<Vec<u8>> {
+        if let Some(bytes) = source
+            .references
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&unit_info.key).cloned())
+        {
+            return Some(bytes);
+        }
+        self.render_reference(source, unit_info, cancel).ok()?;
+        source
+            .references
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(&unit_info.key).cloned())
+    }
+
     fn additions_from_converted(
         &self,
         source: &Source,
@@ -699,19 +1006,27 @@ impl RealBackend {
                     .map_err(|_| BridgeFault::Failed("An approved image cannot be read".into()))?;
                 write_private_file(&work_assets.join(name), &bytes).map_err(BridgeFault::Failed)?;
             }
-            let request = ai::import::UnitRequest::new(doc, region, options_ai, agent)
+            let reference = self
+                .reference_bytes_for_redraw(source, unit_info, cancel)
+                .and_then(|bytes| {
+                    crate::doc_import::redraw::ReferenceImage::from_bytes(bytes).ok()
+                });
+            if cancel.is_cancelled() {
+                return Err(BridgeFault::Cancelled);
+            }
+            let mut request = ai::import::UnitRequest::new(doc, region, options_ai, agent)
                 .with_assets(approved.iter().cloned())
                 .with_model(redraw.model.clone())
                 .with_instructions(redraw.instructions.clone());
+            if let Some(reference) = reference {
+                request = request.with_reference(reference);
+            }
             let request = ai::import::UnitRequest {
                 key: unit_info.key.clone(),
                 ordinal: unit_info.ordinal,
                 label: converted.label.clone(),
                 ..request
             };
-            if cancel.is_cancelled() {
-                return Err(BridgeFault::Cancelled);
-            }
             let outcome = driver.run(request, &work, cancel).map_err(|message| {
                 if cancel.is_cancelled() {
                     BridgeFault::Cancelled
@@ -884,10 +1199,18 @@ fn redraw_options(
         instructions: redraw.instructions.clone(),
         model: redraw.model.clone(),
         style: match &redraw.style {
-            StyleChoice::Original => None,
+            StyleChoice::Original | StyleChoice::Clean | StyleChoice::Hand => None,
+            StyleChoice::Saved(slug) => {
+                crate::styles::read(slug).map_err(|message| {
+                    BridgeFault::Failed(format!("The chosen style is not available: {message}"))
+                })?;
+                Some(slug.clone())
+            }
+        },
+        look: match &redraw.style {
             StyleChoice::Clean => Some("clean".into()),
             StyleChoice::Hand => Some("hand".into()),
-            StyleChoice::Saved(slug) => Some(slug.clone()),
+            StyleChoice::Original | StyleChoice::Saved(_) => None,
         },
         approved_numbers: Vec::new(),
     };
@@ -1176,6 +1499,284 @@ mod tests {
         backend.discard(probe.source);
         assert!(!stage.exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    struct PngReference;
+
+    impl ReferenceDriver for PngReference {
+        fn render_pdf(
+            &self,
+            _input: &Path,
+            _page: u32,
+            _unit: &str,
+            _work_root: &Path,
+            cancel: &Cancel,
+        ) -> Result<ReferenceRaster, BridgeFault> {
+            if cancel.is_cancelled() {
+                return Err(BridgeFault::Cancelled);
+            }
+            Ok(ReferenceRaster {
+                png: crate::canvas_api::testing::png(64, 48),
+                pixels: [64, 48],
+                renderer: "test renderer 1".into(),
+            })
+        }
+    }
+
+    #[test]
+    fn reference_for_non_pdf_formats_is_unavailable_with_an_honest_format_reason() {
+        let dir =
+            std::env::temp_dir().join(format!("si-ref-reason-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let backend = RealBackend::default();
+        let cancel = Cancel::new();
+
+        let deck = dir.join("deck-basic.pptx");
+        fs::write(&deck, fixture("deck-basic.pptx")).unwrap();
+        let probe = backend.probe(&deck, &cancel).unwrap();
+        let error = backend
+            .reference(probe.source, &probe.units[0].key, &cancel)
+            .unwrap_err();
+        match error {
+            BridgeFault::Unavailable(message) => {
+                assert!(message.contains("Original not rendered"), "{message}");
+                assert!(
+                    message.contains("PowerPoint")
+                        && message.contains("no safe local reference renderer"),
+                    "{message}"
+                );
+            }
+            other => panic!("expected Unavailable, got {other:?}"),
+        }
+        backend.discard(probe.source);
+
+        let book = dir.join("workbook-basic.xlsx");
+        fs::write(&book, fixture("workbook-basic.xlsx")).unwrap();
+        let probe = backend.probe(&book, &cancel).unwrap();
+        match backend
+            .reference(probe.source, &probe.units[0].key, &cancel)
+            .unwrap_err()
+        {
+            BridgeFault::Unavailable(message) => {
+                assert!(message.contains("Excel"), "{message}");
+            }
+            other => panic!("expected Unavailable, got {other:?}"),
+        }
+        backend.discard(probe.source);
+
+        let diagram = dir.join("diagram.drawio");
+        fs::write(
+            &diagram,
+            r#"<mxfile><diagram id="t1" name="Flow"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="a" value="Start" vertex="1" parent="1"><mxGeometry x="10" y="20" width="120" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#,
+        )
+        .unwrap();
+        let probe = backend.probe(&diagram, &cancel).unwrap();
+        match backend
+            .reference(probe.source, &probe.units[0].key, &cancel)
+            .unwrap_err()
+        {
+            BridgeFault::Unavailable(message) => {
+                assert!(message.contains("draw.io"), "{message}");
+            }
+            other => panic!("expected Unavailable, got {other:?}"),
+        }
+        backend.discard(probe.source);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pdf_reference_is_rendered_staged_privately_and_removed_on_discard() {
+        let dir =
+            std::env::temp_dir().join(format!("si-ref-stage-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("si-ref-root-{}", uuid::Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pages-rotated.pdf");
+        fs::write(&path, fixture("pages-rotated.pdf")).unwrap();
+        let backend = RealBackend::at_with_reference_driver(root.clone(), Arc::new(PngReference));
+        let probe = backend.probe(&path, &Cancel::new()).unwrap();
+        let key = probe.units[3].key.clone();
+        let reference = backend
+            .reference(probe.source, &key, &Cancel::new())
+            .unwrap();
+        assert_eq!(reference.renderer, "test renderer 1");
+        assert_eq!(reference.pixels, [64, 48]);
+        let stage = root.join(format!("source-{}", probe.source.0));
+        assert!(
+            reference.asset.path.starts_with(&stage),
+            "reference stays in the private source stage"
+        );
+        let bytes = fs::read(&reference.asset.path).unwrap();
+        assert_eq!(
+            reference.asset.name,
+            crate::assets::name_for(&bytes, "png"),
+            "staged under its content address"
+        );
+        let pdf = stage.join("reference-source.pdf");
+        assert!(pdf.is_file(), "the renderer input is a private staged copy");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&pdf).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(
+                fs::metadata(&reference.asset.path)
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        let cancel = Cancel::new();
+        cancel.cancel();
+        assert_eq!(
+            backend.reference(probe.source, &key, &cancel).unwrap_err(),
+            BridgeFault::Cancelled
+        );
+        assert!(
+            backend
+                .reference(probe.source, "missing", &Cancel::new())
+                .is_err()
+        );
+        backend.discard(probe.source);
+        assert!(!stage.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn poppler_available() -> bool {
+        ["pdftocairo", "pdfinfo"]
+            .iter()
+            .all(|tool| std::process::Command::new(tool).arg("-v").output().is_ok())
+    }
+
+    #[test]
+    fn pdf_reference_uses_the_isolated_poppler_renderer_when_available() {
+        if !poppler_available() {
+            eprintln!("SKIP: pdftocairo/pdfinfo not on PATH; isolated reference render not run");
+            return;
+        }
+        use std::ffi::OsString;
+        let helper = HelperCommand {
+            program: std::env::current_exe().expect("test binary path"),
+            args: [
+                "--exact",
+                "doc_import::render_host::tests::helper_entry",
+                "--nocapture",
+                "--test-threads=1",
+            ]
+            .iter()
+            .map(OsString::from)
+            .collect(),
+            envs: vec![(
+                OsString::from("CRTALO_RENDER_HELPER_TEST"),
+                OsString::from("1"),
+            )],
+        };
+        let dir =
+            std::env::temp_dir().join(format!("si-ref-real-{}", uuid::Uuid::new_v4().simple()));
+        let root = std::env::temp_dir().join(format!(
+            "si-ref-real-root-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pages-rotated.pdf");
+        fs::write(&path, fixture("pages-rotated.pdf")).unwrap();
+        let backend = RealBackend::at_with_reference_driver(
+            root.clone(),
+            Arc::new(LiveReference::with_helper(helper)),
+        );
+        let probe = backend.probe(&path, &Cancel::new()).unwrap();
+        let key = probe.units[3].key.clone();
+        let reference = backend
+            .reference(probe.source, &key, &Cancel::new())
+            .expect("isolated Poppler reference render");
+        assert!(
+            reference.renderer.contains("poppler"),
+            "{}",
+            reference.renderer
+        );
+        let long_edge = reference.pixels[0].max(reference.pixels[1]);
+        assert!(
+            (1599..=1601).contains(&long_edge),
+            "reference long edge should be about 1600 px, got {long_edge}"
+        );
+        let bytes = fs::read(&reference.asset.path).unwrap();
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(
+            crate::doc_import::render_host::png_dimensions(&bytes).unwrap(),
+            (reference.pixels[0], reference.pixels[1])
+        );
+        if let Err(BridgeFault::Unavailable(reason)) =
+            backend.reference(probe.source, &probe.units[0].key, &Cancel::new())
+        {
+            panic!("second PDF page should render too: {reason}");
+        }
+        backend.discard(probe.source);
+        assert!(
+            std::fs::read_dir(&root).map_or(true, |mut entries| entries.next().is_none()),
+            "the source stage is removed on discard"
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redraw_options_pass_a_saved_style_slug_and_refuse_unusable_styles() {
+        let _folder = crate::styles::test_folder("import-redraw-options");
+        crate::styles::create("Ink", None).unwrap();
+        crate::styles::compile("ink").unwrap();
+        crate::styles::create("Draft", None).unwrap();
+        let redraw = |style: StyleChoice| RedrawOptions {
+            agent: "Claude".into(),
+            model: String::new(),
+            style,
+            content: ContentChoice::Preserve,
+            layout: LayoutChoice::Preserve,
+            images: ImageChoice::Reuse,
+            instructions: String::new(),
+        };
+        assert_eq!(
+            redraw_options(&redraw(StyleChoice::Saved("ink".into())))
+                .unwrap()
+                .style
+                .as_deref(),
+            Some("ink")
+        );
+        assert_eq!(
+            redraw_options(&redraw(StyleChoice::Saved("default".into())))
+                .unwrap()
+                .style
+                .as_deref(),
+            Some("default")
+        );
+        let original = redraw_options(&redraw(StyleChoice::Original)).unwrap();
+        assert_eq!(original.style, None);
+        assert_eq!(original.look, None);
+        let clean = redraw_options(&redraw(StyleChoice::Clean)).unwrap();
+        assert_eq!(clean.style, None, "Clean is a look, not a saved style slug");
+        assert_eq!(clean.look.as_deref(), Some("clean"));
+        let hand = redraw_options(&redraw(StyleChoice::Hand)).unwrap();
+        assert_eq!(hand.style, None);
+        assert_eq!(hand.look.as_deref(), Some("hand"));
+        // A person's style may itself be called Clean; its slug must stay a saved style.
+        crate::styles::create("Clean", None).unwrap();
+        crate::styles::compile("clean").unwrap();
+        let saved_clean = redraw_options(&redraw(StyleChoice::Saved("clean".into()))).unwrap();
+        assert_eq!(saved_clean.style.as_deref(), Some("clean"));
+        assert_eq!(saved_clean.look, None);
+        let uncompiled = redraw_options(&redraw(StyleChoice::Saved("draft".into()))).unwrap_err();
+        assert!(
+            matches!(uncompiled, BridgeFault::Failed(ref message) if message.contains("not compiled")),
+            "{uncompiled:?}"
+        );
+        let unknown = redraw_options(&redraw(StyleChoice::Saved("missing".into()))).unwrap_err();
+        assert!(
+            matches!(unknown, BridgeFault::Failed(ref message) if message.contains("No style")),
+            "{unknown:?}"
+        );
     }
 }
 

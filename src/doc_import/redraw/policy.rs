@@ -58,8 +58,10 @@ pub struct Options {
     pub instructions: String,
     /// The model for this run. Empty means the saved default.
     pub model: String,
-    /// The style slug the run follows, or None for no style line.
+    /// The saved style slug the run follows (`default` or a person's style), or None.
     pub style: Option<String>,
+    /// The built-in Smart Import redraw look (`clean` or `hand`), separate from saved style slugs.
+    pub look: Option<String>,
     /// Derived numbers the person approved, as they will appear. Only these may be new numbers.
     pub approved_numbers: Vec<String>,
 }

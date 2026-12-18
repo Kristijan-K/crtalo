@@ -881,6 +881,49 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_style_reaches_the_unit_request_and_the_agent_prompt() {
+        let options = Options {
+            style: Some("ink".into()),
+            ..Options::default()
+        };
+        let mut unit_source = source();
+        unit_source.label = "Slide 1".into();
+        let packet = build(&unit_source, &options, &[]).unwrap();
+        assert!(
+            packet.prompt.contains("crtalo.style('ink')"),
+            "{}",
+            packet.prompt
+        );
+        let dir = temp("style-request");
+        let req = request_for(&packet, packet.prompt.clone(), dir.clone());
+        assert_eq!(req.style.as_deref(), Some("ink"));
+        let prompt = crate::ai::prompt_head(&req.text, req.style.as_deref());
+        assert!(prompt.contains("crtalo.style('ink')"), "{prompt}");
+        assert!(prompt.contains("Style: "), "{prompt}");
+        let _ = fs::remove_dir_all(&dir);
+
+        // A saved style slug called "clean" is still a saved style to read, not the built-in look.
+        let saved_clean = Options {
+            style: Some("clean".into()),
+            ..Options::default()
+        };
+        let packet = build(&source(), &saved_clean, &[]).unwrap();
+        assert!(
+            packet.prompt.contains("crtalo.style('clean')"),
+            "{}",
+            packet.prompt
+        );
+        // The built-in Clean look is separate and must not send the agent to crtalo.style.
+        let built_in = Options {
+            look: Some("clean".into()),
+            ..Options::default()
+        };
+        let packet = build(&source(), &built_in, &[]).unwrap();
+        assert!(packet.prompt.contains("Style: Clean."), "{}", packet.prompt);
+        assert!(!packet.prompt.contains("crtalo.style"), "{}", packet.prompt);
+    }
+
+    #[test]
     fn request_sees_only_the_unit_and_matches_unit_scope() {
         let packet = build(&source(), &Options::default(), &[]).unwrap();
         let dir = temp("req");
