@@ -43,6 +43,9 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         .on_press(|s: &mut AppState| s.save_and_compile()),
                 ),
         );
+    if let Some(hint) = &s.style_bar.hint {
+        card = card.child(small(p, hint.clone()).wrap().key("style-board-hint"));
+    }
     if let Some(status) = &s.style_bar.status {
         card = card.child(small(p, status.clone()).wrap().key("style-board-status"));
     }

@@ -24,6 +24,8 @@ pub struct StyleBarState {
     board_file: Option<PathBuf>,
     /// The last compile's line: Compiling…, Compiled (rules), Compiled (AI), or the error.
     pub status: Option<String>,
+    /// Why Ask AI cannot use this style yet (not compiled, or changed since its last compile). None when it can.
+    pub hint: Option<String>,
     /// A compile waiting for its save: the slug, and the window's error before the save.
     pending: Option<(String, Option<String>)>,
     /// True while the worker thread runs.
@@ -164,7 +166,12 @@ impl AppState {
     }
 
     /// Opens Ask AI with a style chosen. A new ask starts with the default style, so this changes it to the row's.
+    /// A style not compiled since its last edit is refused here: the palette stays open and says what to do.
     pub(crate) fn open_ask_with_style(&mut self, slug: &str) {
+        if let Some(message) = style_block(&self.command_palette.styles, slug) {
+            self.command_palette.status = Some(message);
+            return;
+        }
         self.close_command_palette();
         self.show_prompt();
         self.ai_panel.ask_style = Some(slug.to_owned());
@@ -408,6 +415,8 @@ impl AppState {
                 self.style_bar.rx = None;
                 self.style_bar.busy = false;
                 self.style_bar.status = Some(result.unwrap_or_else(|error| error));
+                // The compile changed what Ask AI may use: the palette, the picker and the bar all follow it now.
+                self.refresh_style_lists();
                 changed = true;
             }
             Some(Err(TryRecvError::Disconnected)) => {
@@ -435,7 +444,22 @@ impl AppState {
                 let name = styles::name_of(&slug).unwrap_or_else(|_| slug.clone());
                 (slug, name)
             });
+        self.style_bar.hint = self.style_bar_hint();
         true
+    }
+
+    /// Reloads the style lists the palette and the Ask AI picker read, and the bar's hint. Runs on a user
+    /// action or a finished compile, never while drawing.
+    pub(crate) fn refresh_style_lists(&mut self) {
+        self.command_palette.styles = styles::list();
+        self.ai_panel.styles = styles::list();
+        self.style_bar.hint = self.style_bar_hint();
+    }
+
+    /// The bar's hint for the open board: why Ask AI cannot use it yet. None when there is no board or it is compiled.
+    fn style_bar_hint(&self) -> Option<String> {
+        let (slug, _) = self.style_bar.board.as_ref()?;
+        style_block(&styles::list(), slug)
     }
 
     /// Runs the compile on a worker thread: the service first, the rules pass locally when it is not there.
@@ -461,9 +485,42 @@ impl AppState {
     }
 
     /// Picks the style for this ask only. The built-in Default is picked by its slug `default` like any other.
+    /// A style not compiled since its last edit is refused: the picker stays open and the error says what to do.
     pub fn pick_ask_style(&mut self, slug: &str) {
+        let styles = styles::list();
+        if let Some(message) = style_block(&styles, slug) {
+            self.ai_panel.styles = styles;
+            self.error = Some(message);
+            return;
+        }
         self.ai_panel.ask_style = Some(slug.to_owned());
         self.ai_panel.style_picker_open = false;
+    }
+
+    /// The style a new ask would carry is usable: None when it is, else the message that says what to do.
+    /// Reads the styles folder, so it runs on a submit, never while drawing.
+    pub(crate) fn ask_style_block(&self, slug: &str) -> Option<String> {
+        style_block(&styles::list(), slug)
+    }
+}
+
+/// Why Ask AI cannot use a style yet, or None when it can. The built-in Default always can. A person's style
+/// needs a compile after its last board change: an uncompiled or stale style is refused with the fix named.
+pub fn style_block(styles: &[styles::StyleInfo], slug: &str) -> Option<String> {
+    if slug == DEFAULT {
+        return None;
+    }
+    match styles.iter().find(|style| style.slug == slug) {
+        None => Some(format!("No style “{slug}”. Pick another style.")),
+        Some(style) if !style.compiled => Some(format!(
+            "{} isn't compiled yet. Save & compile its board first.",
+            style.name
+        )),
+        Some(style) if style.stale => Some(format!(
+            "{} changed since its last compile. Save & compile its board first.",
+            style.name
+        )),
+        Some(_) => None,
     }
 }
 

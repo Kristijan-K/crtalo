@@ -381,3 +381,156 @@ fn alt_s_on_a_style_not_yet_compiled_says_so_and_changes_nothing() {
     );
     assert_eq!(styles::default_slug(), styles::DEFAULT);
 }
+
+/// A person's style compiled from its board as it is now.
+fn compiled_style(name: &str) -> String {
+    let slug = styles::create(name, None).expect("created").0;
+    styles::compile(&slug).expect("compiled");
+    slug
+}
+
+/// Changes a style's board bytes after its compile, so the style is stale until it is compiled again.
+fn edit_board(slug: &str) {
+    let path = styles::board_path(slug).expect("board");
+    let mut bytes = std::fs::read(&path).expect("read board");
+    bytes.push(b'\n');
+    std::fs::write(&path, bytes).expect("write board");
+}
+
+#[test]
+fn an_uncompiled_style_is_refused_from_the_palette_and_the_picker() {
+    let _folder = test_folder("uncompiled-refused");
+    styles::create("Ink", None).expect("created");
+    let mut s = state();
+    s.open_styles_mode();
+    select_style(&mut s, "ink");
+    assert!(press(&mut s, plain(Key::Enter)));
+    assert!(s.palette_open(), "the palette stays open");
+    assert_eq!(
+        s.command_palette.status.as_deref(),
+        Some("Ink isn't compiled yet. Save & compile its board first.")
+    );
+    assert_ne!(s.ai_panel.ask_style.as_deref(), Some("ink"));
+
+    s.close_command_palette();
+    s.show_prompt();
+    s.pick_ask_style("ink");
+    assert_eq!(s.ai_panel.ask_style.as_deref(), Some("default"));
+    assert_eq!(
+        s.error.as_deref(),
+        Some("Ink isn't compiled yet. Save & compile its board first.")
+    );
+}
+
+#[test]
+fn a_style_edited_after_its_compile_is_stale_until_compiled_again() {
+    let _folder = test_folder("stale-refused");
+    let slug = compiled_style("Ink");
+    edit_board(&slug);
+    let mut s = state();
+    s.open_styles_mode();
+    select_style(&mut s, &slug);
+    assert_eq!(
+        s.style_rows()
+            .iter()
+            .find(|row| row.kind == StyleRowKind::Style(slug.clone()))
+            .and_then(|row| row.badge),
+        Some("needs compile"),
+        "the palette shows the stale status"
+    );
+    assert!(press(&mut s, plain(Key::Enter)));
+    assert_eq!(
+        s.command_palette.status.as_deref(),
+        Some("Ink changed since its last compile. Save & compile its board first.")
+    );
+    assert!(s.palette_open());
+
+    styles::compile(&slug).expect("compiled again");
+    s.refresh_style_lists();
+    select_style(&mut s, &slug);
+    assert!(press(&mut s, plain(Key::Enter)));
+    assert!(!s.palette_open(), "a compiled style opens Ask AI");
+    assert_eq!(s.ai_panel.ask_style.as_deref(), Some(slug.as_str()));
+}
+
+#[test]
+fn the_bar_hint_names_the_fix_until_the_board_is_compiled() {
+    let _folder = test_folder("bar-hint");
+    let slug = compiled_style("Ink");
+    edit_board(&slug);
+    let mut s = state();
+    s.style_bar.board = Some((slug.clone(), "Ink".into()));
+    s.style_bar.hint = s.style_bar_hint();
+    assert_eq!(
+        s.style_bar.hint.as_deref(),
+        Some("Ink changed since its last compile. Save & compile its board first.")
+    );
+    styles::compile(&slug).expect("compiled");
+    s.refresh_style_lists();
+    assert_eq!(s.style_bar.hint, s.style_bar_hint());
+    assert_eq!(s.style_bar.hint, None, "a compiled board shows no hint");
+}
+
+#[test]
+fn an_ask_never_sends_a_stale_style() {
+    let _folder = test_folder("ask-stale");
+    let slug = compiled_style("Ink");
+    edit_board(&slug);
+    let mut s = state();
+    s.client = Some(crate::ai::Client::dummy_for_test());
+    s.show_prompt();
+    s.ai_panel.ask_style = Some(slug.clone());
+    s.prompt = rune::TextEdit::new("Draw a cache.");
+    s.submit_prompt(&mut rune::Tx::default());
+    assert_eq!(
+        s.error.as_deref(),
+        Some("Ink changed since its last compile. Save & compile its board first.")
+    );
+    assert_eq!(s.prompt.text, "Draw a cache.", "the prompt is kept");
+    assert!(s.jobs.is_empty(), "no job is queued");
+}
+
+#[test]
+fn a_follow_up_carries_the_original_jobs_style_and_keeps_the_session_model() {
+    let mut request = crate::ai::Request {
+        document: crate::scene::Document::default(),
+        revision: 1,
+        selection: Vec::new(),
+        pointer: [0.0, 0.0],
+        window: [1200.0, 800.0],
+        dark: false,
+        text: "make it red".into(),
+        mode: crate::ai::Mode::Draw,
+        model: String::new(),
+        assets: None,
+        region: None,
+        style: None,
+    };
+    crate::app::jobs::carry_job_fields(
+        &mut request,
+        false,
+        "example/other".into(),
+        Some("ink".into()),
+    );
+    assert_eq!(
+        request.style.as_deref(),
+        Some("ink"),
+        "the follow-up names the job's style, so its prompt repeats the style line"
+    );
+    assert!(
+        request.model.is_empty(),
+        "a follow-up keeps its session's model"
+    );
+
+    crate::app::jobs::carry_job_fields(
+        &mut request,
+        true,
+        "example/fresh".into(),
+        Some("default".into()),
+    );
+    assert_eq!(
+        request.model, "example/fresh",
+        "a fresh ask takes its per-ask model"
+    );
+    assert_eq!(request.style.as_deref(), Some("default"));
+}
