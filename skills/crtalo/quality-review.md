@@ -10,7 +10,7 @@ Use this reference for the checking loop every drawing goes through before `fini
 4. **Fix the worst two or three things** with `canvas.revise` (move, scale, replace, restyle, delete, front or back), `canvas.layout_align` or `canvas.tidy` for spacing, `canvas.diagram` for ERD fields and lane membership — not by drawing over them. Overlaid strokes stack up and make warnings worse.
 5. **Look again.** Repeat only while a visible defect remains; stop at the effort budget (`automation.md`) rather than chasing tiny fixes.
 
-`canvas.finish` repeats every warning that is still true and finishes only when none remain (or all remaining are accepted). A finished drawing can still be changed afterwards — fixing after a first finish is normal, then finish again.
+`canvas.finish` repeats every warning that is still true and finishes only when none remain (or all remaining are accepted). In a headless drawing, fixing after a first finish is normal: finish again. In an editor or live run, `finish` is terminal, so inspect and look until the drawing is right before you call it.
 
 ## The inspector: `canvas.inspect` and Alt+I
 

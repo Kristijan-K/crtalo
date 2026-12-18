@@ -2,6 +2,8 @@
 
 Coordinates are world units: x grows right, y grows down. The page is usually 1200 × 800. Strokes are given in world coordinates; boxes are measured for you.
 
+**Style first.** This guide describes the built-in `default` style. Before the first drawing run, read the active style with `crtalo.style()`, or the one the person or prompt names. Where the active style differs from this guide on line, colour, light, words or composition, the style wins; the request wins over both. The stages below still apply under any style.
+
 The crtalo skill (`crtalo://skill/SKILL.md`) has the full workflow, diagrams, architecture and worked examples. `crtalo://skill/functions.md` lists every function with its arguments and a runnable example.
 
 Every drawing change is a JavaScript program run through the `script` tool. Tools below are `canvas.<tool>(args)` calls inside a program, with the same arguments minus `id` and `revision`. Opening, exporting and reading lists are `crtalo.<name>(args)` calls in a program with no drawing.
