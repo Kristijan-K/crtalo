@@ -1318,8 +1318,10 @@ impl AppState {
                 return;
             };
             if handle == Handle::Rotate {
-                let ids =
-                    crate::architecture::with_lane_members(&self.store.document, &self.selected);
+                let ids = selection::with_descendants(
+                    &self.store.document,
+                    &crate::architecture::with_lane_members(&self.store.document, &self.selected),
+                );
                 let pivot = set.centre();
                 let start_angle = angle(pivot, point);
                 let before = self.store.document.clone();

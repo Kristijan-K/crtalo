@@ -126,10 +126,23 @@ pub fn handles_for(document: &Document, selected: &[String]) -> Option<HandleSet
     })
 }
 
-/// Every element id reachable from ids by following parent: a frame's children, and the
-/// marks drawn over an image or code card.
+/// Every element id reachable from ids by following parent (a frame's children, marks
+/// drawn over an image or code card) as well as spatially contained children (such as
+/// standalone text or items inside a box or unparented frame).
 pub fn with_descendants(document: &Document, ids: &[String]) -> Vec<String> {
-    crate::objects::descendants(document, ids)
+    let mut all = crate::objects::descendants(document, ids);
+    if !ids.is_empty() {
+        let tree = crate::canvas_api::containment::ContainmentTree::build(document);
+        let mut seen: std::collections::HashSet<String> = all.iter().cloned().collect();
+        for id in ids {
+            for child in tree.all_descendants(id) {
+                if seen.insert(child.clone()) {
+                    all.push(child);
+                }
+            }
+        }
+    }
+    all
 }
 
 /// Every element sharing group.
@@ -384,6 +397,7 @@ impl AppState {
             self.error = Some(error);
             return;
         }
+        carry_contained_children(&self.store.document, &mut next, &self.selected);
         self.commit(next);
     }
 
@@ -408,6 +422,7 @@ impl AppState {
             self.error = Some(error);
             return;
         }
+        carry_contained_children(&self.store.document, &mut next, &self.selected);
         self.commit(next);
     }
 
@@ -649,4 +664,136 @@ fn element_changes_on_flip(e: &Element, horizontal: bool, axis: f32) -> bool {
     }
     let axis_idx = usize::from(!horizontal);
     e.tilt.iter().any(|t| t[axis_idx].abs() > 1e-3)
+}
+
+/// Carries spatially contained, unselected children when their enclosing element is
+/// aligned or distributed. Elements already moved by `carry_moved_lanes` (whose stored
+/// position in `after` already differs from `before`) are left untouched so nothing
+/// is ever shifted twice.
+fn carry_contained_children(before: &Document, after: &mut Document, selected: &[String]) {
+    let tree = crate::canvas_api::containment::ContainmentTree::build(before);
+    let selected_set: HashSet<&str> = selected.iter().map(String::as_str).collect();
+    let mut carried: HashSet<String> = HashSet::new();
+    for id in selected {
+        let Some(old) = before.elements.iter().find(|e| &e.id == id) else {
+            continue;
+        };
+        let Some(new) = after.elements.iter().find(|e| &e.id == id) else {
+            continue;
+        };
+        let delta = [new.x - old.x, new.y - old.y];
+        if delta == [0.0, 0.0] {
+            continue;
+        }
+        for child_id in tree.all_descendants(id) {
+            if selected_set.contains(child_id.as_str()) || !carried.insert(child_id.clone()) {
+                continue;
+            }
+            let Some(before_child) = before.elements.iter().find(|e| e.id == child_id) else {
+                continue;
+            };
+            let Some(after_child) = after.elements.iter_mut().find(|e| e.id == child_id) else {
+                continue;
+            };
+            if !after_child.locked
+                && (after_child.x, after_child.y) == (before_child.x, before_child.y)
+            {
+                after_child.x += delta[0];
+                after_child.y += delta[1];
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod containment_move_tests {
+    use super::*;
+    use crate::scene::{Align, Document, Element, Store};
+
+    fn state_with(elements: Vec<Element>) -> AppState {
+        let mut s = crate::app::tests::state();
+        s.store = Store::new(Document {
+            elements,
+            ..Document::default()
+        })
+        .unwrap();
+        s
+    }
+
+    #[test]
+    fn with_descendants_carries_contained_text_when_box_selected_but_not_box_when_text_selected() {
+        let mut box_el = Element::new("rect", 200.0, 200.0);
+        box_el.id = "box1".into();
+        let mut txt = Element::new("text", 200.0, 200.0);
+        txt.id = "txt1".into();
+        txt.w = 60.0;
+        txt.h = 28.0;
+        txt.x = 170.0;
+        txt.y = 186.0;
+        txt.style.align = Some(Align::Center);
+        txt.label = Some("asdas".into());
+        let doc = Document {
+            elements: vec![box_el, txt],
+            ..Document::default()
+        };
+
+        let carried = with_descendants(&doc, &["box1".into()]);
+        assert!(carried.contains(&"box1".to_owned()));
+        assert!(carried.contains(&"txt1".to_owned()));
+
+        let text_only = with_descendants(&doc, &["txt1".into()]);
+        assert_eq!(text_only, vec!["txt1".to_owned()]);
+    }
+
+    #[test]
+    fn nudge_and_align_carry_contained_text_with_their_boxes() {
+        let mut b1 = Element::new("rect", 0.0, 0.0);
+        b1.id = "b1".into();
+        b1.x = 100.0;
+        b1.y = 100.0;
+        b1.w = 140.0;
+        b1.h = 60.0;
+        let mut t1 = Element::new("text", 0.0, 0.0);
+        t1.id = "t1".into();
+        t1.x = 140.0;
+        t1.y = 118.0;
+        t1.w = 60.0;
+        t1.h = 24.0;
+        t1.label = Some("asdas".into());
+
+        let mut b2 = Element::new("rect", 0.0, 0.0);
+        b2.id = "b2".into();
+        b2.x = 300.0;
+        b2.y = 220.0;
+        b2.w = 140.0;
+        b2.h = 60.0;
+        let mut t2 = Element::new("text", 0.0, 0.0);
+        t2.id = "t2".into();
+        t2.x = 340.0;
+        t2.y = 238.0;
+        t2.w = 60.0;
+        t2.h = 24.0;
+        t2.label = Some("sdasd".into());
+
+        let mut s = state_with(vec![b1, t1, b2, t2]);
+        s.selected = vec!["b1".into()];
+        s.nudge_selected(40.0, -25.0);
+        let get = |s: &AppState, id: &str| {
+            s.store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == id)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!((get(&s, "b1").x, get(&s, "b1").y), (140.0, 75.0));
+        assert_eq!((get(&s, "t1").x, get(&s, "t1").y), (180.0, 93.0));
+
+        // Align b1 and b2 by top edge: both t1 and t2 move with their boxes.
+        s.selected = vec!["b1".into(), "b2".into()];
+        s.align_selected(crate::app::command::Align2::Top);
+        assert_eq!(get(&s, "b2").y, 75.0);
+        assert_eq!(get(&s, "t2").y, 93.0);
+    }
 }
