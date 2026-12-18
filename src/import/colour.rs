@@ -1,7 +1,7 @@
 //! Colours: CSS parsing and the palette imported shapes use.
 
-/// Stroke, fill and text of one kind of node. Fills are light with dark text, so they read on
-/// both light and dark paper; nothing here depends on the theme.
+/// Stroke and fill of one kind of node. Role fills are translucent tints so they composite to
+/// soft pastels on light paper and rich dark tints on dark paper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Swatch {
     pub stroke: &'static str,
@@ -12,39 +12,44 @@ pub struct Swatch {
 pub const INK: &str = "#20243a";
 pub const BLUE: Swatch = Swatch {
     stroke: "#2f6fd6",
-    fill: "#dbe9ff",
+    fill: "#2f6fd628",
 };
 pub const ORANGE: Swatch = Swatch {
-    stroke: "#d9822b",
-    fill: "#ffe8d1",
+    stroke: "#cc7620",
+    fill: "#cc762028",
 };
 pub const GREEN: Swatch = Swatch {
     stroke: "#2f9e57",
-    fill: "#dcf5e4",
+    fill: "#2f9e5728",
 };
 pub const PURPLE: Swatch = Swatch {
     stroke: "#6a4fd0",
-    fill: "#e9e3ff",
+    fill: "#6a4fd028",
 };
 pub const PINK: Swatch = Swatch {
     stroke: "#d6336c",
-    fill: "#ffe0ea",
+    fill: "#d6336c28",
 };
 pub const TEAL: Swatch = Swatch {
     stroke: "#0f8b8d",
-    fill: "#d3f3f2",
+    fill: "#0f8b8d28",
 };
 pub const YELLOW: Swatch = Swatch {
-    stroke: "#c08a00",
-    fill: "#fff1b8",
+    stroke: "#b37f00",
+    fill: "#b37f0028",
 };
 pub const GREY: Swatch = Swatch {
     stroke: "#6b7280",
-    fill: "#eceef3",
+    fill: "#6b728028",
 };
 pub const RED: Swatch = Swatch {
     stroke: "#d64545",
-    fill: "#ffe1e1",
+    fill: "#d6454528",
+};
+/// Sticky notes: opaque warm yellow so dark ink always reads on them.
+pub const STICKY: Swatch = Swatch {
+    stroke: "#b37f00",
+    fill: "#ffe99a",
 };
 /// Subgraph boxes and frames: translucent, so they sit on either paper.
 pub const CLUSTER: Swatch = Swatch {

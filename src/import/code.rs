@@ -2,7 +2,7 @@
 use super::{build::Canvas, language, text, unfence};
 use crate::scene::{CodeData, Hand};
 
-pub fn import(source: &str, hand: Hand, dark: bool) -> Canvas {
+pub fn import(source: &str, hand: Hand, _dark: bool) -> Canvas {
     let (fence, body) = unfence(source);
     let lang = language::guess(source).map(str::to_owned);
     let title = fence.and_then(|header| {
@@ -30,8 +30,8 @@ pub fn import(source: &str, hand: Hand, dark: bool) -> Canvas {
     let w = (cols.min(120) as f32 * 8.5 + 80.0).clamp(280.0, 1_100.0);
     let h = (lines.min(45) as f32 * 21.0 + 60.0).clamp(120.0, 1_050.0);
     let e = canvas.add("code", [0.0, 0.0, w, h]);
-    e.style.stroke = if dark { "#8a93b2" } else { "#7883a2" }.into();
-    e.style.fill = if dark { "#202431" } else { "#f4f6fb" }.into();
+    e.style.stroke = "auto".into();
+    e.style.fill = "auto".into();
     e.code = Some(CodeData {
         text: body.to_owned(),
         lang,

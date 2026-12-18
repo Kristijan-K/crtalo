@@ -4,7 +4,7 @@ use super::{css, esc, polygon, stroke_path};
 use crate::geometry::{self, FRAME_TITLE, TITLE_BAR};
 use crate::render::Theme;
 use crate::render::text::{self, Type};
-use crate::render::{CodeTheme, code_theme};
+use crate::render::{CodeTheme, code_theme_for};
 use crate::scene::{Align, Element, Font, LaneOrientation};
 use rune::Color;
 use rune_kit::syntax;
@@ -157,13 +157,8 @@ pub(super) fn table(out: &mut String, e: &Element, theme: &Theme) {
         return;
     };
     let turned = open_turned(out, e);
-    let ink = theme.color(&e.style.stroke);
-    let line = if e.style.stroke == "auto" {
-        ink.alpha(0.28)
-    } else {
-        ink
-    };
-    let header = theme.color(&e.style.fill);
+    let line = theme.table_rule(e);
+    let header = theme.table_header(e);
     let header_rows = usize::from(table.header && !table.rows.is_empty());
     let radius = e.style.corner_radius;
     rect(out, e.x, e.y, e.w, e.h, radius, theme.panel);
@@ -215,11 +210,7 @@ pub(super) fn table(out: &mut String, e: &Element, theme: &Theme) {
             },
             weight: if heading { 600.0 } else { 450.0 },
         };
-        let color = match (&e.style.text_color, heading && header.a > 0.1) {
-            (Some(c), _) => theme.color(c),
-            (None, true) => theme.on(header),
-            (None, false) => theme.on(theme.panel),
-        };
+        let color = theme.table_cell_text(e, heading, header);
         let spanning = r < header_rows && spans_all(row, &layout);
         for (c, cell) in row.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
             let (left, right) = if spanning {
@@ -264,9 +255,9 @@ pub(super) fn lane(out: &mut String, e: &Element, theme: &Theme) {
     } else {
         (e.w.min(112.0), e.h)
     };
-    let band = theme.color(&e.style.fill);
+    let band = theme.lane_band(e);
     rect(out, e.x, e.y, bw, bh, 0.0, band);
-    border(out, e, theme.color(&e.style.stroke), e.style.stroke_width);
+    border(out, e, theme.lane_stroke(e), e.style.stroke_width);
     let look = Type {
         font: geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0),
@@ -432,7 +423,7 @@ pub(super) fn markdown(out: &mut String, e: &Element, theme: &Theme) {
             theme.dark
         }
     };
-    let look = code_theme(dark);
+    let look = code_theme_for(theme, Some(dark));
     let card_fill = if e.style.fill == "auto" {
         look.card
     } else {
@@ -517,7 +508,7 @@ pub(super) fn code(out: &mut String, e: &Element, theme: &Theme) {
         None => theme.dark,
     };
     let card_fill = if e.style.fill == "auto" {
-        code_theme(app_dark).card
+        code_theme_for(theme, Some(app_dark)).card
     } else {
         theme.color(&e.style.fill)
     };
@@ -526,7 +517,7 @@ pub(super) fn code(out: &mut String, e: &Element, theme: &Theme) {
     } else {
         app_dark
     };
-    let look = code_theme(dark);
+    let look = code_theme_for(theme, Some(dark));
     let text_color = e.style.text_color.as_deref().map(|c| theme.color(c));
     let (border, lw) = if e.style.stroke == "auto" {
         (look.border, 1.0)

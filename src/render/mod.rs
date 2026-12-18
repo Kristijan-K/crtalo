@@ -7,7 +7,8 @@ pub mod tiles;
 mod cards;
 mod shapes;
 pub(crate) use cards::{
-    CodeTheme, SPOTLIGHT_DIM, code_theme, frame_title_color, frame_title_place, lane_title_color,
+    CodeTheme, SPOTLIGHT_DIM, code_theme, code_theme_for, frame_title_color, frame_title_place,
+    lane_title_color,
     lane_title_place,
 };
 #[cfg(test)]
@@ -90,10 +91,31 @@ pub struct Theme {
     pub muted: Color,
     pub paper: Color,
     pub panel: Color,
+    pub accent: Color,
+    pub wash: Color,
+    pub border: Color,
 }
 
 fn hex(text: &str) -> Color {
     rune::color::hex(text).unwrap_or(Color::BLACK)
+}
+
+pub(crate) fn linear_to_srgb(v: f32) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    if v <= 0.0031308 {
+        v * 12.92
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+pub(crate) fn is_neutral(c: Color) -> bool {
+    let r = linear_to_srgb(c.r);
+    let g = linear_to_srgb(c.g);
+    let b = linear_to_srgb(c.b);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    max - min < 0.08
 }
 
 impl Theme {
@@ -106,13 +128,16 @@ impl Theme {
     }
 
     /// The canvas colours of the window's theme.
-    fn from_chrome(chrome: &Chrome) -> Self {
+    pub fn from_chrome(chrome: &Chrome) -> Self {
         Self {
             dark: chrome.dark,
             ink: chrome.ink.color(),
             muted: chrome.muted.color(),
             paper: chrome.paper.color(),
             panel: chrome.panel.color(),
+            accent: chrome.accent.color(),
+            wash: chrome.wash.color(),
+            border: chrome.border.color(),
         }
     }
 
@@ -124,15 +149,51 @@ impl Theme {
             .filter(|p| p.a > 0.5)
             .map_or(app_dark, |p| p.luminance() < 0.18);
         let base = if dark { "#18161f" } else { "#f9f8fd" };
+        let ink = hex(if dark { "#f0eef8" } else { "#282839" });
+        let muted = hex(if dark { "#b8b2ca" } else { "#656378" });
+        let resolved_paper = match paper {
+            Some("transparent") => Color::TRANSPARENT,
+            _ => explicit.unwrap_or_else(|| hex(base)),
+        };
+        let panel = hex(if dark { "#282530" } else { "#ffffff" });
+        let crtalo = crate::themes::Chrome::crtalo(dark);
+        let (accent, wash, border) = if let Some(p) = explicit {
+            let accent = crtalo.accent.color();
+            (accent, accent.mix(p, 0.78), ink.mix(p, 0.82))
+        } else {
+            (
+                crtalo.accent.color(),
+                crtalo.wash.color(),
+                crtalo.border.color(),
+            )
+        };
         Self {
             dark,
-            ink: hex(if dark { "#f0eef8" } else { "#282839" }),
-            muted: hex(if dark { "#b8b2ca" } else { "#656378" }),
-            paper: match paper {
-                Some("transparent") => Color::TRANSPARENT,
-                _ => explicit.unwrap_or_else(|| hex(base)),
-            },
-            panel: hex(if dark { "#282530" } else { "#ffffff" }),
+            ink,
+            muted,
+            paper: resolved_paper,
+            panel,
+            accent,
+            wash,
+            border,
+        }
+    }
+
+    /// WCAG 2.1 contrast ratio between two colours, from 1.0 to 21.0.
+    pub fn contrast_ratio(a: Color, b: Color) -> f32 {
+        let la = a.luminance();
+        let lb = b.luminance();
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    /// Alpha-composites `fg` over `bg` using `fg.a`.
+    pub fn composite_over(fg: Color, bg: Color) -> Color {
+        if fg.a >= 1.0 {
+            fg.alpha(1.0)
+        } else if fg.a <= 0.0 {
+            bg
+        } else {
+            bg.mix(fg.alpha(1.0), fg.a)
         }
     }
 
@@ -154,8 +215,8 @@ impl Theme {
     }
 
     /// Readable ink on a colour.
-    pub(crate) fn on(&self, fill: Color) -> Color {
-        if fill.a < 0.1 {
+    pub fn on(&self, surface: Color) -> Color {
+        if surface.a < 0.1 {
             return self.ink;
         }
         let base = if self.paper.a > 0.5 {
@@ -165,10 +226,95 @@ impl Theme {
         } else {
             Color::WHITE
         };
-        if base.mix(fill.alpha(1.0), fill.a).luminance() > 0.3 {
-            hex("#282839")
+        let effective_bg = Self::composite_over(surface, base);
+        if Self::contrast_ratio(self.ink, effective_bg) >= 4.5 {
+            return self.ink;
+        }
+        let dark_ink = hex("#20243a");
+        let light_ink = Color::WHITE;
+        if Self::contrast_ratio(dark_ink, effective_bg)
+            >= Self::contrast_ratio(light_ink, effective_bg)
+        {
+            dark_ink
         } else {
+            light_ink
+        }
+    }
+
+    /// Ensures `fg` has at least `min_ratio` contrast against `bg`, preserving hue for chromatic
+    /// colours or falling back to `self.on(bg)` for neutral colours.
+    pub fn ensure_contrast(&self, fg: Color, bg: Color, min_ratio: f32) -> Color {
+        if fg.a <= 0.0 {
+            return fg;
+        }
+        let eff = Self::composite_over(fg, bg);
+        if Self::contrast_ratio(eff, bg) >= min_ratio {
+            return fg;
+        }
+        if is_neutral(fg) {
+            return self.on(bg).alpha(fg.a);
+        }
+        let target = if bg.luminance() < 0.3 {
             Color::WHITE
+        } else {
+            Color::BLACK
+        };
+        let mut c = fg;
+        for _ in 0..24 {
+            c = c.mix(target.alpha(fg.a), 0.15);
+            if Self::contrast_ratio(Self::composite_over(c, bg), bg) >= min_ratio {
+                return c;
+            }
+        }
+        self.on(bg).alpha(fg.a)
+    }
+
+    /// Header background fill for a table element.
+    pub fn table_header(&self, e: &Element) -> Color {
+        if e.style.fill == "auto" {
+            self.wash
+        } else {
+            self.color(&e.style.fill)
+        }
+    }
+
+    /// Gridline / border stroke colour for a table element.
+    pub fn table_rule(&self, e: &Element) -> Color {
+        if e.style.stroke == "auto" {
+            self.border
+        } else {
+            self.ensure_contrast(self.color(&e.style.stroke), self.panel, 2.5)
+        }
+    }
+
+    /// Text colour for a table cell, ensuring legibility against the header or panel surface.
+    pub fn table_cell_text(&self, e: &Element, heading: bool, header: Color) -> Color {
+        let surface = if heading && header.a > 0.1 {
+            Self::composite_over(header, self.panel)
+        } else {
+            self.panel
+        };
+        match e.style.text_color.as_deref() {
+            None | Some("auto") => self.on(surface),
+            Some(explicit) => self.ensure_contrast(self.color(explicit), surface, 4.5),
+        }
+    }
+
+    /// Header band fill for a swimlane element.
+    pub fn lane_band(&self, e: &Element) -> Color {
+        if e.style.fill == "auto" {
+            self.wash
+        } else {
+            self.color(&e.style.fill)
+        }
+    }
+
+    /// Outline stroke colour for a swimlane element.
+    pub fn lane_stroke(&self, e: &Element) -> Color {
+        if e.style.stroke == "auto" {
+            self.border
+        } else {
+            self.color(&e.style.stroke)
         }
     }
 

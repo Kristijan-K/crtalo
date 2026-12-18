@@ -123,6 +123,14 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
         e.style.fill = string(item, "backgroundColor")
             .and_then(colour::css)
             .unwrap_or_else(|| "transparent".into());
+        let has_opaque_fill = e.style.fill != "transparent"
+            && e.style.fill != "auto"
+            && colour::rgba(&e.style.fill).is_some_and(|[_, _, _, a]| a == 255);
+        if matches!(e.style.stroke.as_str(), "#1e1e1e" | "#000000")
+            && (shape == "text" || !has_opaque_fill)
+        {
+            e.style.stroke = "auto".into();
+        }
         e.style.stroke_width = num(item, "strokeWidth", 1.0).clamp(0.0, 100.0);
         e.style.roughness = num(item, "roughness", 0.0).clamp(0.0, 10.0);
         e.style.opacity = (num(item, "opacity", 100.0) / 100.0).clamp(0.0, 1.0);
@@ -144,7 +152,11 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
                 Some("center") => Some(Align::Center),
                 _ => Some(Align::Left),
             };
-            e.style.text_color = Some(e.style.stroke.clone());
+            e.style.text_color = if e.style.stroke == "auto" {
+                None
+            } else {
+                Some(e.style.stroke.clone())
+            };
         }
         if shape == "arrow" {
             let binding = |name| {

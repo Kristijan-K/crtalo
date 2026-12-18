@@ -323,3 +323,256 @@ fn a_markdown_note_keeps_its_whole_text_and_one_card() {
     assert!(plain.elements[0].markdown.as_ref().unwrap().plain);
     assert!(markdown_note("   ", &Options::default(), false).is_err());
 }
+
+fn test_themes() -> Vec<(&'static str, crate::render::Theme)> {
+    let mut themes = vec![
+        ("crtalo-light", crate::render::Theme::on_paper(None, false)),
+        ("crtalo-dark", crate::render::Theme::on_paper(None, true)),
+    ];
+    for (name, toml) in [
+        ("nord", include_str!("../../assets/themes/omarchy/nord.toml")),
+        (
+            "gruvbox",
+            include_str!("../../assets/themes/omarchy/gruvbox.toml"),
+        ),
+        (
+            "catppuccin",
+            include_str!("../../assets/themes/omarchy/catppuccin.toml"),
+        ),
+        (
+            "catppuccin-latte",
+            include_str!("../../assets/themes/omarchy/catppuccin-latte.toml"),
+        ),
+    ] {
+        let colors = crate::themes::ThemeColors::parse(toml).expect(name);
+        let chrome = crate::themes::Chrome::derive(&colors);
+        themes.push((name, crate::render::Theme::from_chrome(&chrome)));
+    }
+    themes
+}
+
+fn assert_theme_readable(theme_name: &str, case_name: &str, elements: &[Element], theme: &crate::render::Theme) {
+    use crate::render::Theme;
+    use crate::scene::FillStyle;
+    let paper = if theme.paper.a > 0.5 {
+        theme.paper
+    } else if theme.dark {
+        rune::Color::BLACK
+    } else {
+        rune::Color::WHITE
+    };
+
+    for (idx, e) in elements.iter().enumerate() {
+        if e.kind == "table" {
+            let header = theme.table_header(e);
+            let hdr_bg = if header.a > 0.1 {
+                Theme::composite_over(header, theme.panel)
+            } else {
+                theme.panel
+            };
+            let hdr_fg = theme.table_cell_text(e, true, header);
+            let hdr_cr = Theme::contrast_ratio(hdr_fg, hdr_bg);
+            assert!(
+                hdr_cr >= 4.5,
+                "{theme_name} / {case_name} table[{idx}] header contrast {hdr_cr:.2} < 4.5"
+            );
+            let body_fg = theme.table_cell_text(e, false, header);
+            let body_cr = Theme::contrast_ratio(body_fg, theme.panel);
+            assert!(
+                body_cr >= 4.5,
+                "{theme_name} / {case_name} table[{idx}] body contrast {body_cr:.2} < 4.5"
+            );
+            continue;
+        }
+        if e.kind == "code" {
+            assert_eq!(e.style.stroke, "auto");
+            assert_eq!(e.style.fill, "auto");
+            continue;
+        }
+        if e.kind == "text" {
+            let fg = e
+                .style
+                .text_color
+                .as_deref()
+                .map(|c| theme.color(c))
+                .unwrap_or_else(|| theme.color(&e.style.stroke));
+            let min_ratio = if e.style.font_size.unwrap_or(16.0) >= 24.0 {
+                3.0
+            } else {
+                4.5
+            };
+            let cr = Theme::contrast_ratio(Theme::composite_over(fg, paper), paper);
+            assert!(
+                cr >= min_ratio,
+                "{theme_name} / {case_name} text[{idx}] ({:?}) contrast {cr:.2} < {min_ratio}",
+                e.label
+            );
+            continue;
+        }
+        if e.label.is_some() {
+            let bg = if e.style.fill_style == FillStyle::Solid && e.style.fill != "transparent" {
+                let f = theme.fill(e);
+                if f.a >= 0.1 {
+                    Theme::composite_over(f, paper)
+                } else {
+                    paper
+                }
+            } else {
+                paper
+            };
+            let fg = theme.label(e);
+            let min_ratio = if e.style.font_size.unwrap_or(14.0) >= 24.0 {
+                3.0
+            } else {
+                4.5
+            };
+            let cr = Theme::contrast_ratio(Theme::composite_over(fg, bg), bg);
+            assert!(
+                cr >= min_ratio,
+                "{theme_name} / {case_name} {}[{idx}] label contrast {cr:.2} < {min_ratio}",
+                e.kind
+            );
+        }
+        if e.style.stroke_width > 0.0 && e.style.stroke != "transparent" {
+            let stroke = theme.color(&e.style.stroke);
+            if stroke.a > 0.0 {
+                let cr = Theme::contrast_ratio(Theme::composite_over(stroke, paper), paper);
+                assert!(
+                    cr >= 3.0,
+                    "{theme_name} / {case_name} {}[{idx}] stroke '{}' contrast {cr:.2} < 3.0",
+                    e.kind,
+                    e.style.stroke
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn pasted_formats_meet_wcag_contrast_across_light_dark_and_omarchy_themes() {
+    let cases: &[(&str, Format, &str)] = &[
+        ("csv", Format::Table, "Name,Role,Score\nAlice,Admin,98\nBob,User,84"),
+        ("tsv", Format::Table, "Name\tRole\tScore\nAlice\tAdmin\t98\nBob\tUser\t84"),
+        (
+            "markdown_table",
+            Format::Table,
+            "| Name | Role |\n| --- | --- |\n| Alice | Admin |",
+        ),
+        (
+            "html_table",
+            Format::Table,
+            "<table><tr><th>Item</th><th>Qty</th></tr><tr><td>Apples</td><td>4</td></tr></table>",
+        ),
+        (
+            "sql_erd",
+            Format::Sql,
+            "CREATE TABLE users (id int primary key, name text);\nCREATE TABLE orders (id int primary key, user_id int references users(id));",
+        ),
+        (
+            "mermaid_erd",
+            Format::Mermaid,
+            "erDiagram\nCUSTOMER ||--o{ ORDER : places\nCUSTOMER {\nstring name\n}",
+        ),
+        (
+            "mermaid_flowchart",
+            Format::Mermaid,
+            "flowchart LR\nA[Client] --> B{Gateway}\nB --> C[(Database)]\nclassDef hot fill:#111111,color:#222222\nclass A hot",
+        ),
+        (
+            "mermaid_sequence",
+            Format::Mermaid,
+            "sequenceDiagram\nAlice->>Bob: Hello\nNote right of Bob: Sticky note\nBob-->>Alice: Hi",
+        ),
+        (
+            "compose",
+            Format::Compose,
+            "services:\n  web:\n    image: nginx\n    depends_on: [db]\n  db:\n    image: postgres",
+        ),
+        (
+            "code",
+            Format::Code,
+            "```rust src/lib.rs:1\npub fn hello() -> &'static str { \"hi\" }\n```",
+        ),
+        (
+            "excalidraw",
+            Format::Excalidraw,
+            r##"{"type":"excalidraw","elements":[
+                {"id":"r1","type":"rectangle","x":0,"y":0,"width":140,"height":80,"strokeColor":"#1e1e1e","backgroundColor":"transparent"},
+                {"id":"t1","type":"text","x":10,"y":10,"width":100,"height":30,"text":"Black Excalidraw Text","strokeColor":"#000000"},
+                {"id":"a1","type":"arrow","x":140,"y":40,"points":[[0,0],[80,0]],"strokeColor":"#1e1e1e"}
+            ]}"##,
+        ),
+        (
+            "svg",
+            Format::Svg,
+            r##"<svg viewBox="0 0 200 100" width="200" height="100">
+                <text x="10" y="30">Default SVG Text</text>
+                <text x="10" y="60" fill="#000000">Explicit Black Text</text>
+                <line x1="10" y1="80" x2="180" y2="80" stroke="#000000" stroke-width="2"/>
+            </svg>"##,
+        ),
+    ];
+
+    for (theme_name, theme) in test_themes() {
+        let options = Options {
+            at: [0.0, 0.0],
+            hand: Hand::Clean,
+            dark: theme.dark,
+            theme: Some(theme),
+        };
+        for &(case_name, format, source) in cases {
+            let imported = import(format, source, &options)
+                .unwrap_or_else(|e| panic!("{theme_name} / {case_name} failed: {e}"));
+            assert!(
+                !imported.elements.is_empty(),
+                "{theme_name} / {case_name} produced no elements"
+            );
+            assert_theme_readable(theme_name, case_name, &imported.elements, &theme);
+        }
+    }
+}
+
+#[test]
+fn tables_code_excalidraw_and_svg_default_to_theme_native_auto() {
+    let dark_opts = Options {
+        at: [0.0, 0.0],
+        hand: Hand::Clean,
+        dark: true,
+        theme: Some(crate::render::Theme::on_paper(None, true)),
+    };
+
+    // CSV table
+    let csv = import(Format::Table, "a,b\n1,2", &dark_opts).unwrap();
+    assert_eq!(csv.elements[0].style.stroke, "auto");
+    assert_eq!(csv.elements[0].style.fill, "auto");
+    assert_eq!(csv.elements[0].style.text_color, None);
+
+    // Code card
+    let code = import(Format::Code, "fn main() {}", &dark_opts).unwrap();
+    assert_eq!(code.elements[0].style.stroke, "auto");
+    assert_eq!(code.elements[0].style.fill, "auto");
+
+    // Excalidraw default black -> auto
+    let ex = import(
+        Format::Excalidraw,
+        r##"{"type":"excalidraw","elements":[
+            {"id":"r1","type":"rectangle","x":0,"y":0,"width":100,"height":60,"strokeColor":"#1e1e1e"},
+            {"id":"t1","type":"text","x":10,"y":10,"width":80,"height":20,"text":"Hi","strokeColor":"#000000"}
+        ]}"##,
+        &dark_opts,
+    )
+    .unwrap();
+    assert_eq!(ex.elements[0].style.stroke, "auto");
+    assert_eq!(ex.elements[1].style.stroke, "auto");
+    assert_eq!(ex.elements[1].style.text_color, None);
+
+    // SVG unspecified fill -> auto
+    let svg_imp = import(
+        Format::Svg,
+        r#"<svg viewBox="0 0 100 100" width="100" height="100"><text x="10" y="20">Hi</text></svg>"#,
+        &dark_opts,
+    )
+    .unwrap();
+    assert_eq!(svg_imp.elements[0].style.stroke, "auto");
+    assert_eq!(svg_imp.elements[0].style.text_color, None);
+}

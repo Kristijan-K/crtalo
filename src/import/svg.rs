@@ -223,6 +223,7 @@ fn transform(mut s: &str) -> Option<Affine> {
 #[derive(Clone)]
 struct Paint {
     fill: String,
+    fill_set: bool,
     stroke: String,
     width: f32,
     opacity: f32,
@@ -232,7 +233,8 @@ struct Paint {
 impl Default for Paint {
     fn default() -> Self {
         Self {
-            fill: "#000000".into(),
+            fill: "auto".into(),
+            fill_set: false,
             stroke: "transparent".into(),
             width: 1.0,
             opacity: 1.0,
@@ -252,6 +254,7 @@ fn apply(p: &mut Paint, key: &str, value: &str, warnings: &mut Vec<String>) {
             } else if let Some(c) = colour::css(value) {
                 if key.trim() == "fill" {
                     p.fill = c;
+                    p.fill_set = true;
                 } else {
                     p.stroke = c;
                 }
@@ -542,12 +545,20 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
                 Some("end") => (p.x as f32 - (w + 4.0), Align::Right),
                 _ => (p.x as f32, Align::Left),
             };
+            let ink = if paint.fill_set {
+                paint.fill.as_str()
+            } else {
+                "auto"
+            };
             let e = canvas.text_in(
                 [left, p.y as f32 - size, w + 4.0, h + 4.0],
                 &content,
                 size,
-                &paint.fill,
+                ink,
             );
+            if !paint.fill_set {
+                e.style.text_color = None;
+            }
             e.style.opacity = paint.opacity;
             e.style.align = Some(align);
             continue;

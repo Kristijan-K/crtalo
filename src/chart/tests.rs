@@ -980,7 +980,7 @@ fn plot_edges(plan: &layout::Plan) -> (f32, f32, f32, f32) {
         .iter()
         .filter_map(|p| match &p.shape {
             layout::Shape::Poly { points, stroke, .. }
-                if stroke == "#495057" && points.len() == 2 =>
+                if stroke == "auto" && points.len() == 2 =>
             {
                 Some(points)
             }
@@ -1186,7 +1186,7 @@ fn axis_top(plan: &layout::Plan) -> f32 {
         .iter()
         .filter_map(|p| match &p.shape {
             layout::Shape::Poly { points, stroke, .. }
-                if stroke == "#495057" && points.len() == 2 && points[0][0] == points[1][0] =>
+                if stroke == "auto" && points.len() == 2 && points[0][0] == points[1][0] =>
             {
                 Some(points[0][1].min(points[1][1]))
             }
@@ -1273,7 +1273,7 @@ fn a_right_axis_series_gets_its_own_scale_ticks_title_and_legend_mark() {
         .iter()
         .filter_map(|p| match &p.shape {
             layout::Shape::Poly { points, stroke, .. }
-                if stroke == "#495057" && points.len() == 2 && points[0][0] == points[1][0] =>
+                if stroke == "auto" && points.len() == 2 && points[0][0] == points[1][0] =>
             {
                 Some(points[0][0])
             }

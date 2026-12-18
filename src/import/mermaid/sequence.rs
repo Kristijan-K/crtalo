@@ -836,7 +836,7 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
         e.parent = Some(boxes[b.person].0.clone());
     }
     for (r, t) in &notes {
-        let e = canvas.shape("sticky", *r, colour::YELLOW, t);
+        let e = canvas.shape("sticky", *r, colour::STICKY, t);
         e.style.corner_radius = 4.0;
         e.style.stroke_width = 1.25;
         e.style.font_size = Some(13.0);

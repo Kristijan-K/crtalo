@@ -58,7 +58,7 @@ impl Canvas {
         let e = self.add(kind, r);
         e.style.stroke = swatch.stroke.into();
         e.style.fill = swatch.fill.into();
-        e.style.text_color = Some(colour::ink_on(swatch.fill).into());
+        e.style.text_color = None;
         if !label.is_empty() {
             e.label = Some(text::clip(label, 8_000));
         }
@@ -422,7 +422,7 @@ pub fn build(graph: &Graph, hand: Hand) -> Canvas {
             corner_radius: 14.0,
             ..Style::default()
         };
-        apply(&mut e.style, &cluster.paint);
+        apply(&mut e.style, &cluster.paint, false);
         e.parent = parent;
         let id = e.id.clone();
         if !cluster.title.is_empty() {
@@ -543,15 +543,14 @@ fn draw_edge(
     }
 }
 
-fn apply(style: &mut Style, paint: &Paint) {
+fn apply(style: &mut Style, paint: &Paint, is_table: bool) {
     if let Some(c) = &paint.stroke {
         style.stroke = c.clone();
     }
     if let Some(c) = &paint.fill {
         style.fill = c.clone();
-        style.text_color = Some(colour::ink_on(c).into());
     }
-    if let Some(c) = &paint.text {
+    if !is_table && let Some(c) = &paint.text {
         style.text_color = Some(c.clone());
     }
     if let Some(w) = paint.width {
@@ -631,18 +630,20 @@ fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<Strin
             e.id.clone()
         }
         Shape::Note => {
-            let e = canvas.shape("sticky", r, colour::YELLOW, label);
+            let e = canvas.shape("sticky", r, colour::STICKY, label);
             e.style.corner_radius = 4.0;
             e.style.stroke_width = 1.25;
             e.id.clone()
         }
         Shape::Table => {
-            let e = canvas.shape("table", r, paint, "");
+            let e = canvas.add("table", r);
+            e.style.stroke = "auto".into();
+            e.style.fill = "auto".into();
             // Cells read ink for the fill they sit on; a colour taken from the header fill would
             // stay dark on a dark theme.
             e.style.text_color = None;
             e.style.corner_radius = 8.0;
-            e.style.stroke_width = 1.5;
+            e.style.stroke_width = 1.25;
             e.style.align = Some(Align::Left);
             e.style.font_size = Some(13.0);
             e.table = Some(TableData {
@@ -694,12 +695,12 @@ fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<Strin
                 },
                 label,
             );
-            e.style.text_color = Some(colour::ink_on(paint.fill).into());
+            e.style.text_color = None;
             e.style.corner_radius = 0.0;
             e.style.stroke_width = 0.0;
             let id = e.id.clone();
             let style = &mut canvas.elements[outline].style;
-            apply(style, &node.paint);
+            apply(style, &node.paint, false);
             style.text_color = None;
             id
         }
@@ -708,14 +709,10 @@ fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<Strin
     for e in &mut canvas.elements[first..count] {
         if e.id == main {
             e.parent.clone_from(&parent);
+            let is_table = e.kind == "table";
             if e.style.stroke != "transparent" {
-                apply(&mut e.style, &node.paint);
-            } else if let Some(c) = node.paint.text.clone().or(node
-                .paint
-                .fill
-                .as_deref()
-                .map(|f| colour::ink_on(f).into()))
-            {
+                apply(&mut e.style, &node.paint, is_table);
+            } else if !is_table && let Some(c) = node.paint.text.clone() {
                 e.style.text_color = Some(c);
             }
         } else {

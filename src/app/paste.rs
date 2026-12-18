@@ -242,10 +242,18 @@ fn bounds(elements: &[Element]) -> [f32; 4] {
 
 impl AppState {
     fn import_options(&self, at: [f32; 2]) -> Options {
+        let paper = self.store.document.meta.paper.as_deref();
+        let theme = if matches!(paper, None | Some("auto")) && self.themed() {
+            let resolved = self.resolved_theme(self.system_dark.get());
+            crate::render::Theme::from_chrome(&resolved.chrome)
+        } else {
+            crate::render::Theme::on_paper(paper, self.dark.get())
+        };
         Options {
             at,
             hand: Hand::Clean,
             dark: self.dark.get(),
+            theme: Some(theme),
         }
     }
 
