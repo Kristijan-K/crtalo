@@ -295,6 +295,18 @@ pub fn candidate(base: &Document, parts: &[(&Additions, [f32; 2])]) -> Result<Do
 }
 
 impl AppState {
+    fn doc_import_theme(&self) -> crate::render::Theme {
+        let paper = self.store.document.meta.paper.as_deref();
+        let unset_or_auto =
+            paper.is_none_or(|p| p.is_empty() || p == "auto" || p == "transparent");
+        if unset_or_auto && self.themed() {
+            let resolved = self.resolved_theme(self.system_dark.get());
+            crate::render::Theme::from_chrome(&resolved.chrome)
+        } else {
+            crate::render::Theme::on_paper(paper, self.dark.get())
+        }
+    }
+
     /// Apply: builds the candidate and commits it once. Returns whether the drawing changed.
     pub(crate) fn doc_import_apply(&mut self) -> bool {
         match self.doc_import.phase {
@@ -312,11 +324,16 @@ impl AppState {
             self.doc_import.notice = Some(reason);
             return false;
         }
+        let theme = self.doc_import_theme();
         let chosen: Vec<(String, Additions)> = self
             .doc_import
             .chosen()
             .into_iter()
-            .map(|(key, additions)| (key, additions.clone()))
+            .map(|(key, additions)| {
+                let mut adapted = additions.clone();
+                crate::contrast::adapt_imported_elements(&mut adapted.elements, &theme);
+                (key, adapted)
+            })
             .collect();
         let extents: Vec<[f32; 2]> = chosen
             .iter()

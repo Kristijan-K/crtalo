@@ -196,7 +196,11 @@ pub fn read(text: &str, _options: &Options) -> Result<Vec<ReadUnit>, ReadError> 
             e.rotation = rotation;
             e.locked = locked;
             if kind == "text" || kind == "frame" {
-                e.style.text_color = Some(e.style.stroke.clone());
+                e.style.text_color = if e.style.stroke == "auto" {
+                    None
+                } else {
+                    Some(e.style.stroke.clone())
+                };
             }
             idx
         };
@@ -335,16 +339,25 @@ fn binding_id(item: &Value, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn is_default_ink(c: &str) -> bool {
+    c.eq_ignore_ascii_case("#1e1e1e") || c.eq_ignore_ascii_case("#000000")
+}
+
 fn apply_common_style(e: &mut Element, item: &Value, kind: &str) {
-    e.style.stroke = string(item, "strokeColor")
-        .and_then(build::colour)
-        .unwrap_or_else(|| "auto".into());
     e.style.fill = if kind == "arrow" || kind == "line" || kind == "freehand" {
         "transparent".into()
     } else {
         string(item, "backgroundColor")
             .and_then(build::colour)
             .unwrap_or_else(|| "transparent".into())
+    };
+    let raw_stroke = string(item, "strokeColor")
+        .and_then(build::colour)
+        .unwrap_or_else(|| "auto".into());
+    e.style.stroke = if e.style.fill == "transparent" && is_default_ink(&raw_stroke) {
+        "auto".into()
+    } else {
+        raw_stroke
     };
     e.style.stroke_width = num(item, "strokeWidth", 1.0).clamp(0.0, 100.0);
     e.style.roughness = num(item, "roughness", 0.0).clamp(0.0, 10.0);

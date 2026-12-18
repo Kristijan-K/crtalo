@@ -749,7 +749,11 @@ fn apply_props(e: &mut Element, props: &Props) {
         e.style.fill = fill.clone();
     }
     if let Some(stroke) = &props.stroke {
-        e.style.stroke = stroke.clone();
+        if e.style.fill == "transparent" && stroke.eq_ignore_ascii_case("#000000") {
+            e.style.stroke = "auto".into();
+        } else {
+            e.style.stroke = stroke.clone();
+        }
     }
     if let Some(w) = props.stroke_width {
         e.style.stroke_width = w.clamp(0.0, 100.0);
@@ -767,7 +771,11 @@ fn apply_props(e: &mut Element, props: &Props) {
         e.style.font_size = Some(size);
     }
     if let Some(color) = &props.font_color {
-        e.style.text_color = Some(color.clone());
+        if e.style.fill == "transparent" && color.eq_ignore_ascii_case("#000000") {
+            e.style.text_color = None;
+        } else {
+            e.style.text_color = Some(color.clone());
+        }
     }
     if let Some(font) = props.font {
         e.style.font = Some(font);

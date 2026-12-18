@@ -1679,4 +1679,33 @@ fn excalidraw_clipboard_schema_is_sniffed_and_read() {
     assert_eq!(units.len(), 1);
     assert_eq!(units[0].elements.len(), 1);
     assert_eq!(units[0].elements[0].kind, "rect");
+    assert_eq!(units[0].elements[0].style.stroke, "auto");
+}
+
+#[test]
+fn docx_import_produces_theme_native_tables_and_text_legible_on_dark_theme() {
+    let parts = docx_fixture();
+    let mut units = read_package(Format::Docx, &parts, &opts()).unwrap();
+    let dark = crate::render::Theme::on_paper(None, true);
+    let mut saw_table = false;
+    let mut saw_heading = false;
+    for unit in &mut units {
+        crate::contrast::adapt_imported_elements(&mut unit.elements, &dark);
+        for e in &unit.elements {
+            if e.kind == "table" {
+                saw_table = true;
+                assert_eq!(e.style.stroke, "auto");
+                assert_eq!(e.style.fill, "auto");
+                assert_eq!(e.style.text_color, None);
+                let header = dark.table_header(e);
+                let body_ink = dark.table_cell_text(e, false, header);
+                assert!(crate::render::Theme::contrast_ratio(body_ink, dark.panel) >= 4.5);
+            } else if e.kind == "text" {
+                saw_heading = true;
+                assert_eq!(e.style.stroke, "auto");
+                assert_eq!(e.style.text_color, None);
+            }
+        }
+    }
+    assert!(saw_table && saw_heading);
 }

@@ -1492,7 +1492,8 @@ mod tests {
         assert!(additions.elements.iter().any(|e| e.kind == "table"));
         assert!(additions.elements.iter().any(|e| e.kind == "chart"));
         assert!(additions.elements.iter().any(|e| e.kind == "scene"));
-        assert!(additions.elements.iter().any(|e| e.kind == "rect"));
+        assert!(additions.elements.iter().any(|e| e.kind == "text"));
+        assert!(!additions.elements.iter().any(|e| e.kind == "rect" && e.locked));
         let doc = Document {
             elements: additions.elements.clone(),
             ..Document::default()
