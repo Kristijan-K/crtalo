@@ -308,7 +308,10 @@ const EXAMPLES: &[(&str, &str)] = &[
         "crtalo.stamp_add",
         "return crtalo.stamp_add({ id: '<drawing>', ids: ['left'], name: 'Box' })",
     ),
-    ("crtalo.skill", "return crtalo.skill('hand-drawing.md')"),
+    (
+        "crtalo.skill",
+        "return crtalo.skill({file: 'hand-drawing.md', section: 'brushes-and-hands'})",
+    ),
     ("crtalo.style", "return crtalo.style()"),
     ("crtalo.styles.list", "return crtalo.styles.list()"),
     (
@@ -645,10 +648,20 @@ fn works_for_tool(entry: &Entry) -> String {
     }
 }
 
+/// The service functions an editor or live (scoped) run answers, as `ScopedScriptSession::service` does.
+const SCOPED_READS: &[&str] = &["skill", "style", "styles.list", "templates.list"];
+
+/// The one-line summary of `crtalo.skill`, which pages: the registry's own line does not name the paging.
+const SKILL_SUMMARY: &str = "Reads one file of the Crtalo skill, or one markdown section of it, as text. Answers file, text, section (its title and level, or null), offset, end, file_bytes, total_bytes, paged and next_offset. A read returns at most 24 KiB: when next_offset is not null, call again with {file, offset: next_offset} (and the same section) until it is null.";
+
 /// Where a service function works: an outside effect only in a service-level run.
 fn works_for_service(function: &ServiceFn) -> &'static str {
     if function.js == "ask" {
         return "drawing, workspace and background runs on either engine; an editor or window run, a service-level run, a preview and a stale-revision run refuse it";
+    }
+    // The four reads an editor or live (scoped) run answers, besides every headless run: `scoped_script.rs` `service`.
+    if SCOPED_READS.contains(&function.js) {
+        return "service-level runs, headless drawing runs, and editor and live window runs";
     }
     match function.effect {
         Effect::Outside => "service-level runs only: a drawing run refuses it",
@@ -802,7 +815,7 @@ pub(crate) fn operations() -> Vec<Operation> {
             _ if function.js == "templates.open" => "{slug (string, required)}".to_owned(),
             _ if function.js == "templates.delete" => "{slug (string, required)}".to_owned(),
             _ if function.js == "skill" => {
-                "`file` (string, required; a path from the skill such as `hand-drawing.md`), or the path as text alone".to_owned()
+                "`file` (string, required; a path from the skill such as `hand-drawing.md`), or the path as text alone; optional `section` (string: a heading's title or its slug, such as `brushes-and-hands`, read up to the next heading of the same or a higher level, outside code fences) and optional `offset` (integer, a previous `next_offset`, counted inside the section when one is named)".to_owned()
             }
             _ if function.js == "style" => {
                 "a slug as text, or `{slug}` (string, optional); none gives the default style".to_owned()
@@ -862,7 +875,11 @@ pub(crate) fn operations() -> Vec<Operation> {
         out.push(Operation {
             example: example_for(&js),
             untestable: untestable_reason(&js),
-            summary: script_checks::service_summary(function),
+            summary: if function.js == "skill" {
+                SKILL_SUMMARY.to_owned()
+            } else {
+                script_checks::service_summary(function)
+            },
             js,
             group: Group::Service,
             arguments,

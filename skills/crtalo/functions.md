@@ -46,7 +46,7 @@ Each row is one registry operation and the function or functions that call it. A
 | `create_drawing` | service | `crtalo.create_drawing` | service-level runs only: a drawing run refuses it | outside |
 | `get_drawing` | service | `crtalo.job` | service-level runs and drawing runs | read |
 | `generate_image` | tool | `canvas.generate_image` | editor agent runs | edit |
-| `read_skill` | service | `crtalo.skill` | service-level runs and drawing runs | read |
+| `read_skill` | service | `crtalo.skill` | service-level runs, headless drawing runs, and editor and live window runs | read |
 | `set_mode` | tool | `canvas.set_mode` | editor agent runs | read |
 | `canvas_get_state` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.get_state`. | - | - |
 | `canvas_layout_align` | legacy editor tool | not bound: A legacy editor tool, reached only through the editor's own dispatch. Replaced by `canvas.layout_align`. | - | - |
@@ -850,14 +850,14 @@ return crtalo.stamp_add({ id: '<drawing>', ids: ['left'], name: 'Box' })
 
 ### `crtalo.skill`
 
-Read one reference file of the Crtalo skill, such as hand-drawing.md, diagrams.md or examples/fox-sleeping.json.
+Reads one file of the Crtalo skill, or one markdown section of it, as text. Answers file, text, section (its title and level, or null), offset, end, file_bytes, total_bytes, paged and next_offset. A read returns at most 24 KiB: when next_offset is not null, call again with {file, offset: next_offset} (and the same section) until it is null.
 
-- Arguments: `file` (string, required; a path from the skill such as `hand-drawing.md`), or the path as text alone
-- Works in: service-level runs and drawing runs
+- Arguments: `file` (string, required; a path from the skill such as `hand-drawing.md`), or the path as text alone; optional `section` (string: a heading's title or its slug, such as `brushes-and-hands`, read up to the next heading of the same or a higher level, outside code fences) and optional `offset` (integer, a previous `next_offset`, counted inside the section when one is named)
+- Works in: service-level runs, headless drawing runs, and editor and live window runs
 - Effect: read
 
 ```js
-return crtalo.skill('hand-drawing.md')
+return crtalo.skill({file: 'hand-drawing.md', section: 'brushes-and-hands'})
 ```
 
 ### `crtalo.style`
@@ -865,7 +865,7 @@ return crtalo.skill('hand-drawing.md')
 The Markdown of one style: crtalo.style() for the default style the person chose (the built-in one unless they set another), or crtalo.style({slug}). Read it before drawing when the request names a style or the default look applies; the request wins where it differs.
 
 - Arguments: a slug as text, or `{slug}` (string, optional); none gives the default style
-- Works in: service-level runs and drawing runs
+- Works in: service-level runs, headless drawing runs, and editor and live window runs
 - Effect: read
 
 ```js
@@ -877,7 +877,7 @@ return crtalo.style()
 The styles, default first and then the person's by name, each with its summary, whether it is compiled or stale, and whether it is the default; the answer also names the default's slug.
 
 - Arguments: none
-- Works in: service-level runs and drawing runs
+- Works in: service-level runs, headless drawing runs, and editor and live window runs
 - Effect: read
 
 ```js
@@ -937,7 +937,7 @@ return crtalo.styles.set_default({ slug: 'example' })
 Lists saved templates sorted by name, each with slug, name, summary, and elements.
 
 - Arguments: none
-- Works in: service-level runs and drawing runs
+- Works in: service-level runs, headless drawing runs, and editor and live window runs
 - Effect: read
 
 ```js
