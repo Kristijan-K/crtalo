@@ -5819,6 +5819,10 @@ fn welcome_waits_for_recovery_and_never_covers_existing_work_or_scripted_runs() 
     let mut s = first_run_state();
     s.auto_welcome();
     assert_eq!(s.modal, Modal::Welcome, "a blank first start is welcomed");
+    assert!(
+        !s.guide.welcome_seen,
+        "showing the welcome is not an answer yet"
+    );
 
     // A waiting recovery copy is a decision for the person: the welcome must not cover it.
     s.modal = Modal::None;
@@ -5829,9 +5833,23 @@ fn welcome_waits_for_recovery_and_never_covers_existing_work_or_scripted_runs() 
     });
     s.auto_welcome();
     assert_eq!(s.modal, Modal::None, "recovery is handled first");
+    assert!(
+        !s.guide.welcome_seen,
+        "recovery pre-empting the welcome does not record an answer"
+    );
+
+    // Clearing or answering the recovery offer still takes precedence over the welcome.
+    s.recovery.offer = None;
+    s.auto_welcome();
+    assert_eq!(
+        s.modal,
+        Modal::None,
+        "a recovery response wins over a later welcome"
+    );
+    assert!(!s.guide.welcome_seen);
 
     // Existing content and an opened document are never interrupted.
-    s.recovery.offer = None;
+    s.guide.recovery_seen = false;
     s.store
         .document
         .elements
@@ -5876,7 +5894,9 @@ fn welcome_waits_for_recovery_and_never_covers_existing_work_or_scripted_runs() 
 #[test]
 fn the_welcome_card_can_start_the_tour_or_be_skipped_without_editing() {
     let mut s = first_run_state();
-    s.modal = Modal::Welcome;
+    s.auto_welcome();
+    assert_eq!(s.modal, Modal::Welcome);
+    assert!(!s.guide.welcome_seen);
     let mut rt = rt_for(s);
     rt.frame(0.016);
     for key in ["guide-welcome", "guide-welcome-start", "guide-welcome-skip"] {
@@ -5888,17 +5908,72 @@ fn the_welcome_card_can_start_the_tour_or_be_skipped_without_editing() {
     press_key(&mut rt, "guide-welcome-skip");
     assert_eq!(rt.state.modal, Modal::None);
     assert!(rt.state.guide.tour.is_none());
+    assert!(
+        rt.state.guide.welcome_seen,
+        "answering the welcome records it as seen"
+    );
     assert_eq!(rt.state.store.revision, revision, "the welcome never edits");
     assert!(rt.state.store.document.elements.is_empty());
 
-    rt.update(|s, _| s.modal = Modal::Welcome);
+    let mut s = first_run_state();
+    s.auto_welcome();
+    let mut rt = rt_for(s);
     rt.frame(0.016);
     press_key(&mut rt, "guide-welcome-start");
     assert_eq!(rt.state.modal, Modal::None);
+    assert!(rt.state.guide.welcome_seen);
     assert!(
-        rt.state.guide.tour.is_some(),
-        "Take the tour opens the tour"
+        rt.state.guide.tour.as_ref().is_some_and(|t| t.is_welcome()),
+        "Take the tour opens the welcome tour"
     );
+    assert_eq!(rt.state.store.revision, revision, "starting never edits");
+}
+
+#[test]
+fn the_welcome_focus_trap_stays_in_the_dialog_and_escape_skips_it() {
+    let mut s = first_run_state();
+    s.auto_welcome();
+    let mut rt = rt_for(s);
+    rt.set_full_keyboard_access(true);
+    rt.frame(0.016);
+
+    // Background controls are inert and cannot be clicked through the modal.
+    let pen = rect_on_screen(&rt, "tool-pen");
+    rt.pointer_down(pen[0] + pen[2] / 2.0, pen[1] + pen[3] / 2.0);
+    rt.pointer_up(pen[0] + pen[2] / 2.0, pen[1] + pen[3] / 2.0);
+    rt.frame(0.016);
+    assert_eq!(rt.state.tool, Tool::Select);
+    assert_eq!(rt.state.modal, Modal::Welcome);
+
+    // Tab stays inside the welcome card's answers.
+    for _ in 0..4 {
+        rt.key(KeyEvent {
+            key: Key::Tab,
+            mods: Mods::default(),
+        });
+        rt.frame(0.016);
+        let focused = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.focused)
+            .and_then(|e| e.key);
+        assert!(
+            matches!(
+                focused.as_deref(),
+                Some("guide-welcome-start") | Some("guide-welcome-skip")
+            ),
+            "focus stays in the welcome dialog, got {focused:?}"
+        );
+    }
+
+    // Escape takes the quiet way out and records the answer.
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.modal, Modal::None);
+    assert!(rt.state.guide.welcome_seen);
 }
 
 #[test]
@@ -6220,10 +6295,16 @@ fn every_named_tour_control_is_laid_out_by_the_real_window() {
     });
     rt.frame(0.016);
     for step in super::guide::STEPS {
-        for key in step.targets {
-            assert!(on_screen(&rt, key), "{key} is a real control in the window");
-        }
+        assert!(
+            step.targets.iter().any(|key| on_screen(&rt, key)),
+            "{} has a laid-out target",
+            step.title
+        );
     }
+    // The style panel is conditional: it appears for a drawing tool or a selection.
+    rt.update(|s, _| s.tool = Tool::Rect);
+    rt.frame(0.016);
+    assert!(on_screen(&rt, "style-panel"));
 }
 
 #[test]
@@ -6298,14 +6379,26 @@ fn every_tour_step_keeps_its_card_clear_of_the_spotlight_inside_the_window() {
 }
 
 #[test]
-fn the_scene_step_falls_back_to_layers_when_the_toolbar_hides_the_scene_tool() {
+fn the_presentation_walkthrough_falls_back_to_layers_when_the_toolbar_hides_the_scene_tool() {
     // Wide: the Scene tool is on the toolbar and is the spotlight.
-    let mut rt = tour_runtime((1500.0, 800.0));
-    for _ in 0..4 {
-        rt.update(|s, _| s.guide_next());
-    }
+    let mut s = state();
+    s.guide.testing = false;
+    assert!(s.start_walkthrough("present"));
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        (1500.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
     rt.frame(0.016);
-    assert_eq!(rt.state.guide.tour.as_ref().unwrap().step, 4);
+    rt.update(|s, _| s.guide_next());
+    rt.frame(0.016);
+    assert_eq!(rt.state.guide.tour.as_ref().unwrap().step, 1);
     let scene = rect_on_screen(&rt, "tool-scene");
     let spotlight = rect_on_screen(&rt, "guide-spotlight-0");
     assert!(
@@ -6314,10 +6407,22 @@ fn the_scene_step_falls_back_to_layers_when_the_toolbar_hides_the_scene_tool() {
     );
 
     // Narrow: tool-scene is hidden, so the same step points at Layers instead.
-    let mut rt = tour_runtime((960.0, 700.0));
-    for _ in 0..4 {
-        rt.update(|s, _| s.guide_next());
-    }
+    let mut s = state();
+    s.guide.testing = false;
+    assert!(s.start_walkthrough("present"));
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        (960.0, 700.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.frame(0.016);
+    rt.update(|s, _| s.guide_next());
     rt.frame(0.016);
     assert!(
         !on_screen(&rt, "tool-scene"),
@@ -6332,6 +6437,140 @@ fn the_scene_step_falls_back_to_layers_when_the_toolbar_hides_the_scene_tool() {
             && spotlight[1] + spotlight[3] >= layers[1] + layers[3],
         "the narrow toolbar falls back to layers-toggle: {spotlight:?} vs {layers:?}"
     );
+}
+
+#[test]
+fn the_explore_step_offers_optional_setup_and_tutorials_with_done_and_skip() {
+    for (key, expected) in [
+        ("guide-tutorials", Modal::Tutorials),
+        ("guide-setup", Modal::Setup),
+    ] {
+        let mut s = state();
+        s.guide.testing = false;
+        s.start_tour();
+        let mut rt = rt_for(s);
+        rt.frame(0.016);
+        for _ in 0..5 {
+            press_key(&mut rt, "guide-next");
+        }
+        assert_eq!(rt.state.guide.tour.as_ref().unwrap().step, 5);
+        for control in ["guide-setup", "guide-tutorials", "guide-skip", "guide-next"] {
+            assert!(
+                on_screen(&rt, control),
+                "{control} is available on the Explore step"
+            );
+        }
+        press_key(&mut rt, key);
+        assert_eq!(rt.state.modal, expected, "{key} opens its optional path");
+        assert!(rt.state.guide.tour.is_none(), "{key} closes the tour");
+    }
+}
+
+#[test]
+fn every_library_guide_me_walkthrough_highlights_real_controls_and_is_skippable() {
+    for walkthrough in super::guide::WALKTHROUGHS {
+        if walkthrough.id == "files" {
+            // The separate files tour has its own sidebar and active-pill test below.
+            continue;
+        }
+        for size in [(1500.0, 800.0), (960.0, 700.0)] {
+            let mut s = state();
+            s.guide.testing = false;
+            let before = s.store.document.clone();
+            let revision = s.store.revision;
+            assert!(
+                s.start_walkthrough(walkthrough.id),
+                "{} starts",
+                walkthrough.id
+            );
+            let mut rt = Runtime::new(
+                s,
+                view::view,
+                size,
+                Env {
+                    system_dark: false,
+                    scale: 1.0,
+                },
+            );
+            rt.on_key = Some(on_key);
+            rt.frame(0.0);
+            rt.frame(0.016);
+            for (index, step) in walkthrough.steps.iter().enumerate() {
+                rt.frame(0.016);
+                assert_eq!(
+                    rt.state.guide.tour.as_ref().unwrap().step,
+                    index,
+                    "{} step {index}",
+                    walkthrough.id
+                );
+                assert!(
+                    on_screen(&rt, "guide-card"),
+                    "{} step {index} has a tour card",
+                    walkthrough.id
+                );
+                let target = step
+                    .targets
+                    .iter()
+                    .find(|key| on_screen(&rt, key))
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "{} step {index} ({}) has a laid-out target at {size:?}",
+                            walkthrough.id, step.title
+                        )
+                    });
+                let spotlight = rect_on_screen(&rt, "guide-spotlight-0");
+                let target_rect = rect_on_screen(&rt, target);
+                assert!(
+                    overlaps(spotlight, target_rect),
+                    "{} step {index} spotlights {target} at {size:?}: {spotlight:?} vs {target_rect:?}",
+                    walkthrough.id
+                );
+                assert!(
+                    !overlaps(spotlight, rect_on_screen(&rt, "guide-card")),
+                    "{} step {index} keeps its card off the spotlight at {size:?}",
+                    walkthrough.id
+                );
+                if index + 1 < walkthrough.steps.len() {
+                    press_key(&mut rt, "guide-next");
+                }
+            }
+            // The last step closes with Done without completing the welcome tour or editing.
+            press_key(&mut rt, "guide-next");
+            assert!(rt.state.guide.tour.is_none(), "{} finishes", walkthrough.id);
+            assert!(
+                !rt.state.guide.tour_completed,
+                "{} does not mark the welcome tour complete",
+                walkthrough.id
+            );
+            assert_eq!(rt.state.store.document, before);
+            assert_eq!(rt.state.store.revision, revision);
+
+            // Every walkthrough is skippable both with Skip and Escape.
+            for key in [Some("guide-skip"), None] {
+                let mut s = state();
+                s.guide.testing = false;
+                assert!(s.start_walkthrough(walkthrough.id));
+                let mut rt = rt_for(s);
+                rt.frame(0.016);
+                if let Some(key) = key {
+                    press_key(&mut rt, key);
+                } else {
+                    rt.key(KeyEvent {
+                        key: Key::Escape,
+                        mods: Mods::default(),
+                    });
+                    rt.frame(0.016);
+                }
+                assert!(
+                    rt.state.guide.tour.is_none(),
+                    "{} skips with {}",
+                    walkthrough.id,
+                    key.unwrap_or("Escape")
+                );
+                assert!(!rt.state.guide.tour_completed);
+            }
+        }
+    }
 }
 
 // --- AI Tidy mode: local, deterministic, no model. See assist.rs and region.rs. ---
