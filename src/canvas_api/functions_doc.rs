@@ -308,7 +308,10 @@ const EXAMPLES: &[(&str, &str)] = &[
         "crtalo.stamp_add",
         "return crtalo.stamp_add({ id: '<drawing>', ids: ['left'], name: 'Box' })",
     ),
-    ("crtalo.skill", "return crtalo.skill('hand-drawing.md')"),
+    (
+        "crtalo.skill",
+        "return crtalo.skill({file: 'hand-drawing.md', section: 'brushes-and-hands'})",
+    ),
     ("crtalo.style", "return crtalo.style()"),
     ("crtalo.styles.list", "return crtalo.styles.list()"),
     (
@@ -645,10 +648,20 @@ fn works_for_tool(entry: &Entry) -> String {
     }
 }
 
+/// The service functions an editor or live (scoped) run answers, as `ScopedScriptSession::service` does.
+const SCOPED_READS: &[&str] = &["skill", "style", "styles.list", "templates.list"];
+
+/// The one-line summary of `crtalo.skill`, which pages: the registry's own line does not name the paging.
+const SKILL_SUMMARY: &str = "Reads one file of the Crtalo skill, or one markdown section of it, as text. Answers file, text, section (its title and level, or null), offset, end, file_bytes, total_bytes, paged and next_offset. A read returns at most 24 KiB: when next_offset is not null, call again with {file, offset: next_offset} (and the same section) until it is null.";
+
 /// Where a service function works: an outside effect only in a service-level run.
 fn works_for_service(function: &ServiceFn) -> &'static str {
     if function.js == "ask" {
         return "drawing, workspace and background runs on either engine; an editor or window run, a service-level run, a preview and a stale-revision run refuse it";
+    }
+    // The four reads an editor or live (scoped) run answers, besides every headless run: `scoped_script.rs` `service`.
+    if SCOPED_READS.contains(&function.js) {
+        return "service-level runs, headless drawing runs, and editor and live window runs";
     }
     match function.effect {
         Effect::Outside => "service-level runs only: a drawing run refuses it",
@@ -801,8 +814,47 @@ pub(crate) fn operations() -> Vec<Operation> {
             _ if function.js == "templates.create" => "{name (string, required), from (string), summary (string)}".to_owned(),
             _ if function.js == "templates.open" => "{slug (string, required)}".to_owned(),
             _ if function.js == "templates.delete" => "{slug (string, required)}".to_owned(),
+            _ if function.js == "skill" => {
+                "`file` (string, required; a path from the skill such as `hand-drawing.md`), or the path as text alone; optional `section` (string: a heading's title or its slug, such as `brushes-and-hands`, read up to the next heading of the same or a higher level, outside code fences) and optional `offset` (integer, a previous `next_offset`, counted inside the section when one is named)".to_owned()
+            }
+            _ if function.js == "style" => {
+                "a slug as text, or `{slug}` (string, optional); none gives the default style".to_owned()
+            }
+            _ if function.js == "styles.list" => "none".to_owned(),
+            _ if function.js == "styles.compile" => {
+                "`{slug}` (string, required, as styles.list names it) and optional `ai` (boolean; false skips the AI pass)".to_owned()
+            }
+            _ if function.js == "styles.create" => {
+                "`{name}` (string, required) and optional `from` (string: `default` or another style's slug)".to_owned()
+            }
+            _ if function.js == "styles.open" => {
+                "`{slug}` (string, required); the built-in default cannot be opened".to_owned()
+            }
+            _ if function.js == "styles.set_default" => "`{slug}` (string, required)".to_owned(),
+            _ if function.js == "jobs.script" => {
+                "`{id}` (a drawing id, required) and `revision`, with `code` or `recipe` and the other script arguments; the job always runs in the background".to_owned()
+            }
+            _ if function.js == "jobs.cancel" => {
+                "the job id as text, or `{job}` (string, required), as jobs.script or jobs.list answered it".to_owned()
+            }
+            _ if function.js == "jobs.list" => {
+                "optional `id` (a drawing id); none lists every drawing's jobs, newest first, at most 20".to_owned()
+            }
+            _ if function.js == "recipes.save" => {
+                "`name` and `code` (strings, required), and optional `description` (string), `params` (schema), `test` (a drawing id) and `replace` (boolean)".to_owned()
+            }
+            _ if function.js == "recipes.list" => "none".to_owned(),
+            _ if function.js == "recipes.get" || function.js == "recipes.delete" => {
+                "the recipe's name as text, or `{name}` (string, required)".to_owned()
+            }
+            _ if function.js == "recipes.run" => {
+                "`{name}` (string, required) and `id` and `revision`, with optional `params` and the other script arguments; the run is a background job".to_owned()
+            }
+            _ if function.js == "merge.analyze" => {
+                "`ours` and `theirs` (required), each a drawing id, or an absolute path to a `.rune-canvas.json` file in the import folder (paths need `--import-root`)".to_owned()
+            }
             _ if function.tool == "script" => {
-                "the arguments of the script tool (see tools.md)".to_owned()
+                unreachable!("every script-bound service function names its arguments: {}", function.js)
             }
             Some(entry) => {
                 let def = (entry.schema)(Profile::Headless);
@@ -823,7 +875,11 @@ pub(crate) fn operations() -> Vec<Operation> {
         out.push(Operation {
             example: example_for(&js),
             untestable: untestable_reason(&js),
-            summary: script_checks::service_summary(function),
+            summary: if function.js == "skill" {
+                SKILL_SUMMARY.to_owned()
+            } else {
+                script_checks::service_summary(function)
+            },
             js,
             group: Group::Service,
             arguments,
