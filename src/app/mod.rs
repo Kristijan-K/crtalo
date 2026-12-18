@@ -285,6 +285,8 @@ pub struct AppState {
     /// Whether the style panel's "More" group is open.
     pub style_more: bool,
     paste_intent: PasteIntent,
+    /// Monotonic sequence number incremented on each paste to invalidate stale async MIME reads.
+    pub(crate) paste_seq: u64,
     /// The last elements copied in this window, so paste works without a system clipboard.
     copied: Vec<Element>,
     /// The alternatives offered for the last foreign paste.
@@ -501,6 +503,8 @@ pub struct AppState {
     pub collab: collab::CollabState,
     /// A merge in progress: the analysis card, then the review. See merge.rs.
     pub merge: Option<merge::MergeReview>,
+    /// Non-blocking banner shown after a merge completes (including clean / 0-conflict / no-change merges).
+    pub merge_notice: Option<merge::MergeNotice>,
     /// The Smart Import window: selection, conversion, review and its one commit. See doc_import.
     pub doc_import: doc_import::DocImport,
     /// A drawing dropped on the canvas, waiting for Open or Merge.
@@ -725,6 +729,7 @@ impl AppState {
             scene_notes_edit: None,
             style_more: false,
             paste_intent: PasteIntent::default(),
+            paste_seq: 0,
             copied: Vec::new(),
             paste_choice: None,
             paste_as_menu: None,
@@ -844,6 +849,7 @@ impl AppState {
             workspace_leases: workspace_leases::WorkspaceLeases::new(),
             collab: collab::CollabState::default(),
             merge: None,
+            merge_notice: None,
             doc_import,
             drop_path: None,
             persistence,
@@ -1151,6 +1157,7 @@ impl AppState {
             && !self.changes.shown
             && self.region.is_none()
             && self.scene_suggestions.is_none()
+            && self.merge.is_none()
     }
 
     /// The viewport to draw with: the window's, or what headless flags ask for.
@@ -1269,6 +1276,7 @@ impl AppState {
         self.discard_layout_preview();
         // Any edit ends the chooser; choosing again re-opens it after its own commit.
         self.paste_choice = None;
+        self.merge_notice = None;
         // A crop waiting for Enter refers to the picture as it was.
         self.image_tool.draft = None;
         let before = self.store.document.clone();
@@ -1294,6 +1302,17 @@ impl AppState {
     /// Close the global error banner. New errors replace it, and it stays until dismissed.
     pub fn dismiss_error(&mut self) {
         self.error = None;
+    }
+
+    /// Dismiss the post-merge summary banner.
+    pub fn dismiss_merge_notice(&mut self) {
+        self.merge_notice = None;
+    }
+
+    /// Undo the merge announced by the summary banner and dismiss the banner.
+    pub fn undo_merge_notice(&mut self) {
+        self.merge_notice = None;
+        self.undo(false);
     }
 }
 

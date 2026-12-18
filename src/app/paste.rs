@@ -2,13 +2,16 @@
 //! files are stored beside the drawing, and the chooser beside a paste offers the other readings
 //! of the same text.
 use super::command::Tool;
+use super::doc_import::bridge::SourceFormat;
 use super::office_clipboard;
 use super::paste_route::{self, Forms, PasteAsTarget, Route};
 use super::{AppState, Modal};
 use crate::chart::Kind;
+use crate::doc_import::extensions as ext;
 use crate::export;
 use crate::import::{self, Format, Imported, Options};
 use crate::scene::{Author, Element, Hand, ImageData};
+use base64::Engine as _;
 use rune::{ClipboardContent, FileDialogOptions, Tx};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -132,11 +135,12 @@ impl PasteChoice {
         self.shown.elapsed() >= CHOOSER_LIFETIME
     }
 
-    /// A Mermaid diagram that cannot become shapes can still be drawn as a picture.
+    /// A Mermaid diagram that cannot become shapes, or an SVG, can be drawn as a picture.
     pub fn offers_picture(&self) -> bool {
-        self.shapes.is_none()
-            && import::mermaid_kind(&self.text).is_some()
-            && rune_kit::mermaid::supported(&self.text)
+        self.shapes == Some(Format::Svg)
+            || (self.shapes.is_none()
+                && import::mermaid_kind(&self.text).is_some()
+                && rune_kit::mermaid::supported(&self.text))
     }
 }
 
@@ -282,6 +286,7 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        self.paste_seq = self.paste_seq.wrapping_add(1);
         let forms = Forms::of(content, false, !self.copied.is_empty());
         match paste_route::classify(&forms) {
             Route::WindowCopy => {
@@ -302,12 +307,30 @@ impl AppState {
                 let html = content.html().unwrap_or_default();
                 self.paste_html_table(html, at, tx);
             }
+            Route::SvgMime => self.paste_svg_mime(content, at, tx),
             Route::Picture => {
                 if let Some(image) = content.image() {
                     self.place_picture(image.png(), at);
+                } else if let Some(html) = content.html().map(str::trim).filter(|h| !h.is_empty())
+                    && let Some((mime, bytes)) = paste_route::extract_single_html_data_image(html)
+                {
+                    if mime == "image/svg+xml"
+                        && let Ok(text) = std::str::from_utf8(&bytes)
+                        && let Some(svg_str) = import::extract_svg(text)
+                        && self.place_svg_picture(svg_str, at, tx)
+                    {
+                        return;
+                    }
+                    self.place_picture(&bytes, at);
+                } else if let Some(mime) = paste_route::offered_raster_mime(content) {
+                    self.paste_raster_mime(content, &mime, at, tx);
                 }
             }
             Route::Text => self.paste_text(content, at, tx),
+            Route::HtmlDoc => {
+                let html = content.html().unwrap_or_default();
+                self.paste_html_doc(html, at);
+            }
             Route::Unrecognized => {
                 let html_reason = content
                     .html()
@@ -323,14 +346,246 @@ impl AppState {
         }
     }
 
+    fn place_svg_picture(&mut self, svg_str: &str, at: [f32; 2], tx: &mut Tx) -> bool {
+        let Ok(mut e) = self.picture_element(svg_str.as_bytes(), 1.0) else {
+            return false;
+        };
+        e.x = at[0] - e.w / 2.0;
+        e.y = at[1] - e.h / 2.0;
+        let ids = self.add_elements(vec![e], Vec::new());
+        if ids.is_empty() {
+            return false;
+        }
+        self.paste_choice = Some(PasteChoice {
+            revision: self.store.revision,
+            text: svg_str.to_owned(),
+            at,
+            shapes: Some(Format::Svg),
+            chart: false,
+            markdown: false,
+            chosen: Format::Picture,
+            shown: Instant::now(),
+            ids,
+            from_html: false,
+        });
+        tx.wake_after(CHOOSER_LIFETIME);
+        true
+    }
+
+    fn paste_svg_mime(&mut self, content: &ClipboardContent, at: [f32; 2], tx: &mut Tx) {
+        let Some(mime) = paste_route::offered_svg_mime(content) else {
+            return;
+        };
+        if let Some(bytes) = content.custom_type(&mime) {
+            if let Ok(text) = std::str::from_utf8(bytes)
+                && let Some(svg_str) = import::extract_svg(text)
+                && self.place_svg_picture(svg_str, at, tx)
+            {
+                return;
+            }
+            if let Some(image) = content.image() {
+                self.place_picture(image.png(), at);
+            } else {
+                self.place_picture(bytes, at);
+            }
+            return;
+        }
+        let seq = self.paste_seq;
+        let fallback_png = content.image().map(|i| i.png().to_vec());
+        tx.read_clipboard_format(mime, move |s: &mut AppState, bytes, tx| {
+            if s.paste_seq != seq || s.gesture.is_some() || s.modal != Modal::None {
+                return;
+            }
+            if let Some(bytes) = bytes
+                && let Ok(text) = std::str::from_utf8(&bytes)
+                && let Some(svg_str) = import::extract_svg(text)
+                && s.place_svg_picture(svg_str, at, tx)
+            {
+                return;
+            }
+            if let Some(png) = fallback_png {
+                s.place_picture(&png, at);
+            }
+        });
+    }
+
+    fn paste_raster_mime(
+        &mut self,
+        content: &ClipboardContent,
+        mime: &str,
+        at: [f32; 2],
+        tx: &mut Tx,
+    ) {
+        if let Some(bytes) = content.custom_type(mime) {
+            self.place_picture(bytes, at);
+            return;
+        }
+        let seq = self.paste_seq;
+        tx.read_clipboard_format(mime.to_owned(), move |s: &mut AppState, bytes, _tx| {
+            if s.paste_seq != seq || s.gesture.is_some() || s.modal != Modal::None {
+                return;
+            }
+            if let Some(bytes) = bytes {
+                s.place_picture(&bytes, at);
+            }
+        });
+    }
+
+    fn stage_ext_assets(&self, assets: &[ext::Asset]) -> Result<(), String> {
+        for asset in assets {
+            self.assets
+                .add_bytes(&asset.bytes)
+                .map_err(|e| format!("Cannot store pasted image: {e}"))?;
+        }
+        Ok(())
+    }
+
+    fn stage_ext_unit(&mut self, unit: ext::ReadUnit, at: [f32; 2]) -> Vec<String> {
+        if unit.elements.is_empty() {
+            return Vec::new();
+        }
+        if let Err(e) = self.stage_ext_assets(&unit.assets) {
+            self.error = Some(e);
+            return Vec::new();
+        }
+        let shift = Self::centroid_shift(&unit.elements, at);
+        let elements = Self::remap_elements(&unit.elements, shift);
+        let warnings = unit
+            .warnings
+            .into_iter()
+            .map(|w| w.detail)
+            .filter(|d| !d.is_empty())
+            .collect();
+        self.add_elements(elements, warnings)
+    }
+
+    fn paste_html_doc(&mut self, html: &str, at: [f32; 2]) {
+        if let Ok(units) = ext::read_text(ext::Format::Html, html, &Default::default()) {
+            if units.len() == 1 && !units[0].elements.is_empty() {
+                let unit = units.into_iter().next().unwrap();
+                if !self.stage_ext_unit(unit, at).is_empty() {
+                    return;
+                }
+            } else if units.len() > 1 && self.doc_import.backend.available() {
+                self.doc_import_begin_bytes(
+                    "clipboard.html".into(),
+                    SourceFormat::Html,
+                    html.as_bytes().to_vec(),
+                );
+                return;
+            }
+        }
+        self.error = Some("The clipboard holds nothing this drawing can read".into());
+    }
+
+    fn stage_crtalo_embedded_assets(&self, text: &str) {
+        let Ok(doc) = serde_json::from_str::<crate::scene::Document>(text) else {
+            return;
+        };
+        for (name, encoded) in &doc.embedded_assets {
+            let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
+                continue;
+            };
+            if bytes.len() as u64 <= crate::assets::MAX_BYTES
+                && crate::assets::matches_name(name, &bytes)
+            {
+                let _ = self.assets.add_bytes(&bytes);
+            }
+        }
+    }
+
     /// Plain text (and HTML beside it) read as the best of its readings. Structured text is read
     /// whole; prose is cut to the plain-text limit, and the status says so.
     fn paste_text(&mut self, content: &ClipboardContent, at: [f32; 2], tx: &mut Tx) {
         let full = content.text().trim();
+        if let Some(ext_fmt) = ext::sniff(full) {
+            match ext_fmt {
+                ext::Format::Drawio => {
+                    if let Ok(units) = ext::read_text(ext::Format::Drawio, full, &Default::default())
+                    {
+                        if units.len() == 1 && !units[0].elements.is_empty() {
+                            let unit = units.into_iter().next().unwrap();
+                            if !self.stage_ext_unit(unit, at).is_empty() {
+                                return;
+                            }
+                        } else if units.len() > 1 && self.doc_import.backend.available() {
+                            self.doc_import_begin_bytes(
+                                "clipboard.drawio".into(),
+                                SourceFormat::Drawio,
+                                full.as_bytes().to_vec(),
+                            );
+                            return;
+                        }
+                    }
+                }
+                ext::Format::Marp if self.doc_import.backend.available() => {
+                    self.doc_import_begin_bytes(
+                        "clipboard.md".into(),
+                        SourceFormat::Marp,
+                        full.as_bytes().to_vec(),
+                    );
+                    return;
+                }
+                ext::Format::Ipynb if self.doc_import.backend.available() => {
+                    self.doc_import_begin_bytes(
+                        "clipboard.ipynb".into(),
+                        SourceFormat::Ipynb,
+                        full.as_bytes().to_vec(),
+                    );
+                    return;
+                }
+                _ => {}
+            }
+        }
         // The HTML table route already handled a valid HTML table; a fragment that failed
         // validation must not make plain prose look like a table. Plain text that itself holds
         // HTML table markup is still detected from the text alone.
         let candidates = import::detect(full, None);
+        if candidates.first().map(|c| c.format) == Some(Format::Svg)
+            && let Some(svg_str) = import::extract_svg(full)
+            && self.place_svg_picture(svg_str, at, tx)
+        {
+            return;
+        }
+        if candidates.first().map(|c| c.format) == Some(Format::Picture)
+            && let Some((mime, bytes)) = import::decode_data_image_uri(full)
+        {
+            let e = match self.picture_element(&bytes, 1.0) {
+                Ok(mut e) => {
+                    e.x = at[0] - e.w / 2.0;
+                    e.y = at[1] - e.h / 2.0;
+                    e
+                }
+                Err(message) => {
+                    self.error = Some(message);
+                    return;
+                }
+            };
+            let ids = self.add_elements(vec![e], Vec::new());
+            if ids.is_empty() {
+                return;
+            }
+            let is_svg = mime == "image/svg+xml";
+            let text = if is_svg {
+                String::from_utf8(bytes).unwrap_or_else(|_| full.to_owned())
+            } else {
+                full.to_owned()
+            };
+            self.paste_choice = Some(PasteChoice {
+                revision: self.store.revision,
+                text,
+                at,
+                shapes: is_svg.then_some(Format::Svg),
+                chart: false,
+                markdown: false,
+                chosen: Format::Picture,
+                shown: Instant::now(),
+                ids,
+                from_html: false,
+            });
+            tx.wake_after(CHOOSER_LIFETIME);
+            return;
+        }
         let structured = candidates
             .first()
             .is_some_and(|c| paste_route::is_structured(c.format));
@@ -348,7 +603,38 @@ impl AppState {
         // through to a sentence reading: it becomes a Mermaid card below.
         let mut found = None;
         for candidate in &candidates {
+            if candidate.format == Format::Excalidraw
+                && let Ok(units) =
+                    ext::read_text(ext::Format::Excalidraw, &text, &Default::default())
+                && units.len() == 1
+                && !units[0].elements.is_empty()
+            {
+                let unit = units.into_iter().next().unwrap();
+                if let Err(e) = self.stage_ext_assets(&unit.assets) {
+                    self.error = Some(e);
+                    return;
+                }
+                let shift = Self::centroid_shift(&unit.elements, at);
+                let elements = Self::remap_elements(&unit.elements, shift);
+                let warnings = unit
+                    .warnings
+                    .into_iter()
+                    .map(|w| w.detail)
+                    .filter(|d| !d.is_empty())
+                    .collect();
+                found = Some((
+                    Format::Excalidraw,
+                    Imported {
+                        elements,
+                        warnings,
+                    },
+                ));
+                break;
+            }
             if let Ok(imported) = self.reading(candidate.format, &text, &options) {
+                if candidate.format == Format::Crtalo {
+                    self.stage_crtalo_embedded_assets(&text);
+                }
                 found = Some((candidate.format, imported));
                 break;
             }
@@ -481,12 +767,27 @@ impl AppState {
         }
         let text = content.text().trim();
         match target {
-            PasteAsTarget::Picture => match content.image() {
-                Some(image) => {
+            PasteAsTarget::Picture => {
+                if paste_route::offered_svg_mime(content).is_some() {
+                    self.paste_svg_mime(content, at, tx);
+                } else if let Some(image) = content.image() {
                     self.place_picture(image.png(), at);
+                } else if let Some(mime) = paste_route::offered_raster_mime(content) {
+                    self.paste_raster_mime(content, &mime, at, tx);
+                } else if let Some(svg_str) = import::extract_svg(text) {
+                    if !self.place_svg_picture(svg_str, at, tx) {
+                        self.error = Some("The clipboard has no picture".into());
+                    }
+                } else if let Some((_mime, bytes)) = import::decode_data_image_uri(text) {
+                    self.place_picture(&bytes, at);
+                } else if let Some(html) = content.html().map(str::trim).filter(|h| !h.is_empty())
+                    && let Some((_mime, bytes)) = paste_route::extract_single_html_data_image(html)
+                {
+                    self.place_picture(&bytes, at);
+                } else {
+                    self.error = Some("The clipboard has no picture".into());
                 }
-                None => self.error = Some("The clipboard has no picture".into()),
-            },
+            }
             PasteAsTarget::Table => {
                 if let Some(html) = content.html().map(str::trim).filter(|h| !h.is_empty()) {
                     match office_clipboard::table_html(html) {
@@ -630,9 +931,25 @@ impl AppState {
         });
     }
 
-    /// The chooser's Picture row: the Mermaid text drawn to PNG, kept with its source, in place of
-    /// the paste's own step, as a reading is.
+    /// The chooser's Picture row: an SVG stored as an SVG picture asset, or Mermaid text drawn to
+    /// PNG, kept with its source, in place of the paste's own step, as a reading is.
     fn choose_picture(&mut self, choice: PasteChoice) {
+        if choice.shapes == Some(Format::Svg) || import::extract_svg(&choice.text).is_some() {
+            let svg = import::extract_svg(&choice.text).unwrap_or(&choice.text);
+            let element = match self.picture_element(svg.as_bytes(), 1.0) {
+                Ok(mut e) => {
+                    e.x = choice.at[0] - e.w / 2.0;
+                    e.y = choice.at[1] - e.h / 2.0;
+                    e
+                }
+                Err(e) => {
+                    self.error = Some(e);
+                    return;
+                }
+            };
+            self.finish_replacement(choice, Format::Picture, vec![element], Vec::new());
+            return;
+        }
         let dark = self.dark.get();
         let drawn = export::mermaid::render_png(&choice.text, dark)
             .and_then(|png| self.picture_for_source(&png, &choice.text, choice.at));
@@ -959,5 +1276,201 @@ mod drop_placement_tests {
     fn a_window_covered_everywhere_has_no_uncovered_point() {
         let all = [[0.0, 0.0, 300.0, 300.0]];
         assert_eq!(nearest_uncovered([10.0, 10.0], [300.0, 300.0], &all), None);
+    }
+}
+
+#[cfg(test)]
+mod paste_routing_tests {
+    use super::*;
+    use crate::app::tests::{rt_for, state};
+
+    fn tiny_png() -> Vec<u8> {
+        rune::ClipboardImage::from_rgba(2, 2, &[255, 0, 0, 255].repeat(4))
+            .unwrap()
+            .png()
+            .to_vec()
+    }
+
+    #[test]
+    fn svg_text_pastes_as_svg_picture_by_default_and_chooser_switches_to_shapes_and_back() {
+        let mut rt = rt_for(state());
+        rt.pointer_move(400.0, 300.0);
+        rt.frame(0.0);
+        let svg = r#"<svg width="40" height="40" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="2" width="36" height="36" fill="red"/></svg>"#;
+        rt.paste_content(ClipboardContent::new(svg));
+        rt.frame(0.02);
+
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        let el = &rt.state.store.document.elements[0];
+        assert_eq!(el.kind, "image");
+        assert!(
+            el.image.as_ref().unwrap().asset.ends_with(".svg"),
+            "expected .svg asset, got {:?}",
+            el.image
+        );
+        let choice = rt.state.live_paste_choice().expect("chooser opens");
+        assert_eq!(choice.chosen, Format::Picture);
+        assert_eq!(choice.shapes, Some(Format::Svg));
+        assert!(choice.offers_picture());
+
+        rt.state.choose_paste(Format::Svg);
+        assert_eq!(
+            rt.state.live_paste_choice().unwrap().chosen,
+            Format::Svg
+        );
+        assert!(
+            rt.state
+                .store
+                .document
+                .elements
+                .iter()
+                .all(|e| e.kind != "image")
+        );
+
+        rt.state.choose_paste(Format::Picture);
+        assert_eq!(
+            rt.state.live_paste_choice().unwrap().chosen,
+            Format::Picture
+        );
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(rt.state.store.document.elements[0].kind, "image");
+    }
+
+    #[test]
+    fn data_image_uri_pastes_as_picture_and_svg_data_uri_offers_shapes() {
+        let mut rt = rt_for(state());
+        rt.pointer_move(400.0, 300.0);
+        rt.frame(0.0);
+        let uri = "data:image/svg+xml;utf8,<svg width=\"40\" height=\"40\" xmlns=\"http://www.w3.org/2000/svg\"><rect width=\"20\" height=\"20\"/></svg>";
+        rt.paste_content(ClipboardContent::new(uri));
+        rt.frame(0.02);
+
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(rt.state.store.document.elements[0].kind, "image");
+        let choice = rt.state.live_paste_choice().expect("chooser opens");
+        assert_eq!(choice.chosen, Format::Picture);
+        assert_eq!(choice.shapes, Some(Format::Svg));
+
+        let mut rt2 = rt_for(state());
+        rt2.pointer_move(400.0, 300.0);
+        rt2.frame(0.0);
+        let png_uri = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(tiny_png())
+        );
+        rt2.paste_content(ClipboardContent::new(png_uri));
+        rt2.frame(0.02);
+        assert_eq!(rt2.state.store.document.elements.len(), 1);
+        assert_eq!(rt2.state.store.document.elements[0].kind, "image");
+        let choice2 = rt2.state.live_paste_choice().expect("chooser opens");
+        assert_eq!(choice2.chosen, Format::Picture);
+        assert_eq!(choice2.shapes, None);
+    }
+
+    #[test]
+    fn svg_mime_on_clipboard_beats_raster_preview_and_places_svg_picture() {
+        let mut rt = rt_for(state());
+        rt.pointer_move(400.0, 300.0);
+        rt.frame(0.0);
+        let preview = rune::ClipboardImage::from_rgba(2, 2, &[0, 0, 255, 255].repeat(4)).unwrap();
+        let svg = b"<svg width=\"30\" height=\"30\" xmlns=\"http://www.w3.org/2000/svg\"><circle cx=\"15\" cy=\"15\" r=\"10\"/></svg>";
+        let content = ClipboardContent::new("")
+            .with_image(preview)
+            .with_type("image/svg+xml", svg.to_vec());
+        rt.paste_content(content);
+        rt.frame(0.02);
+
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        let el = &rt.state.store.document.elements[0];
+        assert_eq!(el.kind, "image");
+        assert!(el.image.as_ref().unwrap().asset.ends_with(".svg"));
+    }
+
+    #[test]
+    fn html_single_data_image_pastes_as_picture() {
+        let mut rt = rt_for(state());
+        rt.pointer_move(400.0, 300.0);
+        rt.frame(0.0);
+        let png_b64 = base64::engine::general_purpose::STANDARD.encode(tiny_png());
+        let html = format!("<p><img src=\"data:image/png;base64,{png_b64}\"></p>");
+        rt.paste_content(ClipboardContent::new("").with_html(html));
+        rt.frame(0.02);
+
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(rt.state.store.document.elements[0].kind, "image");
+    }
+
+    #[test]
+    fn html_doc_pastes_readable_html_and_reports_empty_html() {
+        let mut rt = rt_for(state());
+        rt.pointer_move(400.0, 300.0);
+        rt.frame(0.0);
+        rt.paste_content(ClipboardContent::new("").with_html("<p>Hello from HTML</p>"));
+        rt.frame(0.02);
+        assert!(!rt.state.store.document.elements.is_empty());
+        assert_eq!(rt.state.error, None);
+
+        let mut rt2 = rt_for(state());
+        rt2.pointer_move(400.0, 300.0);
+        rt2.frame(0.0);
+        rt2.paste_content(ClipboardContent::new("").with_html("<div></div>"));
+        rt2.frame(0.02);
+        assert!(rt2.state.store.document.elements.is_empty());
+        assert_eq!(
+            rt2.state.error.as_deref(),
+            Some("The clipboard holds nothing this drawing can read")
+        );
+    }
+
+    #[test]
+    fn drawio_clipboard_xml_pastes_single_page_as_one_undo_step() {
+        let mut rt = rt_for(state());
+        rt.pointer_move(400.0, 300.0);
+        rt.frame(0.0);
+        let drawio = r#"<mxfile><diagram id="d1" name="Page-1"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Box" style="rounded=1;" vertex="1" parent="1"><mxGeometry x="10" y="10" width="80" height="40" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+        rt.paste_content(ClipboardContent::new(drawio));
+        rt.frame(0.02);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(rt.state.error, None);
+    }
+
+    #[test]
+    fn crtalo_document_json_with_embedded_assets_stages_assets() {
+        let mut rt = rt_for(state());
+        rt.pointer_move(400.0, 300.0);
+        rt.frame(0.0);
+        let png = tiny_png();
+        let name = crate::assets::name_for(&png, "png");
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        let doc_json = format!(
+            r#"{{"version":2,"meta":{{"title":"Clip"}},"embed_assets":true,"elements":[{{"id":"pic1","kind":"image","x":0,"y":0,"w":20,"h":20,"image":{{"asset":"{name}","natural":[2,2]}}}}],"embedded_assets":{{"{name}":"{b64}"}}}}"#
+        );
+        rt.paste_content(ClipboardContent::new(doc_json));
+        rt.frame(0.02);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert!(rt.state.assets.load(&name).is_ok());
+    }
+
+    #[test]
+    fn paste_as_picture_supports_svg_text_and_table_supports_json_array() {
+        let mut rt = rt_for(state());
+        rt.pointer_move(400.0, 300.0);
+        rt.frame(0.0);
+        rt.state.paste_intent = crate::app::PasteIntent::As(PasteAsTarget::Picture);
+        let svg = r#"<svg width="24" height="24" xmlns="http://www.w3.org/2000/svg"><rect width="20" height="20"/></svg>"#;
+        rt.paste_content(ClipboardContent::new(svg));
+        rt.frame(0.02);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(rt.state.store.document.elements[0].kind, "image");
+
+        let mut rt2 = rt_for(state());
+        rt2.pointer_move(400.0, 300.0);
+        rt2.frame(0.0);
+        rt2.state.paste_intent = crate::app::PasteIntent::As(PasteAsTarget::Table);
+        let json_table = r#"[{"name":"Alice","score":10},{"name":"Bob","score":20}]"#;
+        rt2.paste_content(ClipboardContent::new(json_table));
+        rt2.frame(0.02);
+        assert_eq!(rt2.state.store.document.elements.len(), 1);
+        assert_eq!(rt2.state.store.document.elements[0].kind, "table");
     }
 }

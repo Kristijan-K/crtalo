@@ -184,4 +184,30 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn svg_text_and_json_table_enable_picture_and_table() {
+        let svg = ClipboardContent::new("<svg width=\"10\" height=\"10\"/>");
+        assert_eq!(
+            enabled(&svg),
+            vec![
+                ("Table", false),
+                ("Picture", true),
+                ("Text", true),
+                ("Code", true)
+            ]
+        );
+
+        let json_table =
+            ClipboardContent::new(r#"[{"name":"Alice","age":30},{"name":"Bob","age":25}]"#);
+        assert_eq!(
+            enabled(&json_table),
+            vec![
+                ("Table", true),
+                ("Picture", false),
+                ("Text", true),
+                ("Code", true)
+            ]
+        );
+    }
 }
