@@ -243,7 +243,7 @@ impl AppState {
         new_ids
     }
 
-    fn centroid_shift(elements: &[Element], at: [f32; 2]) -> [f32; 2] {
+    pub(super) fn centroid_shift(elements: &[Element], at: [f32; 2]) -> [f32; 2] {
         let (mut left, mut top, mut right, mut bottom) = (
             f32::INFINITY,
             f32::INFINITY,
@@ -266,6 +266,7 @@ impl AppState {
     /// recognised. \`Tx::request_paste\` for Ctrl+Shift+V and Ctrl+Alt+V set \`paste_intent\` first;
     /// a plain Ctrl+V reaches here directly from Rune without going through \`on_key\` at all.
     pub fn handle_paste_content(&mut self, content: &ClipboardContent, tx: &mut Tx) {
+        self.paste_seq = self.paste_seq.wrapping_add(1);
         let intent = std::mem::replace(&mut self.paste_intent, PasteIntent::Normal);
         if self.gesture.is_some() {
             return;

@@ -285,6 +285,8 @@ pub struct AppState {
     /// Whether the style panel's "More" group is open.
     pub style_more: bool,
     paste_intent: PasteIntent,
+    /// Monotonic sequence number incremented on each paste to invalidate stale async MIME reads.
+    pub(crate) paste_seq: u64,
     /// The last elements copied in this window, so paste works without a system clipboard.
     copied: Vec<Element>,
     /// The alternatives offered for the last foreign paste.
@@ -727,6 +729,7 @@ impl AppState {
             scene_notes_edit: None,
             style_more: false,
             paste_intent: PasteIntent::default(),
+            paste_seq: 0,
             copied: Vec::new(),
             paste_choice: None,
             paste_as_menu: None,

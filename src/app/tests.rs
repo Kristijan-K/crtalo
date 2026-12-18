@@ -59,6 +59,7 @@ pub(crate) fn state() -> AppState {
         scene_notes_edit: None,
         style_more: false,
         paste_intent: PasteIntent::default(),
+        paste_seq: 0,
         copied: Vec::new(),
         paste_choice: None,
         paste_as_menu: None,
@@ -10410,7 +10411,7 @@ fn html_without_a_table_is_reported_not_silently_dropped() {
     let mut rt = rt_for(state());
     rt.pointer_move(400.0, 300.0);
     rt.frame(0.0);
-    rt.paste_content(rune::ClipboardContent::new(String::new()).with_html("<p>Hello</p>"));
+    rt.paste_content(rune::ClipboardContent::new(String::new()).with_html("<div></div>"));
     rt.frame(0.02);
     assert!(rt.state.store.document.elements.is_empty());
     assert!(rt.state.error.is_some(), "the refusal names the problem");
