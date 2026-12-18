@@ -12,24 +12,50 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Highlights
 
+- Development in progress after `0.16.0`.
+
+## [0.16.0] - 2026-12-18
+
+### Highlights
+
 - **Spatial containment for Tidy, Auto-layout, and the Auto-layout panel.** Shapes containing standalone text, icons, pins, or decorative lines move as one compound unit; Tidy aligns inner items inside their box; large enclosing shapes and unparented `frame`s with sub-diagrams act as structural containers; and the root picker uses contained text labels as friendly root names.
 - **Interactive `frame` adoption & snug text boxes.** Creating a `frame` around existing shapes adopts them, transforming a `frame` carries its contents, dragging shapes into or out of a `frame` updates membership, and newly typed text boxes fit snugly around their content.
+- **Smart clipboard paste routing & async MIME.** Offered SVG MIME types beat raster preview bitmaps, single `data:image/...` HTML images paste as pictures, SVG XML prologs and `data:image/svg+xml` URIs are decoded, and Chart DSL and JSON tables paste natively.
+- **Theme-aware paste & document import.** Pasted diagrams, tables, charts, and imported documents (`.pptx`, `.pdf`, `.xlsx`, `.drawio`, `.excalidraw`, `.odp`, `.vsdx`) adapt fills, strokes, and text colours to the active theme with a WCAG contrast engine.
+- **Better `draw.io`, PDF, merge, and error-banner polish.** `draw.io` imports support `UserObject` wrappers, stencils, embedded images, and edge labels; PDF vector lowering and image caching are fixed; merge Edit mode works with bound connectors; and the error banner now has a close button.
+
+### Before updating
+
+- **No manual migration is required.** If you use OpenCode chats with Crtalo, run `/reload` after updating if you skipped `0.15.0`.
 
 ### Added
 
 - **Spatial containment in Tidy, Auto-layout, and the Auto-layout panel.** Shapes containing standalone text, icons, pins, or decorative lines are treated as compound units that move together, while large enclosing shapes and unparented `frame`s containing multi-box sub-diagrams act as structural containers that lay out their children inside while preserving top header text above them.
 - **Containment-aware root picker.** The Auto-layout panel and root picker use contained text labels as friendly root names (`A`, `B`, `C` instead of `Box #1`) and let you click inner text on the canvas to pick its enclosing box as root.
 - **Interactive `frame` adoption.** Creating a `frame` around existing shapes adopts them, and dragging shapes into or out of a `frame` updates frame membership.
+- **Smart clipboard MIME & format detection.** Async clipboard MIME reads prefer offered SVG over raster previews, handle WebP/JPEG MIME types and single `data:image/...` HTML `<img>` pastes, detect SVG XML prologs and `data:image/svg+xml` data URIs without early input truncation, and import Chart DSL (`chart ...`) and JSON tables (arrays of objects or `{columns, rows}`).
+- **WCAG contrast engine & theme-aware defaults.** New contrast adaptation pass (`contrast`) and theme-aware render tokens (`Theme::on`) adjust pasted and imported fills, strokes, and text inks to stay legible on both light and dark themes.
+- **Dismissible error banner.** The top error banner now includes a close button.
 
 ### Changed
 
-- **Frame transforms carry contents.** Moving, dragging, aligning, distributing, or rotating a `frame` carries its adopted contents with it.
+- **Frame & containment transforms carry contents.** Moving, dragging, nudging, aligning, distributing, or rotating a `frame` or compound container carries its adopted or spatially contained contents with it.
 - **Tidy aligns contained items.** **Tidy** aligns standalone text and inner items inside their enclosing box.
 - **Snug text boxes.** Newly typed text boxes fit snugly around their content.
+- **Theme-native paste & document import.** Paste importers (Mermaid, SVG, Excalidraw, tables, code cards) and Smart Import document readers (`.pptx`, `.pdf`, `.xlsx`, `.drawio`, `.excalidraw`, `.odp`, `.vsdx`) adapt colours to the active canvas theme and run the contrast pass on publish.
 
 ### Fixed
 
 - **Visual text bounds and logical box counts.** Legacy overhanging text boxes still match their enclosing shape via visual text bounds, and the Auto-layout panel counts logical boxes without double-counting inner labels.
+- **`draw.io` import fidelity.** Support `UserObject` wrappers, built-in stencils, embedded images, and edge labels when importing `.drawio` diagrams.
+- **PDF vector lowering & image cache thrash.** Fixed image cache thrashing during rendering, improved PDF vector lowering, and prevented fallback explosions on complex PDFs.
+- **Merge review & Edit mode.** Fixed Edit mode with bound connectors, clarified merge review UI labels, and added clean-merge status notices.
+- **Command palette templates navigation.** Fixed template arrow navigation, click-to-paste, and row actions in Templates mode.
+
+### Upgrade notes
+
+- **No drawing-format or settings migration is needed.** Existing drawings, styles, and template boards open unchanged.
+- **From `0.14.0`:** If you are updating directly from `0.14.0`, also review the `0.15.0` **Before updating** and **Upgrade notes** below (run `/reload` in OpenCode chats and migrate any `<project>/.crtalo/templates/` boards).
 
 ## [0.15.0] - 2026-12-18
 

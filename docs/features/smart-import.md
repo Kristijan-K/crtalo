@@ -50,9 +50,9 @@ If an AI agent is configured in **Settings** (OpenCode, Claude Code, Codex, Anti
 
 ## Paste as and clipboard
 
-**Edit → Paste as…** is in the right-click menu and the Command Palette. It reads the clipboard once and enables only the representations actually present: Table (a valid bounded HTML table or table-shaped text), Picture, Text and Code. A disabled row stays listed with its reason.
+**Edit → Paste as…** is in the right-click menu and the Command Palette. It reads the clipboard once (including async MIME types) and enables only the representations actually present: Table (a valid bounded HTML table, JSON table, or table-shaped text), Picture (raster, offered SVG MIME, or single `data:image/...` HTML image), Text and Code. A disabled row stays listed with its reason.
 
-Document files on the clipboard take the Import route when a reader is available. Pasting a picture or text over a document is never guessed as a whole document, and an ordinary picture/code file keeps its existing paste behaviour.
+Document files on the clipboard take the Import route when a reader is available. Offered SVG MIME types beat raster preview bitmaps, Chart DSL and JSON tables paste natively, and pasted or imported elements adapt their colours to the active theme with WCAG contrast protection. Pasting a picture or text over a document is never guessed as a whole document, and an ordinary picture/code file keeps its existing paste behaviour.
 
 ## MCP and scripts
 

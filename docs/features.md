@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-The latest published release is 0.14.0. Several sections here describe the development build after it — several drawings in one window, Styles, template boards, Smart Import, the merge review overhaul and the **Components** panel rename — which are unreleased until the next tag; [CHANGELOG.md](../CHANGELOG.md) lists what is in each release and what is still Unreleased.
+The latest published release is 0.16.0; [CHANGELOG.md](../CHANGELOG.md) lists what is in each release and what is still Unreleased.
 
 ## Drawing and ink
 
@@ -38,11 +38,14 @@ Paste at the pointer with Ctrl+V. Crtalo reads what you pasted, places its best 
 
 - Mermaid diagrams such as flowcharts and ER diagrams, SQL DDL, docker-compose and OpenAPI, as editable diagrams with bound arrows
 - Crtalo and Excalidraw JSON
-- SVG, PNG, JPEG and WebP images, and image files
-- CSV and Markdown tables, as tables
+- SVG (including XML prologs, `data:image/svg+xml` URIs, and offered SVG MIME types), PNG, JPEG, WebP, single `data:image/...` HTML pictures, and image files
+- Chart DSL (`chart ...`) as native charts
+- CSV, Markdown, HTML and JSON tables (arrays of objects or `{columns, rows}`), as editable tables
 - Markdown text, as a Markdown note: headings, lists, code, tables and links rendered as formatted text
 - Code, as a code card with syntax colours and line numbers
 - URLs and plain text, as cards or text
+
+Pasted diagrams, tables, charts and imported documents adapt their fills, strokes and text colours to your active theme with WCAG contrast protection.
 
 Files work the same way. A `.md` or `.markdown` file becomes a Markdown note, a `.txt`, `.log` or `.text` file becomes a note that shows its text exactly as written, and a `.csv` or `.tsv` file becomes an editable table.
 
