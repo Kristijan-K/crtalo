@@ -92,6 +92,15 @@ restored unchanged and listed in `layout_warnings`; the rest of the layout appli
   is itself in scope and movable; otherwise its size is kept and overflow is warned.
   Unselected descendants of a moved element (pins, labels, children) are carried by
   the same delta.
+- Spatial containment distinguishes compound nodes from structural containers:
+  - **Compound nodes**: shapes containing standalone text, icons, pins or
+    decorative lines move together as one compound unit (matched using visual
+    text bounds so legacy overhanging text boxes still match their enclosing
+    box). Compound children are carried with their host and excluded from
+    connector routing obstacles.
+  - **Structural containers**: large enclosing shapes and unparented `frame`s
+    that wrap multi-box sub-diagrams act as containers, laying out their child
+    boxes inside while preserving top header text above the laid-out children.
 - Element groups in scope keep their internal offsets as one unit.
 - Bindings, labels, styles and field ids are copied unchanged; only positions,
   container sizes and rerouted connector points change. Bound connectors keep their

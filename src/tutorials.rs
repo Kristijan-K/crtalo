@@ -499,7 +499,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Press Alt+Shift+L, click Layout on the selection or region bar, or choose Auto-layout… in the Insert menu; the panel previews immediately on the captured selection, region or drawing.",
             "Only engines that apply to the scope stay active (unconnected shapes offer Auto, Grid, Line and Radial; arrows unlock Flow, Tree and Mind map; lanes and tables unlock Swimlane and ERD).",
             "Direction, Options and Spacing (0–1000) adapt to the resolved engine: Flow offers 4-way directions, Mind map offers Balanced, Right only or Left only, Radial uses one Ring spacing control, and connector rerouting appears only when bound connectors exist.",
-            "For rooted layouts (Tree, Mind map, Radial, Sequence), the active root or centre is highlighted on the canvas with a badge and friendly name; click any shape on the canvas to make it the root.",
+            "For rooted layouts (Tree, Mind map, Radial, Sequence), the active root or centre is highlighted on the canvas with a badge and friendly name (using contained text labels); click any shape or its inner text on the canvas to make the enclosing box the root.",
             "Apply re-plans fresh and commits as one undo step; Esc or turning Preview off discards it unchanged, and Alt+Shift+R reroutes bound connectors without moving any box.",
             "The same deterministic engine is canvas.auto_layout with pure layout.graph, flow, tree and radial helpers; no model or randomness is used.",
         ],
@@ -1553,7 +1553,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         steps: &[
             "Press Z and drag a rectangle over part of the canvas.",
             "Choose Tidy in the region bar; no model is called.",
-            "It snaps, aligns, spaces, and straightens only inside the region.",
+            "It snaps, aligns (including contained text and items inside their box), spaces, and straightens only inside the region.",
             "Esc clears the region, and it is never saved.",
         ],
         video: Some("demo/region/region-scope.mp4"),
@@ -1746,7 +1746,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         ],
         steps: &[
             "Press F to place a frame, or drag with the Frame tool.",
-            "A frame is a visible box for a section of the drawing.",
+            "A frame is a visible box for a section of the drawing; drawing one around shapes adopts them, transforming it carries its contents, and dragging shapes in or out updates membership.",
             "Pick the Scene tool and drag a view; Shift frees the ratio.",
             "Open Layers > Scenes to rename, reorder, or set replay timing.",
         ],

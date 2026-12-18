@@ -12,7 +12,24 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Highlights
 
-- Development in progress after `0.15.0`.
+- **Spatial containment for Tidy, Auto-layout, and the Auto-layout panel.** Shapes containing standalone text, icons, pins, or decorative lines move as one compound unit; Tidy aligns inner items inside their box; large enclosing shapes and unparented `frame`s with sub-diagrams act as structural containers; and the root picker uses contained text labels as friendly root names.
+- **Interactive `frame` adoption & snug text boxes.** Creating a `frame` around existing shapes adopts them, transforming a `frame` carries its contents, dragging shapes into or out of a `frame` updates membership, and newly typed text boxes fit snugly around their content.
+
+### Added
+
+- **Spatial containment in Tidy, Auto-layout, and the Auto-layout panel.** Shapes containing standalone text, icons, pins, or decorative lines are treated as compound units that move together, while large enclosing shapes and unparented `frame`s containing multi-box sub-diagrams act as structural containers that lay out their children inside while preserving top header text above them.
+- **Containment-aware root picker.** The Auto-layout panel and root picker use contained text labels as friendly root names (`A`, `B`, `C` instead of `Box #1`) and let you click inner text on the canvas to pick its enclosing box as root.
+- **Interactive `frame` adoption.** Creating a `frame` around existing shapes adopts them, and dragging shapes into or out of a `frame` updates frame membership.
+
+### Changed
+
+- **Frame transforms carry contents.** Moving, dragging, aligning, distributing, or rotating a `frame` carries its adopted contents with it.
+- **Tidy aligns contained items.** **Tidy** aligns standalone text and inner items inside their enclosing box.
+- **Snug text boxes.** Newly typed text boxes fit snugly around their content.
+
+### Fixed
+
+- **Visual text bounds and logical box counts.** Legacy overhanging text boxes still match their enclosing shape via visual text bounds, and the Auto-layout panel counts logical boxes without double-counting inner labels.
 
 ## [0.15.0] - 2026-12-18
 

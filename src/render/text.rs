@@ -610,6 +610,128 @@ pub fn place(e: &Element) -> Option<Placed> {
     place_text(e, content)
 }
 
+/// World-space `[left, top, right, bottom]` of the visible glyph block for a `"text"`
+/// element (respecting font, wrapping, line height, horizontal alignment, and rotation).
+/// Falls back to the stored element box when `e.kind != "text"` or the label is empty.
+pub fn visual_bounds(e: &Element) -> [f32; 4] {
+    let fallback = [e.x, e.y, e.x + e.w, e.y + e.h];
+    if e.kind != "text" {
+        return fallback;
+    }
+    let Some(placed) = place(e) else {
+        return fallback;
+    };
+    let ink_w = placed
+        .lines
+        .iter()
+        .map(|l| advance(l, placed.look))
+        .fold(0.0_f32, f32::max)
+        .min(placed.width)
+        .max(1.0);
+    let ink_h = (placed.lines.len().max(1) as f32 * placed.look.size * LINE).max(1.0);
+    let local_x = placed.at[0]
+        + match placed.align {
+            Align::Left => 0.0,
+            Align::Center => (placed.width - ink_w) / 2.0,
+            Align::Right => placed.width - ink_w,
+        };
+    let local_y = placed.at[1];
+    let left = e.x + local_x;
+    let top = e.y + local_y;
+    let right = left + ink_w;
+    let bottom = top + ink_h;
+    if e.rotation == 0.0 {
+        return [left, top, right, bottom];
+    }
+    let about = geometry::centre(e);
+    let corners = [
+        geometry::rotate([left, top], about, e.rotation),
+        geometry::rotate([right, top], about, e.rotation),
+        geometry::rotate([right, bottom], about, e.rotation),
+        geometry::rotate([left, bottom], about, e.rotation),
+    ];
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for [x, y] in corners {
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    }
+    [min_x, min_y, max_x, max_y]
+}
+
+const NEW_TEXT_PAD_X: f32 = 16.0;
+const NEW_TEXT_PAD_Y: f32 = 8.0;
+const NEW_TEXT_MIN_W: f32 = 28.0;
+const NEW_TEXT_MIN_H: f32 = 24.0;
+const NEW_TEXT_MAX_UNWRAPPED_W: f32 = 480.0;
+
+/// Sizes a newly created `"text"` element snugly around its typed content while
+/// preserving its visual anchor point (`Align::Left` keeps left edge, `Center`
+/// keeps horizontal centre, `Right` keeps right edge; vertical centre stays fixed).
+pub fn fit_new_text_box(e: &mut Element) {
+    if e.kind != "text" {
+        return;
+    }
+    let Some(content) = e.label.as_deref().filter(|t| !t.trim().is_empty()) else {
+        return;
+    };
+    let look = Type {
+        font: geometry::font(e),
+        size: geometry::font_size(e),
+        weight: 550.0,
+    };
+    let line_h = (look.size * LINE).max(1.0);
+    let align = geometry::align(e);
+
+    let mut widest_line: f32 = 0.0;
+    let mut widest_word: f32 = 0.0;
+    for paragraph in content.split('\n') {
+        let paragraph = paragraph.trim_end_matches('\r').replace('\t', "    ");
+        widest_line = widest_line.max(advance(&paragraph, look));
+        for word in paragraph.split(' ') {
+            if !word.is_empty() {
+                widest_word = widest_word.max(advance(word, look));
+            }
+        }
+    }
+
+    let desired_w = widest_line.min(NEW_TEXT_MAX_UNWRAPPED_W);
+    let min_w = if widest_word.is_finite() {
+        (widest_word + 2.0).ceil().min(1_000_000.0)
+    } else {
+        0.0
+    };
+    let new_w = ((desired_w + NEW_TEXT_PAD_X).ceil())
+        .max(min_w)
+        .max(NEW_TEXT_MIN_W)
+        .min(1_000_000.0);
+
+    let wrapped = wrap(content, look, new_w, MAX_LINES);
+    let line_count = wrapped.lines.len().max(1);
+
+    let mut new_h = (line_count as f32 * line_h + NEW_TEXT_PAD_Y)
+        .ceil()
+        .max(NEW_TEXT_MIN_H)
+        .min(1_000_000.0);
+    while (new_h / line_h).floor() < line_count as f32 && new_h < 1_000_000.0 {
+        new_h += 1.0;
+    }
+
+    let dw = new_w - e.w;
+    e.x -= match align {
+        Align::Left => 0.0,
+        Align::Center => dw / 2.0,
+        Align::Right => dw,
+    };
+    e.y -= (new_h - e.h) / 2.0;
+    e.w = new_w;
+    e.h = new_h;
+}
+
 /// Expands a `"text"` element's box when needed so its label stays visible after a font, size or
 /// text change. Never shrinks the box below its current dimensions.
 pub fn fit_text_box(e: &mut Element) {
@@ -1004,5 +1126,112 @@ mod tests {
         fit_text_box(&mut e);
         assert!(place(&e).is_some());
         assert_eq!(height_needed(&e), None);
+    }
+
+    #[test]
+    fn visual_bounds_respects_align_and_fallback() {
+        let mut rect = Element::new("rect", 0.0, 0.0);
+        (rect.x, rect.y, rect.w, rect.h) = (10.0, 20.0, 120.0, 60.0);
+        rect.label = Some("Box".into());
+        assert_eq!(visual_bounds(&rect), [10.0, 20.0, 130.0, 80.0]);
+
+        let mut empty_text = Element::new("text", 0.0, 0.0);
+        (empty_text.x, empty_text.y, empty_text.w, empty_text.h) = (15.0, 25.0, 160.0, 36.0);
+        assert_eq!(visual_bounds(&empty_text), [15.0, 25.0, 175.0, 61.0]);
+
+        let mut t = Element::new("text", 0.0, 0.0);
+        (t.x, t.y, t.w, t.h) = (100.0, 200.0, 160.0, 36.0);
+        t.label = Some("A".into());
+
+        t.style.align = Some(Align::Left);
+        let left_b = visual_bounds(&t);
+        assert!((left_b[0] - 100.0).abs() < 0.01);
+        assert!(left_b[2] < 140.0);
+
+        t.style.align = Some(Align::Center);
+        let center_b = visual_bounds(&t);
+        let box_cx = t.x + t.w / 2.0;
+        assert!(((center_b[0] + center_b[2]) / 2.0 - box_cx).abs() < 0.01);
+        assert!(center_b[2] - center_b[0] < 40.0);
+
+        t.style.align = Some(Align::Right);
+        let right_b = visual_bounds(&t);
+        assert!((right_b[2] - (t.x + t.w)).abs() < 0.01);
+        assert!(right_b[0] > 220.0);
+    }
+
+    #[test]
+    fn visual_bounds_handles_multiline_and_rotation() {
+        let mut t = Element::new("text", 50.0, 80.0);
+        (t.w, t.h) = (200.0, 100.0);
+        t.label = Some("Hello\nWorld wide".into());
+        t.style.align = Some(Align::Left);
+        let unrotated = visual_bounds(&t);
+        let look = Type {
+            font: geometry::font(&t),
+            size: geometry::font_size(&t),
+            weight: 550.0,
+        };
+        let expected_h = 2.0 * look.size * LINE;
+        assert!((unrotated[3] - unrotated[1] - expected_h).abs() < 0.01);
+
+        // Rotate 90 degrees around box centre: width and height swap in the AABB.
+        t.rotation = 90.0;
+        let rotated = visual_bounds(&t);
+        let rot_w = rotated[2] - rotated[0];
+        let rot_h = rotated[3] - rotated[1];
+        assert!((rot_w - (unrotated[3] - unrotated[1])).abs() < 0.1);
+        assert!((rot_h - (unrotated[2] - unrotated[0])).abs() < 0.1);
+    }
+
+    #[test]
+    fn fit_new_text_box_snugs_short_wraps_long_and_preserves_anchors() {
+        let mut short = Element::new("text", 100.0, 100.0);
+        short.label = Some("A".into());
+        short.style.align = Some(Align::Center);
+        let orig_cx = short.x + short.w / 2.0;
+        let orig_cy = short.y + short.h / 2.0;
+        fit_new_text_box(&mut short);
+        assert!(
+            short.w < 60.0,
+            "short text shrinks below default 160px: {}",
+            short.w
+        );
+        assert!(short.w >= NEW_TEXT_MIN_W);
+        assert!(short.h >= NEW_TEXT_MIN_H);
+        assert!(((short.x + short.w / 2.0) - orig_cx).abs() < 0.01);
+        assert!(((short.y + short.h / 2.0) - orig_cy).abs() < 0.01);
+        assert_eq!(place(&short).expect("short text visible").lines, ["A"]);
+
+        // Long paragraph wraps at NEW_TEXT_MAX_UNWRAPPED_W + padding.
+        let mut long = Element::new("text", 0.0, 0.0);
+        long.label = Some(
+            "This is a very long paragraph of text that should automatically wrap across multiple lines instead of stretching infinitely wide across the canvas."
+                .into(),
+        );
+        fit_new_text_box(&mut long);
+        assert!(long.w <= NEW_TEXT_MAX_UNWRAPPED_W + NEW_TEXT_PAD_X + 1.0);
+        let placed = place(&long).expect("long text visible");
+        assert!(placed.lines.len() >= 2);
+        assert!(!placed.lines.last().is_some_and(|l| l.ends_with('…')));
+
+        // Anchor preservation across Left, Center, Right.
+        for align in [Align::Left, Align::Center, Align::Right] {
+            let mut e = Element::new("text", 200.0, 300.0);
+            (e.w, e.h) = (160.0, 36.0);
+            e.label = Some("Anchor".into());
+            e.style.align = Some(align);
+            let old_left = e.x;
+            let old_cx = e.x + e.w / 2.0;
+            let old_right = e.x + e.w;
+            let old_cy = e.y + e.h / 2.0;
+            fit_new_text_box(&mut e);
+            assert!(((e.y + e.h / 2.0) - old_cy).abs() < 0.01);
+            match align {
+                Align::Left => assert!((e.x - old_left).abs() < 0.01),
+                Align::Center => assert!(((e.x + e.w / 2.0) - old_cx).abs() < 0.01),
+                Align::Right => assert!(((e.x + e.w) - old_right).abs() < 0.01),
+            }
+        }
     }
 }

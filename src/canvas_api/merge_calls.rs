@@ -262,7 +262,10 @@ fn install_merge_images(
     let mut copied = Vec::new();
     let mut missing = Vec::new();
     for name in needed {
-        let bytes = images.iter().find(|(image, _)| image == name).map(|(_, b)| b.as_slice());
+        let bytes = images
+            .iter()
+            .find(|(image, _)| image == name)
+            .map(|(_, b)| b.as_slice());
         let stored = match bytes {
             Some(bytes) => {
                 let extension = name.rsplit('.').next().unwrap_or("png");
@@ -466,14 +469,22 @@ fn resolve(draft: &mut Draft, host: &mut dyn Host, args: &Value) -> Result<Value
     replace(draft, host, next)?;
     let updated = pending_or_err(&draft.document)?;
     let result = live(draft, &updated)?;
-    let disp = engine::disposition(&ours_of(&draft.document), &result, updated.mode == "compare");
+    let disp = engine::disposition(
+        &ours_of(&draft.document),
+        &result,
+        updated.mode == "compare",
+    );
     Ok(summary(&updated, &result, disp))
 }
 
 fn status(draft: &Draft) -> Result<Value, String> {
     let pending = pending_or_err(&draft.document)?;
     let result = live(draft, &pending)?;
-    let disp = engine::disposition(&ours_of(&draft.document), &result, pending.mode == "compare");
+    let disp = engine::disposition(
+        &ours_of(&draft.document),
+        &result,
+        pending.mode == "compare",
+    );
     Ok(summary(&pending, &result, disp))
 }
 

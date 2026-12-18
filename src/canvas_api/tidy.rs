@@ -5,12 +5,13 @@
 //! AI Tidy: that can redraw a sketch or change what a drawing says; this only regularises what is
 //! already there and never moves anything outside its ids.
 use super::args::{Object, Problems};
+use super::containment::ContainmentTree;
 use super::draw::receipt;
 use super::{Draft, Host, Outcome, ToolResult, review};
 use crate::geometry;
 use crate::scene::{Document, Element};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// An element belongs to a region when at least this share of it lies inside.
 const INSIDE_SHARE: f32 = 0.5;
@@ -43,7 +44,11 @@ pub fn ids_in(document: &Document, rect: [f32; 4]) -> Vec<String> {
         .iter()
         .filter(|e| !e.hidden && !e.locked)
         .filter(|e| {
-            let b = geometry::bounds(&index, e);
+            let b = if e.kind == "text" {
+                crate::render::text::visual_bounds(e)
+            } else {
+                geometry::bounds(&index, e)
+            };
             let area = (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0);
             if area < 1.0 {
                 let c = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
@@ -95,51 +100,31 @@ pub struct Tidied {
 /// Lanes, frames and pictures are never moved: lanes keep their children, and parents, field ids
 /// and bound endpoints are copied unchanged.
 pub fn tidy(document: &Document, ids: &[String]) -> Tidied {
+    let tree = ContainmentTree::build(document);
     let grid = document.meta.grid_size.max(4.0);
     let tolerance = grid * 1.5;
     let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut next = document.clone();
-    let movable =
-        |e: &Element| wanted.contains(e.id.as_str()) && !e.locked && !e.hidden && e.rotation == 0.0;
-
-    // 1. Grid.
-    for e in next
+    let id_to_idx: HashMap<String, usize> = next
         .elements
-        .iter_mut()
-        .filter(|e| movable(e) && is_box(&e.kind))
-    {
-        e.w = ((e.w / grid).round() * grid).max(grid);
-        e.h = ((e.h / grid).round() * grid).max(grid);
-        e.x = (e.x / grid).round() * grid;
-        e.y = (e.y / grid).round() * grid;
-    }
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id.clone(), i))
+        .collect();
 
-    // 2 and 3. Rows, then columns. Each axis is independent of the other.
-    for horizontal in [true, false] {
-        let members: Vec<usize> = next
-            .elements
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| movable(e) && is_box(&e.kind))
-            .map(|(i, _)| i)
-            .collect();
-        for cluster in clusters(&next, &members, horizontal, tolerance) {
-            if cluster.len() < 2 {
-                continue;
-            }
-            align(&mut next, &cluster, horizontal);
-            if cluster.len() >= 3 {
-                space(&mut next, &cluster, horizontal, grid);
-            }
-        }
-    }
+    tidy_level(&mut next, &tree, &id_to_idx, None, &wanted, grid, tolerance);
 
-    // 4. Loose connectors.
-    for e in next
-        .elements
-        .iter_mut()
-        .filter(|e| movable(e) && matches!(e.kind.as_str(), "line" | "arrow"))
-    {
+    // Loose connectors (skip unbound decorative lines inside CompoundNodes).
+    for e in next.elements.iter_mut().filter(|e| {
+        wanted.contains(e.id.as_str())
+            && !e.locked
+            && !e.hidden
+            && e.rotation == 0.0
+            && matches!(e.kind.as_str(), "line" | "arrow")
+            && !tree
+                .parent_of(&e.id)
+                .is_some_and(|p| tree.is_compound_node(p))
+    }) {
         straighten(e);
     }
 
@@ -152,6 +137,384 @@ pub fn tidy(document: &Document, ids: &[String]) -> Tidied {
     Tidied {
         document: next,
         changed,
+    }
+}
+
+fn tidy_level(
+    doc: &mut Document,
+    tree: &ContainmentTree,
+    id_to_idx: &HashMap<String, usize>,
+    container: Option<&str>,
+    wanted: &HashSet<&str>,
+    grid: f32,
+    tolerance: f32,
+) {
+    let peer_boxes: Vec<usize> = doc
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| {
+            tree.parent_of(&e.id) == container
+                && !e.locked
+                && !e.hidden
+                && e.rotation == 0.0
+                && wanted.contains(e.id.as_str())
+                && is_box(&e.kind)
+        })
+        .map(|(i, _)| i)
+        .collect();
+
+    let before_pos: HashMap<usize, [f32; 4]> = peer_boxes
+        .iter()
+        .map(|&i| {
+            let e = &doc.elements[i];
+            (i, [e.x, e.y, e.w, e.h])
+        })
+        .collect();
+
+    // 1. Grid.
+    for &i in &peer_boxes {
+        let e = &mut doc.elements[i];
+        e.w = ((e.w / grid).round() * grid).max(grid);
+        e.h = ((e.h / grid).round() * grid).max(grid);
+        e.x = (e.x / grid).round() * grid;
+        e.y = (e.y / grid).round() * grid;
+    }
+
+    // 2 and 3. Rows, then columns. Each axis is independent of the other.
+    for horizontal in [true, false] {
+        for cluster in clusters(doc, &peer_boxes, horizontal, tolerance) {
+            if cluster.len() < 2 {
+                continue;
+            }
+            align(doc, &cluster, horizontal);
+            if cluster.len() >= 3 {
+                space(doc, &cluster, horizontal, grid);
+            }
+        }
+    }
+
+    // Carry subtrees of moved boxes.
+    for &i in &peer_boxes {
+        let old = before_pos[&i];
+        let (dx, dy, changed, id) = {
+            let e = &doc.elements[i];
+            (
+                e.x - old[0],
+                e.y - old[1],
+                [e.x, e.y, e.w, e.h] != old,
+                e.id.clone(),
+            )
+        };
+        if changed && (dx != 0.0 || dy != 0.0) {
+            for d_id in tree.all_descendants(&id) {
+                if !wanted.contains(d_id.as_str()) {
+                    continue;
+                }
+                if let Some(&d_idx) = id_to_idx.get(&d_id) {
+                    let d = &mut doc.elements[d_idx];
+                    if !d.locked && !d.hidden {
+                        d.x += dx;
+                        d.y += dy;
+                    }
+                }
+            }
+        }
+    }
+
+    // Inner alignment for CompoundNodes at this level.
+    let compound_ids: Vec<String> = doc
+        .elements
+        .iter()
+        .filter(|e| {
+            tree.parent_of(&e.id) == container
+                && tree.is_compound_node(&e.id)
+                && wanted.contains(e.id.as_str())
+        })
+        .map(|e| e.id.clone())
+        .collect();
+    for cid in &compound_ids {
+        align_compound_children(doc, tree, id_to_idx, cid, wanted, grid);
+    }
+
+    // Recurse into StructuralContainers at this level.
+    let structural_containers: Vec<usize> = doc
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| tree.parent_of(&e.id) == container && tree.is_structural_container(&e.id))
+        .map(|(i, _)| i)
+        .collect();
+
+    for c_idx in structural_containers {
+        let (c_id, is_fixed, c_bounds) = {
+            let c = &doc.elements[c_idx];
+            (
+                c.id.clone(),
+                matches!(c.kind.as_str(), "frame" | "lane"),
+                [c.x, c.y, c.x + c.w, c.y + c.h],
+            )
+        };
+        let was_inside = if is_fixed {
+            inner_boxes_union(doc, tree, &c_id, wanted).is_some_and(|u| fits_inside(u, c_bounds))
+        } else {
+            false
+        };
+
+        tidy_level(doc, tree, id_to_idx, Some(&c_id), wanted, grid, tolerance);
+
+        if is_fixed && was_inside {
+            if let Some(after) = inner_boxes_union(doc, tree, &c_id, wanted) {
+                let over_l = (c_bounds[0] - after[0]).max(0.0);
+                let over_t = (c_bounds[1] - after[1]).max(0.0);
+                let over_r = (after[2] - c_bounds[2]).max(0.0);
+                let over_b = (after[3] - c_bounds[3]).max(0.0);
+                let shift_x = if over_l > 0.0 && over_r == 0.0 {
+                    over_l
+                } else if over_r > 0.0 && over_l == 0.0 {
+                    -over_r
+                } else {
+                    0.0
+                };
+                let shift_y = if over_t > 0.0 && over_b == 0.0 {
+                    over_t
+                } else if over_b > 0.0 && over_t == 0.0 {
+                    -over_b
+                } else {
+                    0.0
+                };
+                if shift_x.abs() > 0.01 || shift_y.abs() > 0.01 {
+                    for d_id in tree.all_descendants(&c_id) {
+                        if !wanted.contains(d_id.as_str()) {
+                            continue;
+                        }
+                        if let Some(&d_idx) = id_to_idx.get(&d_id) {
+                            let d = &mut doc.elements[d_idx];
+                            if !d.locked && !d.hidden {
+                                d.x += shift_x;
+                                d.y += shift_y;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn inner_boxes_union(
+    doc: &Document,
+    tree: &ContainmentTree,
+    container_id: &str,
+    wanted: &HashSet<&str>,
+) -> Option<[f32; 4]> {
+    doc.elements
+        .iter()
+        .filter(|e| {
+            tree.parent_of(&e.id) == Some(container_id)
+                && !e.locked
+                && !e.hidden
+                && e.rotation == 0.0
+                && wanted.contains(e.id.as_str())
+                && is_box(&e.kind)
+        })
+        .map(|e| [e.x, e.y, e.x + e.w, e.y + e.h])
+        .reduce(geometry::union)
+}
+
+fn fits_inside(inner: [f32; 4], outer: [f32; 4]) -> bool {
+    inner[0] >= outer[0] - 0.01
+        && inner[1] >= outer[1] - 0.01
+        && inner[2] <= outer[2] + 0.01
+        && inner[3] <= outer[3] + 0.01
+}
+
+fn visual_rect(e: &Element) -> [f32; 4] {
+    if e.kind == "text" {
+        crate::render::text::visual_bounds(e)
+    } else {
+        [e.x, e.y, e.x + e.w, e.y + e.h]
+    }
+}
+
+fn align_compound_children(
+    doc: &mut Document,
+    tree: &ContainmentTree,
+    id_to_idx: &HashMap<String, usize>,
+    parent_id: &str,
+    wanted: &HashSet<&str>,
+    grid: f32,
+) {
+    let Some(&p_idx) = id_to_idx.get(parent_id) else {
+        return;
+    };
+    let (pw, pcx, pcy, p_rot) = {
+        let p = &doc.elements[p_idx];
+        (p.w, p.x + p.w / 2.0, p.y + p.h / 2.0, p.rotation)
+    };
+    if p_rot != 0.0 {
+        return;
+    }
+
+    let kids: Vec<usize> = tree
+        .children_of(parent_id)
+        .iter()
+        .filter_map(|cid| id_to_idx.get(cid).copied())
+        .filter(|&idx| {
+            let k = &doc.elements[idx];
+            wanted.contains(k.id.as_str())
+                && !k.locked
+                && !k.hidden
+                && k.rotation == 0.0
+                && !geometry::is_connector(k)
+        })
+        .collect();
+
+    if kids.is_empty() {
+        return;
+    }
+
+    if kids.len() == 1 {
+        let k_idx = kids[0];
+        let vb = visual_rect(&doc.elements[k_idx]);
+        let vw = vb[2] - vb[0];
+        let vh = vb[3] - vb[1];
+        let dx = (pcx - vw / 2.0) - vb[0];
+        let dy = (pcy - vh / 2.0) - vb[1];
+        if dx.abs() > 0.01 {
+            doc.elements[k_idx].x += dx;
+        }
+        if dy.abs() > 0.01 {
+            doc.elements[k_idx].y += dy;
+        }
+
+        // Legacy overhanging text-box cleanup.
+        let is_overhanging_text = {
+            let kid = &doc.elements[k_idx];
+            kid.kind == "text" && kid.w > pw && vw + 16.0 <= pw
+        };
+        if is_overhanging_text {
+            let new_w = (vw + 16.0).ceil().max(28.0);
+            if (new_w - doc.elements[k_idx].w).abs() > 0.01 {
+                doc.elements[k_idx].w = new_w;
+                let vb_after = visual_rect(&doc.elements[k_idx]);
+                let re_dx = pcx - (vb_after[0] + vb_after[2]) / 2.0;
+                if re_dx.abs() > 0.01 {
+                    doc.elements[k_idx].x += re_dx;
+                }
+            }
+        }
+        return;
+    }
+
+    let vbs: Vec<[f32; 4]> = kids
+        .iter()
+        .map(|&idx| visual_rect(&doc.elements[idx]))
+        .collect();
+
+    // Check vertical stack (non-overlapping along Y).
+    let mut order: Vec<usize> = (0..kids.len()).collect();
+    order.sort_by(|a, b| vbs[*a][1].total_cmp(&vbs[*b][1]));
+    let is_v_stack = order.windows(2).all(|w| vbs[w[0]][3] <= vbs[w[1]][1]);
+
+    if is_v_stack {
+        for &idx in &order {
+            let vb = vbs[idx];
+            let vw = vb[2] - vb[0];
+            let dx = (pcx - vw / 2.0) - vb[0];
+            if dx.abs() > 0.01 {
+                doc.elements[kids[idx]].x += dx;
+            }
+        }
+        let mut target_tops = vec![0.0_f32; kids.len()];
+        let (col_top, col_bottom) = if kids.len() >= 3 {
+            let first = order[0];
+            let last = order[order.len() - 1];
+            let total_span = vbs[last][3] - vbs[first][1];
+            let sum_h: f32 = order.iter().map(|&idx| vbs[idx][3] - vbs[idx][1]).sum();
+            let raw_gap = (total_span - sum_h) / (order.len() - 1) as f32;
+            let step = (grid / 2.0).max(1.0);
+            let gap = ((raw_gap / step).round() * step).max(4.0);
+            let mut at = vbs[first][1];
+            for &idx in &order {
+                target_tops[idx] = at;
+                at += (vbs[idx][3] - vbs[idx][1]) + gap;
+            }
+            (vbs[first][1], at - gap)
+        } else {
+            for &idx in &order {
+                target_tops[idx] = vbs[idx][1];
+            }
+            (vbs[order[0]][1], vbs[order[order.len() - 1]][3])
+        };
+        let shift_y = pcy - (col_top + col_bottom) / 2.0;
+        for &idx in &order {
+            let dy = (target_tops[idx] + shift_y) - vbs[idx][1];
+            if dy.abs() > 0.01 {
+                doc.elements[kids[idx]].y += dy;
+            }
+        }
+        return;
+    }
+
+    // Check horizontal row (non-overlapping along X).
+    order.sort_by(|a, b| vbs[*a][0].total_cmp(&vbs[*b][0]));
+    let is_h_row = order.windows(2).all(|w| vbs[w[0]][2] <= vbs[w[1]][0]);
+
+    if is_h_row {
+        for &idx in &order {
+            let vb = vbs[idx];
+            let vh = vb[3] - vb[1];
+            let dy = (pcy - vh / 2.0) - vb[1];
+            if dy.abs() > 0.01 {
+                doc.elements[kids[idx]].y += dy;
+            }
+        }
+        let mut target_lefts = vec![0.0_f32; kids.len()];
+        let (col_left, col_right) = if kids.len() >= 3 {
+            let first = order[0];
+            let last = order[order.len() - 1];
+            let total_span = vbs[last][2] - vbs[first][0];
+            let sum_w: f32 = order.iter().map(|&idx| vbs[idx][2] - vbs[idx][0]).sum();
+            let raw_gap = (total_span - sum_w) / (order.len() - 1) as f32;
+            let step = (grid / 2.0).max(1.0);
+            let gap = ((raw_gap / step).round() * step).max(4.0);
+            let mut at = vbs[first][0];
+            for &idx in &order {
+                target_lefts[idx] = at;
+                at += (vbs[idx][2] - vbs[idx][0]) + gap;
+            }
+            (vbs[first][0], at - gap)
+        } else {
+            for &idx in &order {
+                target_lefts[idx] = vbs[idx][0];
+            }
+            (vbs[order[0]][0], vbs[order[order.len() - 1]][2])
+        };
+        let shift_x = pcx - (col_left + col_right) / 2.0;
+        for &idx in &order {
+            let dx = (target_lefts[idx] + shift_x) - vbs[idx][0];
+            if dx.abs() > 0.01 {
+                doc.elements[kids[idx]].x += dx;
+            }
+        }
+        return;
+    }
+
+    // General 2D / overlapping composition: translate rigidly to center union on (pcx, pcy).
+    let u0 = vbs.iter().map(|v| v[0]).fold(f32::INFINITY, f32::min);
+    let u1 = vbs.iter().map(|v| v[1]).fold(f32::INFINITY, f32::min);
+    let u2 = vbs.iter().map(|v| v[2]).fold(f32::NEG_INFINITY, f32::max);
+    let u3 = vbs.iter().map(|v| v[3]).fold(f32::NEG_INFINITY, f32::max);
+    let dx = pcx - (u0 + u2) / 2.0;
+    let dy = pcy - (u1 + u3) / 2.0;
+    for &k_idx in &kids {
+        if dx.abs() > 0.01 {
+            doc.elements[k_idx].x += dx;
+        }
+        if dy.abs() > 0.01 {
+            doc.elements[k_idx].y += dy;
+        }
     }
 }
 
@@ -573,6 +936,282 @@ mod tests {
             after("child").y + after("child").h / 2.0,
             after("other").y + after("other").h / 2.0,
             "the lane's children are still levelled among themselves"
+        );
+    }
+
+    fn text_elem(id: &str, label: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = Element::new("text", x, y);
+        e.id = id.into();
+        e.x = x;
+        e.y = y;
+        e.w = w;
+        e.h = h;
+        e.label = Some(label.into());
+        e.style.align = Some(crate::scene::Align::Center);
+        e
+    }
+
+    #[test]
+    fn frame_1_reproduction_aligns_boxes_centers_texts_and_is_idempotent() {
+        // 3 untidy rects + 3 overhanging 160x36 texts ("A", "B", "C") placed slightly off-center
+        let d = doc(vec![
+            boxed("r1", 103.0, 105.0, 140.0, 70.0),
+            text_elem("t1", "A", 85.0, 128.0, 160.0, 36.0),
+            boxed("r2", 315.0, 113.0, 140.0, 70.0),
+            text_elem("t2", "B", 310.0, 122.0, 160.0, 36.0),
+            boxed("r3", 587.0, 99.0, 140.0, 70.0),
+            text_elem("t3", "C", 570.0, 118.0, 160.0, 36.0),
+        ]);
+        let ids: Vec<String> = ["r1", "t1", "r2", "t2", "r3", "t3"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let once = tidy(&d, &ids);
+        let by_id = |id: &str| once.document.elements.iter().find(|e| e.id == id).unwrap();
+
+        let (r1, r2, r3) = (by_id("r1"), by_id("r2"), by_id("r3"));
+        // Boxes snapped, aligned on Y, and equally spaced on X.
+        assert_eq!(r1.y, r2.y);
+        assert_eq!(r2.y, r3.y);
+        assert_eq!(r2.x - (r1.x + r1.w), r3.x - (r2.x + r2.w));
+
+        // Texts are visually centered inside their respective boxes and legacy 160px width trimmed.
+        for (rid, tid) in [("r1", "t1"), ("r2", "t2"), ("r3", "t3")] {
+            let r = by_id(rid);
+            let t = by_id(tid);
+            let vb = crate::render::text::visual_bounds(t);
+            let vcx = (vb[0] + vb[2]) / 2.0;
+            let vcy = (vb[1] + vb[3]) / 2.0;
+            let rcx = r.x + r.w / 2.0;
+            let rcy = r.y + r.h / 2.0;
+            assert!((vcx - rcx).abs() < 0.05, "{tid} vcx={vcx} rcx={rcx}");
+            assert!((vcy - rcy).abs() < 0.05, "{tid} vcy={vcy} rcy={rcy}");
+            assert!(
+                t.w <= r.w,
+                "{tid} trimmed width {} <= box width {}",
+                t.w,
+                r.w
+            );
+        }
+
+        // Second pass is strictly a no-op.
+        let twice = tidy(&once.document, &ids);
+        assert_eq!(twice.changed, 0, "second tidy pass must be idempotent");
+        assert_eq!(twice.document, once.document);
+    }
+
+    #[test]
+    fn multi_text_vertical_stack_inside_box_stays_stacked_and_centered() {
+        let d = doc(vec![
+            boxed("card", 100.0, 100.0, 192.0, 128.0),
+            text_elem("title", "Title", 120.0, 115.0, 80.0, 24.0),
+            text_elem("sub", "Subtitle", 150.0, 165.0, 100.0, 24.0),
+        ]);
+        let ids = vec!["card".into(), "title".into(), "sub".into()];
+        let once = tidy(&d, &ids);
+        let card = once
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "card")
+            .unwrap();
+        let title = once
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "title")
+            .unwrap();
+        let sub = once
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "sub")
+            .unwrap();
+
+        let vt = crate::render::text::visual_bounds(title);
+        let vs = crate::render::text::visual_bounds(sub);
+        let pcx = card.x + card.w / 2.0;
+        let pcy = card.y + card.h / 2.0;
+
+        assert!(
+            vt[3] <= vs[1],
+            "title must stay above subtitle, not collapse"
+        );
+        assert!(
+            ((vt[0] + vt[2]) / 2.0 - pcx).abs() < 0.05,
+            "vt={vt:?} pcx={pcx} card={card:?} title={title:?}"
+        );
+        assert!(((vs[0] + vs[2]) / 2.0 - pcx).abs() < 0.05);
+        assert!(((vt[1] + vs[3]) / 2.0 - pcy).abs() < 0.05);
+
+        let twice = tidy(&once.document, &ids);
+        assert_eq!(twice.changed, 0);
+    }
+
+    #[test]
+    fn icon_and_label_horizontal_row_inside_box_aligns_cleanly() {
+        let mut icon = Element::new("ellipse", 115.0, 120.0);
+        icon.id = "icon".into();
+        icon.x = 115.0;
+        icon.y = 120.0;
+        icon.w = 24.0;
+        icon.h = 24.0;
+
+        let d = doc(vec![
+            boxed("pill", 96.0, 96.0, 192.0, 64.0),
+            icon,
+            text_elem("lbl", "Service", 160.0, 110.0, 80.0, 24.0),
+        ]);
+        let ids = vec!["pill".into(), "icon".into(), "lbl".into()];
+        let once = tidy(&d, &ids);
+        let pill = once
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "pill")
+            .unwrap();
+        let icon_after = once
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "icon")
+            .unwrap();
+        let lbl = once
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "lbl")
+            .unwrap();
+
+        let vl = crate::render::text::visual_bounds(lbl);
+        let pcx = pill.x + pill.w / 2.0;
+        let pcy = pill.y + pill.h / 2.0;
+
+        assert!(
+            icon_after.x + icon_after.w <= vl[0],
+            "icon stays left of label"
+        );
+        assert!(
+            (icon_after.y + icon_after.h / 2.0 - pcy).abs() < 0.05,
+            "icon={icon_after:?} pcy={pcy} pill={pill:?}"
+        );
+        assert!(((vl[1] + vl[3]) / 2.0 - pcy).abs() < 0.05);
+        assert!(((icon_after.x + vl[2]) / 2.0 - pcx).abs() < 0.05);
+
+        let twice = tidy(&once.document, &ids);
+        assert_eq!(twice.changed, 0);
+    }
+
+    #[test]
+    fn unparented_frame_stays_fixed_while_inner_boxes_tidy() {
+        let mut frame = Element::new("frame", 50.0, 50.0);
+        frame.id = "f1".into();
+        frame.x = 50.0;
+        frame.y = 50.0;
+        frame.w = 480.0;
+        frame.h = 240.0;
+
+        let d = doc(vec![
+            frame.clone(),
+            boxed("a", 83.0, 103.0, 112.0, 64.0),
+            boxed("b", 263.0, 117.0, 112.0, 64.0),
+        ]);
+        let ids = vec!["f1".into(), "a".into(), "b".into()];
+        let once = tidy(&d, &ids);
+        let f_after = once
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "f1")
+            .unwrap();
+        let a_after = once.document.elements.iter().find(|e| e.id == "a").unwrap();
+        let b_after = once.document.elements.iter().find(|e| e.id == "b").unwrap();
+
+        assert_eq!(f_after, &frame, "frame keeps its exact geometry");
+        assert_eq!(a_after.y, b_after.y, "inner boxes align inside frame");
+        assert!(
+            a_after.x >= frame.x && b_after.x + b_after.w <= frame.x + frame.w,
+            "frame={frame:?} a={a_after:?} b={b_after:?}"
+        );
+    }
+
+    #[test]
+    fn peer_grouping_rects_carry_their_children_when_aligned_and_spaced() {
+        let d = doc(vec![
+            boxed("g1", 103.0, 107.0, 160.0, 160.0),
+            boxed("g1_a", 120.0, 125.0, 48.0, 48.0),
+            boxed("g1_b", 190.0, 129.0, 48.0, 48.0),
+            boxed("g2", 357.0, 119.0, 160.0, 160.0),
+            boxed("g2_a", 374.0, 137.0, 48.0, 48.0),
+            boxed("g2_b", 444.0, 141.0, 48.0, 48.0),
+        ]);
+        let ids: Vec<String> = ["g1", "g1_a", "g1_b", "g2", "g2_a", "g2_b"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let once = tidy(&d, &ids);
+        let by_id = |id: &str| once.document.elements.iter().find(|e| e.id == id).unwrap();
+        let (g1, g2) = (by_id("g1"), by_id("g2"));
+        assert_eq!(g1.y, g2.y, "peer grouping rects align");
+
+        // Inner children stayed inside their respective grouping rects and aligned with each other.
+        for (gid, a_id, b_id) in [("g1", "g1_a", "g1_b"), ("g2", "g2_a", "g2_b")] {
+            let g = by_id(gid);
+            let a = by_id(a_id);
+            let b = by_id(b_id);
+            assert!(a.x >= g.x && a.x + a.w <= g.x + g.w);
+            assert!(b.x >= g.x && b.x + b.w <= g.x + g.w);
+            assert_eq!(a.y, b.y);
+        }
+
+        let twice = tidy(&once.document, &ids);
+        assert_eq!(twice.changed, 0);
+    }
+
+    #[test]
+    fn ids_in_captures_overhanging_text_inside_region() {
+        let d = doc(vec![
+            boxed("r1", 100.0, 100.0, 140.0, 70.0),
+            // Stored box is 160px wide, overhanging [90..250], but visual glyph "A" is centered at 170.
+            // Region [95..245] covers >50% of the visual glyph even if the stored box pokes outside.
+            text_elem("t1", "A", 90.0, 117.0, 160.0, 36.0),
+            // Text whose visual glyph is outside the region.
+            text_elem("t_out", "Z", 350.0, 117.0, 160.0, 36.0),
+        ]);
+        let ids = ids_in(&d, [95.0, 95.0, 245.0, 175.0]);
+        assert!(ids.contains(&"r1".to_owned()));
+        assert!(ids.contains(&"t1".to_owned()));
+        assert!(!ids.contains(&"t_out".to_owned()));
+    }
+
+    #[test]
+    fn mcp_tidy_preserves_draft_may_edit_scope_safety() {
+        let d = doc(vec![
+            boxed("r1", 103.0, 105.0, 140.0, 70.0),
+            text_elem("t1", "A", 93.0, 122.0, 160.0, 36.0),
+        ]);
+        let mut draft = Draft::new(d.clone(), 0, Profile::Editor, Mode::Tidy);
+        let selected = vec!["r1".to_owned()];
+        draft.selection = selected.clone();
+        draft.scope = Mode::Tidy.scope_in(&selected, &[], None);
+        let t1_before = d.elements[1].clone();
+
+        // Calling tidy_tool with only ["r1"] must NOT edit "t1" (outside draft.may_edit).
+        let ok_res = tidy_call(&mut draft, json!({"revision": 0, "ids": ["r1"]}));
+        assert!(!ok_res.error, "{}", ok_res.value);
+        assert_eq!(draft.document.elements[1], t1_before, "t1 was not touched");
+
+        // Calling tidy_tool with ["r1", "t1"] must be rejected by draft.may_edit.
+        let rev = draft.revision;
+        let err_res = tidy_call(&mut draft, json!({"revision": rev, "ids": ["r1", "t1"]}));
+        assert!(err_res.error);
+        assert!(
+            err_res
+                .value
+                .to_string()
+                .contains("outside what this request may change"),
+            "err_res={}",
+            err_res.value
         );
     }
 }

@@ -395,7 +395,10 @@ fn place_template(
                 let slugs: Vec<&str> = list.iter().map(|t| t.slug.as_str()).collect();
                 Problems::one(
                     "template",
-                    format!("No template '{trimmed}'. The templates are: {}", slugs.join(", ")),
+                    format!(
+                        "No template '{trimmed}'. The templates are: {}",
+                        slugs.join(", ")
+                    ),
                 )
             }
         })?;
@@ -408,9 +411,10 @@ fn place_template(
         ));
     }
 
-    let (mut elements, bounds) =
-        super::stamp::fit(&doc, size, width_only, |d| crate::geometry::content_bounds(d, |_| true))
-            .map_err(|e| Problems::one("template", e))?;
+    let (mut elements, bounds) = super::stamp::fit(&doc, size, width_only, |d| {
+        crate::geometry::content_bounds(d, |_| true)
+    })
+    .map_err(|e| Problems::one("template", e))?;
 
     let legacy_folder = legacy_assets
         .filter(|p| p.is_dir())
@@ -418,9 +422,12 @@ fn place_template(
     let mut images = HashMap::new();
     for name in crate::assets::referenced(&doc) {
         let bytes = if let Some(encoded) = doc.embedded_assets.get(name) {
-            let bytes = STANDARD
-                .decode(encoded)
-                .map_err(|e| Problems::one("template", format!("The picture {name} in this template cannot be used: {e}")))?;
+            let bytes = STANDARD.decode(encoded).map_err(|e| {
+                Problems::one(
+                    "template",
+                    format!("The picture {name} in this template cannot be used: {e}"),
+                )
+            })?;
             if bytes.len() as u64 > crate::assets::MAX_BYTES
                 || !crate::assets::matches_name(name, &bytes)
             {
@@ -431,9 +438,12 @@ fn place_template(
             }
             bytes
         } else if let Some(folder) = &legacy_folder {
-            folder
-                .load(name)
-                .map_err(|e| Problems::one("template", format!("A picture in this template ({name}) cannot be used: {e}")))?
+            folder.load(name).map_err(|e| {
+                Problems::one(
+                    "template",
+                    format!("A picture in this template ({name}) cannot be used: {e}"),
+                )
+            })?
         } else {
             return Err(Problems::one(
                 "template",
@@ -461,10 +471,7 @@ fn place_template(
                 .start_id
                 .as_ref()
                 .and_then(|id| ids.get(id).cloned());
-            bindings.end_id = bindings
-                .end_id
-                .as_ref()
-                .and_then(|id| ids.get(id).cloned());
+            bindings.end_id = bindings.end_id.as_ref().and_then(|id| ids.get(id).cloned());
         }
         e.group = e.group.as_ref().map(|g| {
             groups
@@ -1023,7 +1030,10 @@ mod template_place_tests {
             .map(|v| v.as_str().unwrap().to_owned())
             .collect();
         assert_eq!(ids1.len(), 4);
-        assert!(ids1.iter().all(|id| !matches!(id.as_str(), "r1" | "r2" | "a1" | "img1")));
+        assert!(
+            ids1.iter()
+                .all(|id| !matches!(id.as_str(), "r1" | "r2" | "a1" | "img1"))
+        );
 
         // Foreign links detached, image materialised into target draft assets, bindings remapped
         let arrow1 = d
@@ -1074,8 +1084,14 @@ mod template_place_tests {
             );
         }
         let bounds = res2["bounds"].as_array().unwrap();
-        assert!((bounds[0].as_f64().unwrap() - 400.0).abs() <= 4.0, "{bounds:?}");
-        assert!((bounds[1].as_f64().unwrap() - 300.0).abs() <= 4.0, "{bounds:?}");
+        assert!(
+            (bounds[0].as_f64().unwrap() - 400.0).abs() <= 4.0,
+            "{bounds:?}"
+        );
+        assert!(
+            (bounds[1].as_f64().unwrap() - 300.0).abs() <= 4.0,
+            "{bounds:?}"
+        );
         assert!(bounds[2].as_f64().unwrap() <= 205.0, "{bounds:?}");
     }
 
@@ -1092,6 +1108,9 @@ mod template_place_tests {
         );
 
         let unknown_err = fails(&mut d, "place", json!({"template": "no-such-template"}));
-        assert!(unknown_err.contains("No template 'no-such-template'"), "{unknown_err}");
+        assert!(
+            unknown_err.contains("No template 'no-such-template'"),
+            "{unknown_err}"
+        );
     }
 }

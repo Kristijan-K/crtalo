@@ -99,6 +99,9 @@ impl AppState {
         let mut next = self.store.document.clone();
         next.elements.push(element);
         crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
+        if kind == "frame" {
+            crate::architecture::adopt_children_into_frame(&mut next, &id);
+        }
         self.commit(next);
         self.selected = vec![id];
         self.tool = Tool::Select;
@@ -377,11 +380,12 @@ impl AppState {
             if let Some(mut e) = draft.filter(|_| !value.is_empty()) {
                 e.label = Some(value.clone());
                 if e.kind == "text" {
-                    crate::render::text::fit_text_box(&mut e);
+                    crate::render::text::fit_new_text_box(&mut e);
                 }
                 let id = e.id.clone();
                 next.elements.push(e);
                 super::annotate::adopt(&mut next, std::slice::from_ref(&id));
+                crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
             } else if let Some(id) = id {
                 let timeline = next
                     .elements
