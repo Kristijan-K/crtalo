@@ -768,5 +768,78 @@ fn per_page_fallback_density_threshold_collapses_many_regions() {
     assert!(lowered.issues.iter().any(|i| i.code == "page_flattened_complex"));
 }
 
+#[test]
+fn pdf_lowering_normalizes_unbacked_black_ink_and_tables_for_dark_theme() {
+    let bytes = Pdf::one_page(
+        b"0 0 0 rg BT /F1 12 Tf 72 700 Td (Unbacked) Tj ET \
+          0 0 0 RG 72 680 m 200 680 l S \
+          1 1 1 rg 100 400 200 100 re f \
+          0 0 0 rg BT /F1 12 Tf 120 450 Td (OnWhite) Tj ET",
+        HELV,
+        "[0 0 612 792]",
+    );
+    let mut ir = PdfReader::open(&bytes, Limits::default())
+        .unwrap()
+        .extract_page(1, &ExtractOptions::default(), Deadline::none())
+        .unwrap();
+    ir.tables.push(super::Table {
+        bbox: [72.0, 200.0, 300.0, 260.0],
+        xs: Vec::new(),
+        ys: Vec::new(),
+        cells: vec![vec!["A".into(), "B".into()], vec!["1".into(), "2".into()]],
+        run_ids: Vec::new(),
+        order: 99,
+    });
+    ir.preserved.push(PreservedRegion {
+        bbox: [72.0, 100.0, 200.0, 140.0],
+        reason: "uncertain_shape",
+        order_min: 100,
+        order_max: 100,
+    });
+
+    let mut lowered = lower_page(&ir, &LowerOptions { scale: 1.0, ..LowerOptions::default() });
+    let unbacked = lowered
+        .elements
+        .iter()
+        .find(|e| e.kind == "text" && e.label.as_deref() == Some("Unbacked"))
+        .expect("unbacked text");
+    assert_eq!(unbacked.style.stroke, "auto");
+    assert_eq!(unbacked.style.text_color, None);
+
+    let on_white = lowered
+        .elements
+        .iter()
+        .find(|e| e.kind == "text" && e.label.as_deref() == Some("OnWhite"))
+        .expect("text on white rect");
+    assert_eq!(on_white.style.stroke, "#000000");
+    assert_eq!(on_white.style.text_color.as_deref(), Some("#000000"));
+
+    let line = lowered.elements.iter().find(|e| e.kind == "line").expect("line");
+    assert_eq!(line.style.stroke, "auto");
+
+    let table = lowered.elements.iter().find(|e| e.kind == "table").expect("table");
+    assert_eq!(table.style.stroke, "auto");
+    assert_eq!(table.style.fill, "auto");
+    assert_eq!(table.style.text_color, None);
+
+    let placeholder = lowered
+        .elements
+        .iter()
+        .find(|e| e.kind == "rect" && e.locked)
+        .expect("placeholder");
+    assert_eq!(placeholder.style.stroke, "auto");
+    assert_eq!(placeholder.style.fill, "#8a93b21c");
+    assert_eq!(placeholder.style.text_color, None);
+
+    let dark = crate::render::Theme::on_paper(None, true);
+    crate::contrast::adapt_imported_elements(&mut lowered.elements, &dark);
+    let on_white_after = lowered
+        .elements
+        .iter()
+        .find(|e| e.kind == "text" && e.label.as_deref() == Some("OnWhite"))
+        .unwrap();
+    assert_eq!(on_white_after.style.text_color.as_deref(), Some("#000000"));
+}
+
 #[path = "fixture_tests.rs"]
 mod fixture_tests;

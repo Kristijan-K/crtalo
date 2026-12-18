@@ -227,6 +227,24 @@ fn hex(rgb: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
 }
 
+fn is_near_black(rgb: [u8; 3]) -> bool {
+    rgb[0] <= 0x2a && rgb[1] <= 0x2a && rgb[2] <= 0x2a
+}
+
+fn has_opaque_fill_behind(ir: &PageIr, bbox: RectPt, order: u32) -> bool {
+    const EPS: f64 = 1.0;
+    ir.shapes.iter().any(|s| {
+        s.order < order
+            && s.fill.is_some()
+            && s.opacity >= 0.25
+            && s.kind == ShapeKind::Rect
+            && bbox[0] >= s.bbox[0] - EPS
+            && bbox[1] >= s.bbox[1] - EPS
+            && bbox[2] <= s.bbox[2] + EPS
+            && bbox[3] <= s.bbox[3] + EPS
+    })
+}
+
 fn clip_label(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
@@ -279,8 +297,8 @@ fn placeholder_element(bbox: RectPt, scale: f32, reason: &str) -> Element {
     e.h = h;
     e.label = Some(clip_label(&format!("Preserved region: {reason}"), 4_000));
     e.style = Style {
-        stroke: "#9ca3af".into(),
-        fill: "#f3f4f61a".into(),
+        stroke: "auto".into(),
+        fill: "#8a93b21c".into(),
         stroke_width: 1.0,
         corner_radius: 2.0,
         roughness: 0.0,
@@ -295,7 +313,7 @@ fn placeholder_element(bbox: RectPt, scale: f32, reason: &str) -> Element {
         font: Some(SceneFont::Sans),
         font_size: Some(11.0),
         align: Some(Align::Left),
-        text_color: Some("#374151".into()),
+        text_color: None,
     };
     e.author = Some(Author::Import);
     e.hand = Some(Hand::Clean);
@@ -426,7 +444,13 @@ fn lower_inner(
             let bw = (block.bbox[2] - block.bbox[0]) as f32 * scale;
             let bh = (block.bbox[3] - block.bbox[1]) as f32 * scale;
             let line_h = size_world * 1.3;
-            let color = hex(block.fill);
+            let (stroke, text_color) =
+                if is_near_black(block.fill) && !has_opaque_fill_behind(ir, block.bbox, block.order) {
+                    ("auto".into(), None)
+                } else {
+                    let c = hex(block.fill);
+                    (c.clone(), Some(c))
+                };
             let mut e = Element::new("text", 0.0, 0.0);
             e.id = fresh_id();
             let rotated = block.angle_deg.abs() > 0.01;
@@ -451,7 +475,7 @@ fn lower_inner(
             e.h = h;
             e.label = Some(clip_label(&text, 50_000));
             e.style = Style {
-                stroke: color.clone(),
+                stroke,
                 fill: "transparent".into(),
                 stroke_width: 0.0,
                 corner_radius: 0.0,
@@ -472,7 +496,7 @@ fn lower_inner(
                 }),
                 font_size: Some(size_world),
                 align: Some(Align::Left),
-                text_color: Some(color),
+                text_color,
             };
             e.author = Some(Author::Import);
             e.hand = Some(Hand::Clean);
@@ -514,8 +538,8 @@ fn lower_inner(
             e.h = (((t.bbox[3] - t.bbox[1]) as f32) * scale).max(8.0);
             e.table = Some(TableData { rows, header: false, row_ids: Vec::new() });
             e.style = Style {
-                stroke: "#4b5563".into(),
-                fill: "#f3f4f6".into(),
+                stroke: "auto".into(),
+                fill: "auto".into(),
                 stroke_width: scale.max(0.5),
                 corner_radius: 0.0,
                 roughness: 0.0,
@@ -530,7 +554,7 @@ fn lower_inner(
                 font: Some(SceneFont::Sans),
                 font_size: Some((10.0 * scale).clamp(1.0, 2_000.0)),
                 align: Some(Align::Left),
-                text_color: Some("#111827".into()),
+                text_color: None,
             };
             e.author = Some(Author::Import);
             e.hand = Some(Hand::Clean);
@@ -546,7 +570,16 @@ fn lower_inner(
         if s.fill.is_none() && s.stroke.is_none() {
             continue;
         }
-        let stroke = s.stroke.map(hex).unwrap_or_else(|| "transparent".into());
+        let stroke = s
+            .stroke
+            .map(|rgb| {
+                if is_near_black(rgb) && !has_opaque_fill_behind(ir, s.bbox, s.order) {
+                    "auto".into()
+                } else {
+                    hex(rgb)
+                }
+            })
+            .unwrap_or_else(|| "transparent".into());
         let fill = s.fill.map(hex).unwrap_or_else(|| "transparent".into());
         let stroke_width = if s.stroke.is_some() { (s.stroke_width as f32 * scale).clamp(0.5, 100.0) } else { 0.0 };
         let kind_str = match s.kind {

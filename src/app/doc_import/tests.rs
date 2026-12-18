@@ -1365,3 +1365,100 @@ fn probe_bytes_and_doc_import_begin_bytes_convert_without_disk_file() {
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&asset_dir);
 }
+
+#[test]
+fn doc_import_apply_adapts_elements_to_active_dark_theme_while_preserving_opaque_backdrops() {
+    let root = temp_dir("real-dark-apply");
+    let asset_dir = temp_dir("real-dark-apply-assets");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&asset_dir).unwrap();
+
+    let mut s = real_backend_state(root.clone(), asset_dir.clone(), |root| {
+        crate::app::doc_import::backend::RealBackend::at(root)
+    });
+    s.dark.set(true);
+
+    let excalidraw = br##"{
+        "type": "excalidraw/clipboard",
+        "elements": [
+            {
+                "id": "bg",
+                "type": "rectangle",
+                "x": 0,
+                "y": 0,
+                "width": 500,
+                "height": 300,
+                "angle": 0,
+                "strokeColor": "transparent",
+                "backgroundColor": "#ffffff",
+                "strokeWidth": 0,
+                "opacity": 100
+            },
+            {
+                "id": "on-bg",
+                "type": "text",
+                "x": 40,
+                "y": 40,
+                "width": 200,
+                "height": 30,
+                "angle": 0,
+                "text": "On White",
+                "fontSize": 20,
+                "strokeColor": "#111111",
+                "backgroundColor": "transparent",
+                "strokeWidth": 0,
+                "opacity": 100
+            },
+            {
+                "id": "unbacked",
+                "type": "text",
+                "x": 700,
+                "y": 40,
+                "width": 200,
+                "height": 30,
+                "angle": 0,
+                "text": "Unbacked",
+                "fontSize": 20,
+                "strokeColor": "#111111",
+                "backgroundColor": "transparent",
+                "strokeWidth": 0,
+                "opacity": 100
+            }
+        ],
+        "files": {}
+    }"##;
+
+    s.doc_import_begin_bytes(
+        "Pasted Excalidraw".into(),
+        super::bridge::SourceFormat::Excalidraw,
+        excalidraw.to_vec(),
+    );
+    s.doc_import.settle();
+    assert_eq!(s.doc_import.phase, Phase::Select);
+    s.doc_import_convert();
+    s.doc_import.settle();
+    assert_eq!(s.doc_import.phase, Phase::Review);
+    assert!(s.doc_import_apply());
+
+    let on_bg = s
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.label.as_deref() == Some("On White"))
+        .expect("text on white rect");
+    assert_eq!(on_bg.style.text_color.as_deref(), Some("#111111"));
+
+    let adapted = s
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.label.as_deref() == Some("Unbacked"))
+        .expect("unbacked text");
+    assert_eq!(adapted.style.stroke, "auto");
+    assert_eq!(adapted.style.text_color, None);
+
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&asset_dir);
+}

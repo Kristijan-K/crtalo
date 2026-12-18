@@ -522,11 +522,10 @@ fn fixture_workbook_basic_converts_to_named_sections_tables_and_standalone_chart
 
     let summary = &out.sheets[0];
     assert!(!summary.empty);
-    // The section has its locked background and heading first, and membership covers all elements.
-    assert_eq!(summary.elements[0].kind, "rect");
-    assert!(summary.elements[0].locked);
-    assert_eq!(summary.elements[1].kind, "text");
-    assert_eq!(summary.elements[1].label.as_deref(), Some("Summary"));
+    // The section has its heading first (no opaque white backdrop), and membership covers all elements.
+    assert_eq!(summary.elements[0].kind, "text");
+    assert_eq!(summary.elements[0].label.as_deref(), Some("Summary"));
+    assert!(!summary.elements.iter().any(|e| e.kind == "rect" && e.locked));
     assert_eq!(summary.members.len(), summary.elements.len());
     assert!(
         summary
@@ -601,13 +600,13 @@ fn fixture_workbook_basic_converts_to_named_sections_tables_and_standalone_chart
     );
     assert!(crate::chart::check(source).is_ok());
 
-    // Empty sheet: heading and background only, still a named section.
+    // Empty sheet: heading only, still a named section.
     let empty = &out.sheets[1];
     assert!(empty.empty);
-    assert_eq!(empty.elements.len(), 2);
+    assert_eq!(empty.elements.len(), 1);
     assert!(empty.tiles.is_empty());
     assert!(empty.charts.is_empty());
-    assert_eq!(empty.elements[1].label.as_deref(), Some("Empty"));
+    assert_eq!(empty.elements[0].label.as_deref(), Some("Empty"));
 
     // Tables: hidden column C is omitted with its count; structured table header is repeated; the
     // narrow column is data.
@@ -1139,4 +1138,49 @@ fn convert_refuses_non_xlsx_bytes_and_macro_packages() {
         validate_xlsx_package(&macro_src).unwrap_err().code,
         "unsupported_active_content"
     );
+}
+
+#[test]
+fn xlsx_import_uses_theme_native_elements_and_is_legible_on_dark_theme() {
+    let bytes = fixture("workbook-basic.xlsx");
+    let out = convert(&bytes, &Selection::default()).unwrap();
+    let summary = &out.sheets[0];
+
+    // No opaque white sheet backdrop rect.
+    assert!(!summary.elements.iter().any(|e| e.kind == "rect" && e.locked));
+    for e in &summary.elements {
+        match e.kind.as_str() {
+            "text" => {
+                assert_eq!(e.style.stroke, "auto");
+                assert_eq!(e.style.text_color, None);
+            }
+            "table" => {
+                assert_eq!(e.style.stroke, "auto");
+                assert_eq!(e.style.fill, "auto");
+                assert_eq!(e.style.text_color, None);
+            }
+            "chart" => {
+                assert_eq!(e.style.stroke, "auto");
+                assert_eq!(e.style.fill, "transparent");
+            }
+            _ => {}
+        }
+    }
+
+    let dark = crate::render::Theme::on_paper(None, true);
+    let mut adapted = summary.elements.clone();
+    crate::contrast::adapt_imported_elements(&mut adapted, &dark);
+    for t in adapted.iter().filter(|e| e.kind == "table") {
+        let header = dark.table_header(t);
+        let body_ink = dark.table_cell_text(t, false, header);
+        let head_ink = dark.table_cell_text(t, true, header);
+        assert!(crate::render::Theme::contrast_ratio(body_ink, dark.panel) >= 4.5);
+        assert!(
+            crate::render::Theme::contrast_ratio(
+                head_ink,
+                crate::render::Theme::composite_over(header, dark.panel)
+            ) >= 4.5
+        );
+        assert_eq!(dark.table_rule(t), dark.border);
+    }
 }

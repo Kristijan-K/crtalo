@@ -754,7 +754,11 @@ fn apply_visio_style(el: &mut crate::scene::Element, shape: &RawShape) {
         if section.get("LinePattern").is_some_and(|v| v == "0") {
             el.style.stroke = "transparent".into();
         } else if let Some(c) = section.get("LineColor").and_then(|v| build::colour(v)) {
-            el.style.stroke = c;
+            if el.style.fill == "transparent" && c.eq_ignore_ascii_case("#000000") {
+                el.style.stroke = "auto".into();
+            } else {
+                el.style.stroke = c;
+            }
         }
         if let Some(w) = section
             .get("LineWeight")
@@ -776,7 +780,11 @@ fn apply_visio_style(el: &mut crate::scene::Element, shape: &RawShape) {
     }
     if let Some(section) = shape.sections.get("Character") {
         if let Some(c) = section.get("Color").and_then(|v| build::colour(v)) {
-            el.style.text_color = Some(c);
+            if el.style.fill == "transparent" && c.eq_ignore_ascii_case("#000000") {
+                el.style.text_color = None;
+            } else {
+                el.style.text_color = Some(c);
+            }
         }
         if let Some(size) = section
             .get("Size")

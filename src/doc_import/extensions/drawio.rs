@@ -833,10 +833,15 @@ fn resolve_vertex_colors(s: &HashMap<String, String>) -> (String, String) {
         .unwrap_or_else(|| {
             if default_transparent {
                 "transparent".into()
+            } else if fill == "transparent" {
+                "auto".into()
             } else {
                 "#000000".into()
             }
         });
+    if fill == "transparent" && stroke.eq_ignore_ascii_case("#000000") {
+        stroke = "auto".into();
+    }
     if num(s, "strokeOpacity").is_some_and(|o| o <= 0.0)
         || num(s, "strokeWidth").is_some_and(|w| w <= 0.0)
     {
@@ -928,7 +933,11 @@ fn apply_text_style(e: &mut crate::scene::Element, raw: &Raw, label: Option<Stri
         .and_then(|v| build::colour(v))
         .or(html.color)
     {
-        e.style.text_color = Some(color);
+        if e.style.fill == "transparent" && color.eq_ignore_ascii_case("#000000") {
+            e.style.text_color = None;
+        } else {
+            e.style.text_color = Some(color);
+        }
     }
     e.style.align = match s.get("align").map(String::as_str) {
         Some("left") => Some(Align::Left),
@@ -1672,10 +1681,15 @@ fn classify_ellipse_stencil(op: &StencilOp) -> bool {
 
 fn apply_edge_style(e: &mut crate::scene::Element, raw: &Raw) {
     let s = &raw.style;
-    e.style.stroke = s
+    let raw_stroke = s
         .get("strokeColor")
         .and_then(|v| build::colour(v))
         .unwrap_or_else(|| "auto".into());
+    e.style.stroke = if raw_stroke.eq_ignore_ascii_case("#000000") {
+        "auto".into()
+    } else {
+        raw_stroke
+    };
     if let Some(w) = num(s, "strokeWidth") {
         e.style.stroke_width = w.clamp(0.0, 100.0);
     }

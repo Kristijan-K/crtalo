@@ -503,12 +503,13 @@ pub(super) fn lower_slide<S: PartSource>(
                     row_ids: Vec::new(),
                 });
                 element.style = Style {
-                    stroke: "#000000".into(),
-                    fill: "#ffffff".into(),
+                    stroke: "auto".into(),
+                    fill: "auto".into(),
                     stroke_width: 1.0,
                     corner_radius: 0.0,
                     opacity: 1.0,
                     fill_style: FillStyle::Solid,
+                    text_color: None,
                     ..Style::default()
                 };
                 element.group = group;

@@ -42,9 +42,6 @@ const CELL_PAD: f32 = 12.0;
 const CELL_MAX: f32 = 280.0;
 const MIN_COL: f32 = 44.0;
 const MIN_TABLE: f32 = 120.0;
-const INK: &str = "#212529";
-const RULE: &str = "#adb5bd";
-const PAPER: &str = "#ffffff";
 /// Labels are capped at the document's 50,000-byte limit.
 const LABEL_BYTES: usize = 50_000;
 
@@ -608,8 +605,8 @@ impl Builder<'_> {
             ..Element::default()
         };
         element.style = Style {
-            stroke: RULE.into(),
-            fill: PAPER.into(),
+            stroke: "auto".into(),
+            fill: "transparent".into(),
             ..Style::default()
         };
         self.items.push(Item {
@@ -793,23 +790,6 @@ impl Builder<'_> {
         let height = bottom + PAD;
 
         let mut elements = Vec::new();
-        let bg_id = self.ids.next_id();
-        elements.push(Element {
-            id: bg_id,
-            kind: "rect".into(),
-            w: width,
-            h: height,
-            locked: true,
-            author: Some(Author::Import),
-            style: Style {
-                fill: PAPER.into(),
-                stroke: "#ced4da".into(),
-                stroke_width: 1.0,
-                corner_radius: 0.0,
-                ..Style::default()
-            },
-            ..Element::default()
-        });
         let heading_id = self.ids.next_id();
         elements.push(text_element(
             heading_id, PAD, PAD, &name, HEADING_PT, heading_w, HEADING_H,
@@ -1048,12 +1028,12 @@ fn text_element(id: String, x: f32, y: f32, text: &str, size: f32, w: f32, h: f3
         ..Element::default()
     };
     e.style = Style {
-        stroke: INK.into(),
+        stroke: "auto".into(),
         fill: "transparent".into(),
         stroke_width: 0.0,
         font_size: Some(size),
         align: Some(Align::Left),
-        text_color: Some(INK.into()),
+        text_color: None,
         ..Style::default()
     };
     e
@@ -1084,11 +1064,11 @@ fn table_element(
         row_ids: Vec::new(),
     });
     e.style = Style {
-        stroke: RULE.into(),
-        fill: PAPER.into(),
+        stroke: "auto".into(),
+        fill: "auto".into(),
         font_size: Some(CELL_PT),
         align: Some(Align::Left),
-        text_color: Some(INK.into()),
+        text_color: None,
         ..Style::default()
     };
     e

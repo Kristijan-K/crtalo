@@ -468,3 +468,33 @@ fn fixture_path_exists_at_expected_sibling() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/smart_import/deck-basic.pptx");
     assert!(path.is_file(), "{}", path.display());
 }
+
+#[test]
+fn pptx_tables_are_theme_native_while_white_slide_text_stays_dark_on_dark_theme() {
+    let bytes = fixture("deck-basic.pptx");
+    let temp = TempAssets::new();
+    let dark = crate::render::Theme::on_paper(None, true);
+
+    let mut slide1 = convert_slide(&bytes, 1, &ConvertOptions::default(), &temp.assets).unwrap();
+    crate::contrast::adapt_imported_elements(&mut slide1.elements, &dark);
+    let bg = slide1.elements.iter().find(|e| e.kind == "rect" && e.locked).expect("slide bg");
+    assert_eq!(bg.style.fill, "#ffffff");
+    let title = slide1
+        .elements
+        .iter()
+        .find(|e| e.label.as_deref() == Some("Quarterly Review"))
+        .expect("title");
+    assert_eq!(title.style.text_color.as_deref(), Some("#000000"));
+
+    let mut slide4 = convert_slide(&bytes, 4, &ConvertOptions::default(), &temp.assets).unwrap();
+    let table_el = slide4.elements.iter().find(|e| e.kind == "table").expect("table");
+    assert_eq!(table_el.style.stroke, "auto");
+    assert_eq!(table_el.style.fill, "auto");
+    assert_eq!(table_el.style.text_color, None);
+
+    crate::contrast::adapt_imported_elements(&mut slide4.elements, &dark);
+    let table_after = slide4.elements.iter().find(|e| e.kind == "table").unwrap();
+    let header = dark.table_header(table_after);
+    let body_ink = dark.table_cell_text(table_after, false, header);
+    assert!(crate::render::Theme::contrast_ratio(body_ink, dark.panel) >= 4.5);
+}
