@@ -424,6 +424,15 @@ fn built_in(tutorial_id: &str) -> Document {
         "first-five-minutes" => first_five_minutes(tutorial_id),
         "open-save-start" => open_save_start(tutorial_id),
         "themes" => themes(tutorial_id),
+        "templates" => templates(tutorial_id),
+        "merge" => merge(tutorial_id),
+        "conflict-compare" => conflict_compare(tutorial_id),
+        "paste-as" => paste_as(tutorial_id),
+        "palette" => palette(tutorial_id),
+        "find-replace" => find_replace(tutorial_id),
+        "quality-inspector" => quality_inspector(tutorial_id),
+        "auto-layout" => auto_layout(tutorial_id),
+        "boolean" => boolean(tutorial_id),
         "pen-brushes-hands" => pen_brushes(tutorial_id),
         "highlighter" => highlighter(tutorial_id),
         "eraser-eyedropper" => eraser(tutorial_id),
@@ -448,6 +457,7 @@ fn built_in(tutorial_id: &str) -> Document {
         "markdown-notes" => markdown_notes(tutorial_id),
         "paste-anything" => paste_anything(tutorial_id),
         "smart-import" => smart_import(tutorial_id),
+        "import-ai-redraw" => import_ai_redraw(tutorial_id),
         "paste-diagrams" => paste_diagrams(tutorial_id),
         "file-content" => file_content(tutorial_id),
         "import-images" => import_images(tutorial_id),
@@ -466,6 +476,7 @@ fn built_in(tutorial_id: &str) -> Document {
         "region-ai" => region_ai(tutorial_id),
         "ai-tidy" => ai_tidy(tutorial_id),
         "make-a-style" => make_a_style(tutorial_id),
+        "default-style" => default_style(tutorial_id),
         "replay-drawing" => replay_drawing(tutorial_id),
         "present" => present(tutorial_id),
         "frames-scenes" => frames_scenes(tutorial_id),
@@ -476,6 +487,8 @@ fn built_in(tutorial_id: &str) -> Document {
         "history-versions" => history_versions(tutorial_id),
         "autosave-recovery" => autosave_recovery(tutorial_id),
         "live-share" => live_share(tutorial_id),
+        "persistent-share" => persistent_share(tutorial_id),
+        "live-connections" => live_connections(tutorial_id),
         "chat-mcp" => chat_mcp(tutorial_id),
         "live-window" => live_window(tutorial_id),
         "workspace-leases" => workspace_leases(tutorial_id),
@@ -494,53 +507,19 @@ fn built_in(tutorial_id: &str) -> Document {
 // One builder per group of features.
 
 fn first_five_minutes(id: &str) -> Document {
+    // The very first card is deliberately text-only: it teaches the keyboard before any tool,
+    // so its demo is a short typed cheat sheet rather than a drawing.
     let mut d = base("First five minutes");
-    text(
-        &mut d,
-        &id_of(id, "hint"),
-        40.0,
-        64.0,
-        560.0,
-        "Draw, pan, undo — and find every shortcut.",
-        15.0,
-    );
-    boxed(
-        &mut d,
-        &id_of(id, "card"),
-        56.0,
-        118.0,
-        520.0,
-        236.0,
-        "#f8f9fa",
-        "#ced4da",
-        "",
-    );
-    flourish(&mut d, &id_of(id, "mark"), 92.0, 232.0, 300.0);
-    arrow(
-        &mut d,
-        &id_of(id, "undo"),
-        [404.0, 196.0],
-        [340.0, 164.0],
-        Arrowhead::Arrow,
-    );
-    text(
-        &mut d,
-        &id_of(id, "undo-label"),
-        408.0,
-        178.0,
-        120.0,
-        "Ctrl+Z",
-        14.0,
-    );
-    text(
-        &mut d,
-        &id_of(id, "key"),
-        92.0,
-        288.0,
-        300.0,
-        "Press P, then drag to draw",
-        14.0,
-    );
+    for (key, y, label, size) in [
+        ("draw", 92.0, "P  ·  draw a mark", 18.0),
+        ("pan", 136.0, "Space + drag  ·  pan", 18.0),
+        ("zoom", 180.0, "Ctrl + scroll  ·  zoom", 18.0),
+        ("undo", 224.0, "Ctrl + Z  ·  undo any edit", 18.0),
+        ("shortcuts", 268.0, "?  ·  every shortcut", 18.0),
+        ("present", 312.0, "F5  ·  present the drawing", 18.0),
+    ] {
+        text(&mut d, &id_of(id, key), 80.0, y, 480.0, label, size);
+    }
     d
 }
 
@@ -3172,6 +3151,1331 @@ fn components_reusable(id: &str) -> Document {
     d
 }
 
+fn templates(id: &str) -> Document {
+    let mut d = base("Templates & boards");
+    frame(
+        &mut d,
+        &id_of(id, "board"),
+        46.0,
+        86.0,
+        236.0,
+        224.0,
+        "Template board",
+    );
+    for (key, y, fill, stroke, label) in [
+        ("header", 126.0, "#e7f5ff", "#1971c2", "Header"),
+        ("steps", 180.0, "#fff3bf", "#f08c00", "Steps"),
+        ("footer", 234.0, "#d3f9d8", "#2b8a3e", "Footer"),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, &format!("part-{key}")),
+            66.0,
+            y,
+            196.0,
+            40.0,
+            fill,
+            stroke,
+            label,
+        );
+    }
+    text(
+        &mut d,
+        &id_of(id, "save"),
+        62.0,
+        280.0,
+        210.0,
+        "Save template · Ctrl+S",
+        12.5,
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "to-new"),
+        [282.0, 168.0],
+        [344.0, 134.0],
+        Arrowhead::Arrow,
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "to-paste"),
+        [282.0, 214.0],
+        [344.0, 238.0],
+        Arrowhead::Arrow,
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "new"),
+        352.0,
+        96.0,
+        238.0,
+        74.0,
+        "#e7f5ff",
+        "#1971c2",
+        "Enter · New drawing",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "paste"),
+        352.0,
+        196.0,
+        232.0,
+        74.0,
+        "#d3f9d8",
+        "#2b8a3e",
+        "Alt+I · Paste fresh copies",
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        46.0,
+        340.0,
+        550.0,
+        "Shift+Tab once Styles, twice Templates · no built-in templates",
+        13.0,
+    );
+    d
+}
+
+fn merge(id: &str) -> Document {
+    let mut d = base("Merge drawings");
+    frame(&mut d, &id_of(id, "ours"), 42.0, 86.0, 214.0, 166.0, "Ours");
+    for (key, y, label) in [("intro", 136.0, "Intro"), ("plan", 188.0, "Plan")] {
+        boxed(
+            &mut d,
+            &id_of(id, &format!("ours-{key}")),
+            62.0,
+            y,
+            174.0,
+            38.0,
+            "#e7f5ff",
+            "#1971c2",
+            label,
+        );
+    }
+    frame(
+        &mut d,
+        &id_of(id, "theirs"),
+        384.0,
+        86.0,
+        214.0,
+        166.0,
+        "Theirs",
+    );
+    for (key, y, label) in [("intro", 136.0, "Intro"), ("plan", 188.0, "Plan + chart")] {
+        boxed(
+            &mut d,
+            &id_of(id, &format!("theirs-{key}")),
+            404.0,
+            y,
+            174.0,
+            38.0,
+            "#fff3bf",
+            "#f08c00",
+            label,
+        );
+    }
+    diamond(
+        &mut d,
+        &id_of(id, "merge"),
+        284.0,
+        134.0,
+        72.0,
+        58.0,
+        "Merge",
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "from-ours"),
+        [256.0, 163.0],
+        [284.0, 163.0],
+        Arrowhead::Arrow,
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "from-theirs"),
+        [356.0, 163.0],
+        [384.0, 163.0],
+        Arrowhead::Arrow,
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "result"),
+        186.0,
+        282.0,
+        268.0,
+        46.0,
+        "#d3f9d8",
+        "#2b8a3e",
+        "Merged · Apply once",
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "to-result"),
+        [320.0, 194.0],
+        [320.0, 282.0],
+        Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        60.0,
+        348.0,
+        520.0,
+        "One review, one undo · copies merge back three-way",
+        13.0,
+    );
+    d
+}
+
+fn conflict_compare(id: &str) -> Document {
+    let mut d = base("Resolve conflicts & compare");
+    frame(
+        &mut d,
+        &id_of(id, "box"),
+        44.0,
+        84.0,
+        552.0,
+        178.0,
+        "Conflict · 1",
+    );
+    if let Some(box_el) = d.elements.last_mut() {
+        box_el.style.stroke = "#e8590c".into();
+        box_el.style.fill = "#fff4e6".into();
+    }
+    for (key, x, fill, stroke, label) in [
+        ("base", 64.0, "#f8f9fa", "#adb5bd", "Base"),
+        ("ours", 236.0, "#e7f5ff", "#1971c2", "Ours"),
+        ("theirs", 408.0, "#fff3bf", "#f08c00", "Theirs"),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, key),
+            x,
+            124.0,
+            152.0,
+            78.0,
+            fill,
+            stroke,
+            label,
+        );
+    }
+    for (key, x, w, fill, stroke, label) in [
+        ("choose-ours", 64.0, 112.0, "#f8f9fa", "#adb5bd", "Ours"),
+        (
+            "choose-theirs",
+            186.0,
+            112.0,
+            "#f8f9fa",
+            "#adb5bd",
+            "Theirs",
+        ),
+        ("choose-both", 308.0, 112.0, "#f8f9fa", "#adb5bd", "Both"),
+        ("compare", 430.0, 140.0, "#ffd8a8", "#e8590c", "Compare"),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, key),
+            x,
+            218.0,
+            w,
+            30.0,
+            fill,
+            stroke,
+            label,
+        );
+    }
+    for (key, y, label) in [
+        (
+            "hint-1",
+            280.0,
+            "Compare shows base, ours and theirs at one scale.",
+        ),
+        (
+            "hint-2",
+            308.0,
+            "Apply merge is one undo; unresolved boxes keep yours.",
+        ),
+        (
+            "hint-3",
+            336.0,
+            "File → Compare with… is the same review, read-only.",
+        ),
+    ] {
+        text(&mut d, &id_of(id, key), 60.0, y, 540.0, label, 13.0);
+    }
+    d
+}
+
+fn paste_as(id: &str) -> Document {
+    let mut d = base("Paste as…");
+    frame(
+        &mut d,
+        &id_of(id, "clipboard"),
+        44.0,
+        86.0,
+        210.0,
+        214.0,
+        "Clipboard",
+    );
+    for (key, y, fill, stroke, label) in [
+        ("table", 126.0, "#d3f9d8", "#2b8a3e", "Table · available"),
+        (
+            "picture",
+            174.0,
+            "#d3f9d8",
+            "#2b8a3e",
+            "Picture · available",
+        ),
+        (
+            "text",
+            222.0,
+            "#f1f3f5",
+            "#adb5bd",
+            "Text · not on clipboard",
+        ),
+        (
+            "code",
+            270.0,
+            "#f1f3f5",
+            "#adb5bd",
+            "Code · not on clipboard",
+        ),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, &format!("row-{key}")),
+            60.0,
+            y,
+            178.0,
+            36.0,
+            fill,
+            stroke,
+            label,
+        );
+    }
+    arrow(
+        &mut d,
+        &id_of(id, "paste"),
+        [256.0, 192.0],
+        [334.0, 192.0],
+        Arrowhead::Arrow,
+    );
+    frame(
+        &mut d,
+        &id_of(id, "drawing"),
+        336.0,
+        86.0,
+        252.0,
+        214.0,
+        "Drawing",
+    );
+    for (key, x, y, label) in [
+        ("a1", 364.0, 130.0, "A1"),
+        ("b1", 460.0, 130.0, "B1"),
+        ("a2", 364.0, 188.0, "A2"),
+        ("b2", 460.0, 188.0, "B2"),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, &format!("cell-{key}")),
+            x,
+            y,
+            88.0,
+            46.0,
+            "#e7f5ff",
+            "#1971c2",
+            label,
+        );
+    }
+    text(
+        &mut d,
+        &id_of(id, "hint-1"),
+        56.0,
+        322.0,
+        540.0,
+        "Only readings the clipboard really offers are enabled; disabled rows say why.",
+        13.0,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-2"),
+        56.0,
+        350.0,
+        540.0,
+        "A copied Office or web table uses its HTML; right-click or the palette opens it.",
+        13.0,
+    );
+    d
+}
+
+fn palette(id: &str) -> Document {
+    let mut d = base("Command palette");
+    frame(
+        &mut d,
+        &id_of(id, "panel"),
+        54.0,
+        84.0,
+        532.0,
+        238.0,
+        "Command palette",
+    );
+    ui_input(
+        &mut d,
+        &id_of(id, "search"),
+        76.0,
+        112.0,
+        488.0,
+        34.0,
+        "Type a command…",
+    );
+    for (key, x, w, fill, stroke, label) in [
+        ("commands", 76.0, 118.0, "#e7f5ff", "#1971c2", "Commands"),
+        ("find", 202.0, 132.0, "#f8f9fa", "#adb5bd", "Find & replace"),
+        ("templates", 342.0, 108.0, "#f8f9fa", "#adb5bd", "Templates"),
+        ("styles", 458.0, 106.0, "#e5dbff", "#6741d9", "Styles"),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, &format!("tab-{key}")),
+            x,
+            158.0,
+            w,
+            30.0,
+            fill,
+            stroke,
+            label,
+        );
+    }
+    for (key, y, fill, stroke, label) in [
+        (
+            "row-merge",
+            198.0,
+            "#e7f5ff",
+            "#1971c2",
+            "Merge drawing…   compose · combine · add drawing",
+        ),
+        (
+            "row-export",
+            230.0,
+            "#f8f9fa",
+            "#adb5bd",
+            "Export…   Ctrl+Shift+E",
+        ),
+        (
+            "row-disabled",
+            262.0,
+            "#f8f9fa",
+            "#adb5bd",
+            "Nothing to undo   greyed with its reason",
+        ),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, key),
+            76.0,
+            y,
+            488.0,
+            26.0,
+            fill,
+            stroke,
+            label,
+        );
+    }
+    text(
+        &mut d,
+        &id_of(id, "hint-1"),
+        56.0,
+        336.0,
+        535.0,
+        "Shift+Tab once Styles · twice Templates · Enter runs or explains why not",
+        13.0,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-2"),
+        56.0,
+        362.0,
+        535.0,
+        "Ctrl+F opens Find & replace · blank canvas offers quick starts",
+        12.5,
+    );
+    d
+}
+
+fn find_replace(id: &str) -> Document {
+    let mut d = base("Find & replace text");
+    frame(
+        &mut d,
+        &id_of(id, "panel"),
+        44.0,
+        84.0,
+        552.0,
+        226.0,
+        "Find & replace",
+    );
+    ui_input(
+        &mut d,
+        &id_of(id, "find"),
+        64.0,
+        112.0,
+        250.0,
+        36.0,
+        "Find   Dashboard",
+    );
+    ui_input(
+        &mut d,
+        &id_of(id, "replace"),
+        330.0,
+        112.0,
+        250.0,
+        36.0,
+        "Replace   Overview",
+    );
+    text(
+        &mut d,
+        &id_of(id, "counts"),
+        64.0,
+        160.0,
+        510.0,
+        "3 hits · Enter jumps · Shift+Enter previous",
+        12.5,
+    );
+    for (key, y, fill, stroke, label) in [
+        (
+            "hit-1",
+            188.0,
+            "#e7f5ff",
+            "#1971c2",
+            "1   Title: Travel dashboard",
+        ),
+        (
+            "hit-2",
+            224.0,
+            "#f8f9fa",
+            "#adb5bd",
+            "2   Notes: the dashboard is ready",
+        ),
+        (
+            "hit-3",
+            260.0,
+            "#f8f9fa",
+            "#adb5bd",
+            "3   Sidebar: Dashboard",
+        ),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, key),
+            64.0,
+            y,
+            510.0,
+            30.0,
+            fill,
+            stroke,
+            label,
+        );
+    }
+    text(
+        &mut d,
+        &id_of(id, "hint-1"),
+        56.0,
+        326.0,
+        540.0,
+        "Replace all is one undo; locked and AI-claimed hits are listed but skipped.",
+        13.0,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-2"),
+        56.0,
+        352.0,
+        540.0,
+        "Case and whole-word narrow matches; scopes: All, Selection, Visible, Region.",
+        12.5,
+    );
+    d
+}
+
+fn quality_inspector(id: &str) -> Document {
+    let mut d = base("Check drawing quality");
+    frame(
+        &mut d,
+        &id_of(id, "canvas"),
+        44.0,
+        84.0,
+        322.0,
+        236.0,
+        "Canvas",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "clipped"),
+        66.0,
+        124.0,
+        152.0,
+        44.0,
+        "#fff3bf",
+        "#f08c00",
+        "Title that clips",
+    );
+    diamond(&mut d, &id_of(id, "warn"), 266.0, 124.0, 72.0, 54.0, "!");
+    boxed(
+        &mut d,
+        &id_of(id, "a"),
+        78.0,
+        186.0,
+        140.0,
+        64.0,
+        "#e7f5ff",
+        "#1971c2",
+        "Box A",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "b"),
+        196.0,
+        226.0,
+        138.0,
+        66.0,
+        "#ffe3e3",
+        "#e03131",
+        "Box B",
+    );
+    frame(
+        &mut d,
+        &id_of(id, "panel"),
+        384.0,
+        84.0,
+        212.0,
+        236.0,
+        "Inspect · 2",
+    );
+    for (key, y, label) in [
+        ("f1", 126.0, "Blocking · Text clipped"),
+        ("f2", 158.0, "Warning · Overlap"),
+        ("f3", 190.0, "Warning · Low contrast"),
+        ("f4", 222.0, "Note · Spacing tight"),
+    ] {
+        text(&mut d, &id_of(id, key), 402.0, y, 178.0, label, 12.5);
+    }
+    boxed(
+        &mut d,
+        &id_of(id, "apply"),
+        402.0,
+        258.0,
+        176.0,
+        32.0,
+        "#e7f5ff",
+        "#1971c2",
+        "Apply fix…",
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-1"),
+        56.0,
+        332.0,
+        540.0,
+        "Alt+I opens · Alt+J/K walk findings · nothing changes until Confirm apply.",
+        13.0,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-2"),
+        56.0,
+        358.0,
+        540.0,
+        "Deterministic checks; Apply fix previews first, Ask AI to fix stays scoped.",
+        12.5,
+    );
+    d
+}
+
+fn auto_layout(id: &str) -> Document {
+    let mut d = base("Auto-layout diagrams");
+    frame(
+        &mut d,
+        &id_of(id, "before"),
+        38.0,
+        84.0,
+        214.0,
+        224.0,
+        "Before",
+    );
+    for (key, x, y, label) in [
+        ("b-plan", 54.0, 124.0, "Plan"),
+        ("b-design", 140.0, 158.0, "Design"),
+        ("b-build", 68.0, 216.0, "Build"),
+        ("b-ship", 146.0, 252.0, "Ship"),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, key),
+            x,
+            y,
+            80.0,
+            34.0,
+            "#f1f3f5",
+            "#adb5bd",
+            label,
+        );
+    }
+    arrow(
+        &mut d,
+        &id_of(id, "go"),
+        [258.0, 196.0],
+        [338.0, 196.0],
+        Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "preview"),
+        258.0,
+        152.0,
+        84.0,
+        "Preview",
+        12.5,
+    );
+    text(
+        &mut d,
+        &id_of(id, "apply"),
+        264.0,
+        206.0,
+        70.0,
+        "Apply",
+        12.5,
+    );
+    frame(
+        &mut d,
+        &id_of(id, "after"),
+        342.0,
+        84.0,
+        254.0,
+        224.0,
+        "After · flow",
+    );
+    for (key, x, y, fill, stroke, label) in [
+        ("a-plan", 362.0, 124.0, "#e7f5ff", "#1971c2", "Plan"),
+        ("a-design", 486.0, 124.0, "#e7f5ff", "#1971c2", "Design"),
+        ("a-build", 362.0, 214.0, "#d3f9d8", "#2b8a3e", "Build"),
+        ("a-ship", 486.0, 214.0, "#d3f9d8", "#2b8a3e", "Ship"),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, key),
+            x,
+            y,
+            84.0,
+            34.0,
+            fill,
+            stroke,
+            label,
+        );
+    }
+    for (key, from, to) in [
+        ("e1", [446.0, 141.0], [486.0, 141.0]),
+        ("e2", [404.0, 158.0], [404.0, 214.0]),
+        ("e3", [528.0, 158.0], [528.0, 214.0]),
+        ("e4", [446.0, 231.0], [486.0, 231.0]),
+    ] {
+        arrow(&mut d, &id_of(id, key), from, to, Arrowhead::Arrow);
+    }
+    text(
+        &mut d,
+        &id_of(id, "hint-1"),
+        44.0,
+        324.0,
+        552.0,
+        "Alt+Shift+L · flow, graph, tree, mindmap, radial, swimlane, erd, sequence, grid, masonry",
+        12.0,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-2"),
+        44.0,
+        350.0,
+        552.0,
+        "Deterministic, keeps bindings; Apply is one undo; Alt+Shift+R reroutes only.",
+        12.5,
+    );
+    d
+}
+
+fn boolean(id: &str) -> Document {
+    let mut d = base("Boolean shapes");
+    ellipse(
+        &mut d,
+        &id_of(id, "circle"),
+        62.0,
+        126.0,
+        144.0,
+        112.0,
+        "#e7f5ff",
+        "#1971c2",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "rect"),
+        136.0,
+        156.0,
+        126.0,
+        96.0,
+        "#fff3bf",
+        "#f08c00",
+        "",
+    );
+    text(
+        &mut d,
+        &id_of(id, "subject"),
+        62.0,
+        250.0,
+        200.0,
+        "A + B · first selected is subject",
+        12.5,
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "combine"),
+        [282.0, 190.0],
+        [350.0, 190.0],
+        Arrowhead::Arrow,
+    );
+    text(&mut d, &id_of(id, "op"), 284.0, 154.0, 100.0, "Union", 13.5);
+    let mut outline = Vec::new();
+    let center = [410.0_f32, 182.0_f32];
+    let (rx, ry) = (44.0_f32, 56.0_f32);
+    // The union of the circle and rectangle: follow the circle arc outside the rectangle,
+    // then the rectangle's three exposed corners, closing back at the top intersection.
+    let start = -0.48_f32;
+    let end = -4.74_f32;
+    for step in 0..=28 {
+        let t = step as f32 / 28.0;
+        let angle = start + (end - start) * t;
+        outline.push([center[0] + rx * angle.cos(), center[1] + ry * angle.sin()]);
+    }
+    for point in [
+        [410.0, 238.0],
+        [410.0, 252.0],
+        [516.0, 252.0],
+        [516.0, 156.0],
+    ] {
+        outline.push(point);
+    }
+    outline.push(outline[0]);
+    stroke(
+        &mut d,
+        &id_of(id, "result"),
+        &outline,
+        Brush::Ink,
+        "#2b8a3e",
+        2.5,
+    );
+    if let Some(result) = d.elements.last_mut() {
+        result.style.fill = "#d3f9d8".into();
+    }
+    text(
+        &mut d,
+        &id_of(id, "result-label"),
+        432.0,
+        188.0,
+        90.0,
+        "Union",
+        14.0,
+    );
+    text(
+        &mut d,
+        &id_of(id, "result-note"),
+        404.0,
+        260.0,
+        180.0,
+        "Editable closed outline",
+        12.5,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-1"),
+        56.0,
+        298.0,
+        540.0,
+        "Subtract cuts from the first selected shape; one undo restores every operand.",
+        12.5,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-2"),
+        56.0,
+        324.0,
+        540.0,
+        "Results keep the subject's style and label; connectors and pins rebind; holes stay holes.",
+        12.5,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-3"),
+        56.0,
+        350.0,
+        540.0,
+        "Over 64 rings is refused before applying; locked, hidden and open shapes do not count.",
+        12.5,
+    );
+    d
+}
+
+fn default_style(id: &str) -> Document {
+    let mut d = base("Choose the default style");
+    frame(
+        &mut d,
+        &id_of(id, "list"),
+        42.0,
+        84.0,
+        270.0,
+        222.0,
+        "Styles · Shift+Tab once",
+    );
+    for (key, y, fill, stroke, label) in [
+        ("builtin", 124.0, "#f8f9fa", "#adb5bd", "Default · built-in"),
+        ("chosen", 168.0, "#e5dbff", "#6741d9", "Blueprint · default"),
+        (
+            "sketch",
+            212.0,
+            "#f8f9fa",
+            "#adb5bd",
+            "Sketch · needs compile",
+        ),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, key),
+            60.0,
+            y,
+            234.0,
+            36.0,
+            fill,
+            stroke,
+            label,
+        );
+    }
+    text(
+        &mut d,
+        &id_of(id, "keys"),
+        60.0,
+        264.0,
+        238.0,
+        "Alt+S sets default · Alt+D duplicates",
+        12.5,
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "to-ask"),
+        [314.0, 180.0],
+        [352.0, 180.0],
+        Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "alt-s"),
+        314.0,
+        146.0,
+        80.0,
+        "Alt+S",
+        12.5,
+    );
+    frame(
+        &mut d,
+        &id_of(id, "ask"),
+        356.0,
+        84.0,
+        230.0,
+        170.0,
+        "Ask AI",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "picker"),
+        376.0,
+        128.0,
+        190.0,
+        38.0,
+        "#f8f9fa",
+        "#adb5bd",
+        "Style: Blueprint",
+    );
+    text(
+        &mut d,
+        &id_of(id, "note"),
+        376.0,
+        182.0,
+        190.0,
+        "Opens on the default",
+        12.5,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-1"),
+        48.0,
+        326.0,
+        548.0,
+        "Shift+Tab once Styles, twice Templates · agents read the default with crtalo.style().",
+        12.5,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-2"),
+        48.0,
+        352.0,
+        548.0,
+        "Only compiled styles can be default; guidance only, never saved on the drawing.",
+        12.5,
+    );
+    d
+}
+
+fn import_ai_redraw(id: &str) -> Document {
+    let mut d = base("AI redraw an imported slide");
+    frame(
+        &mut d,
+        &id_of(id, "review"),
+        40.0,
+        84.0,
+        244.0,
+        242.0,
+        "Review · Slide 4",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "auto"),
+        58.0,
+        128.0,
+        208.0,
+        62.0,
+        "#f8f9fa",
+        "#1971c2",
+        "Automatic result",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "fallback"),
+        58.0,
+        204.0,
+        208.0,
+        34.0,
+        "#d3f9d8",
+        "#2b8a3e",
+        "Kept as fallback",
+    );
+    text(
+        &mut d,
+        &id_of(id, "preview-label"),
+        58.0,
+        258.0,
+        216.0,
+        "Converted preview",
+        12.5,
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "send"),
+        [288.0, 190.0],
+        [326.0, 190.0],
+        Arrowhead::Arrow,
+    );
+    frame(
+        &mut d,
+        &id_of(id, "redraw"),
+        328.0,
+        84.0,
+        272.0,
+        242.0,
+        "AI redraw",
+    );
+    text(
+        &mut d,
+        &id_of(id, "agent"),
+        346.0,
+        122.0,
+        238.0,
+        "Agent: OpenCode · model",
+        12.5,
+    );
+    for (key, x, w, fill, stroke, label) in [
+        ("original", 346.0, 76.0, "#e7f5ff", "#1971c2", "Original"),
+        ("clean", 428.0, 66.0, "#f8f9fa", "#adb5bd", "Clean"),
+        ("hand", 500.0, 86.0, "#f8f9fa", "#adb5bd", "Hand-drawn"),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, &format!("style-{key}")),
+            x,
+            150.0,
+            w,
+            28.0,
+            fill,
+            stroke,
+            label,
+        );
+    }
+    text(
+        &mut d,
+        &id_of(id, "policies"),
+        346.0,
+        192.0,
+        240.0,
+        "Preserve · Improve · Reuse images",
+        12.5,
+    );
+    text(
+        &mut d,
+        &id_of(id, "instructions"),
+        346.0,
+        220.0,
+        240.0,
+        "Instructions 0 / 8,000",
+        12.5,
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "run"),
+        346.0,
+        250.0,
+        236.0,
+        38.0,
+        "#f3d9fa",
+        "#862e9c",
+        "Run AI redraw for this unit",
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-1"),
+        44.0,
+        338.0,
+        552.0,
+        "Only this unit's sanitized text, objects and approved images are sent.",
+        13.0,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint-2"),
+        44.0,
+        364.0,
+        552.0,
+        "No agent? Automatic import works; failure or cancel keeps the automatic result.",
+        12.5,
+    );
+    d
+}
+
+fn persistent_share(id: &str) -> Document {
+    let mut d = base("Persistent share links");
+    boxed(
+        &mut d,
+        &id_of(id, "drawing"),
+        42.0,
+        102.0,
+        160.0,
+        72.0,
+        "#f8f9fa",
+        "#adb5bd",
+        "Drawing · saved",
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "to-chooser"),
+        [204.0, 138.0],
+        [224.0, 138.0],
+        Arrowhead::Arrow,
+    );
+    frame(
+        &mut d,
+        &id_of(id, "chooser"),
+        226.0,
+        84.0,
+        186.0,
+        140.0,
+        "Share chooser",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "quick"),
+        240.0,
+        118.0,
+        158.0,
+        32.0,
+        "#ffffff",
+        "#adb5bd",
+        "Quick link",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "persistent"),
+        240.0,
+        160.0,
+        158.0,
+        38.0,
+        "#e5dbff",
+        "#6741d9",
+        "Persistent link…",
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "to-link"),
+        [414.0, 154.0],
+        [432.0, 154.0],
+        Arrowhead::Arrow,
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "link"),
+        434.0,
+        102.0,
+        170.0,
+        72.0,
+        "#e5dbff",
+        "#6741d9",
+        "Persistent link",
+    );
+    text(
+        &mut d,
+        &id_of(id, "days"),
+        434.0,
+        180.0,
+        180.0,
+        "1, 7 or 30 days · 30 default",
+        12.0,
+    );
+    database(
+        &mut d,
+        &id_of(id, "service"),
+        434.0,
+        244.0,
+        170.0,
+        60.0,
+        "Crtalo service",
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "to-service"),
+        [519.0, 178.0],
+        [519.0, 244.0],
+        Arrowhead::Arrow,
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "guest"),
+        42.0,
+        240.0,
+        160.0,
+        66.0,
+        "#e7f5ff",
+        "#1971c2",
+        "Guest joins · no window",
+    );
+    arrow(
+        &mut d,
+        &id_of(id, "to-guest"),
+        [434.0, 280.0],
+        [204.0, 280.0],
+        Arrowhead::Arrow,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        42.0,
+        336.0,
+        550.0,
+        "Renew at 3 days · link is a credential · there is no never option",
+        13.0,
+    );
+    d
+}
+
+fn live_connections(id: &str) -> Document {
+    let mut d = base("Manage live connections");
+    frame(
+        &mut d,
+        &id_of(id, "dialog"),
+        44.0,
+        84.0,
+        552.0,
+        236.0,
+        "Live connections",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "allow"),
+        64.0,
+        114.0,
+        250.0,
+        30.0,
+        "#f8f9fa",
+        "#adb5bd",
+        "Allow persistent links · on",
+    );
+    boxed(
+        &mut d,
+        &id_of(id, "stop-all"),
+        328.0,
+        114.0,
+        248.0,
+        30.0,
+        "#fff5f5",
+        "#e03131",
+        "Stop all",
+    );
+    for (key, y, fill, stroke, label) in [
+        (
+            "active",
+            158.0,
+            "#ebfbee",
+            "#2b8a3e",
+            "● Active · Can edit · Now 2 · Renew",
+        ),
+        (
+            "paused",
+            204.0,
+            "#f8f9fa",
+            "#adb5bd",
+            "● Paused · View only · Resume",
+        ),
+        (
+            "offline",
+            250.0,
+            "#fff9db",
+            "#f08c00",
+            "● Expired · Drawing missing · Service offline",
+        ),
+    ] {
+        boxed(
+            &mut d,
+            &id_of(id, &format!("row-{key}")),
+            64.0,
+            y,
+            512.0,
+            38.0,
+            fill,
+            stroke,
+            label,
+        );
+    }
+    text(
+        &mut d,
+        &id_of(id, "actions"),
+        64.0,
+        298.0,
+        512.0,
+        "Join log · Last used · Merge a copy… · Rotate · Revoke",
+        12.5,
+    );
+    text(
+        &mut d,
+        &id_of(id, "hint"),
+        50.0,
+        338.0,
+        540.0,
+        "Refreshes every two seconds; a guest on a paused link stays read-only.",
+        13.0,
+    );
+    d
+}
+
 fn fallback(id: &str) -> Document {
     let mut d = base("Crtalo");
     boxed(
@@ -3221,6 +4525,202 @@ mod tests {
                 card.id
             );
             assert!(demo.elements.len() >= 2, "{} has an empty demo", card.id);
+        }
+    }
+
+    /// The first card teaches keys before any tool, so its authored demo is text only.
+    #[test]
+    fn first_demo_is_text_only() {
+        let demo = demo_document("first-five-minutes");
+        assert!(demo.elements.len() >= 2, "first demo needs its typed tips");
+        for element in &demo.elements {
+            assert_eq!(
+                element.kind, "text",
+                "first-five-minutes demo must contain only text, found {}",
+                element.kind
+            );
+        }
+        let labels = labels(&demo);
+        assert!(labels.contains("draw a mark"));
+        assert!(labels.contains("every shortcut"));
+        assert!(labels.contains("present the drawing"));
+    }
+
+    fn labels(demo: &Document) -> String {
+        demo.elements
+            .iter()
+            .filter_map(|element| element.label.as_deref())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Each new feature card must show its own real demonstration, not a generic placeholder:
+    /// the labels name the actual controls, states and safeguards the card teaches.
+    #[test]
+    fn new_demos_show_their_real_feature() {
+        let expectations: &[(&str, &[&str])] = &[
+            (
+                "templates",
+                &[
+                    "Template board",
+                    "Save template",
+                    "Enter · New drawing",
+                    "Alt+I · Paste fresh copies",
+                    "Shift+Tab once Styles, twice Templates",
+                ],
+            ),
+            (
+                "merge",
+                &[
+                    "Ours",
+                    "Theirs",
+                    "Merge",
+                    "Merged · Apply once",
+                    "One review, one undo",
+                ],
+            ),
+            (
+                "conflict-compare",
+                &[
+                    "Conflict · 1",
+                    "Base",
+                    "Ours",
+                    "Theirs",
+                    "Both",
+                    "Compare",
+                    "read-only",
+                ],
+            ),
+            (
+                "persistent-share",
+                &[
+                    "Share chooser",
+                    "Quick link",
+                    "Persistent link…",
+                    "1, 7 or 30 days",
+                    "Crtalo service",
+                    "Guest joins · no window",
+                    "Renew at 3 days",
+                ],
+            ),
+            (
+                "live-connections",
+                &[
+                    "Live connections",
+                    "Allow persistent links",
+                    "Stop all",
+                    "Active",
+                    "Paused",
+                    "Expired",
+                    "Merge a copy",
+                ],
+            ),
+            (
+                "paste-as",
+                &[
+                    "Clipboard",
+                    "Table · available",
+                    "Picture · available",
+                    "Text · not on clipboard",
+                    "Only readings the clipboard really offers",
+                ],
+            ),
+            (
+                "palette",
+                &[
+                    "Command palette",
+                    "Commands",
+                    "Find & replace",
+                    "Templates",
+                    "Styles",
+                    "Shift+Tab once Styles · twice Templates",
+                    "greyed with its reason",
+                ],
+            ),
+            (
+                "find-replace",
+                &[
+                    "Find & replace",
+                    "Find   Dashboard",
+                    "Replace   Overview",
+                    "Replace all is one undo",
+                    "locked and AI-claimed hits",
+                ],
+            ),
+            (
+                "quality-inspector",
+                &[
+                    "Inspect · 2",
+                    "Blocking · Text clipped",
+                    "Warning · Overlap",
+                    "Apply fix…",
+                    "Alt+I opens",
+                ],
+            ),
+            (
+                "auto-layout",
+                &[
+                    "Before",
+                    "After · flow",
+                    "flow, graph, tree",
+                    "Apply is one undo",
+                    "Alt+Shift+R reroutes only",
+                ],
+            ),
+            (
+                "boolean",
+                &[
+                    "Union",
+                    "first selected is subject",
+                    "Subtract cuts",
+                    "64 rings",
+                    "connectors and pins rebind",
+                ],
+            ),
+            (
+                "default-style",
+                &[
+                    "Styles · Shift+Tab once",
+                    "Blueprint · default",
+                    "Ask AI",
+                    "Opens on the default",
+                    "crtalo.style()",
+                ],
+            ),
+            (
+                "import-ai-redraw",
+                &[
+                    "Review · Slide 4",
+                    "Automatic result",
+                    "Kept as fallback",
+                    "AI redraw",
+                    "Original",
+                    "Clean",
+                    "Hand-drawn",
+                    "Run AI redraw for this unit",
+                    "0 / 8,000",
+                    "Only this unit's sanitized text",
+                ],
+            ),
+        ];
+        for (id, needles) in expectations {
+            let demo = demo_document(id);
+            assert!(
+                demo.elements.len() >= 4,
+                "{id} demo should be an authored scene"
+            );
+            let mut ids = std::collections::HashSet::new();
+            for element in &demo.elements {
+                assert!(
+                    ids.insert(element.id.clone()),
+                    "{id} demo repeats element id {}",
+                    element.id
+                );
+            }
+            let text = labels(&demo);
+            for needle in *needles {
+                assert!(text.contains(needle), "{id} demo should show {needle:?}");
+            }
         }
     }
 }
