@@ -100,4 +100,4 @@ Put each limb, ear and part in its own group, so it can be moved or scaled alone
 | `default_colour` | No colour was given, but the request names one | Set `color` |
 | `missing_colour` | The request names a colour nothing has | Colour the part it belongs to |
 
-The full list, with the other codes (`off_canvas`, `shapes_overlap`, `on_top`, `import`, `box_ignored`), is in `tools.md`. `canvas.finish` repeats each warning that is still true.
+The full list, with the other codes (`off_canvas`, `shapes_overlap`, `on_top`, `import`, `box_ignored`), is in `function-reference.md`. `canvas.finish` repeats each warning that is still true.

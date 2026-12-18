@@ -26,7 +26,7 @@ the first `look` shows a tangle. Then:
 Key actions in order: `crtalo.open` (diagram mode, `folder: "$folder"`) -> `canvas.shapes` -> `canvas.look` ->
 `canvas.auto_layout` preview -> `canvas.auto_layout` apply -> `canvas.look` -> `canvas.finish` -> `crtalo.export`. No keyboard
 shortcuts or editor-only actions are involved; this is the headless script surface documented in
-`skills/crtalo/tools.md` under `auto_layout` and in `docs/features/layout.md`.
+`skills/crtalo/function-reference.md` under `auto_layout` and in `docs/features/layout.md`.
 
 ## Architecture of the graph
 

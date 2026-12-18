@@ -222,7 +222,7 @@ with several slides per page.
 | `scenes` tool | Per-scene `show_for`; top-level `slides: {show_for, auto_advance, loop}` writing `meta.slides`. The returned list shows each scene's effective slide time. |
 | `get_state` | Its scene summary includes `show_for`. |
 | CLI | `--replay-style slides`, `--pdf-pages scenes`. |
-| Skill (`export-and-replay.md`, `tools.md`) | Two recipes: "slideshow video": `scenes` → `export mp4 style:slides scene_hold:4`; "slide deck PDF": `export pdf pages:scenes`. |
+| Skill (`export-and-replay.md`, `function-reference.md`) | Two recipes: "slideshow video": `scenes` → `export mp4 style:slides scene_hold:4`; "slide deck PDF": `export pdf pages:scenes`. |
 | `README.md`, `CHANGELOG.md` | Describe the user-visible behaviour. |
 
 ## 10. Build order

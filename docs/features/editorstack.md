@@ -67,7 +67,7 @@ gains the Layout button beside Tidy.
 ## look
 
 Multi-crop/contact-sheet/compare/highlight/problems fields are
-documented next to the tool in skills/crtalo/tools.md and in
+documented next to the tool in skills/crtalo/function-reference.md and in
 docs/features/look.md. i_overlay stays pinned for boolean work;
 ab_glyph is added for sheet labels.
 

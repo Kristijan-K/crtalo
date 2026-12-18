@@ -34,14 +34,14 @@ Headless MCP clients can fetch any file as a resource, for example `resources/re
 ## Limitations
 
 - Guidance only: no tool, schema or document-format change. Later feature-wave contracts (new tools or arguments) are not described here; where those land, these files must be rechecked (below).
-- `tools.md`, `scripting.md`, `skills/crtalo/examples/`, `README.md`, `docs/features.md` and `docs/keyboard-shortcuts.md` were deliberately not edited (other builders own them). `tools.md` remains the exact argument contract; new guidance defers to it.
+- `function-reference.md`, `scripting.md`, `skills/crtalo/examples/`, `README.md`, `docs/features.md` and `docs/keyboard-shortcuts.md` were deliberately not edited (other builders own them). `function-reference.md` remains the exact argument contract; new guidance defers to it.
 - Live `wait` is described from the code today: the bridge carries it to the window (`LiveEvent::Open`), but the live handler in `src/app/assist.rs` ignores it and requests a non-queueing claim, so an overlapping live open is refused — while in-app panel jobs (`src/app/jobs.rs`) queue with `queue=true`. (The `canvas_open` schema description still says "queue rather than refuse"; treat the code, not that sentence, as current.) If the live handler learns to queue, `live-editing.md`, `docs/agents.md` and `docs/limitations.md` all need the same sentence changed together.
 
 ## Revisit for the new feature wave
 
 When the r9 features land, recheck in this order:
 
-1. `skills/crtalo/tools.md` (owner: later agent) — every new tool/argument needs its section; `tools_md_documents_every_tool_and_argument` enforces it. Then align `automation.md`, `live-editing.md` and `quality-review.md` examples and tool lists with it.
+1. `skills/crtalo/function-reference.md` (owner: later agent) — every new tool/argument needs its section; `function_reference_documents_every_tool_and_argument_by_called_name` enforces it. Then align `automation.md`, `live-editing.md` and `quality-review.md` examples and tool lists with it.
 2. `skills/crtalo/scripting.md` and `examples/` (later agents) — if `script` gains contracts, update the worked session/recovery text and add a validated example; `automation.md` summarises it and must not drift.
 3. `src/canvas_api/schema.rs` — `EDITOR_PREFACE` names example skill files for `read_skill` (illustrative, but keep the examples valid), and `instructions()` text plus its tests if profiles change. `prompts()` additions must be mirrored in `docs/agents.md` and `docs/privacy.md`.
 4. `src/canvas_api/guide.md` — keep under 120 lines; prefer pointing at a skill file over adding rules. Recheck brush/hand/font offers against `scene.rs` (`Brush::OFFERED`) whenever they change.

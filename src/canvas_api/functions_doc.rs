@@ -1027,7 +1027,7 @@ pub(crate) fn markdown() -> String {
     out.push_str("# Script functions\n\n");
     out.push_str("<!-- Generated from the registry by src/canvas_api/functions_doc.rs. Do not edit by hand: run CRTALO_REGEN_DOCS=1 cargo test --locked functions_md. -->\n\n");
     out.push_str("Every drawing action is a JavaScript function inside a `script` call. `canvas.<name>(args)` takes the arguments of the tool it names (without `id` and `revision`); `crtalo.<name>(args)` opens, exports, lists and reads things outside a drawing; `layout.<name>(...)` does geometry and draws nothing. Each example runs as written on both script engines, except where its section says the test suite runs it another way. Three placeholders stand for values a reader supplies: `<drawing>` is a drawing id, `<preview_token>` is the token of a preview made on that drawing (see scripting.md), and `<import file>` is the path of a drawing file in the import folder.\n\n");
-    out.push_str("The sections are grouped as in the program: a drawing run (`canvas.*`) and a service-level run (`crtalo.*`) differ in what they may change, and the **Works in** line of each section says which. Read tools.md for each tool's arguments in full.\n\n");
+    out.push_str("The sections are grouped as in the program: a drawing run (`canvas.*`) and a service-level run (`crtalo.*`) differ in what they may change, and the **Works in** line of each section says which. Read function-reference.md for each tool's arguments in full.\n\n");
     out.push_str("## Registry parity\n\n");
     out.push_str("Each row is one registry operation and the function or functions that call it. A row marked `not bound` names the reason, and the test fails for any operation missing from this table.\n\n");
     out.push_str(

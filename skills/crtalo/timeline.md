@@ -123,7 +123,7 @@ canvas.timeline_edit({ element_id: 'tl1', ops: [
 ] });
 ```
 
-The answer includes the new `source`, its `lanes` and `tracks`, the number of `events`, and the `milestones` still present. See `tools.md` for every argument and error.
+The answer includes the new `source`, its `lanes` and `tracks`, the number of `events`, and the `milestones` still present. See `function-reference.md` for every argument and error.
 
 ## In the app
 

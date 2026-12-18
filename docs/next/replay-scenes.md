@@ -131,7 +131,7 @@ and edit it; nothing is applied silently.
   through the fallback), otherwise fixed. Two more parameters: `captions` (bool) and `rest`. `seconds`
   goes up to 180 with scenes.
 - `get_state` lists scenes in its summary. `look` with `crop:"s2"` shows exactly what the camera frames.
-- The skill files (`export-and-replay.md`, `tools.md`) get a short "replay a tour" recipe: lay out
+- The skill files (`export-and-replay.md`, `function-reference.md`) get a short "replay a tour" recipe: lay out
   chapters apart → `scenes {"suggest":"apply"}` → `look` each scene → `export mp4 camera:scenes`.
 - Schema: `kind:"scene"` plus an optional `scene` object. Before this ships, check how older builds treat
   an unknown kind. They should skip it, not refuse the file.
