@@ -641,24 +641,14 @@ fn format_fault(error: FormatError) -> BridgeFault {
     }
 }
 
-impl ImportBackend for RealBackend {
-    fn available(&self) -> bool {
-        formats_available()
-    }
-
-    fn redraw_available(&self) -> bool {
-        self.redraw_available_now()
-    }
-
-    fn probe(&self, path: &Path, cancel: &Cancel) -> Result<Probe, BridgeFault> {
-        if !self.available() {
-            return Err(BridgeFault::Unavailable(UNAVAILABLE_REASON.into()));
-        }
-        if cancel.is_cancelled() {
-            return Err(BridgeFault::Cancelled);
-        }
-        let (bytes, name) = read_source(path, cancel)?;
-        let format = formats::detect_format(path, &bytes).map_err(format_fault)?;
+impl RealBackend {
+    fn probe_loaded(
+        &self,
+        name: String,
+        format: InputFormat,
+        bytes: Vec<u8>,
+        cancel: &Cancel,
+    ) -> Result<Probe, BridgeFault> {
         let probed =
             formats::probe(&bytes, format, &|| cancel.is_cancelled()).map_err(format_fault)?;
         if cancel.is_cancelled() {
@@ -701,6 +691,54 @@ impl ImportBackend for RealBackend {
             units,
             issues,
         })
+    }
+}
+
+impl ImportBackend for RealBackend {
+    fn available(&self) -> bool {
+        formats_available()
+    }
+
+    fn redraw_available(&self) -> bool {
+        self.redraw_available_now()
+    }
+
+    fn probe(&self, path: &Path, cancel: &Cancel) -> Result<Probe, BridgeFault> {
+        if !self.available() {
+            return Err(BridgeFault::Unavailable(UNAVAILABLE_REASON.into()));
+        }
+        if cancel.is_cancelled() {
+            return Err(BridgeFault::Cancelled);
+        }
+        let (bytes, name) = read_source(path, cancel)?;
+        let format = formats::detect_format(path, &bytes).map_err(format_fault)?;
+        self.probe_loaded(name, format, bytes, cancel)
+    }
+
+    fn probe_bytes(
+        &self,
+        name: &str,
+        format: SourceFormat,
+        bytes: Vec<u8>,
+        cancel: &Cancel,
+    ) -> Result<Probe, BridgeFault> {
+        if !self.available() {
+            return Err(BridgeFault::Unavailable(UNAVAILABLE_REASON.into()));
+        }
+        if cancel.is_cancelled() {
+            return Err(BridgeFault::Cancelled);
+        }
+        if bytes.len() as u64 > MAX_SOURCE_BYTES {
+            return Err(BridgeFault::Failed(
+                "The file is larger than 64 MiB; split it before importing".into(),
+            ));
+        }
+        let display_name = if name.trim().is_empty() {
+            "document".to_owned()
+        } else {
+            name.to_owned()
+        };
+        self.probe_loaded(display_name, from_bridge_format(format), bytes, cancel)
     }
 
     fn convert(
@@ -1262,6 +1300,25 @@ fn to_bridge_format(format: InputFormat) -> SourceFormat {
         InputFormat::Extension(E::Json) => SourceFormat::Json,
         InputFormat::Extension(E::Ipynb) => SourceFormat::Ipynb,
         InputFormat::Extension(E::Marp) => SourceFormat::Marp,
+    }
+}
+
+fn from_bridge_format(format: SourceFormat) -> InputFormat {
+    use crate::doc_import::extensions::Format as E;
+    match format {
+        SourceFormat::Pptx => InputFormat::Core(Format::Pptx),
+        SourceFormat::Pdf => InputFormat::Core(Format::Pdf),
+        SourceFormat::Xlsx => InputFormat::Core(Format::Xlsx),
+        SourceFormat::Drawio => InputFormat::Extension(E::Drawio),
+        SourceFormat::Vsdx => InputFormat::Extension(E::Vsdx),
+        SourceFormat::Docx => InputFormat::Extension(E::Docx),
+        SourceFormat::Odp => InputFormat::Extension(E::Odp),
+        SourceFormat::Ods => InputFormat::Extension(E::Ods),
+        SourceFormat::Excalidraw => InputFormat::Extension(E::Excalidraw),
+        SourceFormat::Html => InputFormat::Extension(E::Html),
+        SourceFormat::Json => InputFormat::Extension(E::Json),
+        SourceFormat::Ipynb => InputFormat::Extension(E::Ipynb),
+        SourceFormat::Marp => InputFormat::Extension(E::Marp),
     }
 }
 

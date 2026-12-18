@@ -59,8 +59,10 @@ pub fn parse(text: &str) -> Result<Value, ReadError> {
 /// Generic objects and arrays return `None`, so source-code paste is not hijacked.
 pub fn schema(value: &Value) -> Option<Format> {
     let obj = value.as_object()?;
-    if obj.get("type").and_then(Value::as_str) == Some("excalidraw")
-        && obj.get("elements").is_some_and(Value::is_array)
+    if matches!(
+        obj.get("type").and_then(Value::as_str),
+        Some("excalidraw" | "excalidraw/clipboard")
+    ) && obj.get("elements").is_some_and(Value::is_array)
     {
         return Some(Format::Excalidraw);
     }

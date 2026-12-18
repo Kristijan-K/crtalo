@@ -36,6 +36,23 @@ impl AppState {
 
     /// Opens the Import window on `path`. Refused while another dialog is open or work is running.
     pub(crate) fn doc_import_begin(&mut self, path: PathBuf) {
+        self.start_doc_import(|doc_import, revision| doc_import.begin(path, revision));
+    }
+
+    /// Opens the Import window on in-memory `bytes`. Refused while another dialog is open or work is running.
+    #[allow(dead_code)]
+    pub(crate) fn doc_import_begin_bytes(
+        &mut self,
+        name: String,
+        format: bridge::SourceFormat,
+        bytes: Vec<u8>,
+    ) {
+        self.start_doc_import(|doc_import, revision| {
+            doc_import.begin_bytes(name, format, bytes, revision)
+        });
+    }
+
+    fn start_doc_import(&mut self, begin: impl FnOnce(&mut DocImport, u64) -> Result<(), String>) {
         if self.modal != Modal::None {
             self.error = Some("Close the current dialog first".into());
             return;
@@ -52,7 +69,7 @@ impl AppState {
             .map(|m| m.id.clone())
             .unwrap_or_default();
         self.doc_import.redraw_open = false;
-        match self.doc_import.begin(path, self.store.revision) {
+        match begin(&mut self.doc_import, self.store.revision) {
             Ok(()) => {
                 self.popover = None;
                 self.error = None;

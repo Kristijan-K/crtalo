@@ -1631,3 +1631,52 @@ fn format_extension_routing_and_package_text_boundary() {
     );
     assert_eq!(sniff("# Heading\n\n---\n\nText"), None);
 }
+
+#[test]
+fn decode_drawio_clipboard_accepts_encoded_mxgraphmodel_and_mxfile_and_rejects_others() {
+    let encoded_model = "  %3CmxGraphModel%3E%3Croot%3E%3CmxCell%20id%3D%220%22%2F%3E%3CmxCell%20id%3D%221%22%20parent%3D%220%22%2F%3E%3CmxCell%20id%3D%222%22%20value%3D%22Hi%22%20style%3D%22rounded%3D0%3B%22%20vertex%3D%221%22%20parent%3D%221%22%3E%3CmxGeometry%20x%3D%2210%22%20y%3D%2220%22%20width%3D%2280%22%20height%3D%2240%22%20as%3D%22geometry%22%2F%3E%3C%2FmxCell%3E%3C%2Froot%3E%3C%2FmxGraphModel%3E\n";
+    let decoded_model = decode_drawio_clipboard(encoded_model).expect("encoded mxGraphModel");
+    assert!(decoded_model.starts_with("<mxGraphModel>"));
+    assert_eq!(sniff(encoded_model), Some(Format::Drawio));
+    let units = read_text(Format::Drawio, encoded_model, &opts()).unwrap();
+    assert_eq!(units.len(), 1);
+    assert_eq!(units[0].elements.len(), 1);
+
+    let encoded_file = "%3cmxfile%3E%3Cdiagram%20id%3D%22d1%22%20name%3D%22Tab%22%3E%3CmxGraphModel%3E%3Croot%3E%3CmxCell%20id%3D%220%22%2F%3E%3CmxCell%20id%3D%221%22%20parent%3D%220%22%2F%3E%3C%2Froot%3E%3C%2FmxGraphModel%3E%3C%2Fdiagram%3E%3C%2Fmxfile%3E";
+    let decoded_file = decode_drawio_clipboard(encoded_file).expect("lowercase %3c mxfile");
+    assert!(decoded_file.starts_with("<mxfile>"));
+    assert_eq!(sniff(encoded_file), Some(Format::Drawio));
+
+    assert_eq!(decode_drawio_clipboard("<mxfile/>"), None);
+    assert_eq!(decode_drawio_clipboard("%3Cdiv%3Ehello%3C%2Fdiv%3E"), None);
+    let too_big = format!("%3CmxGraphModel%3E{}", "a".repeat(MAX_TEXT_BYTES));
+    assert_eq!(decode_drawio_clipboard(&too_big), None);
+}
+
+#[test]
+fn excalidraw_clipboard_schema_is_sniffed_and_read() {
+    let clipboard = r##"{
+        "type": "excalidraw/clipboard",
+        "elements": [
+            {
+                "id": "r1",
+                "type": "rectangle",
+                "x": 10,
+                "y": 20,
+                "width": 120,
+                "height": 60,
+                "angle": 0,
+                "strokeColor": "#1e1e1e",
+                "backgroundColor": "transparent",
+                "strokeWidth": 2,
+                "opacity": 100
+            }
+        ],
+        "files": {}
+    }"##;
+    assert_eq!(sniff(clipboard), Some(Format::Excalidraw));
+    let units = read_text(Format::Excalidraw, clipboard, &opts()).unwrap();
+    assert_eq!(units.len(), 1);
+    assert_eq!(units[0].elements.len(), 1);
+    assert_eq!(units[0].elements[0].kind, "rect");
+}

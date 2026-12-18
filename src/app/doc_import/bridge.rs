@@ -285,6 +285,17 @@ pub trait ImportBackend: Send + Sync {
     /// backend copies what it reads and never follows it again after the snapshot.
     fn probe(&self, path: &Path, cancel: &Cancel) -> Result<Probe, Fault>;
 
+    /// Snapshots in-memory `bytes` under `name` and `format` and lists its units.
+    fn probe_bytes(
+        &self,
+        _name: &str,
+        _format: SourceFormat,
+        _bytes: Vec<u8>,
+        _cancel: &Cancel,
+    ) -> Result<Probe, Fault> {
+        Err(Fault::Unavailable(UNAVAILABLE_REASON.into()))
+    }
+
     /// Converts one unit automatically, or redraws it with AI when `mode` is [`Mode::Redraw`] and the
     /// options are given. A redraw never changes the automatic result it was based on.
     fn convert(
