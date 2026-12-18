@@ -2,6 +2,8 @@
 
 Coordinates are world units: x grows right, y grows down. The page is usually 1200 × 800. Strokes are given in world coordinates; boxes are measured for you.
 
+**Style first.** Read `crtalo.style()` before the first run. Where the style differs from this guide, the style wins; the request wins over both.
+
 The crtalo skill (`crtalo://skill/SKILL.md`) has the full workflow, diagrams, architecture and worked examples. `crtalo://skill/functions.md` lists every function with its arguments and a runnable example.
 
 Every drawing change is a JavaScript program run through the `script` tool. Tools below are `canvas.<tool>(args)` calls inside a program, with the same arguments minus `id` and `revision`. Opening, exporting and reading lists are `crtalo.<name>(args)` calls in a program with no drawing.
@@ -52,13 +54,11 @@ Choose the look with `fill_style`:
 - `solid` only when a flat colour is asked for.
 - `none` for no fill.
 
-Fills lie under the ink, so earlier outlines stay visible.
-
 To fill a shape made of several strokes, pass its group name (`region: ['head']`) or all its stroke ids. The strokes must meet end to start: a gap over 40 units means nothing is filled, and the warning names the strokes and the gap. Fix that by extending one stroke, or pass one closed path or an SVG path that traces the region. A path takes the group whose strokes it lies inside or matches, else a new named group.
 
 ## Words
 
-Write only what was asked for, and do not name parts nobody asked to have named. Letter boxes include ascenders, descenders and the pen width.
+Write only what was asked for, and do not name parts nobody asked to have named.
 
 ## Working with the functions
 

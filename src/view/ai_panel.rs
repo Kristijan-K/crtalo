@@ -217,6 +217,17 @@ pub(super) fn panel_view(
             .map_or_else(|| slug.clone(), |style| style.name.clone()),
         None => "Default".to_owned(),
     };
+    // A style not compiled since its last edit cannot be sent: the chip says so and names the fix.
+    // Reads the cached list only: the view never touches the styles folder.
+    let style_blocked = s
+        .ai_panel
+        .ask_style
+        .as_deref()
+        .and_then(|slug| crate::app::style_ui::style_block(&s.ai_panel.styles, slug));
+    let style_name = match &style_blocked {
+        Some(_) => format!("{style_name} · save & compile first"),
+        None => style_name,
+    };
     let style_chip = row()
         .key("ai-panel-style")
         .w_full()
@@ -248,6 +259,8 @@ pub(super) fn panel_view(
         let mut options = col().key("ai-style-options").w_full().gap(2.0);
         for (index, style) in s.ai_panel.styles.iter().enumerate() {
             let active = chosen.as_deref() == Some(style.slug.as_str());
+            let blocked =
+                crate::app::style_ui::style_block(&s.ai_panel.styles, &style.slug).is_some();
             options = options.child(
                 style_option(
                     p,
@@ -255,6 +268,7 @@ pub(super) fn panel_view(
                     &style.slug,
                     style.is_default,
                     style.builtin,
+                    blocked,
                     active,
                 )
                 .key(format!("ai-style-option-{index}")),
@@ -787,12 +801,21 @@ fn style_option(
     slug: &str,
     is_default: bool,
     builtin: bool,
+    blocked: bool,
     active: bool,
 ) -> El {
     let shown = if is_default {
         format!("{name} · default")
     } else {
         name.to_owned()
+    };
+    // A blocked style is still listed, so its state is visible, but picking it is refused until it is compiled.
+    let note = if blocked {
+        "needs compile"
+    } else if builtin {
+        "built-in"
+    } else {
+        ""
     };
     row()
         .w_full()
@@ -821,7 +844,7 @@ fn style_option(
                 .truncate()
                 .grow(1.0),
         )
-        .child(small(p, if builtin { "built-in" } else { "" }))
+        .child(small(p, note))
 }
 
 fn ask_model_option(

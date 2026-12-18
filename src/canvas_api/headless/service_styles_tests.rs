@@ -139,6 +139,8 @@ fn styles_compile_writes_the_style_that_then_reads_and_refuses_the_default() {
         assert_eq!(answer["slug"], slug.as_str(), "{engine}");
         assert_eq!(answer["by"], "rules", "{engine}");
         assert!(answer["bytes"].as_u64().unwrap() > 0, "{engine}");
+        // Without an ai key the first compile starts an AI pass too: wait for it, or the next call finds its claim.
+        wait_until_idle(&slug);
         // ai true starts the AI pass. Tests have no agent, so the pass ends by recording that as its error.
         let with_ai = value_of(
             &s,

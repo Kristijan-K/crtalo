@@ -88,9 +88,12 @@ memory and console.log. That is the whole editor editing surface: every EDITOR_T
 name is callable here — a schema test
 pins that parity, and the Rust and TypeScript engine tool lists must both match it.
 There is no canvas.script (no recursion: it is simply not defined),
-no crtalo.open or crtalo.export (service functions are refused in a window run), and
-canvas.generate_image is the editor agent's own function: generate with it, then place
-the returned asset from a program.
+no crtalo.open or crtalo.export (service functions are refused in a window run). The only
+crtalo.* functions that answer are the reads crtalo.skill, crtalo.style, crtalo.styles.list
+and crtalo.templates.list; every other crtalo.* call is refused by name. The gateway's
+drawing id routes a headless `script` call to the window, and is never a program
+argument. And canvas.generate_image is the editor agent's own function (live chats have
+none): generate with it, then place the returned asset from a program.
 
 ## Safety contract
 
@@ -107,9 +110,10 @@ the returned asset from a program.
   editor host could be given a file-capable variant later. Image bytes and assets
   already in the drawing still work, as do saved stamps (the app's own catalogue,
   via canvas.stamps/canvas.place in a script).
-- No generation or export: generate_image and export on the script host always error,
-  even in the editor where a direct generate_image call uses the run's AI settings.
-  They are also absent from the script tool surface, so this is defence in depth.
+- Generation is granted only to the editor agent's own run: its host passes
+  generate_image through to the run's AI settings. Live chats and plain sessions get an
+  error from generate_image. Export always errors on the script host, and it is absent
+  from the script tool surface, so this is defence in depth.
 - No sidecars, ever: library, memory and the TypeScript session are held in one
   in-memory ScopedScriptSession per job (per Ask AI run, per live draft). They are
   never read from or written to script-library.js / script-memory.json /

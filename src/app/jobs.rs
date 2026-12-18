@@ -200,6 +200,21 @@ pub fn label_for(text: &str) -> String {
     label
 }
 
+/// Sets what a job's request carries from the job itself. A fresh ask takes its per-ask model. Every request
+/// names the job's style, a follow-up included: the follow-up reuses the job's own style, so its prompt repeats
+/// the style line the session was started with. A follow-up keeps its session's model.
+pub(super) fn carry_job_fields(
+    request: &mut ai::Request,
+    fresh: bool,
+    model: String,
+    style: Option<String>,
+) {
+    if fresh {
+        request.model = model;
+    }
+    request.style = style;
+}
+
 /// The run's staged strokes and removals applied to a document.
 pub(super) fn apply_run_view(document: &Document, run: &RunView) -> Document {
     let mut next = document.clone();
@@ -531,11 +546,7 @@ impl AppState {
             // claim owns inside the area rectangle.
             request.selection = tag.allowlist.clone();
         }
-        // Fresh asks carry their per-ask model; follow-ups keep the session's own model.
-        if session.is_none() {
-            request.model = model;
-            request.style = style;
-        }
+        carry_job_fields(&mut request, session.is_none(), model, style);
         let base = request.document.clone();
         let started = match (&self.client, &session) {
             (None, _) => {
@@ -662,6 +673,11 @@ impl AppState {
             .ask_style
             .clone()
             .unwrap_or_else(crate::styles::default_slug);
+        // A style not compiled since its last edit is never sent: the prompt stays and says what to do.
+        if let Some(message) = self.ask_style_block(&style) {
+            self.error = Some(message);
+            return;
+        }
         if self
             .queue_job(mode, text, area, model, None, Some(style))
             .is_some()
@@ -717,6 +733,8 @@ impl AppState {
         }
         let area = self.jobs[index].area.clone();
         let mode = self.jobs[index].mode;
+        // The follow-up is the same job's request: it keeps the style the job was asked with, explicitly.
+        let style = self.jobs[index].style.clone();
         let label = label_for(&text);
         let Ok(claim) = self.claims.request(
             &self.store.document,
@@ -738,6 +756,7 @@ impl AppState {
         let job = &mut self.jobs[index];
         job.claim = claim;
         job.mode = mode;
+        job.style = style;
         job.area = area.clone();
         // A follow-up is a new, ordinary request reusing this job slot: it
         // does not inherit the inspector repair's identity or allowlist.
