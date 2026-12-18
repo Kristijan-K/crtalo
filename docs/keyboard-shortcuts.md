@@ -30,7 +30,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `Z` | Region: drag to mark part of the canvas, then Tidy it or Ask AI |
 | `X` | Scene: mark an area for the replay camera (also turns on Show scenes) |
 | `Esc` | Close an open menu, clear the tool and selection, or close the open panel/dialog |
-| `?` | Show all shortcuts |
+| `?` | Open Help: Shortcuts and What's new (installed highlights, previous releases and the offline full changelog) |
 | `F1` | Open the tutorial library |
 | **Insert** | |
 | `/` | Open the Insert menu (then press `H`, `V`, `D`, `E`, `T`, `L`, `C`, `M`, `` ` ``, `U`, or `I`) |

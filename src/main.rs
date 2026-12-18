@@ -10,6 +10,7 @@ mod boolean_ops;
 mod bridge;
 mod camera;
 mod canvas_api;
+mod changelog;
 // Phase 1 builds the core and its tests; phase 2 takes claims in the running app.
 mod chart;
 mod chart_source;

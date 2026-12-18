@@ -478,3 +478,133 @@ fn a_failed_update_keeps_a_long_error_path_inside_the_dialog() {
         );
     }
 }
+
+fn rect_of(rt: &Runtime<AppState>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is not on screen"))
+        .rect
+}
+
+fn text_of(rt: &Runtime<AppState>, key: &str) -> String {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .and_then(|e| e.text)
+        .unwrap_or_else(|| panic!("{key} has no text"))
+}
+
+#[test]
+fn cumulative_notes_put_upgrade_actions_before_the_notes_and_name_each_release() {
+    let notes = "## [0.6.0] - 2026-12-22\n\n### Added\n- Big new feature\n\n### Before updating\n- **Restart the Crtalo service.**\n\n## [0.5.0] - 2026-12-20\n\n### Added\n- Skipped feature\n\n### Upgrade notes\n- **Run /reload in OpenCode chats.**\n- Your templates move to a new folder.\n";
+    let mut s = state();
+    s.updates.set_installed(Some(installed("0.4.0")));
+    s.updates.check = Check::Available(available("0.6.0", notes));
+    s.modal = Modal::Updates;
+    let rt = rt_sized(s, 1440.0, 900.0);
+    assert!(has(&rt, "updates-upgrade-actions"));
+    assert!(has(&rt, "updates-upgrade-summary"));
+    assert!(has(&rt, "updates-notes"));
+    let actions = rect_of(&rt, "updates-upgrade-actions");
+    let notes_rect = rect_of(&rt, "updates-notes");
+    assert!(
+        actions[1] + actions[3] <= notes_rect[1] + 0.5,
+        "upgrade actions sit above the release notes: {actions:?} vs {notes_rect:?}"
+    );
+    let summary = text_of(&rt, "updates-upgrade-summary");
+    assert!(summary.contains("BEFORE UPDATING"), "{summary}");
+    assert!(
+        summary.contains("3 upgrade actions across 2 releases"),
+        "{summary}"
+    );
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    for expected in [
+        "0.6.0 · 2026-12-22",
+        "0.5.0 · 2026-12-20",
+        "Restart the Crtalo service.",
+        "Run /reload in OpenCode chats.",
+        "Your templates move to a new folder.",
+    ] {
+        assert!(
+            texts.iter().any(|t| t.contains(expected)),
+            "missing {expected:?}: {texts:?}"
+        );
+    }
+}
+
+#[test]
+fn cumulative_notes_with_upgrade_actions_fit_inside_the_dialog_at_small_size() {
+    let notes = "## [0.6.0] - 2026-12-22\n\n### Upgrade notes\n- Restart the service.\n\n## [0.5.0] - 2026-12-20\n\n### Upgrade notes\n- Run /reload.\n- Restart Crtalo windows.\n";
+    for (w, h) in [(1280.0, 800.0), (800.0, 600.0)] {
+        let mut s = state();
+        s.updates.set_installed(Some(installed("0.4.0")));
+        s.updates.check = Check::Available(available("0.6.0", notes));
+        s.modal = Modal::Updates;
+        let rt = rt_sized(s, w, h);
+        let dialog = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some("updates-dialog"))
+            .expect("dialog");
+        let card = dialog.rect;
+        assert!(
+            card[0] >= 0.0
+                && card[1] >= 0.0
+                && card[0] + card[2] <= w + 0.5
+                && card[1] + card[3] <= h + 0.5,
+            "{w}x{h}: dialog {card:?} spills out of the window"
+        );
+        let prefix = format!("{}/", dialog.path);
+        for e in rt.elements() {
+            if !e.path.starts_with(&prefix) {
+                continue;
+            }
+            let [x, y, cw, ch] = e.rect;
+            assert!(
+                x >= card[0] - 0.5
+                    && x + cw <= card[0] + card[2] + 0.5
+                    && y >= card[1] - 0.5
+                    && y + ch <= card[1] + card[3] + 0.5,
+                "{w}x{h}: {:?} {:?} ({:?}) spills out of {card:?}",
+                e.key,
+                e.rect,
+                e.text
+            );
+        }
+        assert!(has(&rt, "updates-install"));
+    }
+}
+
+#[test]
+fn update_preview_without_upgrade_notes_has_no_upgrade_box() {
+    let mut s = state();
+    s.updates.set_installed(Some(installed("0.4.0")));
+    s.updates.check = Check::Available(available("0.5.0", "- Faster ink\n- Fixed export"));
+    s.modal = Modal::Updates;
+    let rt = rt_sized(s, 1440.0, 900.0);
+    assert!(!has(&rt, "updates-upgrade-actions"));
+    assert!(has(&rt, "updates-notes"));
+}
+
+#[test]
+fn a_finished_update_also_shows_upgrade_notes_before_the_release_notes() {
+    let mut s = state();
+    s.updates.set_installed(Some(installed("0.5.0")));
+    s.updates.installing = Some(available(
+        "0.5.0",
+        "## [0.5.0] - 2026-12-20\n\n### Added\n- Faster ink\n\n### Upgrade notes\n- Run /reload.\n",
+    ));
+    s.updates.run = Run::Done {
+        installed: "0.5.0".into(),
+        reload_chats: true,
+        restart_windows: true,
+    };
+    s.modal = Modal::Updates;
+    let rt = rt_sized(s, 1440.0, 900.0);
+    assert!(has(&rt, "updates-upgrade-actions"));
+    assert!(has(&rt, "updates-whats-new"));
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(texts.iter().any(|t| t.contains("Run /reload.")));
+    assert!(texts.iter().any(|t| t.contains("UPGRADE NOTES")));
+}

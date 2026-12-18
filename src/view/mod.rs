@@ -11,6 +11,9 @@ mod doc_import;
 mod export;
 mod files;
 mod guide;
+mod help;
+#[cfg(test)]
+mod help_tests;
 mod history;
 mod image_tools;
 mod images;

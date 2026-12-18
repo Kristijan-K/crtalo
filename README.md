@@ -79,7 +79,7 @@ The Linux build needs glibc 2.35 or newer; [docs/install.md](docs/install.md#lin
 
 On a new installation, a one-time welcome introduces the canvas and offers a short hands-on tour. The tour ends with optional AI and chat setup, and you can skip either part and draw locally without an account or a model. Reopen the tour or setup later from Settings or Help; opening a drawing or responding to a recovery offer takes precedence over the welcome.
 
-The in-app tutorial library (F1) has searchable cards with shortcuts and step-by-step instructions, and it works offline. The same topics are indexed in [docs/tutorials.md](docs/tutorials.md). [docs/getting-started.md](docs/getting-started.md) covers the tour and first-run setup in full.
+The in-app tutorial library (F1) has searchable cards with shortcuts and step-by-step instructions, and it works offline. Help (**?**) opens shortcuts and **What's new**, which shows the installed version and date, highlights, previous releases, unreleased notes and the full bundled changelog offline, with tutorial navigation. The same topics are indexed in [docs/tutorials.md](docs/tutorials.md). [docs/getting-started.md](docs/getting-started.md) covers the tour and first-run setup in full.
 
 ## Set up AI for agents
 

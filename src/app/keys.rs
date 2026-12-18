@@ -793,7 +793,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Text(c) if c == "?" && !ev.mods.alt && !has_cmd(ev) => {
-            s.modal = Modal::Help;
+            if s.modal == Modal::None {
+                s.open_help();
+            } else {
+                s.modal = Modal::Help;
+            }
             true
         }
         Key::Text(c) if unmodified(ev) => match c.as_str() {
