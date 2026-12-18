@@ -588,5 +588,185 @@ fn zz_debug_dump() {
     eprintln!("suppressed_by_clip {}", s2.suppressed_by_clip);
 }
 
+#[test]
+fn native_vector_lowering_handles_rounded_rect_ellipse_diagonal_path_and_translucent_fill() {
+    // Page 200x200:
+    // 1. Rounded rect [20, 140, 120, 180] (w=100, h=40, r=10)
+    // 2. Circle/ellipse centered at (160, 160), r=20
+    // 3. Diagonal 2-point line from (10, 10) to (60, 50)
+    // 4. Triangle path (80, 10) -> (120, 10) -> (100, 50) h f
+    // 5. Translucent filled rect via /GS1 (/ca 0.5)
+    let k = 0.5522847498;
+    let r = 10.0;
+    let rk = r * k;
+    let rrect = format!(
+        "0.2 0.4 0.8 rg \
+         {} 140 m {} 140 l \
+         {} 140 120 {} 120 {} c \
+         120 {} l \
+         120 {} {} 180 {} 180 c \
+         {} 180 l \
+         {} 180 20 {} 20 {} c \
+         20 {} l \
+         20 {} {} 140 {} 140 c h f ",
+        20.0 + r, 120.0 - r,
+        120.0 - r + rk, 140.0 + r - rk, 140.0 + r,
+        180.0 - r,
+        180.0 - r + rk, 120.0 - r + rk, 120.0 - r,
+        20.0 + r,
+        20.0 + r - rk, 180.0 - r + rk, 180.0 - r,
+        140.0 + r,
+        140.0 + r - rk, 20.0 + r - rk, 20.0 + r
+    );
+    let er = 20.0;
+    let ek = er * k;
+    let (cx, cy) = (160.0, 160.0);
+    let ellipse = format!(
+        "0.8 0.2 0.2 rg \
+         {} {} m \
+         {} {} {} {} {} {} c \
+         {} {} {} {} {} {} c \
+         {} {} {} {} {} {} c \
+         {} {} {} {} {} {} c h f ",
+        cx + er, cy,
+        cx + er, cy + ek, cx + ek, cy + er, cx, cy + er,
+        cx - ek, cy + er, cx - er, cy + ek, cx - er, cy,
+        cx - er, cy - ek, cx - ek, cy - er, cx, cy - er,
+        cx + ek, cy - er, cx + er, cy - ek, cx + er, cy
+    );
+    let diag = "0 0 0 RG 2 w 10 10 m 60 50 l S ";
+    let tri = "0 0.6 0 rg 80 10 m 120 10 l 100 50 l h f ";
+    let trans = "/GS1 gs 0.5 0.5 0.5 rg 130 10 50 40 re f ";
+    let content = format!("{rrect}{ellipse}{diag}{tri}{trans}");
+
+    let mut p = Pdf::new();
+    p.obj(1, "<< /Type /Catalog /Pages 2 0 R >>")
+        .obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>")
+        .obj(3, "<< /Type /Page /Parent 2 0 R /Resources << /ExtGState << /GS1 4 0 R >> >> /Contents 5 0 R >>")
+        .obj(4, "<< /Type /ExtGState /ca 0.5 >>")
+        .stream(5, "", content.as_bytes());
+    let bytes = p.finish("/Root 1 0 R");
+
+    let reader = PdfReader::open(&bytes, Limits::default()).unwrap();
+    let ir = reader.extract_page(1, &ExtractOptions::default(), Deadline::none()).unwrap();
+    assert!(ir.preserved.is_empty(), "expected no preserved regions, got {:?}", ir.preserved);
+    assert_eq!(ir.shapes.len(), 5, "expected 5 native shapes, got {:?}", ir.shapes);
+
+    let lowered = lower_page(&ir, &LowerOptions { scale: 1.0, ..LowerOptions::default() });
+    crate::scene::Document { elements: lowered.elements.clone(), ..crate::scene::Document::default() }
+        .validate()
+        .expect("valid scene");
+    assert!(lowered.preserved.is_empty());
+
+    let rrect_el = lowered
+        .elements
+        .iter()
+        .find(|e| e.kind == "rect" && e.style.corner_radius > 1.0)
+        .expect("rounded rect");
+    assert!((rrect_el.style.corner_radius - 10.0).abs() < 0.5);
+    assert_eq!(rrect_el.style.fill, "#3366cc");
+
+    let ellipse_el = lowered.elements.iter().find(|e| e.kind == "ellipse").expect("ellipse");
+    assert!((ellipse_el.w - 40.0).abs() < 0.5 && (ellipse_el.h - 40.0).abs() < 0.5);
+
+    let line_el = lowered.elements.iter().find(|e| e.kind == "line").expect("diagonal line");
+    assert_eq!(line_el.points.len(), 2);
+    assert!((line_el.w - 50.0).abs() < 0.1 && (line_el.h - 40.0).abs() < 0.1);
+
+    let freehand_el = lowered.elements.iter().find(|e| e.kind == "freehand").expect("triangle path");
+    assert!(freehand_el.d.as_deref().is_some_and(|d| d.starts_with('M') && d.ends_with('Z')));
+    assert!(freehand_el.closed);
+    assert_eq!(freehand_el.hand, Some(crate::scene::Hand::Clean));
+
+    let trans_el = lowered
+        .elements
+        .iter()
+        .find(|e| e.kind == "rect" && (e.style.opacity - 0.5).abs() < 0.05)
+        .expect("translucent rect");
+    assert!((trans_el.style.opacity - 0.5).abs() < 0.05);
+}
+
+#[test]
+fn overlapping_preserved_regions_merge_preserve_z_order_and_suppress_raster_covered_natives() {
+    let regions = vec![
+        PreservedRegion { bbox: [10.0, 10.0, 50.0, 50.0], reason: "uncertain_shape", order_min: 1, order_max: 2 },
+        PreservedRegion { bbox: [52.0, 12.0, 90.0, 50.0], reason: "unsupported_shape", order_min: 3, order_max: 5 },
+        PreservedRegion { bbox: [200.0, 200.0, 240.0, 240.0], reason: "uncertain_shape", order_min: 10, order_max: 10 },
+    ];
+    let merged = merge_preserved(&regions, 4.0);
+    assert_eq!(merged.len(), 2);
+    assert_eq!(merged[0].bbox, [10.0, 10.0, 90.0, 50.0]);
+    assert_eq!(merged[0].order_min, 1);
+    assert_eq!(merged[0].order_max, 5);
+
+    // Z-order test in lower_page: preserved region at order_max=2 must appear BEFORE native rect at order=5.
+    let mut p = Pdf::new();
+    p.obj(1, "<< /Type /Catalog /Pages 2 0 R >>")
+        .obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>")
+        .obj(3, "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>")
+        .stream(5, "", b"1 0 0 rg 10 100 40 40 re f");
+    let bytes = p.finish("/Root 1 0 R");
+    let mut ir = PdfReader::open(&bytes, Limits::default())
+        .unwrap()
+        .extract_page(1, &ExtractOptions::default(), Deadline::none())
+        .unwrap();
+    ir.shapes[0].order = 5;
+    ir.preserved.push(PreservedRegion {
+        bbox: [10.0, 50.0, 60.0, 110.0],
+        reason: "uncertain_shape",
+        order_min: 1,
+        order_max: 2,
+    });
+    let lowered = lower_page(&ir, &LowerOptions { scale: 1.0, ..LowerOptions::default() });
+    assert_eq!(lowered.elements.len(), 2);
+    // Preserved placeholder (order_max=2) comes before native rect (order=5).
+    assert!(lowered.elements[0].locked, "preserved region should be ordered at order_max=2 before order=5");
+    assert!(!lowered.elements[1].locked);
+
+    // When pdftoppm is installed, a RasterCrop suppresses native elements wholly inside it with order <= order_max.
+    if let Some(r) = raster::probe(None) {
+        // Build a PDF with an opaque rect inside a soft-masked region (order 0 and 1), plus a rect after (order 2).
+        let mut p2 = Pdf::new();
+        p2.obj(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            .obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 200] >>")
+            .obj(3, "<< /Type /Page /Parent 2 0 R /Resources << /ExtGState << /GS1 4 0 R >> >> /Contents 5 0 R >>")
+            .obj(4, "<< /Type /ExtGState /SMask << /Type /Mask /S /Alpha >> >>")
+            .stream(5, "", b"1 0 0 rg 30 130 20 20 re f q /GS1 gs 0 1 0 rg 20 120 60 60 re f Q 0 0 1 rg 35 135 10 10 re f");
+        let bytes2 = p2.finish("/Root 1 0 R");
+        let tools = Tools { raster: Some(r), ocr: None };
+        let out = convert_page(&bytes2, 1, &LowerOptions { scale: 1.0, raster_long_edge: 300, ..LowerOptions::default() }, &tools, &std::env::temp_dir()).unwrap();
+        assert_eq!(out.preserved.len(), 1);
+        assert_eq!(out.preserved[0].handling, PreservedHandling::RasterCrop);
+        // The earlier red rect (order 0) inside the crop is suppressed; only the RasterCrop and the later blue rect (order 2) remain.
+        let rects: Vec<_> = out.elements.iter().filter(|e| e.kind == "rect").collect();
+        assert_eq!(rects.len(), 1, "only later blue rect should remain, got {rects:?}");
+        assert_eq!(rects[0].style.fill, "#0000ff");
+    }
+}
+
+#[test]
+fn per_page_fallback_density_threshold_collapses_many_regions() {
+    let bytes = Pdf::one_page(b"1 0 0 rg 10 10 20 20 re f", HELV, "[0 0 612 792]");
+    let mut ir = PdfReader::open(&bytes, Limits::default())
+        .unwrap()
+        .extract_page(1, &ExtractOptions::default(), Deadline::none())
+        .unwrap();
+    for i in 0..9 {
+        let x = 10.0 + (i as f64) * 50.0;
+        ir.preserved.push(PreservedRegion {
+            bbox: [x, 100.0, x + 20.0, 120.0],
+            reason: "uncertain_shape",
+            order_min: i + 1,
+            order_max: i + 1,
+        });
+    }
+    let lowered = lower_page(&ir, &LowerOptions { scale: 1.0, ..LowerOptions::default() });
+    assert_eq!(lowered.preserved.len(), 1);
+    assert_eq!(lowered.preserved[0].reason, "page_flattened_complex");
+    assert_eq!(lowered.preserved[0].bbox_pt, [0.0, 0.0, 612.0, 792.0]);
+    assert_eq!(lowered.elements.len(), 1, "duplicate native elements must be suppressed");
+    assert!(lowered.issues.iter().any(|i| i.code == "page_flattened_complex"));
+}
+
 #[path = "fixture_tests.rs"]
 mod fixture_tests;

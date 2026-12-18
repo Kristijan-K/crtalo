@@ -12,7 +12,7 @@ use std::fmt;
 use std::path::Path;
 
 use crate::assets::Assets;
-use crate::scene::{Author, Element, SceneSettings, Transition};
+use crate::scene::{Author, Element, Hand, ImageData, SceneSettings, Style, Transition};
 
 use super::extensions;
 use super::intake::sniff::{self, Magic};
@@ -173,6 +173,16 @@ pub struct DocumentProbe {
 pub struct ConvertedAssetRef {
     pub name: String,
     pub natural: [f32; 2],
+}
+
+/// How PDF pages are converted: editable native elements or flattened page images.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PdfMode {
+    /// Extract native text, shapes, images, and tables (with fallback crops for complex regions).
+    #[default]
+    Editable,
+    /// Render each page to a single PNG image element.
+    PageImages,
 }
 
 /// The per-unit conversion choices that change content, not placement.
@@ -549,36 +559,14 @@ fn probe_xlsx(bytes: &[u8], cancel: &dyn Fn() -> bool) -> Result<DocumentProbe, 
     })
 }
 
+const PDF_PRESERVED_WARN_THRESHOLD: usize = 12;
+
 fn probe_pdf(bytes: &[u8], cancel: &dyn Fn() -> bool) -> Result<DocumentProbe, FormatError> {
     check_cancel(cancel)?;
     let tools = PdfTools::probe(None, None);
     let reader = pdf::PdfReader::open(bytes, pdf::Limits::default()).map_err(map_pdf_fault)?;
     let manifest = reader.manifest(&tools);
-    let mut units = Vec::with_capacity(manifest.pages.len());
-    for page in &manifest.pages {
-        check_cancel(cancel)?;
-        let objects = reader
-            .extract_page(
-                page.ordinal,
-                &pdf::ExtractOptions::default(),
-                pdf::Deadline::none(),
-            )
-            .map(|ir| {
-                (ir.blocks.len() + ir.shapes.len() + ir.images.len() + ir.tables.len())
-                    .min(u32::MAX as usize) as u32
-            })
-            .unwrap_or(0);
-        units.push(ProbeUnit {
-            key: format!("page:{}", page.ordinal),
-            ordinal: page.ordinal,
-            kind: UnitKind::Page,
-            label: page.label.clone(),
-            hidden: false,
-            size_pt: Some(page.size_pt),
-            objects,
-        });
-    }
-    let issues = manifest
+    let mut issues: Vec<ReportIssue> = manifest
         .issues
         .into_iter()
         .map(|issue| ReportIssue {
@@ -590,6 +578,47 @@ fn probe_pdf(bytes: &[u8], cancel: &dyn Fn() -> bool) -> Result<DocumentProbe, F
             detail: issue.detail.to_owned(),
         })
         .collect();
+    let mut units = Vec::with_capacity(manifest.pages.len());
+    for page in &manifest.pages {
+        check_cancel(cancel)?;
+        let (objects, preserved_count) = reader
+            .extract_page(
+                page.ordinal,
+                &pdf::ExtractOptions::default(),
+                pdf::Deadline::none(),
+            )
+            .map(|ir| {
+                let total = ir.blocks.len()
+                    + ir.shapes.len()
+                    + ir.images.len()
+                    + ir.tables.len()
+                    + ir.preserved.len();
+                (total.min(u32::MAX as usize) as u32, ir.preserved.len())
+            })
+            .unwrap_or((0, 0));
+        if preserved_count > PDF_PRESERVED_WARN_THRESHOLD {
+            issues.push(ReportIssue {
+                code: "pdf_many_preserved".into(),
+                severity: Severity::Warn,
+                unit_key: Some(format!("page:{}", page.ordinal)),
+                ordinal: Some(page.ordinal),
+                count: preserved_count.min(u32::MAX as usize) as u32,
+                detail: format!(
+                    "page {} has {} preserved fallback regions; consider Page images mode if the layout is complex",
+                    page.ordinal, preserved_count
+                ),
+            });
+        }
+        units.push(ProbeUnit {
+            key: format!("page:{}", page.ordinal),
+            ordinal: page.ordinal,
+            kind: UnitKind::Page,
+            label: page.label.clone(),
+            hidden: false,
+            size_pt: Some(page.size_pt),
+            objects,
+        });
+    }
     Ok(DocumentProbe {
         format: InputFormat::Core(Format::Pdf),
         units,
@@ -608,11 +637,37 @@ pub fn convert_unit(
     work_dir: &Path,
     cancel: &dyn Fn() -> bool,
 ) -> Result<ConvertedUnit, FormatError> {
+    convert_unit_with_pdf_mode(
+        bytes,
+        format,
+        ordinal,
+        options,
+        PdfMode::Editable,
+        assets,
+        work_dir,
+        cancel,
+    )
+}
+
+/// Converts one unit with an explicit [`PdfMode`] for PDF sources.
+#[allow(clippy::too_many_arguments)]
+pub fn convert_unit_with_pdf_mode(
+    bytes: &[u8],
+    format: InputFormat,
+    ordinal: u32,
+    options: &UnitConvertOptions,
+    pdf_mode: PdfMode,
+    assets: &Assets,
+    work_dir: &Path,
+    cancel: &dyn Fn() -> bool,
+) -> Result<ConvertedUnit, FormatError> {
     check_cancel(cancel)?;
     let unit = match format {
         InputFormat::Core(Format::Pptx) => convert_pptx(bytes, ordinal, options, assets, cancel)?,
         InputFormat::Core(Format::Xlsx) => convert_xlsx(bytes, ordinal, options, assets, cancel)?,
-        InputFormat::Core(Format::Pdf) => convert_pdf(bytes, ordinal, assets, work_dir, cancel)?,
+        InputFormat::Core(Format::Pdf) => {
+            convert_pdf(bytes, ordinal, pdf_mode, assets, work_dir, cancel)?
+        }
         InputFormat::Extension(format) => {
             convert_extension(bytes, format, ordinal, options, assets, cancel)?
         }
@@ -802,6 +857,7 @@ fn unit_scene(
 fn convert_pdf(
     bytes: &[u8],
     ordinal: u32,
+    pdf_mode: PdfMode,
     assets: &Assets,
     work_dir: &Path,
     cancel: &dyn Fn() -> bool,
@@ -810,6 +866,9 @@ fn convert_pdf(
     std::fs::create_dir_all(work_dir)
         .map_err(|e| FormatError::Failed(format!("cannot create the PDF work folder: {e}")))?;
     let tools = PdfTools::probe(None, None);
+    if pdf_mode == PdfMode::PageImages {
+        return convert_pdf_page_image(bytes, ordinal, &tools, assets, work_dir, cancel);
+    }
     let page =
         pdf::convert_page_default(bytes, ordinal, &tools, work_dir).map_err(map_pdf_fault)?;
     check_cancel(cancel)?;
@@ -877,6 +936,80 @@ fn convert_pdf(
         scene: Some(scene),
         assets: asset_refs,
         issues,
+    })
+}
+
+fn convert_pdf_page_image(
+    bytes: &[u8],
+    ordinal: u32,
+    tools: &PdfTools,
+    assets: &Assets,
+    work_dir: &Path,
+    cancel: &dyn Fn() -> bool,
+) -> Result<ConvertedUnit, FormatError> {
+    check_cancel(cancel)?;
+    let reader = pdf::PdfReader::open(bytes, pdf::Limits::default()).map_err(map_pdf_fault)?;
+    let extract = pdf::ExtractOptions {
+        include_images: false,
+        include_tables: false,
+    };
+    let ir = reader
+        .extract_page(ordinal, &extract, pdf::Deadline::none())
+        .map_err(map_pdf_fault)?;
+    check_cancel(cancel)?;
+    if let Some(why) = ir.refused {
+        return Err(FormatError::Failed(format!(
+            "page {ordinal} was refused and not imported ({why}); its content is not exposed"
+        )));
+    }
+    let png =
+        pdf::render_page_png(tools, bytes, ordinal, 1600, work_dir).map_err(map_pdf_fault)?;
+    check_cancel(cancel)?;
+    let added = assets
+        .add_bytes(&png)
+        .map_err(|error| FormatError::Failed(format!("cannot stage a PDF page image: {error}")))?;
+    let scale = 4.0_f32 / 3.0_f32;
+    let w = (ir.extent_pt[0] as f32 * scale).max(1.0);
+    let h = (ir.extent_pt[1] as f32 * scale).max(1.0);
+    let mut element = Element::new("image", 0.0, 0.0);
+    element.id = format!("pdf{ordinal}-page");
+    element.w = w;
+    element.h = h;
+    element.image = Some(ImageData {
+        asset: added.name.clone(),
+        natural: added.natural,
+        alt: Some(format!("Page {ordinal}")),
+        ..ImageData::default()
+    });
+    element.style = Style {
+        stroke: "transparent".into(),
+        fill: "transparent".into(),
+        stroke_width: 0.0,
+        corner_radius: 0.0,
+        roughness: 0.0,
+        opacity: 1.0,
+        ..Style::default()
+    };
+    element.author = Some(Author::Import);
+    element.hand = Some(Hand::Clean);
+    let scene = unit_scene(
+        format!("pdf{ordinal}-scene"),
+        [w, h],
+        ir.label.clone(),
+        ordinal,
+        None,
+    );
+    Ok(ConvertedUnit {
+        ordinal: ir.ordinal,
+        label: ir.label,
+        extent: [w, h],
+        elements: vec![element],
+        scene: Some(scene),
+        assets: vec![ConvertedAssetRef {
+            name: added.name,
+            natural: added.natural,
+        }],
+        issues: Vec::new(),
     })
 }
 
@@ -1263,5 +1396,103 @@ mod tests {
             None,
         );
         assert_eq!((scene.x, scene.y, scene.w, scene.h), (0.0, 0.0, 1280.0, 720.0));
+    }
+
+    fn minimal_pdf(stream: &str) -> Vec<u8> {
+        let objects = [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_string(),
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_string(),
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 2000 1000] /Contents 4 0 R >>\nendobj\n".to_string(),
+            format!(
+                "4 0 obj\n<< /Length {} >>\nstream\n{}endstream\nendobj\n",
+                stream.len(),
+                stream
+            ),
+        ];
+        let mut out = Vec::from(&b"%PDF-1.4\n"[..]);
+        let mut offsets = vec![0usize];
+        for obj in &objects {
+            offsets.push(out.len());
+            out.extend_from_slice(obj.as_bytes());
+        }
+        let xref_pos = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n", offsets.len()).as_bytes());
+        out.extend_from_slice(b"0000000000 65535 f \n");
+        for offset in offsets.iter().skip(1) {
+            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+                offsets.len()
+            )
+            .as_bytes(),
+        );
+        out
+    }
+
+    #[test]
+    fn probe_pdf_counts_preserved_fallback_regions_and_warns_when_high() {
+        // A shape clipped by the page boundary becomes a clipped_shape preserved region.
+        let one_clipped = minimal_pdf("-10 10 20 20 re f\n");
+        let probed = probe(&one_clipped, InputFormat::Core(Format::Pdf), &|| false).unwrap();
+        assert_eq!(probed.units.len(), 1);
+        assert!(
+            probed.units[0].objects >= 1,
+            "preserved region should be counted in preflight objects: {:?}",
+            probed.units[0]
+        );
+
+        let many_clipped: String = (0..15)
+            .map(|i| {
+                let y = i * 60 + 10;
+                format!("-10 {y} 20 20 re f\n")
+            })
+            .collect();
+        let dense_pdf = minimal_pdf(&many_clipped);
+        let dense_probed = probe(&dense_pdf, InputFormat::Core(Format::Pdf), &|| false).unwrap();
+        assert!(dense_probed.units[0].objects > 12);
+        assert!(
+            dense_probed
+                .issues
+                .iter()
+                .any(|i| i.code == "pdf_many_preserved" && i.severity == Severity::Warn),
+            "expected pdf_many_preserved warning, got {:?}",
+            dense_probed.issues
+        );
+    }
+
+    #[test]
+    fn convert_pdf_page_images_mode_renders_one_image_or_reports_unavailable_tool() {
+        let pdf_bytes = minimal_pdf("10 10 m 50 10 l 30 40 l h S\n");
+        let folder = std::env::temp_dir().join(format!(
+            "crtalo-pdf-page-images-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        let assets = Assets::at(folder.clone());
+        let result = convert_unit_with_pdf_mode(
+            &pdf_bytes,
+            InputFormat::Core(Format::Pdf),
+            1,
+            &UnitConvertOptions::default(),
+            PdfMode::PageImages,
+            &assets,
+            &folder,
+            &|| false,
+        );
+        match result {
+            Ok(converted) => {
+                assert_eq!(converted.elements.len(), 1);
+                assert_eq!(converted.elements[0].kind, "image");
+                assert_eq!(converted.assets.len(), 1);
+                assert!(converted.scene.is_some());
+            }
+            Err(FormatError::Unavailable(msg)) => {
+                assert!(msg.contains("raster helper"), "unexpected message: {msg}");
+            }
+            Err(other) => panic!("unexpected error in PageImages mode: {other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

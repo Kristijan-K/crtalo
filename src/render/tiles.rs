@@ -142,6 +142,8 @@ struct Snapshot {
     /// re-asks only these (never a scan of every element) to learn whether a picture that
     /// was still decoding has landed since this snapshot was taken.
     image_slots: Vec<ImageSlot>,
+    /// The tile range `pictures` and `image_slots` were collected for.
+    pictures_range: [i32; 4],
     /// Whether the caller passed a scroll map at all (an empty one draws the same as none,
     /// but the content word distinguishes them, so the snapshot must too).
     scroll_given: bool,
@@ -551,6 +553,7 @@ impl TileSource {
         let range = live_range(viewport, size, world_tile, tile_zoom);
         let theme = Theme::new(document, context);
         let doc_cache = DocCache::cached_for_key(document, doc_key);
+        context.assets.begin_frame();
 
         // Fast path. When the spatial cache is the very build the current snapshot was made
         // from and every rasterization input (theme, tile zoom and size, hand, scroll,
@@ -580,81 +583,127 @@ impl TileSource {
                         && snap.exclude == *exclude
                 });
             if matches {
-                let (content, slots, old_words) = {
-                    let snap = state.snapshot.as_ref().expect("matches checked");
-                    (
-                        snap.content_key,
-                        snap.image_slots.clone(),
-                        snap.image_slots
-                            .iter()
-                            .map(|slot| snap.pictures.get(&slot.slot).map_or(0, picture_word))
-                            .collect::<Vec<u64>>(),
-                    )
-                };
-                let mut pictures = HashMap::with_capacity(slots.len());
-                let mut changed = false;
-                for (slot, old) in slots.iter().zip(&old_words) {
-                    let picture = context
-                        .assets
-                        .picture_as(&slot.asset, &slot.colors, slot.px);
-                    if picture_word(&picture) != *old {
-                        changed = true;
+                let pictures_range_matches = state
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snap| snap.pictures_range == range);
+                if pictures_range_matches {
+                    let (content, slots, old_words) = {
+                        let snap = state.snapshot.as_ref().expect("matches checked");
+                        (
+                            snap.content_key,
+                            snap.image_slots.clone(),
+                            snap.image_slots
+                                .iter()
+                                .map(|slot| snap.pictures.get(&slot.slot).map_or(0, picture_word))
+                                .collect::<Vec<u64>>(),
+                        )
+                    };
+                    let mut pictures = HashMap::with_capacity(slots.len());
+                    let mut changed = false;
+                    for (slot, old) in slots.iter().zip(&old_words) {
+                        let fresh = context
+                            .assets
+                            .picture_as(&slot.asset, &slot.colors, slot.px);
+                        let picture = preserve_ready(
+                            state
+                                .snapshot
+                                .as_ref()
+                                .and_then(|snap| snap.pictures.get(&slot.slot)),
+                            fresh,
+                        );
+                        if picture_word(&picture) != *old {
+                            changed = true;
+                        }
+                        pictures.insert(slot.slot.clone(), picture);
                     }
-                    pictures.insert(slot.slot.clone(), picture);
-                }
-                if !changed {
-                    let center = viewport_center(viewport, size);
-                    if range == state.visible_range {
-                        state.viewport_center = center;
-                        let key = sync_key(content, exclude, range);
-                        if state.last_sync_key != Some(key) {
-                            state.last_sync_key = Some(key);
+                    if !changed {
+                        let center = viewport_center(viewport, size);
+                        if range == state.visible_range {
+                            state.viewport_center = center;
+                            let key = sync_key(content, exclude, range);
+                            if state.last_sync_key != Some(key) {
+                                state.last_sync_key = Some(key);
+                            }
+                            return;
+                        }
+                        let changed_keys = Self::shift_mounted_range(&mut state, range, center);
+                        state.last_sync_key = Some(sync_key(content, exclude, range));
+                        drop(state);
+                        if changed_keys {
+                            self.version.set(self.version.get().wrapping_add(1));
                         }
                         return;
                     }
-                    let changed_keys = Self::shift_mounted_range(&mut state, range, center);
-                    state.last_sync_key = Some(sync_key(content, exclude, range));
-                    drop(state);
-                    if changed_keys {
-                        self.version.set(self.version.get().wrapping_add(1));
+                    refreshed = Some((pictures, slots));
+                } else {
+                    let (pictures, slots) = {
+                        let snap = state.snapshot.as_ref().expect("matches checked");
+                        lookup_pictures_in_range(
+                            &snap.document,
+                            &doc_cache,
+                            context.assets,
+                            range,
+                            world_tile,
+                            tile_zoom,
+                            Some(&snap.pictures),
+                        )
+                    };
+                    let changed = {
+                        let snap = state.snapshot.as_ref().expect("matches checked");
+                        pictures.iter().any(|(key, pic)| {
+                            snap.pictures
+                                .get(key)
+                                .is_none_or(|old| picture_word(old) != picture_word(pic))
+                        })
+                    };
+                    if !changed {
+                        let content = {
+                            let snap = state.snapshot.as_mut().expect("matches checked");
+                            snap.pictures = pictures;
+                            snap.image_slots = slots;
+                            snap.pictures_range = range;
+                            snap.content_key
+                        };
+                        let center = viewport_center(viewport, size);
+                        if range == state.visible_range {
+                            state.viewport_center = center;
+                            let key = sync_key(content, exclude, range);
+                            if state.last_sync_key != Some(key) {
+                                state.last_sync_key = Some(key);
+                            }
+                            return;
+                        }
+                        let changed_keys = Self::shift_mounted_range(&mut state, range, center);
+                        state.last_sync_key = Some(sync_key(content, exclude, range));
+                        drop(state);
+                        if changed_keys {
+                            self.version.set(self.version.get().wrapping_add(1));
+                        }
+                        return;
                     }
-                    return;
+                    refreshed = Some((pictures, slots));
                 }
-                refreshed = Some((pictures, slots));
             }
         }
 
-        // The images this document draws, looked up once: their load state is part of what the
-        // tiles show, so a picture that finishes decoding rebuilds the tiles that hold it.
+        // The images this visible range draws, looked up once: their load state is part of what
+        // the tiles show, so a picture that finishes decoding rebuilds the tiles that hold it.
         // (Skipped when the fast path already re-asked every distinct slot and found a change.)
         let (pictures, image_slots) = match refreshed {
             Some(pair) => pair,
             None => {
-                let mut pictures = HashMap::new();
-                let mut image_slots = Vec::new();
-                for element in &document.elements {
-                    if element.kind != "image" {
-                        continue;
-                    }
-                    if let Some(image) = &element.image {
-                        let px = picture_pixels(element, tile_zoom);
-                        let slot = picture_slot(image, px);
-                        if let std::collections::hash_map::Entry::Vacant(vacant) =
-                            pictures.entry(slot)
-                        {
-                            let picture =
-                                context.assets.picture_as(&image.asset, &image.colors, px);
-                            image_slots.push(ImageSlot {
-                                asset: image.asset.clone(),
-                                colors: image.colors.clone(),
-                                px,
-                                slot: vacant.key().clone(),
-                            });
-                            vacant.insert(picture);
-                        }
-                    }
-                }
-                (pictures, image_slots)
+                let state = self.state.borrow();
+                let prev_pictures = state.snapshot.as_ref().map(|snap| &snap.pictures);
+                lookup_pictures_in_range(
+                    document,
+                    &doc_cache,
+                    context.assets,
+                    range,
+                    world_tile,
+                    tile_zoom,
+                    prev_pictures,
+                )
             }
         };
         // The gate. Most commits during a gesture re-send exactly what the last one did: a rigid
@@ -722,6 +771,7 @@ impl TileSource {
             exclude: exclude.clone(),
             pictures,
             image_slots,
+            pictures_range: range,
             tile_zoom,
             tile_px,
             world_tile,
@@ -813,6 +863,7 @@ impl TileSource {
                 exclude: crisp_snap.exclude.clone(),
                 pictures: crisp_snap.pictures.clone(),
                 image_slots: crisp_snap.image_slots.clone(),
+                pictures_range: crisp_snap.pictures_range,
                 tile_zoom: overview_zoom,
                 tile_px,
                 world_tile,
@@ -2017,6 +2068,71 @@ fn hash_names(names: &HashSet<String>, state: &mut impl Hasher) {
     sorted.hash(state);
 }
 
+/// World-space bounding rect of `range` plus the tile fringe.
+fn range_world_rect(range: [i32; 4], world_tile: f32, tile_zoom: f32) -> [f32; 4] {
+    let [x0, y0, x1, y1] = range;
+    let fringe = 2.0 / tile_zoom.max(1e-4);
+    [
+        x0 as f32 * world_tile - fringe,
+        y0 as f32 * world_tile - fringe,
+        (x1 as f32 + 1.0) * world_tile + fringe,
+        (y1 as f32 + 1.0) * world_tile + fringe,
+    ]
+}
+
+/// Never downgrade an already-`Ready` picture back to `Loading` while it stays in the visible set.
+fn preserve_ready(prev: Option<&Picture>, fresh: Picture) -> Picture {
+    match (prev, &fresh) {
+        (Some(ready @ Picture::Ready(_)), Picture::Loading) => ready.clone(),
+        _ => fresh,
+    }
+}
+
+/// Look up every distinct image slot intersecting `range`, preserving any `Ready` picture from
+/// `prev_pictures` if `Assets` returns `Loading`.
+fn lookup_pictures_in_range(
+    document: &Document,
+    doc_cache: &DocCache,
+    assets: &Assets,
+    range: [i32; 4],
+    world_tile: f32,
+    tile_zoom: f32,
+    prev_pictures: Option<&HashMap<String, Picture>>,
+) -> (HashMap<String, Picture>, Vec<ImageSlot>) {
+    let mut candidates = Vec::new();
+    doc_cache.query_rect(
+        range_world_rect(range, world_tile, tile_zoom),
+        &mut candidates,
+    );
+    let mut pictures = HashMap::new();
+    let mut image_slots = Vec::new();
+    for i in candidates {
+        let element = &document.elements[i];
+        if element.kind != "image" {
+            continue;
+        }
+        if let Some(image) = &element.image {
+            let px = picture_pixels(element, tile_zoom);
+            let slot = picture_slot(image, px);
+            if let std::collections::hash_map::Entry::Vacant(vacant) = pictures.entry(slot) {
+                let fresh = assets.picture_as(&image.asset, &image.colors, px);
+                let picture = preserve_ready(
+                    prev_pictures.and_then(|prev| prev.get(vacant.key())),
+                    fresh,
+                );
+                image_slots.push(ImageSlot {
+                    asset: image.asset.clone(),
+                    colors: image.colors.clone(),
+                    px,
+                    slot: vacant.key().clone(),
+                });
+                vacant.insert(picture);
+            }
+        }
+    }
+    (pictures, image_slots)
+}
+
 /// One image's load state as a word.
 fn picture_word(picture: &Picture) -> u64 {
     let mut word = DefaultHasher::new();
@@ -2076,8 +2192,8 @@ fn build_tiles(
     (tiles, by_tile)
 }
 
-/// Build one tile's slices: contiguous non-image elements in a cached slice, each image alone in
-/// an uncached one, so a pixel never disables the cache of the vectors beside it.
+/// Build one tile's slices: contiguous non-image elements in a cached slice, contiguous image
+/// elements in an uncached one, so a pixel never disables the cache of the vectors beside it.
 fn build_tile<'a>(
     snapshot: &'a Snapshot,
     index: &mut Option<Index<'a>>,
@@ -2112,12 +2228,13 @@ fn build_tile<'a>(
             let idx = index.get_or_insert_with(|| Index::new(&snapshot.document));
             Rc::new(prepare_element(snapshot, idx, i))
         });
-        if is_pixels_element(&element.element) {
-            runs.push((false, vec![Rc::clone(element)]));
-        } else if let Some((true, list)) = runs.last_mut() {
+        let cached = !is_pixels_element(&element.element);
+        if let Some((run_cached, list)) = runs.last_mut()
+            && *run_cached == cached
+        {
             list.push(Rc::clone(element));
         } else {
-            runs.push((true, vec![Rc::clone(element)]));
+            runs.push((cached, vec![Rc::clone(element)]));
         }
     }
 
@@ -2498,6 +2615,173 @@ mod scene_cache_tests {
 
         sync(&present);
         assert_eq!(source.content_gen(), 2, "and then it is stable again");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn image_node(id: &str, x: f32, y: f32, asset: &str) -> Element {
+        let mut img = Element::new("image", 0.0, 0.0);
+        (img.x, img.y, img.w, img.h) = (x, y, 80.0, 60.0);
+        img.id = id.into();
+        img.image = Some(crate::scene::ImageData {
+            asset: asset.into(),
+            natural: [30.0, 20.0],
+            ..Default::default()
+        });
+        img
+    }
+
+    #[test]
+    fn contiguous_image_elements_coalesce_into_one_uncached_slice() {
+        let asset = format!("sha256-{}.png", "1".repeat(64));
+        let doc = Document {
+            elements: vec![
+                node("ellipse", "v1", 20.0, 20.0),
+                image_node("i1", 40.0, 40.0, &asset),
+                image_node("i2", 60.0, 40.0, &asset),
+                image_node("i3", 80.0, 40.0, &asset),
+                node("ellipse", "v2", 120.0, 40.0),
+            ],
+            ..Default::default()
+        };
+        let viewport = Viewport::default();
+        let size = [600.0, 400.0];
+        let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
+        let source = TileSource::new();
+        let none = HashSet::new();
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, Some(1));
+
+        let state = source.state.borrow();
+        let keys = &state.by_tile[&(0, 0)];
+        assert_eq!(keys.len(), 3, "expected [vec, 3x img coalesced, vec]: {keys:?}");
+        assert!(state.tiles[&keys[0]].cached);
+        assert_eq!(state.tiles[&keys[0]].elements.len(), 1);
+        assert_eq!(state.tiles[&keys[0]].elements[0].element.id, "v1");
+
+        assert!(!state.tiles[&keys[1]].cached);
+        let img_ids: Vec<&str> = state.tiles[&keys[1]]
+            .elements
+            .iter()
+            .map(|e| e.element.id.as_str())
+            .collect();
+        assert_eq!(img_ids, vec!["i1", "i2", "i3"]);
+
+        assert!(state.tiles[&keys[2]].cached);
+        assert_eq!(state.tiles[&keys[2]].elements.len(), 1);
+        assert_eq!(state.tiles[&keys[2]].elements[0].element.id, "v2");
+    }
+
+    #[test]
+    fn offscreen_image_elements_outside_visible_range_are_not_queried() {
+        let root = std::env::temp_dir().join(format!(
+            "crtalo-offscreen-img-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(root.join("a.assets")).unwrap();
+        let assets = Assets::at(root.join("a.assets")).blocking();
+        let on_asset = assets.add_bytes(&tiny_png()).unwrap().name;
+        let off_svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='30' height='20'><rect width='30' height='20'/></svg>";
+        let off_asset = assets.add_bytes(off_svg).unwrap().name;
+
+        let doc = Document {
+            elements: vec![
+                image_node("on", 40.0, 40.0, &on_asset),
+                image_node("off", 5000.0, 5000.0, &off_asset),
+            ],
+            ..Default::default()
+        };
+        let viewport = Viewport::default();
+        let size = [600.0, 400.0];
+        let source = TileSource::new();
+        let none = HashSet::new();
+        let key = Some(9_003u64);
+        {
+            let context = RenderContext::new(&viewport, size, false, &assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, key);
+        }
+        {
+            let state = source.state.borrow();
+            let snap = state.snapshot.as_ref().unwrap();
+            assert_eq!(snap.image_slots.len(), 1);
+            assert_eq!(snap.image_slots[0].asset, on_asset);
+        }
+
+        // Panning via sync_viewport_only and then settling with sync_content_with_key fast path
+        // must discover and load the newly visible image.
+        let panned = Viewport {
+            pan_x: -4800.0,
+            pan_y: -4800.0,
+            zoom: 1.0,
+        };
+        assert!(source.sync_viewport_only(&panned, size));
+        {
+            let context = RenderContext::new(&panned, size, false, &assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &panned, size, key);
+        }
+        {
+            let state = source.state.borrow();
+            let snap = state.snapshot.as_ref().unwrap();
+            assert_eq!(snap.image_slots.len(), 1);
+            assert_eq!(snap.image_slots[0].asset, off_asset);
+            assert!(matches!(
+                snap.pictures.get(&snap.image_slots[0].slot),
+                Some(Picture::Ready(_))
+            ));
+        }
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ready_picture_in_snapshot_is_not_downgraded_to_loading() {
+        let root = std::env::temp_dir().join(format!(
+            "crtalo-no-downgrade-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(root.join("b.assets")).unwrap();
+        let ready_assets = Assets::at(root.join("b.assets")).blocking();
+        let asset = ready_assets.add_bytes(&tiny_png()).unwrap().name;
+
+        let doc = Document {
+            elements: vec![image_node("img", 40.0, 40.0, &asset)],
+            ..Default::default()
+        };
+        let viewport = Viewport::default();
+        let size = [600.0, 400.0];
+        let loading_assets = Assets::at(root.join("b.assets"));
+        let source = TileSource::new();
+        let none = HashSet::new();
+        let key = Some(9_004u64);
+
+        {
+            let context = RenderContext::new(&viewport, size, false, &ready_assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, key);
+        }
+        assert_eq!(source.content_gen(), 1);
+        {
+            let state = source.state.borrow();
+            let snap = state.snapshot.as_ref().unwrap();
+            assert!(matches!(
+                snap.pictures.values().next(),
+                Some(Picture::Ready(_))
+            ));
+        }
+
+        // A subsequent sync where Assets returns Picture::Loading must keep Ready in Snapshot.
+        {
+            let context = RenderContext::new(&viewport, size, false, &loading_assets);
+            source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, key);
+        }
+        assert_eq!(source.content_gen(), 1);
+        {
+            let state = source.state.borrow();
+            let snap = state.snapshot.as_ref().unwrap();
+            assert!(matches!(
+                snap.pictures.values().next(),
+                Some(Picture::Ready(_))
+            ));
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

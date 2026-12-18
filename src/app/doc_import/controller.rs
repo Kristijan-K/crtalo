@@ -20,7 +20,7 @@ use rune::TextEdit;
 
 use super::bridge::{
     Additions, Cancel, ContentChoice, ConvertOptions, Fault, ImageChoice, ImportBackend,
-    LayoutChoice, Mode, Probe, RedrawOptions, RenderedReference, Severity, SourceFormat,
+    LayoutChoice, Mode, PdfMode, Probe, RedrawOptions, RenderedReference, Severity, SourceFormat,
     SourceToken, StyleChoice, UNAVAILABLE_REASON, UnitInfo, default_backend,
 };
 use super::events::{Event, JobId, Kind};
@@ -75,6 +75,7 @@ pub enum Arrange {
 pub struct PlanOptions {
     pub scenes: bool,
     pub notes: bool,
+    pub pdf_mode: PdfMode,
     pub arrange: Arrange,
     /// Grid columns; `None` uses the default, min(4, units).
     pub columns: Option<u32>,
@@ -86,6 +87,7 @@ impl PlanOptions {
         Self {
             scenes: !format.sections_by_default(),
             notes: true,
+            pdf_mode: PdfMode::Editable,
             arrange: Arrange::Grid,
             columns: None,
         }
@@ -102,6 +104,7 @@ impl PlanOptions {
         ConvertOptions {
             scenes: self.scenes,
             notes: self.notes,
+            pdf_mode: self.pdf_mode,
         }
     }
 }
@@ -192,6 +195,7 @@ impl DocImport {
             options: PlanOptions {
                 scenes: true,
                 notes: true,
+                pdf_mode: PdfMode::Editable,
                 arrange: Arrange::Grid,
                 columns: None,
             },
@@ -470,6 +474,13 @@ impl DocImport {
     pub fn set_notes(&mut self, on: bool) {
         if self.options.notes != on {
             self.options.notes = on;
+            self.invalidate_conversions();
+        }
+    }
+
+    pub fn set_pdf_mode(&mut self, mode: PdfMode) {
+        if self.options.pdf_mode != mode {
+            self.options.pdf_mode = mode;
             self.invalidate_conversions();
         }
     }

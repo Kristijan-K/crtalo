@@ -8,7 +8,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::display::{
-    Affine, Glyph, IDENTITY, ImageObj, PathObj, RectPt, apply, bbox_of, rect_intersect, then,
+    Affine, Glyph, IDENTITY, ImageObj, PathObj, PathSeg, RectPt, apply, bbox_of, rect_intersect,
+    then,
 };
 use super::document::Doc;
 use super::error::{Fault, IssueLog, Res, Severity};
@@ -71,6 +72,7 @@ pub struct Interp<'d, 'a> {
     tlm: Affine,
     text_clip: bool,
     path: Vec<[f64; 2]>,
+    segs: Vec<PathSeg>,
     cur: [f64; 2],
     start: [f64; 2],
     axis_ok: bool,
@@ -121,6 +123,7 @@ impl<'d, 'a> Interp<'d, 'a> {
             tlm: IDENTITY,
             text_clip: false,
             path: Vec::new(),
+            segs: Vec::new(),
             cur: [0.0, 0.0],
             start: [0.0, 0.0],
             axis_ok: true,
@@ -243,6 +246,7 @@ impl<'d, 'a> Interp<'d, 'a> {
                 self.cur = self.dev(n(0), n(1));
                 self.start = self.cur;
                 self.path.push(self.cur);
+                self.segs.push(PathSeg::Move(self.cur));
             }
             b"l" if has(2) => {
                 let p = self.dev(n(0), n(1));
@@ -250,33 +254,32 @@ impl<'d, 'a> Interp<'d, 'a> {
             }
             b"c" if has(6) => {
                 self.curve = true;
-                for i in [0, 2, 4] {
-                    let p = self.dev(n(i), n(i + 1));
-                    self.path.push(p);
-                    self.cur = p;
-                }
+                let c1 = self.dev(n(0), n(1));
+                let c2 = self.dev(n(2), n(3));
+                let p = self.dev(n(4), n(5));
+                self.path.extend_from_slice(&[c1, c2, p]);
+                self.segs.push(PathSeg::Cubic(c1, c2, p));
+                self.cur = p;
             }
             b"v" if has(4) => {
                 self.curve = true;
-                for i in [0, 2] {
-                    let p = self.dev(n(i), n(i + 1));
-                    self.path.push(p);
-                    self.cur = p;
-                }
+                let c1 = self.cur;
+                let c2 = self.dev(n(0), n(1));
+                let p = self.dev(n(2), n(3));
+                self.path.extend_from_slice(&[c2, p]);
+                self.segs.push(PathSeg::Cubic(c1, c2, p));
+                self.cur = p;
             }
             b"y" if has(4) => {
                 self.curve = true;
-                for i in [0, 2] {
-                    let p = self.dev(n(i), n(i + 1));
-                    self.path.push(p);
-                    self.cur = p;
-                }
+                let c1 = self.dev(n(0), n(1));
+                let p = self.dev(n(2), n(3));
+                self.path.extend_from_slice(&[c1, p]);
+                self.segs.push(PathSeg::Cubic(c1, p, p));
+                self.cur = p;
             }
             b"h" => {
-                let s = self.start;
-                if !self.path.is_empty() {
-                    self.seg(s);
-                }
+                self.seg_close();
             }
             b"re" if has(4) => {
                 let (x, y, w, h) = (n(0), n(1), n(2), n(3));
@@ -284,10 +287,12 @@ impl<'d, 'a> Interp<'d, 'a> {
                 self.cur = p0;
                 self.start = p0;
                 self.path.push(p0);
-                for (px, py) in [(x + w, y), (x + w, y + h), (x, y + h), (x, y)] {
+                self.segs.push(PathSeg::Move(p0));
+                for (px, py) in [(x + w, y), (x + w, y + h), (x, y + h)] {
                     let p = self.dev(px, py);
                     self.seg(p);
                 }
+                self.seg_close();
             }
             b"W" | b"W*" => self.pending_clip = true,
             b"n" => self.paint(false, false),
@@ -394,37 +399,67 @@ impl<'d, 'a> Interp<'d, 'a> {
         let axis = (prev[0] - p[0]).abs() < 1e-6 || (prev[1] - p[1]).abs() < 1e-6;
         self.axis_ok &= axis;
         self.path.push(p);
+        self.segs.push(PathSeg::Line(p));
         self.cur = p;
     }
 
     fn seg_close(&mut self) {
         let s = self.start;
         if !self.path.is_empty() {
-            self.seg(s);
+            let prev = self.cur;
+            let axis = (prev[0] - s[0]).abs() < 1e-6 || (prev[1] - s[1]).abs() < 1e-6;
+            self.axis_ok &= axis;
+            self.path.push(s);
+            self.segs.push(PathSeg::Close);
+            self.cur = s;
         }
     }
 
     fn paint(&mut self, fill: bool, stroke: bool) {
         let pts = std::mem::take(&mut self.path);
+        let segs = std::mem::take(&mut self.segs);
         if pts.len() >= 2 && (fill || stroke) {
             if let Some(bbox) = bbox_of(&pts) {
                 let rect = is_axis_rect(&pts) && !self.curve;
                 let opaque = fill && self.gs.fill_alpha >= 0.999 && self.gs.normal_blend && !self.gs.soft_mask;
                 let order = self.next_order();
-                let uncertain = self.gs.clip_uncertain || (opaque && !rect);
+                let uncertain = self.gs.clip_uncertain || !self.gs.normal_blend || self.gs.soft_mask;
                 let scale = ((self.gs.dm[0] * self.gs.dm[0] + self.gs.dm[1] * self.gs.dm[1]).sqrt()
                     * (self.gs.dm[2] * self.gs.dm[2] + self.gs.dm[3] * self.gs.dm[3]).sqrt()).sqrt();
+                let corner_radius = if !rect && self.curve {
+                    detect_rounded_rect(&segs, &bbox)
+                } else {
+                    0.0
+                };
+                let ellipse = !rect && corner_radius <= 0.0 && self.curve && detect_ellipse(&segs, &bbox);
+                let line_pts = if !rect && !self.curve && !fill && stroke {
+                    detect_two_point_line(&segs)
+                } else {
+                    None
+                };
+                let closed = fill || segs.iter().any(|s| matches!(s, PathSeg::Close));
+                let keep_segs = if !rect && corner_radius <= 0.0 && !ellipse && line_pts.is_none() && segs.len() <= 256 {
+                    segs
+                } else {
+                    Vec::new()
+                };
                 self.out.paths.push(PathObj {
                     bbox,
                     rect,
                     straight_axis: self.axis_ok && !self.curve,
                     fill,
                     stroke,
+                    fill_alpha: self.gs.fill_alpha,
                     opaque: opaque && rect && !uncertain,
                     order,
                     fill_rgb: self.gs.fill,
                     stroke_rgb: self.gs.stroke,
                     line_width: self.gs.line_width * scale,
+                    corner_radius,
+                    ellipse,
+                    line_pts,
+                    segs: keep_segs,
+                    closed,
                     uncertain,
                 });
             }
@@ -460,11 +495,17 @@ impl<'d, 'a> Interp<'d, 'a> {
             straight_axis: false,
             fill: true,
             stroke: false,
+            fill_alpha: 1.0,
             opaque: false,
             order,
             fill_rgb: self.gs.fill,
             stroke_rgb: self.gs.stroke,
             line_width: 0.0,
+            corner_radius: 0.0,
+            ellipse: false,
+            line_pts: None,
+            segs: Vec::new(),
+            closed: true,
             uncertain: true,
         });
     }
@@ -971,3 +1012,138 @@ pub fn is_axis_rect(pts: &[[f64; 2]]) -> bool {
     });
     edges_ok && is_axis_aligned(&[q[0], q[1], q[2], q[3]], &r)
 }
+
+#[derive(Clone, Copy)]
+enum NormSeg {
+    Line([f64; 2], [f64; 2]),
+    Cubic([f64; 2], [f64; 2], [f64; 2], [f64; 2]),
+}
+
+fn pt_dist(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Normalizes a single closed subpath into non-degenerate `Line` and `Cubic` segments.
+fn normalize_closed_subpath(segs: &[PathSeg]) -> Option<Vec<NormSeg>> {
+    let mut it = segs.iter();
+    let PathSeg::Move(m0) = *it.next()? else { return None };
+    let mut cur = m0;
+    let mut out = Vec::with_capacity(segs.len());
+    for &s in it {
+        match s {
+            PathSeg::Move(_) => return None,
+            PathSeg::Line(p) => {
+                if pt_dist(cur, p) > 1e-3 {
+                    out.push(NormSeg::Line(cur, p));
+                    cur = p;
+                }
+            }
+            PathSeg::Cubic(c1, c2, p) => {
+                out.push(NormSeg::Cubic(cur, c1, c2, p));
+                cur = p;
+            }
+            PathSeg::Close => {
+                if pt_dist(cur, m0) > 1e-3 {
+                    out.push(NormSeg::Line(cur, m0));
+                    cur = m0;
+                }
+            }
+        }
+    }
+    if pt_dist(cur, m0) > 0.5 || out.is_empty() {
+        return None;
+    }
+    Some(out)
+}
+
+fn in_bbox(p: [f64; 2], b: &RectPt, tol: f64) -> bool {
+    p[0] >= b[0] - tol && p[0] <= b[2] + tol && p[1] >= b[1] - tol && p[1] <= b[3] + tol
+}
+
+/// Detects an axis-aligned rounded rectangle (4 straight edges + 4 cubic Bezier corners).
+/// Returns the corner radius in display points, or `0.0` if not a rounded rectangle.
+fn detect_rounded_rect(segs: &[PathSeg], bbox: &RectPt) -> f64 {
+    let Some(mut items) = normalize_closed_subpath(segs) else { return 0.0 };
+    if items.len() != 8 {
+        return 0.0;
+    }
+    if matches!(items[0], NormSeg::Cubic(..)) {
+        items.rotate_left(1);
+    }
+    let mut radii = Vec::with_capacity(4);
+    let mut prev_horiz: Option<bool> = None;
+    for pair in items.chunks_exact(2) {
+        let (NormSeg::Line(a, b), NormSeg::Cubic(p0, c1, c2, p3)) = (pair[0], pair[1]) else {
+            return 0.0;
+        };
+        let dx = (a[0] - b[0]).abs();
+        let dy = (a[1] - b[1]).abs();
+        if dx > 0.25 && dy > 0.25 {
+            return 0.0;
+        }
+        let horiz = dy <= 0.25;
+        if prev_horiz.is_some_and(|ph| ph == horiz) {
+            return 0.0;
+        }
+        prev_horiz = Some(horiz);
+        let rx = (p3[0] - p0[0]).abs();
+        let ry = (p3[1] - p0[1]).abs();
+        if rx <= 0.5 || ry <= 0.5 || (rx - ry).abs() > 1.5 {
+            return 0.0;
+        }
+        if !in_bbox(c1, bbox, 0.5) || !in_bbox(c2, bbox, 0.5) {
+            return 0.0;
+        }
+        radii.push(0.5 * (rx + ry));
+    }
+    let min_r = radii.iter().copied().fold(f64::INFINITY, f64::min);
+    let max_r = radii.iter().copied().fold(0.0_f64, f64::max);
+    if max_r - min_r > 2.0 {
+        return 0.0;
+    }
+    let avg_r = radii.iter().sum::<f64>() / 4.0;
+    let max_allowed = ((bbox[2] - bbox[0]).min(bbox[3] - bbox[1]) * 0.5).max(0.0);
+    avg_r.min(max_allowed)
+}
+
+/// Detects an axis-aligned circle or ellipse formed by 4 cubic Bezier arcs.
+fn detect_ellipse(segs: &[PathSeg], bbox: &RectPt) -> bool {
+    let Some(items) = normalize_closed_subpath(segs) else { return false };
+    if items.len() != 4 {
+        return false;
+    }
+    let cx = 0.5 * (bbox[0] + bbox[2]);
+    let cy = 0.5 * (bbox[1] + bbox[3]);
+    let rx = 0.5 * (bbox[2] - bbox[0]);
+    let ry = 0.5 * (bbox[3] - bbox[1]);
+    if rx <= 0.5 || ry <= 0.5 {
+        return false;
+    }
+    let cardinals = [[cx + rx, cy], [cx, cy + ry], [cx - rx, cy], [cx, cy - ry]];
+    let mut visited = [false; 4];
+    for item in items {
+        let NormSeg::Cubic(p0, c1, c2, _p3) = item else { return false };
+        if !in_bbox(c1, bbox, 0.5) || !in_bbox(c2, bbox, 0.5) {
+            return false;
+        }
+        let Some(idx) = cardinals.iter().position(|&c| pt_dist(p0, c) <= 1.0) else {
+            return false;
+        };
+        visited[idx] = true;
+    }
+    visited.iter().all(|&v| v)
+}
+
+/// Detects a simple 2-point line segment (`Move` followed by `Line`).
+fn detect_two_point_line(segs: &[PathSeg]) -> Option<[[f64; 2]; 2]> {
+    if segs.len() != 2 {
+        return None;
+    }
+    if let (PathSeg::Move(p0), PathSeg::Line(p1)) = (segs[0], segs[1]) {
+        if pt_dist(p0, p1) > 1e-3 {
+            return Some([p0, p1]);
+        }
+    }
+    None
+}
+

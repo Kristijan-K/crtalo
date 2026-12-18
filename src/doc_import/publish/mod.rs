@@ -5,7 +5,10 @@
 use super::api::{BaseSnapshot, Counts, HostLimits, LeafEntry, PreparedImport, Report};
 use super::types::{AssetKey, Fault, Fidelity, Issue, IssueCode, ObjectKey, Severity, UnitKey};
 use crate::scene::{Document, Element};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+const HIGH_UNIT_ELEMENTS_WARN: usize = 200;
+const HIGH_ASSET_COUNT_WARN: usize = 64;
 
 /// Validates one candidate addition set against `base` and `limits`. Candidate content problems
 /// are returned as blocking issues in the [`Report`]; only an internal failure (for example a
@@ -347,6 +350,7 @@ fn candidate_issues(
             );
         }
     }
+    add_high_complexity_warnings(&mut issues, additions, source_map, &asset_keys);
     let counts = Counts {
         elements: additions.len(),
         scenes: additions
@@ -356,6 +360,74 @@ fn candidate_issues(
         assets: asset_keys.len(),
     };
     Ok((issues, counts, document_bytes))
+}
+
+fn add_high_complexity_warnings(
+    issues: &mut Vec<Issue>,
+    additions: &[Element],
+    source_map: &[(UnitKey, ObjectKey, Vec<String>)],
+    asset_keys: &BTreeSet<String>,
+) {
+    let by_id: HashMap<&str, &Element> = additions
+        .iter()
+        .map(|element| (element.id.as_str(), element))
+        .collect();
+    let mut unit_elements: BTreeMap<&str, (&UnitKey, HashSet<&str>)> = BTreeMap::new();
+    let mut unit_assets: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
+    for (unit, _, element_ids) in source_map {
+        let (_, elems) = unit_elements
+            .entry(unit.as_str())
+            .or_insert_with(|| (unit, HashSet::new()));
+        let assets = unit_assets.entry(unit.as_str()).or_default();
+        for id in element_ids {
+            elems.insert(id.as_str());
+            if let Some(element) = by_id.get(id.as_str())
+                && let Some(image) = &element.image
+            {
+                assets.insert(image.asset.as_str());
+            }
+        }
+    }
+    let mut warned_assets = false;
+    for (unit_str, (unit_key, elems)) in &unit_elements {
+        if elems.len() > HIGH_UNIT_ELEMENTS_WARN {
+            issues.push(
+                Issue::new(IssueCode::BudgetExceeded, Severity::Warn)
+                    .in_unit(unit_key)
+                    .with_detail(&format!(
+                        "unit {unit_str} produced {} elements (over {HIGH_UNIT_ELEMENTS_WARN}); consider Page images mode or narrowing the page range",
+                        elems.len()
+                    )),
+            );
+        }
+        let img_count = unit_assets.get(unit_str).map_or(0, HashSet::len);
+        if img_count > HIGH_ASSET_COUNT_WARN {
+            warned_assets = true;
+            issues.push(
+                Issue::new(IssueCode::BudgetExceeded, Severity::Warn)
+                    .in_unit(unit_key)
+                    .with_detail(&format!(
+                        "unit {unit_str} produced {img_count} unique image assets (over {HIGH_ASSET_COUNT_WARN}); consider Page images mode or narrowing the page range"
+                    )),
+            );
+        }
+    }
+    if source_map.is_empty() && additions.len() > HIGH_UNIT_ELEMENTS_WARN {
+        issues.push(
+            Issue::new(IssueCode::BudgetExceeded, Severity::Warn).with_detail(&format!(
+                "this import produced {} elements (over {HIGH_UNIT_ELEMENTS_WARN}); consider Page images mode or narrowing the page range",
+                additions.len()
+            )),
+        );
+    }
+    if !warned_assets && asset_keys.len() > HIGH_ASSET_COUNT_WARN {
+        issues.push(
+            Issue::new(IssueCode::BudgetExceeded, Severity::Warn).with_detail(&format!(
+                "this import produced {} unique image assets (over {HIGH_ASSET_COUNT_WARN}); consider Page images mode or narrowing the page range",
+                asset_keys.len()
+            )),
+        );
+    }
 }
 
 fn asset_hash(name: &str) -> Option<&str> {
@@ -623,5 +695,88 @@ mod tests {
         assert!(report.blocked);
         // The existing api::validate alias uses the same real validator.
         assert!(validate(&base, &p, &HostLimits::default()).unwrap().blocked);
+    }
+
+    #[test]
+    fn high_element_or_asset_count_emits_non_blocking_warning() {
+        let base = base(Document::default());
+
+        // > 200 elements in one unit emits a non-blocking Warn issue.
+        let additions: Vec<Element> = (0..205)
+            .map(|i| rect(&format!("r{i}"), i as f32 * 10.0))
+            .collect();
+        let source_map: Vec<(UnitKey, ObjectKey, Vec<String>)> = (0..205)
+            .map(|i| (unit("page:1"), object(&format!("o{i}")), vec![format!("r{i}")]))
+            .collect();
+        let coverage: Vec<LeafEntry> = (0..205)
+            .map(|i| LeafEntry {
+                unit: unit("page:1"),
+                object: object(&format!("o{i}")),
+                status: Fidelity::Native,
+            })
+            .collect();
+        let report = validate_candidate(
+            &base,
+            &additions,
+            &source_map,
+            &coverage,
+            &[],
+            &HostLimits::default(),
+        )
+        .unwrap();
+        assert!(!report.blocked, "{:?}", report.issues);
+        assert!(
+            report.issues.iter().any(|i| {
+                i.severity == Severity::Warn
+                    && i.code == IssueCode::BudgetExceeded
+                    && i.detail.contains("Page images")
+            }),
+            "expected high-element warning, got {:?}",
+            report.issues
+        );
+
+        // > 64 unique image assets emits a non-blocking Warn issue.
+        let mut img_elements = Vec::new();
+        let mut img_assets = Vec::new();
+        let mut img_source_map = Vec::new();
+        let mut img_coverage = Vec::new();
+        for i in 0..66u32 {
+            let bytes = format!("img-{i}").into_bytes();
+            let key = AssetKey::of(&bytes);
+            let mut el = Element::new("image", i as f32 * 20.0, 0.0);
+            el.id = format!("img{i}");
+            el.image = Some(ImageData {
+                asset: crate::assets::name_for(&bytes, "png"),
+                natural: [10.0, 10.0],
+                ..ImageData::default()
+            });
+            img_elements.push(el);
+            img_assets.push(key);
+            img_source_map.push((unit("page:1"), object(&format!("io{i}")), vec![format!("img{i}")]));
+            img_coverage.push(LeafEntry {
+                unit: unit("page:1"),
+                object: object(&format!("io{i}")),
+                status: Fidelity::Native,
+            });
+        }
+        let img_report = validate_candidate(
+            &base,
+            &img_elements,
+            &img_source_map,
+            &img_coverage,
+            &img_assets,
+            &HostLimits::default(),
+        )
+        .unwrap();
+        assert!(!img_report.blocked, "{:?}", img_report.issues);
+        assert!(
+            img_report.issues.iter().any(|i| {
+                i.severity == Severity::Warn
+                    && i.code == IssueCode::BudgetExceeded
+                    && i.detail.contains("66 unique image assets")
+            }),
+            "expected high-asset warning, got {:?}",
+            img_report.issues
+        );
     }
 }

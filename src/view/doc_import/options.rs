@@ -1,6 +1,7 @@
 //! The options that shape the result, and where it goes. In Select they can be changed; in Review the
 //! conversion choices are shown as they were made, and only the arrangement (placement) can still move.
 use crate::app::AppState;
+use crate::app::doc_import::bridge::{PdfMode, SourceFormat};
 use crate::app::doc_import::controller::Arrange;
 use crate::view::Palette;
 use rune::{El, col, row, text};
@@ -37,6 +38,33 @@ pub(super) fn options(s: &AppState, p: &Palette, editable: bool) -> El {
                 s.doc_import.set_notes(!on);
             },
         ));
+        if d.probe
+            .as_ref()
+            .is_some_and(|probe| probe.format == SourceFormat::Pdf)
+        {
+            let editable_pdf = d.options.pdf_mode == PdfMode::Editable;
+            panel = panel.child(note(p, "PDF mode", false)).child(
+                row()
+                    .w_full()
+                    .gap(6.0)
+                    .child(chip(
+                        p,
+                        "doc-import-pdf-editable",
+                        "Editable",
+                        editable_pdf,
+                        true,
+                        |s: &mut AppState| s.doc_import.set_pdf_mode(PdfMode::Editable),
+                    ))
+                    .child(chip(
+                        p,
+                        "doc-import-pdf-images",
+                        "Page images",
+                        !editable_pdf,
+                        true,
+                        |s: &mut AppState| s.doc_import.set_pdf_mode(PdfMode::PageImages),
+                    )),
+            );
+        }
     } else {
         panel = panel.child(
             text(format!(
@@ -55,6 +83,22 @@ pub(super) fn options(s: &AppState, p: &Palette, editable: bool) -> El {
             .font(p.font_body())
             .color(p.ink),
         );
+        if d.probe
+            .as_ref()
+            .is_some_and(|probe| probe.format == SourceFormat::Pdf)
+        {
+            panel = panel.child(
+                text(format!(
+                    "PDF mode: {}",
+                    match d.options.pdf_mode {
+                        PdfMode::Editable => "Editable",
+                        PdfMode::PageImages => "Page images",
+                    }
+                ))
+                .font(p.font_body())
+                .color(p.ink),
+            );
+        }
     }
 
     // Placement applies in every phase: it only moves finished units.
