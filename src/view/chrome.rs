@@ -1,10 +1,10 @@
 //! Brand, file menu trigger, navigation and status panels. The icon toolbar itself lives in
 //! `toolbar.rs`.
 use super::toolbar;
-use super::{Palette, chrome_button, chrome_button_live, panel, small};
+use super::{Palette, button, chrome_button, chrome_button_live, panel, small};
 use crate::app::{AppState, Command, Popover};
 use crate::shortcut_text::shortcut_label;
-use rune::{El, row, text};
+use rune::{El, col, row, text};
 
 pub(super) fn chrome(
     mut root: El,
@@ -385,22 +385,35 @@ pub(super) fn status(mut root: El, s: &AppState, w: f32, minimap_shown: bool, p:
             panel(p)
                 .key("error-banner")
                 .absolute(super::images::inset(s, w, p).max(20.), 130.0)
-                .size(
-                    p.sp(360.0)
-                        .max(260.0)
-                        .min((w - super::images::inset(s, w, p) - 40.0).max(140.0)),
-                    p.sp(90.0).max(72.0),
-                )
+                .w(p.sp(360.0)
+                    .max(260.0)
+                    .min((w - super::images::inset(s, w, p) - 40.0).max(140.0)))
                 .padding(p.sp(12.0).max(8.0))
                 .child(
-                    text("Attention")
-                        .font(p.font_title())
-                        .color(rune::color::hex("#ae303c").unwrap()),
+                    row()
+                        .w_full()
+                        .items_center()
+                        .gap(p.sp(8.0).max(4.0))
+                        .child(
+                            col().grow(1.0).child(
+                                text("Attention")
+                                    .font(p.font_title())
+                                    .color(rune::color::hex("#ae303c").unwrap()),
+                            ),
+                        )
+                        .child(
+                            button(p, "×", false)
+                                .key("error-close")
+                                .label("Close error")
+                                .help("Dismiss this error")
+                                .on_press(|s: &mut AppState| s.dismiss_error()),
+                        ),
                 )
                 .child(
                     text(error.clone())
                         .w_full()
-                        .wrap()
+                        .min_w(0.0)
+                        .wrap_anywhere()
                         .font(p.font_label())
                         .color(p.ink),
                 ),
