@@ -124,13 +124,9 @@ pub(super) fn chrome(
                             chrome_button(p, "?", false)
                                 .px(p.sp(5.0).max(4.0))
                                 .key("help")
-                                .label("Keyboard shortcuts")
-                                .help("Shortcuts, Tutorial library & Guided tour")
-                                .on_press(|s: &mut AppState| {
-                                    if s.modal == crate::app::Modal::None {
-                                        s.modal = crate::app::Modal::Help
-                                    }
-                                }),
+                                .label("Help: shortcuts and What's new")
+                                .help("Shortcuts, What's new, Tutorial library & Guided tour")
+                                .on_press(|s: &mut AppState| s.open_help()),
                         )
                         .child(
                             chrome_button(p, "⚙", false)

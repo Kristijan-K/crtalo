@@ -10,26 +10,68 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## [Unreleased]
 
+### Highlights
+
+- **Several drawings in one window.** Open more with **+**, switch with pills, thumbnails, **Ctrl+Tab** or **Ctrl+1–9**, and close with **Ctrl+W**.
+- **Styles and global template boards.** Styles guide the AI before it draws; templates are reusable full-canvas boards for starting or pasting drawings.
+- **Smart Import for PowerPoint, PDF and Excel.** Convert slides, pages and worksheets into editable scenes, tables, charts and shapes, with a rendered review before one undoable import.
+- **Clean merges apply straight away.** Blank-canvas, unrelated side-by-side and conflict-free merges land in one undo step; only conflicts open the review, which no longer blocks panning or zooming.
+- **Permanent offline Help > What's new.** The bundled changelog shows the installed version and date, highlights, previous releases, unreleased notes and the full changelog, with tutorials one press away.
+- **Upgrade actions are up front in update previews.** Cumulative release notes lift out every `Before updating` and `Upgrade notes` action, grouped by release, above the release notes.
+- **Fixes for clipping, selection and Smart Import review previews.** Text wraps or truncates inside every panel and dialog, selection boxes drag where expected, and converted previews render with the real canvas renderer.
+
+### Before updating
+
+- **Run `/reload` in OpenCode chats** so agents see the new style, template and Smart Import functions and the updated skill text.
+- **Migrate project-shared templates by hand.** Templates in `<project>/.crtalo/templates/` are no longer listed and are not moved or deleted; open each drawing and save its artwork into a new template board, or copy it into `<data dir>/templates/<slug>/` with its images embedded; details are in **Upgrade notes** below.
+- **Keep your styles and templates.** An update never writes to `<data dir>/styles` or `<data dir>/templates`; legacy flat `<data dir>/templates/<slug>.rune-canvas.json` files still load.
+- **Nothing is migrated for Smart Import.** Its MCP document functions need the service started with `--import-root <folder>`; AI redraw is optional and needs an agent configured in Settings.
+- **Clean merges apply immediately**, so a conflict-free merge is already in the drawing as one undo step. Scripts that inspect a pending merge after `canvas.merge.begin` should pass `auto_apply: false` or check its `pending` field.
+
 ### Added
 
-- Keep several drawings in one window. Open another with **+**, switch with the drawing pills or **Ctrl+Tab** (**Ctrl+Shift+Tab** goes back), or jump to the first nine with **Ctrl+1** through **Ctrl+9**. The **Open images** sidebar beside **File** lists every drawing with cached previews. Only the active canvas renders; each drawing keeps its own view and undo history.
-- **Ctrl+W** closes the active drawing. A dot marks unsaved changes, and closing prompts you to **Save**, **Discard** or **Cancel**.
-- The welcome tour and **Open & save files** tutorial now introduce switching drawings by number, pill, thumbnail and keyboard. **Guide me** highlights the live controls, and the README, feature guide, getting-started guide and keyboard reference document the workflow.
-- **Styles.** A style is a short written guide the AI reads before it draws: line, brush, colour, light, diagram colours, words and composition. Crtalo ships **Default**, and you can make your own from a style board: a drawing with examples, numbered pin notes and sticky notes. Save & compile writes the style's `style.md` with a rules pass and, when the service is running and an AI agent is configured, an AI pass. Styles are guidance only and are not saved on drawings. See [Styles](docs/features/styles.md).
-- **Styles mode in the command palette.** A fourth mode after Templates, with **New style…**, Enter to ask with a style, Alt+E to edit its board, Alt+D to duplicate it and Alt+Delete to delete a person's style.
-- **Style picker in Ask AI.** The prompt lists Default and your styles. The chosen style is named in the prompt, and the agent reads it before drawing.
-- **Style functions for agents.** `crtalo.styles.list`, `crtalo.style` (also in drawing runs), `crtalo.styles.compile`, and `crtalo.open({style})`, whose answer names the style and the call that reads it.
-- **Making a style over MCP.** `crtalo.styles.create({name, from})` makes a style and opens its board as a drawing to draw on, and `crtalo.styles.open({slug})` reopens a person's board. The board's exports go to the style's `export` folder, and the crtalo skill's `styles.md` walks an agent through draw, export, approval and compile.
-- **Default style.** Pick the style Ask AI and agents read when no style is named: Alt+S in Styles mode, the palette's **Set default style**, or `crtalo.styles.set_default({slug})`. `crtalo.style()` with no argument reads it, and `crtalo.styles.list` names it. The choice is kept in the styles folder's `settings.json`. Default is the built-in one until you choose another.
-- **Tutorial card "Make your own style"** in AI & regions.
-- **Templates.** Reusable full-canvas template boards stored globally in `<data dir>/templates/<slug>/` (`CRTALO_TEMPLATE_DIR` overrides). Choose **New template…** in the command palette's **Templates** mode to create a clean template board tab with a bottom **Template board** bar and **Save template** (or Ctrl+S; no compile step). In Templates mode, **Enter** starts a fresh untitled drawing from the template, **Alt+I** pastes fresh copies into the active drawing at the pointer, **Alt+E** opens the template board to edit, **Alt+D** duplicates it, and **Alt+Delete** (twice) deletes it. Over MCP, `crtalo.templates.list`, `create`, `open` and `delete` manage template boards, `crtalo.open({ template })` starts a new drawing from a template, and `canvas.place({ template })` pastes a template onto a canvas. See [Templates](docs/features/templates.md).
-- **Smart Import: PowerPoint, PDF and Excel as editable drawing content.** Open a `.pptx`, `.pdf` or `.xlsx` with **File → Import document…**, by pasting a document file, or by dropping one. Probe lists slides, pages or worksheets; select a range or individual units (hidden units stay opt-in), convert natively, review original/result side by side, then Import adds everything in one undoable edit. PPTX slides and PDF pages become explicit scenes with editable text, shapes, tables, charts and embedded images; PDF handles rotation, crop boxes and mixed sizes with preserved regions; XLSX becomes named sections with editable tables, headings, cached-data charts and pictures. No Office install, macros, formula evaluation or network is used. Optional per-unit **AI redraw** runs in isolation with the configured agent and falls back to the automatic result. **Edit → Paste as…** offers only real Table/Picture/Text/Code readings. MCP agents get `crtalo.documents.inspect/status/prepare/discard` and `canvas.documents` against the service's `--import-root`. Secondary readers also cover `.drawio`, `.vsdx`, `.docx`, `.odp`, `.ods`, `.excalidraw`, `.html`/`.htm`, `.json`, `.ipynb` and Marp Markdown through the shared backend/MCP (and pasted document extensions where recognized). Limits: 64 MiB a source; images 32 MiB / 8,192 px / 48 MP and 256 MiB embedded; 10,000 elements; legacy, encrypted and macro files are refused; optional local `pdftoppm` improves preserved PDF regions. See [Smart Import](docs/features/smart-import.md).
-- **Tutorial card "Import a presentation or workbook"** in Paste & import, with an authored demo of slides becoming scenes and a workbook becoming sections.
-- **Edit → Paste as…** menu, in the right-click menu and command palette: the readings the clipboard really offers (Table, Picture, Text, Code), each enabled only by a representation that is present; unavailable rows stay listed with the reason.
-- **Pasting a copied table from Office or a web page.** The table is read from its own HTML, even when plain text and a picture come with it, so it lands once as a table. One table of up to 2,000 cells is accepted; a larger or multi-table selection is refused with the reason.
-- Paste routing classifies every form the clipboard offers before it reads any. A picture, a picture file or a document is no longer replaced by this window's last copy; only a genuinely empty clipboard uses the copy.
-- Pasting or dropping a `.pptx`, `.pdf` or `.xlsx` document file opens the Smart Import window (or reports why the file cannot be imported) instead of pasting a preview picture or an unreadable code card. Unsupported document extensions are refused with a diagnostic rather than guessed.
-- Pasting prose longer than 20,000 characters says it was cut to that length. Structured text such as a table is no longer cut at that limit.
+#### Drawings, files and onboarding
+
+- **Several drawings in one window.** Open another with **+**, switch with the drawing pills or **Ctrl+Tab** (**Ctrl+Shift+Tab** goes back), or jump to the first nine with **Ctrl+1** through **Ctrl+9**. The **Open images** sidebar beside **File** lists every drawing with cached previews; only the active canvas renders, and each drawing keeps its own view and undo history.
+- **Close a drawing with Ctrl+W.** A dot marks unsaved changes, and closing prompts **Save**, **Discard** or **Cancel**.
+- **Onboarding follows the new workflow.** The welcome tour and **Open & save files** tutorial introduce switching drawings by number, pill, thumbnail and keyboard; **Guide me** highlights the live controls, and the README, feature guide, getting-started guide and keyboard reference document the workflow.
+- **New tutorial cards.** **Make your own style** in AI & regions, and **Import a presentation or workbook** in Paste & import, with authored demos of a style board and slides and workbooks becoming drawing content.
+
+#### Styles
+
+- **Styles are written guides the AI reads before it draws:** line, brush, colour, light, diagram colours, words and composition. Crtalo ships **Default**, and you can make your own from a style board: a drawing with examples, numbered pin notes and sticky notes. **Save & compile** writes `style.md` with a rules pass and, when the service runs and an AI agent is configured, an AI pass. Styles are guidance only and are not saved on drawings. See [Styles](docs/features/styles.md).
+- **Styles mode in the command palette** is the fourth mode after Templates: **New style…**, Enter to ask with a style, **Alt+E** to edit its board, **Alt+D** to duplicate it and **Alt+Delete** to delete a person's style.
+- **Style picker in Ask AI.** The prompt lists Default and your styles, names the chosen style in the prompt, and the agent reads it before drawing.
+- **Default style.** Pick the style Ask AI and agents read when no style is named with **Alt+S** in Styles mode, the palette's **Set default style**, or `crtalo.styles.set_default({slug})`. `crtalo.style()` with no argument reads it, and `crtalo.styles.list` names it. The choice is kept in the styles folder's `settings.json`; Default is built in until you choose another.
+- **Styles over MCP and in scripts.** `crtalo.styles.list`, `crtalo.style` (also in drawing runs), `crtalo.styles.compile` and `crtalo.open({style})` (whose answer names the style and the call that reads it). `crtalo.styles.create({name, from})` makes a style and opens its board as a drawing; `crtalo.styles.open({slug})` reopens a person's board. A board's exports go to its `export` folder, and the crtalo skill's `styles.md` walks an agent through draw, export, approval and compile.
+
+#### Templates
+
+- **Template boards replace starter templates.** Reusable full-canvas templates are stored globally in `<data dir>/templates/<slug>/` (`CRTALO_TEMPLATE_DIR` overrides), matching Styles. Choose **New template…** in the command palette's **Templates** mode to create a clean template board tab with a bottom **Template board** bar and **Save template** (or **Ctrl+S**; no compile step). In Templates mode, **Enter** starts a fresh untitled drawing from the template, **Alt+I** pastes fresh copies into the active drawing at the pointer, **Alt+E** opens the template board to edit, **Alt+D** duplicates it, and **Alt+Delete** (twice) deletes it. See [Templates](docs/features/templates.md).
+- **Templates over MCP and in scripts.** `crtalo.templates.list`, `create`, `open` and `delete` manage template boards; `crtalo.open({ template })` starts a new drawing from a template, and `canvas.place({ template })` pastes a template onto a canvas. The crtalo skill's `templates.md` covers the workflow.
+- **Template edits and saves stay in sync.** Normal **Ctrl+S** on a template board updates `meta.json` and the palette list as well as **Save template** does.
+
+#### Smart Import and paste
+
+- **Open PowerPoint, PDF and Excel as editable content.** Use **File → Import document…**, paste a document file or drop one. Probe lists slides, pages or worksheets; select a range or individual units (hidden units stay opt-in), convert natively, review the result, then **Import** adds everything in one undoable edit.
+- **What converts.** PPTX slides and PDF pages become explicit scenes with editable text, shapes, tables, charts and embedded images; PDF handles rotation, crop boxes and mixed sizes with preserved regions; XLSX becomes named sections with editable tables, headings, cached-data charts and pictures.
+- **No Office install, macros, formula evaluation or network is used.** Limits: 64 MiB a source; images 32 MiB / 8,192 px / 48 MP and 256 MiB embedded; 10,000 elements; legacy, encrypted and macro files are refused. Optional local `pdftoppm` improves preserved PDF regions.
+- **Optional per-unit AI redraw** runs in isolation with the configured agent and falls back to the automatic result. **Edit → Paste as…** (right-click menu and command palette) offers only the readings the clipboard really offers — Table, Picture, Text and Code — enabling each only when present and listing unavailable ones with the reason.
+- **Pasting a copied table from Office or a web page** reads the table from its own HTML even when plain text and a picture travel with it, so it lands once as a table. One table of up to 2,000 cells is accepted; larger or multi-table selections are refused with the reason. Pasting prose longer than 20,000 characters says it was cut; structured text such as a table is not cut at that limit.
+- **Paste routing classifies every form before reading any.** A picture, picture file or document is no longer replaced by this window's last copy; only a genuinely empty clipboard uses that copy. Pasting or dropping `.pptx`, `.pdf` or `.xlsx` opens Smart Import (or reports why it cannot import) instead of pasting a preview picture or unreadable code card; unsupported document extensions are refused with a diagnostic.
+- **Secondary readers** cover `.drawio`, `.vsdx`, `.docx`, `.odp`, `.ods`, `.excalidraw`, `.html`/`.htm`, `.json`, `.ipynb` and Marp Markdown through the shared backend/MCP and pasted document extensions where recognized. MCP agents get `crtalo.documents.inspect/status/prepare/discard` and `canvas.documents` against the service's `--import-root`. See [Smart Import](docs/features/smart-import.md).
+
+#### Merging
+
+- **Clean merges auto-apply.** Blank-canvas, unrelated side-by-side and zero-conflict merges now apply immediately in one undo step with a status line (for example "Merged Ana's copy cleanly · 3 changes" or "Placed … beside drawing"); only merges that need decisions open the review. `canvas.merge.begin` auto-applies clean, blank and unrelated merges by default; pass `auto_apply: false` to keep a pending merge, and a pending merge that is clean is adopted when opened.
+- **Non-blocking conflict review.** The canvas stays live for panning and zooming while choosing or reviewing; the Choosing panel offers **Manual merge**, **AI merge** on demand, **Place side-by-side** and **Cancel**. Review opens on the **Conflicts** filter when conflicts exist, with All, Conflicts, Theirs and Ours filters.
+- **Clearer review previews.** Hovering **Ours**, **Theirs** or **Both** previews that choice on the canvas before clicking, unresolved conflicts show a translucent ghost of Theirs, and clean changes expand to inline Ours/Theirs previews with **Keep ours** / **Take theirs**. Metadata and library conflicts show readable Ours/Theirs rows. **AI merge** runs only when chosen (per box or **AI merge all conflicts**) and requires a configured agent.
+
+#### Help and onboarding
+
+- **Permanent offline Help > What's new.** Help opens on **Shortcuts** and has a **What's new** tab backed by the bundled `CHANGELOG.md`; it makes no network request. It shows the installed version and release date with highlights derived from the release (or its `Highlights` section), previous releases to browse, an Unreleased section clearly marked **Unreleased · in development (not yet released)** with no date, and the full changelog in a readable scrolling view. The footer keeps **Tutorial library**, **Guided tour**, **AI & chat setup** and **Close** visible on both tabs.
+- **Update previews surface upgrade actions.** Before installing an update, `Before updating` (or `Upgrade notes`) actions are lifted out of the notes into a prominent panel above the release notes, grouped by release and labelled with how many actions and skipped releases they cover. Long cumulative notes scroll separately, so restart, reload and migration steps are visible first. The post-update What's new page shows the same actions too.
+- **What's new in the command palette.** **What's new** opens Help straight on the What's new tab.
 
 ### Changed
 
@@ -37,11 +79,14 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **The crtalo skill's art rules moved into the built-in Default style.** Line sizes, brush choice, colour, light, diagram palette and spacing, type hierarchy and composition now live in the style. The skill files keep the tool mechanics. Agents read the style with `crtalo.style()`, the default style the person chose, or the style the person names, before they draw.
 - **Templates moved to global template boards** in `<data dir>/templates/<slug>/` (`board.rune-canvas.json` and `meta.json`), matching Styles.
 
-### Removed
-
-- Removed the 8 built-in starter templates (`flowchart`, `swimlanes`, `erd`, `kanban`, `roadmap`, `meeting`, `wireframe`, `storyboard`), **Save selection as template**, and project-shared templates (`.crtalo/templates/`).
-
 ### Fixed
+
+- **Text no longer clips or overflows across menus, dialogs and panels.** Wrapped notes, labels, errors and long paths or tokens fit inside their cards; single-line inputs scroll horizontally; long labels truncate with an ellipsis before a keycap is cut. This covers Files, Export, command palette, chart, table, timeline, stamp, presentation, live connections, doc import, quick start, recovery, setup, lease, inline text, AI, automation and Help surfaces.
+- **Selection box moves and rotated freehand outlines.** Dragging inside a selected element's box moves the selection even where a freehand stroke has no ink under the pointer (clicking outside still clears the selection); selection handles hit-test the rotated box. A rotated freehand selection outline now matches its rotated handle box, while connector and bound-pin outlines keep their bounds.
+- **Smart Import review preview renders with the real canvas renderer.** The converted result is drawn with the app's renderer (paper, theme, hand profile and staged images) inside a clipped, paper-filled viewport at the current zoom, and stays inside the review card when zoomed. When no independent original rendering is available, the full centre width goes to the converted preview with a compact **Original not rendered in this build** note rather than a blank pane.
+- **Smart Import scene origins and labels.** PDF, XLSX and extension-unit scenes anchor at the top-left origin `(0, 0)` with the right extent, and unit names avoid repeating their base label (for example "Slide 3 · Slide 3"). Issue details and notes wrap inside their sidebars.
+
+#### AI, skills and agent workflow
 
 - **Large skill files page.** `crtalo.skill` returns at most 24 KiB a call. An oversized file (`functions.md`, `tools.md`, `scripting.md`) comes in parts with `next_offset`; repeat with `{file, offset: next_offset}` until it is null. `{file, section}` returns one heading's section, paged the same way. The skill's `SKILL.md`, `scripting.md` and `functions.md` describe this.
 - **Scoped reads and the style sheet.** The generated `functions.md` now documents the paging arguments, the scoped reads (`crtalo.skill`, `crtalo.style`, `crtalo.styles.list`, `crtalo.templates.list`) and the script function arguments accurately, and the default style is read as look data.
@@ -49,12 +94,18 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Editor prompt and profile.** The editor agent's prompt is shorter and names the real path for scoped refusals; the schema says the editor may generate a picture when asked; headless discovery hints are updated to match.
 - **Agent workflow docs** (`docs/agents.md`, `docs/features/scoped.md`, the crtalo skill's workflow references) are reconciled with the source.
 
+### Removed
+
+- Removed the 8 built-in starter templates (`flowchart`, `swimlanes`, `erd`, `kanban`, `roadmap`, `meeting`, `wireframe`, `storyboard`), **Save selection as template**, and project-shared templates (`.crtalo/templates/`).
+
 ### Upgrade notes
 
-- Run `/reload` in OpenCode chats so agents see the new functions and the updated skill text.
-- Your styles live in `<data dir>/styles` (`~/.local/share/crtalo/styles` on Linux). An update does not write to that folder, so they are kept.
-- Your templates live in `<data dir>/templates` (`~/.local/share/crtalo/templates` on Linux). An update does not write to that folder, so they are preserved, and legacy flat `<slug>.rune-canvas.json` templates still load. The `builtin` field has been removed from `crtalo.templates.list()`.
-- Smart Import adds no drawing-format or settings migration. Its MCP document functions (`crtalo.documents.*`, `canvas.documents`) need the service started with `--import-root <folder>`; without it they return `import_disabled`. AI redraw is optional and needs an agent configured in Settings.
+- **OpenCode chats: run `/reload`** so agents see the new style, template and Smart Import functions and the updated skill text.
+- **Project-shared templates in `<project>/.crtalo/templates/` are no longer discovered.** They are left in place and not moved automatically. To migrate one, open its `.rune-canvas.json` as a drawing and copy its artwork into a template board created with **New template…** (which embeds pictures and resolves old links), or copy the file to `<data dir>/templates/<slug>/board.rune-canvas.json` with a `meta.json` naming it; the old sibling `<slug>.assets` folder is not read for folder boards, so embed images first. `<data dir>/templates/<slug>/` is the global template folder (`~/.local/share/crtalo/templates` on Linux).
+- **Your styles live in `<data dir>/styles`** (`~/.local/share/crtalo/styles` on Linux). An update does not write to that folder, so they are kept.
+- **Your templates live in `<data dir>/templates`** (`~/.local/share/crtalo/templates` on Linux). An update does not write to that folder, so they are preserved, and legacy flat `<slug>.rune-canvas.json` templates still load. The `builtin` field has been removed from `crtalo.templates.list()`, and the 8 built-in starter ids are gone.
+- **Smart Import adds no drawing-format or settings migration.** Its MCP document functions (`crtalo.documents.*`, `canvas.documents`) need the service started with `--import-root <folder>`; without it they return `import_disabled`. AI redraw is optional and needs an agent configured in Settings.
+- **Merging needs no migration.** Drawings and lineage are unchanged; clean merges now apply as one undo step instead of leaving a pending review, and only conflicted merges open the review. The selection, clipping, import-preview and Help changes need no action.
 
 ## [0.14.0] - 2026-12-16
 

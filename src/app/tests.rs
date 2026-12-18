@@ -118,6 +118,7 @@ pub(crate) fn state() -> AppState {
         changes: Default::default(),
         recovery: Default::default(),
         guide: guide::Guide::default(),
+        help: super::help::HelpState::default(),
         command_palette: super::command_palette::CommandPaletteState::default(),
         style_bar: super::style_ui::StyleBarState::default(),
         template_bar: super::template_ui::TemplateBarState::default(),

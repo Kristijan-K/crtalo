@@ -117,6 +117,8 @@ pub enum UiAction {
     AskAi,
     Settings,
     Help,
+    /// Help > What's new: the bundled changelog, installed release and tutorials.
+    WhatsNew,
     TutorialLibrary,
     GuidedTour,
     History,
@@ -505,6 +507,14 @@ pub fn builtin_actions() -> Vec<Action> {
             "keys help reference",
             Some("?"),
             U(UiAction::Help),
+        ),
+        Action::plain(
+            "app.whats-new",
+            "What's new",
+            "Help",
+            "changes release notes changelog versions highlights offline",
+            None,
+            U(UiAction::WhatsNew),
         ),
         Action::plain(
             "app.tutorials",
@@ -1609,6 +1619,7 @@ fn ui_availability(s: &AppState, ui: UiAction) -> Result<(), String> {
         | UiAction::Settings
         | UiAction::SettingsAppearance
         | UiAction::Help
+        | UiAction::WhatsNew
         | UiAction::TutorialLibrary
         | UiAction::GuidedTour
         | UiAction::CommandPalette
@@ -2088,11 +2099,8 @@ pub(super) fn execute_ui(s: &mut AppState, ui: UiAction, tx: &mut Tx) {
                 s.set_export_scope(ExportScope::Scene(id));
             }
         }
-        UiAction::Help => {
-            if s.modal == Modal::None {
-                s.modal = Modal::Help;
-            }
-        }
+        UiAction::Help => s.open_help(),
+        UiAction::WhatsNew => s.open_whats_new(),
         UiAction::TutorialLibrary => s.open_tutorial_library(),
         UiAction::GuidedTour => s.start_tour(),
         UiAction::History => s.open_history(),

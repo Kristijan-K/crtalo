@@ -3,6 +3,7 @@
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::AppState;
 use crate::app::updates::{Check, PHASES, Run};
+use crate::changelog::{self, UpgradeGroup};
 use crate::version;
 use rune::tok::type_;
 use rune::{Color, El, col, el, row, text};
@@ -179,15 +180,70 @@ fn details_box(p: &Palette, key: &str, raw: &str) -> El {
 }
 
 /// Release notes in a bordered box that scrolls, so a long list cannot push the buttons out of the window.
-fn notes_box(p: &Palette, key: &str, notes: &str) -> El {
+fn notes_box(p: &Palette, key: &str, notes: &str, max_h: f32) -> El {
     col()
         .w_full()
-        .max_h(220.0)
+        .max_h(max_h)
         .padding(12.0)
         .radius(8.0)
         .fill(p.wash)
         .border(1.0, p.border)
         .child(scroll_body(key, notes_content(p, notes)))
+}
+
+/// The actionable upgrade notes, lifted out of long (and cumulative) release notes and shown
+/// before them, so skipped-release actions such as restarting Crtalo, reloading chats or
+/// migrating files cannot be missed by scrolling past them.
+fn upgrade_box(p: &Palette, groups: &[UpgradeGroup], prefix: &str) -> El {
+    let count: usize = groups.iter().map(|g| g.actions.len()).sum();
+    let releases = groups.len();
+    let title = if releases > 1 {
+        format!(
+            "{prefix} · {count} upgrade action{} across {releases} releases",
+            if count == 1 { "" } else { "s" }
+        )
+    } else {
+        format!(
+            "{prefix} · {count} upgrade action{}",
+            if count == 1 { "" } else { "s" }
+        )
+    };
+    let mut content = col().w_full().gap(6.0);
+    for (group_index, group) in groups.iter().enumerate() {
+        if let Some(release) = &group.release {
+            content = content.child(
+                text(release.clone())
+                    .key(format!("upgrade-release-{group_index}"))
+                    .font(p.font_title())
+                    .color(p.accent)
+                    .w_full()
+                    .wrap(),
+            );
+        }
+        for (action_index, action) in group.actions.iter().enumerate() {
+            content = content.child(
+                bullet_item(p, action).key(format!("upgrade-action-{group_index}-{action_index}")),
+            );
+        }
+    }
+    col()
+        .key("updates-upgrade-actions")
+        .w_full()
+        .max_h(130.0)
+        .padding(12.0)
+        .radius(8.0)
+        .fill(p.accent.alpha(if p.dark { 0.10 } else { 0.06 }))
+        .border(1.0, p.accent.alpha(0.55))
+        .gap(4.0)
+        .child(
+            text(title)
+                .key("updates-upgrade-summary")
+                .font(p.font_label())
+                .color(p.accent)
+                .w_full()
+                .wrap_anywhere(),
+        )
+        .child(scroll_body("updates-upgrade-actions-scroll", content))
 }
 
 /// One block of release notes, as the dialog shows it.
@@ -289,8 +345,18 @@ fn strip_links(text: &str) -> String {
     out
 }
 
+/// One bullet row in release notes, with the text wrapping beside its bullet.
+pub(super) fn bullet_item(p: &Palette, item: &str) -> El {
+    row()
+        .w_full()
+        .gap(8.0)
+        .px(10.0)
+        .child(text("•").font(type_::BODY).color(p.ink))
+        .child(col().grow(1.0).min_w(0.0).child(body(p, item.to_owned())))
+}
+
 /// The notes as a column of elements. Versions and headings get a gap before them; bullets sit close.
-fn notes_content(p: &Palette, notes: &str) -> El {
+pub(super) fn notes_content(p: &Palette, notes: &str) -> El {
     let blocks = note_blocks(notes);
     if blocks.is_empty() {
         return body(p, "No release notes were published for this version.");
@@ -301,10 +367,11 @@ fn notes_content(p: &Palette, notes: &str) -> El {
         match block {
             NoteBlock::Version(version) => {
                 if apart {
-                    content = content.child(el().h(8.0));
+                    content = content.child(el().h(8.0).key(format!("note-gap-{index}")));
                 }
                 content = content.child(
                     text(version.clone())
+                        .key(format!("note-version-{index}"))
                         .font(p.font_title())
                         .color(p.ink)
                         .w_full()
@@ -313,25 +380,19 @@ fn notes_content(p: &Palette, notes: &str) -> El {
             }
             NoteBlock::Heading(heading) => {
                 if apart {
-                    content = content.child(el().h(8.0));
+                    content = content.child(el().h(8.0).key(format!("note-gap-{index}")));
                 }
-                content = content.child(note(p, heading.to_uppercase()));
+                content = content
+                    .child(note(p, heading.to_uppercase()).key(format!("note-heading-{index}")));
             }
             NoteBlock::Bullet(item) => {
-                content = content.child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .px(10.0)
-                        .child(text("•").font(type_::BODY).color(p.ink))
-                        .child(col().grow(1.0).child(body(p, item.clone()))),
-                );
+                content = content.child(bullet_item(p, item).key(format!("note-bullet-{index}")));
             }
             NoteBlock::Text(line) => {
                 if apart {
-                    content = content.child(el().h(4.0));
+                    content = content.child(el().h(4.0).key(format!("note-gap-{index}")));
                 }
-                content = content.child(body(p, line.clone()));
+                content = content.child(body(p, line.clone()).key(format!("note-text-{index}")));
             }
         }
     }
@@ -404,10 +465,27 @@ fn check_page(s: &AppState, p: &Palette, installed: &str, current: &str) -> Page
             ]),
         ),
         Check::Available(available) => {
-            let notes = if available.notes.trim().is_empty() {
-                body(p, "No release notes were published for this version.")
+            let groups = if available.notes.trim().is_empty() {
+                Vec::new()
             } else {
-                notes_box(p, "updates-notes", &available.notes)
+                changelog::upgrade_actions(&available.notes)
+            };
+            let mut content = col()
+                .w_full()
+                .gap(10.0)
+                .child(note(p, format!("You have {installed}")));
+            if !groups.is_empty() {
+                content = content.child(upgrade_box(p, &groups, "BEFORE UPDATING"));
+            }
+            content = if available.notes.trim().is_empty() {
+                content.child(body(p, "No release notes were published for this version."))
+            } else {
+                content.child(notes_box(
+                    p,
+                    "updates-notes",
+                    &available.notes,
+                    if groups.is_empty() { 220.0 } else { 180.0 },
+                ))
             };
             let mut buttons = row().w_full().gap(8.0);
             if s.updates.auto {
@@ -432,11 +510,7 @@ fn check_page(s: &AppState, p: &Palette, installed: &str, current: &str) -> Page
             Page::new(
                 "UPDATE AVAILABLE",
                 format!("Crtalo {}", available.version),
-                col()
-                    .w_full()
-                    .gap(10.0)
-                    .child(note(p, format!("You have {installed}")))
-                    .child(notes),
+                content,
                 buttons,
             )
         }
@@ -530,7 +604,19 @@ fn done_page(
         .filter(|notes| !notes.is_empty());
     let mut content = col().w_full().gap(10.0);
     content = match notes {
-        Some(notes) => content.child(notes_box(p, "updates-whats-new", notes)),
+        Some(notes) => {
+            let groups = changelog::upgrade_actions(notes);
+            let mut block = col().w_full().gap(10.0);
+            if !groups.is_empty() {
+                block = block.child(upgrade_box(p, &groups, "UPGRADE NOTES"));
+            }
+            block.child(notes_box(
+                p,
+                "updates-whats-new",
+                notes,
+                if groups.is_empty() { 220.0 } else { 180.0 },
+            ))
+        }
         None => content.child(body(p, format!("Crtalo {installed} is installed."))),
     };
     content = content.child(note(p, "Restart Crtalo to use it."));

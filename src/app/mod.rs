@@ -25,6 +25,7 @@ pub mod files;
 mod gesture;
 pub mod guide;
 pub mod hand;
+pub mod help;
 pub mod headless;
 pub mod history;
 mod image_thumbs;
@@ -394,6 +395,8 @@ pub struct AppState {
     pub recovery: recovery::RecoveryState,
     /// The first-run welcome and the guided tour. Window state only, and never in the drawing.
     pub guide: guide::Guide,
+    /// Help's tab and the What's new view. Window state only.
+    pub help: help::HelpState,
     /// The command palette's mode, query, Find hits and status. Window state only.
     pub command_palette: command_palette::CommandPaletteState,
     /// The style board bar and its compile. See style_ui.rs.
@@ -784,6 +787,7 @@ impl AppState {
             changes: Default::default(),
             recovery: Default::default(),
             guide,
+            help: help::HelpState::default(),
             command_palette: command_palette::CommandPaletteState::default(),
             style_bar: style_ui::StyleBarState::default(),
             template_bar: template_ui::TemplateBarState::default(),

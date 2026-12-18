@@ -248,188 +248,17 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .child(buttons)
         }
         Modal::Help => {
-            // Explicit two-column grid rows: keycap badges in a fixed-width column, truncating
-            // labels in the remaining space, so no keycap ever overflows or overlaps another row.
-            let inner = (width - 44.0).max(120.0);
-            let columns: usize = if inner >= 490.0 { 2 } else { 1 };
-            let key_w = 112.0_f32;
-            let keycap = |keys: &str| -> El {
-                row().w(key_w).shrink_by(0.0).child(
-                    row()
-                        .px(6.0)
-                        .py(2.0)
-                        .radius(5.0)
-                        .fill(p.wash)
-                        .border(1.0, p.border)
-                        .shrink_by(0.0)
-                        .child(
-                            text(keys)
-                                .font(rune::tok::TextStyle::new(11.0, 600.0).mono())
-                                .color(p.ink)
-                                .max_lines(1),
-                        ),
-                )
+            let content = match s.help.tab {
+                crate::app::help::HelpTab::Shortcuts => shortcuts_content(p, width),
+                crate::app::help::HelpTab::WhatsNew => super::help::whats_new_body(s, p),
             };
-            let entry = |keys: &str, label: &str| -> El {
-                row()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .center_y()
-                    .gap(8.0)
-                    .child(keycap(&shortcut_label(keys)))
-                    .child(
-                        text(label)
-                            .font(type_::BODY)
-                            .color(p.ink)
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .truncate(),
-                    )
+            let scroll_key = match s.help.tab {
+                crate::app::help::HelpTab::Shortcuts => "help-scroll",
+                crate::app::help::HelpTab::WhatsNew => "help-whats-new-scroll",
             };
-            let group = |heading: &str, rows: &[(&str, &str)]| -> El {
-                let mut grid = col().w_full().gap(6.0);
-                for chunk in rows.chunks(columns) {
-                    let mut line = row().w_full().gap(12.0).items_center();
-                    for (keys, label) in chunk {
-                        line = line.child(entry(keys, label));
-                    }
-                    if chunk.len() < columns {
-                        line = line.child(el().grow(1.0).min_w(0.0));
-                    }
-                    grid = grid.child(line);
-                }
-                col().w_full().gap(6.0).child(small(p, heading)).child(grid)
-            };
-            body.child(scroll_body(
-                "help-scroll",
-                col()
-                    .w_full()
-                    .gap(12.0)
-                    .child(small(p, "KEYS"))
-                    .child(title(p, "Shortcuts at a glance"))
-                    .child(group(
-                        "TOOLS",
-                        &[
-                            ("V", "Select"),
-                            ("D / P", "Pen"),
-                            ("1 / 2 / 3", "Pencil / Ink / Marker"),
-                            ("[ / ]", "Stroke width"),
-                            ("R", "Rectangle"),
-                            ("O", "Ellipse"),
-                            ("A", "Arrow"),
-                            ("T", "Text"),
-                            ("B", "Stamps"),
-                            ("X", "Scene"),
-                            ("Z", "Region"),
-                        ],
-                    ))
-                    .child(group(
-                        "INSERT",
-                        &[
-                            ("/", "Open Insert menu"),
-                            ("Alt+H / V", "Swimlanes H / V"),
-                            ("Shift+D", "Database cylinder"),
-                            ("Shift+E", "ERD table"),
-                            ("Shift+T", "Table"),
-                            ("Alt+T", "Timeline"),
-                            ("Alt+C", "Chart"),
-                            ("Shift+M", "Markdown note"),
-                            ("Backtick", "Code card"),
-                            ("U", "UI component"),
-                            ("I", "Image"),
-                        ],
-                    ))
-                    .child({
-                        // Scripts row hidden while SHOW_AUTOMATION_UI is false (see automation.rs).
-                        let mut arrange: Vec<(&str, &str)> = vec![
-                            ("Ctrl+Shift+P", "Command palette"),
-                            ("Ctrl+F", "Find & replace"),
-                            ("Space+drag", "Pan"),
-                            ("Ctrl+Z", "Undo"),
-                            ("Ctrl+Shift+Z", "Redo"),
-                            ("Ctrl+K", "AI panel"),
-                            ("Alt+Shift+L", "Auto-layout panel"),
-                            ("Alt+Shift+R", "Reroute connectors"),
-                        ];
-                        if crate::app::automation::SHOW_AUTOMATION_UI {
-                            arrange.push(("Ctrl+Alt+A", "Automation panel"));
-                        }
-                        arrange.extend([
-                            ("Shift+Esc", "Stop AI job"),
-                            ("Ctrl+E", "Edit source"),
-                            ("Shift+H / V", "Flip H / V"),
-                            ("Ctrl+Shift+L", "Lock / unlock"),
-                            ("Ctrl+Shift+H", "Hide / show"),
-                            ("Alt+Arrows", "Align / move lane"),
-                            ("Alt+Shift+U / I", "Union / Intersect"),
-                            ("Alt+Shift+S / O", "Subtract / XOR"),
-                        ]);
-                        group("ACTIONS & ARRANGE", &arrange)
-                    })
-                    .child(group(
-                        "VIEW & FILES",
-                        &[
-                            ("Ctrl+= / -", "Zoom in / out"),
-                            ("Ctrl+0", "Zoom 100%"),
-                            ("Shift+L", "Layers panel"),
-                            ("Alt+M", "Minimap"),
-                            ("Alt+I", "Quality inspector"),
-                            ("Alt+J / K", "Next / previous finding"),
-                            ("Shift+S", "Show scenes"),
-                            ("Ctrl+N / O", "New / Open"),
-                            ("Ctrl+Tab", "Next image"),
-                            ("Ctrl+Shift+Tab", "Previous image"),
-                            ("Ctrl+1–9", "Switch to image"),
-                            ("Ctrl+W", "Close image"),
-                            ("Ctrl+S", "Save"),
-                            ("Ctrl+Shift+E", "Export"),
-                            ("Ctrl+R", "Replay"),
-                            ("Ctrl+H", "History"),
-                            ("Ctrl+,", "Settings"),
-                        ],
-                    )),
-            ))
-            // A hairline separates the reference list above from the actions below, so the
-            // footer reads as a row of buttons rather than as more body text.
-            .child(el().h(1.0).w_full().fill(p.border))
-            .child(
-                // Two rows so every entry stays inside the card at the smallest window.
-                col()
-                    .gap(8.0)
-                    .w_full()
-                    .child(
-                        row()
-                            .gap(8.0)
-                            .w_full()
-                            .child(
-                                button(p, "Tutorial library", false)
-                                    .key("help-tutorials")
-                                    .on_press(|s: &mut AppState| s.open_tutorial_library()),
-                            )
-                            .child(
-                                button(p, s.guide.tutorial_label(), false)
-                                    .key("help-tour")
-                                    .on_press(|s: &mut AppState| s.start_tour()),
-                            )
-                            .child(el().grow(1.0)),
-                    )
-                    .child(
-                        row()
-                            .gap(8.0)
-                            .w_full()
-                            .child(
-                                button(p, "AI & chat setup", false)
-                                    .key("help-setup")
-                                    .on_press(|s: &mut AppState| s.open_setup_guide()),
-                            )
-                            .child(el().grow(1.0))
-                            .child(
-                                button(p, "Close", true)
-                                    .key("help-close")
-                                    .on_press(|s: &mut AppState| s.modal = Modal::None),
-                            ),
-                    ),
-            )
+            body.child(super::help::tabs(s, p))
+                .child(scroll_body(scroll_key, content))
+                .child(help_footer(s, p))
         }
         Modal::DropChoice => super::merge::drop_card(body, s, p),
         Modal::ShareChoice | Modal::PersistentLink | Modal::LiveConnections => body,
@@ -750,6 +579,194 @@ fn insert_options_dialog(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .fill(Color::BLACK.alpha(0.30))
         .on_press(|_: &mut AppState| {})
         .child(centred(w, h, card))
+}
+
+/// The keyboard reference body shown on Help's Shortcuts tab.
+fn shortcuts_content(p: &Palette, width: f32) -> El {
+    // Explicit two-column grid rows: keycap badges in a fixed-width column, truncating
+    // labels in the remaining space, so no keycap ever overflows or overlaps another row.
+    let inner = (width - 44.0).max(120.0);
+    let columns: usize = if inner >= 490.0 { 2 } else { 1 };
+    let key_w = 112.0_f32;
+    let keycap = |keys: &str| -> El {
+        row().w(key_w).shrink_by(0.0).child(
+            row()
+                .px(6.0)
+                .py(2.0)
+                .radius(5.0)
+                .fill(p.wash)
+                .border(1.0, p.border)
+                .shrink_by(0.0)
+                .child(
+                    text(keys)
+                        .font(rune::tok::TextStyle::new(11.0, 600.0).mono())
+                        .color(p.ink)
+                        .max_lines(1),
+                ),
+        )
+    };
+    let entry = |keys: &str, label: &str| -> El {
+        row()
+            .grow(1.0)
+            .min_w(0.0)
+            .center_y()
+            .gap(8.0)
+            .child(keycap(&shortcut_label(keys)))
+            .child(
+                text(label)
+                    .font(type_::BODY)
+                    .color(p.ink)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
+            )
+    };
+    let group = |heading: &str, rows: &[(&str, &str)]| -> El {
+        let mut grid = col().w_full().gap(6.0);
+        for chunk in rows.chunks(columns) {
+            let mut line = row().w_full().gap(12.0).items_center();
+            for (keys, label) in chunk {
+                line = line.child(entry(keys, label));
+            }
+            if chunk.len() < columns {
+                line = line.child(el().grow(1.0).min_w(0.0));
+            }
+            grid = grid.child(line);
+        }
+        col().w_full().gap(6.0).child(small(p, heading)).child(grid)
+    };
+    col()
+        .w_full()
+        .gap(12.0)
+        .child(small(p, "KEYS"))
+        .child(title(p, "Shortcuts at a glance"))
+        .child(group(
+            "TOOLS",
+            &[
+                ("V", "Select"),
+                ("D / P", "Pen"),
+                ("1 / 2 / 3", "Pencil / Ink / Marker"),
+                ("[ / ]", "Stroke width"),
+                ("R", "Rectangle"),
+                ("O", "Ellipse"),
+                ("A", "Arrow"),
+                ("T", "Text"),
+                ("B", "Stamps"),
+                ("X", "Scene"),
+                ("Z", "Region"),
+            ],
+        ))
+        .child(group(
+            "INSERT",
+            &[
+                ("/", "Open Insert menu"),
+                ("Alt+H / V", "Swimlanes H / V"),
+                ("Shift+D", "Database cylinder"),
+                ("Shift+E", "ERD table"),
+                ("Shift+T", "Table"),
+                ("Alt+T", "Timeline"),
+                ("Alt+C", "Chart"),
+                ("Shift+M", "Markdown note"),
+                ("Backtick", "Code card"),
+                ("U", "UI component"),
+                ("I", "Image"),
+            ],
+        ))
+        .child({
+            // Scripts row hidden while SHOW_AUTOMATION_UI is false (see automation.rs).
+            let mut arrange: Vec<(&str, &str)> = vec![
+                ("Ctrl+Shift+P", "Command palette"),
+                ("Ctrl+F", "Find & replace"),
+                ("Space+drag", "Pan"),
+                ("Ctrl+Z", "Undo"),
+                ("Ctrl+Shift+Z", "Redo"),
+                ("Ctrl+K", "AI panel"),
+                ("Alt+Shift+L", "Auto-layout panel"),
+                ("Alt+Shift+R", "Reroute connectors"),
+            ];
+            if crate::app::automation::SHOW_AUTOMATION_UI {
+                arrange.push(("Ctrl+Alt+A", "Automation panel"));
+            }
+            arrange.extend([
+                ("Shift+Esc", "Stop AI job"),
+                ("Ctrl+E", "Edit source"),
+                ("Shift+H / V", "Flip H / V"),
+                ("Ctrl+Shift+L", "Lock / unlock"),
+                ("Ctrl+Shift+H", "Hide / show"),
+                ("Alt+Arrows", "Align / move lane"),
+                ("Alt+Shift+U / I", "Union / Intersect"),
+                ("Alt+Shift+S / O", "Subtract / XOR"),
+            ]);
+            group("ACTIONS & ARRANGE", &arrange)
+        })
+        .child(group(
+            "VIEW & FILES",
+            &[
+                ("Ctrl+= / -", "Zoom in / out"),
+                ("Ctrl+0", "Zoom 100%"),
+                ("Shift+L", "Layers panel"),
+                ("Alt+M", "Minimap"),
+                ("Alt+I", "Quality inspector"),
+                ("Alt+J / K", "Next / previous finding"),
+                ("Shift+S", "Show scenes"),
+                ("Ctrl+N / O", "New / Open"),
+                ("Ctrl+Tab", "Next image"),
+                ("Ctrl+Shift+Tab", "Previous image"),
+                ("Ctrl+1–9", "Switch to image"),
+                ("Ctrl+W", "Close image"),
+                ("Ctrl+S", "Save"),
+                ("Ctrl+Shift+E", "Export"),
+                ("Ctrl+R", "Replay"),
+                ("Ctrl+H", "History"),
+                ("Ctrl+,", "Settings"),
+            ],
+        ))
+}
+
+/// Help's fixed footer, so tutorials, the tour, setup and Close stay reachable on both tabs.
+fn help_footer(s: &AppState, p: &Palette) -> El {
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(el().h(1.0).w_full().fill(p.border))
+        .child(
+            // Two rows so every entry stays inside the card at the smallest window.
+            col()
+                .gap(8.0)
+                .w_full()
+                .child(
+                    row()
+                        .gap(8.0)
+                        .w_full()
+                        .child(
+                            button(p, "Tutorial library", false)
+                                .key("help-tutorials")
+                                .on_press(|s: &mut AppState| s.open_tutorial_library()),
+                        )
+                        .child(
+                            button(p, s.guide.tutorial_label(), false)
+                                .key("help-tour")
+                                .on_press(|s: &mut AppState| s.start_tour()),
+                        )
+                        .child(el().grow(1.0)),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .w_full()
+                        .child(
+                            button(p, "AI & chat setup", false)
+                                .key("help-setup")
+                                .on_press(|s: &mut AppState| s.open_setup_guide()),
+                        )
+                        .child(el().grow(1.0))
+                        .child(
+                            button(p, "Close", true)
+                                .key("help-close")
+                                .on_press(|s: &mut AppState| s.modal = Modal::None),
+                        ),
+                ),
+        )
 }
 
 /// A Settings section heading: smaller than the dialog title, keyed as before.
