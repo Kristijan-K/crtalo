@@ -6,11 +6,16 @@ Live Share lets people work on one drawing at the same time, directly between th
 
 ## Hosting
 
-Choose **File → Share live…** in the menu bar, the **Share** button at the top of the window, or **Share drawing live** in the Command Palette (File section). Crtalo starts the room in your window and copies a `crtalo://join/…` link to the clipboard. The Share popover shows the link, with **Copy link** to copy it again, and the list of participants.
+Choose **File → Share live…** in the menu bar, the **Share** button at the top of the window, or **Share drawing live** in the Command Palette (File section). With no live session yet, Crtalo asks how people should join:
 
-The drawing stays on your disk. Guests do not receive the file. They receive a copy of the drawing in memory, and their edits are sent to your window, which applies them and saves them into your drawing file as it does for your own edits. Crtalo does not upload the drawing to any server; it reaches guests only over the room's connections.
+- **Quick link** starts the room in this window and copies a `crtalo://join/…` link to the clipboard. It lasts while this window shares; each share is a new link, and it ends when you stop sharing or close the window. The Share popover shows the link, with **Copy link** to copy it again, and the list of participants.
+- **Persistent link…** makes a link the Crtalo service keeps open for a saved drawing, even with no window open. See [Persistent links](#persistent-links).
 
-Hosting works in an open window only. The headless service (`crtalo --serve`) does not host or join a room, so agents using the MCP service do not take part in a Live Share session.
+Once a session exists, **Share** opens the Share popover and copies its link again.
+
+With a quick link the drawing stays on your disk. Guests do not receive the file. They receive a copy of the drawing in memory, and their edits are sent to your window, which applies them and saves them into your drawing file as it does for your own edits. Crtalo does not upload the drawing to any server; it reaches guests only over the room's connections.
+
+A quick link is hosted in an open window only. The headless service (`crtalo --serve`) does not host a quick room or join a room as a guest, so agents using the MCP service do not take part in a quick session; it does host persistent links for saved drawings (see below).
 
 ## Joining
 
@@ -52,19 +57,23 @@ When a guest disconnects or leaves, the others see them leave the participant li
 
 ## Merging into a shared drawing
 
-Anyone who can edit the room can merge a drawing into it (**File → Merge drawing…**). While the review is open, every other person sees a dashed frame labelled **Merging <their title>** over the area the merge touches. Their edits inside the frame are refused with "<name> is merging a copy there — wait for it to finish." until the merge is applied or cancelled. **Apply merge** sends the result as one change and releases the frame; **Cancel** releases it and changes nothing. A merge cannot start in a view-only or ended window; the window says why. If the frame has to wait behind an AI job or another frame, the review shows **Waiting for <job>** and Apply is off until the frame runs. Stopping the frame's job in the Jobs list cancels the review.
+Anyone who can edit the room can merge a drawing into it (**File → Merge drawing…**). Clean, blank-canvas and unrelated merges auto-apply at once as one change. When a conflict opens the review, the review list (once you choose **Manual merge** or **AI merge**) holds its area in the room: every other person sees a dashed frame labelled **Merging <their title>** over the area the merge touches, and their edits inside the frame are refused with "<name> is merging a copy there — wait for it to finish." until the merge is applied or cancelled. **Apply merge** sends the result as one change and releases the frame; **Cancel** releases it and changes nothing. A merge cannot start in a view-only or ended window; the window says why. If the live session ends while the review is open, the review is cancelled and the window keeps the room's last drawing read-only.
+
+If the frame has to wait behind an AI job or another frame, the review shows **Waiting for <job>** and Apply is off until the frame runs. Stopping the frame's job in the Jobs list cancels the review. While an AI merge job works on one conflict box, the review gives its room claim up so the box's job can run, and takes it again when no box is with an AI job. See [Merge drawings](merge.md#live-share-and-read-only-windows).
 
 ## Sharing links
 
-A link is a credential. It contains the room's secret, and anyone who has it can join while the host is sharing. It also contains the host's network address, so the people who receive it can reach the host's computer. Send a link only to people you want in the drawing, and stop sharing when they no longer need it. A new **Share live…** after **Stop sharing** creates a new room and a new link.
+A link is a credential. A quick link contains the room's secret and the host's network address, so anyone who has it can join while the host is sharing and can reach the host's computer. Send a link only to people you want in the drawing, and stop sharing when they no longer need it. A new **Share live…** after **Stop sharing** creates a new room and a new link.
+
+A persistent link is also a credential: it contains the link id and secret and the service's endpoint id (with a relay hint, no IP addresses). Anyone who has it can join while the link is active and the service runs. Pause, rotate or revoke it when it should no longer work.
 
 ## Persistent links
 
-A persistent link is a `crtalo://join/…` link that keeps working while this computer's Crtalo service runs, even with no Crtalo window open. Choose **Share** (or **File → Share live…**, or **Share drawing live** in the Command Palette), then **Persistent link…**. Give it a name, choose **Can edit** (the default) or **View only**, and choose how long it lasts: 1, 7 or 30 days, 30 by default. **Create and copy link** copies it. The drawing must be saved first.
+A persistent link is a `crtalo://join/…` link that keeps working while this computer's Crtalo service runs, even with no Crtalo window open. Choose **Share** (or **File → Share live…**, or **Share drawing live** in the Command Palette), then **Persistent link…**. Give it a name, choose **Can edit** (the default) or **View only**, choose how long it lasts (1, 7 or 30 days; 30 by default) and how many guests at most (4, 8, 16 or 32; 8 by default). **Create and copy link** creates it and copies the `crtalo://join/…` link. The drawing must be saved first, and persistent links must be allowed (see below).
 
-Persistent links need the Crtalo service. If the service is not installed, the form offers **Install and start the Crtalo service**; if it is stopped, it offers **Start service**. Nothing is created until the service runs.
+Persistent links need the Crtalo service. If the service is not installed, the form offers **Install and start the Crtalo service**; if it is stopped, it offers **Start service**. Nothing is created until the service runs. The link records and the service's endpoint key live in the data folder (`share/links/` and `share/endpoint.key`), readable only by your user.
 
-A link expires unless you renew it. Three days before it ends, the Share button reads "Expires in N days · Renew". **Renew** restarts the lifetime from today with the same link, so guests notice nothing. There is no "never" option.
+A link expires unless you renew it. An expired link stays on disk for 30 days so **Renew** can bring the same link back. Three days before it ends (and when it has expired or is near expiry), the Share button reads "Expires in N days · Renew" (or "Expires today · Renew" / "Expired · Renew"), and the Share popover and Live connections list offer **Renew** too. **Renew** restarts the lifetime from today with the same link, so connected guests notice nothing. There is no "never" option.
 
 ## Live connections
 
@@ -86,7 +95,8 @@ A guest whose link is paused stays read-only and retries quietly; when the owner
 ## Limits
 
 - Quick links are hosted and joined by open windows only; agent chats do not take part. Persistent links are hosted by the Crtalo service instead (see above), so guests can join with no window open on the owner's computer; the headless service still does not join a room as a guest.
-- A persistent link needs Crtalo 0.14.0 or later on the guest's computer; older builds refuse ticket version 2. The quick-link protocol is unchanged, so a guest on 0.13.x can still join a quick link, but merging inside a room, the reconnect review and the presence fixes need this version on both sides. A host refuses a guest whose protocol version differs, with a "Protocol version mismatch" message.
+- A persistent link needs Crtalo 0.14.0 or later on the guest's computer; older builds refuse ticket version 2. The quick-link protocol is unchanged, so a guest on 0.13.x can still join a quick link, but merging inside a room, the reconnect review and the presence fixes are in 0.14.0 and need that version on both sides. A host refuses a guest whose protocol version differs, with a "Protocol version mismatch" message.
+- The non-blocking merge review redesign (Choosing panel, auto-apply, filters) is unreleased after 0.14.0 in the development build; it does not change the Live Share protocol. The six-step guided start and Help's What's new view are also unreleased after 0.14.0.
 - Connections need a network path. Direct connections work where the network lets two computers reach each other; otherwise traffic is relayed, which needs outbound connections to the relay servers.
 - Like the rest of Crtalo, Live Share is tested by hand on Linux only; macOS and Windows are unconfirmed (see [Current limitations](../limitations.md)).
 
@@ -99,5 +109,5 @@ The pictures of the Share popover (the owner's "Live via Crtalo service" with it
 1. Make a token file of 48 or more printable characters at `$HOME_SANDBOX/host/config/service-token` (mode 600), then start the sandbox service in the background: `CRTALO_HOME=…/host crtalo --serve --port 7395 --token-file …/host/config/service-token`. Check it answers with `GET /share/links` and the token.
 2. Make a copy of a drawing and create a persistent link to it on the sandbox service: `CRTALO_HOME=…/host CRTALO_SERVICE_PORT=7395 crtalo share create <copy> --edit`. Keep the `crtalo://join/…` link.
 3. Start the guest first, from its own home, holding the window open for a minute of real time: `CRTALO_HOME=…/guest crtalo --join "<link>" --script hold.json --realtime --snap guest.png --size 1200x800 --at 60`, where `hold.json` has a mark at 0 and at 60 seconds. The guest connects before the script's events run, and its picture is taken at 60 seconds.
-4. While the guest is still in the room, take the owner's picture: `CRTALO_HOME=…/host CRTALO_SERVICE_PORT=7395 crtalo --file <copy> --script open-share.json --snap owner.png --size 1200x800 --at 3`, where `open-share.json` clicks the element `share-toggle` at 1 second. The popover then lists the guest as "Direct P2P" and the owner as "You".
+4. While the guest is still in the room, take the owner's picture: `CRTALO_HOME=…/host CRTALO_SERVICE_PORT=7395 crtalo --file <copy> --script open-share.json --snap owner.png --size 1200x800 --at 3`, where `open-share.json` clicks the element `share-toggle` at 1 second. The popover then lists the guest as "Direct P2P" and the owner as "Owner · You".
 5. Stop the sandbox service (kill the process started in step 1), and check nothing listens on 7395. The real service on 7332 and `~/.local/share/crtalo` are never used by this check.

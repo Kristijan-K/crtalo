@@ -89,7 +89,7 @@ There are no distribution packages, so installs and updates come from the releas
 - **X11 or Wayland.** Both are supported. Tablets work best through XWayland (see [Current limitations](limitations.md)).
 - **fontconfig** and **xkbcommon** on a desktop install. They are normally present already.
 - Optional: **ffmpeg** with libx264, for MP4 and GIF replays and exports.
-- Optional: **OpenCode**, if you want the AI panel and OpenCode chats to draw. Drawing, saving and export work without it.
+- Optional: an AI agent CLI for the AI panel and agent chats — **OpenCode** by default, or Claude Code, Codex, Antigravity or Gemini CLI. Drawing, saving and export work without one.
 
 ## Where things go
 
@@ -98,7 +98,7 @@ There are no distribution packages, so installs and updates come from the releas
 | The program (`crtalo`) | `~/.local/bin/crtalo` | `~/Applications/Crtalo.app`, with a link at `~/.local/bin/crtalo` | `%LOCALAPPDATA%\Programs\Crtalo\crtalo.exe` |
 | Start Crtalo from | Your app launcher (the Crtalo entry) | `~/Applications` (or Launchpad) | The Start menu (the Crtalo shortcut) |
 | Settings and token | `~/.config/crtalo` | `~/Library/Application Support/Crtalo/config` | `%APPDATA%\Crtalo\config` |
-| Stamps, recent files, recovery copies, service jobs | `~/.local/share/crtalo` | `~/Library/Application Support/Crtalo/data` | `%LOCALAPPDATA%\Crtalo\data` |
+| Stamps, recent files, recovery copies, styles, templates, share links, service jobs | `~/.local/share/crtalo` | `~/Library/Application Support/Crtalo/data` | `%LOCALAPPDATA%\Crtalo\data` |
 | Default drawings folder | `~/Pictures/Crtalo` | `~/Pictures/Crtalo` | `Pictures\Crtalo` |
 
 The table describes a managed install. A DMG dragged to Applications puts the app in `/Applications`, and a portable zip runs from the folder you extracted it to. [Files and folders](files.md) lists the files inside those folders.
@@ -110,6 +110,8 @@ Your drawings are not kept in these folders. They stay where you save them, and 
 - **Linux:** open your app launcher and search for Crtalo, or run `crtalo` in a terminal.
 - **macOS:** open Crtalo from `~/Applications` (or Launchpad). A downloaded copy may be quarantined; see [Troubleshooting](#troubleshooting).
 - **Windows:** open Crtalo from the Start menu.
+
+On first launch a welcome offers the six-step guided start (**Draw**, **Shapes**, **Select & style**, **Import**, **Save & export**, **Explore**); the last step, Help (?) and Settings point to optional AI & chat setup and the tutorial library. Help's **What's new** tab shows the bundled changelog offline.
 
 ### Running `crtalo` in a terminal on Windows
 
@@ -167,26 +169,27 @@ Install it:
 crtalo update
 ```
 
-You can also choose **Settings > Check for updates** in the app. Crtalo also checks once a day when it opens, and again the first time it opens after an install or update; turn that off with the switch in Settings. An open window also checks again every six hours, quietly: a newer version only shows a pill in the top bar, and the Updates dialog never opens over a drawing. It never installs anything without you.
+You can also choose **Settings > Check for updates** in the app. Crtalo also checks once a day when it opens, and again the first time it opens after an install or update; turn both off with **Check for updates when Crtalo opens** in Settings. An open window also checks again every six hours, quietly: a newer version that you have not skipped only shows a pill in the top bar, and the Updates dialog never opens over a drawing. It never installs anything without you.
 
 What an update does:
 
-1. Finds the new version. A **stable** install takes the newest published release that has a package for your system, so a version is not offered until its release is up. Edge and checkout installs use the newest release tag, and its signature must match `release/allowed_signers`. Only code signed by a listed key is accepted.
-2. Gets the new version. Since 0.2.1, a **stable** install downloads the prebuilt archive for your platform and verifies its SHA-256 against `SHA256SUMS.txt`, so updating needs no Rust and no build. Edge and checkout installs still build the tag from source in a separate folder; the first build takes a while and needs about 5 GB free.
-3. Puts the new version in place. The version you had before is kept, so you can roll back. Each kept build is in the `versions` folder under its version and commit, such as `0.12.0-e094d0c`; on Windows and macOS it is named the same way (`versions\0.12.0-e094d0c` on Windows).
-4. Updates your settings if the new version needs a change. Before it changes anything, it saves a copy of your settings in `backups` in the data folder.
-5. Restarts the background service, if you installed it.
-6. Tells you what is left to do. Open Crtalo windows keep running the old version until you restart them, and OpenCode chats need `/reload` if the tool list changed.
+1. **Finds the new version.** A **stable** install asks GitHub Releases for the newest published release (not a draft or pre-release) that ships a package for your system and `SHA256SUMS.txt`, so a version is not offered until its release assets are published. A stable update can also ask for an exact published tag with `--to vX.Y.Z`. If the release lookup fails and the install records a source remote, Crtalo falls back to that remote's git tags; a tag chosen that way must be signed by a release key compiled into your updater build (the keys in `release/allowed_signers` when Crtalo was built), and a build with no release keys accepts it only with a warning. An **edge** install (`--channel edge`) takes the tip of the remote's default branch (usually `main`); edge builds are never signature-checked and say so. A **checkout** install (installed with `bin/install` from a checkout) has no update channel: `crtalo update` stops and tells you to run `bin/install` there again, or to name `--channel stable` or `--channel edge`.
+2. **Gets the new version.** A stable install downloads the prebuilt archive for your platform and verifies it against `SHA256SUMS.txt`, so updating needs no Rust and no build. Edge installs, and stable fallback updates from source tags, build in a separate build checkout: they need git and Rust (the updater installs the release's pinned Rust toolchain with rustup when rustup is available), and the first build takes a while and needs about 5 GB free.
+3. **Puts the new version in place.** The builds you had before (the newest two) are kept, so you can roll back. Each kept build is in the `versions` folder under its version and commit, such as `0.12.0-e094d0c`; on Windows and macOS it is named the same way (`versions\0.12.0-e094d0c` on Windows).
+4. **Updates your settings if the new version needs a change.** Before it changes anything, it saves a copy of your settings in `backups` in the data folder.
+5. **Restarts the background service**, if you installed it.
+6. **Tells you what is left to do.** Open Crtalo windows keep running the old version until you restart them, and OpenCode chats need `/reload` if the tool list changed. In the app, the update preview shows the release's upgrade actions under **BEFORE UPDATING**, and after installing the dialog shows **What's new in Crtalo <version>** with its **UPGRADE NOTES** and release notes, and **Restart now** or **Later**. The full bundled changelog stays available offline in Help (?) → **What's new**.
 
 ### What is kept
 
 Updates only replace the program and the files that Crtalo creates for you. Everything you set up is kept:
 
-- **Settings:** the OpenCode server, the model, the MCP port and the theme.
+- **Settings:** the chosen agent and model, the OpenCode server, the MCP port, the theme and the update switch.
 - **Your calibrated hand** (from Settings > My hand).
 - **Onboarding progress.**
 - **The service token.** It is never touched.
 - **Stamps and recent files.**
+- **Your styles** (`styles/`) and **templates** (`templates/`) in the data folder.
 - **Recovery copies** of unsaved drawings.
 - **Your drawings**, their `.history` folders and any legacy `.assets` folders, wherever you saved them. The updater never opens or changes them.
 - **Your OpenCode configuration** (`opencode.json`). Crtalo never edits it, so the MCP entry you pasted keeps working.
@@ -237,7 +240,7 @@ Drawings are never kept in those folders, so this command does not delete them e
 
 **macOS: refuses to open Crtalo, or shows a security warning.** A copy downloaded in a DMG is quarantined, and the app is ad-hoc signed rather than notarised. Open **System Settings > Privacy & Security** and choose **Open Anyway**. If you built the app on your own Mac, it is not quarantined, so there is nothing to approve.
 
-**The update stops with a signature error.** The updater accepts only release tags that are signed by a key listed in `release/allowed_signers`, which is in the repository. Update your checkout to get the latest key list, then try again. If it still fails, tell the owner. Do not skip the check.
+**The update stops with a signature error.** This check applies when a stable release is built from a source tag (the fallback path): the tag must be signed by a release key compiled into your updater build (the keys in `release/allowed_signers` when that build was made). A prebuilt stable release is verified by its SHA-256 checksum instead, and edge builds are not signature-checked. If the source-tag check refuses a release, install a newer Crtalo build whose updater carries the current keys and try again; do not skip the check.
 
 **An OpenCode chat does not see new Crtalo tools.** Run `/reload` in the chat. Chats that were already open keep their old tool list until then.
 

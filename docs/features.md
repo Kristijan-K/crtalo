@@ -2,6 +2,8 @@
 
 [Back to README](../README.md)
 
+The latest published release is 0.14.0. Several sections here describe the development build after it — several drawings in one window, Styles, template boards, Smart Import, the merge review overhaul and the **Components** panel rename — which are unreleased until the next tag; [CHANGELOG.md](../CHANGELOG.md) lists what is in each release and what is still Unreleased.
+
 ## Drawing and ink
 
 ![The fox drawing in the dark theme](../demo/fox-dark.png)
@@ -50,7 +52,7 @@ Files dragged in from a file manager do not reach native Wayland windows yet (se
 
 ## Smart Import
 
-**File → Import document…**, the Command Palette, or pasting/dropping a single `.pptx`, `.pdf` or `.xlsx` file opens the Smart Import window (pasted document extensions such as `.drawio`, `.docx`, `.odp`, `.ods`, `.vsdx`, `.ipynb` and `.excalidraw` open it too). Choose slides, pages or worksheets (with range and hidden-unit opt-in), convert and review the result beside the original, then import once as one undoable edit. PowerPoint slides and PDF pages become explicit scenes with editable text, shapes, tables, charts and embedded images; workbooks become named sections with editable tables and charts. Secondary readers add draw.io, Visio, Word, OpenDocument, Excalidraw, HTML, JSON, notebook and Marp Markdown files through the shared backend and MCP document functions. AI redraw of individual units is optional and needs a configured agent, with the automatic result always kept as fallback. Paste as… offers only the clipboard readings actually present. Limits: 64 MiB per file; encrypted, legacy and macro files are refused; optional local `pdftoppm` improves preserved PDF regions; no Office runtime or network is used. MCP agents can call `crtalo.documents.inspect/status/prepare/discard` with a service `--import-root` and `canvas.documents` to import a prepared plan. See [Smart Import](features/smart-import.md).
+**File → Import document…**, the Command Palette, or pasting/dropping a single `.pptx`, `.pdf` or `.xlsx` file opens the Smart Import window (pasted document extensions such as `.drawio`, `.docx`, `.odp`, `.ods`, `.vsdx`, `.ipynb` and `.excalidraw` open it too). Choose slides, pages or worksheets (with range and hidden-unit opt-in), convert and review the converted result, then import once as one undoable edit. The review shows an **Original** pane beside the **Converted preview**, at one shared zoom and stacked in a narrow window: a real source render appears only when the backend can render that unit safely (PDF pages with the local renderer), and otherwise the Original pane says why it was not rendered instead of substituting the converted result. PowerPoint slides and PDF pages become explicit scenes with editable text, shapes, tables, charts and embedded images; workbooks become named sections with editable tables and charts. Secondary readers add draw.io, Visio, Word, OpenDocument, Excalidraw, HTML, JSON, notebook and Marp Markdown files through the shared backend and MCP document functions. AI redraw of individual units is optional and needs a configured agent, with the automatic result always kept as fallback. Paste as… offers only the clipboard readings actually present. Limits: 64 MiB per file; encrypted, legacy and macro files are refused; optional local `pdftoppm` improves preserved PDF regions; no Office runtime or network is used. MCP agents can call `crtalo.documents.inspect/status/prepare/discard` and `canvas.documents` to import a prepared plan when the service runs with `--import-root` (that folder is also the only place `crtalo.import_copy` and path-based merges may read from). See [Smart Import](features/smart-import.md).
 
 ## Images and annotation
 
@@ -153,7 +155,7 @@ Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are r
 
 ## Styles
 
-A style is a short written guide to how a drawing should look (line, colour, light, words and composition). The AI reads it before it draws. Crtalo ships one, **Default**, and you can make your own from a style board: a drawing with examples, numbered pin notes and sticky notes that Save & compile turns into the guide. Pick a style in the Ask AI panel's **Style** picker, or from Styles mode in the command palette. Styles are guidance only: the request wins where it differs, and nothing is stored on the drawing. See [Styles](features/styles.md).
+A style is a short written guide to how a drawing should look (line, colour, light, words and composition). The AI reads it before it draws. Crtalo ships one, **Default**, and you can make your own from a style board: a drawing with examples, numbered pin notes and sticky notes that **Save & compile** turns into the guide. Save & compile always runs the rules pass, then sends the board to the AI agent for an AI pass by default; **Rules only** on the style board bar compiles locally and sends nothing. Pick a style in the Ask AI panel's **Style** picker, or from **Styles** mode in the command palette (Ctrl+Shift+P, then **Shift+Tab** once — twice reaches Templates — or click the Styles tab). Styles are guidance only: the request wins where it differs, and nothing is stored on the drawing. See [Styles](features/styles.md).
 
 ## Templates
 
@@ -183,11 +185,11 @@ Save As and every export need a new path, so they never replace an unrelated fil
 
 ## Live Share
 
-**File → Share live…** (or the **Share** button, or "Share drawing live" in the Command Palette) lets other people work on your open drawing at the same time, directly between computers. Copy the `crtalo://join/…` link to a guest; they join from **Open → External** and see your edits, their cursors and selections as they happen. The drawing stays on your disk, and you choose **Can edit** or **View only** for the room. See [Live Share](features/live-share.md).
+**File → Share live…** (or the **Share** button, or "Share drawing live" in the Command Palette) asks how people should join. **Quick link** shares an open drawing from this window, directly between computers: copy the `crtalo://join/…` link to a guest; they join from **Open → External** and see your edits, their cursors and selections as they happen. **Persistent link…** makes a link for a saved drawing that the Crtalo service keeps working even with no window open (manage them in **File → Live connections…**). The drawing stays on your disk, and you choose **Can edit** or **View only** for the room. See [Live Share](features/live-share.md).
 
 ### Merge drawings
 
-**File → Merge drawing…** brings another drawing into the one you have open and shows what changes before anything applies. Conflicts are boxes on the canvas where you pick a side, edit by hand or compare. Apply is one undo step, and Cancel leaves the drawing as it was. **File → Compare with…** shows the same review read-only. See [Merge drawings](features/merge.md).
+**File → Merge drawing…** brings another drawing into the one you have open. A blank canvas, unrelated drawing or conflict-free merge applies at once as one undo step; when something needs a choice, a non-blocking review opens with a **Choosing** panel (**Manual merge**, on-demand **AI merge**, **Place side-by-side**) and then marks on the canvas: added, changed and deleted outlines, numbered conflict boxes with **Ours**, **Theirs**, **Both**, **AI merge**, **Edit** and **Compare**, and the Merge panel with **All / Conflicts / Theirs / Ours** filters and Ours/Theirs pictures. Several drawings can be queued with **Add to merge**. Apply is one undo step, Cancel leaves the drawing as it was, and in a Live Share room the review holds its area for everyone. **File → Compare with…** shows the same review read-only. See [Merge drawings](features/merge.md).
 
 ## AI in the app
 

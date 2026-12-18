@@ -26,11 +26,12 @@ Keep a reference sketch open while you try a new layout. Click **+** or press **
 - Hand ink with pencil, ink and marker brushes and four hands: clean, careful, sketch and loose. A **Mine** hand can be calibrated from six strokes of your own handwriting.
 - Shapes, swimlanes, database cylinders, ERD and ordinary tables, timelines and charts. Arrows bind to shapes at their ends and follow them when they move.
 - Paste Mermaid diagrams, SQL DDL, docker-compose, OpenAPI, CSV or Markdown tables, Markdown, code, SVG and images; annotate pictures with crop, redaction, spotlight, pins and callouts; replay a drawing as MP4 or GIF, present it with scenes, and export PNG, SVG or PDF.
-- **Smart Import:** import PowerPoint `.pptx`, PDF `.pdf` and Excel `.xlsx` files as editable scenes, sections, tables and charts, through **File → Import document…** or by pasting or dropping a document file. Review the result before one undoable import, optionally redraw selected units with a configured AI agent, and inspect/prepare/import through the MCP document functions. No Office install is needed. See [Smart Import](docs/features/smart-import.md).
+- **Smart Import:** import PowerPoint `.pptx`, PDF `.pdf` and Excel `.xlsx` files as editable scenes, sections, tables and charts, through **File → Import document…** or by pasting or dropping a document file. Review the converted preview — with an **Original** pane beside it when the source can be rendered safely (PDF pages), and an honest note when it cannot — before one undoable import. Optionally redraw selected units with a configured AI agent, and inspect/prepare/import through the MCP document functions when the service runs with `--import-root`. No Office install is needed. See [Smart Import](docs/features/smart-import.md).
 - Optional AI: an in-app panel draws into the open window, and OpenCode chats draw through a local MCP service.
-- Styles: a short written guide the AI reads before it draws, so drawings share one look. Crtalo ships the **Default** style; make your own from a style board in the command palette. See [Styles](docs/features/styles.md).
+- Styles: a short written guide the AI reads before it draws, so drawings share one look. Crtalo ships the **Default** style; make your own from a style board in the command palette with **Save & compile** (rules pass, then an AI pass by default) or **Rules only** (local, sends nothing). See [Styles](docs/features/styles.md).
 - Templates: reusable full-canvas drawing boards in your global templates folder. Start a new drawing from a template or paste one into an active drawing, in the command palette or over MCP. See [Templates](docs/features/templates.md).
-- Live Share: host an open drawing and let others join it from their own Crtalo window, peer to peer, with a link and no setup; the drawing stays on your disk. See [Live Share](docs/features/live-share.md).
+- Live Share: share an open drawing with a **Quick link** from your window, or make a **Persistent link** the Crtalo service keeps working for a saved drawing even with no window open; guests join from their own Crtalo window and the drawing stays on your disk. See [Live Share](docs/features/live-share.md).
+- Merge drawings: bring another drawing or a copy back into the open one. Clean, blank-canvas and unrelated merges apply at once; conflicts open a non-blocking review with Ours/Theirs/Both, AI merge, Edit, Compare, filters and a queue for several drawings. See [Merge drawings](docs/features/merge.md).
 
 A drawing stays editable after it is saved: a pasted Mermaid diagram becomes real shapes and bound arrows, a table becomes a grid you can edit, and a picture stays a separate picture that crop, redaction and spotlight change for the export without touching the source file.
 
@@ -77,9 +78,9 @@ The Linux build needs glibc 2.35 or newer; [docs/install.md](docs/install.md#lin
 
 ## First run
 
-On a new installation, a one-time welcome introduces the canvas and offers a short hands-on tour. The tour ends with optional AI and chat setup, and you can skip either part and draw locally without an account or a model. Reopen the tour or setup later from Settings or Help; opening a drawing or responding to a recovery offer takes precedence over the welcome.
+On a new installation, a one-time welcome offers a six-step guided start: **Draw**, **Shapes**, **Select & style**, **Import**, **Save & export** and **Explore**. The last step points to optional **Set up AI…** and the **Tutorial library**; you can skip either and draw locally without an account or a model. AI & chat setup is always optional and can also be opened from Settings (Ctrl+,) or Help (?) at any time. Opening a drawing or answering a recovery offer takes precedence over the welcome.
 
-The in-app tutorial library (F1) has searchable cards with shortcuts and step-by-step instructions, and it works offline. Help (**?**) opens shortcuts and **What's new**, which shows the installed version and date, highlights, previous releases, unreleased notes and the full bundled changelog offline, with tutorial navigation. The same topics are indexed in [docs/tutorials.md](docs/tutorials.md). [docs/getting-started.md](docs/getting-started.md) covers the tour and first-run setup in full.
+The **?** Help window has **Shortcuts** and **What's new** tabs. **What's new** reads the changelog bundled inside the app, offline: the installed release's highlights, previous releases, the full changelog, and — clearly marked as not yet released — the Unreleased changes in a development build. The tutorial library (also F1) has searchable cards with shortcuts and step-by-step instructions, and it works offline; cards with a live walkthrough offer **Guide me**. The same topics are indexed in [docs/tutorials.md](docs/tutorials.md). [docs/getting-started.md](docs/getting-started.md) covers the tour and first-run setup in full.
 
 ## Set up AI for agents
 
@@ -107,7 +108,8 @@ You need Rust 1.99.1 (rustup reads `rust-toolchain.toml`), git, a C compiler and
 
 - [Installing](docs/install.md): install paths, Linux distributions, updates, rollback, uninstall.
 - [Getting started](docs/getting-started.md): the welcome tour, tutorial library and first-run setup.
-- [Feature tour](docs/features.md): drawing, diagrams, paste, images, slides, replay, themes, Live Share.
+- [Feature tour](docs/features.md): drawing, diagrams, paste, images, slides, replay, themes, Live Share, merge drawings.
+- [Merge drawings](docs/features/merge.md): three-way copies, auto-apply, the conflict review and merging in Live Share.
 - [Keyboard shortcuts](docs/keyboard-shortcuts.md): every tool, editing, view, file, AI and presentation key.
 - [Command line](docs/cli.md): flags, service commands, headless renders and exports.
 - [AI and agents](docs/agents.md): AI panel, OpenCode skill, MCP service and HTTP API.
@@ -121,5 +123,6 @@ You need Rust 1.99.1 (rustup reads `rust-toolchain.toml`), git, a C compiler and
 ## Status and license
 
 - **Status:** an early development build. Linux is tested. macOS and Windows are built by CI and lightly tested, so expect rough edges; read [Current limitations](docs/limitations.md) before you use it for work that matters.
+- **Released vs unreleased:** the latest published release is **0.14.0** (16 December 2026, with persistent Live Share links, merging drawings, and `crtalo.merge`). This documentation also covers the development build after 0.14.0: several drawings in one window, Styles, template boards, Smart Import, the merge review overhaul (auto-apply, filters, Choosing panel), the **Components** panel rename, Help's **What's new** view and the six-step guided start are **unreleased** until the next tag, and are listed under Unreleased in [CHANGELOG.md](CHANGELOG.md).
 - **License:** Crtalo is released under the [MIT license](LICENSE).
-- **Changes:** every release, with upgrade notes, is in [CHANGELOG.md](CHANGELOG.md).
+- **Changes:** every release, with upgrade notes, is in [CHANGELOG.md](CHANGELOG.md); in the app, Help (?) → **What's new** reads the same changelog offline.

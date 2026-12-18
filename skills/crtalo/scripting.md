@@ -59,8 +59,8 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 |---|---|---|
 | `crtalo.open(args)` | outside | Start or continue a drawing (`open`'s arguments: title, brief, mode, size, paper, folder, live, window, scope, template, style). Answers the `id` and `revision`. With `template`, pre-populates a new drawing from a saved template without modifying the template. With `style`, the answer names the style and the call to read it; nothing is stored on the drawing. |
 | `crtalo.list(args)` | read | Earlier drawings, and open windows that allow drawing (`query`, `limit`, `folder`). |
-| `crtalo.import_copy({path})` | outside | Copy an export of a drawing from the import folder. |
-| `crtalo.documents.inspect({id, path})` | outside | Admit a `.pptx`, `.pdf` or `.xlsx` file under the service's `--import-root` for a drawing and start probing. Answers a ticket; poll it with `status`. |
+| `crtalo.import_copy({path})` | outside | Copy a `.rune-canvas.json` drawing from the service's `--import-root` folder into a new drawing of yours. The original is only read; the copy records a fork of it (its drawing id and content as base) so it can merge back three-way, and keeps no path to the original. Needs `--import-root`; links, `..` parts, special files and files over 64 MiB are refused. |
+| `crtalo.documents.inspect({id, path})` | outside | Admit a document file under the service's `--import-root` for a drawing and start probing. Answers a ticket; poll it with `status`. Needs `--import-root` (`import_disabled` without it). `prepare` freezes the conversion of selected 1-based unit ordinals for `canvas.documents`; `discard` releases a ticket and its plans. |
 | `crtalo.documents.status({ticket, offset?, limit?})` | read | A ticket's state, issues, capabilities and a page of units; when ready, its plan id. |
 | `crtalo.documents.prepare({ticket, selection, options?})` | outside | Freeze the automatic conversion of selected 1-based unit ordinals for `canvas.documents` (editable, scenes, notes). |
 | `crtalo.documents.discard({ticket})` | outside | Release a ticket and its plans. |
@@ -78,7 +78,7 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 | `crtalo.styles.list()` | read | The styles, built-in first, then the person's by name: `slug`, `name`, `summary`, `compiled`, `stale`, `by` (`rules` or `ai`), `compiling` (an AI pass is running) and `error` (why the last AI pass failed), and whether it is built-in. |
 | `crtalo.styles.create({name, from})` | outside | Make a style from the starter board, or a copy of `from` (`'default'` or another style's slug), and open its board as a drawing to draw on. Answers the drawing's `id`, `revision`, `board` (the path), `slug`, `name` and `next`. The board's exports go to the style's `export` folder. See `styles.md`. |
 | `crtalo.styles.open({slug})` | outside | Open a person's style board as a drawing to edit, with the same answer as `crtalo.styles.create`. Refuses `default`: `crtalo.styles.create({name, from: 'default'})` makes a copy. |
-| `crtalo.styles.compile({slug, ai})` | outside | Compile a person's style board into its `style.md`. The rules pass always runs. `ai` (default true) starts the AI pass in the background when an agent is configured; the answer's `ai` is `started`, `already running` or `off`, and `job` is `style:<slug>`. Check the result with `crtalo.styles.list()`. Refuses `default`. |
+| `crtalo.styles.compile({slug, ai})` | outside | Compile a person's style board into its `style.md`. The rules pass always runs (local, deterministic). Unless `ai` is `false`, the AI pass then starts in the background: the board and the rules-pass Markdown go to the service's configured agent, and the answer's `ai` is `started` or `already running` with `job: style:<slug>`; a failed pass is recorded in the style's `error` (see `crtalo.styles.list()`). With `ai: false` nothing is sent and `ai` answers `off`. Refuses `default`. |
 | `crtalo.templates.list()` | read | Saved templates by name: `slug`, `name`, `summary`, `elements`. |
 | `crtalo.templates.create({name, from?, summary?})` | outside | Create a template (blank or copied from `from`) and open its board as a drawing. Answers `slug`, `name`, `id`, `revision`, `mode`, `board`, `canvas`, `next`. See `templates.md`. |
 | `crtalo.templates.open({slug})` | outside | Open an existing template board as a drawing to edit, with the same answer as `crtalo.templates.create`. |
@@ -98,6 +98,7 @@ Not in a drawing's program: the service functions `crtalo.open`, `crtalo.export`
 | `crtalo.ask({question, crops, findings, options, ttl_minutes})` | pauses | In a drawing, workspace or background run, pauses the program until a model answers; the answer is what the `await` returns. Refused by name in a service-level run, an editor or window run, a preview and a stale-revision run. See *Pause and ask*. |
 | `crtalo.runs.list({id?})` | read | The waiting runs, of one drawing or of all. Each has `run`, `id`, `kind` (`drawing`, or `workspace` for a run paused inside a workspace), `engine`, `workspace` (workspace runs), `question`, `created_at`, `expires_at`, `resumes`, `active_ms` and `last_refusal` (`{code, message, at}`, the latest refused final save or resume, or null). The answer adds `count` and `max_paused_per_drawing`. Continue one with `script {resume}`, drop it with `script {cancel}`. |
 | `crtalo.recipes.run({id, revision \| workspace, name, params})` | outside | Start a saved recipe as a background job on a drawing, or on a workspace on it. |
+| `crtalo.merge.analyze({ours, theirs})` | read | Say what merging `theirs` into `ours` would be without starting a merge: `kind` (`three-way`, `two-way`, `matched` or `unrelated`), `disposition` (`adopt-blank`, `place-separate`, `clean-auto-apply` or `review-required`), `same_drawing`, `applied_count`, `conflicts_count` and `overlaps_count`. Each argument is a drawing id or an absolute path to a `.rune-canvas.json` file inside the service's `--import-root` folder (paths need `--import-root`). |
 
 A **service-level run** is a `script` call with `code` and no `id` (it takes `timeout_ms` too, with the same 1 to 120000 limit; a `background` job needs a drawing id). It has no drawing, so it has no revision and no drawing transaction. Its program has `crtalo` and `layout` only: there is no `canvas` and no `memory`. Its answer is the program's `value`, `logs`, `calls`, `warnings` and `engine_info`. Each service-level run starts fresh; nothing it declares is kept.
 
@@ -653,28 +654,45 @@ A recipe with no parameters is a program too: give `params` as `{}` or leave it 
 
 ## Merge another drawing into this one
 
-A drawing run can bring another drawing's changes in. `canvas.merge.begin({from, mode})` reads a
-drawing from the import folder (`from: {path}`, by the same rules as `crtalo.import_copy`) or a drawing
-by id (`from: {drawing}`), and compares it with this one. It answers what applies on its own (`applied`)
-and the hunks that need a choice: `conflicts` (both sides changed the same thing) and `overlaps` (two
-additions in the same place, kept by default). Each hunk has its `area` and the base, ours and theirs
-elements it shows.
+A drawing run can bring another drawing's changes in. `canvas.merge.begin({from, mode, auto_apply})`
+reads a drawing from the import folder (`from: {path}`, by the same rules as `crtalo.import_copy`, so the
+service needs `--import-root`) or a drawing by id (`from: {drawing}`), and merges it against this one.
+`mode` is `"auto"` (the default: three-way when the drawings share a base, two-way when they match by
+content, separate placement when unrelated), `"separate"` (place theirs beside ours as one framed
+group), or `"compare"` (show the difference; it cannot be applied). `auto_apply` defaults to `true`:
+when this drawing is blank, the drawings are unrelated, or the merge has no conflicts or overlaps
+(`disposition` not `review-required`), begin applies it at once and answers `merged: true`,
+`pending: false`. Pass `auto_apply: false` to keep the result pending for inspection, and resolve and
+apply it yourself; a compare merge always stays pending.
 
-- `canvas.merge.look({hunk})`: a picture of base, ours and theirs side by side, cropped to the hunk.
+The answer is the summary: `merge` (the source), `mode`, `kind` (`three-way`, `two-way`, `matched` or
+`unrelated`), `disposition` (`adopt-blank`, `place-separate`, `clean-auto-apply` or `review-required`),
+`applied` and `changes`, `conflicts` (both sides changed the same thing), `overlaps` (two additions in
+the same place, kept by default), `unresolved` (conflict numbers without a choice), `assets_needed`,
+and whether it was `merged` or is `pending`. Each hunk has its `hunk` number, `kind` (`conflict` or
+`overlap`), `reason`, `ids`, `fields`, `area`, `non_spatial` (a drawing-setting or library conflict with
+no box on the canvas), `extra`, `resolved`, and its `base`, `ours` and `theirs` elements by id.
+
+- `canvas.merge.look({hunk})`: a picture of base, ours and theirs side by side, cropped to the hunk,
+  captioned Before (or "No shared history"), Ours and Theirs.
 - `canvas.merge.resolve({hunk, take})`: `take` is `"ours"`, `"theirs"` or `"both"`. Or
   `{hunk, elements}` with the elements that replace the hunk. Elements must stay inside the hunk's
   `area`: an agent changes only inside the box.
-- `canvas.merge.status()`: the unresolved hunks and the summary.
+- `canvas.merge.status()`: the same summary for the pending merge.
 - `canvas.merge.apply({unresolved})`: commits the merge as one revision and records it in the
-  drawing's lineage. It is refused while hunks are open unless `unresolved: "ours"` or `"theirs"` takes
-  one side for the rest. A `mode: "compare"` merge only shows the difference and cannot be applied.
+  drawing's lineage (the other drawing's id and label). It is refused while conflicts are open unless
+  `unresolved: "ours"` or `"theirs"` takes one side for the rest; the answer has `merged: true`,
+  `unresolved_side`, and `assets_copied` / `assets_missing`. A `mode: "compare"` merge cannot be applied.
 - `canvas.merge.abort()`: drops the pending merge; the drawing is left as it was.
 
-One merge is pending per drawing, and it is kept with the drawing across runs. A change to the drawing
-while a merge is pending ends it: abort, then begin again. `crtalo.merge.analyze({ours, theirs})` says
-what a merge would be (three-way, two-way, matched or unrelated) and how many changes apply and conflict,
-without starting one. To ask the person about a hunk, pause the run with `crtalo.ask` and resolve with
-the answer.
+One merge is pending per drawing, and it is kept with the drawing across runs (`meta.lineage.pending`);
+a second `begin` is refused until it is applied or aborted. A change to the drawing while a merge is
+pending ends it: abort, then begin again. A window that opens the drawing resumes the pending merge as
+its review, and clears it if the drawing changed since it began.
+`crtalo.merge.analyze({ours, theirs})` says what a merge would be (`kind`, `disposition`,
+`same_drawing`, `applied_count`, `conflicts_count`, `overlaps_count`) without starting one; each
+argument is a drawing id or an absolute path to a `.rune-canvas.json` file inside the import folder.
+To ask the person about a hunk, pause the run with `crtalo.ask` and resolve with the answer.
 
 ```js
 const pick = await crtalo.ask({ question: 'Keep ours or take theirs for hunk 1?', options: ['ours', 'theirs'] })
