@@ -186,6 +186,7 @@ pub(crate) fn state() -> AppState {
         persistence: None,
         collab: Default::default(),
         merge: None,
+        merge_notice: None,
         drop_path: None,
         tx,
         rx,

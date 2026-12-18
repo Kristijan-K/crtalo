@@ -2,7 +2,7 @@
 
 **File → Merge drawing…** (or "Merge drawing…" in the Command Palette; also found by "compose", "combine", "add drawing" and "diff") brings another drawing into the one you have open. Use it to take back the changes from a copy you edited on your own, or to put two drawings together.
 
-**File → Compare with…** shows the same review without anything to apply. It is read-only: its first panel offers **Manual merge** and **Cancel** only, and the review footer says *Compare only · nothing can be applied*.
+**File → Compare with…** shows the same review without anything to apply. It is read-only: it opens straight into the review list, and the review footer says *Compare only · nothing can be applied*.
 
 The window review and merge functions first shipped in 0.14.0. The redesigned review below — auto-apply for clean merges, the non-blocking Choosing panel, Ours/Theirs filters and previews, on-demand AI, the queue changes and the `auto_apply` option of `canvas.merge.begin` — is in the development build after 0.14.0 and not in the 0.14.0 tag.
 
@@ -10,7 +10,7 @@ The window review and merge functions first shipped in 0.14.0. The redesigned re
 
 1. Pick the other drawing in the file dialog (headed **MERGE** or **COMPARE**), including another open drawing tab from the dialog's sidebar. The drawing you are merging into is refused. Several drawings can be chosen: see [Several drawings at once](#several-drawings-at-once).
 2. Crtalo reads it and decides right away:
-   - **Auto-applied, no review:** a blank canvas adopts the other drawing's content; a different (unrelated) drawing is placed beside yours as one framed group to the right; a drawing with no conflicts or overlaps merges cleanly. The merge is committed at once as one undo step, and a status line names what happened (for example *Merged Ana's copy cleanly · 3 changes*).
+   - **Auto-applied, no review:** a blank canvas adopts the other drawing's content; a different (unrelated) drawing is placed beside yours as one framed group to the right; a drawing with no conflicts or overlaps merges cleanly (or reports that the drawing is already up to date when there are no new changes). The merge is committed at once as one undo step, and a non-blocking **Merge notice** banner confirms what happened (with **No conflicts** and an **Undo** button).
    - **Review needed** (conflicts or overlaps, or any compare): a non-blocking **Merge panel** opens on the right and the proposed result is shown on the canvas. There is no modal dialog: you can still pan, zoom and fit the canvas. The panel's first stage offers **Manual merge**, **AI merge** (on demand, only when there is a spatial conflict; shown as *AI merge (AI offline)* when no AI service is configured), **Place side-by-side** (commits the separate placement at once; not in compare) and **Cancel**.
 
    While the review is open, editing the drawing itself is paused (Apply or Cancel first); **Edit** on a conflict box is the one editing mode.
@@ -44,16 +44,16 @@ On the canvas:
   - **Theirs** takes their version.
   - **Both** keeps both, with theirs placed next to yours under a fresh id.
   - **AI merge** starts an AI job on the box (*AI working…* while it runs). Its result is shown in the box as the **AI** choice, with its one-line explanation in the panel. Nothing is applied until you press Apply merge. The AI may change only elements inside the box; an answer outside it or that changes the library is refused and changes nothing.
-  - **Edit** puts the box's elements on the canvas to change with the normal tools (select, move, resize, text, style). Everything else is locked, and nothing is recorded in the undo history until Apply. **Done** keeps the result as the box's choice (**edited**); **Cancel** restores the box. Changes outside the box, or moving an element out of it, are refused with a message.
-  - **Compare** shows the box's base (or "No shared history"), ours and theirs side by side, drawn at one scale beside the box. Press Compare again, Escape or **Close compare** to close it.
+  - **Edit** puts the box's elements on the canvas to change with the normal tools (select, move, resize, text, style) and pre-selects them. Bound connectors and attached marks reshape automatically with the box's elements; unrelated elements outside the box stay locked, and nothing is recorded in the undo history until Apply. **Done** keeps the result as the box's choice (**edited**) when you made changes; **Cancel** restores the box. Changes to unrelated elements or moving a box element outside the box are refused with an inline message.
+  - **Compare** shows the box's base (or "No shared history"), ours and theirs side by side, drawn at one scale beside the box. Press Compare again, Escape or **×** on the card to close it.
 
-The **Merge panel** (right) has filters **All**, **Conflicts**, **Theirs** and **Ours**, then one row per hunk and per applied clean change:
+The **Merge panel** (right) has filters with live counts — **All**, **Conflicts**, **Clean**, and **Ours** — then one row per hunk and per applied clean change (or an explicit empty-state note when a filter has no matching items):
 
-- The first view frames the changes; clicking a hunk row brings its box into view and opens its Compare pictures. **Conflicts** is the starting filter when there are hunks, else **All**. **Conflicts** and **All** list the hunks (conflicts and overlaps); **Theirs** shows only the clean applied changes; **Ours** shows only hunks currently decided as ours; **All** shows both hunks and clean changes.
-- A spatial conflict or overlap row shows its reason and opens inline Ours/Theirs pictures. Metadata and library conflicts (drawing settings such as paper, a component master, token or named style) have no box on the canvas: their row shows the Ours and Theirs values and offers **Ours** / **Theirs** only.
+- The first view frames the changes; clicking a hunk row brings its box into view and toggles its Compare card. **Conflicts** is the starting filter when there are hunks, else **All**. **Conflicts** lists hunks (conflicts and overlaps); **Clean** shows the clean applied changes from theirs; **Ours** shows items currently kept as ours (both hunks decided as ours and clean changes reverted to Keep ours); **All** shows everything.
+- A spatial conflict or overlap row shows its kind, changed fields, and current choice. Metadata and library conflicts (drawing settings such as paper, a component master, token or named style) have no box on the canvas: their row shows the Ours and Theirs values and offers **Ours** / **Theirs** only.
 - An applied change row says what changed (added, changed or deleted). Clicking expands its fields and small Ours/Theirs pictures. **Keep ours** puts your version back for that change (and changes to **Take theirs** to undo that); a kept-ours change is left out of the preview and the merge.
 
-The **bottom bar** has **Take all theirs**, **Take all ours**, **AI merge all conflicts** (when spatial conflicts are open and an AI service is configured), and Apply: it reads **Apply merge** when nothing is unresolved, or **Apply and keep ours for N unresolved** to take ours for the rest. Selecting a conflict or arriving in the review pans the box into the unobstructed canvas beside the panel without zooming in past your zoom.
+The **bottom bar** has **Take all theirs** / **Take all ours** (when there are multiple conflicts), **AI merge all conflicts** (when spatial conflicts are open and an AI service is configured), and Apply: it reads **Apply merge** when nothing is unresolved, or **Apply and keep ours for N unresolved** to take ours for the rest. Selecting a conflict or arriving in the review pans the box into the unobstructed canvas beside the panel without zooming in past your zoom.
 
 Apply copies any pictures the other drawing uses that this one lacks (each checked against its content hash) and records the merge in the drawing's history.
 

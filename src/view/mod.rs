@@ -354,6 +354,7 @@ const CHROME_KEYS: &[&str] = &[
     "style-board-bar",
     "template-board-bar",
     "merge-panel",
+    "merge-notice",
 ];
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
@@ -693,6 +694,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     } else if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }
+    let root = merge::notice_banner(root, s, w, &p);
     merge::panel_view(root, s, w, h, &p)
 }
 

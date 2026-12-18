@@ -3954,6 +3954,47 @@ fn cancel_in_the_review_keeps_the_drawing() {
     );
 }
 
+#[test]
+fn merge_panel_shows_empty_states_on_demand_compare_and_post_merge_notice() {
+    let (_, ours, theirs) = crate::app::merge_tests::conflicting_pair();
+    let mut s = state();
+    s.store.document = ours;
+    s.begin_merge(theirs, None, false, crate::app::merge::Stage::Choosing);
+    let mut rt = rt_sized(s, 1400.0, 900.0);
+    click(&mut rt, "merge-choose-manual");
+    let panel_rect = rect_of(&rt, "merge-panel");
+    for key in [
+        "merge-filter-all",
+        "merge-filter-conflicts",
+        "merge-filter-theirs",
+        "merge-filter-ours",
+    ] {
+        let r = rect_of(&rt, key);
+        assert!(
+            r[0] >= panel_rect[0] && r[0] + r[2] <= panel_rect[0] + panel_rect[2] + 0.5,
+            "filter button {key} ({r:?}) overflows merge-panel ({panel_rect:?})"
+        );
+    }
+    // Compare does not auto-open on entry; clicking Compare opens it with a close button.
+    assert!(!has(&rt, "merge-compare-1"), "compare stays closed until toggled");
+    assert!(!has(&rt, "merge-all-theirs"), "bulk take-all hidden for a single conflict");
+    click(&mut rt, "merge-1-compare");
+    assert!(has(&rt, "merge-compare-1"));
+    assert!(has(&rt, "merge-compare-close"));
+    click(&mut rt, "merge-compare-close");
+    assert!(!has(&rt, "merge-compare-1"));
+    // Filtering to Clean (0 clean changes) shows an explicit empty state instead of a blank void.
+    click(&mut rt, "merge-filter-theirs");
+    assert!(has(&rt, "merge-empty-state"));
+    // Applying shows the dismissible post-merge notice banner with Undo.
+    click(&mut rt, "merge-1-theirs");
+    click(&mut rt, "merge-apply");
+    assert!(has(&rt, "merge-notice"));
+    assert!(has(&rt, "merge-notice-undo"));
+    click(&mut rt, "merge-notice-close");
+    assert!(!has(&rt, "merge-notice"));
+}
+
 // ---- Persistent links: the Share chooser, the link form and Live connections (share_links.rs). ----
 
 fn links_rt(

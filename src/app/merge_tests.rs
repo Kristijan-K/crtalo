@@ -801,3 +801,120 @@ fn resuming_pending_mcp_merge_opens_review_with_choices() {
     assert_eq!(review.open(), 0, "prior choice was restored");
     assert_eq!(element(s.preview.as_ref().unwrap(), "r1").y, 300.0);
 }
+
+#[test]
+fn edit_allows_bound_connector_to_reshape_and_done_without_changes_keeps_unresolved() {
+    let mut original = state().store.document.clone();
+    let r1 = rect_at("r1", 100.0, 100.0);
+    let r2 = rect_at("r2", 500.0, 100.0);
+    let mut arrow = crate::scene::Element::default();
+    arrow.id = "a1".into();
+    arrow.kind = "arrow".into();
+    arrow.points = vec![[220.0, 140.0], [500.0, 140.0]];
+    arrow.bindings = Some(crate::scene::Bindings {
+        start_id: Some("r1".into()),
+        end_id: Some("r2".into()),
+        ..Default::default()
+    });
+    original.elements = vec![r1, r2, arrow];
+    let copy = lineage::fork(&mut original, ForkHow::SaveAs, "Ana", 1_000);
+    let mut ours = original;
+    ours.elements[0].x = 220.0;
+    let mut theirs = copy;
+    theirs.elements[0].y = 220.0;
+
+    let mut s = state();
+    s.store.document = ours;
+    s.begin_merge(theirs, None, false, Stage::Reviewing);
+    assert!(s.merge.is_some(), "{:?}", s.error);
+
+    // Entering Edit auto-selects the editable hunk elements; Done without changes leaves it unresolved.
+    s.merge_begin_edit("1");
+    assert_eq!(s.selected, vec!["r1".to_string()]);
+    s.merge_done_edit();
+    assert!(
+        s.merge.as_ref().unwrap().result.hunks[0].choice.is_none(),
+        "Done with no edits must not falsely mark the box as Edited"
+    );
+    assert!(s.merge.as_ref().unwrap().tags.get("1").is_none());
+
+    // Moving r1 AND reshaping its bound connector a1 (anchored to r2 outside the box) succeeds.
+    s.merge_begin_edit("1");
+    let mut moved = s.store.document.clone();
+    moved.elements.iter_mut().find(|e| e.id == "r1").unwrap().x += 15.0;
+    moved.elements.iter_mut().find(|e| e.id == "a1").unwrap().points[0][0] += 15.0;
+    assert!(
+        s.commit(moved),
+        "moving r1 with its bound connector must not be refused: {}",
+        s.status
+    );
+    assert!(
+        s.merge.as_ref().unwrap().edit.as_ref().unwrap().refusal.is_none(),
+        "no refusal after valid edit"
+    );
+
+    // Trying to edit unrelated r2 is still refused and records the refusal for inline feedback.
+    let mut bad = s.store.document.clone();
+    bad.elements.iter_mut().find(|e| e.id == "r2").unwrap().x += 20.0;
+    assert!(!s.commit(bad));
+    assert_eq!(
+        s.merge
+            .as_ref()
+            .unwrap()
+            .edit
+            .as_ref()
+            .unwrap()
+            .refusal
+            .as_deref(),
+        Some("Only the elements in this box can change")
+    );
+
+    s.merge_done_edit();
+    let review = s.merge.as_ref().unwrap();
+    assert_eq!(review.tags.get("1"), Some(&merge::Tag::Edited));
+    let preview = s.preview.as_ref().unwrap();
+    assert_eq!(element(preview, "r1").x, 235.0);
+    assert_eq!(element(preview, "a1").points[0][0], 235.0);
+}
+
+#[test]
+fn clean_and_up_to_date_merges_show_clear_no_conflict_notices() {
+    let mut original = state().store.document.clone();
+    original.elements = vec![rect_at("r1", 100.0, 100.0)];
+    let copy = lineage::fork(&mut original, ForkHow::SaveAs, "Ana", 1_000);
+
+    // 1. Identical / already up-to-date copy: no conflicts, no no-op undo entry, clear notice.
+    let mut s = state();
+    s.store.document = original.clone();
+    let steps = s.store.history().count();
+    s.begin_merge(copy.clone(), None, false, Stage::Choosing);
+    assert!(s.merge.is_none());
+    assert_eq!(s.store.history().count(), steps, "no-op merge pushes no undo step");
+    let notice = s.merge_notice.as_ref().expect("up-to-date notice shown");
+    assert!(notice.title.contains("No conflicts"), "{}", notice.title);
+    assert!(!notice.can_undo);
+
+    // 2. Clean 0-conflict merge with an addition: auto-applies with undoable notice.
+    let mut with_add = copy;
+    with_add.elements.push(rect_at("r2", 300.0, 100.0));
+    s.begin_merge(with_add, None, false, Stage::Choosing);
+    assert!(s.merge.is_none());
+    assert!(element_or_none(&s.store.document, "r2").is_some());
+    let notice = s.merge_notice.as_ref().expect("clean merge notice shown");
+    assert!(notice.title.contains("No conflicts"), "{}", notice.title);
+    assert!(notice.can_undo);
+    s.undo_merge_notice();
+    assert!(s.merge_notice.is_none());
+    assert!(element_or_none(&s.store.document, "r2").is_none());
+}
+
+#[test]
+fn compare_goes_straight_to_reviewing_without_choosing_stage() {
+    let (_, ours, theirs) = conflicting_pair();
+    let mut s = state();
+    s.store.document = ours;
+    s.begin_merge(theirs, None, true, Stage::Choosing);
+    let review = s.merge.as_ref().expect("compare review opens");
+    assert!(review.compare);
+    assert_eq!(review.stage, Stage::Reviewing);
+}

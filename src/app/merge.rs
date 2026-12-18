@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::jobs::JobState;
-use super::{AppState, Modal};
+use super::{AppState, Modal, Tool};
 use crate::ai;
 use crate::assets;
 use crate::canvas_api::geometry::element_bounds;
@@ -17,6 +17,7 @@ use crate::merge::engine::{
 };
 use crate::merge::hash;
 use crate::merge::lineage::{self, ForkHow};
+use crate::merge::references;
 use crate::persistence;
 use crate::scene::{Document, Element, Patch, Viewport};
 use base64::Engine as _;
@@ -64,10 +65,23 @@ pub enum Tag {
     Edited,
 }
 
-/// Edit on the canvas: the box being edited, and the drawing as it was before Edit began.
+/// Non-blocking banner shown after a merge completes (including clean / 0-conflict / no-change
+/// merges) so the outcome stays visible even after autosave updates the status pill.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeNotice {
+    pub title: String,
+    pub detail: String,
+    pub can_undo: bool,
+}
+
+/// Edit on the canvas: the box being edited, the drawing as it was before Edit began,
+/// the initial working snapshot (to detect changes and reshaped dependents), and any refusal.
 pub struct EditSession {
     pub hunk: String,
     pub ours: Document,
+    pub initial: Document,
+    pub edited: bool,
+    pub refusal: Option<String>,
 }
 
 /// A merge in progress in this window.
@@ -128,6 +142,14 @@ impl MergeReview {
             .count()
     }
 
+    pub fn overlaps(&self) -> usize {
+        self.result
+            .hunks
+            .iter()
+            .filter(|h| h.kind == HunkKind::Overlap)
+            .count()
+    }
+
     pub fn hunk(&self, id: &str) -> Option<&Hunk> {
         self.result.hunks.iter().find(|h| h.id == id)
     }
@@ -169,6 +191,7 @@ fn origin_of(theirs: &Document) -> Option<String> {
 pub fn analysis_line(review: &MergeReview) -> String {
     let applied = review.result.applied.len();
     let conflicts = review.conflicts();
+    let overlaps = review.overlaps();
     match review.result.kind {
         engine::Kind::Unrelated => {
             "Different drawing · it will be placed to the right of this one".into()
@@ -182,8 +205,14 @@ pub fn analysis_line(review: &MergeReview) -> String {
                 }
                 _ => "Same drawing, no shared history".into(),
             };
+            let verb = if applied == 1 { "applies" } else { "apply" };
+            let overlap_part = if overlaps > 0 {
+                format!(" · {overlaps} overlap{}", plural(overlaps))
+            } else {
+                String::new()
+            };
             format!(
-                "{head} · {applied} change{} apply cleanly · {conflicts} conflict{}",
+                "{head} · {applied} change{} {verb} cleanly · {conflicts} conflict{}{overlap_part}",
                 plural(applied),
                 plural(conflicts)
             )
@@ -313,6 +342,35 @@ fn one_line(text: &str) -> String {
     }
 }
 
+/// Elements in `doc` that depend on (reference via a targeting field such as connector bindings,
+/// parent attachment, or linked chart table) any element in `hunk_ids`, closed transitively.
+/// Moving or resizing a hunk element automatically reshapes these dependents, so Edit must allow
+/// them to update alongside the hunk's own elements.
+fn bound_dependents(doc: &Document, hunk_ids: &[String]) -> HashSet<String> {
+    let mut tracked: HashSet<String> = hunk_ids.iter().cloned().collect();
+    let mut deps: HashSet<String> = HashSet::new();
+    loop {
+        let mut added = false;
+        for e in &doc.elements {
+            if tracked.contains(&e.id) {
+                continue;
+            }
+            let attaches = references::references(e)
+                .into_iter()
+                .any(|(field, target)| field.targets_element() && tracked.contains(&target));
+            if attaches {
+                tracked.insert(e.id.clone());
+                deps.insert(e.id.clone());
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    deps
+}
+
 /// The refusal for an edit on the canvas that touches anything outside the box, or moves an element out
 /// of it. None: the edit may stand.
 fn edit_refusal(before: &Document, after: &Document, hunk: &Hunk) -> Option<String> {
@@ -324,8 +382,9 @@ fn edit_refusal(before: &Document, after: &Document, hunk: &Hunk) -> Option<Stri
     {
         return outside();
     }
+    let deps = bound_dependents(before, &hunk.ids);
     for e in &before.elements {
-        if !hunk.ids.contains(&e.id) {
+        if !hunk.ids.contains(&e.id) && !deps.contains(&e.id) {
             match after.elements.iter().find(|a| a.id == e.id) {
                 Some(a) if a == e => {}
                 _ => return outside(),
@@ -335,23 +394,47 @@ fn edit_refusal(before: &Document, after: &Document, hunk: &Hunk) -> Option<Stri
     let before_ids: HashSet<&str> = before.elements.iter().map(|e| e.id.as_str()).collect();
     for e in &after.elements {
         let decided = hunk.ids.contains(&e.id) || !before_ids.contains(e.id.as_str());
-        if decided && !inside_box(hunk.area, after, e) {
+        if decided && !deps.contains(&e.id) && !inside_box(hunk.area, after, e) {
             return Some("Keep the edits inside the box".into());
         }
     }
     None
 }
 
-/// The elements a finished Edit decides for its box: the box's own elements as they now stand, and any
-/// new element inside the box. A decided element that was deleted is simply absent.
-fn edited_elements(working: &Document, ours: &Document, hunk: &Hunk) -> Vec<Element> {
+/// The elements a finished Edit decides for its box: the box's own elements as they now stand,
+/// any new element inside the box, and any bound dependent element (such as a connector attached
+/// to a moved box shape) that reshaped during the edit. A decided element that was deleted is
+/// simply absent.
+fn edited_elements(
+    working: &Document,
+    initial: &Document,
+    ours: &Document,
+    hunk: &Hunk,
+) -> Vec<Element> {
     let ours_ids: HashSet<&str> = ours.elements.iter().map(|e| e.id.as_str()).collect();
+    let initial_ids: HashSet<&str> = initial.elements.iter().map(|e| e.id.as_str()).collect();
+    let deps = bound_dependents(initial, &hunk.ids);
     working
         .elements
         .iter()
         .filter(|e| {
-            hunk.ids.contains(&e.id)
-                || (!ours_ids.contains(e.id.as_str()) && inside_box(hunk.area, working, e))
+            if hunk.ids.contains(&e.id) {
+                return true;
+            }
+            if !ours_ids.contains(e.id.as_str())
+                && !initial_ids.contains(e.id.as_str())
+                && inside_box(hunk.area, working, e)
+            {
+                return true;
+            }
+            if deps.contains(&e.id) {
+                return initial
+                    .elements
+                    .iter()
+                    .find(|i| i.id == e.id)
+                    .is_some_and(|i| i != *e);
+            }
+            false
         })
         .cloned()
         .collect()
@@ -409,6 +492,7 @@ impl AppState {
             self.error = Some(message);
             return;
         }
+        self.merge_notice = None;
         if let Some(lineage) = theirs.meta.lineage.as_mut() {
             lineage.pending = None;
         }
@@ -423,6 +507,8 @@ impl AppState {
             self.auto_apply_merge(path, result, disp, &name);
             return;
         }
+        // Read-only Compare has no Manual / AI / Separate choice to make: go straight to Reviewing.
+        let stage = if compare { Stage::Reviewing } else { stage };
         let default_filter = if result.hunks.is_empty() {
             Filter::All
         } else {
@@ -485,21 +571,63 @@ impl AppState {
             Disposition::AdoptBlank => result.doc,
             _ => engine::finish(result, Side::Ours),
         };
+        if disp == Disposition::CleanAutoApply
+            && count == 0
+            && finished.elements == self.store.document.elements
+            && finished.components == self.store.document.components
+            && finished.tokens == self.store.document.tokens
+            && finished.named_styles == self.store.document.named_styles
+        {
+            self.error = None;
+            self.status = format!("No conflicts · Already up to date with {name}");
+            self.merge_notice = Some(MergeNotice {
+                title: "No conflicts · Already up to date".into(),
+                detail: format!("{name} has no new changes to merge into this drawing."),
+                can_undo: false,
+            });
+            return;
+        }
         let elem_count = finished.elements.len();
         let mut to_commit = finished;
         to_commit.viewport = self.store.document.viewport.clone();
         if self.commit(to_commit) {
             self.error = None;
-            self.status = match disp {
+            let (status, title, detail) = match disp {
                 Disposition::AdoptBlank => {
                     if self.canvas_size[0] > 0.0 && self.canvas_size[1] > 0.0 {
                         self.fit(false);
                     }
-                    format!("Added {elem_count} element{} from {name}", plural(elem_count))
+                    (
+                        format!("Added {elem_count} element{} from {name}", plural(elem_count)),
+                        format!("No conflicts · Merged {name}"),
+                        format!("Added {elem_count} element{} to this drawing.", plural(elem_count)),
+                    )
                 }
-                Disposition::PlaceSeparate => format!("Placed {name} beside drawing"),
-                _ => format!("Merged {name} cleanly · {count} change{}", plural(count)),
+                Disposition::PlaceSeparate => (
+                    format!("Placed {name} beside drawing"),
+                    format!("No conflicts · Placed {name}"),
+                    "Different drawing placed beside yours as a separate group.".into(),
+                ),
+                _ => (
+                    format!(
+                        "No conflicts · Merged {name} cleanly · {count} change{}",
+                        plural(count)
+                    ),
+                    format!("No conflicts · Merged {name}"),
+                    format!(
+                        "{count} change{} applied cleanly with no conflicts.",
+                        plural(count)
+                    ),
+                ),
             };
+            self.status = status;
+            self.merge_notice = Some(MergeNotice {
+                title,
+                detail,
+                can_undo: true,
+            });
+        } else if self.error.is_none() {
+            self.error = Some(self.status.clone());
         }
     }
 
@@ -520,14 +648,6 @@ impl AppState {
             return;
         };
         review.stage = Stage::Reviewing;
-        if review.compare_hunk.is_none() {
-            review.compare_hunk = review
-                .result
-                .hunks
-                .iter()
-                .find(|h| h.kind == HunkKind::Conflict && h.choice.is_none() && !h.is_non_spatial())
-                .map(|h| h.id.clone());
-        }
         self.modal = Modal::None;
         self.show_merge();
         if self.is_collab_active() {
@@ -880,14 +1000,25 @@ impl AppState {
             return;
         };
         let working = review_document(review, &self.store.document);
+        let initial = working.clone();
+        let editable: Vec<String> = h
+            .ids
+            .iter()
+            .filter(|id| working.elements.iter().any(|e| &e.id == *id))
+            .cloned()
+            .collect();
         let ours = std::mem::replace(&mut self.store.document, working);
         self.store.revision = self.store.revision.saturating_add(1);
         self.preview = None;
-        self.selected.clear();
+        self.selected = editable;
+        self.tool = Tool::Select;
         if let Some(review) = self.merge.as_mut() {
             review.edit = Some(EditSession {
                 hunk: hunk.to_string(),
                 ours,
+                initial,
+                edited: false,
+                refusal: None,
             });
             review.compare_hunk = None;
         }
@@ -899,6 +1030,7 @@ impl AppState {
     }
 
     /// Done: the box's elements as they stand become its choice, "Edited". The drawing goes back to ours.
+    /// If no edit was made, the box keeps its previous choice instead of being falsely marked Edited.
     pub(crate) fn merge_done_edit(&mut self) {
         let Some(review) = self.merge.as_mut() else {
             return;
@@ -908,10 +1040,17 @@ impl AppState {
         };
         let working = std::mem::replace(&mut self.store.document, session.ours);
         self.store.revision = self.store.revision.saturating_add(1);
+        self.selected.clear();
         let Some(hunk) = review.hunk(&session.hunk).cloned() else {
             return;
         };
-        let elements = edited_elements(&working, &self.store.document, &hunk);
+        if !session.edited {
+            self.refresh_merge_preview();
+            self.show_merge();
+            self.status = format!("No changes made to box {}", hunk.id);
+            return;
+        }
+        let elements = edited_elements(&working, &session.initial, &self.store.document, &hunk);
         if let Err(e) = engine::resolve(&mut review.result, &hunk.id, Choice::Elements(elements)) {
             self.error = Some(e);
             return;
@@ -932,27 +1071,36 @@ impl AppState {
         };
         self.store.document = session.ours;
         self.store.revision = self.store.revision.saturating_add(1);
+        self.selected.clear();
         self.status = "Edit cancelled".into();
         self.show_merge();
     }
 
     /// A commit while Edit is open: only what the box may hold can change. Returns whether it stood.
     pub(crate) fn merge_edit_commit(&mut self, document: Document) -> bool {
-        let Some(review) = self.merge.as_ref() else {
-            return false;
-        };
-        let Some(session) = review.edit.as_ref() else {
-            return false;
-        };
-        let Some(hunk) = review.hunk(&session.hunk).cloned() else {
+        let Some(hunk) = self
+            .merge
+            .as_ref()
+            .and_then(|r| r.edit.as_ref().and_then(|s| r.hunk(&s.hunk).cloned()))
+        else {
             return false;
         };
         if let Some(message) = edit_refusal(&self.store.document, &document, &hunk) {
+            if let Some(session) = self.merge.as_mut().and_then(|r| r.edit.as_mut()) {
+                session.refusal = Some(message.clone());
+            }
             self.status = message;
             return false;
         }
+        let changed = self.store.document != document;
         self.store.document = document;
         self.store.revision = self.store.revision.saturating_add(1);
+        if let Some(session) = self.merge.as_mut().and_then(|r| r.edit.as_mut()) {
+            if changed {
+                session.edited = true;
+            }
+            session.refusal = None;
+        }
         true
     }
 
@@ -1150,6 +1298,12 @@ impl AppState {
             return;
         }
         let name = review.name.clone();
+        let conflicts = review.conflicts();
+        let applied_count = review
+            .result
+            .applied
+            .len()
+            .saturating_sub(review.reverts.len());
         let (queue, position) = (review.queue.clone(), review.position);
         self.preview = None;
         // The commit is made from the drawing's own view, so undo returns to it exactly; the applied
@@ -1162,6 +1316,21 @@ impl AppState {
         let committed = self.commit(finished);
         if committed {
             self.status = format!("Merged {name}");
+            let detail = match (conflicts, applied_count) {
+                (0, 0) => "No conflicts · merge applied.".into(),
+                (0, a) => format!("No conflicts · {a} change{} applied.", plural(a)),
+                (c, 0) => format!("{c} conflict{} resolved.", plural(c)),
+                (c, a) => format!(
+                    "{c} conflict{} resolved · {a} clean change{} applied.",
+                    plural(c),
+                    plural(a)
+                ),
+            };
+            self.merge_notice = Some(MergeNotice {
+                title: format!("Merged {name}"),
+                detail,
+                can_undo: self.store.can_undo(),
+            });
             self.merge_next_in_queue(queue, position);
         } else {
             // The commit refused (a read-only window, say): the review stays as it was.
@@ -1169,6 +1338,9 @@ impl AppState {
             let doc = review_document(&review, &self.store.document);
             self.merge = Some(review);
             self.preview = Some(doc);
+            if self.error.is_none() && !self.status.is_empty() {
+                self.error = Some(self.status.clone());
+            }
         }
     }
 
@@ -1204,6 +1376,7 @@ impl AppState {
 
     /// Opening a drawing (by file, recent or drop) ends a review: nothing of it is kept.
     pub(crate) fn drop_merge_for_document_action(&mut self) {
+        self.merge_notice = None;
         if self.merge.is_some() {
             self.cancel_merge();
         }
