@@ -801,8 +801,47 @@ pub(crate) fn operations() -> Vec<Operation> {
             _ if function.js == "templates.create" => "{name (string, required), from (string), summary (string)}".to_owned(),
             _ if function.js == "templates.open" => "{slug (string, required)}".to_owned(),
             _ if function.js == "templates.delete" => "{slug (string, required)}".to_owned(),
+            _ if function.js == "skill" => {
+                "`file` (string, required; a path from the skill such as `hand-drawing.md`), or the path as text alone".to_owned()
+            }
+            _ if function.js == "style" => {
+                "a slug as text, or `{slug}` (string, optional); none gives the default style".to_owned()
+            }
+            _ if function.js == "styles.list" => "none".to_owned(),
+            _ if function.js == "styles.compile" => {
+                "`{slug}` (string, required, as styles.list names it) and optional `ai` (boolean; false skips the AI pass)".to_owned()
+            }
+            _ if function.js == "styles.create" => {
+                "`{name}` (string, required) and optional `from` (string: `default` or another style's slug)".to_owned()
+            }
+            _ if function.js == "styles.open" => {
+                "`{slug}` (string, required); the built-in default cannot be opened".to_owned()
+            }
+            _ if function.js == "styles.set_default" => "`{slug}` (string, required)".to_owned(),
+            _ if function.js == "jobs.script" => {
+                "`{id}` (a drawing id, required) and `revision`, with `code` or `recipe` and the other script arguments; the job always runs in the background".to_owned()
+            }
+            _ if function.js == "jobs.cancel" => {
+                "the job id as text, or `{job}` (string, required), as jobs.script or jobs.list answered it".to_owned()
+            }
+            _ if function.js == "jobs.list" => {
+                "optional `id` (a drawing id); none lists every drawing's jobs, newest first, at most 20".to_owned()
+            }
+            _ if function.js == "recipes.save" => {
+                "`name` and `code` (strings, required), and optional `description` (string), `params` (schema), `test` (a drawing id) and `replace` (boolean)".to_owned()
+            }
+            _ if function.js == "recipes.list" => "none".to_owned(),
+            _ if function.js == "recipes.get" || function.js == "recipes.delete" => {
+                "the recipe's name as text, or `{name}` (string, required)".to_owned()
+            }
+            _ if function.js == "recipes.run" => {
+                "`{name}` (string, required) and `id` and `revision`, with optional `params` and the other script arguments; the run is a background job".to_owned()
+            }
+            _ if function.js == "merge.analyze" => {
+                "`ours` and `theirs` (required), each a drawing id, or an absolute path to a `.rune-canvas.json` file in the import folder (paths need `--import-root`)".to_owned()
+            }
             _ if function.tool == "script" => {
-                "the arguments of the script tool (see tools.md)".to_owned()
+                unreachable!("every script-bound service function names its arguments: {}", function.js)
             }
             Some(entry) => {
                 let def = (entry.schema)(Profile::Headless);

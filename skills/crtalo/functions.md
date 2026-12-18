@@ -624,7 +624,7 @@ _Not run by the test suite: Its plan comes from crtalo.documents.prepare in a se
 
 ### `canvas.merge.begin`
 
-Begins merging a drawing into this one: { from: { path } (a file in the import folder) or { drawing: id }, mode: auto, separate or compare }. Answers the changes, the hunks and the overlaps. One merge is pending per drawing.
+Begins merging a drawing into this one: { from: { path } (a file in the import folder) or { drawing: id }, mode: auto, separate or compare, auto_apply?: bool (default true) }. Clean, blank-canvas, and unrelated merges auto-apply when auto_apply is true; conflicts stay pending until resolved and applied.
 
 - Arguments: `from` ({path} or {drawing}) and `mode`
 - Works in: drawing runs (headless, editor and live)
@@ -852,7 +852,7 @@ return crtalo.stamp_add({ id: '<drawing>', ids: ['left'], name: 'Box' })
 
 Read one reference file of the Crtalo skill, such as hand-drawing.md, diagrams.md or examples/fox-sleeping.json.
 
-- Arguments: `file` (string, required)
+- Arguments: `file` (string, required; a path from the skill such as `hand-drawing.md`), or the path as text alone
 - Works in: service-level runs and drawing runs
 - Effect: read
 
@@ -864,7 +864,7 @@ return crtalo.skill('hand-drawing.md')
 
 The Markdown of one style: crtalo.style() for the default style the person chose (the built-in one unless they set another), or crtalo.style({slug}). Read it before drawing when the request names a style or the default look applies; the request wins where it differs.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: a slug as text, or `{slug}` (string, optional); none gives the default style
 - Works in: service-level runs and drawing runs
 - Effect: read
 
@@ -876,7 +876,7 @@ return crtalo.style()
 
 The styles, default first and then the person's by name, each with its summary, whether it is compiled or stale, and whether it is the default; the answer also names the default's slug.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: none
 - Works in: service-level runs and drawing runs
 - Effect: read
 
@@ -888,7 +888,7 @@ return crtalo.styles.list()
 
 Compiles a person's style board into its style.md (the rules pass, and the AI pass when a service agent is set). Refuses default.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: `{slug}` (string, required, as styles.list names it) and optional `ai` (boolean; false skips the AI pass)
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -900,7 +900,7 @@ return crtalo.styles.compile({ slug: 'example', ai: false })
 
 Makes a style from the starter board, or from a copy of `from` ('default' or another style's slug), and opens its board as a drawing to draw on. Answers the drawing's id and revision, with the slug, the board path and the next step. Export the board as PNG and show it; compile after the person approves.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: `{name}` (string, required) and optional `from` (string: `default` or another style's slug)
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -912,7 +912,7 @@ return crtalo.styles.create({ name: 'Ink Sketch', from: 'default' })
 
 Opens an existing style's board as a drawing to edit, with the same answer as crtalo.styles.create. Refuses default: crtalo.styles.create({name, from: 'default'}) makes a copy.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: `{slug}` (string, required); the built-in default cannot be opened
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -924,7 +924,7 @@ return crtalo.styles.open({ slug: 'example' })
 
 Makes a style the default that Ask AI and agents read when no style is named, kept in the styles folder's settings.json. Answers {default, name}. Only when the person asks to make a style their default. Refuses unknown slugs, and 'default' puts the built-in style back.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: `{slug}` (string, required)
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -1098,7 +1098,7 @@ const d = crtalo.open({ title: 'Status', size: [800, 600] }); const ws = crtalo.
 
 Starts a background script run of a drawing and answers {job, status}; the arguments go to script unchanged.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: `{id}` (a drawing id, required) and `revision`, with `code` or `recipe` and the other script arguments; the job always runs in the background
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -1110,7 +1110,7 @@ const d = crtalo.open({ title: 'Job', size: [800, 600] }); const job = crtalo.jo
 
 Stops a background script run, as script {cancel} does.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: the job id as text, or `{job}` (string, required), as jobs.script or jobs.list answered it
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -1122,7 +1122,7 @@ const d = crtalo.open({ title: 'Cancel', size: [800, 600] }); const job = crtalo
 
 The script jobs, newest first; {id} for one drawing.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: optional `id` (a drawing id); none lists every drawing's jobs, newest first, at most 20
 - Works in: service-level runs and drawing runs
 - Effect: read
 
@@ -1134,7 +1134,7 @@ const d = crtalo.open({ title: 'Jobs', size: [800, 600] }); return crtalo.jobs.l
 
 Keeps a validated script recipe: its program, its parameters, and a test drawing it must pass.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: `name` and `code` (strings, required), and optional `description` (string), `params` (schema), `test` (a drawing id) and `replace` (boolean)
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -1146,7 +1146,7 @@ return crtalo.recipes.save({ name: 'Row of boxes', description: 'Boxes in a row'
 
 The saved script recipes, by name.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: none
 - Works in: service-level runs and drawing runs
 - Effect: read
 
@@ -1158,7 +1158,7 @@ crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replac
 
 One saved script recipe: its parameters and its program.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: the recipe's name as text, or `{name}` (string, required)
 - Works in: service-level runs and drawing runs
 - Effect: read
 
@@ -1170,7 +1170,7 @@ crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replac
 
 Deletes one saved script recipe.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: the recipe's name as text, or `{name}` (string, required)
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -1182,7 +1182,7 @@ crtalo.recipes.save({ name: 'Row of boxes', params: {}, code: 'return 1', replac
 
 Starts a saved script recipe as a background job on a drawing.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: `{name}` (string, required) and `id` and `revision`, with optional `params` and the other script arguments; the run is a background job
 - Works in: service-level runs only: a drawing run refuses it
 - Effect: outside
 
@@ -1220,7 +1220,7 @@ return crtalo.runs.list({})
 
 Says what a merge of two drawings would be (three-way, two-way, matched or unrelated) and how many changes apply and conflict; starts nothing.
 
-- Arguments: the arguments of the script tool (see tools.md)
+- Arguments: `ours` and `theirs` (required), each a drawing id, or an absolute path to a `.rune-canvas.json` file in the import folder (paths need `--import-root`)
 - Works in: service-level runs and drawing runs
 - Effect: read
 
