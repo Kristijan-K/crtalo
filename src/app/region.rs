@@ -123,10 +123,38 @@ impl AppState {
         if self.modal != Modal::None || self.gesture.is_some() {
             return;
         }
-        let ids = self.scope_ids();
+        let mut ids = self.scope_ids();
         if ids.is_empty() {
             self.status = "Nothing to tidy here".into();
             return;
+        }
+        if self.region.is_none() {
+            let tree = crate::canvas_api::containment::ContainmentTree::build(&self.store.document);
+            let mut seen: std::collections::HashSet<String> = ids.iter().cloned().collect();
+            let mut expanded = ids.clone();
+            for id in &ids {
+                if tree.is_compound_node(id) {
+                    for desc in tree.compound_descendants(id) {
+                        if seen.insert(desc.clone()) {
+                            expanded.push(desc);
+                        }
+                    }
+                } else if tree.is_structural_container(id) {
+                    for desc in tree.all_descendants(id) {
+                        if tree.parent_is_explicit(&desc) && seen.insert(desc.clone()) {
+                            expanded.push(desc.clone());
+                            if tree.is_compound_node(&desc) {
+                                for cdesc in tree.compound_descendants(&desc) {
+                                    if seen.insert(cdesc.clone()) {
+                                        expanded.push(cdesc);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ids = expanded;
         }
         let tidied = tidy(&self.store.document, &ids);
         if tidied.changed == 0 {
@@ -301,5 +329,31 @@ mod tests {
         assert_eq!(by(&out.document, "locked"), &locked);
         assert_eq!(by(&out.document, "turned"), &turned);
         assert_eq!(out.changed, 0);
+    }
+
+    #[test]
+    fn selection_tidy_expands_compound_descendants() {
+        let mut t1 = Element::new("text", 85.0, 128.0);
+        t1.id = "t1".into();
+        t1.x = 85.0;
+        t1.y = 128.0;
+        t1.w = 160.0;
+        t1.h = 36.0;
+        t1.label = Some("A".into());
+        t1.style.align = Some(crate::scene::Align::Center);
+
+        let d = doc(vec![boxed("r1", 103.0, 105.0, 140.0, 70.0), t1]);
+        let mut app = crate::app::tests::state();
+        app.store = crate::scene::Store::new(d).unwrap();
+        app.selected = vec!["r1".into()];
+        app.region = None;
+        app.tidy_scope();
+
+        let r1 = by(&app.store.document, "r1");
+        let t1_after = by(&app.store.document, "t1");
+        let vb = crate::render::text::visual_bounds(t1_after);
+        assert!(((vb[0] + vb[2]) / 2.0 - (r1.x + r1.w / 2.0)).abs() < 0.05);
+        assert!(((vb[1] + vb[3]) / 2.0 - (r1.y + r1.h / 2.0)).abs() < 0.05);
+        assert!(t1_after.w <= r1.w);
     }
 }

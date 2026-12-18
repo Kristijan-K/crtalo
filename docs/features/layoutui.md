@@ -33,7 +33,7 @@ chip is pressed again, so clicking around does not retarget a preview.
 | Direction chips | layout-dir-default, -tb, -lr, -rl, -bt | Shown only when the resolved engine supports direction: 4-way for Flow/Tree/ERD, Horizontal/Vertical for Line, Balanced/Right/Left for Mind map, Left-right/Right-left for Sequence. |
 | Spacing steppers and fields | layout-h-gap / layout-v-gap with layout-h-gap-less/-more, layout-v-gap-less/-more | Horizontal and vertical gaps (0–1000, step 8), single Ring spacing for Radial, or Horizontal gap only for Sequence. |
 | Columns stepper | layout-columns-less/-more, value layout-columns-value | Shown only when Grid or Masonry is resolved; back to Auto at zero. |
-| Root / Centre picker | layout-root-prev / -next / -clear, value layout-root-value | Shown only when Tree, Mind map, Radial or Sequence is resolved. Shows friendly names (`Circle #1`), highlights the root on the canvas with a badge, and lets you click any shape on the canvas to pick it. |
+| Root / Centre picker | layout-root-prev / -next / -clear, value layout-root-value | Shown only when Tree, Mind map, Radial or Sequence is resolved. Uses contained text labels as friendly root names (`A`, `B`, `C` instead of `Box #1`), counts logical boxes without double-counting inner labels, highlights the root on the canvas with a badge, and lets you click any shape or its inner text on the canvas to pick the enclosing box as root. |
 | Reroute toggle | layout-route-toggle | Shown in Options only when bound connectors exist in scope (default on). |
 | Preview toggle | layout-preview-toggle | Compact header pill (`Preview ON` / `Preview OFF`). Off restores the drawing exactly. |
 | Reroute only | layout-reroute-only | Footer button shown when bound connectors exist in scope. |

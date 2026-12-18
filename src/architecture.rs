@@ -302,45 +302,81 @@ pub fn lane(x: f32, y: f32, orientation: LaneOrientation, name: &str) -> Element
     e
 }
 
+fn is_adoptive_container(kind: &str) -> bool {
+    matches!(kind, "lane" | "frame")
+}
+
+fn element_visual_bounds(e: &Element) -> [f32; 4] {
+    if e.kind == "text" {
+        crate::render::text::visual_bounds(e)
+    } else {
+        [e.x, e.y, e.x + e.w, e.y + e.h]
+    }
+}
+
+fn is_descendant(document: &Document, ancestor_id: &str, candidate_id: &str) -> bool {
+    let mut cur = candidate_id;
+    let mut seen = HashSet::new();
+    while let Some(el) = document.elements.iter().find(|el| el.id == cur) {
+        let Some(parent) = el.parent.as_deref() else {
+            return false;
+        };
+        if parent == ancestor_id {
+            return true;
+        }
+        if !seen.insert(parent) {
+            return false;
+        }
+        cur = parent;
+    }
+    false
+}
+
 /// Adopt a moved or newly created object by centre, or release it when moved out. Existing
-/// image/code parents and connectors are not disturbed. Moving a lane never reparents its children.
+/// image/code parents and connectors are not disturbed. Moving a lane or frame never reparents its children.
 pub fn adopt(document: &mut Document, ids: &[String]) {
     let mut changes = Vec::new();
     for id in ids {
         let Some(e) = document.elements.iter().find(|e| &e.id == id) else {
             continue;
         };
-        if matches!(e.kind.as_str(), "lane" | "frame" | "arrow" | "line") {
+        if matches!(e.kind.as_str(), "lane" | "arrow" | "line" | "scene") {
             continue;
         }
         if e.parent.as_ref().is_some_and(|p| ids.contains(p)) {
             continue;
         }
-        let old_lane = e.parent.as_ref().is_some_and(|p| {
+        let old_container = e.parent.as_ref().is_some_and(|p| {
             document
                 .elements
                 .iter()
-                .any(|l| l.id == *p && l.kind == "lane")
+                .any(|c| c.id == *p && is_adoptive_container(&c.kind))
         });
-        if e.parent.is_some() && !old_lane {
+        if e.parent.is_some() && !old_container {
             continue;
         }
-        let c = [e.x + e.w / 2.0, e.y + e.h / 2.0];
+        let [l, t, r, b] = element_visual_bounds(e);
+        let c = [(l + r) / 2.0, (t + b) / 2.0];
         let parent = document
             .elements
             .iter()
             .rev()
-            .find(|lane| {
-                lane.kind == "lane"
-                    && !lane.hidden
-                    && !lane.locked
-                    && lane.rotation == 0.0
-                    && c[0] >= lane.x
-                    && c[0] <= lane.x + lane.w
-                    && c[1] >= lane.y
-                    && c[1] <= lane.y + lane.h
+            .filter(|cand| {
+                is_adoptive_container(&cand.kind)
+                    && cand.id != e.id
+                    && !cand.hidden
+                    && !cand.locked
+                    && cand.rotation == 0.0
+                    && !is_descendant(document, &e.id, &cand.id)
+                    && (e.kind != "frame"
+                        || (cand.kind == "frame" && cand.w * cand.h > e.w * e.h * 1.05))
+                    && c[0] >= cand.x
+                    && c[0] <= cand.x + cand.w
+                    && c[1] >= cand.y
+                    && c[1] <= cand.y + cand.h
             })
-            .map(|l| l.id.clone());
+            .min_by(|a, b| (a.w * a.h).total_cmp(&(b.w * b.h)))
+            .map(|c| c.id.clone());
         if parent != e.parent {
             changes.push((id.clone(), parent));
         }
@@ -348,6 +384,78 @@ pub fn adopt(document: &mut Document, ids: &[String]) {
     for (id, parent) in changes {
         if let Some(e) = document.elements.iter_mut().find(|e| e.id == id) {
             e.parent = parent;
+        }
+    }
+}
+
+/// Adopt existing elements enclosed by a newly created `"frame"` element.
+pub fn adopt_children_into_frame(document: &mut Document, frame_id: &str) {
+    let Some(frame) = document
+        .elements
+        .iter()
+        .find(|e| e.id == frame_id && e.kind == "frame")
+        .cloned()
+    else {
+        return;
+    };
+    if frame.hidden || frame.locked || frame.rotation != 0.0 {
+        return;
+    }
+    let frame_area = frame.w * frame.h;
+    if frame_area <= 0.0 {
+        return;
+    }
+    let fx2 = frame.x + frame.w;
+    let fy2 = frame.y + frame.h;
+    let mut adopted = Vec::new();
+    for e in &document.elements {
+        if e.id == frame_id || e.hidden || e.locked {
+            continue;
+        }
+        if matches!(e.kind.as_str(), "lane" | "arrow" | "line" | "scene") {
+            continue;
+        }
+        if is_descendant(document, &e.id, frame_id) {
+            continue;
+        }
+        let allowed_parent = match &e.parent {
+            None => true,
+            Some(pid) => document.elements.iter().any(|p| {
+                p.id == *pid
+                    && p.kind == "frame"
+                    && p.id != frame_id
+                    && p.w * p.h > frame_area * 1.05
+                    && frame.x >= p.x
+                    && frame.y >= p.y
+                    && fx2 <= p.x + p.w
+                    && fy2 <= p.y + p.h
+            }),
+        };
+        if !allowed_parent {
+            continue;
+        }
+        let [el, et, er, eb] = element_visual_bounds(e);
+        let ew = (er - el).max(0.0);
+        let eh = (eb - et).max(0.0);
+        let elem_area = ew * eh;
+        if frame_area <= elem_area * 1.05 {
+            continue;
+        }
+        let cx = (el + er) / 2.0;
+        let cy = (et + eb) / 2.0;
+        if cx < frame.x || cx > fx2 || cy < frame.y || cy > fy2 {
+            continue;
+        }
+        let ix = (er.min(fx2) - el.max(frame.x)).max(0.0);
+        let iy = (eb.min(fy2) - et.max(frame.y)).max(0.0);
+        if ix * iy < elem_area * 0.5 {
+            continue;
+        }
+        adopted.push(e.id.clone());
+    }
+    for id in adopted {
+        if let Some(e) = document.elements.iter_mut().find(|e| e.id == id) {
+            e.parent = Some(frame_id.to_string());
         }
     }
 }
@@ -547,7 +655,7 @@ pub fn carry_moved_lanes(
     let deltas: HashMap<&str, [f32; 2]> = before
         .elements
         .iter()
-        .filter(|e| e.kind == "lane" && selected.contains(&e.id))
+        .filter(|e| is_adoptive_container(&e.kind) && selected.contains(&e.id))
         .filter_map(|old| {
             after
                 .elements
@@ -567,7 +675,8 @@ pub fn carry_moved_lanes(
             if let Some(delta) = deltas.get(id) {
                 if selected.contains(&e.id) {
                     return Err(
-                        "Lay out a lane or its contents, not both in the same operation".into(),
+                        "Lay out a lane or frame, or its contents, not both in the same operation"
+                            .into(),
                     );
                 }
                 if *delta != [0.0, 0.0] {
@@ -601,7 +710,7 @@ pub fn with_lane_members(document: &Document, ids: &[String]) -> Vec<String> {
             document
                 .elements
                 .iter()
-                .any(|e| &e.id == *id && e.kind == "lane")
+                .any(|e| &e.id == *id && is_adoptive_container(&e.kind))
         })
         .cloned()
         .collect();
@@ -993,6 +1102,121 @@ mod tests {
             ..Document::default()
         };
         doc.validate().unwrap();
+    }
+
+    fn box_el(id: &str, kind: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = Element::new(kind, x, y);
+        (e.id, e.x, e.y, e.w, e.h) = (id.into(), x, y, w, h);
+        e
+    }
+
+    #[test]
+    fn frame_creation_adopts_enclosed_boxes_and_never_steals_image_marks() {
+        let inside = box_el("inside", "rect", 120.0, 120.0, 80.0, 60.0);
+        let partial_outside = box_el("partial_outside", "rect", 360.0, 120.0, 120.0, 60.0);
+        let img = box_el("img", "image", 120.0, 220.0, 140.0, 100.0);
+        let mut mark = box_el("mark", "rect", 140.0, 240.0, 40.0, 40.0);
+        mark.parent = Some("img".into());
+        let frame = box_el("frame", "frame", 100.0, 100.0, 300.0, 260.0);
+
+        let mut doc = Document {
+            elements: vec![inside, partial_outside, img, mark, frame],
+            ..Document::default()
+        };
+        adopt_children_into_frame(&mut doc, "frame");
+
+        assert_eq!(doc.elements[0].parent.as_deref(), Some("frame"));
+        assert_eq!(
+            doc.elements[1].parent, None,
+            "center outside frame (x=420) must not be adopted"
+        );
+        assert_eq!(doc.elements[2].parent.as_deref(), Some("frame"));
+        assert_eq!(
+            doc.elements[3].parent.as_deref(),
+            Some("img"),
+            "image mark must never be stolen by frame"
+        );
+    }
+
+    #[test]
+    fn frame_drag_adoption_release_and_nested_frames_pick_innermost() {
+        let outer = box_el("outer", "frame", 0.0, 0.0, 600.0, 500.0);
+        let inner = box_el("inner", "frame", 100.0, 100.0, 250.0, 200.0);
+        let node = box_el("node", "rect", 150.0, 150.0, 60.0, 40.0);
+        let img = box_el("img", "image", 140.0, 140.0, 80.0, 80.0);
+        let mut mark = box_el("mark", "rect", 160.0, 160.0, 20.0, 20.0);
+        mark.parent = Some("img".into());
+
+        let mut doc = Document {
+            elements: vec![outer, inner, node, img, mark],
+            ..Document::default()
+        };
+        adopt(&mut doc, &["inner".into(), "node".into(), "mark".into()]);
+        assert_eq!(doc.elements[1].parent.as_deref(), Some("outer"));
+        assert_eq!(doc.elements[2].parent.as_deref(), Some("inner"));
+        assert_eq!(doc.elements[4].parent.as_deref(), Some("img"));
+
+        // Dragging node into outer-only area reparents to outer.
+        doc.elements[2].x = 450.0;
+        doc.elements[2].y = 400.0;
+        adopt(&mut doc, &["node".into()]);
+        assert_eq!(doc.elements[2].parent.as_deref(), Some("outer"));
+
+        // Dragging node completely out releases it.
+        doc.elements[2].x = 900.0;
+        adopt(&mut doc, &["node".into()]);
+        assert_eq!(doc.elements[2].parent, None);
+    }
+
+    #[test]
+    fn drawing_inner_frame_inside_outer_frame_reparents_enclosed_boxes() {
+        let outer = box_el("outer", "frame", 0.0, 0.0, 600.0, 500.0);
+        let mut node = box_el("node", "rect", 150.0, 150.0, 60.0, 40.0);
+        node.parent = Some("outer".into());
+        let inner = box_el("inner", "frame", 100.0, 100.0, 250.0, 200.0);
+
+        let mut doc = Document {
+            elements: vec![outer, node, inner],
+            ..Document::default()
+        };
+        adopt(&mut doc, &["inner".into()]);
+        adopt_children_into_frame(&mut doc, "inner");
+
+        assert_eq!(doc.elements[2].parent.as_deref(), Some("outer"));
+        assert_eq!(doc.elements[1].parent.as_deref(), Some("inner"));
+    }
+
+    #[test]
+    fn carry_moved_lanes_and_with_lane_members_support_frames() {
+        let frame = box_el("frame", "frame", 100.0, 100.0, 300.0, 250.0);
+        let mut child = box_el("child", "rect", 140.0, 140.0, 60.0, 40.0);
+        child.parent = Some("frame".into());
+        let mut locked = box_el("locked", "rect", 220.0, 140.0, 40.0, 40.0);
+        locked.parent = Some("frame".into());
+        locked.locked = true;
+
+        let before = Document {
+            elements: vec![frame, child, locked],
+            ..Document::default()
+        };
+        let mut after = before.clone();
+        after.elements[0].x += 40.0;
+        after.elements[0].y -= 20.0;
+
+        let carried = carry_moved_lanes(&before, &mut after, &["frame".into()]).unwrap();
+        assert_eq!(carried, vec!["child", "locked"]);
+        assert_eq!(after.elements[1].x, 180.0);
+        assert_eq!(after.elements[1].y, 120.0);
+
+        let err =
+            carry_moved_lanes(&before, &mut after, &["frame".into(), "child".into()]).unwrap_err();
+        assert_eq!(
+            err,
+            "Lay out a lane or frame, or its contents, not both in the same operation"
+        );
+
+        let members = with_lane_members(&before, &["frame".into()]);
+        assert_eq!(members, vec!["frame", "child"]);
     }
 }
 

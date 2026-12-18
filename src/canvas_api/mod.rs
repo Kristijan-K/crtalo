@@ -7,6 +7,7 @@ mod callouts;
 mod chart_edit;
 pub mod colour;
 mod components;
+pub mod containment;
 mod content;
 pub mod control;
 pub mod copy_import;

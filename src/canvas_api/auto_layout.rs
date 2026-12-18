@@ -15,6 +15,7 @@
 //! The MCP tool built on this module is documented in docs/features/layout.md.
 
 use super::args::{Object, Problems};
+use super::containment::ContainmentTree;
 use super::draw::receipt;
 use super::tidy::ids_in;
 use super::{Draft, Host, Outcome, Profile, ToolResult, review};
@@ -1709,10 +1710,6 @@ pub fn is_layout_box(kind: &str) -> bool {
     )
 }
 
-fn is_container_kind(kind: &str) -> bool {
-    matches!(kind, "lane" | "frame")
-}
-
 /// The result of laying out a document: the new document plus what changed.
 #[derive(Clone, Debug)]
 pub struct LaidOut {
@@ -1757,6 +1754,7 @@ struct DocCtx<'a> {
     direction: Direction,
     selected: BTreeSet<String>,
     index: BTreeMap<String, usize>,
+    tree: ContainmentTree,
     warnings: Vec<String>,
     global_rank: BTreeMap<String, usize>,
     group_origin: Point,
@@ -1771,12 +1769,8 @@ impl<'a> DocCtx<'a> {
         self.index.get(id).map(|&i| &self.doc.elements[i])
     }
 
-    /// The lane or frame this element belongs to directly, if any.
-    fn container_of(&self, e: &Element) -> Option<String> {
-        e.parent
-            .as_ref()
-            .filter(|p| self.elem(p).is_some_and(|c| is_container_kind(&c.kind)))
-            .cloned()
+    fn is_container(&self, id: &str) -> bool {
+        self.tree.is_structural_container(id)
     }
 
     fn movable(&self, e: &Element) -> bool {
@@ -1790,27 +1784,24 @@ impl<'a> DocCtx<'a> {
     }
 
     fn ancestors(&self, id: &str) -> Vec<String> {
-        let mut out = Vec::new();
-        let mut seen = BTreeSet::new();
-        let mut cur = self.elem(id).and_then(|e| e.parent.clone());
-        while let Some(p) = cur {
-            if !seen.insert(p.clone()) {
-                break;
-            }
-            out.push(p.clone());
-            cur = self.elem(&p).and_then(|e| e.parent.clone());
-        }
-        out
+        self.tree.ancestors(id)
     }
 
     fn interior(&self, container: &Element) -> Point {
-        if container.kind != "lane" {
-            return [CONTAINER_PAD, CONTAINER_PAD];
+        if container.kind == "lane" {
+            return match container.lane.as_ref().map(|l| l.orientation) {
+                Some(LaneOrientation::Vertical) => [CONTAINER_PAD + LANE_HEAD, CONTAINER_PAD],
+                _ => [CONTAINER_PAD, CONTAINER_PAD + LANE_HEAD],
+            };
         }
-        match container.lane.as_ref().map(|l| l.orientation) {
-            Some(LaneOrientation::Vertical) => [CONTAINER_PAD + LANE_HEAD, CONTAINER_PAD],
-            _ => [CONTAINER_PAD, CONTAINER_PAD + LANE_HEAD],
+        if let Some(hid) = self.tree.container_header_text(self.doc, &container.id)
+            && let Some(header) = self.elem(&hid)
+        {
+            let hb = crate::render::text::visual_bounds(header);
+            let header_h = (hb[3] - hb[1]).max(0.0);
+            return [CONTAINER_PAD, CONTAINER_PAD + header_h + 12.0];
         }
+        [CONTAINER_PAD, CONTAINER_PAD]
     }
 
     fn lane_along_x(&self, lane: &Element) -> bool {
@@ -1826,13 +1817,17 @@ impl<'a> DocCtx<'a> {
             Some(c) => self.elem(c).map_or([0.0, 0.0], |e| [e.x, e.y]),
             None => self.group_origin,
         };
+        let header_id = container.and_then(|cid| self.tree.container_header_text(self.doc, cid));
         let mut cand: Vec<usize> = Vec::new();
         for (i, e) in self.doc.elements.iter().enumerate() {
-            let mine = self.container_of(e).as_deref() == container;
+            let mine = self.tree.parent_of(&e.id) == container;
             if !mine || e.hidden || e.pin {
                 continue;
             }
-            if is_container_kind(&e.kind) {
+            if header_id.as_deref() == Some(e.id.as_str()) {
+                continue;
+            }
+            if self.is_container(&e.id) {
                 if self.selected.contains(&e.id) || self.has_selected_descendant(&e.id) {
                     cand.push(i);
                 }
@@ -1844,7 +1839,7 @@ impl<'a> DocCtx<'a> {
         let subs: Vec<usize> = cand
             .iter()
             .copied()
-            .filter(|&i| is_container_kind(&self.doc.elements[i].kind))
+            .filter(|&i| self.is_container(&self.doc.elements[i].id))
             .collect();
         let mut sub_sizes: BTreeMap<String, [f32; 2]> = BTreeMap::new();
         for i in subs {
@@ -1867,7 +1862,7 @@ impl<'a> DocCtx<'a> {
         let mut by_group: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         for &i in &cand {
             let e = &self.doc.elements[i];
-            if !is_container_kind(&e.kind)
+            if !self.is_container(&e.id)
                 && let Some(g) = &e.group
             {
                 by_group.entry(g.clone()).or_default().push(i);
@@ -1902,6 +1897,15 @@ impl<'a> DocCtx<'a> {
                 let e = &self.doc.elements[i];
                 offsets.insert(e.id.clone(), [e.x - min_x, e.y - min_y]);
                 ids.push(e.id.clone());
+                for kid_id in self.tree.compound_descendants(&e.id) {
+                    if (self.selected.contains(&kid_id) || self.tree.parent_is_explicit(&kid_id))
+                        && let Some(kid) = self.elem(&kid_id)
+                        && !offsets.contains_key(&kid_id)
+                    {
+                        offsets.insert(kid_id.clone(), [kid.x - min_x, kid.y - min_y]);
+                        ids.push(kid_id);
+                    }
+                }
                 clustered.insert(i);
             }
             units.push(Unit {
@@ -1920,9 +1924,9 @@ impl<'a> DocCtx<'a> {
                 continue;
             }
             let e = &self.doc.elements[i];
-            let locked =
-                !self.movable(e) || (is_container_kind(&e.kind) && !self.selected.contains(&e.id));
-            if is_container_kind(&e.kind) {
+            let is_cont = self.is_container(&e.id);
+            let locked = !self.movable(e) || (is_cont && !self.selected.contains(&e.id));
+            if is_cont {
                 let size = if self.selected.contains(&e.id) && self.movable(e) {
                     sub_sizes.get(&e.id).copied().unwrap_or([e.w, e.h])
                 } else {
@@ -1939,10 +1943,21 @@ impl<'a> DocCtx<'a> {
                     container: Some(e.id.clone()),
                 });
             } else {
+                let mut members = vec![e.id.clone()];
+                let mut offsets = BTreeMap::from([(e.id.clone(), [0.0, 0.0])]);
+                for kid_id in self.tree.compound_descendants(&e.id) {
+                    if (self.selected.contains(&kid_id) || self.tree.parent_is_explicit(&kid_id))
+                        && let Some(kid) = self.elem(&kid_id)
+                        && !offsets.contains_key(&kid_id)
+                    {
+                        offsets.insert(kid_id.clone(), [kid.x - e.x, kid.y - e.y]);
+                        members.push(kid_id);
+                    }
+                }
                 units.push(Unit {
                     rep: e.id.clone(),
-                    members: vec![e.id.clone()],
-                    offsets: BTreeMap::from([(e.id.clone(), [0.0, 0.0])]),
+                    members,
+                    offsets,
                     size: [e.w, e.h],
                     order: i,
                     fixed: locked.then_some([e.x - frame_origin[0], e.y - frame_origin[1]]),
@@ -1971,8 +1986,9 @@ impl<'a> DocCtx<'a> {
             let (Some(a), Some(c)) = (b.start_id.as_ref(), b.end_id.as_ref()) else {
                 continue;
             };
-            if let (Some(&ua), Some(&uc)) =
-                (member_unit.get(a.as_str()), member_unit.get(c.as_str()))
+            let ra = self.tree.effective_unit_root(a.as_str());
+            let rc = self.tree.effective_unit_root(c.as_str());
+            if let (Some(&ua), Some(&uc)) = (member_unit.get(ra), member_unit.get(rc))
                 && ua != uc
             {
                 out.push(EdgeSpec {
@@ -2080,25 +2096,51 @@ impl<'a> DocCtx<'a> {
                 let mut need = [pad * 2.0, pad * 2.0];
                 for (id, p) in &placements {
                     let Some(e) = self.elem(id) else { continue };
-                    let w = if is_container_kind(&e.kind) {
-                        self.container_sizes.get(id).copied().unwrap_or([e.w, e.h])[0]
+                    let [w, h] = if self.is_container(id) {
+                        self.container_sizes.get(id).copied().unwrap_or([e.w, e.h])
                     } else {
-                        e.w
-                    };
-                    let h = if is_container_kind(&e.kind) {
-                        self.container_sizes.get(id).copied().unwrap_or([e.w, e.h])[1]
-                    } else {
-                        e.h
+                        [e.w, e.h]
                     };
                     need[0] = need[0].max(p[0] + w + pad);
                     need[1] = need[1].max(p[1] + h + pad);
                 }
                 let e = self.elem(c).expect("container exists");
+                let header_info = self
+                    .tree
+                    .container_header_text(self.doc, c)
+                    .and_then(|hid| {
+                        let header = self.elem(&hid)?;
+                        (self.selected.contains(&hid) || self.tree.parent_is_explicit(&hid))
+                            .then_some((hid, header))
+                    });
+                if let Some((_, header)) = &header_info {
+                    let hb = crate::render::text::visual_bounds(header);
+                    let header_w = (hb[2] - hb[0]).max(0.0);
+                    let header_h = (hb[3] - hb[1]).max(0.0);
+                    need[0] = need[0].max(pad + header_w + pad);
+                    need[1] = need[1].max(pad + header_h + pad);
+                }
                 let final_size = if self.selected.contains(c) && self.movable(e) {
                     need
                 } else {
                     [e.w, e.h]
                 };
+                if let Some((hid, header)) = header_info
+                    && self.movable(header)
+                {
+                    let hb = crate::render::text::visual_bounds(header);
+                    let header_w = (hb[2] - hb[0]).max(0.0);
+                    let orig_center_diff = ((hb[0] + hb[2]) / 2.0 - (e.x + e.w / 2.0)).abs();
+                    let is_centered = orig_center_diff <= (e.w * 0.15).max(16.0);
+                    let target_vx = if is_centered {
+                        (final_size[0] - header_w) / 2.0
+                    } else {
+                        pad
+                    };
+                    let vb_dx = hb[0] - header.x;
+                    let vb_dy = hb[1] - header.y;
+                    placements.insert(hid, [target_vx - vb_dx, pad - vb_dy]);
+                }
                 self.container_sizes.insert(c.to_owned(), final_size);
                 final_size
             }
@@ -2106,15 +2148,10 @@ impl<'a> DocCtx<'a> {
                 let mut need = [0.0_f32, 0.0];
                 for (id, p) in &placements {
                     let Some(e) = self.elem(id) else { continue };
-                    let w = if is_container_kind(&e.kind) {
-                        self.container_sizes.get(id).copied().unwrap_or([e.w, e.h])[0]
+                    let [w, h] = if self.is_container(id) {
+                        self.container_sizes.get(id).copied().unwrap_or([e.w, e.h])
                     } else {
-                        e.w
-                    };
-                    let h = if is_container_kind(&e.kind) {
-                        self.container_sizes.get(id).copied().unwrap_or([e.w, e.h])[1]
-                    } else {
-                        e.h
+                        [e.w, e.h]
                     };
                     need[0] = need[0].max(p[0] + w);
                     need[1] = need[1].max(p[1] + h);
@@ -2402,6 +2439,7 @@ fn route_connectors(
     doc: &mut Document,
     placed: &BTreeSet<String>,
     selected: &BTreeSet<String>,
+    tree: &ContainmentTree,
     warnings: &mut Vec<String>,
 ) -> (Vec<String>, BTreeMap<String, Vec<Point>>) {
     let index: BTreeMap<String, usize> = doc
@@ -2410,22 +2448,7 @@ fn route_connectors(
         .enumerate()
         .map(|(i, e)| (e.id.clone(), i))
         .collect();
-    let parent_map: BTreeMap<String, Option<String>> = doc
-        .elements
-        .iter()
-        .map(|e| (e.id.clone(), e.parent.clone()))
-        .collect();
-    let ancestors_of = |id: &str| -> BTreeSet<String> {
-        let mut out = BTreeSet::new();
-        let mut cur = parent_map.get(id).cloned().flatten();
-        while let Some(p) = cur {
-            if !out.insert(p.clone()) {
-                break;
-            }
-            cur = parent_map.get(&p).cloned().flatten();
-        }
-        out
-    };
+    let ancestors_of = |id: &str| -> BTreeSet<String> { tree.ancestors(id).into_iter().collect() };
     let mut rerouted = Vec::new();
     let mut routes = BTreeMap::new();
     let mut blocked_notes = 0usize;
@@ -2484,6 +2507,8 @@ fn route_connectors(
                     && is_layout_box(&e.kind)
                     && e.id != id
                     && !excluded.contains(&e.id)
+                    // Compound children belong to their outer box; never treat them as obstacles.
+                    && tree.effective_unit_root(&e.id) == e.id
                     // Descendants of an endpoint ride on it; they are not obstacles.
                     && !ancestors_of(&e.id).iter().any(|a| end_ids.contains(a))
             })
@@ -2545,22 +2570,39 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
         .map(|(i, e)| (e.id.clone(), i))
         .collect();
     let elem = |id: &str| index.get(id).map(|&i| &document.elements[i]);
+    let tree = ContainmentTree::build(document);
+    let header_texts: BTreeSet<String> = document
+        .elements
+        .iter()
+        .filter(|e| tree.is_structural_container(&e.id))
+        .filter_map(|e| tree.container_header_text(document, &e.id))
+        .collect();
     // Element-level edges and ranks, for swimlane ordering and auto detection.
     let content: Vec<&Element> = document
         .elements
         .iter()
-        .filter(|e| selected.contains(&e.id) && !e.hidden && !e.pin && is_layout_box(&e.kind))
+        .filter(|e| {
+            selected.contains(&e.id)
+                && !e.hidden
+                && !e.pin
+                && is_layout_box(&e.kind)
+                && !tree.is_structural_container(&e.id)
+                && !header_texts.contains(&e.id)
+                && {
+                    let root = tree.effective_unit_root(&e.id);
+                    root == e.id || !selected.contains(root)
+                }
+        })
         .collect();
     let content_ids: BTreeSet<String> = content.iter().map(|e| e.id.clone()).collect();
     let specs: Vec<NodeSpec> = content
         .iter()
         .map(|e| {
-            match e
-                .parent
-                .as_ref()
+            match tree
+                .structural_parent_of(&e.id)
                 .filter(|p| elem(p).is_some_and(|c| c.kind == "lane"))
             {
-                Some(lane) => NodeSpec::in_lane(e.id.clone(), e.w, e.h, lane.clone()),
+                Some(lane) => NodeSpec::in_lane(e.id.clone(), e.w, e.h, lane.to_owned()),
                 None => NodeSpec::new(e.id.clone(), e.w, e.h),
             }
         })
@@ -2572,8 +2614,10 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
         .filter_map(|e| {
             let b = e.bindings.as_ref()?;
             let (a, c) = (b.start_id.as_ref()?, b.end_id.as_ref()?);
-            (content_ids.contains(a) && content_ids.contains(c))
-                .then(|| EdgeSpec::new(a.clone(), c.clone()))
+            let ra = tree.effective_unit_root(a.as_str());
+            let rc = tree.effective_unit_root(c.as_str());
+            (ra != rc && content_ids.contains(ra) && content_ids.contains(rc))
+                .then(|| EdgeSpec::new(ra.to_owned(), rc.to_owned()))
         })
         .collect();
     let (rank_groups, _) = layered_ranks(&specs, &elem_edges);
@@ -2585,36 +2629,18 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
     }
     // Resolve the automatic kind and any direction override.
     let (kind, dir_override) =
-        resolve_document_kind(document, &selected, &specs, &elem_edges, opts);
+        resolve_document_kind(document, &selected, &tree, &specs, &elem_edges, opts);
     let direction = dir_override.unwrap_or_else(|| opts.resolved_direction(kind));
     // Anchor: the requested origin, else the top-left of the top-level bounds.
     let group_origin = opts.origin.unwrap_or_else(|| {
         let mut min_x = f32::INFINITY;
         let mut min_y = f32::INFINITY;
         for e in &document.elements {
-            let top = e
-                .parent
-                .as_ref()
-                .is_none_or(|p| !elem(p).is_some_and(|c| is_container_kind(&c.kind)));
+            let top = tree.parent_of(&e.id).is_none();
             let involved = selected.contains(&e.id)
-                || (is_container_kind(&e.kind)
+                || (tree.is_structural_container(&e.id)
                     && document.elements.iter().any(|d| {
-                        selected.contains(&d.id) && {
-                            let mut cur = d.parent.clone();
-                            let mut seen = BTreeSet::new();
-                            let mut hit = false;
-                            while let Some(p) = cur {
-                                if p == e.id {
-                                    hit = true;
-                                    break;
-                                }
-                                if !seen.insert(p.clone()) {
-                                    break;
-                                }
-                                cur = elem(&p).and_then(|x| x.parent.clone());
-                            }
-                            hit
-                        }
+                        selected.contains(&d.id) && tree.ancestors(&d.id).iter().any(|a| a == &e.id)
                     }));
             if top && involved && !e.hidden && e.kind != "scene" {
                 min_x = min_x.min(e.x);
@@ -2644,6 +2670,7 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
         direction,
         selected: selected.clone(),
         index: index.clone(),
+        tree,
         warnings: Vec::new(),
         global_rank,
         group_origin,
@@ -2655,6 +2682,8 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
     let top = ctx.layout_group(None);
     let container_sizes = ctx.container_sizes.clone();
     let mut warnings = std::mem::take(&mut ctx.warnings);
+    let tree = ctx.tree;
+    let content_units = ctx.content_units;
     // Absolute placements.
     let mut placements: BTreeMap<String, Point> = top
         .placements
@@ -2664,17 +2693,7 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
     // Global collision pass over movable content units against everything unplaced
     // and every locked box.
     let placed_ids: BTreeSet<String> = placements.keys().cloned().collect();
-    let ancestors_of = |id: &str| -> BTreeSet<String> {
-        let mut out = BTreeSet::new();
-        let mut cur = elem(id).and_then(|e| e.parent.clone());
-        while let Some(p) = cur {
-            if !out.insert(p.clone()) {
-                break;
-            }
-            cur = elem(&p).and_then(|e| e.parent.clone());
-        }
-        out
-    };
+    let ancestors_of = |id: &str| -> BTreeSet<String> { tree.ancestors(id).into_iter().collect() };
     let related: BTreeSet<String> = placed_ids
         .iter()
         .flat_map(|id| {
@@ -2688,7 +2707,11 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
         if e.hidden || !is_layout_box(&e.kind) {
             continue;
         }
-        let is_locked_placed = placed_ids.contains(&e.id) && !ctx.movable(e);
+        if tree.effective_unit_root(&e.id) != e.id {
+            continue;
+        }
+        let is_locked_placed =
+            placed_ids.contains(&e.id) && !(!e.locked && !e.hidden && e.rotation == 0.0);
         let unplaced_unrelated = !placed_ids.contains(&e.id)
             && !related.contains(&e.id)
             && !ancestors_of(&e.id).iter().any(|a| placed_ids.contains(a));
@@ -2700,7 +2723,7 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
     let mut seen_units: Vec<Vec<String>> = Vec::new();
     let mut unit_rects: Vec<Rect> = Vec::new();
     let mut unit_members: Vec<Vec<String>> = Vec::new();
-    for u in &ctx.content_units {
+    for u in &content_units {
         if u.locked || seen_units.iter().any(|m| m == &u.members) {
             continue;
         }
@@ -2708,6 +2731,7 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
         let rect = union_rects(
             &u.members
                 .iter()
+                .filter(|m| tree.effective_unit_root(m) == *m)
                 .filter_map(|m| {
                     placements.get(m).map(|p| {
                         [
@@ -2746,14 +2770,16 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
         let Some(&at) = placements.get(&e.id) else {
             continue;
         };
-        if !ctx.movable(e) || (is_container_kind(&e.kind) && !selected.contains(&e.id)) {
+        let movable = !e.locked && !e.hidden && e.rotation == 0.0;
+        let is_cont = tree.is_structural_container(&e.id);
+        if !movable || (is_cont && !selected.contains(&e.id)) {
             placements.insert(e.id.clone(), [e.x, e.y]);
             continue;
         }
         applied.insert(e.id.clone(), [e.x, e.y, e.w, e.h]);
         e.x = at[0];
         e.y = at[1];
-        if is_container_kind(&e.kind)
+        if is_cont
             && let Some(size) = container_sizes.get(&e.id)
             && selected.contains(&e.id)
         {
@@ -2761,15 +2787,14 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
             e.h = size[1];
         }
     }
-    // Carry unplaced descendants (pins, labels, unselected children) with the
-    // nearest placed ancestor.
+    // Carry unplaced descendants (pins, labels, unselected children, unbound strokes)
+    // with the nearest placed ancestor, respecting scope (only if selected or explicit parent).
     let deltas: BTreeMap<String, Point> = applied
         .iter()
         .filter_map(|(id, old)| {
-            let e = elem(id)?;
             let p = placements.get(id)?;
             Some((id.clone(), [p[0] - old[0], p[1] - old[1]]))
-                .filter(|d| d.1 != [0.0, 0.0] || is_container_kind(&e.kind))
+                .filter(|d| d.1 != [0.0, 0.0] || tree.is_structural_container(id))
         })
         .collect();
     for e in next.elements.iter_mut() {
@@ -2777,9 +2802,23 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
             continue;
         }
         if matches!(e.kind.as_str(), "line" | "arrow") {
+            let is_bound = e
+                .bindings
+                .as_ref()
+                .is_some_and(|b| b.start_id.is_some() || b.end_id.is_some());
+            if is_bound {
+                continue;
+            }
+        }
+        let in_scope = selected.contains(&e.id);
+        if !in_scope && !tree.parent_is_explicit(&e.id) {
             continue;
         }
-        let mut cur = e.parent.clone();
+        let mut cur = if in_scope {
+            tree.parent_of(&e.id).map(str::to_owned)
+        } else {
+            e.parent.clone()
+        };
         let mut seen = BTreeSet::new();
         while let Some(p) = cur {
             if let Some(d) = deltas.get(&p)
@@ -2792,26 +2831,35 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
             if !seen.insert(p.clone()) {
                 break;
             }
-            cur = elem(&p).and_then(|x| x.parent.clone());
+            cur = if in_scope {
+                tree.parent_of(&p).map(str::to_owned)
+            } else {
+                elem(&p).and_then(|x| x.parent.clone())
+            };
         }
     }
     // Overflow notes for containers whose content no longer fits.
     let mut overflowed: BTreeSet<String> = BTreeSet::new();
     for e in &next.elements {
-        let Some(pid) = e.parent.as_ref() else {
+        let Some(pid) = tree.parent_of(&e.id) else {
             continue;
         };
-        let Some(after_parent) = next.elements.iter().find(|x| x.id == *pid) else {
-            continue;
-        };
-        if !is_container_kind(&after_parent.kind) || e.hidden {
+        if !tree.is_structural_container(pid) || e.hidden {
             continue;
         }
-        let outside = e.x < after_parent.x - 1.0
-            || e.y < after_parent.y - 1.0
-            || e.x + e.w > after_parent.x + after_parent.w + 1.0
-            || e.y + e.h > after_parent.y + after_parent.h + 1.0;
-        if outside && overflowed.insert(pid.clone()) {
+        let Some(after_parent) = next.elements.iter().find(|x| x.id == pid) else {
+            continue;
+        };
+        let [ex0, ey0, ex1, ey1] = if e.kind == "text" {
+            crate::render::text::visual_bounds(e)
+        } else {
+            [e.x, e.y, e.x + e.w, e.y + e.h]
+        };
+        let outside = ex0 < after_parent.x - 1.0
+            || ey0 < after_parent.y - 1.0
+            || ex1 > after_parent.x + after_parent.w + 1.0
+            || ey1 > after_parent.y + after_parent.h + 1.0;
+        if outside && overflowed.insert(pid.to_owned()) {
             warnings.push(format!(
                 "content overflows {} {pid} after layout; the container was left at its size",
                 after_parent.kind
@@ -2832,7 +2880,7 @@ pub fn layout_document(document: &Document, ids: &[String], opts: &LayoutOptions
         .cloned()
         .collect();
     let (rerouted, routes) = if opts.route_connectors {
-        route_connectors(&mut next, &placed_content, &selected, &mut warnings)
+        route_connectors(&mut next, &placed_content, &selected, &tree, &mut warnings)
     } else {
         (Vec::new(), BTreeMap::new())
     };
@@ -2940,7 +2988,8 @@ pub fn reroute_document(document: &Document, ids: &[String]) -> ReroutedDocument
     }
     let mut next = document.clone();
     let mut warnings = Vec::new();
-    let (rerouted, mut routes) = route_connectors(&mut next, &scope, &scope, &mut warnings);
+    let tree = ContainmentTree::build(document);
+    let (rerouted, mut routes) = route_connectors(&mut next, &scope, &scope, &tree, &mut warnings);
     // A reroute that rewrites the points it found changes nothing: only ids
     // whose stored form actually differs count as rerouted, so a second pass
     // over its own output reports an empty reroute.
@@ -2974,6 +3023,7 @@ pub fn reroute_document(document: &Document, ids: &[String]) -> ReroutedDocument
 fn resolve_document_kind(
     document: &Document,
     selected: &BTreeSet<String>,
+    tree: &ContainmentTree,
     specs: &[NodeSpec],
     elem_edges: &[EdgeSpec],
     opts: &LayoutOptions,
@@ -2984,11 +3034,11 @@ fn resolve_document_kind(
     let has_lane = document.elements.iter().any(|e| {
         (selected.contains(&e.id) && e.kind == "lane")
             || (selected.contains(&e.id)
-                && e.parent.as_ref().is_some_and(|p| {
+                && tree.structural_parent_of(&e.id).is_some_and(|p| {
                     document
                         .elements
                         .iter()
-                        .any(|c| c.id == *p && c.kind == "lane")
+                        .any(|c| c.id == p && c.kind == "lane")
                 }))
     });
     if has_lane {
@@ -4072,5 +4122,205 @@ mod tests {
         let editor = crate::canvas_api::tools(Profile::Editor);
         assert!(!editor.iter().any(|t| t["name"] == "auto_layout"));
         assert!(crate::canvas_api::registry::script_names().contains(&"auto_layout"));
+    }
+
+    fn text_el(id: &str, label: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = Element::new("text", x, y);
+        e.id = id.into();
+        e.label = Some(label.into());
+        (e.x, e.y, e.w, e.h) = (x, y, w, h);
+        e
+    }
+
+    #[test]
+    fn compound_boxes_with_overhanging_text_layout_as_flow_and_repeat_idempotently() {
+        let r1 = boxed("r1", 400.0, 200.0, 140.0, 60.0);
+        let r2 = boxed("r2", 50.0, 20.0, 140.0, 60.0);
+        let r3 = boxed("r3", 250.0, 420.0, 140.0, 60.0);
+        // Overhanging 160x36 text boxes centered on each 140x60 rect.
+        let t1 = text_el("t1", "A", 400.0 - 10.0, 200.0 + 12.0, 160.0, 36.0);
+        let t2 = text_el("t2", "B", 50.0 - 10.0, 20.0 + 12.0, 160.0, 36.0);
+        let t3 = text_el("t3", "C", 250.0 - 10.0, 420.0 + 12.0, 160.0, 36.0);
+        let d = doc(vec![
+            r1,
+            r2,
+            r3,
+            t1,
+            t2,
+            t3,
+            bound("e12", "r1", "r2"),
+            bound("e23", "r2", "r3"),
+        ]);
+        let ids: Vec<String> = ["r1", "r2", "r3", "t1", "t2", "t3"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let first = layout_document(&d, &ids, &opts(LayoutKind::Auto));
+        assert_eq!(first.kind, LayoutKind::Flow);
+        let by_id = |id: &str| first.document.elements.iter().find(|e| e.id == id).unwrap();
+        for (rid, tid) in [("r1", "t1"), ("r2", "t2"), ("r3", "t3")] {
+            let r = by_id(rid);
+            let t = by_id(tid);
+            assert!(
+                ((t.x + t.w / 2.0) - (r.x + r.w / 2.0)).abs() < 0.1,
+                "{tid} drifted horizontally from {rid}"
+            );
+            assert!(
+                ((t.y + t.h / 2.0) - (r.y + r.h / 2.0)).abs() < 0.1,
+                "{tid} drifted vertically from {rid}"
+            );
+        }
+        let second = layout_document(&first.document, &ids, &opts(LayoutKind::Auto));
+        assert!(
+            second.moved.is_empty(),
+            "expected idempotent moved, got {:?}",
+            second.moved
+        );
+        assert!(
+            second.rerouted.is_empty(),
+            "expected idempotent rerouted, got {:?}",
+            second.rerouted
+        );
+        assert_eq!(second.document, first.document);
+    }
+
+    #[test]
+    fn unparented_frame_lays_out_contents_and_respects_frame_selection() {
+        let mut frame = Element::new("frame", 0.0, 0.0);
+        frame.id = "f1".into();
+        (frame.x, frame.y, frame.w, frame.h) = (100.0, 100.0, 500.0, 400.0);
+        let d = doc(vec![
+            frame,
+            boxed("b1", 320.0, 260.0, 100.0, 50.0),
+            boxed("b2", 140.0, 140.0, 100.0, 50.0),
+            boxed("b3", 220.0, 320.0, 100.0, 50.0),
+            bound("e12", "b1", "b2"),
+            bound("e23", "b2", "b3"),
+        ]);
+        // Frame unselected: contents lay out inside, frame keeps its exact size.
+        let box_ids = vec!["b1".into(), "b2".into(), "b3".into()];
+        let out_unselected = layout_document(&d, &box_ids, &opts(LayoutKind::Auto));
+        let f_unsel = out_unselected
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "f1")
+            .unwrap();
+        assert_eq!(
+            (f_unsel.x, f_unsel.y, f_unsel.w, f_unsel.h),
+            (100.0, 100.0, 500.0, 400.0)
+        );
+        assert_eq!(out_unselected.kind, LayoutKind::Flow);
+
+        // Frame selected: contents lay out inside and frame resizes to fit them.
+        let all_ids = vec!["f1".into(), "b1".into(), "b2".into(), "b3".into()];
+        let out_selected = layout_document(&d, &all_ids, &opts(LayoutKind::Auto));
+        let f_sel = out_selected
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "f1")
+            .unwrap();
+        assert!(
+            f_sel.w < 500.0 && f_sel.h < 400.0,
+            "frame should shrink-fit: {f_sel:?}"
+        );
+        for bid in ["b1", "b2", "b3"] {
+            let b = out_selected
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == bid)
+                .unwrap();
+            assert!(
+                b.x >= f_sel.x
+                    && b.y >= f_sel.y
+                    && b.x + b.w <= f_sel.x + f_sel.w
+                    && b.y + b.h <= f_sel.y + f_sel.h,
+                "{bid} should be inside resized frame"
+            );
+        }
+    }
+
+    #[test]
+    fn structural_container_rect_keeps_header_text_at_top_above_children() {
+        let vpc = boxed("vpc", 50.0, 50.0, 420.0, 340.0);
+        let hdr = text_el("hdr", "VPC", 70.0, 66.0, 60.0, 24.0);
+        let api = boxed("api", 260.0, 220.0, 100.0, 50.0);
+        let db = boxed("db", 100.0, 140.0, 100.0, 50.0);
+        let d = doc(vec![vpc, hdr, api, db, bound("e", "api", "db")]);
+        let ids: Vec<String> = ["vpc", "hdr", "api", "db"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let out = layout_document(&d, &ids, &opts(LayoutKind::Auto));
+        let by_id = |id: &str| out.document.elements.iter().find(|e| e.id == id).unwrap();
+        let vpc_out = by_id("vpc");
+        let hdr_out = by_id("hdr");
+        let api_out = by_id("api");
+        let db_out = by_id("db");
+        let hdr_vb = crate::render::text::visual_bounds(hdr_out);
+        assert!(
+            hdr_vb[3] < api_out.y && hdr_vb[3] < db_out.y,
+            "header {hdr_vb:?} should sit above api ({}) and db ({})",
+            api_out.y,
+            db_out.y
+        );
+        assert!(
+            hdr_vb[0] >= vpc_out.x && hdr_vb[2] <= vpc_out.x + vpc_out.w,
+            "header should stay horizontally inside vpc"
+        );
+    }
+
+    #[test]
+    fn nested_frame_compound_rect_and_text_three_levels() {
+        let mut frame = Element::new("frame", 0.0, 0.0);
+        frame.id = "f1".into();
+        (frame.x, frame.y, frame.w, frame.h) = (0.0, 0.0, 500.0, 400.0);
+        let r1 = boxed("r1", 250.0, 220.0, 120.0, 50.0);
+        let t1 = text_el("t1", "One", 240.0, 227.0, 140.0, 36.0);
+        let r2 = boxed("r2", 40.0, 60.0, 120.0, 50.0);
+        let t2 = text_el("t2", "Two", 30.0, 67.0, 140.0, 36.0);
+        let d = doc(vec![frame, r1, t1, r2, t2, bound("e12", "r1", "r2")]);
+        let ids: Vec<String> = ["f1", "r1", "t1", "r2", "t2"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let out = layout_document(&d, &ids, &opts(LayoutKind::Auto));
+        let by_id = |id: &str| out.document.elements.iter().find(|e| e.id == id).unwrap();
+        let f_out = by_id("f1");
+        for (rid, tid) in [("r1", "t1"), ("r2", "t2")] {
+            let r = by_id(rid);
+            let t = by_id(tid);
+            assert!(
+                r.x >= f_out.x
+                    && r.y >= f_out.y
+                    && r.x + r.w <= f_out.x + f_out.w
+                    && r.y + r.h <= f_out.y + f_out.h,
+                "{rid} should be inside f1"
+            );
+            assert!(((t.x + t.w / 2.0) - (r.x + r.w / 2.0)).abs() < 0.1);
+            assert!(((t.y + t.h / 2.0) - (r.y + r.h / 2.0)).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn reroute_document_ignores_compound_text_as_obstacle() {
+        let a = boxed("a", 0.0, 0.0, 100.0, 50.0);
+        // Overhanging 160x36 text inside `a`, extending 30px past `a`'s right edge.
+        let t_a = text_el("t_a", "Alpha", -30.0, 7.0, 160.0, 36.0);
+        let b = boxed("b", 200.0, 0.0, 100.0, 50.0);
+        let mut ab = bound("ab", "a", "b");
+        ab.points = vec![[100.0, 25.0], [150.0, 80.0], [200.0, 25.0]];
+        let d = doc(vec![a, t_a, b, ab]);
+        let res = reroute_document(&d, &["ab".into()]);
+        let route = res.routes.get("ab").expect("ab should be rerouted cleanly");
+        assert_eq!(
+            route.len(),
+            2,
+            "straight route should not detour around compound text: {route:?}"
+        );
+        assert_eq!(route[0], [100.0, 25.0]);
+        assert_eq!(route[1], [200.0, 25.0]);
     }
 }

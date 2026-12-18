@@ -209,7 +209,7 @@ Preview and apply context-aware flow, tree, mind map, radial or grid layouts in 
 1. Press Alt+Shift+L, click Layout on the selection or region bar, or choose Auto-layout… in the Insert menu; the panel previews immediately on the captured selection, region or drawing.
 2. Only engines that apply to the scope stay active (unconnected shapes offer Auto, Grid, Line and Radial; arrows unlock Flow, Tree and Mind map; lanes and tables unlock Swimlane and ERD).
 3. Direction, Options and Spacing (0–1000) adapt to the resolved engine: Flow offers 4-way directions, Mind map offers Balanced, Right only or Left only, Radial uses one Ring spacing control, and connector rerouting appears only when bound connectors exist.
-4. For rooted layouts (Tree, Mind map, Radial, Sequence), the active root or centre is highlighted on the canvas with a badge and friendly name; click any shape on the canvas to make it the root.
+4. For rooted layouts (Tree, Mind map, Radial, Sequence), the active root or centre is highlighted on the canvas with a badge and friendly name (using contained text labels); click any shape or its inner text on the canvas to make the enclosing box the root.
 5. Apply re-plans fresh and commits as one undo step; Esc or turning Preview off discards it unchanged, and Alt+Shift+R reroutes bound connectors without moving any box.
 6. The same deterministic engine is canvas.auto_layout with pure layout.graph, flow, tree and radial helpers; no model or randomness is used.
 
@@ -766,7 +766,7 @@ Tidy one marked region without calling a model.
 
 1. Press Z and drag a rectangle over part of the canvas.
 2. Choose Tidy in the region bar; no model is called.
-3. It snaps, aligns, spaces, and straightens only inside the region.
+3. It snaps, aligns (including contained text and items inside their box), spaces, and straightens only inside the region.
 4. Esc clears the region, and it is never saved.
 
 **Keywords:** region, tidy, deterministic, snap, align, space, straighten, undo, locked
@@ -864,7 +864,7 @@ Show full-screen slides built from scenes, frames, or the page.
 Use frames for layout and scenes as camera views.
 
 1. Press F to place a frame, or drag with the Frame tool.
-2. A frame is a visible box for a section of the drawing.
+2. A frame is a visible box for a section of the drawing; drawing one around shapes adopts them, transforming it carries its contents, and dragging shapes in or out updates membership.
 3. Pick the Scene tool and drag a view; Shift frees the ratio.
 4. Open Layers > Scenes to rename, reorder, or set replay timing.
 

@@ -85,10 +85,12 @@ pub fn engine_unavailable_reason(kind: LayoutKind, profile: &ScopeProfile) -> Op
     match kind {
         LayoutKind::Auto | LayoutKind::Grid | LayoutKind::Radial => None,
         LayoutKind::Flow => None, // Acts as "Line" when edge_count == 0
-        LayoutKind::Graph | LayoutKind::Tree | LayoutKind::MindMap => (profile.edge_count == 0)
-            .then_some("Needs arrows connecting shapes"),
-        LayoutKind::Masonry => (!profile.has_varied_sizes)
-            .then_some("Boxes are the same size — same as Grid"),
+        LayoutKind::Graph | LayoutKind::Tree | LayoutKind::MindMap => {
+            (profile.edge_count == 0).then_some("Needs arrows connecting shapes")
+        }
+        LayoutKind::Masonry => {
+            (!profile.has_varied_sizes).then_some("Boxes are the same size — same as Grid")
+        }
         LayoutKind::Swimlane => (profile.lane_count == 0).then_some("Needs swimlane containers"),
         LayoutKind::Erd => (profile.erd_table_count == 0).then_some("Needs database tables"),
         LayoutKind::Sequence => (profile.edge_count == 0 && !profile.has_lifeline_shape)
@@ -105,9 +107,11 @@ pub fn direction_mode(kind: LayoutKind, profile: &ScopeProfile) -> DirectionMode
         }
         LayoutKind::MindMap => DirectionMode::MindMapThreeWay,
         LayoutKind::Sequence => DirectionMode::SequenceTwoWay,
-        LayoutKind::Auto | LayoutKind::Radial | LayoutKind::Swimlane | LayoutKind::Grid | LayoutKind::Masonry => {
-            DirectionMode::None
-        }
+        LayoutKind::Auto
+        | LayoutKind::Radial
+        | LayoutKind::Swimlane
+        | LayoutKind::Grid
+        | LayoutKind::Masonry => DirectionMode::None,
     }
 }
 
@@ -196,7 +200,10 @@ impl LayoutSummary {
                 rerouted = self.rerouted,
             )
         } else {
-            format!("{kind_label}{dir_part} \u{00b7} {moved} moved", moved = self.moved)
+            format!(
+                "{kind_label}{dir_part} \u{00b7} {moved} moved",
+                moved = self.moved
+            )
         }
     }
 }
@@ -343,16 +350,24 @@ fn friendly_kind_name(kind: &str) -> &'static str {
 /// A display name for a root candidate: its label when it has one, else a
 /// human-readable shape kind + index (never a raw internal id).
 fn root_label(
+    document: &crate::scene::Document,
+    tree: &crate::canvas_api::containment::ContainmentTree,
     e: &crate::scene::Element,
     kind_counts: &mut std::collections::HashMap<&'static str, usize>,
 ) -> String {
     let kind_name = friendly_kind_name(&e.kind);
     let idx = kind_counts.entry(kind_name).or_insert(0);
     *idx += 1;
-    match e.label.as_deref().map(str::trim) {
-        Some(label) if !label.is_empty() => label.to_owned(),
-        _ => format!("{kind_name} #{idx}"),
-    }
+    let label = if tree.is_compound_node(&e.id) {
+        tree.display_label(document, &e.id)
+    } else {
+        e.label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    label.unwrap_or_else(|| format!("{kind_name} #{idx}"))
 }
 
 impl AppState {
@@ -386,12 +401,45 @@ impl AppState {
     /// document, region and selection.
     fn capture_layout_scope(&mut self, scope: LayoutScope) {
         let document = &self.store.document;
+        let tree = crate::canvas_api::containment::ContainmentTree::build(document);
         let (ids, region, note) = match scope {
-            LayoutScope::Selection => (
-                self.selected.clone(),
-                None,
-                (!self.selected.is_empty()).then_some(String::new()),
-            ),
+            LayoutScope::Selection => {
+                let mut expanded: std::collections::HashSet<String> =
+                    self.selected.iter().cloned().collect();
+                for id in &self.selected {
+                    if tree.is_compound_node(id) {
+                        expanded.extend(tree.compound_descendants(id));
+                    } else if tree.is_structural_container(id) {
+                        let mut stack: Vec<&str> =
+                            tree.children_of(id).iter().map(String::as_str).collect();
+                        let mut seen = std::collections::HashSet::new();
+                        seen.insert(id.as_str());
+                        while let Some(c) = stack.pop() {
+                            if !seen.insert(c) || !tree.parent_is_explicit(c) {
+                                continue;
+                            }
+                            expanded.insert(c.to_owned());
+                            if tree.is_compound_node(c) {
+                                expanded.extend(tree.compound_descendants(c));
+                            }
+                            for gc in tree.children_of(c) {
+                                stack.push(gc.as_str());
+                            }
+                        }
+                    }
+                }
+                let ids: Vec<String> = document
+                    .elements
+                    .iter()
+                    .filter(|e| expanded.contains(&e.id))
+                    .map(|e| e.id.clone())
+                    .collect();
+                (
+                    ids,
+                    None,
+                    (!self.selected.is_empty()).then_some(String::new()),
+                )
+            }
             LayoutScope::Region => match self.region {
                 Some(rect) => (
                     self.pickable_ids_in(document, rect),
@@ -411,6 +459,12 @@ impl AppState {
             ),
         };
         let wanted: std::collections::BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+        let header_texts: std::collections::HashSet<String> = document
+            .elements
+            .iter()
+            .filter(|e| !e.hidden && tree.is_structural_container(&e.id))
+            .filter_map(|e| tree.container_header_text(document, &e.id))
+            .collect();
         let mut candidates = Vec::new();
         let mut labels = Vec::new();
         let mut kind_counts = std::collections::HashMap::new();
@@ -434,13 +488,20 @@ impl AppState {
             if !wanted.contains(e.id.as_str()) || e.hidden {
                 continue;
             }
+            let unit_root = tree.effective_unit_root(&e.id);
+            if unit_root != e.id && wanted.contains(unit_root) {
+                continue;
+            }
+            if header_texts.contains(&e.id) {
+                continue;
+            }
             if e.kind == "lane" {
                 lane_count += 1;
             }
             if e.kind == "table" && e.table.as_ref().is_some_and(|t| !t.row_ids.is_empty()) {
                 erd_table_count += 1;
             }
-            if !e.pin && is_layout_box(&e.kind) {
+            if !e.pin && !tree.is_structural_container(&e.id) && is_layout_box(&e.kind) {
                 box_count += 1;
                 min_w = min_w.min(e.w);
                 max_w = max_w.max(e.w);
@@ -453,7 +514,7 @@ impl AppState {
                     lane_count += 1;
                 }
                 candidates.push(e.id.clone());
-                labels.push(root_label(e, &mut kind_counts));
+                labels.push(root_label(document, &tree, e, &mut kind_counts));
             }
         }
         let mut edge_count = 0usize;
@@ -465,17 +526,21 @@ impl AppState {
             let Some(b) = &e.bindings else {
                 continue;
             };
-            let start_in = b.start_id.as_deref().is_some_and(|s| wanted.contains(s));
-            let end_in = b.end_id.as_deref().is_some_and(|s| wanted.contains(s));
-            if start_in && end_in && b.start_id != b.end_id {
+            let start_root = b.start_id.as_deref().map(|s| tree.effective_unit_root(s));
+            let end_root = b.end_id.as_deref().map(|s| tree.effective_unit_root(s));
+            let start_in = start_root.is_some_and(|s| wanted.contains(s));
+            let end_in = end_root.is_some_and(|s| wanted.contains(s));
+            if start_in && end_in && start_root != end_root {
                 edge_count += 1;
             }
-            if !e.locked && e.rotation == 0.0 && (wanted.contains(e.id.as_str()) || start_in || end_in) {
+            if !e.locked
+                && e.rotation == 0.0
+                && (wanted.contains(e.id.as_str()) || start_in || end_in)
+            {
                 bound_connector_count += 1;
             }
         }
-        let has_varied_sizes =
-            box_count >= 2 && ((max_w - min_w) > 1.0 || (max_h - min_h) > 1.0);
+        let has_varied_sizes = box_count >= 2 && ((max_w - min_w) > 1.0 || (max_h - min_h) > 1.0);
         let profile = ScopeProfile {
             box_count,
             edge_count,
@@ -940,11 +1005,12 @@ impl AppState {
 
     /// The label shown for the current root choice (explicit or inferred).
     pub fn layout_root_name(&self) -> Option<String> {
-        let root = self
-            .layoutui
-            .root
-            .as_ref()
-            .or_else(|| self.layoutui.summary.as_ref().and_then(|s| s.resolved_root.as_ref()))?;
+        let root = self.layoutui.root.as_ref().or_else(|| {
+            self.layoutui
+                .summary
+                .as_ref()
+                .and_then(|s| s.resolved_root.as_ref())
+        })?;
         self.layout_label_for(root)
     }
 
@@ -953,10 +1019,12 @@ impl AppState {
         if !root_relevant(self.resolved_layout_kind()) {
             return None;
         }
-        self.layoutui
-            .root
-            .as_deref()
-            .or_else(|| self.layoutui.summary.as_ref().and_then(|s| s.resolved_root.as_deref()))
+        self.layoutui.root.as_deref().or_else(|| {
+            self.layoutui
+                .summary
+                .as_ref()
+                .and_then(|s| s.resolved_root.as_deref())
+        })
     }
 
     /// Picks a root/centre element directly from a canvas click when the panel is open
@@ -970,14 +1038,16 @@ impl AppState {
             return false;
         }
         let doc = self.drawn_document();
+        let tree = crate::canvas_api::containment::ContainmentTree::build(doc);
         let candidates = &self.layoutui.root_candidates;
         let hit = crate::geometry::hit_where(doc, point[0], point[1], |e| {
-            candidates.iter().any(|c| c == &e.id)
+            let root = tree.effective_unit_root(&e.id);
+            candidates.iter().any(|c| c == root)
         });
-        let Some(id) = hit else {
+        let Some(hit_id) = hit else {
             return false;
         };
-        self.layoutui.root = Some(id);
+        self.layoutui.root = Some(tree.effective_unit_root(&hit_id).to_owned());
         self.recompute_layout_preview();
         true
     }
@@ -1464,10 +1534,84 @@ mod tests {
         s.set_layout_kind(LayoutKind::MindMap);
         s.set_layout_direction(Some(Direction::LeftRight));
         let root_x = preview_el(&s, "a").x;
-        assert!(preview_el(&s, "b").x > root_x, "LeftRight places branches right");
+        assert!(
+            preview_el(&s, "b").x > root_x,
+            "LeftRight places branches right"
+        );
 
         s.set_layout_direction(Some(Direction::RightLeft));
         let root_x = preview_el(&s, "a").x;
-        assert!(preview_el(&s, "b").x < root_x, "RightLeft places branches left");
+        assert!(
+            preview_el(&s, "b").x < root_x,
+            "RightLeft places branches left"
+        );
+    }
+
+    fn overhanging_text(id: &str, text: &str, rect: &Element) -> Element {
+        let mut t = Element::new("text", 0.0, 0.0);
+        t.id = id.into();
+        t.x = rect.x - 10.0;
+        t.y = rect.y + (rect.h - 24.0) / 2.0;
+        t.w = rect.w + 20.0;
+        t.h = 24.0;
+        t.style.align = Some(crate::scene::Align::Center);
+        t.label = Some(text.into());
+        t
+    }
+
+    fn frame1_state() -> AppState {
+        let mut s = state();
+        let b1 = boxed("box1", 40.0, 40.0, 140.0, 60.0);
+        let b2 = boxed("box2", 280.0, 180.0, 140.0, 60.0);
+        let b3 = boxed("box3", 520.0, 320.0, 140.0, 60.0);
+        let t1 = overhanging_text("t_a", "A", &b1);
+        let t2 = overhanging_text("t_b", "B", &b2);
+        let t3 = overhanging_text("t_c", "C", &b3);
+        s.store.document.elements = vec![
+            b1,
+            t1,
+            b2,
+            t2,
+            b3,
+            t3,
+            bound("e12", "box1", "box2"),
+            bound("e23", "box2", "box3"),
+        ];
+        s
+    }
+
+    #[test]
+    fn frame1_compound_rects_and_overhanging_texts_count_as_three_boxes_and_pick_root() {
+        let mut s = frame1_state();
+        s.open_auto_layout();
+        assert_eq!(s.layoutui.scope, LayoutScope::Drawing);
+        assert_eq!(s.layoutui.profile.box_count, 3);
+        assert_eq!(s.layoutui.profile.edge_count, 2);
+        assert_eq!(s.layoutui.root_candidates, vec!["box1", "box2", "box3"]);
+        assert_eq!(s.layoutui.root_labels, vec!["A", "B", "C"]);
+
+        // Clicking on "A"'s center selects Box 1 as layoutui.root.
+        s.set_layout_kind(LayoutKind::Tree);
+        let ta = preview_el(&s, "t_a").clone();
+        assert!(s.layout_pick_root_at([ta.x + ta.w / 2.0, ta.y + ta.h / 2.0]));
+        assert_eq!(s.layoutui.root.as_deref(), Some("box1"));
+    }
+
+    #[test]
+    fn frame1_selection_of_rects_expands_scope_ids_to_include_overhanging_texts() {
+        let mut s = frame1_state();
+        s.selected = vec!["box1".into(), "box2".into(), "box3".into()];
+        s.open_auto_layout();
+        assert_eq!(s.layoutui.scope, LayoutScope::Selection);
+        assert_eq!(s.layoutui.profile.box_count, 3);
+        assert_eq!(s.layoutui.profile.edge_count, 2);
+        assert_eq!(s.layoutui.root_labels, vec!["A", "B", "C"]);
+        for id in ["box1", "t_a", "box2", "t_b", "box3", "t_c"] {
+            assert!(
+                s.layoutui.scope_ids.iter().any(|x| x == id),
+                "expected {id} in scope_ids: {:?}",
+                s.layoutui.scope_ids
+            );
+        }
     }
 }

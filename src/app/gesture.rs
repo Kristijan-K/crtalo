@@ -1882,6 +1882,13 @@ impl AppState {
                 if !drag.cancelled() {
                     annotate::adopt(&mut after, std::slice::from_ref(&id));
                     crate::architecture::adopt(&mut after, std::slice::from_ref(&id));
+                    if after
+                        .elements
+                        .iter()
+                        .any(|e| e.id == id && e.kind == "frame")
+                    {
+                        crate::architecture::adopt_children_into_frame(&mut after, &id);
+                    }
                     self.commit(after);
                     self.selected = vec![id];
                     self.tool = Tool::Select;
