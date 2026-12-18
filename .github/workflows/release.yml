@@ -151,6 +151,7 @@ jobs:
           app="dmg-root/Crtalo.app"
           mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
           cp "target/${{ matrix.target }}/release/crtalo" "${app}/Contents/MacOS/crtalo"
+          rm -rf target
           chmod +x "${app}/Contents/MacOS/crtalo"
           cp assets/icon/crtalo.icns "${app}/Contents/Resources/crtalo.icns"
 

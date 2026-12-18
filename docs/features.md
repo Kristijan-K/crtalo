@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-The latest published release is 0.16.0; [CHANGELOG.md](../CHANGELOG.md) lists what is in each release and what is still Unreleased.
+The latest published release is 0.16.1; [CHANGELOG.md](../CHANGELOG.md) lists what is in each release and what is still Unreleased.
 
 ## Drawing and ink
 

@@ -12,7 +12,25 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Highlights
 
-- Development in progress after `0.16.0`.
+- Development in progress after `0.16.1`.
+
+## [0.16.1] - 2026-12-18
+
+### Highlights
+
+- **Release packaging fix.** Freed the Rust build directory before creating the macOS `x86_64` DMG so the release workflow completes without running out of runner disk space.
+
+### Before updating
+
+- **No manual migration is required.**
+
+### Fixed
+
+- **macOS `x86_64` DMG packaging.** Removed `target/` after copying `crtalo` into `Crtalo.app` in `.github/workflows/release.yml` so `hdiutil create` has enough free disk space.
+
+### Upgrade notes
+
+- **No drawing-format or settings migration is needed.** All `0.16.0` features and fixes are included.
 
 ## [0.16.0] - 2026-12-18
 
