@@ -248,17 +248,13 @@ pub(super) fn editor(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette, th
             let ([x, y, cw, ch], pad) = cell_screen_rect(s, target, &layout, r, c, spanning);
             if (r, c) == (active_r, active_c) {
                 let heading = r < header_rows;
-                let header_fill = theme.color(&target.style.fill);
+                let header_fill = theme.table_header(target);
                 let bg = if heading && header_fill.a > 0.0 {
                     header_fill
                 } else {
                     theme.panel
                 };
-                let color = match (&target.style.text_color, heading && header_fill.a > 0.1) {
-                    (Some(col_str), _) => theme.color(col_str),
-                    (None, true) => theme.on(header_fill),
-                    (None, false) => theme.on(theme.panel),
-                };
+                let color = theme.table_cell_text(target, heading, header_fill);
                 let size = (layout.font_size * zoom).max(11.0);
                 let weight = if heading { 600.0 } else { 450.0 };
                 let align = rune_align(geometry::align(target));

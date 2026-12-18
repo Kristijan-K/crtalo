@@ -26,7 +26,7 @@ const MAX_ID: usize = 40;
 const PALETTE: [&str; 8] = [
     "#e03131", "#1971c2", "#2f9e44", "#f08c00", "#7048e8", "#0c8599", "#c2255c", "#5c940d",
 ];
-const BANDS: [&str; 2] = ["#f1f3f5", "#f8f9fa"];
+const BANDS: [&str; 2] = ["#8a93b214", "#8a93b20a"];
 const AXIS: &str = "#8e9bb3";
 const NOW: &str = "#e03131";
 
@@ -84,7 +84,7 @@ const BACKING_PAD_X: f32 = 3.0;
 const BACKING_PAD_Y: f32 = 1.0;
 const BACKING_CORNER: f32 = 3.0;
 /// The fill of the header, and of any text that sits outside a lane band.
-const PAPER_BAND: &str = "#f8f9fa";
+const PAPER_BAND: &str = "auto";
 const LABEL_TEXT: f32 = 12.0;
 const TITLE_TEXT: f32 = 14.0;
 /// Line height of text, as a multiple of its size (as the renderer lays it out).

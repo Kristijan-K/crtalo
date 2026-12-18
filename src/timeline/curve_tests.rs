@@ -247,7 +247,7 @@ fn every_label_has_an_opaque_background_just_behind_it_in_its_lane_band() {
             assert_eq!(backing.kind, "rect", "{text} has no background");
             assert_eq!(backing.style.corner_radius, 3.0);
             assert!(
-                ["#f1f3f5", "#f8f9fa"].contains(&backing.style.fill.as_str()),
+                ["#8a93b214", "#8a93b20a", "auto"].contains(&backing.style.fill.as_str()),
                 "{text} background is {}",
                 backing.style.fill
             );
@@ -261,7 +261,7 @@ fn every_label_has_an_opaque_background_just_behind_it_in_its_lane_band() {
         .expect("Born");
     assert_eq!(
         children[born - 1].style.fill,
-        "#f1f3f5",
+        "#8a93b214",
         "Born sits in the Home lane"
     );
     // A cut that hides a label hides its background with it.
