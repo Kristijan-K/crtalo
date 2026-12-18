@@ -308,7 +308,7 @@ impl ScopedScriptSession {
         }
         if draft.profile == Profile::Headless {
             return refused(
-                "Scoped scripting runs editor and live drafts only; a headless drawing keeps its own script transaction. Nothing was changed."
+                "This is a headless drawing, and the editor and live script run cannot edit it. Headless drawings are edited by script({id, revision, code}) in the headless service, with the drawing id and latest revision. Nothing was changed."
                     .into(),
             );
         }
@@ -682,8 +682,9 @@ impl Host for ScopedHost<'_> {
         Err("Image generation is not available inside a scoped script".into())
     }
 
-    /// Only `crtalo.skill` (a reference file of the skill) is answered in a scoped run; every other
-    /// service function changes outside the draft or reads the drawing service, so it is refused.
+    /// Only the read-only discovery calls are answered in a scoped run (crtalo.skill, crtalo.style,
+    /// crtalo.styles.list, crtalo.templates.list); every other service function changes outside the
+    /// draft, so it is refused.
     fn service(&mut self, name: &str, args: &Value) -> Result<Value, String> {
         match name {
             "skill" => super::script_service::skill(args),
@@ -691,7 +692,7 @@ impl Host for ScopedHost<'_> {
             "styles.list" => super::script_service::styles_list(args),
             "templates.list" => super::script_service::templates_list(args),
             other => Err(format!(
-                "crtalo.{other} is not available inside a scoped script; crtalo.skill reads a reference file, and everything else is refused in this run"
+                "crtalo.{other} is not available inside this scoped script. crtalo.skill, crtalo.style, crtalo.styles.list and crtalo.templates.list only read the skill, styles and templates; open, export, import and other service calls change things outside this draft and are refused in this run. Nothing was changed."
             )),
         }
     }
