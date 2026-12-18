@@ -20,12 +20,12 @@ The choice is kept in `settings.json` in the styles folder, as `{"default": "blu
 
 ## Making a style
 
-1. Open the command palette with Ctrl+Shift+P, press Tab until the mode is **Styles**, and choose **New style…**. Type a name. Crtalo creates the style from the starter board and opens its board in the window.
+1. Open the command palette with Ctrl+Shift+P, press **Shift+Tab** once to **Styles** (Commands → Styles), and choose **New style…**. Type a name. Crtalo creates the style from the starter board and opens its board in the window.
 2. Rename the board, then replace each example with your own. Keep one section per kind of thing you want to describe.
 3. Write each pin's note as text in the same group as the pin. The note says what the example shows, for example "Pin 2: the outline is one long stroke that closes at its start".
 4. Use the sticky notes for anything the AI should know that does not fit a section.
 5. Add Do and Don't areas: a rectangle or frame labelled **Do**, and one labelled **Don't**, each holding the examples that belong there.
-6. Click **Save & compile** on the style board bar.
+6. Click **Save & compile** on the **Style board** bar along the bottom of the window. To compile without sending the board to the AI, click **Rules only** beside it instead.
 
 The starter board is titled **New style**, with the subtitle "Rename this board, replace each example, and write a note on each pin. Pin notes become rules in style.md." It lays out six sections in two rows of three: **Lines & brushes**, **Stages** and **Colour** on the top row; **Diagrams**, **Text** and **Composition** below. Each section has its heading, one example drawing and a numbered pin (1 to 6) with a placeholder note beside it, such as "Describe the line: brush, size, colour". The bottom row, **Notes for AI**, holds one yellow sticky, "Write a general rule for the AI here", beside an empty **Do** box and an empty **Don't** box. Replace the examples and the placeholder notes, and fill the Do and Don't boxes with examples of your own.
 
@@ -33,14 +33,20 @@ The style board is a normal drawing. You can draw on it, move things, undo and s
 
 ### Save & compile
 
-The bar above a style board shows `Style board · <name>` and **Save & compile**. Save & compile saves the board and compiles it in two passes:
+The **Style board** bar runs along the bottom edge of the window. It shows `Style board · <name>`, **Rules only**, **Save & compile**, and the line:
+
+> Save & compile sends this board to the AI agent for the AI pass. Rules only compiles locally and sends nothing.
+
+**Save & compile** saves the board and compiles it in two passes:
 
 - **Rules pass.** Crtalo reads the board and writes `style.md` from it: one section per heading, the pin notes, the sticky notes under **Notes for AI**, and the Do and Don't lists. A specimen's kind, colour, size and label are written as short factual lines. This pass always runs, and it needs nothing else.
-- **AI pass.** When the Crtalo service is running, the service then starts the AI pass in the background on its AI agent, the one Ask AI uses, and answers at once. The agent gets the board as the drawing and the rules-pass text, and writes the finished guide as one Markdown card, `style_md`. The service checks the card (not empty, at most 16 KiB, with a heading) and keeps it as `style.md` by `ai`. If the agent cannot start, the pass fails, or the board changes while it runs, the rules-pass file stays and `error` says why.
+- **AI pass.** When the Crtalo service is running, the service then starts the AI pass in the background on its AI agent, the one Ask AI uses, and answers at once. The board is sent to that configured AI agent as the drawing, together with the rules-pass text, and the agent writes the finished guide as one Markdown card, `style_md`. The service checks the card (not empty, at most 16 KiB, with a heading) and keeps it as `style.md` by `ai`. If the agent cannot start, the pass fails, or the board changes while it runs, the rules-pass file stays and `error` says why.
 
-Compile answers `{slug, by, bytes, ai, job}`: `ai` is `started` when the AI pass began, `already running` when one is still running for this style (one pass per style at a time), or `off` with `ai: false`; `job` is `style:<slug>`. `crtalo.styles.list()` shows the result: `compiling` is true while a pass runs (a mark older than an hour, left by a crash, is ignored), `error` is the last failure, and `by` says who wrote `style.md`.
+The bar shows `Compiling…`, then `Compiled (rules) · AI pass running…` once the initial rules response lands. It keeps tracking the background pass and updates to `Compiled (AI)` when the AI writes `style.md`, or shows the error while the rules-pass file stays. A late result for a board you already switched away from is ignored.
 
-The bar shows `Compiling…`, then `Compiled (rules)` or `Compiled (AI)`, or the error. If the service is not running, Crtalo runs the rules pass only, and the status line says that the AI pass needs the Crtalo service.
+**Rules only** saves the board and runs only the deterministic rules pass locally. It does not call the service and sends nothing to the AI; its line reads `Compiled (rules) · local rules only; board not sent to AI`. If the service is not running, **Save & compile** also falls back to the local rules pass, and the status line says that the AI pass needs the Crtalo service.
+
+Compile answers `{slug, by, bytes, ai, job?}`: `ai` is `started` when the AI pass began, `already running` when one is still running for this style (one pass per style at a time), or `off` with `ai: false`. `job` is optional: it is `style:<slug>` when `ai` is `started` or `already running`, and is omitted when `ai` is `off`. `crtalo.styles.list()` shows the result: `compiling` is true while a pass runs (a mark older than an hour, left by a crash, is ignored), `error` is the last failure, and `by` says who wrote `style.md`.
 
 A style is **stale** when its board has changed since it was last compiled, or when `style.md` is missing. The palette shows a `needs compile` badge until you compile it again.
 
@@ -88,8 +94,11 @@ An agent can make a style with the same steps as the app, over MCP:
 
 1. `return crtalo.styles.create({name: 'Ink Sketch'})` makes the style folder and opens its board as a drawing. Pass `from: 'default'` to start from the built-in Default instead of the starter board.
 2. Drawing runs on that `id` replace the examples, add pins with notes and stickies, and look between stages.
-3. `return crtalo.export({id, format: 'png'})` exports the board into the style's `export` folder. The agent shows the picture to the person.
-4. After the person approves it, `return crtalo.styles.compile({slug: 'ink-sketch'})` writes `style.md`, and `return crtalo.style('ink-sketch').markdown` shows it.
+3. `canvas.finish({summary: 'Ink Sketch style board'})` finishes the board.
+4. `return crtalo.export({id, format: 'png'})` exports the board into the style's `export` folder. The agent shows the picture (and its path) to the person.
+5. **Ask the person to approve the board before compiling.** Do not compile before they approve. If they ask for changes, go back to step 2 and export again.
+6. After the person approves it, `return crtalo.styles.compile({slug: 'ink-sketch'})` writes the rules-pass `style.md` and starts the background AI pass. The answer's `by` is `rules`; when the AI pass starts, `ai` is `started` and `job` is `style:ink-sketch` (when `ai: false`, `ai` is `off`, `job` is omitted and nothing is sent to the AI). While the AI pass runs, `crtalo.styles.list()` shows `compiling: true`; poll it until `compiling` is false. Then `error` names why an AI pass failed (the rules-pass file stays), and `by` says who wrote `style.md` (`rules` or `ai`).
+7. `return crtalo.style('ink-sketch').markdown` shows the final `style.md` to the person.
 
 To change a style later, `return crtalo.styles.open({slug: 'ink-sketch'})` opens its board again. The default cannot be opened; copy it instead. The steps are in the crtalo skill's `styles.md`.
 

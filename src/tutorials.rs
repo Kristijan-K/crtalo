@@ -1222,7 +1222,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         title: "Make your own style",
         category: "AI & regions",
         summary: "Write a style board that tells the AI how your drawings should look.",
-        shortcut: "Ctrl+Shift+P, Tab",
+        shortcut: "Ctrl+Shift+P, Shift+Tab",
         icon: "style",
         keywords: &[
             "style",
@@ -1238,10 +1238,10 @@ pub static TUTORIALS: &[Tutorial] = &[
             "palette",
         ],
         steps: &[
-            "Press Ctrl+Shift+P, press Tab until Styles is selected, then choose New style… and type a name.",
+            "Press Ctrl+Shift+P, press Shift+Tab to select Styles, then choose New style… and type a name.",
             "On the style board, replace the example sections with your own examples.",
             "Pin a number on each example that needs explaining, and write its note as text in the same group.",
-            "Click Save & compile; the bar shows Compiled (rules) or Compiled (AI) when it is done.",
+            "Click Save & compile; the bar shows Compiled (rules) while the AI pass runs, then Compiled (AI) or the error, or click Rules only to compile locally without sending the board to AI.",
             "In Ask AI, open the Style picker and choose your style before you press Run.",
         ],
         video: None,

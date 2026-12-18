@@ -6,7 +6,7 @@ Every template is made from a **template board** — a clean Crtalo drawing tab 
 
 ## Making a template
 
-1. Open the command palette with **Ctrl+Shift+P**, press **Tab** until the mode is **Templates**, and choose **New template…** (or run the palette command **New template…**). Type a name.
+1. Open the command palette with **Ctrl+Shift+P**, press **Shift+Tab** twice to reach **Templates** (Commands → Styles → Templates), or click the **Templates** tab, and choose **New template…** (or run the palette command **New template…**). Type a name.
 2. Crtalo creates the template folder with a clean board and opens it in a tab.
 3. Draw on the board as you would on any drawing: shapes, freehand ink, text, scenes, tables, charts and pictures.
 4. Click **Save template** on the bottom **Template board** bar (or press **Ctrl+S**) to save the board.
@@ -15,7 +15,7 @@ A template board is a normal drawing. You can undo, redo, zoom and edit it like 
 
 ## Using a template
 
-Open Templates mode (**Ctrl+Shift+P**, then **Tab** twice or **Shift+Tab** once) and pick a template:
+Open Templates mode (**Ctrl+Shift+P**, then **Shift+Tab** twice from Commands, or click the **Templates** tab) and pick a template:
 
 | Keys | Does |
 |---|---|
@@ -37,7 +37,16 @@ The same actions are also available as palette commands (**New template…**, **
 
 The data folder is `~/.local/share/crtalo/` on Linux (see [Files and folders](../files.md)). Set `CRTALO_TEMPLATE_DIR` to use another folder for templates, which is how tests and demos keep their templates apart.
 
-Templates are plain files. You can copy a template folder to another machine, or delete one by hand. Nothing in the templates folder is written by the installer or by an update, so your templates stay when Crtalo updates. Legacy flat `<slug>.rune-canvas.json` template files from earlier builds are still read for compatibility.
+Templates are plain files. You can copy a template folder to another machine, or delete one by hand. Nothing in the templates folder is written by the installer or by an update, so your templates stay when Crtalo updates. New template boards embed their pictures in `board.rune-canvas.json`, so a template folder needs no separate assets folder.
+
+## Migrating older templates
+
+Earlier builds kept templates in two flat layouts. Both are still readable in the templates folder:
+
+- **Global (My) templates:** `<data dir>/templates/<slug>.rune-canvas.json`, with any pictures in the sibling `<data dir>/templates/<slug>.assets/` folder.
+- **Project-shared templates:** `<project>/.crtalo/templates/<slug>.rune-canvas.json`, with pictures in `<project>/.crtalo/templates/<slug>.assets/`. This build no longer reads project template folders, so they must be migrated to the global templates folder to appear in Templates mode or in `crtalo.templates.list()`.
+
+To migrate from a project (or from an old global flat template), **copy** each `<slug>.rune-canvas.json` and its sibling `<slug>.assets/` folder, if present, into `<data dir>/templates/` (or the folder named by `CRTALO_TEMPLATE_DIR`). The legacy flat reader picks them up by slug, lists them in Templates mode, and copies the pictures from `<slug>.assets/` into a new drawing, pasted copy or duplicated board. Keep the originals until you have checked the migrated templates; delete them by hand when you no longer need them. To move a legacy flat template into the current folder layout, press **Alt+D** on it in Templates mode: the copy is a template folder with its pictures embedded, and the original flat file can then be deleted. To keep it flat but self-contained, open its board with **Alt+E** and save with **Save template**.
 
 ## Making & using templates over MCP
 

@@ -5,7 +5,9 @@ use crate::app::tests::state;
 use crate::bridge::Failure;
 use crate::styles::test_folder;
 use rune::{Key, KeyEvent, Mods, Tx};
-use serde_json::json;
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+use std::sync::Mutex;
 
 fn plain(key: Key) -> KeyEvent {
     KeyEvent {
@@ -533,4 +535,210 @@ fn a_follow_up_carries_the_original_jobs_style_and_keeps_the_session_model() {
         "a fresh ask takes its per-ask model"
     );
     assert_eq!(request.style.as_deref(), Some("default"));
+}
+
+/// A fake service: one compile reply, then queued `crtalo.styles.list()` replies (the last repeats).
+struct Scripted {
+    compile: String,
+    lists: Mutex<VecDeque<String>>,
+}
+
+impl Scripted {
+    fn new(compile: Value, lists: Vec<Value>) -> Self {
+        Self {
+            compile: tool_reply(compile),
+            lists: Mutex::new(VecDeque::from(
+                lists.into_iter().map(tool_reply).collect::<Vec<_>>(),
+            )),
+        }
+    }
+}
+
+fn tool_reply(body: Value) -> String {
+    json!({"jsonrpc":"2.0","id":1,"result":{"isError":false,"content":[{"type":"text",
+        "text": body.to_string()}]}})
+    .to_string()
+}
+
+fn compile_started(slug: &str) -> Value {
+    json!({"ok":true,"value":{"slug":slug,"by":"rules","bytes":12,"ai":"started","job":format!("style:{slug}")}})
+}
+
+fn listed(slug: &str, compiling: bool, by: &str, error: Option<&str>) -> Value {
+    json!({"ok":true,"value":{"default":"default","styles":[
+        {"slug":slug,"name":"Ink","compiling":compiling,"by":by,"error":error}
+    ]}})
+}
+
+impl Forward for Scripted {
+    fn post(&self, body: &str, _client: Option<&str>) -> Result<Option<String>, Failure> {
+        let request: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+        let code = request
+            .pointer("/params/arguments/code")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if code.contains("styles.list") {
+            let mut lists = self.lists.lock().unwrap();
+            let next = lists
+                .pop_front()
+                .unwrap_or_else(|| lists.back().cloned().unwrap_or_default());
+            if lists.is_empty() {
+                lists.push_back(next.clone());
+            }
+            Ok(Some(next))
+        } else {
+            Ok(Some(self.compile.clone()))
+        }
+    }
+}
+
+#[test]
+fn ai_pass_tracks_its_background_completion_and_reports_ai() {
+    let _folder = test_folder("async-ai-done");
+    styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
+    let forward = Scripted::new(
+        compile_started("ink"),
+        vec![
+            listed("ink", true, "rules", None),
+            listed("ink", false, "ai", None),
+        ],
+    );
+    let mut progress = Vec::new();
+    let status =
+        compile_outcome_tracked(Some(&forward), "ink", None, &mut |line| progress.push(line));
+    assert_eq!(status, Ok("Compiled (AI)".to_owned()));
+    assert_eq!(progress, vec![AI_RUNNING.to_owned()]);
+}
+
+#[test]
+fn ai_pass_tracks_its_background_failure_without_losing_the_rules_line() {
+    let _folder = test_folder("async-ai-fail");
+    styles::create("Ink", None).expect("created");
+    styles::compile("ink").unwrap();
+    let forward = Scripted::new(
+        compile_started("ink"),
+        vec![
+            listed("ink", true, "rules", None),
+            listed(
+                "ink",
+                false,
+                "rules",
+                Some("the board changed while the AI pass ran: compile again"),
+            ),
+        ],
+    );
+    let error = compile_outcome(Some(&forward), "ink").unwrap_err();
+    assert!(error.contains("Compiled (rules)"), "{error}");
+    assert!(error.contains("the board changed"), "{error}");
+}
+
+#[test]
+fn stale_compile_updates_are_ignored_after_switching_board() {
+    let _folder = test_folder("stale-updates");
+    let (_, board_a) = styles::create("Board A", None).expect("created a");
+    let (_, board_b) = styles::create("Board B", None).expect("created b");
+    let mut s = state();
+    s.file = Some(board_a);
+    s.poll_style_board();
+    assert_eq!(
+        s.style_bar.board.as_ref().map(|b| b.0.as_str()),
+        Some("board-a")
+    );
+    s.style_bar.busy = true;
+    s.style_bar.status = Some("Compiling…".into());
+    s.style_bar.generation = 7;
+    let (tx_old, rx_old) = channel();
+    s.style_bar.rx = Some(rx_old);
+    // Leaving the board cancels its worker and drops the old channel.
+    s.file = Some(board_b);
+    s.poll_style_board();
+    assert_eq!(
+        s.style_bar.board.as_ref().map(|b| b.0.as_str()),
+        Some("board-b")
+    );
+    assert!(!s.style_bar.busy);
+    assert!(s.style_bar.rx.is_none());
+    assert!(s.style_bar.status.is_none());
+    let _ = tx_old.send(CompileMessage {
+        slug: "board-a".into(),
+        generation: 7,
+        result: Ok("Compiled (AI)".into()),
+        done: true,
+    });
+    s.poll_style_board();
+    assert!(
+        s.style_bar.status.is_none(),
+        "the old board's result never lands"
+    );
+    // A message carrying an old generation or another slug on the current channel is ignored too.
+    let (tx, rx) = channel();
+    s.style_bar.rx = Some(rx);
+    s.style_bar.busy = true;
+    s.style_bar.generation = 8;
+    let _ = tx.send(CompileMessage {
+        slug: "board-b".into(),
+        generation: 7,
+        result: Ok("stale".into()),
+        done: true,
+    });
+    s.poll_style_board();
+    assert!(s.style_bar.status.is_none());
+    assert!(
+        s.style_bar.busy,
+        "a stale update does not finish the current compile"
+    );
+    let _ = tx.send(CompileMessage {
+        slug: "other".into(),
+        generation: 8,
+        result: Ok("wrong board".into()),
+        done: true,
+    });
+    s.poll_style_board();
+    assert!(s.style_bar.status.is_none());
+    assert!(s.style_bar.busy);
+    let _ = tx.send(CompileMessage {
+        slug: "board-b".into(),
+        generation: 8,
+        result: Ok("Compiled (AI)".into()),
+        done: true,
+    });
+    s.poll_style_board();
+    assert_eq!(s.style_bar.status.as_deref(), Some("Compiled (AI)"));
+    assert!(!s.style_bar.busy);
+}
+
+#[test]
+fn rules_only_compiles_locally_without_contacting_the_service_or_ai() {
+    let _folder = test_folder("rules-only-local");
+    styles::create("Ink", None).expect("created");
+    let status = compile_rules_only("ink").expect("compiled");
+    assert_eq!(status, RULES_ONLY_LOCAL);
+    assert!(status.contains("Compiled (rules)"));
+    assert!(status.contains("local rules only"));
+    assert!(status.contains("not sent to AI"));
+    assert!(styles::read("ink").is_ok(), "the rules pass wrote style.md");
+    assert!(AI_DISCLOSURE.contains("sends this board"));
+    assert!(AI_DISCLOSURE.contains("Rules only compiles locally"));
+}
+
+#[test]
+fn rules_only_save_sets_a_local_pending_compile() {
+    let _folder = test_folder("rules-only-pending");
+    let (_, board) = styles::create("Ink", None).expect("created");
+    let mut s = state();
+    s.file = Some(board);
+    s.poll_style_board();
+    s.save_and_compile_rules_only();
+    assert!(
+        matches!(
+            s.style_bar.pending,
+            Some(PendingCompile {
+                mode: CompileMode::RulesOnly,
+                ..
+            })
+        ),
+        "the bar's Rules only action queues the local rules compile"
+    );
+    assert_eq!(s.style_bar.status.as_deref(), Some("Saving…"));
 }
