@@ -18,7 +18,7 @@ pub fn read(text: &str, _options: &Options) -> Result<Vec<ReadUnit>, ReadError> 
     let (items, files) = match &value {
         Value::Object(obj) => {
             if let Some(ty) = obj.get("type").and_then(Value::as_str)
-                && ty != "excalidraw"
+                && !matches!(ty, "excalidraw" | "excalidraw/clipboard")
             {
                 return Err(ReadError::new(
                     "not_excalidraw",

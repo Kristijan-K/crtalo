@@ -1286,3 +1286,82 @@ fn real_backend_imports_marp_slides_with_embedded_image_through_the_window() {
     let _ = std::fs::remove_dir_all(&asset_dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn probe_bytes_and_doc_import_begin_bytes_convert_without_disk_file() {
+    use crate::app::doc_import::bridge::{ImportBackend, NoBackend, SourceFormat, UNAVAILABLE_REASON};
+
+    assert_eq!(
+        NoBackend.probe_bytes("clip.drawio", SourceFormat::Drawio, b"<mxfile/>".to_vec(), &Cancel::new()),
+        Err(Fault::Unavailable(UNAVAILABLE_REASON.into()))
+    );
+
+    let root = temp_dir("real-bytes-stage");
+    let asset_dir = temp_dir("real-bytes-assets");
+    let backend = crate::app::doc_import::backend::RealBackend::at(root.clone());
+    let drawio_xml = br#"<mxfile><diagram id="p1" name="Board"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/><mxCell id="2" value="Box" style="rounded=0;" vertex="1" parent="1"><mxGeometry x="0" y="0" width="100" height="50" as="geometry"/></mxCell></root></mxGraphModel></diagram></mxfile>"#;
+    let probe = backend
+        .probe_bytes(
+            "Clipboard diagram",
+            SourceFormat::Drawio,
+            drawio_xml.to_vec(),
+            &Cancel::new(),
+        )
+        .expect("probe_bytes draw.io");
+    assert_eq!(probe.name, "Clipboard diagram");
+    assert_eq!(probe.format, SourceFormat::Drawio);
+    assert_eq!(probe.units.len(), 1);
+    backend.discard(probe.source);
+
+    let mut s = real_backend_state(root.clone(), asset_dir.clone(), |root| {
+        crate::app::doc_import::backend::RealBackend::at(root)
+    });
+    let excalidraw_clipboard = br##"{
+        "type": "excalidraw/clipboard",
+        "elements": [
+            {
+                "id": "rect-1",
+                "type": "rectangle",
+                "x": 10,
+                "y": 20,
+                "width": 120,
+                "height": 60,
+                "angle": 0,
+                "strokeColor": "#1e1e1e",
+                "backgroundColor": "transparent",
+                "strokeWidth": 2,
+                "opacity": 100
+            }
+        ],
+        "files": {}
+    }"##;
+    let before = s.store.document.elements.len();
+    s.doc_import_begin_bytes(
+        "Pasted Excalidraw".into(),
+        SourceFormat::Excalidraw,
+        excalidraw_clipboard.to_vec(),
+    );
+    assert!(s.doc_import.path.is_none());
+    s.doc_import.settle();
+    assert_eq!(
+        s.doc_import.phase,
+        Phase::Select,
+        "{:?}",
+        s.doc_import.notice
+    );
+    assert_eq!(s.doc_import.units().len(), 1);
+    s.doc_import_convert();
+    s.doc_import.settle();
+    assert_eq!(
+        s.doc_import.phase,
+        Phase::Review,
+        "{:?}",
+        s.doc_import.notice
+    );
+    assert!(s.doc_import_apply());
+    let added: Vec<&Element> = s.store.document.elements.iter().skip(before).collect();
+    assert!(added.iter().any(|e| e.kind == "rect"));
+    s.store.document.validate().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&asset_dir);
+}

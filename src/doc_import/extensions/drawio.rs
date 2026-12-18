@@ -34,6 +34,13 @@ const NATIVE_SHAPES: &[&str] = &[
 ];
 
 pub fn read(text: &str, options: &Options) -> Result<Vec<ReadUnit>, ReadError> {
+    let decoded;
+    let text = if let Some(xml) = super::decode_drawio_clipboard(text) {
+        decoded = xml;
+        decoded.as_str()
+    } else {
+        text
+    };
     let doc = opc::parse_xml(text)?;
     let root = doc.root_element();
     // (name, key, model XML or the decoding error)

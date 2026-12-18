@@ -175,6 +175,32 @@ pub struct Options {
     pub include_hidden: bool,
 }
 
+/// Decodes URL-encoded draw.io XML from clipboard text (e.g., `%3CmxGraphModel...` or
+/// `%3Cmxfile...`, case-insensitive `%3c`), bounded to [`MAX_TEXT_BYTES`].
+pub fn decode_drawio_clipboard(text: &str) -> Option<String> {
+    let trimmed = text.trim_start_matches('\u{feff}').trim();
+    if trimmed.len() > MAX_TEXT_BYTES {
+        return None;
+    }
+    let prefix = trimmed.get(..3)?;
+    if !prefix.eq_ignore_ascii_case("%3c") {
+        return None;
+    }
+    let rest = &trimmed[3..];
+    if !(rest.starts_with("mxGraphModel") || rest.starts_with("mxfile")) {
+        return None;
+    }
+    let decoded = opc::percent_decode(trimmed);
+    if decoded.len() > MAX_TEXT_BYTES {
+        return None;
+    }
+    if decoded.starts_with("<mxGraphModel") || decoded.starts_with("<mxfile") {
+        Some(decoded)
+    } else {
+        None
+    }
+}
+
 /// The format a text's own content declares, for pasted text that has no file name.
 /// Returns `None` for ordinary text, Markdown without Marp front matter, and HTML.
 pub fn sniff(text: &str) -> Option<Format> {
@@ -182,6 +208,9 @@ pub fn sniff(text: &str) -> Option<Format> {
     let trimmed = raw.trim_start();
     let xml = skip_xml_prolog(trimmed);
     if xml.starts_with("<mxfile") || xml.starts_with("<mxGraphModel") {
+        return Some(Format::Drawio);
+    }
+    if decode_drawio_clipboard(raw).is_some() {
         return Some(Format::Drawio);
     }
     if trimmed.starts_with('{') {

@@ -344,6 +344,32 @@ impl DocImport {
 
     /// Opens the window on `path`, probing it on a worker. Ends any earlier run first.
     pub(crate) fn begin(&mut self, path: PathBuf, revision: u64) -> Result<(), String> {
+        let probe_path = path.clone();
+        self.begin_probe(Some(path), revision, move |backend, cancel| {
+            backend.probe(&probe_path, &cancel)
+        })
+    }
+
+    /// Opens the window on in-memory `bytes`, probing them on a worker. Ends any earlier run first.
+    #[allow(dead_code)]
+    pub(crate) fn begin_bytes(
+        &mut self,
+        name: String,
+        format: SourceFormat,
+        bytes: Vec<u8>,
+        document_revision: u64,
+    ) -> Result<(), String> {
+        self.begin_probe(None, document_revision, move |backend, cancel| {
+            backend.probe_bytes(&name, format, bytes, &cancel)
+        })
+    }
+
+    fn begin_probe(
+        &mut self,
+        path: Option<PathBuf>,
+        revision: u64,
+        work: impl FnOnce(Arc<dyn ImportBackend>, Cancel) -> Result<Probe, Fault> + Send + 'static,
+    ) -> Result<(), String> {
         if !self.backend.available() {
             return Err(UNAVAILABLE_REASON.into());
         }
@@ -353,7 +379,7 @@ impl DocImport {
         self.stop_worker();
         self.clear_document_state();
         self.styles = crate::styles::list();
-        self.path = Some(path.clone());
+        self.path = path;
         self.base_revision = Some(revision);
         self.phase = Phase::Probing;
         let (job, generation, tx) = self.new_job();
@@ -361,10 +387,7 @@ impl DocImport {
         self.cancel = Some(cancel.clone());
         let backend = self.backend.clone();
         self.spawn(job, generation, tx, move |em| {
-            let result = backend
-                .probe(&path, &cancel)
-                .map(Box::new)
-                .map_err(fault_text);
+            let result = work(backend, cancel).map(Box::new).map_err(fault_text);
             em.send(None, 0, Kind::Probed(result));
         });
         Ok(())
