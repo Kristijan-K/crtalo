@@ -106,6 +106,9 @@ pub fn chart_offered(text: &str) -> bool {
     chart::offered(text)
 }
 
+pub use detect::is_json_object_array_table;
+pub use svg::{decode_data_image_uri, extract_svg};
+
 /// Detect likely paste formats, most likely first.
 pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     detect::detect(text, html)
@@ -163,8 +166,17 @@ fn sample(text: &str, max: usize) -> &str {
 
 /// Import untrusted content, creating fresh IDs and placing it around the requested point.
 pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported, String> {
-    if text.len() > MAX_SOURCE {
-        return Err("Source exceeds the 500 KB import limit".into());
+    let max_bytes = match format {
+        Format::Svg => crate::assets::MAX_SVG_BYTES,
+        Format::Excalidraw | Format::Crtalo => 8 * 1024 * 1024,
+        _ => MAX_SOURCE,
+    };
+    if text.len() > max_bytes {
+        return Err(match format {
+            Format::Svg => "Source exceeds the 4 MB import limit".into(),
+            Format::Excalidraw | Format::Crtalo => "Source exceeds the 8 MB import limit".into(),
+            _ => "Source exceeds the 500 KB import limit".into(),
+        });
     }
     if text.trim().is_empty() {
         return Err("Nothing to import".into());

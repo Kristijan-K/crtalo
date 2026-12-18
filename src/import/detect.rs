@@ -346,16 +346,49 @@ fn architecture_description(lower: &str) -> bool {
     nouns >= 2 && verb
 }
 
+const MAX_JSON_BYTES: usize = 8 * 1024 * 1024;
+
+pub(crate) fn is_json_object_array_table_value(v: &serde_json::Value) -> bool {
+    let Some(arr) = v.as_array() else {
+        return false;
+    };
+    if arr.len() < 2 {
+        return false;
+    }
+    let mut keys = HashSet::new();
+    for item in arr {
+        let Some(obj) = item.as_object() else {
+            return false;
+        };
+        for k in obj.keys() {
+            keys.insert(k.as_str());
+            if keys.len() > 500 {
+                return false;
+            }
+        }
+    }
+    !keys.is_empty()
+}
+
+/// Whether `text` is a valid JSON array of >= 2 objects with 1..=500 distinct keys total.
+pub fn is_json_object_array_table(text: &str) -> bool {
+    let t = text.trim();
+    if t.len() > MAX_JSON_BYTES || !t.starts_with('[') {
+        return false;
+    }
+    if super::preflight::json(t).is_err() {
+        return false;
+    }
+    serde_json::from_str::<serde_json::Value>(t)
+        .is_ok_and(|v| is_json_object_array_table_value(&v))
+}
+
 pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
-    let text = sample(text, 128_000);
-    let trimmed = text.trim();
+    let full_trimmed = text.trim();
     let html = html.map(|h| sample(h, 128_000));
-    if trimmed.is_empty() && html.is_none_or(|h| h.trim().is_empty()) {
+    if full_trimmed.is_empty() && html.is_none_or(|h| h.trim().is_empty()) {
         return vec![];
     }
-    let (fence, body) = unfence(trimmed);
-    let s = body.trim();
-    let lower = s.to_ascii_lowercase();
     let mut out = Vec::new();
     let mut add = |format, detail: &str, confidence| {
         out.push(Candidate {
@@ -369,24 +402,35 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     {
         add(Format::Table, "HTML table", 0.99);
     }
-    // A timeline's source opens with its own word on the first line.
-    if s.lines()
-        .find(|l| !l.trim().is_empty())
-        .is_some_and(|l| l.trim().eq_ignore_ascii_case("timeline"))
+    if full_trimmed.len() <= crate::assets::MAX_SVG_BYTES
+        && super::svg::extract_svg(full_trimmed).is_some()
     {
-        add(Format::Timeline, "Timeline", 0.99);
-    }
-    if lower.starts_with("<svg") || lower.starts_with("<?xml") && lower.contains("<svg") {
         add(Format::Svg, "SVG", 0.99);
     }
-    if s.len() <= 128_000
-        && (s.starts_with('{') || s.starts_with('['))
-        && super::preflight::json(s).is_ok()
-        && let Ok(v) = serde_json::from_str::<serde_json::Value>(s)
+    if super::svg::decode_data_image_uri(full_trimmed).is_some() {
+        add(Format::Picture, "Image data URI", 0.99);
+    }
+    let (_, full_body) = unfence(full_trimmed);
+    let full_s = full_body.trim();
+    if let Some(first_line) = full_s.lines().find(|l| !l.trim().is_empty()) {
+        let mut words = first_line.split_whitespace();
+        if words.next() == Some("chart")
+            && words
+                .next()
+                .is_some_and(|w| crate::chart::Kind::parse(w).is_some())
+            && crate::chart::parse(full_s).is_ok()
+        {
+            add(Format::Chart(None), "Chart", 0.99);
+        }
+    }
+    if full_s.len() <= MAX_JSON_BYTES
+        && (full_s.starts_with('{') || full_s.starts_with('['))
+        && super::preflight::json(full_s).is_ok()
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(full_s)
     {
         if v.get("type")
             .and_then(|v| v.as_str())
-            .is_some_and(|t| t.starts_with("excalidraw"))
+            .is_some_and(|t| t == "excalidraw/clipboard" || t.starts_with("excalidraw"))
             || v.get("elements")
                 .and_then(|v| v.as_array())
                 .is_some_and(|a| a.iter().any(|e| e.get("type").is_some()))
@@ -409,10 +453,25 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
                 .is_some_and(|a| !a.is_empty() && a.iter().all(|e| e.get("kind").is_some()))
         {
             add(Format::Crtalo, "Crtalo", 1.0);
+        } else if is_json_object_array_table_value(&v) {
+            add(Format::Table, "JSON table", 0.96);
         }
         if v.get("openapi").is_some() || v.get("swagger").is_some() {
             add(Format::OpenApi, "OpenAPI / Swagger", 1.0);
         }
+    }
+
+    let text = sample(text, 128_000);
+    let trimmed = text.trim();
+    let (fence, body) = unfence(trimmed);
+    let s = body.trim();
+    let lower = s.to_ascii_lowercase();
+    // A timeline's source opens with its own word on the first line.
+    if s.lines()
+        .find(|l| !l.trim().is_empty())
+        .is_some_and(|l| l.trim().eq_ignore_ascii_case("timeline"))
+    {
+        add(Format::Timeline, "Timeline", 0.99);
     }
     if lower
         .lines()
@@ -629,6 +688,33 @@ mod tests {
         ] {
             assert_eq!(detect(input, None)[0].format, Format::Text, "{input}");
         }
+    }
+
+    #[test]
+    fn detects_large_svg_and_json_above_128kb_and_new_formats() {
+        let big_svg = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg'><rect x='0' y='0' width='10' height='10'/><!-- {} --></svg>",
+            "a".repeat(150_000)
+        );
+        assert_eq!(detect(&big_svg, None)[0].format, Format::Svg);
+
+        let big_excalidraw = format!(
+            r#"{{"type":"excalidraw/clipboard","elements":[{{"type":"rectangle","id":"1","x":0,"y":0,"text":"{}"}}]}}"#,
+            "b".repeat(150_000)
+        );
+        assert_eq!(detect(&big_excalidraw, None)[0].format, Format::Excalidraw);
+
+        let data_uri = "data:image/png;base64,iVBORw0KGgo=";
+        assert_eq!(detect(data_uri, None)[0].format, Format::Picture);
+
+        let chart_dsl = "chart bar\ntitle \"Sales\"\ndata\n  Q, Rev\n  Q1, 10\n  Q2, 20\n";
+        assert_eq!(detect(chart_dsl, None)[0].format, Format::Chart(None));
+
+        let json_table = r#"[{"name":"Alice","score":10},{"name":"Bob","score":20}]"#;
+        assert!(is_json_object_array_table(json_table));
+        assert_eq!(detect(json_table, None)[0].format, Format::Table);
+        assert!(!is_json_object_array_table(r#"[{"name":"Alice"}]"#));
+        assert!(!is_json_object_array_table("[{}, {}]"));
     }
 }
 

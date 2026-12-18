@@ -1,8 +1,179 @@
 //! Safe SVG subset. No scripts, external references, network access or file access.
 use super::{build::Canvas, colour, text};
 use crate::scene::{Align, Dash, Hand};
+use base64::Engine as _;
 use kurbo::{Affine, BezPath, PathEl, Point, Shape};
 use roxmltree::Node;
+
+const MAX_RASTER_DATA_URI_BYTES: usize = 32 * 1024 * 1024;
+
+/// Unwraps a single `svg` or `xml` code fence, skips safe XML prolog items
+/// (`<?...?>`, `<!--...-->`, and entity-free `<!DOCTYPE ...>`), and returns the
+/// trimmed slice starting at `<svg` if present. Rejects `<!DOCTYPE` containing `[`
+/// or `<!ENTITY`.
+pub fn extract_svg(text: &str) -> Option<&str> {
+    let mut s = text.strip_prefix('\u{feff}').unwrap_or(text).trim();
+    for marker in ["```", "~~~"] {
+        if let Some(rest) = s.strip_prefix(marker)
+            && let Some((header, body)) = rest.split_once('\n')
+            && let Some(end) = body.rfind(marker)
+            && body[end + marker.len()..].trim().is_empty()
+        {
+            let lang = header.trim();
+            if lang.eq_ignore_ascii_case("svg") || lang.eq_ignore_ascii_case("xml") {
+                s = body[..end].trim();
+                break;
+            }
+        }
+    }
+    loop {
+        s = s.trim_start();
+        if s.starts_with("<?") {
+            let end = s.find("?>")?;
+            s = &s[end + 2..];
+        } else if s.starts_with("<!--") {
+            let end = s.find("-->")?;
+            s = &s[end + 3..];
+        } else if s
+            .get(..9)
+            .is_some_and(|p| p.eq_ignore_ascii_case("<!doctype"))
+            && s.as_bytes().get(9).is_some_and(u8::is_ascii_whitespace)
+        {
+            let end = find_doctype_end(s)?;
+            let decl = &s[..=end];
+            if decl.contains('[') || decl.to_ascii_uppercase().contains("<!ENTITY") {
+                return None;
+            }
+            s = &s[end + 1..];
+        } else {
+            break;
+        }
+    }
+    let s = s.trim();
+    if s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("<svg"))
+        && s.as_bytes()
+            .get(4)
+            .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
+    {
+        Some(s)
+    } else {
+        None
+    }
+}
+
+fn find_doctype_end(s: &str) -> Option<usize> {
+    let mut quote = 0u8;
+    for (i, b) in s.bytes().enumerate() {
+        if quote != 0 {
+            if b == quote {
+                quote = 0;
+            }
+        } else if b == b'"' || b == b'\'' {
+            quote = b;
+        } else if b == b'[' {
+            return None;
+        } else if b == b'>' {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// Decodes an inline `data:image/...` URI into `(canonical_mime, bytes)`.
+/// Supports `png`, `jpeg`/`jpg`, `webp`, and `svg+xml` (base64, utf8, or raw/percent-encoded).
+/// Caps decoded bytes at 32 MiB for raster images and `MAX_SVG_BYTES` (4 MiB) for SVG.
+pub fn decode_data_image_uri(text: &str) -> Option<(&'static str, Vec<u8>)> {
+    let t = text.trim();
+    if !t.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:")) {
+        return None;
+    }
+    let (meta, payload) = t[5..].split_once(',')?;
+    let mut parts = meta.split(';');
+    let raw_mime = parts.next()?.trim().to_ascii_lowercase();
+    let mime = match raw_mime.as_str() {
+        "image/png" => "image/png",
+        "image/jpeg" | "image/jpg" => "image/jpeg",
+        "image/webp" => "image/webp",
+        "image/svg+xml" => "image/svg+xml",
+        _ => return None,
+    };
+    let is_base64 = parts.any(|p| p.trim().eq_ignore_ascii_case("base64"));
+    let cap = if mime == "image/svg+xml" {
+        crate::assets::MAX_SVG_BYTES
+    } else {
+        MAX_RASTER_DATA_URI_BYTES
+    };
+    if is_base64 {
+        let has_ws = payload.bytes().any(|b| b.is_ascii_whitespace());
+        let bytes = if has_ws {
+            let cleaned: Vec<u8> = payload
+                .bytes()
+                .filter(|b| !b.is_ascii_whitespace())
+                .collect();
+            if cleaned.len() / 4 * 3 > cap + 3 {
+                return None;
+            }
+            base64::engine::general_purpose::STANDARD
+                .decode(&cleaned)
+                .ok()?
+        } else {
+            if payload.len() / 4 * 3 > cap + 3 {
+                return None;
+            }
+            base64::engine::general_purpose::STANDARD
+                .decode(payload.as_bytes())
+                .ok()?
+        };
+        if bytes.is_empty() || bytes.len() > cap {
+            return None;
+        }
+        Some((mime, bytes))
+    } else if mime == "image/svg+xml" {
+        if payload.len() > cap * 3 {
+            return None;
+        }
+        let bytes = percent_decode_lenient(payload, cap)?;
+        if bytes.is_empty() || std::str::from_utf8(&bytes).is_err() {
+            return None;
+        }
+        Some((mime, bytes))
+    } else {
+        None
+    }
+}
+
+fn percent_decode_lenient(input: &str, cap: usize) -> Option<Vec<u8>> {
+    let raw = input.as_bytes();
+    let mut out = Vec::with_capacity(raw.len().min(cap));
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%'
+            && let (Some(h), Some(l)) = (
+                raw.get(i + 1).and_then(|&b| hex_val(b)),
+                raw.get(i + 2).and_then(|&b| hex_val(b)),
+            )
+        {
+            out.push((h << 4) | l);
+            i += 3;
+        } else {
+            out.push(raw[i]);
+            i += 1;
+        }
+        if out.len() > cap {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
 
 fn number(s: Option<&str>, default: f64) -> f64 {
     s.and_then(|s| s.trim().trim_end_matches("px").parse::<f64>().ok())
@@ -185,6 +356,7 @@ fn external_url(value: &str) -> bool {
     false
 }
 pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
+    let s = extract_svg(s).unwrap_or(s);
     super::preflight::xml(s)?;
     let xml = roxmltree::Document::parse(s).map_err(|e| format!("Invalid SVG: {e}"))?;
     let root = xml.root_element();
@@ -521,5 +693,78 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn extract_svg_handles_bom_fences_prolog_and_rejects_entity_doctype() {
+        assert_eq!(
+            extract_svg("\u{feff}  <svg viewBox='0 0 1 1'></svg>  "),
+            Some("<svg viewBox='0 0 1 1'></svg>")
+        );
+        assert_eq!(
+            extract_svg("```svg\n<?xml version=\"1.0\"?>\n<!-- hi -->\n<!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd\">\n<SVG/>\n```"),
+            Some("<SVG/>")
+        );
+        assert_eq!(
+            extract_svg("~~~xml\n<svg xmlns='http://www.w3.org/2000/svg'></svg>\n~~~"),
+            Some("<svg xmlns='http://www.w3.org/2000/svg'></svg>")
+        );
+        assert_eq!(
+            extract_svg("```rust\n<svg/>\n```"),
+            None,
+            "non-svg/xml fence must not be unwrapped"
+        );
+        assert_eq!(
+            extract_svg("<!DOCTYPE svg [<!ENTITY x 'boom'>]><svg/>"),
+            None
+        );
+        assert_eq!(
+            extract_svg("<!DOCTYPE svg <!ENTITY x 'boom'>><svg/>"),
+            None
+        );
+        assert_eq!(extract_svg("<svgx></svgx>"), None);
+        assert_eq!(extract_svg("<?xml version='1.0'?><html/>"), None);
+    }
+
+    #[test]
+    fn decode_data_image_uri_handles_raster_and_svg_and_caps() {
+        let (mime, bytes) =
+            decode_data_image_uri("data:image/png;base64,iVBORw0K\nGgo=").unwrap();
+        assert_eq!(mime, "image/png");
+        assert_eq!(&bytes[..4], b"\x89PNG");
+
+        let (mime, bytes) = decode_data_image_uri("data:image/jpg;base64,/9j/4AAQ").unwrap();
+        assert_eq!(mime, "image/jpeg");
+        assert_eq!(bytes, vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+        let (mime, bytes) = decode_data_image_uri("data:image/webp;base64,UklGRg==").unwrap();
+        assert_eq!(mime, "image/webp");
+        assert_eq!(&bytes, b"RIFF");
+
+        let (mime, bytes) =
+            decode_data_image_uri("data:image/svg+xml;base64,PHN2Zy8+").unwrap();
+        assert_eq!(mime, "image/svg+xml");
+        assert_eq!(bytes, b"<svg/>");
+
+        let (mime, bytes) =
+            decode_data_image_uri("data:image/svg+xml;utf8,<svg width=\"100%\"/>").unwrap();
+        assert_eq!(mime, "image/svg+xml");
+        assert_eq!(bytes, b"<svg width=\"100%\"/>");
+
+        let (mime, bytes) =
+            decode_data_image_uri("data:image/svg+xml,%3Csvg%20width%3D%22100%25%22%2F%3E")
+                .unwrap();
+        assert_eq!(mime, "image/svg+xml");
+        assert_eq!(bytes, b"<svg width=\"100%\"/>");
+
+        assert!(decode_data_image_uri("data:text/plain;base64,SGVsbG8=").is_none());
+        assert!(decode_data_image_uri("data:image/png;base64,!!!invalid!!!").is_none());
+        assert!(decode_data_image_uri("data:image/png,raw").is_none());
+
+        let too_big_svg = format!(
+            "data:image/svg+xml;utf8,<svg>{}</svg>",
+            "a".repeat(crate::assets::MAX_SVG_BYTES + 1)
+        );
+        assert!(decode_data_image_uri(&too_big_svg).is_none());
     }
 }
