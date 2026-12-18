@@ -222,8 +222,44 @@ fn is_markdown(s: &str) -> bool {
             !c.is_empty() && c.bytes().all(|b| b == b'-')
         })
 }
+fn json_object_array(s: &str) -> Result<Vec<Vec<String>>, String> {
+    let arr: Vec<serde_json::Map<String, serde_json::Value>> =
+        serde_json::from_str(s.trim()).map_err(|e| format!("Invalid JSON table: {e}"))?;
+    let mut cols: Vec<String> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for obj in &arr {
+        for k in obj.keys() {
+            if seen.insert(k.clone()) {
+                cols.push(k.clone());
+            }
+        }
+    }
+    if cols.is_empty() {
+        return Err("No table columns found".into());
+    }
+    let mut rows = Vec::with_capacity(1 + arr.len().min(ROWS));
+    rows.push(cols.clone());
+    for obj in arr.iter().take(ROWS) {
+        let mut row = Vec::with_capacity(cols.len());
+        for col in &cols {
+            let cell = match obj.get(col) {
+                None | Some(serde_json::Value::Null) => String::new(),
+                Some(serde_json::Value::Bool(b)) => b.to_string(),
+                Some(serde_json::Value::Number(n)) => n.to_string(),
+                Some(serde_json::Value::String(s)) => s.clone(),
+                Some(other) => other.to_string(),
+            };
+            row.push(cell);
+        }
+        rows.push(row);
+    }
+    Ok(rows)
+}
+
 pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
-    let mut rows = if s.to_ascii_lowercase().contains("<table") {
+    let mut rows = if super::detect::is_json_object_array_table(s) {
+        json_object_array(s)?
+    } else if s.to_ascii_lowercase().contains("<table") {
         html(s)
     } else if is_markdown(s) {
         markdown(s)
@@ -309,5 +345,19 @@ mod tests {
             h.elements[0].table.as_ref().unwrap().rows[1],
             vec!["A & B", "Hi\nthere"]
         );
+    }
+
+    #[test]
+    fn json_object_array_converts_to_table_data() {
+        let json = r#"[
+            {"id": 1, "name": "Alice", "active": true},
+            {"id": 2, "name": "Bob", "role": "admin"}
+        ]"#;
+        let c = import(json, Hand::Clean).unwrap();
+        let table = c.elements[0].table.as_ref().unwrap();
+        assert!(table.header);
+        assert_eq!(table.rows[0], vec!["active", "id", "name", "role"]);
+        assert_eq!(table.rows[1], vec!["true", "1", "Alice", ""]);
+        assert_eq!(table.rows[2], vec!["", "2", "Bob", "admin"]);
     }
 }

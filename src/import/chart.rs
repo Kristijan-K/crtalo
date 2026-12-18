@@ -126,6 +126,11 @@ fn element(chart: &Chart, hand: Hand) -> Result<Canvas, String> {
 /// One chart element read from delimited rows. `kind` is the reading the paste chooser picked;
 /// None guesses it from the rows.
 pub fn import(text: &str, kind: Option<Kind>, hand: Hand) -> Result<Canvas, String> {
+    if kind.is_none()
+        && let Ok(chart) = crate::chart::parse(text)
+    {
+        return element(&chart, hand);
+    }
     let rows = rows(text)?;
     if rows.len() < 2 {
         return Err("A chart needs a header row and at least one data row".into());
@@ -438,5 +443,16 @@ mod tests {
     #[test]
     fn other_mermaid_diagrams_are_not_charts() {
         assert!(from_mermaid("flowchart LR\n A --> B", Hand::Clean).is_none());
+    }
+
+    #[test]
+    fn chart_dsl_imports_directly_when_kind_is_none() {
+        let dsl = "chart line\ntitle Latency\ndata\n  Endpoint, p95\n  /a, 12\n  /b, 18\n";
+        let canvas = import(dsl, None, Hand::Clean).unwrap();
+        let chart = crate::chart::parse(&canvas.elements[0].chart.as_ref().unwrap().text).unwrap();
+        assert_eq!(chart.kind, Kind::Line);
+        assert_eq!(chart.title.as_deref(), Some("Latency"));
+        assert_eq!(chart.categories, vec!["/a", "/b"]);
+        assert_eq!(chart.series[0].values, vec![Some(12.0), Some(18.0)]);
     }
 }
