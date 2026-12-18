@@ -107,6 +107,41 @@ impl Out {
         Some((name, natural))
     }
 
+    /// Validates SVG bytes through the shared asset sniffer (no DTDs, no external hrefs, no
+    /// scripts) and stores them once under `sha256-<hex>.svg`.
+    pub fn svg_asset(&mut self, bytes: &[u8]) -> Option<(String, [f32; 2])> {
+        if bytes.len() > crate::assets::MAX_SVG_BYTES {
+            self.warn("asset_too_large", "an embedded SVG exceeds 4 MiB");
+            return None;
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            self.warn("unsupported_image", "an embedded SVG is not valid UTF-8");
+            return None;
+        };
+        let lower = text.to_ascii_lowercase();
+        if lower.contains("<script") || lower.contains("javascript:") {
+            self.warn("unsupported_image", "an embedded SVG contains active content");
+            return None;
+        }
+        let Ok(("svg", natural)) = crate::assets::sniff(bytes) else {
+            self.warn("image_unreadable", "an embedded SVG could not be validated");
+            return None;
+        };
+        let digest: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let name = format!("sha256-{digest}.svg");
+        if !self.assets.iter().any(|a| a.name == name) {
+            self.assets.push(Asset {
+                name: name.clone(),
+                bytes: bytes.to_vec(),
+                natural,
+            });
+        }
+        Some((name, natural))
+    }
+
     /// Finishes the unit and returns it with the given identity.
     pub fn unit(
         self,
@@ -230,6 +265,19 @@ pub fn sanitize_key(key: &str) -> String {
 /// A colour as `#rrggbb`, `transparent` or `auto`. Returns `None` for anything else.
 pub fn colour(value: &str) -> Option<String> {
     let v = value.trim().to_ascii_lowercase();
+    if let Some(inner) = v.strip_prefix("light-dark(").and_then(|s| s.strip_suffix(')')) {
+        // Use the light-mode colour (first argument), handling nested rgb(...) commas.
+        let mut depth = 0usize;
+        for (idx, ch) in inner.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => return colour(&inner[..idx]),
+                _ => {}
+            }
+        }
+        return colour(inner);
+    }
     match v.as_str() {
         "none" | "transparent" => return Some("transparent".into()),
         "auto" | "default" => return Some("auto".into()),

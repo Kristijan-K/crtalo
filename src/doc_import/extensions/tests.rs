@@ -188,6 +188,150 @@ fn x41_drawio_rejects_dtd_and_has_no_fake_units_for_bad_encoding() {
     assert!(read_text(Format::Drawio, "<html/>", &opts()).is_err());
 }
 
+fn encode_stencil(xml: &str) -> String {
+    let deflated = miniz_oxide::deflate::compress_to_vec(xml.as_bytes(), 6);
+    base64::engine::general_purpose::STANDARD.encode(deflated)
+}
+
+#[test]
+fn x41_drawio_userobject_stencils_images_and_edge_labels() {
+    let rect_stencil = encode_stencil(
+        r#"<shape strokewidth="inherit"><foreground><path><move x="50" y="0"/><line x="100" y="0"/><line x="100" y="100"/><line x="50" y="100"/><line x="50" y="0"/></path><fill/></foreground></shape>"#,
+    );
+    let rounded_stencil = encode_stencil(
+        r#"<shape strokewidth="inherit"><foreground><path><move x="0" y="10"/><arc rx="10" ry="10" x="10" y="0" x-axis-rotation="0" large-arc-flag="0" sweep-flag="1"/><line x="90" y="0"/><arc rx="10" ry="10" x="100" y="10" x-axis-rotation="0" large-arc-flag="0" sweep-flag="1"/><line x="100" y="90"/><arc rx="10" ry="10" x="90" y="100" x-axis-rotation="0" large-arc-flag="0" sweep-flag="1"/><line x="10" y="100"/><arc rx="10" ry="10" x="0" y="90" x-axis-rotation="0" large-arc-flag="0" sweep-flag="1"/><line x="0" y="10"/></path><fillstroke/></foreground></shape>"#,
+    );
+    let curve_stencil = encode_stencil(
+        r#"<shape strokewidth="inherit"><foreground><path><move x="0" y="0"/><curve x1="20" y1="0" x2="30" y2="50" x3="0" y3="100"/><close/></path><fill/></foreground></shape>"#,
+    );
+    let svg_b64 = base64::engine::general_purpose::STANDARD
+        .encode(br##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#ff0000"/></svg>"##);
+
+    let xml = format!(
+        r##"<mxfile>
+      <diagram id="arch" name="Arch">
+        <mxGraphModel>
+          <root>
+            <mxCell id="0"/>
+            <mxCell id="1" parent="0"/>
+            <UserObject id="card" label="" tags="Background">
+              <mxCell style="fillColor=none;strokeColor=none;" vertex="1" parent="1">
+                <mxGeometry x="300" y="200" width="200" height="100" as="geometry"/>
+              </mxCell>
+            </UserObject>
+            <mxCell id="card_bg" style="fillColor=#ffffff;strokeColor=#747474;shape=stencil({rounded_stencil});" vertex="1" parent="card">
+              <mxGeometry width="200" height="100" as="geometry"/>
+            </mxCell>
+            <mxCell id="sub_rect" style="fillColor=#e5e5e5;strokeColor=#000000;shape=stencil({rect_stencil});" vertex="1" parent="card">
+              <mxGeometry width="200" height="100" as="geometry"/>
+            </mxCell>
+            <mxCell id="swoosh" style="fillColor=#fefefe;strokeColor=#000000;shape=stencil({curve_stencil});" vertex="1" parent="card">
+              <mxGeometry width="100" height="100" as="geometry"/>
+            </mxCell>
+            <mxCell id="ghost" style="fillColor=#ffffff;fillOpacity=0;strokeOpacity=0;" vertex="1" parent="card">
+              <mxGeometry x="10" y="10" width="50" height="50" as="geometry"/>
+            </mxCell>
+            <mxCell id="title" value="&lt;div style=&quot;font-size: 1px&quot;&gt;&lt;p style=&quot;text-align:left;&quot;&gt;&lt;font style=&quot;font-size:18px;color:#032D60&quot;&gt;Marketing Cloud&lt;/font&gt;&lt;/p&gt;&lt;/div&gt;" style="text;html=1;fillColor=none;strokeColor=none;" vertex="1" parent="card">
+              <mxGeometry x="60" y="12" width="120" height="24" as="geometry"/>
+            </mxCell>
+            <mxCell id="icon_png" style="shape=image;image=data:image/png,{PNG_B64};" vertex="1" parent="card">
+              <mxGeometry x="10" y="10" width="40" height="40" as="geometry"/>
+            </mxCell>
+            <mxCell id="icon_svg" style="shape=image;image=data:image/svg+xml,{svg_b64};" vertex="1" parent="card">
+              <mxGeometry x="10" y="55" width="24" height="24" as="geometry"/>
+            </mxCell>
+            <mxCell id="icon_ext" style="shape=image;image=https://example.com/logo.png;" vertex="1" parent="card">
+              <mxGeometry x="40" y="55" width="24" height="24" as="geometry"/>
+            </mxCell>
+            <UserObject id="edge1" label="" tags="Background">
+              <mxCell style="edgeStyle=none;startArrow=none;endArrow=block;strokeColor=light-dark(#ff3232,#ff8888);" edge="1" parent="1">
+                <mxGeometry relative="1" as="geometry">
+                  <mxPoint x="500" y="250" as="sourcePoint"/>
+                  <mxPoint x="700" y="250" as="targetPoint"/>
+                </mxGeometry>
+              </mxCell>
+            </UserObject>
+            <mxCell id="edge1_lbl" value="&lt;font style=&quot;font-size:11px;color:#333333&quot;&gt;Bulk API&lt;/font&gt;" style="text;html=1;labelBackgroundColor=#ffffff;fillColor=none;strokeColor=none;rounded=1;" vertex="1" parent="edge1">
+              <mxGeometry width="60" height="16" relative="1" as="geometry">
+                <mxPoint x="-30" y="-8" as="offset"/>
+              </mxGeometry>
+            </mxCell>
+          </root>
+        </mxGraphModel>
+      </diagram>
+    </mxfile>"##
+    );
+
+    let units = read_text(Format::Drawio, &xml, &opts()).unwrap();
+    validate_units(&units);
+    let u = &units[0];
+
+    // Child cells inherit the <UserObject id="card"> offset (300, 200).
+    let title = u
+        .elements
+        .iter()
+        .find(|e| e.label.as_deref() == Some("Marketing Cloud"))
+        .expect("title text");
+    assert_eq!(title.kind, "text");
+    assert!((title.x - 360.0).abs() < 0.01);
+    assert!((title.y - 212.0).abs() < 0.01);
+    assert_eq!(title.style.font_size, Some(18.0));
+    assert_eq!(title.style.text_color.as_deref(), Some("#032d60"));
+    assert_eq!(title.style.align, Some(crate::scene::Align::Left));
+
+    // Rounded stencil becomes a native rect with corner radius and inherited stroke.
+    let card_bg = u
+        .elements
+        .iter()
+        .find(|e| e.kind == "rect" && e.style.fill == "#ffffff" && (e.w - 200.0).abs() < 0.5)
+        .expect("rounded card rect");
+    assert!((card_bg.x - 300.0).abs() < 0.5);
+    assert!((card_bg.y - 200.0).abs() < 0.5);
+    assert!(card_bg.style.corner_radius > 5.0);
+    assert_eq!(card_bg.style.stroke, "#747474");
+
+    // Sub-region stencil with <fill/> only shrinks to [400..500, 200..300] and drops stroke.
+    let sub_rect = u
+        .elements
+        .iter()
+        .find(|e| e.kind == "rect" && e.style.fill == "#e5e5e5")
+        .expect("sub-region stencil rect");
+    assert!((sub_rect.x - 400.0).abs() < 0.5);
+    assert!((sub_rect.w - 100.0).abs() < 0.5);
+    assert_eq!(sub_rect.style.stroke, "transparent");
+
+    // Ghost cell (fillOpacity=0, strokeOpacity=0) and invisible wrapper are omitted.
+    assert!(
+        !u.elements
+            .iter()
+            .any(|e| e.kind == "rect" && (e.w - 50.0).abs() < 0.5 && (e.h - 50.0).abs() < 0.5)
+    );
+
+    // Embedded PNG, embedded SVG, and curved stencil SVG all produce valid image elements.
+    let images = find_kind(u, "image");
+    assert_eq!(images.len(), 3);
+    assert!(warning_codes(u).contains(&"external_image_skipped"));
+
+    // <UserObject> edge is preserved with light-dark stroke colour.
+    let arrows = find_kind(u, "arrow");
+    assert_eq!(arrows.len(), 1);
+    assert_eq!(arrows[0].style.stroke, "#ff3232");
+    assert!((arrows[0].x - 500.0).abs() < 0.5);
+    assert!((arrows[0].w - 200.0).abs() < 0.5);
+
+    // Relative edge label is centred on edge midpoint (600, 250) and padded enough for Crtalo text.
+    let edge_lbl = u
+        .elements
+        .iter()
+        .find(|e| e.label.as_deref() == Some("Bulk API"))
+        .expect("edge label");
+    assert_eq!(edge_lbl.kind, "rect");
+    assert_eq!(edge_lbl.style.fill, "#ffffff");
+    assert!((edge_lbl.x + edge_lbl.w * 0.5 - 600.0).abs() < 0.5);
+    assert!((edge_lbl.y + edge_lbl.h * 0.5 - 250.0).abs() < 0.5);
+    assert!(edge_lbl.h >= 11.0 * 1.3);
+}
+
 // ---------------------------------------------------------------------------
 // X42 VSDX
 // ---------------------------------------------------------------------------
