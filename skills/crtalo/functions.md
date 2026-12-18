@@ -626,7 +626,7 @@ _Not run by the test suite: Its plan comes from crtalo.documents.prepare in a se
 
 Begins merging a drawing into this one: { from: { path } (a file in the import folder) or { drawing: id }, mode: auto, separate or compare, auto_apply?: bool (default true) }. Clean, blank-canvas, and unrelated merges auto-apply when auto_apply is true; conflicts stay pending until resolved and applied.
 
-- Arguments: `from` ({path} or {drawing}) and `mode`
+- Arguments: `from` ({path} or {drawing}), `mode` (auto, separate or compare) and `auto_apply` (default true)
 - Works in: drawing runs (headless, editor and live)
 - Effect: edit
 

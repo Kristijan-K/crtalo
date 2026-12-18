@@ -9,9 +9,10 @@
 | `crtalo` | Start with a blank, unsaved drawing |
 | `crtalo --version` (or `-V`) | Print the version, commit and platform, then exit. No window opens |
 | `crtalo --file PATH` | Open a drawing |
-| `crtalo --join "crtalo://join/…"` | Open a window and join the Live Share room the link names (see [Live Share](features/live-share.md)). A `crtalo://join/…` argument does the same. With `--snap`, `--tree`, `--video` or `--script` the window waits up to 30 s for the room to connect or refuse before its events run, so the picture shows the joined window; a refusal or a timeout is shown in the picture. Ignored with `--canvas-only` |
+| `crtalo --file OURS --merge THEIRS...` | Open `OURS` and merge each `THEIRS` drawing in turn, straight into the merge review; several `--merge` files make a queue ("1 of 3"). A clean or unrelated merge applies as it would from the window. The headless command `crtalo merge`, which writes a result file, is below |
+| `crtalo --join "crtalo://join/…"` | Open a window and join the Live Share room the link names (a quick link or a persistent link served by the running Crtalo service; see [Live Share](features/live-share.md)). A `crtalo://join/…` argument does the same. With `--snap`, `--tree`, `--video` or `--script` the window waits up to 30 s for the room to connect or refuse before its events run, so the picture shows the joined window; a refusal or a timeout is shown in the picture. Ignored with `--canvas-only` |
 | `crtalo annotate FILE` | Open a picture as a new untitled drawing. `-` reads the picture from standard input |
-| `crtalo --serve --token-file PATH [--port N] [--data-dir DIR] [--import-root DIR]` | Run the headless service. Default port 7332; default data folder `$XDG_DATA_HOME/crtalo/jobs`. `--import-root` allows `import_copy` to read from that one folder; without it importing is off |
+| `crtalo --serve --token-file PATH [--port N] [--data-dir DIR] [--import-root DIR]` | Run the headless service. Default port 7332; default data folder `$XDG_DATA_HOME/crtalo/jobs`. `--import-root DIR` (optional; absolute, real folder, off by default) is the one folder tree the service may read source files from: `crtalo.import_copy` copies a `.rune-canvas.json` from it, the Smart Import document functions (`crtalo.documents.inspect/status/prepare/discard`) admit `.pptx`, `.pdf`, `.xlsx` and secondary document formats from it, and a merge may read a drawing named by absolute path inside it. Links, `..` parts and special files are refused; without `--import-root` those path reads are off |
 | `crtalo --smoke-ai` | Check the configured model. Calls the real model and can use credits |
 
 Environment variables:
@@ -33,7 +34,7 @@ Environment variables:
 |---|---|
 | `crtalo merge OURS THEIRS... [--base FILE] [--out FILE] [--take ours\|theirs] [--separate] [--json]` | Merge other drawings into this one, in the order given: each THEIRS is merged into the result of the one before, so unrelated drawings land in a row beside OURS. THEIRS can be any drawing. When two share lineage (THEIRS was copied from OURS, or both from one drawing, and the copy recorded the state it came from), the merge combines changes to different parts of an element and asks only about the same part; otherwise elements that match by content merge two-way, and anything else is placed beside OURS as one framed group. Exit 0: merged (with `--take`, every conflict took that side). Exit 1: a conflict is left at one of the files; the merge stops there, nothing is written, and the summary lists the files not merged (`--json` for a script). Exit 2: a usage or file error, or a file that is not a drawing; every file is read before any merge starts. `--base` gives the state both started from when the copy carries none, and takes exactly two drawings. `--separate` places THEIRS beside OURS as one framed group instead of merging. With several THEIRS, `--json` prints `status`, one summary per file in `steps`, and `not_merged`. Without `--out` the summary is printed only |
 
-The window (File → Merge drawing…, with several files at once) and the `canvas.merge` script functions are built; see [features/merge.md](features/merge.md). `crtalo merge --review` is not built yet.
+The window review (File → Merge drawing…, with several files at once) and the `canvas.merge` script functions are built; see [features/merge.md](features/merge.md). The command line is headless and always writes only with `--out`; it has no review. The non-blocking review with auto-apply, filters and the Choosing panel is unreleased after 0.14.0, and `crtalo merge --review` is not built yet.
 
 ## Recipes
 
@@ -55,7 +56,7 @@ A persistent link is a `crtalo://join/…` link for one drawing that anyone with
 
 | Command | Effect |
 |---|---|
-| `crtalo share create FILE [--label L] [--view-only\|--edit] [--lifetime 1d\|7d\|30d] [--max-guests N]` | Create a link for the drawing and print it. Defaults: **Can edit**, 30 days, 8 guests. Links expire unless renewed; there is no "never" |
+| `crtalo share create FILE [--label L] [--view-only\|--edit] [--lifetime 1d\|7d\|30d] [--max-guests N]` | Create a link for the drawing and print it. Defaults: **Can edit**, 30 days, 8 guests (the limit is 1 to 64). Links expire unless renewed; there is no "never" |
 | `crtalo share list [--json]` | List every link with its state, access, status, expiry and drawing. No secrets are printed |
 | `crtalo share link ID` | Print a link's `crtalo://join/…` text (the secret is in it, so treat the output as a password) |
 | `crtalo share pause ID` / `resume ID` | Stop or allow joins to one link |
@@ -64,7 +65,7 @@ A persistent link is a `crtalo://join/…` link for one drawing that anyone with
 | `crtalo share revoke ID` | Delete the link's record and join log |
 | `crtalo share stop-all` | Pause every link at once |
 
-Records live in `share/links/` under the Crtalo data folder, with owner-only permissions. The service serves active links from one endpoint key in `share/endpoint.key` (see [privacy](privacy.md)). A record that is a symlink, is larger than 64 KiB, or is readable by other users is ignored and reported.
+Records live in `share/links/` under the Crtalo data folder, with owner-only permissions. The service serves active links from one endpoint key in `share/endpoint.key` (see [privacy](privacy.md)); it re-reads the link records every 15 seconds, so a change written directly to disk comes online without a restart. A record that is a symlink, is larger than 64 KiB, or is readable by other users is ignored and reported. Expired links stay on disk for 30 days so `crtalo share renew ID` can bring the same link back, then they are purged.
 
 ## Installing, updating and services
 
@@ -73,7 +74,7 @@ These run without a window and without a display. See [Installing Crtalo](instal
 | Command | Effect |
 |---|---|
 | `crtalo install [--from-checkout DIR] [--channel stable\|edge\|checkout] [--skip-integration]` | Install a managed copy of the program, the launcher entry, icon and the Crtalo skill (one shared copy, linked into each present agent's skills folder), and record what was installed. `bin/install` and `bin\install.ps1` build first and then run this |
-| `crtalo update [--check] [--channel stable\|edge] [--to vX.Y.Z] [--yes] [--json]` | Check for a newer signed release, or build and install it. Your settings and drawings are kept. Nothing is installed without your go-ahead |
+| `crtalo update [--check] [--channel stable\|edge] [--to vX.Y.Z] [--yes] [--json]` | Check for a newer release, or install it: stable downloads the prebuilt archive and verifies its SHA-256 against `SHA256SUMS.txt` (falling back to signed source tags if GitHub Releases cannot be reached and a source is recorded); edge builds the tip of the default branch from source (not signature-checked); a checkout install must name `--channel stable` or `--channel edge`, or rerun `bin/install` in its checkout. `--to` applies to stable only. Your settings and drawings are kept. Nothing is installed without your go-ahead |
 | `crtalo rollback [--yes] [--json]` | Go back to the build before the last update, and restore the settings saved before its migrations |
 | `crtalo uninstall [--remove-data] [--yes]` | Remove the program and its launcher, icon, skill links and shared skill copy, and service. Keeps your settings and data unless `--remove-data` is given. Drawings are not in those folders and are never removed |
 | `crtalo doctor [--json]` | Check the paths, installed and data versions, the service, the skill for each present agent and the OpenCode entry, and say what to fix |

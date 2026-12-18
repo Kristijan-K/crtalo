@@ -1,4 +1,4 @@
-# Components & library panel (project)
+# Components panel (project)
 
 The user-facing panel for reusable components, design tokens and named styles,
 built on the component data model in src/components.rs (see
@@ -9,14 +9,16 @@ are a separate, snapshot-based reuse mechanism (see below).
 
 ## Opening the panel
 
-- Insert menu (toolbar "/" or the Insert button): "Components & library".
+- Insert menu (toolbar "/" or the Insert button): "Components".
 - Keyboard: Ctrl+Alt+Shift+L toggles it (Command::ComponentLibrary;
   Cmd replaces Ctrl on macOS). This is the component panel — do not
   confuse it with Alt+Shift+L, which is Auto-layout.
-- Context menu (right-click): "Components & library".
+- Context menu (right-click): "Components".
   (There is deliberately no toolbar button: the wide toolbar is full at
   1200 pt, and the Insert menu is where insert actions live.)
-- Command name: ComponentLibrary ("Components & library").
+- Command name: ComponentLibrary ("Components"). The panel title and action
+  label are Components; this rename is in the development build after 0.14.0.
+  The command variant and shortcut are unchanged.
   It is a toggle: running it while the panel is open closes the panel.
   Escape also closes it, like every popover.
 - The panel is a popover at the left of the canvas, capped to the window and
@@ -134,7 +136,7 @@ Ctrl is Cmd on macOS:
 
 | Label | Command | Key |
 |---|---|---|
-| Components & library | ComponentLibrary (toggle panel) | Ctrl+Alt+Shift+L |
+| Components | ComponentLibrary (toggle panel) | Ctrl+Alt+Shift+L |
 | Make reusable component | CreateComponent | Ctrl+Alt+Shift+M |
 | Insert component | InsertComponent (newest master, at the pointer) | (none) |
 | Update component from master | UpdateComponents | Ctrl+Alt+Shift+U |
