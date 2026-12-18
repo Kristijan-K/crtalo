@@ -335,9 +335,21 @@ fn prompt(packet: &Packet) -> String {
         Images::Reuse => "Images: reuse the listed assets as they are; add no new images.",
         Images::Redraw => "Images: you may draw new images from the listed assets only.",
     };
-    let style = match &packet.options.style {
-        Some(slug) => format!("Style: {slug}. Follow the style tokens in the data."),
-        None => "Style: none chosen.".to_owned(),
+    let style = match packet.options.look.as_deref() {
+        Some("clean") => {
+            "Style: Clean. Use clean, precise lines and solid fills; no hand-drawn wobble."
+                .to_owned()
+        }
+        Some("hand") => {
+            "Style: Hand-drawn. Use a hand-drawn look with visible pen strokes and sketchy fills."
+                .to_owned()
+        }
+        _ => match packet.options.style.as_deref() {
+            Some(slug) => format!(
+                "Style: {slug}. Read the saved style with crtalo.style('{slug}') and follow it, along with the style tokens in the data."
+            ),
+            None => "Style: none chosen.".to_owned(),
+        },
     };
     let reference = match &packet.reference {
         Some(image) => format!(

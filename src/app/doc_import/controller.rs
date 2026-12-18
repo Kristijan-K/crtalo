@@ -20,8 +20,8 @@ use rune::TextEdit;
 
 use super::bridge::{
     Additions, Cancel, ContentChoice, ConvertOptions, Fault, ImageChoice, ImportBackend,
-    LayoutChoice, Mode, Probe, RedrawOptions, Severity, SourceFormat, SourceToken, StyleChoice,
-    UNAVAILABLE_REASON, UnitInfo, default_backend,
+    LayoutChoice, Mode, Probe, RedrawOptions, RenderedReference, Severity, SourceFormat,
+    SourceToken, StyleChoice, UNAVAILABLE_REASON, UnitInfo, default_backend,
 };
 use super::events::{Event, JobId, Kind};
 use crate::ai::{self, SharedWake};
@@ -141,6 +141,10 @@ pub struct DocImport {
     /// Automatic results. Kept even when a redraw is chosen, so the fallback is always there.
     pub automatic: BTreeMap<String, Additions>,
     pub redrawn: BTreeMap<String, Additions>,
+    /// Per unit key: an independent original render, or the honest reason it was not rendered.
+    pub references: BTreeMap<String, Result<RenderedReference, String>>,
+    /// The AI redraw style choices shown in the review: Default and the person's styles.
+    pub styles: Vec<crate::styles::StyleInfo>,
     /// Attempts per unit key, so a retry's results are told apart from older ones.
     pub attempts: BTreeMap<String, u32>,
     /// The unit the review shows.
@@ -195,6 +199,8 @@ impl DocImport {
             statuses: BTreeMap::new(),
             automatic: BTreeMap::new(),
             redrawn: BTreeMap::new(),
+            references: BTreeMap::new(),
+            styles: Vec::new(),
             attempts: BTreeMap::new(),
             focus: None,
             redraw: RedrawOptions {
@@ -318,6 +324,11 @@ impl DocImport {
         out
     }
 
+    /// The independent original render for a unit, when the backend produced or refused one.
+    pub fn reference_of(&self, key: &str) -> Option<&Result<RenderedReference, String>> {
+        self.references.get(key)
+    }
+
     /// A unit's printed label, for messages.
     pub fn label_of(&self, key: &str) -> String {
         self.units()
@@ -337,6 +348,7 @@ impl DocImport {
         }
         self.stop_worker();
         self.clear_document_state();
+        self.styles = crate::styles::list();
         self.path = Some(path.clone());
         self.base_revision = Some(revision);
         self.phase = Phase::Probing;
@@ -705,6 +717,11 @@ impl DocImport {
                     }
                 }
             }
+            Kind::Reference(result) => {
+                let Some(unit) = unit else { return };
+                self.references
+                    .insert(unit, result.map(|reference| *reference));
+            }
             Kind::Finished => {
                 if self.phase != Phase::Converting {
                     return;
@@ -754,6 +771,13 @@ impl DocImport {
                     break;
                 }
                 let redraw_options = (mode == Mode::Redraw).then_some(&redraw);
+                if mode == Mode::Automatic {
+                    let reference = backend
+                        .reference(source, &key, &cancel)
+                        .map(Box::new)
+                        .map_err(fault_text);
+                    em.send(Some(key.as_str()), attempt, Kind::Reference(reference));
+                }
                 let result = backend
                     .convert(source, &key, mode, options, redraw_options, &cancel)
                     .map(Box::new)
@@ -834,6 +858,7 @@ impl DocImport {
         self.statuses.clear();
         self.automatic.clear();
         self.redrawn.clear();
+        self.references.clear();
         self.attempts.clear();
         self.focus = None;
         self.list_page = 0;

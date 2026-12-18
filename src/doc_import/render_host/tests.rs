@@ -655,7 +655,14 @@ fn poppler_probe_reports_version_and_required_features() {
         "{}",
         renderer.name
     );
-    for feature in ["png", "singlefile", "transparent", "resolution", "crop"] {
+    for feature in [
+        "png",
+        "singlefile",
+        "transparent",
+        "resolution",
+        "crop",
+        "cropbox",
+    ] {
         assert!(
             renderer.features.iter().any(|f| f == feature),
             "missing {feature}"

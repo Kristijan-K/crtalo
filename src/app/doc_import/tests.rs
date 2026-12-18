@@ -438,6 +438,36 @@ fn the_default_backend_refuses_every_bridge_request() {
 }
 
 #[test]
+fn conversion_collects_a_rendered_original_or_its_honest_reason_per_unit() {
+    let dir = temp_dir("reference-controller");
+    let (asset, bytes) = staged_png(&dir, "original", 16);
+    let (mut s, _) = window(FakeBackend {
+        reference: Some(asset.clone()),
+        ..FakeBackend::ready()
+    });
+    open(&mut s);
+    convert(&mut s);
+    match s.doc_import.reference_of("s1") {
+        Some(Ok(reference)) => {
+            assert_eq!(reference.asset.name, asset.name);
+            assert_eq!(reference.pixels, [160, 90]);
+            assert_eq!(reference.renderer, "fake renderer");
+            assert_eq!(std::fs::read(&reference.asset.path).unwrap(), bytes);
+        }
+        other => panic!("expected a rendered original, got {other:?}"),
+    }
+
+    let (mut s, _) = window(FakeBackend::ready());
+    open(&mut s);
+    convert(&mut s);
+    match s.doc_import.reference_of("s2") {
+        Some(Err(reason)) => assert!(reason.contains("Original not rendered"), "{reason}"),
+        other => panic!("expected an honest fallback reason, got {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_backend_can_be_injected_by_constructor_or_through_app_state() {
     let fake = Arc::new(FakeBackend::ready());
     let waker = std::sync::Arc::new(std::sync::Mutex::new(None));
@@ -1079,6 +1109,117 @@ fn real_backend_ai_redraw_failure_keeps_the_automatic_result() {
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&asset_dir);
     }
+}
+
+struct TestPdfReference;
+
+impl crate::app::doc_import::backend::ReferenceDriver for TestPdfReference {
+    fn render_pdf(
+        &self,
+        _input: &std::path::Path,
+        _page: u32,
+        _unit: &str,
+        _work_root: &std::path::Path,
+        _cancel: &Cancel,
+    ) -> Result<crate::app::doc_import::backend::ReferenceRaster, Fault> {
+        Ok(crate::app::doc_import::backend::ReferenceRaster {
+            png: crate::canvas_api::testing::png(160, 90),
+            pixels: [160, 90],
+            renderer: "test PDF reference".into(),
+        })
+    }
+}
+
+type CapturedRedraw = (Option<String>, Option<String>, Vec<String>);
+
+struct CapturingRedraw {
+    seen: Arc<std::sync::Mutex<Vec<CapturedRedraw>>>,
+}
+
+impl crate::app::doc_import::backend::RedrawDriver for CapturingRedraw {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn run(
+        &self,
+        request: crate::ai::import::UnitRequest,
+        work: &std::path::Path,
+        cancel: &Cancel,
+    ) -> Result<crate::ai::import::UnitOutcome, String> {
+        self.seen.lock().unwrap().push((
+            request.options.style.clone(),
+            request.reference.as_ref().map(|r| r.asset().to_owned()),
+            request.assets.iter().cloned().collect(),
+        ));
+        crate::app::doc_import::backend::RedrawDriver::run(
+            &FakeRedraw {
+                mode: FakeRedrawMode::Accept,
+            },
+            request,
+            work,
+            cancel,
+        )
+    }
+}
+
+#[test]
+fn real_backend_ai_redraw_uses_the_saved_style_and_pdf_reference() {
+    let _folder = crate::styles::test_folder("import-real-redraw-style");
+    crate::styles::create("Ink", None).unwrap();
+    crate::styles::compile("ink").unwrap();
+    let root = temp_dir("real-ai-style-root");
+    let asset_dir = temp_dir("real-ai-style-assets");
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let driver = Arc::new(CapturingRedraw { seen: seen.clone() });
+    let mut s = state();
+    s.assets = crate::assets::Assets::at(asset_dir.clone());
+    s.set_doc_import_backend(Arc::new(
+        crate::app::doc_import::backend::RealBackend::at_root_with_drivers(
+            root.clone(),
+            driver,
+            Arc::new(TestPdfReference),
+        ),
+    ));
+    s.doc_import_begin(real_fixture("pages-rotated.pdf"));
+    s.doc_import.settle();
+    select_first_only(&mut s);
+    s.doc_import_convert();
+    s.doc_import.settle();
+    assert_eq!(s.doc_import.phase, Phase::Review);
+    let key = s.doc_import.units()[0].key.clone();
+    let reference_name = match s.doc_import.reference_of(&key) {
+        Some(Ok(reference)) => {
+            assert_eq!(reference.renderer, "test PDF reference");
+            assert_eq!(reference.pixels, [160, 90]);
+            reference.asset.name.clone()
+        }
+        other => panic!("expected a rendered PDF original, got {other:?}"),
+    };
+    s.doc_import
+        .set_redraw_style(StyleChoice::Saved("ink".into()));
+    s.doc_import.run_redraw(&key).unwrap();
+    s.doc_import.settle();
+    assert_eq!(s.doc_import.status_of(&key), Some(&UnitStatus::Redrawn));
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(
+        seen[0].0.as_deref(),
+        Some("ink"),
+        "saved style slug reached the unit request"
+    );
+    assert_eq!(
+        seen[0].1.as_deref(),
+        Some(reference_name.as_str()),
+        "the rendered PDF original rides as a comparison reference only"
+    );
+    assert!(
+        !seen[0].2.contains(&reference_name),
+        "the comparison reference is not an allowlisted placeable asset"
+    );
+    assert!(s.doc_import_apply());
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&asset_dir);
 }
 
 #[test]

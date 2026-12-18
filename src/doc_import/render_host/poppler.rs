@@ -50,12 +50,13 @@ impl BackendError {
 }
 
 /// Poppler features the pipeline needs. A missing one makes the backend unusable, not partly used.
-const REQUIRED_FEATURES: [(&str, &str); 5] = [
+const REQUIRED_FEATURES: [(&str, &str); 6] = [
     ("png", "-png"),
     ("singlefile", "-singlefile"),
     ("transparent", "-transp"),
     ("resolution", "-r <fp>"),
     ("crop", "-W <int>"),
+    ("cropbox", "-cropbox"),
 ];
 
 pub(crate) struct Probed {
@@ -263,6 +264,7 @@ pub(crate) fn render(job: &Render<'_>, scratch: &Path) -> Result<Rasterised, Bac
     let mut args: Vec<OsString> = vec![
         "-png".into(),
         "-singlefile".into(),
+        "-cropbox".into(),
         "-f".into(),
         job.page.to_string().into(),
         "-l".into(),

@@ -1829,6 +1829,17 @@ mod tests {
         assert_eq!(prompt_head("Draw a cache.", None), "Draw a cache.");
     }
 
+    #[test]
+    fn saved_style_lines_name_the_slug_to_read_even_for_a_style_called_clean() {
+        let saved = style_line("ink");
+        assert!(saved.contains("crtalo.style('ink')"), "{saved}");
+        let clean_saved = style_line("clean");
+        assert!(
+            clean_saved.contains("crtalo.style('clean')"),
+            "{clean_saved}"
+        );
+    }
+
     use super::*;
 
     #[test]

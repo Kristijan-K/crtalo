@@ -2,7 +2,7 @@
 //! and wakes the window. The window accepts an event only when its job, generation and attempt are the
 //! current ones and its sequence number is newer than the last accepted from that job. Anything else is
 //! a late result from a cancelled, replanned or retried run, and is dropped.
-use super::bridge::{Additions, Mode, Probe};
+use super::bridge::{Additions, Mode, Probe, RenderedReference};
 
 /// A random-enough identity for one probe-to-review run. Distinct from the generation: a new job
 /// starts whenever the window starts work on a new file.
@@ -46,6 +46,8 @@ pub enum Kind {
         mode: Mode,
         result: Result<Box<Additions>, String>,
     },
+    /// One unit's independent original render finished, or the honest reason it was not rendered.
+    Reference(Result<Box<RenderedReference>, String>),
     /// The worker has run every unit it was given. Always the last event of a worker.
     Finished,
 }

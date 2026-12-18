@@ -30,7 +30,12 @@ After probing, the window lists the document's units with labels, size, object c
 
 **Convert** works through the selected units on a worker while you can keep moving around the window. Turn **Scenes** on or off for slides/pages (workbooks default to off), and choose whether **Notes** are kept. Changing scenes or notes converts again; placement choices do not rerun conversion.
 
-The **Review** shows **Original** and **Result** side by side, the warnings/blockers found, and the AI redraw controls when they are available. A blocker stops Apply for that unit; you can retry a failed unit or exclude it. Back returns to selection without losing finished conversions.
+The **Review** shows **Original** and **Converted preview** side by side at one shared zoom; in a narrow window the panes stack with Original above the preview, and the side rails narrow first. The converted preview is drawn with the Crtalo canvas renderer from the unit's converted elements. The Original pane is an independent render of the source unit, never the converted result relabelled:
+
+- **PDF:** the selected page is rendered at a 1,600 px long edge through the isolated local render host (`pdftocairo`/`pdfinfo` inside the helper's Linux sandbox), using the page's CropBox so cropped and rotated pages match their displayed size. The PNG is staged privately under the source stage and is not installed in the drawing on Apply. If the helper, Poppler tools or sandbox are unavailable, or the render fails, the pane says **Original not rendered** with the reason.
+- **PowerPoint, Excel and the additional readers:** there is no safe local reference renderer in this build, so the pane says **Original not rendered** with the format named in the reason. It never shows a reconstruction or the converted preview as the original.
+
+The Review also lists the warnings/blockers found and the AI redraw controls when they are available. A blocker stops Apply for that unit; you can retry a failed unit or exclude it. Back returns to selection without losing finished conversions.
 
 **Import** adds the chosen units in source order as placed beside existing content, in one commit. One **Undo** removes the complete import; **Redo** restores it with the same IDs and pictures. If the drawing changed while the review was open, Replan reviews the import against the current drawing instead of merging into it silently.
 
@@ -38,9 +43,9 @@ The **Review** shows **Original** and **Result** side by side, the warnings/bloc
 
 If an AI agent is configured in **Settings** (OpenCode, Claude Code, Codex, Antigravity or Gemini CLI), the review offers **Run AI redraw for this unit**. The automatic conversion is always kept as the base and fallback.
 
-- AI redraw works on one isolated unit at a time: a page-local draft, its text/object facts and its approved local images, not the active drawing, other units, speaker notes or hidden content.
-- Style (Original, Clean, Hand-drawn or a saved style), content policy (Preserve, Simplify, Rewrite), layout policy (Preserve, Improve, Redesign), image policy (Reuse, Redraw) and bounded instructions are frozen when a run starts.
-- The answer is verified for scope, locked elements, text/numbers, asset allowlists and document validity. If the agent fails, times out, is cancelled or returns an unverified answer, the automatic result stays and the unit reports why.
+- AI redraw works on one isolated unit at a time: a page-local draft, its text/object facts and its approved local images, not the active drawing, other units, speaker notes or hidden content. When a real PDF Original was rendered for the unit, that approved image is also given to the agent as a comparison reference only; it is never added to the placeable asset allowlist.
+- Style, content policy (Preserve, Simplify, Rewrite), layout policy (Preserve, Improve, Redesign), image policy (Reuse, Redraw) and bounded instructions are frozen when a run starts. **Style** offers the built-in looks **Original**, **Clean** and **Hand-drawn**, plus **Saved style**: the built-in **Default** and every compiled style from Styles mode (uncompiled styles are listed as needing compile and disabled). Choosing a saved style freezes its slug; the backend refuses the run with a clear reason if the style is missing or uncompiled, and the agent prompt tells it to read and follow that style with `crtalo.style('<slug>')` (the saved style is actually used, not just named in the UI). Clean and Hand-drawn are prompt looks, not saved style slugs.
+- The answer is verified for scope, locked elements, text/numbers, asset allowlists and document validity. If the agent fails, times out, is cancelled or returns an unverified answer, the automatic result stays and the unit reports why. Changing any redraw choice drops redraws shaped by the old choice but keeps the automatic results.
 - No AI call is made automatically. A build without a configured agent still imports automatically and shows the controls as unavailable.
 
 ## Paste as and clipboard
@@ -75,25 +80,26 @@ return canvas.documents({ op: "import", plan: "<plan id>", columns: 2, on_frames
 // crtalo.preview.apply({ id: "<drawing>", preview_token: "<token>" })
 ```
 
-`crtalo.documents.discard({ ticket })` releases a ticket and its plans. `canvas.documents({op: "reference", plan, unit})` returns a reference picture when the conversion rendered one; automatic native conversion does not require a reference. `canvas.documents` is a drawing-run function and needs a whole-drawing run to add scenes. MCP conversion is automatic; AI redraw is not started from the service path. See `skills/crtalo/functions.md` for the generated signatures and examples.
+`crtalo.documents.discard({ ticket })` releases a ticket and its plans. `canvas.documents({op: "reference", plan, unit})` returns a reference picture when the conversion rendered one; automatic native conversion does not require a reference and the service's native editable prepare path does not render one. The desktop Review's PDF Original comes from its separate isolated reference render, described above. `canvas.documents` is a drawing-run function and needs a whole-drawing run to add scenes. MCP conversion is automatic; AI redraw is not started from the service path. See `skills/crtalo/functions.md` for the generated signatures and examples.
 
 ## Limits and safety
 
 - **Files:** one source is limited to **64 MiB**; a queued job is bounded by the snapshot and package budgets. Package member counts, inflated sizes, XML depth and node counts, cells, elements and table cells are bounded; limits fail with a range/block message rather than silently sampling. A document import may add at most 10,000 elements.
 - **Images:** each image is at most 32 MiB, 8,192 px per side and 48 MP (SVG up to 4 MiB); total embedded images in a drawing are capped at 256 MiB. Assets are content-addressed and staged privately; only reachable staged images referenced by the imported elements are installed on Apply, transactionally, and never overwrite different bytes.
 - **Unsafe inputs:** only regular files without link traversal are accepted; encrypted, legacy binary (`.ppt`/`.xls`/`.doc`), macro-enabled/active packages and unsupported extensions are refused with a reason. DTDs/external entities, member path escapes, duplicate ZIP names, scripts, external links and document actions are refused or ignored; no document script, macro, formula or external link is executed or fetched.
-- **PDF:** redaction annotations and covered/unsafe content are not exposed as native text or images; a refused page reports why. The optional local `pdftoppm` helper (found in trusted system directories or configured) rasterizes preserved regions only; without it, preserved regions remain explicit locked placeholders with a warning. OCR is not run automatically.
-- **Privacy:** automatic conversion is local. AI redraw sends only the selected unit's sanitized draft to the configured agent/provider; notes, hidden units, other units and source files are not sent. No source file is retained after its job closes.
+- **PDF:** redaction annotations and covered/unsafe content are not exposed as native text or images; a refused page reports why. The optional local `pdftoppm` helper (found in trusted system directories or configured) rasterizes preserved regions only; without it, preserved regions remain explicit locked placeholders with a warning. Review Original previews use a separate isolated `pdftocairo`/`pdfinfo` helper behind the killable render host's Linux sandbox (nothing is spawned when confinement fails); without Poppler or the sandbox, the Original pane is the honest placeholder. OCR is not run automatically.
+- **Privacy:** automatic conversion is local. AI redraw sends only the selected unit's sanitized draft to the configured agent/provider; notes, hidden units, other units and source files are not sent. A rendered PDF Original stays in the private source stage and is only attached to the redraw as the validated comparison reference, never as a placeable asset; the stage is removed when the window closes. No source file is retained after its job closes.
 - **Compatibility:** imported elements are ordinary Crtalo elements (scenes, text, shapes, tables, charts, images, groups, connectors). Smart Import is a desktop feature; the headless service functions need `--import-root`.
 
 ## Limitations
 
 - No Office runtime, embedded object execution, audio/video playback or animation timeline reconstruction. SmartArt, effects, media and unsupported objects become preserved placeholders or warnings when no safe native representation exists.
 - Legacy `.ppt`, `.xls`, `.doc`, password-protected files and extensions without a registered reader are refused with guidance to save an unencrypted modern copy. The editor picker and drop route cover the three primary formats; additional readers are reachable through the MCP document functions, pasted document extensions, and the shared backend API as listed above.
-- PDF OCR and isolated visual fallbacks for arbitrary PDF regions are not automatic; the optional raster helper is local and may be absent.
-- AI redraw needs a configured working agent and model; no compatible agent means automatic-only import.
+- PDF OCR and isolated visual fallbacks for arbitrary PDF regions are not automatic; the optional raster helper is local and may be absent. Review's PDF Original also needs the optional local Poppler `pdftocairo`/`pdfinfo` tools and the Linux render sandbox; on platforms without that sandbox it fails closed to the labelled placeholder.
+- Original previews in Review are PDF-only in this build: PowerPoint, Excel and the additional readers have no safe local reference renderer, so their Original pane honestly says **Original not rendered** with the reason. They never show a made-up original; the converted preview and import are unaffected.
+- AI redraw needs a configured working agent and model; no compatible agent means automatic-only import. Saved styles must be compiled in Styles mode before redraw can use them.
 - Native Wayland drag-and-drop delivery is still unverified; File → Import document… and paste always work.
-- `canvas.documents` references are only available when a reader produced one; native editable conversion does not render full-page references.
+- `canvas.documents` references are only available when a reader produced one; native editable conversion does not render full-page references, and the service prepare path does not produce them.
 
 ## Safety of Apply
 

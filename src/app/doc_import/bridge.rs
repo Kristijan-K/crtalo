@@ -33,6 +33,11 @@ impl Cancel {
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }
+
+    /// The shared flag, so a child process runner can watch for cancellation.
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0
+    }
 }
 
 /// The kinds of document the bridge can read. Persisted nowhere, so the order is free to change.
@@ -217,6 +222,19 @@ pub struct StagedAsset {
     pub path: PathBuf,
 }
 
+/// An independently rendered original of one unit, staged privately beside its source's assets.
+/// Only a real render of the source unit is called an original; a failure is reported as a
+/// [`Fault`], never filled in with the converted result.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderedReference {
+    /// The staged PNG, content-addressed in the source's private stage.
+    pub asset: StagedAsset,
+    /// Pixel size of the rendered PNG.
+    pub pixels: [u32; 2],
+    /// The renderer that produced it, for example `poppler pdftocairo 26.11.0`.
+    pub renderer: String,
+}
+
 /// What one unit converts to: elements in append order, the assets they need, and the issues found.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Additions {
@@ -274,6 +292,21 @@ pub trait ImportBackend: Send + Sync {
         redraw: Option<&RedrawOptions>,
         cancel: &Cancel,
     ) -> Result<Additions, Fault>;
+
+    /// Renders one unit independently of the conversion, for the review's Original pane. A
+    /// backend without a safe local renderer for the source format returns `Fault::Unavailable`
+    /// with the reason, so the review shows an honest fallback instead of a substitute picture.
+    fn reference(
+        &self,
+        _source: SourceToken,
+        _unit: &str,
+        _cancel: &Cancel,
+    ) -> Result<RenderedReference, Fault> {
+        Err(Fault::Unavailable(
+            "Original not rendered: no safe local reference renderer for this format in this build"
+                .into(),
+        ))
+    }
 
     /// Releases a snapshot the window no longer needs. Called once when the window closes.
     fn discard(&self, _source: SourceToken) {}

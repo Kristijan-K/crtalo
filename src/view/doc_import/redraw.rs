@@ -77,6 +77,40 @@ pub(super) fn section(s: &AppState, p: &Palette, focus: Option<&str>) -> El {
         ],
     ));
 
+    // Saved styles: Default (built-in) and the person's compiled styles. Choosing one passes its
+    // slug to the redraw, which validates it and has the agent read it with crtalo.style(slug).
+    if !d.styles.is_empty() {
+        let mut saved = row().w_full().gap(6.0).flex_wrap();
+        for entry in &d.styles {
+            let pick = entry.slug.clone();
+            let active = matches!(&style, StyleChoice::Saved(slug) if slug == &entry.slug);
+            let enabled = entry.builtin || entry.compiled;
+            let label = if !enabled {
+                format!("{} (needs compile)", short_style_name(&entry.name))
+            } else {
+                short_style_name(&entry.name)
+            };
+            saved = saved.child(chip(
+                p,
+                &format!("doc-import-style-saved-{}", entry.slug),
+                label,
+                active,
+                enabled,
+                move |s: &mut AppState| {
+                    s.doc_import
+                        .set_redraw_style(StyleChoice::Saved(pick.clone()))
+                },
+            ));
+        }
+        body = body.child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(note(p, "Saved style", false))
+                .child(saved),
+        );
+    }
+
     let content = d.redraw.content;
     body = body.child(choice_row(
         p,
@@ -198,13 +232,26 @@ pub(super) fn section(s: &AppState, p: &Palette, focus: Option<&str>) -> El {
     ))
 }
 
+/// A style name short enough for a chip in the narrow review column.
+fn short_style_name(name: &str) -> String {
+    if name.chars().count() <= 24 {
+        name.to_owned()
+    } else {
+        let mut short: String = name.chars().take(23).collect();
+        short.push('…');
+        short
+    }
+}
+
 /// One labelled row of choices, each already built as a chip.
 fn choice_row(p: &Palette, label: &str, chips: Vec<El>) -> El {
-    let mut line = row()
-        .w_full()
-        .center_y()
-        .gap(6.0)
-        .child(note(p, label.to_owned(), false));
+    let mut line =
+        row()
+            .w_full()
+            .center_y()
+            .gap(6.0)
+            .flex_wrap()
+            .child(note(p, label.to_owned(), false));
     for chip in chips {
         line = line.child(chip);
     }
