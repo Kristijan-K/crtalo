@@ -19,6 +19,10 @@ elements[].brush baseline
 elements[].chart baseline
 elements[].chart.text baseline
 elements[].closed baseline
+elements[].connector baseline
+elements[].connector.end_label baseline
+elements[].connector.relation baseline
+elements[].connector.start_label baseline
 elements[].code baseline
 elements[].code.highlight baseline
 elements[].code.lang baseline

@@ -582,6 +582,9 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
         );
     }
     for head in &ends {
+        for f in &head.paper_fills {
+            polygon(out, f, theme.paper);
+        }
         for s in &head.strokes {
             stroke_path(out, s, false, color, width);
         }
@@ -589,16 +592,29 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
             polygon(out, f, color);
         }
     }
-    connector_label(out, e, theme, path);
+    connector_label(out, index, e, theme, path);
 }
 
-/// A connector's label on its middle, on a paper patch that cuts the line behind it.
-fn connector_label(out: &mut String, e: &Element, theme: &Theme, path: &[Point]) {
+/// A connector's label on its middle, on a paper patch that cuts the line behind it, and its
+/// end labels beside the two ends.
+fn connector_label(out: &mut String, index: &Index, e: &Element, theme: &Theme, path: &[Point]) {
     let total = geometry::path_length(path);
-    let Some(label) = text::place_on_line(e, geometry::along(path, total / 2.0)) else {
-        return;
-    };
-    if theme.paper.a > 0.0 {
+    if let Some(label) = text::place_on_line(e, geometry::along(path, total / 2.0)) {
+        draw_connector_label(out, e, theme, &label, true);
+    }
+    for (_, _, placed) in geometry::connector_end_labels(e, Some(index), path) {
+        draw_connector_label(out, e, theme, &placed, false);
+    }
+}
+
+fn draw_connector_label(
+    out: &mut String,
+    e: &Element,
+    theme: &Theme,
+    label: &text::Placed,
+    paper_patch: bool,
+) {
+    if paper_patch && theme.paper.a > 0.0 {
         let pad = 4.0;
         let _ = writeln!(
             out,
@@ -1941,5 +1957,74 @@ mod connector_flow_export_tests {
         let flowing = arrow_svg(&arrow_doc(Dash::Solid, Some(flow)));
         assert_eq!(plain, flowing, "SVG drew flow particles");
         assert!(!flowing.contains("#ff0000"), "{flowing}");
+    }
+}
+
+#[cfg(test)]
+mod connector_relation_export_tests {
+    use super::*;
+    use crate::scene::{Arrowhead, ConnectorExtras, Document, Element, Relation, Viewport};
+
+    fn arrow_svg(kind: Arrowhead, extras: Option<ConnectorExtras>) -> String {
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "rel".into();
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (20.0, 60.0, 160.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [160.0, 0.0]];
+        arrow.style.stroke = "#112233".into();
+        arrow.style.stroke_width = 2.0;
+        arrow.style.arrow_start = Some(Arrowhead::None);
+        arrow.style.arrow_end = Some(kind);
+        arrow.connector = extras;
+        let mut doc = Document::default();
+        doc.elements.push(arrow);
+        let viewport = Viewport::default();
+        svg(
+            &doc,
+            &Options {
+                viewport: &viewport,
+                size: [220.0, 120.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        )
+    }
+
+    #[test]
+    fn svg_exports_every_arrowhead() {
+        let base = arrow_svg(Arrowhead::None, None);
+        let mut seen = std::collections::HashSet::new();
+        for &kind in Arrowhead::ALL {
+            if kind == Arrowhead::None {
+                continue;
+            }
+            let out = arrow_svg(kind, None);
+            assert_ne!(out, base, "{kind:?} is drawn in SVG");
+            assert!(seen.insert(out.clone()), "{kind:?} has its own head");
+        }
+        for kind in [Arrowhead::TriangleOpen, Arrowhead::DiamondOpen] {
+            let out = arrow_svg(kind, None);
+            assert!(
+                out.contains("fill='#ffffff'"),
+                "{kind:?} fills its hollow head with the paper colour: {out}"
+            );
+        }
+        assert!(arrow_svg(Arrowhead::Triangle, None).contains("fill='#112233'"));
+    }
+
+    #[test]
+    fn svg_exports_connector_end_labels() {
+        let out = arrow_svg(
+            Arrowhead::Arrow,
+            Some(ConnectorExtras {
+                relation: Some(Relation::Generalization),
+                start_label: Some("1".into()),
+                end_label: Some("0..*".into()),
+            }),
+        );
+        assert!(out.contains(">1</text>"), "{out}");
+        assert!(out.contains(">0..*</text>"), "{out}");
     }
 }

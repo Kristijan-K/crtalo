@@ -34,6 +34,8 @@ pub(crate) fn state() -> AppState {
         prompt: TextEdit::new(""),
         edit: TextEdit::new(""),
         edit_id: None,
+        edit_connector_label: None,
+        connector_label_edits: Box::default(),
         timeline_edit: timeline::TimelineEditor::default(),
         chart_edit: chart::ChartEditor::default(),
         table_edit: table::TableEditor::default(),
@@ -4654,6 +4656,66 @@ fn ctrl_enter_saves_an_inline_label_edit_and_closes_the_editor() {
         rt.state.store.document.elements[0].label.as_deref(),
         Some("Oldx")
     );
+}
+
+#[test]
+fn double_click_on_a_connector_end_label_edits_only_that_label() {
+    let mut s = state();
+    let mut arrow = crate::scene::Element::new("arrow", 100.0, 200.0);
+    arrow.id = "rel".into();
+    (arrow.x, arrow.y, arrow.w, arrow.h) = (100.0, 200.0, 240.0, 0.0);
+    arrow.points = vec![[0.0, 0.0], [240.0, 0.0]];
+    arrow.style.arrow_start = Some(crate::scene::Arrowhead::None);
+    arrow.style.arrow_end = Some(crate::scene::Arrowhead::None);
+    arrow.connector = Some(crate::scene::ConnectorExtras {
+        relation: None,
+        start_label: Some("1".into()),
+        end_label: Some("0..*".into()),
+    });
+    s.store.document.elements.push(arrow);
+    s.selected = vec!["rel".into()];
+    let mut rt = rt_for(s);
+    let (world, width, height) = {
+        let doc = &rt.state.store.document;
+        let index = crate::geometry::Index::new(doc);
+        let target = doc.elements.iter().find(|e| e.id == "rel").unwrap();
+        let path = crate::geometry::arrow_points(doc, target);
+        let (_, _, placed) = crate::geometry::connector_end_labels(target, Some(&index), &path)
+            .into_iter()
+            .find(|(end, _, _)| *end == 1)
+            .expect("the end label is placed");
+        (
+            [
+                placed.at[0] + placed.width / 2.0,
+                placed.at[1] + placed.height() / 2.0,
+            ],
+            placed.width,
+            placed.height(),
+        )
+    };
+    let _ = (width, height);
+    let [sx, sy] = rt.state.world_to_screen(world[0], world[1]);
+    double_click_at(&mut rt, sx, sy);
+    assert!(matches!(rt.state.modal, Modal::Text));
+    assert_eq!(
+        rt.state.edit_connector_label,
+        Some(ConnectorLabelEnd::End),
+        "the end label is the edit target, not the connector's centre label"
+    );
+    assert_eq!(rt.state.edit.text, "0..*");
+    rt.key(key(Key::Text("!".into())));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert!(!matches!(rt.state.modal, Modal::Text));
+    let arrow = &rt.state.store.document.elements[0];
+    let extras = arrow.connector.as_ref().expect("extras remain");
+    assert_eq!(extras.start_label.as_deref(), Some("1"));
+    assert_eq!(extras.end_label.as_deref(), Some("0..*!"));
+    assert_eq!(arrow.label, None, "the centre label is untouched");
 }
 
 #[test]

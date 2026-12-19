@@ -1218,6 +1218,9 @@ pub fn path_length(path: &[Point]) -> f32 {
 pub struct Head {
     pub strokes: Vec<Vec<Point>>,
     pub fills: Vec<Vec<Point>>,
+    /// Hollow heads are filled with the paper colour, under their outline, so the shaft does not
+    /// show through. Drawn before `strokes` and `fills`.
+    pub paper_fills: Vec<Vec<Point>>,
     pub trim: f32,
 }
 
@@ -1380,6 +1383,14 @@ pub(crate) fn head_sized(kind: Arrowhead, path: &[Point], size: f32) -> Head {
             head.fills = vec![vec![tip, at(size, size * 0.5), at(size, -size * 0.5)]];
             head.trim = size * 0.8;
         }
+        Arrowhead::TriangleOpen => {
+            let outline = vec![tip, at(size, size * 0.5), at(size, -size * 0.5)];
+            let mut closed = outline.clone();
+            closed.push(tip);
+            head.strokes = vec![closed];
+            head.paper_fills = vec![outline];
+            head.trim = size * 0.8;
+        }
         Arrowhead::Dot => {
             let r = size * 0.38;
             head.fills = vec![ellipse(at(r, 0.0), [r, r], 0.05)];
@@ -1396,6 +1407,20 @@ pub(crate) fn head_sized(kind: Arrowhead, path: &[Point], size: f32) -> Head {
                 at(long, 0.0),
                 at(long / 2.0, -size * 0.42),
             ]];
+            head.trim = long * 0.8;
+        }
+        Arrowhead::DiamondOpen => {
+            let long = size * 1.3;
+            let outline = vec![
+                tip,
+                at(long / 2.0, size * 0.42),
+                at(long, 0.0),
+                at(long / 2.0, -size * 0.42),
+            ];
+            let mut closed = outline.clone();
+            closed.push(tip);
+            head.strokes = vec![closed];
+            head.paper_fills = vec![outline];
             head.trim = long * 0.8;
         }
         Arrowhead::One => {
@@ -1463,6 +1488,233 @@ pub(crate) fn head_sized(kind: Arrowhead, path: &[Point], size: f32) -> Head {
         }
     }
     head
+}
+
+// Connector end labels
+
+/// Distance along the shaft from each end that an end label's anchor sits.
+pub const END_LABEL_ALONG: f32 = 14.0;
+/// Perpendicular distance from the shaft to an end label's anchor.
+pub const END_LABEL_OFFSET: f32 = 10.0;
+/// End labels are set at this share of the connector's font size.
+pub const END_LABEL_SCALE: f32 = 0.85;
+
+/// The unit direction of the path at distance `s` from its start, travelling start to end.
+fn path_tangent(path: &[Point], s: f32) -> Point {
+    let total = path_length(path);
+    if total <= 0.0 || !total.is_finite() {
+        return [1.0, 0.0];
+    }
+    let eps = (total * 0.002).clamp(0.01, 2.0);
+    let a = along(path, (s - eps).max(0.0));
+    let b = along(path, (s + eps).min(total));
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = dx.hypot(dy);
+    if len > 1e-4 && len.is_finite() {
+        [dx / len, dy / len]
+    } else {
+        let (a, b) = (path[0], path[path.len() - 1]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dy);
+        if len > 1e-4 {
+            [dx / len, dy / len]
+        } else {
+            [1.0, 0.0]
+        }
+    }
+}
+
+/// One end label's anchor and text alignment. `end` 0 is the start, 1 the end. The point is 14 px
+/// along the shaft from the trimmed end, offset 10 px to the left of travel; when a target box is
+/// given and that side lands inside it, the offset goes to the right side instead. A horizontal
+/// side places the start label extending right and the end label extending left; a vertical side
+/// extends away from the line.
+fn end_label_point(
+    path: &[Point],
+    trims: [f32; 2],
+    end: usize,
+    boxes: [Option<[f32; 4]>; 2],
+) -> (Point, Align) {
+    let total = path_length(path);
+    if path.len() < 2 || total <= 0.0 || !total.is_finite() {
+        return (
+            [0.0, 0.0],
+            if end == 0 { Align::Left } else { Align::Right },
+        );
+    }
+    let trim = trims[end].max(0.0).min(total);
+    let dist = (trim + END_LABEL_ALONG).min(total);
+    let s = if end == 0 {
+        dist
+    } else {
+        (total - dist).max(0.0)
+    };
+    let base = along(path, s);
+    let dir = path_tangent(path, s);
+    let left = [dir[1], -dir[0]];
+    let mut side = left;
+    let mut point = [
+        base[0] + side[0] * END_LABEL_OFFSET,
+        base[1] + side[1] * END_LABEL_OFFSET,
+    ];
+    if let Some(b) = boxes[end]
+        && point[0] >= b[0]
+        && point[0] <= b[2]
+        && point[1] >= b[1]
+        && point[1] <= b[3]
+    {
+        side = [-side[0], -side[1]];
+        point = [
+            base[0] + side[0] * END_LABEL_OFFSET,
+            base[1] + side[1] * END_LABEL_OFFSET,
+        ];
+    }
+    let align = if side[0] > 0.35 {
+        Align::Left
+    } else if side[0] < -0.35 {
+        Align::Right
+    } else if end == 0 {
+        Align::Left
+    } else {
+        Align::Right
+    };
+    (point, align)
+}
+
+/// End label anchors and alignment for a connector path, without target boxes.
+pub fn end_label_points(path: &[Point], trims: [f32; 2]) -> [(Point, Align); 2] {
+    end_label_points_avoiding(path, trims, [None, None])
+}
+
+/// End label anchors and alignment, flipping a side that would land inside its target box.
+pub fn end_label_points_avoiding(
+    path: &[Point],
+    trims: [f32; 2],
+    boxes: [Option<[f32; 4]>; 2],
+) -> [(Point, Align); 2] {
+    [
+        end_label_point(path, trims, 0, boxes),
+        end_label_point(path, trims, 1, boxes),
+    ]
+}
+
+/// The element boxes at a connector's start and end, when they are bound to elements.
+pub fn connector_end_boxes(index: &Index, e: &Element) -> [Option<[f32; 4]>; 2] {
+    let Some(bindings) = &e.bindings else {
+        return [None, None];
+    };
+    let box_of = |id: &Option<String>| {
+        id.as_deref()
+            .filter(|id| *id != e.id)
+            .and_then(|id| index.get(id))
+            .map(|target| bounds(index, target))
+    };
+    [box_of(&bindings.start_id), box_of(&bindings.end_id)]
+}
+
+/// End label anchors for a connector, using its head trims and (when available) target boxes.
+pub fn connector_end_label_points(
+    index: Option<&Index>,
+    e: &Element,
+    path: &[Point],
+) -> [(Point, Align); 2] {
+    let mut reversed = path.to_vec();
+    reversed.reverse();
+    let kinds = heads(e);
+    let trims = [
+        element_head(e, kinds[0], &reversed).trim,
+        element_head(e, kinds[1], path).trim,
+    ];
+    let boxes = index
+        .map(|index| connector_end_boxes(index, e))
+        .unwrap_or([None, None]);
+    if boxes.iter().all(Option::is_none) {
+        end_label_points(path, trims)
+    } else {
+        end_label_points_avoiding(path, trims, boxes)
+    }
+}
+
+/// The typeset layout of one end label at `point` with `align` (world coordinates).
+pub fn end_label_placed(
+    e: &Element,
+    content: &str,
+    point: Point,
+    align: Align,
+) -> Option<crate::render::text::Placed> {
+    let content = content.trim();
+    let look = crate::render::text::Type {
+        font: font(e),
+        size: e.style.font_size.unwrap_or(13.0) * END_LABEL_SCALE,
+        weight: 500.0,
+    };
+    let wrapped = crate::render::text::wrap(content, look, 180.0_f32.max(look.size * 8.0), 8);
+    let width = wrapped
+        .lines
+        .iter()
+        .map(|line| crate::render::text::advance(line, look))
+        .fold(1.0_f32, f32::max)
+        .ceil();
+    let height = wrapped.lines.len() as f32 * look.size * crate::render::text::LINE;
+    let left = match align {
+        Align::Left => point[0],
+        Align::Center => point[0] - width / 2.0,
+        Align::Right => point[0] - width,
+    };
+    Some(crate::render::text::Placed {
+        lines: wrapped.lines,
+        look,
+        at: [left, point[1] - height / 2.0],
+        width,
+        align,
+    })
+}
+
+/// The connector's drawn end labels: `(0 for start / 1 for end, text, placed layout)`.
+pub fn connector_end_labels(
+    e: &Element,
+    index: Option<&Index>,
+    path: &[Point],
+) -> Vec<(usize, String, crate::render::text::Placed)> {
+    let boxes = index
+        .map(|index| connector_end_boxes(index, e))
+        .unwrap_or([None, None]);
+    connector_end_labels_with_boxes(e, boxes, path)
+}
+
+/// [`connector_end_labels`] with already-resolved target boxes, for renderers that have an
+/// element index without borrowing it. Both ends use the same target avoidance as export and
+/// hit testing.
+pub fn connector_end_labels_with_boxes(
+    e: &Element,
+    boxes: [Option<[f32; 4]>; 2],
+    path: &[Point],
+) -> Vec<(usize, String, crate::render::text::Placed)> {
+    let Some(extras) = &e.connector else {
+        return Vec::new();
+    };
+    if extras.start_label.is_none() && extras.end_label.is_none() {
+        return Vec::new();
+    }
+    let mut reversed = path.to_vec();
+    reversed.reverse();
+    let kinds = heads(e);
+    let trims = [
+        element_head(e, kinds[0], &reversed).trim,
+        element_head(e, kinds[1], path).trim,
+    ];
+    let points = end_label_points_avoiding(path, trims, boxes);
+    let mut out = Vec::new();
+    for (end, label) in [
+        (0usize, extras.start_label.as_deref()),
+        (1usize, extras.end_label.as_deref()),
+    ] {
+        let Some(label) = label else { continue };
+        if let Some(placed) = end_label_placed(e, label, points[end].0, points[end].1) {
+            out.push((end, label.trim().to_owned(), placed));
+        }
+    }
+    out
 }
 
 // Markdown cards
@@ -1854,10 +2106,28 @@ fn painted(e: &Element, strokes: &[Vec<Point>], memo: bool) -> [f32; 4] {
         for (kind, path) in heads(e).into_iter().zip([&reversed, path]) {
             // The head as drawn, including any explicit `arrow_size` from scaling a drawing.
             let h = element_head(e, kind, path);
-            if let Some(head) = bounds_of(h.strokes.iter().chain(&h.fills).flatten()) {
+            if let Some(head) = bounds_of(
+                h.strokes
+                    .iter()
+                    .chain(&h.fills)
+                    .chain(&h.paper_fills)
+                    .flatten(),
+            ) {
                 let r = width.max(0.0) / 2.0;
                 b = union(b, [head[0] - r, head[1] - r, head[2] + r, head[3] + r]);
             }
+        }
+        for (_, _, placed) in connector_end_labels(e, None, path) {
+            let r = width.max(0.0) / 2.0;
+            b = union(
+                b,
+                [
+                    placed.at[0] - r,
+                    placed.at[1] - r,
+                    placed.at[0] + placed.width + r,
+                    placed.at[1] + placed.height() + r,
+                ],
+            );
         }
     }
     // The ink engine fits curves, varies the nib width, and adds hand movement. None of
@@ -2096,6 +2366,7 @@ fn ink_key(e: &Element) -> u64 {
         style,
         points,
         bindings: _,
+        connector,
         rotation,
         group: _,
         parent: _,
@@ -2150,6 +2421,7 @@ fn ink_key(e: &Element) -> u64 {
     let mut state = DefaultHasher::new();
     (id, kind, brush, hand, smooth, closed, d, time_ms).hash(&mut state);
     crate::flow::hash_optional_flow(flow.as_ref(), &mut state);
+    connector.hash(&mut state);
     [*x, *y, *w, *h, *rotation, *stroke_width]
         .map(f32::to_bits)
         .hash(&mut state);
@@ -2254,15 +2526,15 @@ pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
         };
         let mut reversed = path.clone();
         reversed.reverse();
-        return heads(e)
+        let on = |line: &Vec<Point>| {
+            line.windows(2)
+                .any(|w| segment_distance(p, w[0], w[1]) <= reach)
+        };
+        let on_head = heads(e)
             .into_iter()
             .zip([&reversed, path])
             .map(|(kind, path)| element_head(e, kind, path))
             .any(|head| {
-                let on = |line: &Vec<Point>| {
-                    line.windows(2)
-                        .any(|w| segment_distance(p, w[0], w[1]) <= reach)
-                };
                 head.strokes.iter().any(on)
                     || head.fills.iter().any(|fill| {
                         inside(p, fill)
@@ -2272,6 +2544,18 @@ pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
                                 .zip(fill.last())
                                 .is_some_and(|(a, b)| segment_distance(p, *a, *b) <= reach)
                     })
+            });
+        if on_head {
+            return true;
+        }
+        let dye = reach.max(2.0);
+        return connector_end_labels(e, Some(index), path)
+            .into_iter()
+            .any(|(_, _, placed)| {
+                p[0] >= placed.at[0] - dye
+                    && p[0] <= placed.at[0] + placed.width + dye
+                    && p[1] >= placed.at[1] - dye
+                    && p[1] <= placed.at[1] + placed.height() + dye
             });
     }
     contains(e, p, 0.0)

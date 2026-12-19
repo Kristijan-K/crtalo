@@ -16,6 +16,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
+- **UML relationships on connectors.** Arrows and lines gain ten relationship presets (association through transition) with hollow paper-filled generalization/realization triangles and aggregation diamonds, optional start/end labels drawn beside both ends and editable by double-click, a RELATIONSHIP style-panel row, and `relation`, `start_label` and `end_label` in `canvas.shapes` and `canvas.revise`.
 - **Picture blur and pixelate foundation.** Pictures save blurred and pixelated regions (position, kind and strength), computed on the CPU once and applied to their own pixels before redactions and crop in SVG and PDF exports.
 - **Picture blur and pixelate editor tools and script API.** The image toolbar offers Blur and Pixelate with Light, Medium and Strong strengths, Alt+click removes a region, dragging shows a hatched preview, and Reset clears blur and pixelate regions; `canvas.picture` takes `blur`/`pixelate` and `strength` (light, medium, strong or 0.006–0.08). Blur and pixelate hide things from a casual look only, not a redaction.
 - **Picture blur and pixelate on screen and in every export.** The window, PNG, MP4/GIF, `canvas.look`, SVG and PDF draw the same processed pixels; while a processed picture is not ready, hidden regions show opaque grey boxes, never the original pixels.

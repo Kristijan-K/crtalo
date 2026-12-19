@@ -4,7 +4,8 @@ use super::registry::ToolDef;
 
 type Tool = ToolDef;
 use crate::scene::{
-    Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, MAX_OBSCURE, MIN_OBSCURE, Route, Stage,
+    Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, MAX_OBSCURE, MIN_OBSCURE, Relation,
+    Route, Stage,
 };
 use serde_json::{Value, json};
 
@@ -34,6 +35,12 @@ fn points() -> Value {
     json!({"type":"array","items":{"type":"array","items":{"type":"number"}}})
 }
 fn choice(names: &[&str]) -> Value {
+    json!({"type":"string","enum":names})
+}
+/// A UML relationship picker: one of the ten relations, or none to clear the meaning.
+fn relation() -> Value {
+    let mut names = Relation::NAMES.to_vec();
+    names.push("none");
     json!({"type":"string","enum":names})
 }
 fn ids() -> Value {
@@ -174,7 +181,7 @@ pub(crate) fn look_tool_entry(_profile: Profile) -> Tool {
         title: "Look at the drawing",
         read_only: true,
         destructive: false,
-        description: r##"See the drawing after the contour, before finishing. crop [x,y,w,h], "drawing", "page", "all", id/group/scene. crops: up to 8 in one call (specs or {crop,label,scale,size,max_px,ids}). contact_sheet:true: one labelled grid of the scenes (columns, scenes:[ids]). before:"base"|image|{document} compares (compare side_by_side|overlay|diff). highlight:[ids] or highlight_changed outlines. problems:[ids,zones|{id|rect,label,code}] crops each, or true crops ids. size/max_px/max_bytes: export resolution within limits. Example: {"crops":["head",[0,0,400,300]],"highlight_changed":true}"##,
+        description: r##"See the drawing. crop [x,y,w,h], "drawing", "page", "all", id/group/scene. crops: up to 8 specs. contact_sheet: labelled grid (columns, scenes). before:"base"|image|{document} with compare side_by_side|overlay|diff. highlight ids or highlight_changed. problems ids/zones/{id|rect,label,code} crops each. size/max_px/max_bytes limit output. Example: {"crops":["head",[0,0,400,300]],"highlight_changed":true}"##,
         schema: object(
             &[],
             json!({
@@ -210,7 +217,7 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
         title: "Change the drawing",
         read_only: false,
         destructive: true,
-        description: r##"Change parts in place. ids: element ids or group names. recolor sets stamp palette colours by name. In style, font, font_size, align and text_color set text, corner_radius rounds corners, route, head and tail change a connector without detaching it, and smart_grid:true implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment and line_jump set smart-grid routing. Duplicate keeps children, fresh groups and copied bindings; flip mirrors; match copies a size; boolean combines closed shapes (op union|intersect|subtract|xor, ids in order, first is the subject) and answers boolean [{op,results,removed,area}]. Locked objects accept only unlock, and only in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
+        description: r##"Change parts in place. ids: element ids/groups. recolor: stamp palette colours. style: fill, fill_style, label, font, font_size, align, text_color, corner_radius, route, dash, fill_angle, flow, head, tail, relation (UML; none clears), start_label, end_label, brush, color, size, hand, opacity, stage, group; smart_grid implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment, line_jump route. Duplicate keeps children/groups/bindings; flip mirrors; match copies size; boolean combines closed shapes (op union|intersect|subtract|xor, first subject) -> [{op,results,removed,area}]. Locked: unlock only, in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
         schema: object(
             &[],
             json!({
@@ -239,7 +246,10 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
                     "fill_angle":{"type":"number","description":"Hatch direction in degrees"},
                     "flow":flow(),
                     "head":choice(Arrowhead::NAMES),
-                    "tail":choice(Arrowhead::NAMES)
+                    "tail":choice(Arrowhead::NAMES),
+                    "relation":relation(),
+                    "start_label":{"type":"string"},
+                    "end_label":{"type":"string"}
                 }), &[]), &["ids"]),
                 "recolor": step(json!({"ids":ids(),"colors":{"type":"object","description":"Palette name to #rrggbb"}}), &["ids","colors"]),
                 "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"},"at":point(),"box":point(),"pressure":{"type":"array","items":{"type":"number"}},"style":{"type":"object","properties":with(json!({}), &[])}}), &["id"]),
@@ -430,7 +440,7 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
         title: "Draw shapes and arrows",
         read_only: false,
         destructive: false,
-        description: r##"Editable shapes and bound arrows. at is top left, box is [width,height]. Use lane with orientation horizontal/vertical; parent a shape to its lane. Use database for a cylinder, erd_table with label and fields [{id,name,type,key}], and {id,field} arrow ends. ERD head/tail cardinalities: 0..1, 1, 0..*, 1..* (one/many remain legacy marks). Smart-grid arrows: smart_grid implies elbow; grid_step 0=document grid; line_spacing, clearance, avoid_crossings, pinned_segment, line_jump and corner_radius style elbows. Arrow flow animates particles. Rearrange fields with diagram. Example: {"shapes":[{"id":"db","kind":"database","at":[100,100],"label":"Database"},{"id":"users","kind":"erd_table","at":[400,100],"label":"Users","fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"db","to":{"id":"users","field":"pk"},"head":"1..*","tail":"1"}]}"##,
+        description: r##"Shapes and bound arrows. at [x,y], box [w,h]. lane: orientation; parent: lane. database: cylinder; erd_table: fields [{id,name,type,key}]; {id,field} binds a field. ERD ends: 0..1, 1, 0..*, 1..* (one/many legacy). UML: relation presets dash/heads (none clears), start_label/end_label at ends, triangle_open/diamond_open hollow. smart_grid implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment, line_jump. Example: {"shapes":[{"id":"t","kind":"erd_table","at":[0,0],"fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"t","to":[100,100]}]}"##,
         schema: object(
             &[],
             json!({
@@ -473,6 +483,9 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
                     "line_jump": choice(super::shapes::LINE_JUMP_NAMES),
                     "head": choice(Arrowhead::NAMES),
                     "tail": choice(Arrowhead::NAMES),
+                    "relation": relation(),
+                    "start_label": {"type":"string"},
+                    "end_label": {"type":"string"},
                     "color": {"type":"string"},
                     "dash": choice(crate::scene::Dash::NAMES),
                     "via": points(),
@@ -851,7 +864,7 @@ pub(crate) fn inspect_tool(_profile: Profile) -> Tool {
         title: "Inspect drawing quality",
         read_only: true,
         destructive: false,
-        description: r##"Deterministic quality check of the whole drawing: clipped or awkward text (measured as the renderer places it), overlapping shapes and labels, connector crossings, tight or uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail that vanishes at export size. Each finding names its elements, place, severity and a suggested fix; results are paged. Read-only: it changes nothing and spends no revision, direct or as canvas.inspect(args) in a script. Example: {"limit":50,"offset":0} or {"codes":["text_clipped"],"export_width":1600}"##,
+        description: r##"Deterministic quality check: clipped or awkward text, overlapping shapes and labels, connector crossings, uneven spacing, low contrast, off-page content, unassigned scene members, broken bindings, and detail lost at export size. Findings name elements, place, severity and suggested fix; paged. Read-only: no revision; works as canvas.inspect(args). Example: {"limit":50,"offset":0} or {"codes":["text_clipped"],"export_width":1600}"##,
         schema: object(
             &[],
             json!({

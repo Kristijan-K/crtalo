@@ -84,8 +84,24 @@ impl AppState {
     /// share this, so both save through `finish_text` the same way.
     pub(super) fn begin_source_edit(&mut self, id: String, source: String) {
         self.edit_id = Some(id);
+        self.edit_connector_label = None;
         self.draft_text = None;
         self.edit = TextEdit::new(source);
+        self.edit.focused = true;
+        self.modal = Modal::Text;
+    }
+
+    /// Opens the inline editor on one of a connector's end labels.
+    pub(super) fn begin_connector_label_edit(
+        &mut self,
+        id: String,
+        end: super::ConnectorLabelEnd,
+        text: String,
+    ) {
+        self.edit_id = Some(id);
+        self.edit_connector_label = Some(end);
+        self.draft_text = None;
+        self.edit = TextEdit::new(text);
         self.edit.focused = true;
         self.modal = Modal::Text;
     }
@@ -389,6 +405,7 @@ impl AppState {
                 super::annotate::adopt(&mut next, std::slice::from_ref(&id));
                 crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
             } else if let Some(id) = id {
+                let connector_end = self.edit_connector_label;
                 let source_kind = next
                     .elements
                     .iter()
@@ -400,7 +417,35 @@ impl AppState {
                     .find(|e| e.id == id)
                     .and_then(crate::architecture::editor_text)
                     .is_some();
-                if let Some(kind) = source_kind {
+                if let Some(end) = connector_end {
+                    if value.chars().count() > 200 {
+                        self.error =
+                            Some("A connector end label can be at most 200 characters".into());
+                        return;
+                    }
+                    let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
+                        self.error = Some(
+                            "The edited connector no longer exists; copy the text before cancelling."
+                                .into(),
+                        );
+                        return;
+                    };
+                    let extras = e
+                        .connector
+                        .get_or_insert_with(crate::scene::ConnectorExtras::default);
+                    match end {
+                        super::ConnectorLabelEnd::Start => {
+                            extras.start_label = (!value.is_empty()).then(|| value.clone());
+                        }
+                        super::ConnectorLabelEnd::End => {
+                            extras.end_label = (!value.is_empty()).then(|| value.clone());
+                        }
+                    }
+                    if extras.is_empty() {
+                        e.connector = None;
+                    }
+                    self.error = None;
+                } else if let Some(kind) = source_kind {
                     // A source that does not parse keeps its editor open, showing why.
                     let Some(target) = next.elements.iter_mut().find(|e| e.id == id) else {
                         self.error = Some(
@@ -490,6 +535,7 @@ impl AppState {
             self.commit(next);
         }
         self.edit_id = None;
+        self.edit_connector_label = None;
         self.draft_text = None;
         self.modal = Modal::None;
         self.edit.focused = false;

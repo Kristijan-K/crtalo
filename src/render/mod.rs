@@ -8,8 +8,7 @@ mod cards;
 mod shapes;
 pub(crate) use cards::{
     CodeTheme, SPOTLIGHT_DIM, code_theme, code_theme_for, frame_title_color, frame_title_place,
-    lane_title_color,
-    lane_title_place,
+    lane_title_color, lane_title_place,
 };
 #[cfg(test)]
 pub(crate) use ink::ink_builds;
@@ -563,6 +562,11 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         } else {
             Vec::new()
         };
+        let end_boxes = if geometry::is_connector(e) {
+            geometry::connector_end_boxes(&index, e)
+        } else {
+            [None, None]
+        };
         // Only a stored element that is not a path, a pin or a chart reaches here with known
         // bounds, and resolving those changes neither the element nor its box.
         let b = fringe(
@@ -626,6 +630,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
                 picture.as_ref(),
                 document.version,
                 context.mine,
+                end_boxes,
             ))
         });
         let opacity = if ink::bakes_element_opacity(e, &theme) {
@@ -798,7 +803,14 @@ fn opaque_paint(style: &Style) -> bool {
 pub(crate) fn can_batch_vector(e: &Element) -> bool {
     // A faded element, a pinned number and a wash all composite in ways a single opaque canvas
     // cannot reproduce, and a label is laid out as text at the zoom.
-    if e.hidden || e.pin || e.style.opacity < 0.999 || e.label.is_some() {
+    if e.hidden
+        || e.pin
+        || e.style.opacity < 0.999
+        || e.label.is_some()
+        || e.connector
+            .as_ref()
+            .is_some_and(|extras| extras.start_label.is_some() || extras.end_label.is_some())
+    {
         return false;
     }
     // An image is pixels; a hatch or marker fill is its own pass; a wash paints under the ink.
@@ -957,6 +969,7 @@ pub(crate) fn render_element_into_tile(
     // Where this copy is mounted, such as `tile-2-1`. An element can be drawn by more than one
     // tile, and memo ids are not scoped by the tree, so each mounted copy needs its own.
     memo_scope: &str,
+    end_boxes: [Option<[f32; 4]>; 2],
 ) -> El {
     let pictures = picture.cloned().map(|processed| Pictures {
         processed,
@@ -975,6 +988,7 @@ pub(crate) fn render_element_into_tile(
         link_error,
         fingerprint,
         memo_scope,
+        end_boxes,
     )
 }
 
@@ -994,6 +1008,7 @@ pub(crate) fn render_element_into_tile_pictures(
     link_error: Option<String>,
     fingerprint: u64,
     memo_scope: &str,
+    end_boxes: [Option<[f32; 4]>; 2],
 ) -> El {
     render_element_into_tile_clipped_pictures(
         e,
@@ -1009,6 +1024,7 @@ pub(crate) fn render_element_into_tile_pictures(
         fingerprint,
         memo_scope,
         None,
+        end_boxes,
     )
 }
 
@@ -1031,6 +1047,7 @@ pub(crate) fn render_element_into_tile_clipped(
     fingerprint: u64,
     memo_scope: &str,
     tile_world: Option<[f32; 4]>,
+    end_boxes: [Option<[f32; 4]>; 2],
 ) -> El {
     let pictures = picture.cloned().map(|processed| Pictures {
         processed,
@@ -1050,6 +1067,7 @@ pub(crate) fn render_element_into_tile_clipped(
         fingerprint,
         memo_scope,
         tile_world,
+        end_boxes,
     )
 }
 
@@ -1069,6 +1087,7 @@ pub(crate) fn render_element_into_tile_clipped_pictures(
     fingerprint: u64,
     memo_scope: &str,
     tile_world: Option<[f32; 4]>,
+    end_boxes: [Option<[f32; 4]>; 2],
 ) -> El {
     let b = fringe(geometry::painted_bounds(e, strokes), zoom);
     let live_size = [
@@ -1117,7 +1136,9 @@ pub(crate) fn render_element_into_tile_clipped_pictures(
     // Pure freehand ink is already cached as pre-triangulated `Arc<Area>` pieces in `INK_SHAPES`;
     // attaching its `canvas` directly avoids an extra `rune::memo` wrapper node per tile copy.
     if e.kind == "freehand" && ink::wants_ink(e) && e.label.is_none() {
-        return wrapper.children(element(&local, e, theme, strokes, pictures, version, mine));
+        return wrapper.children(element(
+            &local, e, theme, strokes, pictures, version, mine, end_boxes,
+        ));
     }
     let memo_version = match tile_world {
         Some(tw) => {
@@ -1137,7 +1158,9 @@ pub(crate) fn render_element_into_tile_clipped_pictures(
         } else {
             body.size(local.size[0], local.size[1])
         };
-        body.children(element(&local, e, theme, strokes, pictures, version, mine))
+        body.children(element(
+            &local, e, theme, strokes, pictures, version, mine, end_boxes,
+        ))
     });
     wrapper.child(body)
 }
@@ -1203,11 +1226,14 @@ fn element(
     pictures: Option<&Pictures>,
     version: u32,
     mine: Option<&crate::ink::HandProfile>,
+    end_boxes: [Option<[f32; 4]>; 2],
 ) -> Vec<El> {
     let shadow = cards::elevation(local, e).map(|shadow| turn(shadow, e));
     shadow
         .into_iter()
-        .chain(parts(local, e, theme, strokes, pictures, version, mine))
+        .chain(parts(
+            local, e, theme, strokes, pictures, version, mine, end_boxes,
+        ))
         .collect()
 }
 
@@ -1253,6 +1279,7 @@ fn parts(
     pictures: Option<&Pictures>,
     version: u32,
     mine: Option<&crate::ink::HandProfile>,
+    end_boxes: [Option<[f32; 4]>; 2],
 ) -> Vec<El> {
     match e.kind.as_str() {
         "freehand" if ink::wants_ink(e) => {
@@ -1273,7 +1300,7 @@ fn parts(
             if strokes.is_empty() {
                 Vec::new()
             } else {
-                shapes::connector(local, e, theme, strokes)
+                shapes::connector(local, e, theme, strokes, end_boxes)
             }
         }
         "ellipse" | "diamond" if ink::wants_hand_shape(e) => {
@@ -1484,7 +1511,14 @@ fn expanded_parts(
                     return Vec::new();
                 }
             }
-            element(local, child, theme, &strokes, None, version, mine)
+            let end_boxes = if geometry::is_connector(child) {
+                geometry::connector_end_boxes(&index, child)
+            } else {
+                [None, None]
+            };
+            element(
+                local, child, theme, &strokes, None, version, mine, end_boxes,
+            )
         })
         .collect()
 }
@@ -1626,6 +1660,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         style,
         points: own,
         bindings: _,
+        connector,
         rotation,
         group: _,
         parent: _,
@@ -1727,6 +1762,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     )
         .hash(state);
     crate::flow::hash_optional_flow(flow.as_ref(), state);
+    connector.hash(state);
     points(std::slice::from_ref(own), state);
     for p in pressure {
         p.to_bits().hash(state);

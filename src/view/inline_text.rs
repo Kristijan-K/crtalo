@@ -95,7 +95,8 @@ fn markdown_source(root: El, s: &AppState, target: &Element, w: f32, h: f32, p: 
     })
     .on_input_key(editor_key);
     root.child(scrim).child(
-        col().key("inline-text")
+        col()
+            .key("inline-text")
             .absolute(x, y)
             .size(width, (target.h * zoom).max(size * 3.0))
             .fill(fill)
@@ -122,6 +123,20 @@ fn label_place(
     let origin = [target.x, target.y];
     if geometry::is_connector(target) {
         let path = geometry::arrow_points(&s.store.document, target);
+        if let Some(end) = s.edit_connector_label {
+            let index = geometry::Index::new(&s.store.document);
+            let points = geometry::connector_end_label_points(Some(&index), target, &path);
+            let slot = if end == crate::app::ConnectorLabelEnd::Start {
+                0
+            } else {
+                1
+            };
+            if let Some(placed) =
+                geometry::end_label_placed(target, content, points[slot].0, points[slot].1)
+            {
+                return ([0.0, 0.0], placed, theme.label(target));
+            }
+        }
         let middle = geometry::along(&path, geometry::path_length(&path) / 2.0);
         if let Some(placed) = typeset::place_on_line_text(target, content, middle) {
             return ([0.0, 0.0], placed, theme.label(target));
