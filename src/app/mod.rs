@@ -68,6 +68,7 @@ mod theme;
 pub mod timeline;
 pub(crate) mod tutorial_state;
 pub mod updates;
+pub mod voice_ui;
 pub(crate) mod workspace_leases;
 
 use crate::scene_frame::{self, SceneReplay};
@@ -287,6 +288,8 @@ pub struct AppState {
     /// Window-only narration edit buffers for Presentation settings (boxed: two text edits are
     /// large, and AppState is moved by value in hot paths).
     pub narration_edits: Box<NarrationEdits>,
+    /// Settings > Voice draft, presentation voice picker and preview status.
+    pub voice_ui: Box<voice_ui::VoiceUi>,
     /// Whether the style panel's "More" group is open.
     pub style_more: bool,
     paste_intent: PasteIntent,
@@ -733,6 +736,7 @@ impl AppState {
             presentation_motion: None,
             scene_notes_edit: None,
             narration_edits: Box::new(NarrationEdits::new()),
+            voice_ui: Box::new(voice_ui::VoiceUi::new()),
             style_more: false,
             paste_intent: PasteIntent::default(),
             paste_seq: 0,

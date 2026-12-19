@@ -2,6 +2,7 @@
 use super::updates::last_checked_text;
 use super::{Palette, button, centred, guide, panel, scroll_body, small, title};
 use crate::agents::Agent;
+use crate::ai::VoiceEngine;
 use crate::app::{AppState, Modal};
 use crate::shortcut_text::shortcut_label;
 use crate::themes::Row as ThemeRow;
@@ -221,7 +222,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             // scroll inside the card and the footer buttons stay put below them,
             // reachable on a short window too. No setting is removed: each category
             // keeps its fields and its save-on-press behaviour.
-            let content = settings_category(s, p, s.settings_section.min(6));
+            let content = settings_category(s, p, s.settings_section.min(SETTINGS_SECTIONS.len() - 1));
             // The fields scroll; the buttons stay in view below them.
             let buttons = row()
                 .w_full()
@@ -779,7 +780,7 @@ fn section_heading(p: &Palette, label: &str, key: &'static str) -> El {
 
 /// The Settings categories in selector order: chip key, section-heading key, label.
 /// The keys are the ones the old jump strip used, so the selector stays findable.
-const SETTINGS_SECTIONS: [(&str, &str, &str); 7] = [
+const SETTINGS_SECTIONS: [(&str, &str, &str); 8] = [
     (
         "settings-jump-appearance",
         "settings-section-appearance",
@@ -811,6 +812,7 @@ const SETTINGS_SECTIONS: [(&str, &str, &str); 7] = [
         "settings-section-advanced",
         "Advanced",
     ),
+    ("settings-jump-voice", "settings-section-voice", "Voice"),
 ];
 
 /// The one Settings category on show: its heading and its existing fields, nothing
@@ -829,7 +831,8 @@ fn settings_category(s: &AppState, p: &Palette, section: usize) -> El {
         3 => content.child(live_row(s, p)).child(agent_connections(s, p)),
         4 => content.child(files_section(s, p)),
         5 => content.child(updates_section(s, p)),
-        _ => content.child(advanced_section(s, p)),
+        6 => content.child(advanced_section(s, p)),
+        _ => content.child(voice_section(s, p)),
     };
     content
 }
@@ -852,7 +855,7 @@ fn settings_category_nav(s: &AppState, p: &Palette) -> El {
             key,
             label,
             index,
-            s.settings_section.min(6) == index,
+            s.settings_section.min(SETTINGS_SECTIONS.len() - 1) == index,
         ));
     }
     nav
@@ -1205,6 +1208,311 @@ fn updates_section(s: &AppState, p: &Palette) -> El {
         ));
     }
     section
+}
+
+/// Voice: the narration engine used by narrated videos. Saved on this computer, never in
+/// drawings. A non-loopback speech server needs explicit permission before Test or a voice-list
+/// request may reach it.
+fn voice_section(s: &AppState, p: &Palette) -> El {
+    let danger = rune::color::hex("#d1443c").unwrap_or(p.accent);
+    let engine = s.voice_ui.draft.engine;
+    let mut section = col().gap(8.0).w_full().child(
+        super::muted_wrap(
+            p,
+            "Narration voice for narrated videos. Saved on this computer, never in drawings. Nothing leaves this machine unless you choose a local program or allow a speech server host.",
+        )
+        .key("settings-voice-intro"),
+    );
+    let mut engines = row()
+        .key("settings-voice-engines")
+        .gap(6.0)
+        .items_center()
+        .flex_wrap()
+        .child(small(p, "Engine"));
+    for (value, label, key) in [
+        (VoiceEngine::None, "None", "settings-voice-engine-none"),
+        (
+            VoiceEngine::Command,
+            "Local program",
+            "settings-voice-engine-command",
+        ),
+        (
+            VoiceEngine::Http,
+            "Speech server",
+            "settings-voice-engine-http",
+        ),
+    ] {
+        engines = engines.child(
+            button(p, label, engine == value)
+                .key(key)
+                .label(format!("Use {label} voice engine"))
+                .on_press(move |s: &mut AppState| s.voice_ui_set_engine(value)),
+        );
+    }
+    section = section.child(engines);
+
+    let presets: Vec<&crate::voice::presets::VoicePreset> = crate::voice::presets::presets()
+        .iter()
+        .filter(|preset| preset.available())
+        .collect();
+    if !presets.is_empty() {
+        let mut preset_row = row()
+            .key("settings-voice-presets")
+            .gap(6.0)
+            .items_center()
+            .flex_wrap()
+            .child(small(p, "Presets"));
+        for preset in presets {
+            let id = preset.id;
+            preset_row = preset_row.child(
+                button(p, preset.name, s.voice_ui.preset_active(preset))
+                    .key(format!("settings-voice-preset-{id}"))
+                    .label(format!("Use the {} preset", preset.name))
+                    .help("Fill the fields below from this preset; they stay editable")
+                    .on_press(move |s: &mut AppState| s.apply_voice_preset(id)),
+            );
+        }
+        section = section.child(preset_row);
+    }
+
+    match engine {
+        VoiceEngine::None => {
+            section = section.child(
+                super::muted_wrap(
+                    p,
+                    "Voice is off. Narrated videos will be silent and narration is never spoken until you choose an engine.",
+                )
+                .key("settings-voice-off-note"),
+            );
+        }
+        VoiceEngine::Command => {
+            section = section
+                .child(
+                    super::single_line_input(
+                        p,
+                        &s.voice_ui.program,
+                        "settings-voice-program",
+                        "Voice program",
+                    )
+                    .on_edit(|s: &mut AppState| &mut s.voice_ui.program)
+                    .placeholder("Program on PATH, e.g. piper", p.muted)
+                    .w_full()
+                    .h(34.0)
+                    .padding(7.0)
+                    .radius(6.0)
+                    .fill(p.wash),
+                )
+                .child(
+                    col()
+                        .key("settings-voice-args-scroll")
+                        .w_full()
+                        .min_h(56.0)
+                        .max_h(110.0)
+                        .radius(7.0)
+                        .fill(p.wash)
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(
+                            rune::text_input(&s.voice_ui.args, p.font_body())
+                                .key("settings-voice-args")
+                                .label("Voice program arguments")
+                                .on_edit(|s: &mut AppState| &mut s.voice_ui.args)
+                                .placeholder("One argument per line", p.muted)
+                                .caret(p.accent, p.accent.alpha(0.3))
+                                .color(p.ink)
+                                .w_full()
+                                .padding(8.0)
+                                .reveal_caret_on_focus(true),
+                        ),
+                )
+                .child(
+                    super::muted_wrap(
+                        p,
+                        "One argument per line. Placeholders: {out} (WAV path to write), {voice}, {rate}, {inv_rate}, {wpm}, {text_file}, {out_aiff}. Text is also written to stdin. No shell is involved.",
+                    )
+                    .key("settings-voice-args-hint"),
+                );
+        }
+        VoiceEngine::Http => {
+            section = section
+                .child(
+                    super::single_line_input(
+                        p,
+                        &s.voice_ui.base_url,
+                        "settings-voice-base-url",
+                        "Speech server URL",
+                    )
+                    .on_edit(|s: &mut AppState| &mut s.voice_ui.base_url)
+                    .placeholder("http://127.0.0.1:8880/v1", p.muted)
+                    .w_full()
+                    .h(34.0)
+                    .padding(7.0)
+                    .radius(6.0)
+                    .fill(p.wash),
+                )
+                .child(
+                    super::single_line_input(
+                        p,
+                        &s.voice_ui.model,
+                        "settings-voice-model",
+                        "Speech model",
+                    )
+                    .on_edit(|s: &mut AppState| &mut s.voice_ui.model)
+                    .placeholder("gpt-4o-mini-tts or kokoro", p.muted)
+                    .w_full()
+                    .h(34.0)
+                    .padding(7.0)
+                    .radius(6.0)
+                    .fill(p.wash),
+                )
+                .child(
+                    super::single_line_input(
+                        p,
+                        &s.voice_ui.key_env,
+                        "settings-voice-key-env",
+                        "Key environment variable",
+                    )
+                    .on_edit(|s: &mut AppState| &mut s.voice_ui.key_env)
+                    .placeholder("OPENAI_API_KEY (optional; the key is never saved)", p.muted)
+                    .w_full()
+                    .h(34.0)
+                    .padding(7.0)
+                    .radius(6.0)
+                    .fill(p.wash),
+                );
+            if let Some(host) = s.voice_ui.consent_host() {
+                let allowed = s.voice_ui.allowed_host_matches();
+                section = section
+                    .child(
+                        text(format!("Narration text is sent to {host}."))
+                            .key("settings-voice-host-warning")
+                            .font(p.font_label())
+                            .color(danger)
+                            .w_full()
+                            .wrap(),
+                    )
+                    .child(settings_checkbox(
+                        p,
+                        "settings-voice-allow-host",
+                        format!("Allow sending narration text to {host}"),
+                        allowed,
+                        |s| s.toggle_voice_allow_host(),
+                    ));
+                if !allowed {
+                    section = section.child(super::muted_wrap(
+                        p,
+                        format!(
+                            "Refused until this host is allowed: narration text and voice-list requests are not sent to {host}."
+                        ),
+                    ).key("settings-voice-host-refused"));
+                }
+            } else if let Some((_host, true)) =
+                crate::app::voice_ui::base_url_host(&s.voice_ui.base_url.text)
+            {
+                section = section.child(
+                    super::muted_wrap(
+                        p,
+                        "Local server on this computer; no narration text leaves this machine.",
+                    )
+                    .key("settings-voice-host-local"),
+                );
+            } else {
+                section = section.child(
+                    super::muted_wrap(
+                        p,
+                        "Enter an http:// or https:// URL. A server on another host needs your permission below once a valid URL is entered.",
+                    )
+                    .key("settings-voice-host-hint"),
+                );
+            }
+        }
+    }
+
+    let status = match &s.voice_ui.test_status {
+        Some(status) => text(status.clone())
+            .key("settings-voice-test-status")
+            .font(p.font_label())
+            .color(if s.voice_ui.test_ok { p.ink } else { danger })
+            .w_full()
+            .min_w(0.0)
+            .wrap_anywhere(),
+        None => small(
+            p,
+            "Test speaks \u{201c}Crtalo voice test\u{201d} and reports its length or the error.",
+        )
+        .key("settings-voice-test-status")
+        .w_full()
+        .wrap(),
+    };
+    section
+        .child(
+            row()
+                .key("settings-voice-test-row")
+                .gap(8.0)
+                .items_center()
+                .w_full()
+                .child(
+                    button(
+                        p,
+                        if s.voice_ui.testing {
+                            "Testing\u{2026}"
+                        } else {
+                            "Test"
+                        },
+                        false,
+                    )
+                    .key("settings-voice-test")
+                    .label("Test the voice")
+                    .help("Speak a short test line and report seconds or the error")
+                    .on_press(|s: &mut AppState| s.test_voice_settings()),
+                ),
+        )
+        .child(status)
+}
+
+fn settings_checkbox(
+    p: &Palette,
+    key: &'static str,
+    label: impl Into<String>,
+    on: bool,
+    press: impl Fn(&mut AppState) + 'static,
+) -> El {
+    let label = label.into();
+    row()
+        .key(key)
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .px(4.0)
+        .py(3.0)
+        .cursor(Cursor::Pointer)
+        .role("checkbox")
+        .checked(on)
+        .label(label.clone())
+        .focusable(true)
+        .child(
+            col()
+                .w(16.0)
+                .h(16.0)
+                .radius(4.0)
+                .border(1.0, if on { p.accent } else { p.border })
+                .fill(if on { p.accent } else { p.panel })
+                .center()
+                .child(
+                    text(if on { "\u{2713}" } else { " " })
+                        .font(p.font_label())
+                        .color(Color::WHITE),
+                ),
+        )
+        .child(
+            text(label)
+                .font(p.font_body())
+                .color(p.ink)
+                .min_w(0.0)
+                .wrap_anywhere(),
+        )
+        .on_press(press)
 }
 
 /// Advanced: the local agent port and build, the keyboard-shortcut reference (which
@@ -1877,7 +2185,7 @@ mod settings_tests {
         );
 
         // Each remaining category shows its existing fields — and only its own.
-        let categories: [(&str, &str, &[&str], &str); 6] = [
+        let categories: [(&str, &str, &[&str], &str); 7] = [
             (
                 "settings-jump-drawing",
                 "settings-section-drawing",
@@ -1918,6 +2226,17 @@ mod settings_tests {
                 &["settings-shortcuts", "settings-fit-view"],
                 "settings-check-updates",
             ),
+            (
+                "settings-jump-voice",
+                "settings-section-voice",
+                &[
+                    "settings-voice-engine-none",
+                    "settings-voice-engine-command",
+                    "settings-voice-engine-http",
+                    "settings-voice-test",
+                ],
+                "settings-shortcuts",
+            ),
         ];
         for (jump, heading, keys, absent) in categories {
             click(&mut rt, jump);
@@ -1931,6 +2250,89 @@ mod settings_tests {
             }
             assert!(!has(&rt, absent), "{absent} is not shown in this category");
         }
+    }
+
+    #[test]
+    fn voice_settings_section_offers_engines_presets_consent_and_test() {
+        let mut s = state();
+        s.open_settings();
+        s.settings_section = 7;
+        let mut rt = rt_sized(s, 1200.0, 1500.0);
+        for key in [
+            "settings-section-voice",
+            "settings-voice-engine-none",
+            "settings-voice-engine-command",
+            "settings-voice-engine-http",
+            "settings-voice-preset-kokoro",
+            "settings-voice-preset-openai",
+            "settings-voice-test",
+            "settings-voice-test-status",
+        ] {
+            assert!(has(&rt, key), "{key} is missing from Voice settings");
+        }
+        // Local program shows its program and one-argument-per-line fields.
+        click(&mut rt, "settings-voice-engine-command");
+        for key in ["settings-voice-program", "settings-voice-args"] {
+            assert!(
+                has(&rt, key),
+                "{key} is missing for the local program engine"
+            );
+        }
+        // Speech server: loopback needs no consent; a remote host must be allowed explicitly.
+        click(&mut rt, "settings-voice-engine-http");
+        rt.update(|s, _| {
+            s.voice_ui.base_url = rune::TextEdit::new("http://127.0.0.1:8880/v1");
+            s.voice_ui.model = rune::TextEdit::new("kokoro");
+        });
+        rt.frame(0.02);
+        for key in [
+            "settings-voice-base-url",
+            "settings-voice-model",
+            "settings-voice-key-env",
+        ] {
+            assert!(has(&rt, key), "{key} is missing for the speech server");
+        }
+        assert!(!has(&rt, "settings-voice-allow-host"));
+        rt.update(|s, _| {
+            s.voice_ui.base_url = rune::TextEdit::new("https://api.openai.com/v1");
+            s.voice_ui.model = rune::TextEdit::new("gpt-4o-mini-tts");
+        });
+        rt.frame(0.02);
+        assert!(has(&rt, "settings-voice-host-warning"));
+        assert!(any_text_contains(
+            &rt,
+            "Narration text is sent to api.openai.com"
+        ));
+        assert!(has(&rt, "settings-voice-allow-host"));
+        click(&mut rt, "settings-voice-allow-host");
+        assert_eq!(
+            rt.state.voice_ui.draft.http.allowed_host.as_deref(),
+            Some("api.openai.com")
+        );
+        let saved = rt.state.voice_ui.settings_from_edits();
+        assert_eq!(saved.http.allowed_host.as_deref(), Some("api.openai.com"));
+        // Changing the host drops the old consent and the checkbox appears unchecked.
+        rt.update(|s, _| {
+            s.voice_ui.base_url = rune::TextEdit::new("https://speech.example.com/v1");
+        });
+        rt.frame(0.02);
+        assert!(has(&rt, "settings-voice-host-refused"));
+        assert_eq!(
+            rt.state.voice_ui.settings_from_edits().http.allowed_host,
+            None
+        );
+        // Test against the remote host is refused before any synthesis or network call.
+        click(&mut rt, "settings-voice-test");
+        assert!(!rt.state.voice_ui.testing);
+        assert!(
+            rt.state
+                .voice_ui
+                .test_status
+                .as_deref()
+                .is_some_and(|status| status.contains("not allowed")),
+            "{:?}",
+            rt.state.voice_ui.test_status
+        );
     }
 
     #[test]
@@ -2094,6 +2496,7 @@ mod settings_tests {
             "settings-jump-files",
             "settings-jump-updates",
             "settings-jump-advanced",
+            "settings-jump-voice",
             "settings-section-appearance",
         ] {
             assert!(has(&rt, key), "{key} is missing from Settings");
@@ -2105,6 +2508,7 @@ mod settings_tests {
             "settings-section-files",
             "settings-section-updates",
             "settings-section-advanced",
+            "settings-section-voice",
         ] {
             assert!(
                 !has(&rt, heading),

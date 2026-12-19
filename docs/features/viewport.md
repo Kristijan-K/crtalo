@@ -64,7 +64,7 @@ where fit.json taps open-ai then fit; Payments stays left of the AI panel.
 
 Settings (gear button or Ctrl+,) is organised into categories, in order:
 **Appearance**, **Drawing & input**, **AI & models**, **Agent connections**,
-**Files & recovery**, **Updates**, **Advanced**. The card keeps its familiar
+**Files & recovery**, **Updates**, **Advanced**, **Voice**. The card keeps its familiar
 width (up to about 600pt when space permits) and is capped at about 90% of the
 window height, always leaving an edge margin. The title and a compact,
 keyboard-accessible **Section:** selector stay fixed above the fields; pressing
@@ -118,10 +118,21 @@ scaling is respected (there is no separate UI-scale preference).
   in the editor; the engine, recipes, internal commands and the gated
   agent/headless script paths are unchanged, and existing settings and data
   are preserved.
+- **Voice** — the narration engine for narrated videos (settings-voice-engine-none,
+  settings-voice-engine-command, settings-voice-engine-http), presets whose
+  programs are found (settings-voice-preset-*), program and one-argument-per-line
+  arguments (settings-voice-program, settings-voice-args), speech server URL,
+  model and key environment variable (settings-voice-base-url,
+  settings-voice-model, settings-voice-key-env), Test (settings-voice-test, speaks
+  "Crtalo voice test" and reports seconds or the error in
+  settings-voice-test-status), and for a non-loopback server an explicit Allow
+  sending narration text to <host> checkbox (settings-voice-allow-host). A host
+  change clears the allowance, and no test, voice-list request or preview reaches
+  a non-loopback host until it is allowed.
 
 Saving works as before: theme, live-agent, update-check and smart-snap choices
 already take effect (and save) when pressed; Save settings persists the
-agent/model/server selection held by the setup flow.
+agent/model/server selection held by the setup flow and the Voice draft.
 
 ## Setup
 
