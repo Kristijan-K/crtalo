@@ -78,8 +78,8 @@ pub(crate) mod themes;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod timeline;
 #[cfg(target_arch = "wasm32")]
-pub mod web_protocol;
-#[cfg(target_arch = "wasm32")]
 pub mod web_edit;
+#[cfg(target_arch = "wasm32")]
+pub mod web_protocol;
 #[cfg(target_arch = "wasm32")]
 pub mod web_viewer;

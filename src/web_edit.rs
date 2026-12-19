@@ -123,12 +123,7 @@ pub fn translate(document: &mut Document, ids: &[String], delta: [f32; 2]) -> bo
 
 /// Sets an element's size from a resize drag: `origin` is its stored box when the
 /// drag began, `current` the world point now. Sizes floor at a visible minimum.
-pub fn resize_to(
-    document: &mut Document,
-    id: &str,
-    origin: [f32; 4],
-    current: [f32; 2],
-) -> bool {
+pub fn resize_to(document: &mut Document, id: &str, origin: [f32; 4], current: [f32; 2]) -> bool {
     let Some(e) = document.elements.iter_mut().find(|e| e.id == id) else {
         return false;
     };
@@ -254,7 +249,10 @@ pub fn new_freehand(world: &[[f32; 2]]) -> Element {
     let mut e = styled("freehand", origin[0], origin[1]);
     e.x = origin[0];
     e.y = origin[1];
-    e.points = world.iter().map(|p| [p[0] - origin[0], p[1] - origin[1]]).collect();
+    e.points = world
+        .iter()
+        .map(|p| [p[0] - origin[0], p[1] - origin[1]])
+        .collect();
     if let Some(max) = e.points.iter().fold(None::<[f32; 2]>, |acc, p| {
         Some(match acc {
             Some(a) => [a[0].max(p[0]), a[1].max(p[1])],
@@ -378,10 +376,20 @@ mod tests {
         assert_eq!([d.elements[0].x, d.elements[0].y], [15.0, -5.0]);
         assert_eq!([d.elements[1].x, d.elements[1].y], [200.0, 0.0]);
 
-        assert!(resize_to(&mut d, "a", [15.0, -5.0, 100.0, 60.0], [215.0, 95.0]));
+        assert!(resize_to(
+            &mut d,
+            "a",
+            [15.0, -5.0, 100.0, 60.0],
+            [215.0, 95.0]
+        ));
         assert_eq!([d.elements[0].w, d.elements[0].h], [300.0, 160.0]);
         // The size floors instead of inverting.
-        assert!(resize_to(&mut d, "a", [15.0, -5.0, 100.0, 60.0], [-500.0, -500.0]));
+        assert!(resize_to(
+            &mut d,
+            "a",
+            [15.0, -5.0, 100.0, 60.0],
+            [-500.0, -500.0]
+        ));
         assert_eq!([d.elements[0].w, d.elements[0].h], [8.0, 8.0]);
 
         let removed = delete_elements(&mut d, &["b".to_string(), "missing".to_string()]);
@@ -420,12 +428,19 @@ mod tests {
     fn bound_arrow_attaches_to_both_targets() {
         let d = doc(vec![rect("a", 0.0, 0.0), rect("b", 300.0, 0.0)]);
         let arrow = new_arrow(&d, "a", "b", [100.0, 30.0], [300.0, 30.0]).expect("arrow");
-        assert_eq!(arrow.bindings.as_ref().unwrap().start_id.as_deref(), Some("a"));
+        assert_eq!(
+            arrow.bindings.as_ref().unwrap().start_id.as_deref(),
+            Some("a")
+        );
         let mut with_arrow = d.clone();
         with_arrow.elements.push(arrow.clone());
         let index = crate::geometry::Index::new(&with_arrow);
         let strokes = crate::geometry::draw_paths(&index, &arrow);
-        let first = strokes.first().and_then(|s| s.first()).copied().expect("stroke");
+        let first = strokes
+            .first()
+            .and_then(|s| s.first())
+            .copied()
+            .expect("stroke");
         let last = strokes
             .first()
             .and_then(|s| s.last())
@@ -454,7 +469,9 @@ mod tests {
     fn created_shape_delta_applies_cleanly() {
         let before = doc(vec![rect("a", 0.0, 0.0)]);
         let mut after = before.clone();
-        after.elements.push(new_shape("rect", [300.0, 200.0], [440.0, 270.0]));
+        after
+            .elements
+            .push(new_shape("rect", [300.0, 200.0], [440.0, 270.0]));
         let delta = crate::web_protocol::WebSyncDelta::between(&before, &after);
         assert_eq!(delta.upserts.len(), 1);
         let applied = delta.apply(&before, true).expect("created shape applies");

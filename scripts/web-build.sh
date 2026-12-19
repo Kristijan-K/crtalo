@@ -40,5 +40,5 @@ fi
 
 # The generated page is replaced below; --no-html keeps Rune's script from writing one.
 "$rune_dir/scripts/web-build.sh" crtalo --out target/web --no-html "$@"
-cp web/index.html target/web/index.html
+cp web/index.html web/boot.js target/web/
 echo "Copied web/index.html -> target/web/index.html"

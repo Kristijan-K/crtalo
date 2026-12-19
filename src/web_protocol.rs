@@ -262,6 +262,9 @@ pub enum WebMsg {
         reason: String,
     },
     Presence {
+        /// Set on frames the service relays from another guest; absent on ours.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        peer_id: Option<String>,
         cursor: Option<[f32; 2]>,
         selected: Vec<String>,
     },
@@ -354,10 +357,25 @@ pub enum LiveStatus {
     /// No invitation: the local-file viewer.
     Local,
     Connecting,
-    Live { access: WebAccess },
-    Reconnecting { attempt: u32 },
-    Ended { reason: String },
-    Rejected { reason: String },
+    Live {
+        access: WebAccess,
+    },
+    Reconnecting {
+        attempt: u32,
+    },
+    Ended {
+        reason: String,
+    },
+    Rejected {
+        reason: String,
+    },
+}
+
+/// One peer's last presence frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RemotePresence {
+    pub cursor: Option<[f32; 2]>,
+    pub selected: Vec<String>,
 }
 
 /// The pure live-session client. Feed it frames and transport events; it returns the
@@ -375,6 +393,12 @@ pub struct LiveClient {
     /// Unacked edits survived a reconnect: resend explicitly or discard, never either silently.
     needs_reconciliation: bool,
     last_reject: Option<String>,
+    /// The op_id of the one submitted-but-unacked edit, if any. The service requires
+    /// `base_seq` to equal its current sequence, so edits transmit one at a time:
+    /// later edits queue behind the in-flight one and go out on its ack.
+    in_flight: Option<String>,
+    /// Latest presence per peer id, as relayed by the service.
+    peers: std::collections::BTreeMap<String, RemotePresence>,
     /// Asset names already requested and not yet received, in request order.
     wanted_assets: Vec<String>,
     /// Asset names the shell has registered into its image store.
@@ -404,6 +428,8 @@ impl LiveClient {
             pending: Vec::new(),
             needs_reconciliation: false,
             last_reject: None,
+            in_flight: None,
+            peers: std::collections::BTreeMap::new(),
             wanted_assets: Vec::new(),
             held_assets: BTreeSet::new(),
         }
@@ -521,6 +547,7 @@ impl LiveClient {
                 self.server_doc = Some(snapshot);
                 self.server_seq = seq;
                 self.status = LiveStatus::Live { access };
+                self.in_flight = None;
                 self.last_reject = None;
                 // Pending edits from before a reconnect are preserved, not resent:
                 // the user reconciles them explicitly against this snapshot.
@@ -534,6 +561,7 @@ impl LiveClient {
                 delta,
             } => {
                 if seq != self.server_seq + 1 {
+                    self.in_flight = None;
                     // A gap: the fold can no longer be trusted. The shell resyncs by
                     // rejoining for a full snapshot (see `needs_resync` callers).
                     self.status = LiveStatus::Reconnecting { attempt: 1 };
@@ -549,12 +577,20 @@ impl LiveClient {
                 if let Some(pos) = self.pending.iter().position(|p| p.op_id == op_id) {
                     self.pending.remove(pos);
                 }
-                self.asset_requests()
+                if self.in_flight.as_deref() == Some(op_id.as_str()) {
+                    self.in_flight = None;
+                }
+                let mut sends = self.asset_requests();
+                sends.extend(self.try_transmit());
+                sends
             }
             WebMsg::OpReject { op_id, reason } => {
                 self.pending.retain(|p| p.op_id != op_id);
+                if self.in_flight.as_deref() == Some(op_id.as_str()) {
+                    self.in_flight = None;
+                }
                 self.last_reject = Some(reason);
-                Vec::new()
+                self.try_transmit()
             }
             WebMsg::AccessChanged { access } => {
                 if self.is_live() {
@@ -562,6 +598,7 @@ impl LiveClient {
                     // dropped back to the server document, never silently kept.
                     if !access.can_edit() {
                         self.pending.clear();
+                        self.in_flight = None;
                         self.needs_reconciliation = false;
                     }
                     self.status = LiveStatus::Live { access };
@@ -570,44 +607,83 @@ impl LiveClient {
             }
             WebMsg::Ended { reason } => {
                 self.pending.clear();
+                self.in_flight = None;
                 self.needs_reconciliation = false;
                 self.status = LiveStatus::Ended { reason };
                 Vec::new()
             }
             WebMsg::Rejected { reason } => {
                 self.pending.clear();
+                self.in_flight = None;
                 self.needs_reconciliation = false;
                 self.status = LiveStatus::Rejected { reason };
                 Vec::new()
             }
-            // Frames a guest never receives, or presence noise: nothing to fold.
+            WebMsg::Presence {
+                peer_id,
+                cursor,
+                selected,
+            } => {
+                if let Some(peer) = peer_id {
+                    self.peers.insert(peer, RemotePresence { cursor, selected });
+                }
+                Vec::new()
+            }
+            // Frames a guest never receives: nothing to fold.
             WebMsg::Join { .. }
             | WebMsg::OpSubmit { .. }
-            | WebMsg::Presence { .. }
             | WebMsg::AssetGet { .. }
             | WebMsg::Asset { .. } => Vec::new(),
         }
     }
 
-    /// Queues one local edit (already applied by the caller to its working document)
-    /// and returns the OpSubmit text to send. `op_id` carries the caller's unique id.
+    /// Queues one local edit (already applied by the caller to its working document).
+    /// Returns the OpSubmit text to send when this edit is the one in flight; edits
+    /// behind an unacked op queue silently and transmit on its ack (the service
+    /// requires `base_seq` to equal its current sequence, so parallel submits with
+    /// guessed bases would be refused). `op_id` carries the caller's unique id.
     pub fn submit(&mut self, op_id: String, delta: WebSyncDelta) -> Option<String> {
         if !self.can_edit_document() || delta.is_empty() {
             return None;
         }
-        let base_seq = self.base_seq();
-        let text = WebMsg::OpSubmit {
-            op_id: op_id.clone(),
-            base_seq,
-            delta: delta.clone(),
-        }
-        .to_text();
         self.pending.push(PendingOp {
             op_id,
-            base_seq,
+            base_seq: self.server_seq,
             delta,
         });
-        Some(text)
+        self.try_transmit().pop()
+    }
+
+    /// Sends the head pending op if none is in flight, stamping it with the current
+    /// server sequence. Returns the texts to send (at most one).
+    fn try_transmit(&mut self) -> Vec<String> {
+        if self.in_flight.is_some() || !self.is_live() || self.needs_reconciliation {
+            return Vec::new();
+        }
+        let Some(op) = self.pending.first_mut() else {
+            return Vec::new();
+        };
+        op.base_seq = self.server_seq;
+        self.in_flight = Some(op.op_id.clone());
+        vec![
+            WebMsg::OpSubmit {
+                op_id: op.op_id.clone(),
+                base_seq: op.base_seq,
+                delta: op.delta.clone(),
+            }
+            .to_text(),
+        ]
+    }
+
+    /// Latest presence by peer id (peers that stopped sending stay until pruned by
+    /// the shell's clock; see `prune_peers`).
+    pub fn peers(&self) -> &std::collections::BTreeMap<String, RemotePresence> {
+        &self.peers
+    }
+
+    /// Drops peers whose ids are not in `fresh` (the shell's staleness set).
+    pub fn prune_peers(&mut self, fresh: &HashSet<String>) {
+        self.peers.retain(|id, _| fresh.contains(id));
     }
 
     /// Resends every preserved pending edit against the current server sequence, in
@@ -615,26 +691,15 @@ impl LiveClient {
     /// reconciliation; the edits keep their op_ids (the server dedupes by author+op).
     pub fn resend_pending(&mut self) -> Vec<String> {
         self.needs_reconciliation = false;
-        let mut seq = self.server_seq;
-        let mut texts = Vec::new();
-        for op in &mut self.pending {
-            op.base_seq = seq;
-            seq += 1;
-            texts.push(
-                WebMsg::OpSubmit {
-                    op_id: op.op_id.clone(),
-                    base_seq: op.base_seq,
-                    delta: op.delta.clone(),
-                }
-                .to_text(),
-            );
-        }
-        texts
+        self.in_flight = None;
+        // One at a time: each ack transmits the next at the then-current sequence.
+        self.try_transmit()
     }
 
     /// Drops every pending edit; the visible document falls back to the server state.
     pub fn discard_pending(&mut self) {
         self.pending.clear();
+        self.in_flight = None;
         self.needs_reconciliation = false;
     }
 
@@ -659,13 +724,12 @@ impl LiveClient {
                 }
             }
         }
-        wanted.retain(|name| !self.wanted_assets.contains(name) && !self.held_assets.contains(name));
+        wanted
+            .retain(|name| !self.wanted_assets.contains(name) && !self.held_assets.contains(name));
         self.wanted_assets.extend(wanted.iter().cloned());
         wanted
             .into_iter()
-            .map(|name| {
-                WebMsg::AssetGet { name: name.clone() }.to_text()
-            })
+            .map(|name| WebMsg::AssetGet { name: name.clone() }.to_text())
             .collect()
     }
 
@@ -676,7 +740,12 @@ impl LiveClient {
     }
 
     pub fn presence_text(cursor: Option<[f32; 2]>, selected: Vec<String>) -> String {
-        WebMsg::Presence { cursor, selected }.to_text()
+        WebMsg::Presence {
+            peer_id: None,
+            cursor,
+            selected,
+        }
+        .to_text()
     }
 }
 
@@ -752,7 +821,11 @@ mod tests {
         assert!(value["snapshot"]["elements"].is_array());
 
         // Unknown message types parse to None (ignored), known ones round-trip.
-        assert!(WebMsg::parse(r#"{"type":"SomethingElse","x":1}"#).unwrap().is_none());
+        assert!(
+            WebMsg::parse(r#"{"type":"SomethingElse","x":1}"#)
+                .unwrap()
+                .is_none()
+        );
         let parsed = WebMsg::parse(&text).unwrap().expect("known");
         assert!(matches!(parsed, WebMsg::Welcome { seq: 3, .. }));
 
@@ -802,7 +875,12 @@ mod tests {
         };
         let mut client = LiveClient::new(Some(inv), "Guest");
         assert_eq!(client.status, LiveStatus::Connecting);
-        assert!(client.join_text().expect("join") .contains("\"type\":\"Join\""));
+        assert!(
+            client
+                .join_text()
+                .expect("join")
+                .contains("\"type\":\"Join\"")
+        );
 
         let base = doc(vec![rect("a", 0.0, "A")]);
         client.on_message(welcome(1, WebAccess::CanEdit, base.clone()));
@@ -867,6 +945,53 @@ mod tests {
         assert_eq!(value["base_seq"], 9);
         assert_eq!(value["op_id"], "op-3");
         assert!(!client.needs_reconciliation());
+    }
+
+    #[test]
+    fn submits_serialize_one_in_flight_with_current_base() {
+        let inv = Invitation {
+            link: "lnk_1".to_string(),
+            secret: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string(),
+        };
+        let mut client = LiveClient::new(Some(inv), "Guest");
+        let base = doc(vec![rect("a", 0.0, "A")]);
+        client.on_message(welcome(5, WebAccess::CanEdit, base.clone()));
+        let mut e1 = base.clone();
+        e1.elements[0].x += 10.0;
+        let d1 = WebSyncDelta::between(&base, &e1);
+        let first = client
+            .submit("op-1".to_string(), d1.clone())
+            .expect("head transmits");
+        let v: serde_json::Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(v["base_seq"], 5);
+        // Second edit queues behind the unacked first.
+        let mut e2 = e1.clone();
+        e2.elements[0].x += 10.0;
+        let d2 = WebSyncDelta::between(&e1, &e2);
+        assert!(client.submit("op-2".to_string(), d2).is_none());
+        assert_eq!(client.pending_count(), 2);
+        // Acking the first transmits the second at the new sequence.
+        let sends = client.on_message(WebMsg::Commit {
+            seq: 6,
+            author_id: "peer-1".to_string(),
+            op_id: "op-1".to_string(),
+            delta: d1,
+        });
+        assert_eq!(sends.len(), 1);
+        let v: serde_json::Value = serde_json::from_str(&sends[0]).unwrap();
+        assert_eq!(v["op_id"], "op-2");
+        assert_eq!(v["base_seq"], 6);
+        // Presence from a peer is stored under its id; ours carries none.
+        client.on_message(WebMsg::Presence {
+            peer_id: Some("peer-9".to_string()),
+            cursor: Some([12.0, 34.0]),
+            selected: vec!["a".to_string()],
+        });
+        let peer = client.peers().get("peer-9").expect("peer stored");
+        assert_eq!(peer.cursor, Some([12.0, 34.0]));
+        assert_eq!(peer.selected, vec!["a".to_string()]);
+        let ours = LiveClient::presence_text(None, vec![]);
+        assert!(!ours.contains("peer_id"));
     }
 
     #[test]
