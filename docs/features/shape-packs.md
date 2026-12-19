@@ -1,0 +1,128 @@
+# Shape packs
+
+[Back to feature tour](../features.md)
+
+Crtalo ships with bundled **shape packs**: vector stencils for flowcharts, BPMN, C4 architecture
+and network and cloud diagrams. Every shape is drawn for Crtalo under the MIT licence, expands
+through the ordinary `shape` element, so the current hand and brush apply to its outline, and
+carries its own ports, label placement and default size. Drawings never depend on a pack being
+installed: a placed shape saves its outline, ports and style in the drawing.
+
+This page covers the bundled packs, the pack file format and the `crtalo pack` command line. The
+interactive Shapes panel and the `canvas.stencils` script functions are documented with those
+packages.
+
+## Bundled packs
+
+| Pack | Shapes | What is in it |
+|---|---|---|
+| **Flowchart** (`flowchart`) | 28 | Process, alternate process, decision, terminator, data, manual input, manual operation, preparation, delay, display, card, document, multi-document, predefined process, internal storage, database, direct data (drum), stored data, punched tape, off-page and on-page connectors, merge, extract, sort, collate, summing junction, or, comment. |
+| **BPMN 2.0** (`bpmn`) | 60 | Start, intermediate catch, intermediate throw, end and boundary events with the BPMN markers (message, timer, error, escalation, signal, conditional, link, compensation, terminate; generated combinations), task and its seven type markers (user, service, script, manual, send, receive, business rule), collapsed sub-process, call activity, transaction, the five gateways (exclusive, parallel, inclusive, event-based, complex), data object, data input/output, data store, group and text annotation. |
+| **C4 model** (`c4`) | 9 | Person, external person, software system, external system, container, container database, container queue, component and dashed boundary, with C4 colour tokens and label boxes laid out for *Name / [Technology] / Description*. |
+| **Network** (`network`) | 26 | Line-icon devices and infrastructure: server, rack, desktop, laptop, phone, tablet, printer, router, switch, firewall, load balancer, wireless access point, cloud, internet globe, database, storage, users, user, lock, key, mail, API, browser window, terminal, container and virtual machine. |
+| **Cloud (generic)** (`cloud`) | 22 | Vendor-neutral cloud architecture: compute, function, container service, Kubernetes cluster, queue, topic/stream, object bucket, block storage, CDN, DNS, API gateway, cache, SQL database, NoSQL database, data warehouse, identity, secrets, monitoring, logs, VPC/network boundary, region boundary and zone boundary. |
+
+Each shape has a category, search keywords, a default size in world units, a label position
+(`inside`, `below`, `above`, `right` or `none`) and ports. Most use the four midpoint ports
+`n`, `e`, `s`, `w`; shapes with slanted edges carry ports on their real outline. Icons keep their
+aspect ratio; boxes and frames stretch.
+
+### C4 colours
+
+The C4 pack defines tokens that its styles reference:
+
+| Token | Value | Used for |
+|---|---|---|
+| `$c4-person` / `$c4-person-fill` | `#08427b` / `#dbe7f3` | Person border and fill |
+| `$c4-external` / `$c4-external-fill` | `#686868` / `#ececec` | External person and system |
+| `$c4-system` / `$c4-system-fill` | `#1168bd` / `#dbeafe` | Software system |
+| `$c4-container` / `$c4-container-fill` | `#438dd5` / `#e0f2fe` | Containers |
+| `$c4-component` / `$c4-component-fill` | `#85bbf0` / `#eff6ff` | Component |
+| `$c4-boundary` / `$c4-boundary-fill` | `#6b7280` / `#f8fafc` | Boundary frame |
+
+External people and external systems have dashed outlines. Queue and database containers use
+their own shapes (a pill and a cylinder) so they read differently from a plain container.
+
+## Pack file format
+
+A pack is one JSON file (`*.crtalo-pack.json`) with `"format": "crtalo-pack/1"`. It carries an
+`id`, `name`, `version`, `license` (name, optional URL and attribution), `description`,
+`categories`, optional `tokens`, optional inline `components`, and `shapes`.
+
+A path shape has:
+
+- `parts`: unit-box path strings (`d` in `0..1`, with a small overshoot allowed; commands
+  `M L H V C Q Z`). Paint is `outline` (filled with the fill and stroked; at most one, first),
+  `stroke` (stroked only), `ink` (filled with the stroke colour), or `fill` (filled with the fill
+  colour). A part can set `dash` (`dashed`/`dotted`), `width` (multiplier) and `fill_rule`
+  (`nonzero`/`evenodd`).
+- `size` in world units, `keep_aspect`, `label` (`at` and fractional `box` for inside labels) and
+  `ports` (`"box"`, `"none"`, or a list of `{name, at}` fractions).
+- optional `style` colours (`#rrggbb`, `paper`, `ink`, `auto` or a `$token` from the pack's
+  `tokens`) and `stroke_width`.
+
+Icon shapes carry an inline `svg` (no scripts or external references) instead of `parts`, and
+component shapes refer to the inline `crtalo-components` library. Validation is strict: failures
+list every problem and a pack that fails is never partially loaded. Limits are 32 MiB per file,
+5,000 shapes, 64 parts and 200,000 path characters per shape, 512 KiB per SVG and 64 ports per
+shape.
+
+## Command line
+
+```bash
+crtalo pack validate flow.crtalo-pack.json
+crtalo pack install flow.crtalo-pack.json
+crtalo pack list [--json]
+crtalo pack remove flow
+
+crtalo pack build --svg-dir ./icons --id my-icons --name "My icons" \
+  --license "Vendor licence" --attribution "Vendor name" \
+  --categories-from dirs --keywords-from filename -o my-icons.crtalo-pack.json
+```
+
+`validate` checks a pack and reports warnings; `install` copies a valid pack into your data
+folder (`<data>/packs/<id>/pack.json`); `remove` deletes a user pack (bundled packs cannot be
+removed); `list` shows each pack, whether it is enabled, and broken user packs with their reason.
+A user pack cannot reuse a bundled pack id — rename its id.
+
+`pack build` makes an icon pack from a local folder of SVGs. Names and keywords come from the
+file name (`Arch_Amazon-EC2_64.svg` becomes "Amazon EC2" with keywords `amazon` and `ec2`),
+categories come from sub-folders with `--categories-from dirs` (or `prefix` for a file-name
+prefix), size is scaled to 64 on the long side, and ports default to `box`. SVGs that fail the
+image checks are listed and skipped. It reads only the folder you give it and never downloads
+anything.
+
+### Building an icon pack from a vendor download
+
+If you prefer a vendor's official icon artwork in your own diagrams, download it yourself from
+the vendor's icon page — for example the AWS Architecture Icons, Microsoft Azure Architecture
+Icons, Google Cloud architecture icons, or the Kubernetes community icons — unzip it into a local
+folder, then run `crtalo pack build` over that folder and `crtalo pack install` the result. Each
+vendor publishes its own licence for its artwork: read it and include the required attribution in
+`--license` / `--attribution`, and follow the vendor's terms. Crtalo does not download, bundle or
+fetch vendor artwork; the bundled packs are Crtalo's own drawings.
+
+## Generator and review sheets
+
+The bundled packs are maintained as source rather than hand-edited JSON:
+
+- `assets/packs/src/packlib.py` provides the unit-box path helpers (rectangles, ellipses, arcs,
+  dashed frames), ports, labels and styles.
+- `assets/packs/src/flowchart.py`, `bpmn.py`, `c4.py`, `network.py` and `cloud.py` describe the
+  shapes. The BPMN event combinations (start, intermediate catch/throw, end and boundary events
+  with markers) are generated from the tables in `bpmn.py`.
+- `python3 assets/packs/src/generate.py` writes `assets/packs/<id>.crtalo-pack.json` for all five
+  packs; `--only bpmn` builds one, and `--check` verifies the checked-in JSON is current.
+
+Pack tests check that every bundled shape validates, carries ports unless it declares `none`, has
+its inside label box within its outline, and renders a non-blank tile in each offered hand
+(clean, careful, sketch and loose). One labelled review sheet per pack lives in
+`tests/golden/packs/`; regenerate them after an intended change and review the pictures before
+committing:
+
+```bash
+CRTALO_UPDATE_GOLDENS=1 cargo test --locked --test pack_goldens -- --ignored
+cargo test --locked --test pack_goldens
+```
+
+Packs and `pack build` are local only: Crtalo makes no network requests for them.

@@ -397,6 +397,12 @@ fn ink_key_parts(
         // points need them in the key.
         size.map(f32::to_bits).hash(&mut key);
         origin.map(f32::to_bits).hash(&mut key);
+    } else if !unit_flag {
+        // A zoom-free stroke expanded inside a source element (a shape part) is built in its
+        // parent's wrapper, where the local zoom, size and origin place its points.
+        local_zoom.to_bits().hash(&mut key);
+        size.map(f32::to_bits).hash(&mut key);
+        origin.map(f32::to_bits).hash(&mut key);
     }
     if e.hand == Some(Hand::Mine) {
         super::hand_bits(mine, &mut key);

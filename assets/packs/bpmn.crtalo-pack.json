@@ -1,0 +1,3626 @@
+{
+  "format": "crtalo-pack/1",
+  "id": "bpmn",
+  "name": "BPMN 2.0",
+  "version": "1.0.0",
+  "license": {
+    "name": "MIT",
+    "url": "https://opensource.org/licenses/MIT",
+    "attribution": "Crtalo authors"
+  },
+  "description": "Events with markers, tasks with type markers, sub-processes, call activities, transactions, gateways, data objects and artifacts.",
+  "categories": [
+    {
+      "id": "events",
+      "name": "Events"
+    },
+    {
+      "id": "activities",
+      "name": "Activities"
+    },
+    {
+      "id": "gateways",
+      "name": "Gateways"
+    },
+    {
+      "id": "data",
+      "name": "Data"
+    },
+    {
+      "id": "artifacts",
+      "name": "Artifacts"
+    }
+  ],
+  "tokens": {},
+  "shapes": [
+    {
+      "id": "start",
+      "name": "Start event",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "start"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "start-message",
+      "name": "Start event: message",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "start",
+        "message",
+        "envelope",
+        "mail"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.32 0.39 L0.68 0.39 L0.68 0.61 L0.32 0.61 Z",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.32 0.39 L0.5 0.53 L0.68 0.39",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "start-timer",
+      "name": "Start event: timer",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "start",
+        "timer",
+        "clock",
+        "time",
+        "deadline"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.67 0.5 C0.67 0.5939 0.5939 0.67 0.5 0.67 C0.4061 0.67 0.33 0.5939 0.33 0.5 C0.33 0.4061 0.4061 0.33 0.5 0.33 C0.5939 0.33 0.67 0.4061 0.67 0.5 Z",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.5 0.5 L0.5 0.36",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.5 0.5 L0.62 0.56",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "start-error",
+      "name": "Start event: error",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "start",
+        "error"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.56 0.3 L0.38 0.51 L0.48 0.51 L0.43 0.7 L0.63 0.47 L0.53 0.47 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "start-escalation",
+      "name": "Start event: escalation",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "start",
+        "escalation"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.5 0.31 L0.67 0.52 L0.56 0.52 L0.56 0.68 L0.44 0.68 L0.44 0.52 L0.33 0.52 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "start-signal",
+      "name": "Start event: signal",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "start",
+        "signal",
+        "broadcast",
+        "triangle"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.5 0.32 L0.68 0.65 L0.32 0.65 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "start-conditional",
+      "name": "Start event: conditional",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "start",
+        "conditional"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.36 0.34 L0.64 0.34 L0.64 0.66 L0.36 0.66 Z",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.4 0.43 L0.6 0.43",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.4 0.5 L0.6 0.5",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.4 0.57 L0.55 0.57",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "start-link",
+      "name": "Start event: link",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "start",
+        "link",
+        "jump",
+        "goto"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.32 0.5 L0.64 0.5 L0.55 0.41 L0.64 0.5 L0.55 0.59",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "start-compensation",
+      "name": "Start event: compensation",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "start",
+        "compensation",
+        "undo",
+        "rewind"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.5 0.36 L0.36 0.5 L0.5 0.64",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.68 0.36 L0.54 0.5 L0.68 0.64",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "catch-message",
+      "name": "Intermediate catch event: message",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "catch",
+        "catching",
+        "message",
+        "envelope",
+        "mail"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.32 0.39 L0.68 0.39 L0.68 0.61 L0.32 0.61 Z",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.32 0.39 L0.5 0.53 L0.68 0.39",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "catch-timer",
+      "name": "Intermediate catch event: timer",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "catch",
+        "catching",
+        "timer",
+        "clock",
+        "time",
+        "deadline"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.67 0.5 C0.67 0.5939 0.5939 0.67 0.5 0.67 C0.4061 0.67 0.33 0.5939 0.33 0.5 C0.33 0.4061 0.4061 0.33 0.5 0.33 C0.5939 0.33 0.67 0.4061 0.67 0.5 Z",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.5 0.5 L0.5 0.36",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.5 0.5 L0.62 0.56",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "catch-error",
+      "name": "Intermediate catch event: error",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "catch",
+        "catching",
+        "error"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.56 0.3 L0.38 0.51 L0.48 0.51 L0.43 0.7 L0.63 0.47 L0.53 0.47 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "catch-escalation",
+      "name": "Intermediate catch event: escalation",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "catch",
+        "catching",
+        "escalation"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.5 0.31 L0.67 0.52 L0.56 0.52 L0.56 0.68 L0.44 0.68 L0.44 0.52 L0.33 0.52 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "catch-signal",
+      "name": "Intermediate catch event: signal",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "catch",
+        "catching",
+        "signal",
+        "broadcast",
+        "triangle"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.5 0.32 L0.68 0.65 L0.32 0.65 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "catch-conditional",
+      "name": "Intermediate catch event: conditional",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "catch",
+        "catching",
+        "conditional"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.36 0.34 L0.64 0.34 L0.64 0.66 L0.36 0.66 Z",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.4 0.43 L0.6 0.43",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.4 0.5 L0.6 0.5",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.4 0.57 L0.55 0.57",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "catch-link",
+      "name": "Intermediate catch event: link",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "catch",
+        "catching",
+        "link",
+        "jump",
+        "goto"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.32 0.5 L0.64 0.5 L0.55 0.41 L0.64 0.5 L0.55 0.59",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "catch-compensation",
+      "name": "Intermediate catch event: compensation",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "catch",
+        "catching",
+        "compensation",
+        "undo",
+        "rewind"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.5 0.36 L0.36 0.5 L0.5 0.64",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.68 0.36 L0.54 0.5 L0.68 0.64",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "throw",
+      "name": "Intermediate throw event",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "throw",
+        "throwing"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "throw-message",
+      "name": "Intermediate throw event: message",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "throw",
+        "throwing",
+        "message",
+        "envelope",
+        "mail"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.32 0.39 L0.68 0.39 L0.68 0.61 L0.32 0.61 Z",
+          "paint": "ink"
+        },
+        {
+          "d": "M0.32 0.39 L0.68 0.39 L0.5 0.53 Z",
+          "paint": "fill"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "throw-escalation",
+      "name": "Intermediate throw event: escalation",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "throw",
+        "throwing",
+        "escalation"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.5 0.31 L0.67 0.52 L0.56 0.52 L0.56 0.68 L0.44 0.68 L0.44 0.52 L0.33 0.52 Z",
+          "paint": "ink"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "throw-signal",
+      "name": "Intermediate throw event: signal",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "throw",
+        "throwing",
+        "signal",
+        "broadcast",
+        "triangle"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.5 0.32 L0.68 0.65 L0.32 0.65 Z",
+          "paint": "ink"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "throw-link",
+      "name": "Intermediate throw event: link",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "throw",
+        "throwing",
+        "link",
+        "jump",
+        "goto"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.31 0.44 L0.52 0.44 L0.52 0.36 L0.7 0.5 L0.52 0.64 L0.52 0.56 L0.31 0.56 Z",
+          "paint": "ink"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "throw-compensation",
+      "name": "Intermediate throw event: compensation",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "intermediate",
+        "throw",
+        "throwing",
+        "compensation",
+        "undo",
+        "rewind"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.52 0.34 L0.34 0.5 L0.52 0.66 Z",
+          "paint": "ink"
+        },
+        {
+          "d": "M0.7 0.34 L0.52 0.5 L0.7 0.66 Z",
+          "paint": "ink"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "end",
+      "name": "End event",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "end",
+        "finish"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z",
+          "width": 1.8
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "end-message",
+      "name": "End event: message",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "end",
+        "finish",
+        "message",
+        "envelope",
+        "mail"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z",
+          "width": 1.8
+        },
+        {
+          "d": "M0.32 0.39 L0.68 0.39 L0.68 0.61 L0.32 0.61 Z",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.32 0.39 L0.5 0.53 L0.68 0.39",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "end-error",
+      "name": "End event: error",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "end",
+        "finish",
+        "error"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z",
+          "width": 1.8
+        },
+        {
+          "d": "M0.56 0.3 L0.38 0.51 L0.48 0.51 L0.43 0.7 L0.63 0.47 L0.53 0.47 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "end-escalation",
+      "name": "End event: escalation",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "end",
+        "finish",
+        "escalation"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z",
+          "width": 1.8
+        },
+        {
+          "d": "M0.5 0.31 L0.67 0.52 L0.56 0.52 L0.56 0.68 L0.44 0.68 L0.44 0.52 L0.33 0.52 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "end-signal",
+      "name": "End event: signal",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "end",
+        "finish",
+        "signal",
+        "broadcast",
+        "triangle"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z",
+          "width": 1.8
+        },
+        {
+          "d": "M0.5 0.32 L0.68 0.65 L0.32 0.65 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "end-terminate",
+      "name": "End event: terminate",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "end",
+        "finish",
+        "terminate",
+        "stop",
+        "filled"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z",
+          "width": 1.8
+        },
+        {
+          "d": "M0.77 0.5 C0.77 0.6491 0.6491 0.77 0.5 0.77 C0.3509 0.77 0.23 0.6491 0.23 0.5 C0.23 0.3509 0.3509 0.23 0.5 0.23 C0.6491 0.23 0.77 0.3509 0.77 0.5 Z",
+          "paint": "ink"
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "end-compensation",
+      "name": "End event: compensation",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "end",
+        "finish",
+        "compensation",
+        "undo",
+        "rewind"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z",
+          "width": 1.8
+        },
+        {
+          "d": "M0.5 0.36 L0.36 0.5 L0.5 0.64",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.68 0.36 L0.54 0.5 L0.68 0.64",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "boundary",
+      "name": "Boundary event",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "boundary",
+        "interrupting"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "boundary-message",
+      "name": "Boundary event: message",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "boundary",
+        "interrupting",
+        "message",
+        "envelope",
+        "mail"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.32 0.39 L0.68 0.39 L0.68 0.61 L0.32 0.61 Z",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.32 0.39 L0.5 0.53 L0.68 0.39",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "boundary-timer",
+      "name": "Boundary event: timer",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "boundary",
+        "interrupting",
+        "timer",
+        "clock",
+        "time",
+        "deadline"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.67 0.5 C0.67 0.5939 0.5939 0.67 0.5 0.67 C0.4061 0.67 0.33 0.5939 0.33 0.5 C0.33 0.4061 0.4061 0.33 0.5 0.33 C0.5939 0.33 0.67 0.4061 0.67 0.5 Z",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.5 0.5 L0.5 0.36",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.5 0.5 L0.62 0.56",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "boundary-error",
+      "name": "Boundary event: error",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "boundary",
+        "interrupting",
+        "error"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.56 0.3 L0.38 0.51 L0.48 0.51 L0.43 0.7 L0.63 0.47 L0.53 0.47 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "boundary-escalation",
+      "name": "Boundary event: escalation",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "boundary",
+        "interrupting",
+        "escalation"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.5 0.31 L0.67 0.52 L0.56 0.52 L0.56 0.68 L0.44 0.68 L0.44 0.52 L0.33 0.52 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "boundary-signal",
+      "name": "Boundary event: signal",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "boundary",
+        "interrupting",
+        "signal",
+        "broadcast",
+        "triangle"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.5 0.32 L0.68 0.65 L0.32 0.65 Z",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "boundary-conditional",
+      "name": "Boundary event: conditional",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "boundary",
+        "interrupting",
+        "conditional"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.36 0.34 L0.64 0.34 L0.64 0.66 L0.36 0.66 Z",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.4 0.43 L0.6 0.43",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.4 0.5 L0.6 0.5",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.4 0.57 L0.55 0.57",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "boundary-compensation",
+      "name": "Boundary event: compensation",
+      "category": "events",
+      "keywords": [
+        "bpmn",
+        "event",
+        "boundary",
+        "interrupting",
+        "compensation",
+        "undo",
+        "rewind"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.93 0.5 C0.93 0.7375 0.7375 0.93 0.5 0.93 C0.2625 0.93 0.07 0.7375 0.07 0.5 C0.07 0.2625 0.2625 0.07 0.5 0.07 C0.7375 0.07 0.93 0.2625 0.93 0.5 Z"
+        },
+        {
+          "d": "M0.84 0.5 C0.84 0.6878 0.6878 0.84 0.5 0.84 C0.3122 0.84 0.16 0.6878 0.16 0.5 C0.16 0.3122 0.3122 0.16 0.5 0.16 C0.6878 0.16 0.84 0.3122 0.84 0.5 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.5 0.36 L0.36 0.5 L0.5 0.64",
+          "paint": "stroke",
+          "width": 1.25
+        },
+        {
+          "d": "M0.68 0.36 L0.54 0.5 L0.68 0.64",
+          "paint": "stroke",
+          "width": 1.25
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.07
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.93,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.93
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.07,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "task",
+      "name": "Task",
+      "category": "activities",
+      "keywords": [
+        "task",
+        "activity",
+        "step",
+        "process",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        82
+      ],
+      "parts": [
+        {
+          "d": "M0.1 0 L0.9 0 C0.9552 0 1 0.0448 1 0.1 L1 0.9 C1 0.9552 0.9552 1 0.9 1 L0.1 1 C0.0448 1 0 0.9552 0 0.9 L0 0.1 C0 0.0448 0.0448 0 0.1 0 Z"
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.12,
+          0.84,
+          0.76
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "task-user",
+      "name": "User task",
+      "category": "activities",
+      "keywords": [
+        "user",
+        "human",
+        "manual",
+        "task",
+        "approval",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        82
+      ],
+      "parts": [
+        {
+          "d": "M0.1 0 L0.9 0 C0.9552 0 1 0.0448 1 0.1 L1 0.9 C1 0.9552 0.9552 1 0.9 1 L0.1 1 C0.0448 1 0 0.9552 0 0.9 L0 0.1 C0 0.0448 0.0448 0 0.1 0 Z"
+        },
+        {
+          "d": "M0.225 0.2 C0.225 0.2304 0.2004 0.255 0.17 0.255 C0.1396 0.255 0.115 0.2304 0.115 0.2 C0.115 0.1696 0.1396 0.145 0.17 0.145 C0.2004 0.145 0.225 0.1696 0.225 0.2 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.09 0.34 C0.09 0.26 0.25 0.26 0.25 0.34",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.3171,
+          0.84,
+          0.5854
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "task-service",
+      "name": "Service task",
+      "category": "activities",
+      "keywords": [
+        "service",
+        "automated",
+        "system",
+        "gear",
+        "task",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        82
+      ],
+      "parts": [
+        {
+          "d": "M0.1 0 L0.9 0 C0.9552 0 1 0.0448 1 0.1 L1 0.9 C1 0.9552 0.9552 1 0.9 1 L0.1 1 C0.0448 1 0 0.9552 0 0.9 L0 0.1 C0 0.0448 0.0448 0 0.1 0 Z"
+        },
+        {
+          "d": "M0.23 0.2 C0.23 0.2331 0.2031 0.26 0.17 0.26 C0.1369 0.26 0.11 0.2331 0.11 0.2 C0.11 0.1669 0.1369 0.14 0.17 0.14 C0.2031 0.14 0.23 0.1669 0.23 0.2 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.245 0.2 L0.275 0.2",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.223 0.253 L0.2442 0.2742",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.17 0.275 L0.17 0.305",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.117 0.253 L0.0958 0.2742",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.095 0.2 L0.065 0.2",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.117 0.147 L0.0958 0.1258",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.17 0.125 L0.17 0.095",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.223 0.147 L0.2442 0.1258",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.3171,
+          0.84,
+          0.5854
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "task-script",
+      "name": "Script task",
+      "category": "activities",
+      "keywords": [
+        "script",
+        "automated",
+        "code",
+        "task",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        82
+      ],
+      "parts": [
+        {
+          "d": "M0.1 0 L0.9 0 C0.9552 0 1 0.0448 1 0.1 L1 0.9 C1 0.9552 0.9552 1 0.9 1 L0.1 1 C0.0448 1 0 0.9552 0 0.9 L0 0.1 C0 0.0448 0.0448 0 0.1 0 Z"
+        },
+        {
+          "d": "M0.1 0.12 L0.21 0.12 L0.25 0.16 L0.25 0.3 L0.1 0.3",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.21 0.12 L0.21 0.16 L0.25 0.16",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.13 0.21 L0.22 0.21",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.13 0.26 L0.22 0.26",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.3171,
+          0.84,
+          0.5854
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "task-manual",
+      "name": "Manual task",
+      "category": "activities",
+      "keywords": [
+        "manual",
+        "hand",
+        "offline",
+        "task",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        82
+      ],
+      "parts": [
+        {
+          "d": "M0.1 0 L0.9 0 C0.9552 0 1 0.0448 1 0.1 L1 0.9 C1 0.9552 0.9552 1 0.9 1 L0.1 1 C0.0448 1 0 0.9552 0 0.9 L0 0.1 C0 0.0448 0.0448 0 0.1 0 Z"
+        },
+        {
+          "d": "M0.09 0.31 L0.09 0.21 C0.09 0.18 0.13 0.18 0.13 0.21 L0.13 0.14 C0.13 0.11 0.17 0.11 0.17 0.14 L0.17 0.12 C0.17 0.09 0.21 0.09 0.21 0.12 L0.21 0.15 C0.21 0.12 0.25 0.12 0.25 0.15 L0.25 0.25 C0.25 0.31 0.22 0.34 0.17 0.34 C0.13 0.34 0.11 0.33 0.09 0.31 Z",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.3171,
+          0.84,
+          0.5854
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "task-send",
+      "name": "Send task",
+      "category": "activities",
+      "keywords": [
+        "send",
+        "message",
+        "envelope",
+        "task",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        82
+      ],
+      "parts": [
+        {
+          "d": "M0.1 0 L0.9 0 C0.9552 0 1 0.0448 1 0.1 L1 0.9 C1 0.9552 0.9552 1 0.9 1 L0.1 1 C0.0448 1 0 0.9552 0 0.9 L0 0.1 C0 0.0448 0.0448 0 0.1 0 Z"
+        },
+        {
+          "d": "M0.08 0.13 L0.26 0.13 L0.17 0.22 Z",
+          "paint": "ink"
+        },
+        {
+          "d": "M0.08 0.13 L0.26 0.13 L0.26 0.29 L0.08 0.29 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.08 0.29 L0.15 0.23 L0.26 0.29",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.3171,
+          0.84,
+          0.5854
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "task-receive",
+      "name": "Receive task",
+      "category": "activities",
+      "keywords": [
+        "receive",
+        "message",
+        "envelope",
+        "task",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        82
+      ],
+      "parts": [
+        {
+          "d": "M0.1 0 L0.9 0 C0.9552 0 1 0.0448 1 0.1 L1 0.9 C1 0.9552 0.9552 1 0.9 1 L0.1 1 C0.0448 1 0 0.9552 0 0.9 L0 0.1 C0 0.0448 0.0448 0 0.1 0 Z"
+        },
+        {
+          "d": "M0.08 0.19 L0.17 0.12 L0.26 0.19",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.08 0.19 L0.26 0.19 L0.26 0.31 L0.08 0.31 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.08 0.19 L0.17 0.25",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.26 0.19 L0.17 0.25",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.3171,
+          0.84,
+          0.5854
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "task-business-rule",
+      "name": "Business rule task",
+      "category": "activities",
+      "keywords": [
+        "business rule",
+        "rule",
+        "decision table",
+        "dmn",
+        "task",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        82
+      ],
+      "parts": [
+        {
+          "d": "M0.1 0 L0.9 0 C0.9552 0 1 0.0448 1 0.1 L1 0.9 C1 0.9552 0.9552 1 0.9 1 L0.1 1 C0.0448 1 0 0.9552 0 0.9 L0 0.1 C0 0.0448 0.0448 0 0.1 0 Z"
+        },
+        {
+          "d": "M0.08 0.12 L0.26 0.12 L0.26 0.29 L0.08 0.29 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.08 0.18 L0.26 0.18",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.17 0.18 L0.17 0.29",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.3171,
+          0.84,
+          0.5854
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "sub-process",
+      "name": "Sub-process (collapsed)",
+      "category": "activities",
+      "keywords": [
+        "subprocess",
+        "collapsed",
+        "plus",
+        "activity",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        82
+      ],
+      "parts": [
+        {
+          "d": "M0.1 0 L0.9 0 C0.9552 0 1 0.0448 1 0.1 L1 0.9 C1 0.9552 0.9552 1 0.9 1 L0.1 1 C0.0448 1 0 0.9552 0 0.9 L0 0.1 C0 0.0448 0.0448 0 0.1 0 Z"
+        },
+        {
+          "d": "M0.44 0.63 L0.56 0.63 C0.571 0.63 0.58 0.639 0.58 0.65 L0.58 0.77 C0.58 0.781 0.571 0.79 0.56 0.79 L0.44 0.79 C0.429 0.79 0.42 0.781 0.42 0.77 L0.42 0.65 C0.42 0.639 0.429 0.63 0.44 0.63 Z",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.5 0.66 L0.5 0.76",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.45 0.71 L0.55 0.71",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.08,
+          0.12,
+          0.84,
+          0.44
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "call-activity",
+      "name": "Call activity",
+      "category": "activities",
+      "keywords": [
+        "call",
+        "reusable",
+        "thick",
+        "activity",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        82
+      ],
+      "parts": [
+        {
+          "d": "M0.1 0 L0.9 0 C0.9552 0 1 0.0448 1 0.1 L1 0.9 C1 0.9552 0.9552 1 0.9 1 L0.1 1 C0.0448 1 0 0.9552 0 0.9 L0 0.1 C0 0.0448 0.0448 0 0.1 0 Z",
+          "width": 2
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.12,
+          0.2,
+          0.76,
+          0.6
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "transaction",
+      "name": "Transaction",
+      "category": "activities",
+      "keywords": [
+        "transaction",
+        "double border",
+        "compensation",
+        "activity",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        150,
+        82
+      ],
+      "parts": [
+        {
+          "d": "M0.08 0 L0.92 0 C0.9642 0 1 0.0358 1 0.08 L1 0.92 C1 0.9642 0.9642 1 0.92 1 L0.08 1 C0.0358 1 0 0.9642 0 0.92 L0 0.08 C0 0.0358 0.0358 0 0.08 0 Z"
+        },
+        {
+          "d": "M0.12 0.07 L0.88 0.07 C0.9076 0.07 0.93 0.0924 0.93 0.12 L0.93 0.88 C0.93 0.9076 0.9076 0.93 0.88 0.93 L0.12 0.93 C0.0924 0.93 0.07 0.9076 0.07 0.88 L0.07 0.12 C0.07 0.0924 0.0924 0.07 0.12 0.07 Z",
+          "paint": "stroke"
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.14,
+          0.2,
+          0.72,
+          0.6
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "gateway-exclusive",
+      "name": "Exclusive gateway",
+      "category": "gateways",
+      "keywords": [
+        "bpmn",
+        "xor",
+        "decision",
+        "choice",
+        "gateway",
+        "branch"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5 0 L1 0.5 L0.5 1 L0 0.5 Z"
+        },
+        {
+          "d": "M0.35 0.35 L0.65 0.65",
+          "paint": "stroke",
+          "width": 1.4
+        },
+        {
+          "d": "M0.65 0.35 L0.35 0.65",
+          "paint": "stroke",
+          "width": 1.4
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": "box"
+    },
+    {
+      "id": "gateway-parallel",
+      "name": "Parallel gateway",
+      "category": "gateways",
+      "keywords": [
+        "bpmn",
+        "and",
+        "fork",
+        "join",
+        "parallel",
+        "gateway"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5 0 L1 0.5 L0.5 1 L0 0.5 Z"
+        },
+        {
+          "d": "M0.5 0.3 L0.5 0.7",
+          "paint": "stroke",
+          "width": 1.4
+        },
+        {
+          "d": "M0.3 0.5 L0.7 0.5",
+          "paint": "stroke",
+          "width": 1.4
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": "box"
+    },
+    {
+      "id": "gateway-inclusive",
+      "name": "Inclusive gateway",
+      "category": "gateways",
+      "keywords": [
+        "bpmn",
+        "or",
+        "inclusive",
+        "gateway",
+        "branch"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5 0 L1 0.5 L0.5 1 L0 0.5 Z"
+        },
+        {
+          "d": "M0.66 0.5 C0.66 0.5884 0.5884 0.66 0.5 0.66 C0.4116 0.66 0.34 0.5884 0.34 0.5 C0.34 0.4116 0.4116 0.34 0.5 0.34 C0.5884 0.34 0.66 0.4116 0.66 0.5 Z",
+          "paint": "stroke",
+          "width": 1.4
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": "box"
+    },
+    {
+      "id": "gateway-event",
+      "name": "Event-based gateway",
+      "category": "gateways",
+      "keywords": [
+        "bpmn",
+        "event",
+        "race",
+        "event-based",
+        "gateway"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5 0 L1 0.5 L0.5 1 L0 0.5 Z"
+        },
+        {
+          "d": "M0.65 0.5 C0.65 0.5828 0.5828 0.65 0.5 0.65 C0.4172 0.65 0.35 0.5828 0.35 0.5 C0.35 0.4172 0.4172 0.35 0.5 0.35 C0.5828 0.35 0.65 0.4172 0.65 0.5 Z",
+          "paint": "stroke",
+          "width": 1.3
+        },
+        {
+          "d": "M0.59 0.5 C0.59 0.5497 0.5497 0.59 0.5 0.59 C0.4503 0.59 0.41 0.5497 0.41 0.5 C0.41 0.4503 0.4503 0.41 0.5 0.41 C0.5497 0.41 0.59 0.4503 0.59 0.5 Z",
+          "paint": "stroke",
+          "width": 1.1
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": "box"
+    },
+    {
+      "id": "gateway-complex",
+      "name": "Complex gateway",
+      "category": "gateways",
+      "keywords": [
+        "bpmn",
+        "complex",
+        "star",
+        "gateway",
+        "branch"
+      ],
+      "type": "path",
+      "size": [
+        50,
+        50
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.5 0 L1 0.5 L0.5 1 L0 0.5 Z"
+        },
+        {
+          "d": "M0.34 0.5 L0.66 0.5",
+          "paint": "stroke",
+          "width": 1.3
+        },
+        {
+          "d": "M0.5 0.34 L0.5 0.66",
+          "paint": "stroke",
+          "width": 1.3
+        },
+        {
+          "d": "M0.385 0.385 L0.615 0.615",
+          "paint": "stroke",
+          "width": 1.3
+        },
+        {
+          "d": "M0.615 0.385 L0.385 0.615",
+          "paint": "stroke",
+          "width": 1.3
+        }
+      ],
+      "label": {
+        "at": "below"
+      },
+      "ports": "box"
+    },
+    {
+      "id": "data-object",
+      "name": "Data object",
+      "category": "data",
+      "keywords": [
+        "data",
+        "document",
+        "artifact",
+        "page",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        70,
+        90
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.14 0.08 L0.66 0.08 L0.86 0.28 L0.86 0.92 L0.14 0.92 Z"
+        },
+        {
+          "d": "M0.66 0.08 L0.66 0.28 L0.86 0.28",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.2,
+          0.38,
+          0.6,
+          0.46
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.4,
+            0.08
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.86,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.5,
+            0.92
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.14,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "data-input",
+      "name": "Data input",
+      "category": "data",
+      "keywords": [
+        "data input",
+        "input",
+        "parameter",
+        "arrow",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        80,
+        90
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.22 0.12 L0.72 0.12 L0.9 0.3 L0.9 0.92 L0.22 0.92 Z"
+        },
+        {
+          "d": "M0.72 0.12 L0.72 0.3 L0.9 0.3",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.02 0.25 L0.2 0.25 L0.14 0.19 L0.2 0.25 L0.14 0.31",
+          "paint": "stroke",
+          "width": 1
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.28,
+          0.42,
+          0.54,
+          0.42
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.12
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.9,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.54,
+            0.92
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.22,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "data-output",
+      "name": "Data output",
+      "category": "data",
+      "keywords": [
+        "data output",
+        "output",
+        "result",
+        "arrow",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        80,
+        90
+      ],
+      "keep_aspect": true,
+      "parts": [
+        {
+          "d": "M0.22 0.12 L0.72 0.12 L0.9 0.3 L0.9 0.92 L0.22 0.92 Z"
+        },
+        {
+          "d": "M0.72 0.12 L0.72 0.3 L0.9 0.3",
+          "paint": "stroke",
+          "width": 0.8
+        },
+        {
+          "d": "M0.22 0.25 L0.04 0.25 L0.1 0.19 L0.04 0.25 L0.1 0.31",
+          "paint": "stroke",
+          "width": 1
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.28,
+          0.42,
+          0.54,
+          0.42
+        ]
+      },
+      "ports": [
+        {
+          "name": "n",
+          "at": [
+            0.5,
+            0.12
+          ]
+        },
+        {
+          "name": "e",
+          "at": [
+            0.9,
+            0.5
+          ]
+        },
+        {
+          "name": "s",
+          "at": [
+            0.54,
+            0.92
+          ]
+        },
+        {
+          "name": "w",
+          "at": [
+            0.22,
+            0.5
+          ]
+        }
+      ]
+    },
+    {
+      "id": "data-store",
+      "name": "Data store",
+      "category": "data",
+      "keywords": [
+        "data store",
+        "database",
+        "storage",
+        "cylinder",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        80,
+        90
+      ],
+      "parts": [
+        {
+          "d": "M0 0.14 C0 0.06 0.22 0 0.5 0 C0.78 0 1 0.06 1 0.14 L1 0.86 C1 0.94 0.78 1 0.5 1 C0.22 1 0 0.94 0 0.86 Z"
+        },
+        {
+          "d": "M0 0.14 C0 0.22 0.22 0.28 0.5 0.28 C0.78 0.28 1 0.22 1 0.14",
+          "paint": "stroke",
+          "width": 0.8
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.14,
+          0.36,
+          0.72,
+          0.5
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "group",
+      "name": "Group",
+      "category": "artifacts",
+      "keywords": [
+        "group",
+        "frame",
+        "dashed",
+        "box",
+        "artifact",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        320,
+        200
+      ],
+      "parts": [
+        {
+          "d": "M0.08 0 L0.92 0 C0.9642 0 1 0.0358 1 0.08 L1 0.92 C1 0.9642 0.9642 1 0.92 1 L0.08 1 C0.0358 1 0 0.9642 0 0.92 L0 0.08 C0 0.0358 0.0358 0 0.08 0 Z",
+          "paint": "fill"
+        },
+        {
+          "d": "M0.08 0 L0.125 0 M0.155 0 L0.2 0 M0.23 0 L0.275 0 M0.305 0 L0.35 0 M0.38 0 L0.425 0 M0.455 0 L0.5 0 M0.53 0 L0.575 0 M0.605 0 L0.65 0 M0.68 0 L0.725 0 M0.755 0 L0.8 0 M0.83 0 L0.875 0 M0.905 0 L0.92 0 L0.9407 0.0027 L0.9491 0.0062 M0.9745 0.0218 L0.9766 0.0234 L0.9893 0.04 L0.9973 0.0593 L0.9973 0.0599 M1 0.0897 L1 0.1347 M1 0.1647 L1 0.2097 M1 0.2397 L1 0.2847 M1 0.3147 L1 0.3597 M1 0.3897 L1 0.4347 M1 0.4647 L1 0.5097 M1 0.5397 L1 0.5847 M1 0.6147 L1 0.6597 M1 0.6897 L1 0.7347 M1 0.7647 L1 0.8097 M1 0.8397 L1 0.8847 M1 0.9147 L1 0.92 L0.9973 0.9407 L0.9901 0.9581 M0.971 0.9809 L0.96 0.9893 L0.9407 0.9973 L0.9305 0.9986 M0.9006 1 L0.8556 1 M0.8256 1 L0.7806 1 M0.7506 1 L0.7056 1 M0.6756 1 L0.6306 1 M0.6006 1 L0.5556 1 M0.5256 1 L0.4806 1 M0.4506 1 L0.4056 1 M0.3756 1 L0.3306 1 M0.3006 1 L0.2556 1 M0.2256 1 L0.1806 1 M0.1506 1 L0.1056 1 M0.0756 0.9994 L0.0593 0.9973 L0.04 0.9893 L0.034 0.9846 M0.0132 0.9633 L0.0107 0.96 L0.0027 0.9407 L0.0001 0.9209 M0 0.8909 L0 0.8459 M0 0.8159 L0 0.7709 M0 0.7409 L0 0.6959 M0 0.6659 L0 0.6209 M0 0.5909 L0 0.5459 M0 0.5159 L0 0.4709 M0 0.4409 L0 0.3959 M0 0.3659 L0 0.3209 M0 0.2909 L0 0.2459 M0 0.2159 L0 0.1709 M0 0.1409 L0 0.0959 M0.0018 0.066 L0.0027 0.0593 L0.0107 0.04 L0.0213 0.0263 M0.0451 0.0086 L0.0593 0.0027 L0.08 0",
+          "paint": "stroke"
+        }
+      ],
+      "label": {
+        "at": "inside",
+        "box": [
+          0.05,
+          0.05,
+          0.9,
+          0.16
+        ]
+      },
+      "ports": "box"
+    },
+    {
+      "id": "text-annotation",
+      "name": "Text annotation",
+      "category": "artifacts",
+      "keywords": [
+        "annotation",
+        "comment",
+        "note",
+        "bracket",
+        "text",
+        "bpmn"
+      ],
+      "type": "path",
+      "size": [
+        36,
+        110
+      ],
+      "parts": [
+        {
+          "d": "M0 0 L0.18 0 L0.18 0.1 L0.08 0.1 L0.08 0.9 L0.18 0.9 L0.18 1 L0 1 Z"
+        }
+      ],
+      "label": {
+        "at": "right"
+      },
+      "ports": "none"
+    }
+  ]
+}

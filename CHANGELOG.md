@@ -31,6 +31,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - **Voice settings and narration preview.** Settings → Voice picks the voice engine and presets, edits the program/arguments or server URL/model/key variable, runs a spoken test and asks for explicit permission before contacting a non-loopback speech host; Presentation settings fills its voice picker asynchronously from the engine and previews narration in the background through ffplay when present, otherwise naming the cached WAV.
 - **Shape pack format and registry.** `crtalo pack validate|install|remove|list|build` validates, installs, lists and builds local shape packs from SVG folders; search ranks shapes across bundled and user packs.
 - **Vector shape elements and named ports.** A `shape` element saves pack or hand-made path parts in a unit box (outline, stroke, ink and fill paints, labels, aspect fit) and expands through the source-element dispatcher for render, export, replay and inspect; elements can carry named ports, arrows bind to port fractions that follow resizes, and connector ends snap to nearby ports with accent dots while dragging (Alt disables port snapping and binds to the edge).
+- **Bundled shape packs.** Five MIT-licensed vector packs drawn for Crtalo ship compiled in: Flowchart (28 shapes), BPMN 2.0 (60 shapes including generated event/marker combinations, tasks, gateways and data), C4 model (people, systems, containers, components and boundaries with C4 colour tokens), Network (26 line icons) and Cloud (generic, 22 shapes), each with categories, search keywords, default sizes, labels, styles and ports; sources are in `assets/packs/src/*.py` with the generator in `assets/packs/src/generate.py`, and reviewed sheets live in `tests/golden/packs/`. See [Shape packs](docs/features/shape-packs.md).
 
 ### Changed
 
@@ -39,6 +40,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Fixed
 
 - **Dashed connectors in SVG.** Connector bodies honour their dash style instead of exporting solid.
+- **Pack shapes after layout or zoom.** Zoom-free ink strokes expanded inside a source element (shape parts and pack stencils) include the parent wrapper's zoom, size and origin in the ink cache key, so they keep their full size and position after layout and zoom changes.
 
 ## [0.16.2] - 2026-12-18
 

@@ -21,10 +21,29 @@ use std::path::{Path, PathBuf};
 
 /// The bundled packs compiled into the binary, as `(id, JSON text)`. Add a pack here when
 /// its `assets/packs/<id>.crtalo-pack.json` file is added. Parsed on first use, not at startup.
-pub const BUNDLED: &[(&str, &str)] = &[(
-    "test",
-    include_str!("../../assets/packs/test.crtalo-pack.json"),
-)];
+pub const BUNDLED: &[(&str, &str)] = &[
+    (
+        "test",
+        include_str!("../../assets/packs/test.crtalo-pack.json"),
+    ),
+    (
+        "flowchart",
+        include_str!("../../assets/packs/flowchart.crtalo-pack.json"),
+    ),
+    (
+        "bpmn",
+        include_str!("../../assets/packs/bpmn.crtalo-pack.json"),
+    ),
+    ("c4", include_str!("../../assets/packs/c4.crtalo-pack.json")),
+    (
+        "network",
+        include_str!("../../assets/packs/network.crtalo-pack.json"),
+    ),
+    (
+        "cloud",
+        include_str!("../../assets/packs/cloud.crtalo-pack.json"),
+    ),
+];
 
 /// Metadata kept alongside a loaded pack's shapes.
 #[derive(Clone, Debug, PartialEq)]
