@@ -1,8 +1,8 @@
 //! Diagram blocks: a single element whose saved data is Mermaid or D2 source text. It is parsed,
 //! laid out and expanded into ordinary elements when drawn, exactly like a timeline or chart.
 //!
-//! D2 parsing lives in `d2.rs` when DS3 lands; this module owns the Mermaid pipeline, the
-//! deterministic child IDs, marks and layout overrides.
+//! D2 parsing lives in `d2.rs`; this module owns the Mermaid pipeline, the shared layout and
+//! capabilities, the deterministic child IDs, marks and layout overrides.
 use crate::geometry::{self, Point};
 use crate::import::build;
 pub use crate::import::graph::Direction;
@@ -14,6 +14,10 @@ use crate::import::preflight;
 use crate::scene::{Align, ChartData, DiagramData, DiagramLang, Document, Element, Hand, Style};
 use crate::source_element::{Ctx, Mark, SourceError, SourceKind};
 use std::collections::{BTreeSet, HashMap, HashSet};
+
+pub mod d2;
+#[cfg(test)]
+mod d2_tests;
 
 /// Characters of source one diagram block may hold.
 pub const MAX_CHARS: usize = 200_000;
@@ -207,9 +211,7 @@ pub fn parse(lang: DiagramLang, text: &str) -> Result<(Model, Vec<String>), Sour
     }
     match lang {
         DiagramLang::Mermaid => parse_mermaid(text),
-        DiagramLang::D2 => Err(SourceError::new(
-            "D2 diagrams are not supported yet; paste Mermaid source for now",
-        )),
+        DiagramLang::D2 => d2::parse(text),
     }
 }
 
@@ -1458,8 +1460,11 @@ mod tests {
             err.full().contains("gantt is not supported as a block"),
             "{err}"
         );
-        let err = parse(DiagramLang::D2, "direction: right\na -> b").unwrap_err();
-        assert!(err.message.contains("D2"), "{err}");
+        let (model, warnings) = parse(DiagramLang::D2, "direction: right\na -> b").unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(matches!(model, Model::Graph(_)));
+        let err = parse(DiagramLang::D2, "a -> {\n}").unwrap_err();
+        assert!(err.message.contains("missing a node"), "{err}");
         let err = parse(DiagramLang::Mermaid, "not a diagram").unwrap_err();
         assert!(err.message.contains("not a Mermaid"), "{err}");
     }
