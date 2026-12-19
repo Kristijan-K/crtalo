@@ -6,7 +6,7 @@ use crate::ink::{self, StrokeInput};
 use crate::render::{self, RenderContext, Theme};
 use crate::scene::{Document, Element, Hand, Viewport};
 use crate::spatial::DocCache;
-use rune::{Color, El, LineCap, Shape, canvas, el};
+use rune::{Color, El, LineCap, Shape, canvas, el, text};
 use std::collections::HashSet;
 
 pub(super) fn grid(s: &AppState, context: &RenderContext, p: &Palette) -> El {
@@ -1626,10 +1626,140 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: 
                     .border(1.5, p.accent),
             );
         }
+        let handles = crate::app::smart_grid::segment_handles(doc, e);
+        if !handles.is_empty() {
+            root = segment_handles(root, s, e, &handles, p, viewport);
+        }
         return root;
     }
     if let Some(set) = set {
         root = handles(root, p, &set, viewport);
+    }
+    root
+}
+
+/// Smart elbow interior-segment handles: a small pill at each segment midpoint, a larger pill
+/// with grip marks under the pointer, and a hint naming the drag (or double-click release for
+/// the pinned segment). The segment being dragged stays highlighted while the pointer moves.
+fn segment_handles(
+    mut root: El,
+    s: &AppState,
+    e: &Element,
+    handles: &[crate::app::smart_grid::SegmentHandle],
+    p: &Palette,
+    viewport: &Viewport,
+) -> El {
+    let zoom = if viewport.zoom.is_finite() && viewport.zoom > 0.0 {
+        viewport.zoom
+    } else {
+        1.0
+    };
+    let dragging = s
+        .pinning_segment()
+        .filter(|(id, _)| *id == e.id.as_str())
+        .map(|(_, index)| index);
+    let hovered = if s.is_gesture_active() {
+        None
+    } else {
+        s.cursor.and_then(|c| {
+            let world = [
+                (c[0] - viewport.pan_x) / zoom,
+                (c[1] - viewport.pan_y) / zoom,
+            ];
+            crate::app::smart_grid::hit_handle(handles, world, zoom)
+        })
+    };
+    let hovered_index = hovered.as_ref().map(|h| h.index);
+    let mut hint: Option<(usize, &'static str)> = None;
+    for handle in handles {
+        let active = dragging == Some(handle.index);
+        let is_hovered = hovered_index == Some(handle.index);
+        if is_hovered && dragging.is_none() {
+            hint = Some((handle.index, handle.hint()));
+        }
+        let highlighted = is_hovered || active;
+        let marked = highlighted || handle.pinned;
+        let (along, across) = if highlighted {
+            (32.0, 16.0)
+        } else if handle.pinned {
+            (24.0, 13.0)
+        } else {
+            (20.0, 11.0)
+        };
+        let (w, h) = if handle.horizontal {
+            (along, across)
+        } else {
+            (across, along)
+        };
+        let [hx, hy] = to_screen(viewport, handle.midpoint[0], handle.midpoint[1]);
+        let fill = if marked { p.wash } else { Color::WHITE };
+        let edge_width = if highlighted || handle.pinned {
+            2.0
+        } else {
+            1.5
+        };
+        let mut marker = el()
+            .key(format!(
+                "connector-segment-handle-{}-{}",
+                e.id, handle.index
+            ))
+            .absolute(hx - w / 2.0, hy - h / 2.0)
+            .size(w, h)
+            .radius(if marked { 5.0 } else { 3.5 })
+            .fill(fill)
+            .border(edge_width, p.accent);
+        if marked {
+            let (cx, cy) = (w / 2.0, h / 2.0);
+            let (gap, reach) = (3.4, 4.6);
+            let mut shape = Shape::new();
+            for k in [-1.0_f32, 0.0, 1.0] {
+                if handle.horizontal {
+                    let x = cx + k * gap;
+                    shape = shape.line(
+                        [x, cy - reach],
+                        [x, cy + reach],
+                        1.4,
+                        LineCap::Round,
+                        p.accent,
+                    );
+                } else {
+                    let y = cy + k * gap;
+                    shape = shape.line(
+                        [cx - reach, y],
+                        [cx + reach, y],
+                        1.4,
+                        LineCap::Round,
+                        p.accent,
+                    );
+                }
+            }
+            marker = marker.child(canvas(shape).size(w, h).absolute(0.0, 0.0));
+        }
+        root = root.child(marker);
+    }
+    if let Some((index, label)) = hint
+        && let Some(handle) = handles.iter().find(|h| h.index == index)
+    {
+        let [hx, hy] = to_screen(viewport, handle.midpoint[0], handle.midpoint[1]);
+        let width = if handle.pinned { 224.0 } else { 200.0 };
+        let canvas_w = s.canvas_size[0];
+        let x = if canvas_w.is_finite() && canvas_w > width + 16.0 {
+            (hx - width / 2.0).clamp(8.0, canvas_w - width - 8.0)
+        } else {
+            (hx - width / 2.0).max(8.0)
+        };
+        root = root.child(
+            el().key("connector-segment-hint")
+                .absolute(x, hy + 22.0)
+                .w(width)
+                .px(10.0)
+                .py(8.0)
+                .radius(8.0)
+                .fill(p.ink)
+                .shadow(2.0, 8.0, p.shadow)
+                .center()
+                .child(text(label).font(p.font_body()).color(Color::WHITE)),
+        );
     }
     root
 }

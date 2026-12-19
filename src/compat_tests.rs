@@ -9,9 +9,9 @@
 use crate::persistence;
 use crate::scene::{
     Align, Anchor, Arrowhead, Author, Bindings, Brush, ChartData, CodeData, Dash, Document,
-    Element, Font, Hand, ImageData, LaneData, LaneOrientation, MarkdownData, Meta, PictureSource,
-    Route, SceneSettings, SourceData, Stage, Style, TableData, TimelineData, Trace, Transition,
-    Viewport,
+    Element, Font, Hand, ImageData, LaneData, LaneOrientation, LineJump, MarkdownData, Meta,
+    PictureSource, Route, SceneSettings, SourceData, Stage, Style, TableData, TimelineData, Trace,
+    Transition, Viewport,
 };
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -40,6 +40,13 @@ fn kitchen_sink() -> Document {
             fill_angle: Some(45.0),
             dash: Dash::Dashed,
             route: Route::Curved,
+            smart_grid: true,
+            grid_step: 8.0,
+            line_spacing: 12.0,
+            clearance: 32.0,
+            avoid_crossings: false,
+            pinned_segment: Some([[1.0, 2.0], [3.0, 4.0]]),
+            line_jump: LineJump::Bridge,
             arrow_start: Some(Arrowhead::Dot),
             arrow_end: Some(Arrowhead::Triangle),
             arrow_size: Some(8.0),

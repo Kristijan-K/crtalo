@@ -200,7 +200,7 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
         title: "Change the drawing",
         read_only: false,
         destructive: true,
-        description: r##"Change parts without resending the rest. ids: element ids or group names. recolor sets stamp palette colours by name. In style, font, font_size, align and text_color set text, corner_radius rounds corners, and route, head and tail change a connector without detaching it. Duplicate keeps children, fresh groups and copied bindings; flip mirrors; match copies a size; boolean combines closed shapes (op union|intersect|subtract|xor, ids in order, first is the subject) and answers boolean [{op,results,removed,area}]. Locked objects accept only unlock, and only in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
+        description: r##"Change parts without resending the rest. ids: element ids or group names. recolor sets stamp palette colours by name. In style, font, font_size, align and text_color set text, corner_radius rounds corners, route, head and tail change a connector without detaching it, and smart_grid:true implies elbow; grid_step (0=doc grid), line_spacing, clearance, avoid_crossings, pinned_segment and line_jump set smart-grid routing. Duplicate keeps children, fresh groups and copied bindings; flip mirrors; match copies a size; boolean combines closed shapes (op union|intersect|subtract|xor, ids in order, first is the subject) and answers boolean [{op,results,removed,area}]. Locked objects accept only unlock, and only in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"front":["head"]}"##,
         schema: object(
             &[],
             json!({
@@ -218,6 +218,13 @@ pub(crate) fn revise_tool(_profile: Profile) -> Tool {
                     "text_color":text("#rrggbb label colour"),
                     "corner_radius":number(),
                     "route":choice(Route::NAMES),
+                    "smart_grid":{"type":"boolean","description":"implies elbow"},
+                    "grid_step":{"type":"number","description":"0=document grid"},
+                    "line_spacing":number(),
+                    "clearance":number(),
+                    "avoid_crossings":{"type":"boolean"},
+                    "pinned_segment":{"type":"array","items":point(),"maxItems":2,"description":"[[x1,y1],[x2,y2]] axis-aligned; [] clears"},
+                    "line_jump":choice(super::shapes::LINE_JUMP_NAMES),
                     "dash":choice(Dash::NAMES),
                     "fill_angle":{"type":"number","description":"Hatch direction in degrees"},
                     "head":choice(Arrowhead::NAMES),
@@ -412,7 +419,7 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
         title: "Draw shapes and arrows",
         read_only: false,
         destructive: false,
-        description: r##"Editable shapes and bound arrows. at is top left, box is [width,height]. Use lane with orientation horizontal/vertical; parent a shape to its lane. Use database for a cylinder, erd_table with label and fields [{id,name,type,key}], and {id,field} arrow ends. ERD head/tail cardinalities: 0..1, 1, 0..*, 1..* (one/many remain legacy marks). Rearrange fields with diagram. Example: {"shapes":[{"id":"db","kind":"database","at":[100,100],"label":"Database"},{"id":"users","kind":"erd_table","at":[400,100],"label":"Users","fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"db","to":{"id":"users","field":"pk"},"head":"1..*","tail":"1"}]}"##,
+        description: r##"Editable shapes and bound arrows. at is top left, box is [width,height]. Use lane with orientation horizontal/vertical; parent a shape to its lane. Use database for a cylinder, erd_table with label and fields [{id,name,type,key}], and {id,field} arrow ends. ERD head/tail cardinalities: 0..1, 1, 0..*, 1..* (one/many remain legacy marks). Smart-grid arrows: smart_grid implies elbow; grid_step 0=document grid; line_spacing, clearance, avoid_crossings, pinned_segment, line_jump and corner_radius style elbows. Rearrange fields with diagram. Example: {"shapes":[{"id":"db","kind":"database","at":[100,100],"label":"Database"},{"id":"users","kind":"erd_table","at":[400,100],"label":"Users","fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"db","to":{"id":"users","field":"pk"},"head":"1..*","tail":"1"}]}"##,
         schema: object(
             &[],
             json!({
@@ -445,6 +452,14 @@ pub(crate) fn shapes_tool(_profile: Profile) -> Tool {
                     "to": end,
                     "label": {"type":"string"},
                     "route": choice(Route::NAMES),
+                    "corner_radius": number(),
+                    "smart_grid": {"type":"boolean","description":"implies elbow"},
+                    "grid_step": {"type":"number","description":"0=document grid"},
+                    "line_spacing": number(),
+                    "clearance": number(),
+                    "avoid_crossings": {"type":"boolean"},
+                    "pinned_segment": {"type":"array","items":point(),"maxItems":2,"description":"[[x1,y1],[x2,y2]] axis-aligned; [] clears"},
+                    "line_jump": choice(super::shapes::LINE_JUMP_NAMES),
                     "head": choice(Arrowhead::NAMES),
                     "tail": choice(Arrowhead::NAMES),
                     "color": {"type":"string"},
@@ -1676,11 +1691,47 @@ mod tests {
             "text_color",
             "corner_radius",
             "route",
+            "smart_grid",
+            "grid_step",
+            "line_spacing",
+            "clearance",
+            "avoid_crossings",
+            "pinned_segment",
+            "line_jump",
             "dash",
             "fill_angle",
         ] {
             assert!(properties.get(field).is_some(), "style has no {field}");
         }
+        assert_eq!(
+            properties["line_jump"]["enum"],
+            json!(["none", "bridge", "gap"])
+        );
+    }
+
+    #[test]
+    fn shapes_arrows_expose_smart_grid_style_fields() {
+        let shapes = super::super::registry::catalogue(Profile::Headless)
+            .into_iter()
+            .find(|t| t["name"] == "shapes")
+            .unwrap();
+        let properties = &shapes["inputSchema"]["properties"]["arrows"]["items"]["properties"];
+        for field in [
+            "corner_radius",
+            "smart_grid",
+            "grid_step",
+            "line_spacing",
+            "clearance",
+            "avoid_crossings",
+            "pinned_segment",
+            "line_jump",
+        ] {
+            assert!(properties.get(field).is_some(), "arrows has no {field}");
+        }
+        assert_eq!(
+            properties["line_jump"]["enum"],
+            json!(["none", "bridge", "gap"])
+        );
     }
 
     #[test]

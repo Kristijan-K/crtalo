@@ -3,7 +3,10 @@
 //! and `AppState::can`.
 use super::{AppState, Modal};
 use crate::boolean_ops::BooleanOp;
-use crate::scene::{Align, Arrowhead, Brush, Dash, Element, FillStyle, Font, Hand, Route, Style};
+use crate::scene::{
+    Align, Arrowhead, Brush, Dash, DEFAULT_CLEARANCE, DEFAULT_ELBOW_CORNER_RADIUS,
+    DEFAULT_GRID_STEP, DEFAULT_LINE_SPACING, Element, FillStyle, Font, Hand, LineJump, Route, Style,
+};
 
 /// The active tool: what a canvas gesture does. Replaces the old three-way `Mode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +88,20 @@ pub struct Defaults {
     pub align: Align,
     pub dash: Dash,
     pub route: Route,
+    /// Elbow corner radius of a line or arrow.
+    pub corner_radius: f32,
+    /// Whether new lines and arrows use the smart-grid router (off, as legacy connectors are).
+    pub smart_grid: bool,
+    /// Smart-grid routing step in world units; zero follows the document grid.
+    pub grid_step: f32,
+    /// Distance between parallel smart-grid routes, in world units.
+    pub line_spacing: f32,
+    /// Minimum distance smart-grid routes keep from shapes and other routes, in world units.
+    pub clearance: f32,
+    /// Whether the smart router avoids crossings when another route is possible.
+    pub avoid_crossings: bool,
+    /// How a crossing is drawn where two routed lines meet.
+    pub line_jump: LineJump,
     pub arrow_start: Option<Arrowhead>,
     pub arrow_end: Option<Arrowhead>,
     /// Rectangles, ellipses and diamonds.
@@ -136,6 +153,14 @@ impl Default for Defaults {
             align: Align::default(),
             dash: s.dash,
             route: s.route,
+            corner_radius: DEFAULT_ELBOW_CORNER_RADIUS,
+            // Legacy connectors are off by default; opting in is per connector or per default.
+            smart_grid: s.smart_grid,
+            grid_step: DEFAULT_GRID_STEP,
+            line_spacing: DEFAULT_LINE_SPACING,
+            clearance: DEFAULT_CLEARANCE,
+            avoid_crossings: s.avoid_crossings,
+            line_jump: s.line_jump,
             arrow_start: s.arrow_start,
             arrow_end: s.arrow_end,
             // Boxes and connectors start a little thinner than the pen, which is for writing, and
@@ -184,7 +209,18 @@ impl Defaults {
         }
         if matches!(kind, "line" | "arrow") {
             e.style.dash = self.dash;
-            e.style.route = self.route;
+            e.style.route = if self.smart_grid {
+                Route::Elbow
+            } else {
+                self.route
+            };
+            e.style.corner_radius = self.corner_radius;
+            e.style.smart_grid = self.smart_grid;
+            e.style.grid_step = self.grid_step;
+            e.style.line_spacing = self.line_spacing;
+            e.style.clearance = self.clearance;
+            e.style.avoid_crossings = self.avoid_crossings;
+            e.style.line_jump = self.line_jump;
             e.style.arrow_start = self.arrow_start;
             e.style.arrow_end = self.arrow_end;
         }
@@ -412,6 +448,8 @@ pub enum Command {
     ToggleAutoLayout,
     /// Reroute bound connectors around boxes without moving any box. Alt+Shift+R.
     RerouteConnectors,
+    /// Release the selected smart elbow connector's pinned segment so it can route freely again.
+    UnpinSegment,
     /// Show or hide the Automation panel (scripts and recipes). See automation.rs.
     ToggleAutomation,
     /// Open the Automation panel on its Recipes page.
@@ -503,6 +541,7 @@ impl AppState {
                 !busy && !self.presenting() && self.versions.preview.is_none()
             }
             Command::RerouteConnectors => self.can_reroute_connectors(),
+            Command::UnpinSegment => !busy && self.can_unpin_segment(),
             Command::ToggleAutomation | Command::OpenAutomationRecipes => {
                 !busy && !self.presenting()
             }
@@ -591,6 +630,9 @@ impl AppState {
             Command::InspectPrev => self.inspect_prev(),
             Command::ToggleAutoLayout => self.toggle_auto_layout(),
             Command::RerouteConnectors => self.reroute_connectors_only(),
+            Command::UnpinSegment => {
+                self.unpin_selected_segment();
+            }
             Command::ToggleAutomation => self.toggle_automation_panel(),
             Command::OpenAutomationRecipes => self.open_automation_recipes(),
         }
