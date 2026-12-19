@@ -63,6 +63,8 @@ pub struct ShapesPanelState {
     pub expanded: HashSet<(String, String)>,
     /// Pack of the latest placed shape whose categories are expanded by default.
     pub last_used_pack: Option<String>,
+    /// Whether the fresh-install default category was expanded once (no recents yet).
+    pub default_expanded: bool,
     pub entries: Vec<ShapeEntry>,
     pub header_rows: Vec<usize>,
     /// Bumped whenever `entries` changes, for the virtual grid's key reconciliation.
@@ -86,6 +88,7 @@ impl Default for ShapesPanelState {
             manager_open: false,
             expanded: HashSet::new(),
             last_used_pack: None,
+            default_expanded: false,
             entries: Vec::new(),
             header_rows: Vec::new(),
             version: 0,
@@ -124,18 +127,41 @@ impl ShapesPanelState {
             .recents()
             .iter()
             .find_map(|key| key.split_once('/').map(|(pack, _)| pack.to_owned()));
-        if last == self.last_used_pack {
-            return;
-        }
-        self.expanded.clear();
-        self.last_used_pack = last.clone();
-        if let Some(pack_id) = last
-            && let Some(pack) = registry.packs().iter().find(|p| p.meta.id == pack_id)
-        {
-            for category in &pack.meta.categories {
-                self.expanded
-                    .insert((pack.meta.id.clone(), category.id.clone()));
+        if last != self.last_used_pack {
+            self.expanded.clear();
+            self.last_used_pack = last.clone();
+            self.default_expanded = false;
+            if let Some(pack_id) = last
+                && let Some(pack) = registry.packs().iter().find(|p| p.meta.id == pack_id)
+            {
+                for category in &pack.meta.categories {
+                    self.expanded
+                        .insert((pack.meta.id.clone(), category.id.clone()));
+                }
             }
+        }
+        // Fresh install with no recents: show real shapes on first opening by expanding the
+        // first non-empty category of the first real enabled pack (never the test fixture).
+        if self.last_used_pack.is_none() && !self.default_expanded {
+            let chosen = registry
+                .packs()
+                .iter()
+                .filter(|pack| pack.enabled && pack.meta.id != "test")
+                .find_map(|pack| {
+                    pack.meta.categories.iter().find_map(|category| {
+                        pack.shapes
+                            .iter()
+                            .any(|shape| {
+                                shape.kind != ShapeType::Component
+                                    && shape.category.as_deref() == Some(category.id.as_str())
+                            })
+                            .then(|| (pack.meta.id.clone(), category.id.clone()))
+                    })
+                });
+            if let Some(key) = chosen {
+                self.expanded.insert(key);
+            }
+            self.default_expanded = true;
         }
     }
 
@@ -1109,6 +1135,26 @@ mod tests {
         let _ = InsertKind::Table;
         open_panel(&mut s);
         assert_eq!(s.popover, Some(Popover::Shapes));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn fresh_install_expands_a_real_category_and_shows_shapes_not_the_test_pack() {
+        let (mut s, root) = isolated("fresh");
+        open_panel(&mut s);
+        assert!(
+            s.shapes_panel
+                .expanded
+                .contains(&("uml".into(), "use-case".into())),
+            "fresh install expands the first real category: {:?}",
+            s.shapes_panel.expanded
+        );
+        let ids = entry_ids(&s);
+        assert!(ids.iter().any(|e| e == "uml/actor"), "{ids:?}");
+        assert!(
+            !ids.iter().any(|e| e.starts_with("test/")),
+            "the test fixture is collapsed and not shown as a fresh category: {ids:?}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

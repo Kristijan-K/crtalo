@@ -858,6 +858,18 @@ mod tests {
     }
 
     #[test]
+    fn a_fresh_panel_shows_real_shape_tiles_on_first_opening() {
+        let (s, root) = isolated("fresh-view");
+        let mut rt = rt_sized(s, 1400.0, 900.0);
+        rt.update(|s, _| s.open_shapes_panel());
+        rt.frame(0.02);
+        assert!(has(&rt, "shapes-panel"));
+        assert!(has(&rt, "shape-tile-cat-uml-actor"));
+        assert!(!has(&rt, "shape-tile-cat-test-exclusive-gateway"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn dragging_a_tile_onto_the_canvas_inserts_it_at_the_drop_point() {
         let (s, root) = isolated("drag");
         let mut rt = rt_sized(s, 1400.0, 900.0);
