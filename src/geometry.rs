@@ -1702,7 +1702,7 @@ pub fn end_label_placed(
     let look = crate::render::text::Type {
         font: font(e),
         size: e.style.font_size.unwrap_or(13.0) * END_LABEL_SCALE,
-        weight: 500.0,
+        weight: crate::render::text::weight(e, 500.0),
     };
     let wrapped = crate::render::text::wrap(content, look, 180.0_f32.max(look.size * 8.0), 8);
     let width = wrapped

@@ -155,7 +155,7 @@ fn label_place(
         look: Type {
             font: geometry::font(target),
             size: geometry::font_size(target),
-            weight: 550.0,
+            weight: render::text::weight(target, 550.0),
         },
         at: [0.0, 0.0],
         width: target.w.max(120.0),
