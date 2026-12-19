@@ -15,6 +15,7 @@ pub mod copy_import;
 #[cfg(test)]
 mod crop_check;
 mod diagram;
+mod diagram_edit;
 pub(crate) mod doc_backend;
 pub(crate) mod documents;
 mod draft;
