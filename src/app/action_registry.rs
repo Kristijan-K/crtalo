@@ -763,6 +763,14 @@ pub fn builtin_actions() -> Vec<Action> {
             Some("Alt+X"),
             C(Command::StopTracing),
         ),
+        Action::plain(
+            "edit.change-icon-look",
+            "Change look",
+            "Edit",
+            "icon ink picture swap toggle hand drawn faithful",
+            None,
+            C(Command::ChangeIconLook),
+        ),
         // Arrange
         Action::plain(
             "arrange.group",
@@ -1974,6 +1982,9 @@ fn command_reason(s: &AppState, command: &Command) -> Option<String> {
             .then(|| "Select a pin or picture".to_owned()),
         Command::StopTracing => {
             (!s.selected_picture_traced()).then(|| "Select a traced picture".to_owned())
+        }
+        Command::ChangeIconLook => {
+            (!s.can_change_icon_look()).then(|| "Select an unlocked icon".to_owned())
         }
         Command::InsertLane { .. } | Command::MoveLane { .. } => {
             (!s.can(command)).then(|| "Select a lane".to_owned())

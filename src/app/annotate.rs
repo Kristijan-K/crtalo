@@ -827,6 +827,118 @@ fn author(e: &mut Element) {
 }
 
 impl AppState {
+    /// Whether the selection has an unlocked icon whose look can be switched.
+    pub fn can_change_icon_look(&self) -> bool {
+        self.gesture.is_none()
+            && self.modal == Modal::None
+            && self
+                .selected_icons()
+                .is_some_and(|icons| !icons.is_empty() && icons.iter().all(|e| !e.locked))
+    }
+
+    /// The selected icon elements, ignoring any grouped label text. `None` when there is none
+    /// or when a selected icon is locked.
+    fn selected_icons(&self) -> Option<Vec<&Element>> {
+        let doc = &self.store.document;
+        let mut icons = Vec::new();
+        for id in &self.selected {
+            if let Some(e) = doc.elements.iter().find(|e| &e.id == id)
+                && crate::icons::is_icon(e)
+            {
+                icons.push(e);
+            }
+        }
+        (!icons.is_empty()).then_some(icons)
+    }
+
+    /// Change look on the selected icon(s): faithful Picture to hand-drawn Ink or back, as one
+    /// undo step. Size, label, ports, bindings and group are kept.
+    pub fn change_icon_look_selected(&mut self) {
+        if !self.can_change_icon_look() || self.modal != Modal::None || self.gesture.is_some() {
+            return;
+        }
+        let ids: Vec<String> = self
+            .selected_icons()
+            .map(|icons| icons.into_iter().map(|e| e.id.clone()).collect())
+            .unwrap_or_default();
+        if ids.is_empty() {
+            return;
+        }
+        let style = crate::icons::IconStyle {
+            stroke: self.defaults.stroke.clone(),
+            stroke_width: self.defaults.shape.width,
+            hand: (self.defaults.shape.hand != crate::scene::Hand::Clean)
+                .then_some(self.defaults.shape.hand),
+            opacity: self.defaults.opacity,
+            font: Some(self.defaults.font),
+            font_size: Some(self.defaults.font_size),
+            text_color: None,
+            align: Some(self.defaults.align),
+        };
+        let mut next = self.store.document.clone();
+        let needs_picture = ids.iter().any(|id| {
+            next.elements
+                .iter()
+                .find(|e| &e.id == id)
+                .and_then(crate::icons::look_of)
+                == Some(crate::ai::IconLook::Ink)
+        });
+        let registry = needs_picture.then(crate::packs::Registry::load);
+        for id in &ids {
+            let Some(icon) = next.elements.iter().find(|e| &e.id == id).cloned() else {
+                continue;
+            };
+            let Some(current) = crate::icons::look_of(&icon) else {
+                continue;
+            };
+            let target = match current {
+                crate::ai::IconLook::Picture => crate::ai::IconLook::Ink,
+                crate::ai::IconLook::Ink => crate::ai::IconLook::Picture,
+            };
+            let source_svg = if target == crate::ai::IconLook::Picture {
+                icon.stencil.as_ref().and_then(|stencil| {
+                    registry.as_ref().and_then(|registry| {
+                        registry
+                            .packs()
+                            .iter()
+                            .find(|pack| pack.meta.id == stencil.pack)
+                            .and_then(|pack| {
+                                pack.shapes.iter().find(|shape| {
+                                    shape.id == stencil.id
+                                        && shape.kind == crate::packs::format::ShapeType::Icon
+                                })
+                            })
+                            .and_then(|shape| shape.svg.clone())
+                    })
+                })
+            } else {
+                None
+            };
+            if let Err(message) = crate::icons::convert_look(
+                &self.assets,
+                &mut next,
+                id,
+                target,
+                source_svg.as_deref(),
+                &style,
+            ) {
+                self.error = Some(format!("Cannot change icon look: {message}"));
+                return;
+            }
+        }
+        if self.commit(next) {
+            let live: std::collections::HashSet<String> = self
+                .store
+                .document
+                .elements
+                .iter()
+                .map(|e| e.id.clone())
+                .collect();
+            self.selected.retain(|id| live.contains(id));
+            self.status = "Changed icon look".into();
+        }
+    }
+
     /// The picture the selection is exactly one of, if any.
     pub fn selected_picture(&self) -> Option<&Element> {
         let [id] = self.selected.as_slice() else {
@@ -1871,6 +1983,153 @@ mod tests {
             revision + 1,
             "reset is one undo step"
         );
+    }
+
+    fn icon_shape() -> crate::packs::format::PackShape {
+        crate::packs::format::PackShape {
+            id: "service".into(),
+            name: "Service".into(),
+            category: None,
+            keywords: vec!["icon".into()],
+            kind: crate::packs::format::ShapeType::Icon,
+            size: [64.0, 64.0],
+            keep_aspect: true,
+            parts: vec![],
+            svg: Some(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><rect x="4" y="4" width="56" height="56" rx="8" fill="#2563eb"/><path d="M20 32h24M32 20v24" fill="none" stroke="#ffffff" stroke-width="4"/></svg>"##
+                    .into(),
+            ),
+            label: crate::packs::format::PackLabel {
+                at: crate::packs::format::LabelAt::Below,
+                label_box: None,
+            },
+            ports: crate::packs::format::PackPorts::Preset(crate::packs::format::PortsPreset::Box),
+            style: None,
+            default_relation: None,
+        }
+    }
+
+    fn icon_state() -> (crate::app::AppState, String, String) {
+        let mut s = state();
+        let shape = icon_shape();
+        let elements = crate::icons::place(
+            &s.assets,
+            "demo",
+            "1.0.0",
+            &shape,
+            [100.0, 100.0],
+            None,
+            Some("Service"),
+            crate::ai::IconLook::Picture,
+            &crate::icons::IconStyle::default(),
+        )
+        .unwrap();
+        let image_id = elements[0].id.clone();
+        let label_id = elements[1].id.clone();
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "arrow".into();
+        arrow.x = 132.0;
+        arrow.y = 100.0;
+        arrow.w = 100.0;
+        arrow.h = 0.0;
+        arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        arrow.bindings = Some(Bindings {
+            start_id: Some(image_id.clone()),
+            start_port: Some("e".into()),
+            start_anchor: Some(Anchor::At([1.0, 0.5])),
+            ..Default::default()
+        });
+        let mut doc = s.store.document.clone();
+        doc.elements.extend(elements);
+        doc.elements.push(arrow);
+        s.store = crate::scene::Store::new(doc).unwrap();
+        s.selected = vec![image_id.clone(), label_id.clone()];
+        (s, image_id, label_id)
+    }
+
+    #[test]
+    fn change_look_switches_picture_to_ink_and_back_keeping_size_label_ports_and_bindings() {
+        let (mut s, image_id, label_id) = icon_state();
+        s.defaults.stroke = "#111827".into();
+        s.defaults.shape.width = 2.5;
+        s.defaults.shape.hand = crate::scene::Hand::Sketch;
+        assert!(s.can(&Command::ChangeIconLook));
+        s.run(Command::ChangeIconLook, &mut rune::Tx::default());
+
+        assert_eq!(s.store.revision, 1, "one undo step");
+        let ink = element(&s, &image_id);
+        assert_eq!(ink.kind, "shape");
+        assert!(s.store.document.elements.iter().all(|e| e.id != label_id));
+        assert_eq!((ink.x, ink.y, ink.w, ink.h), (68.0, 68.0, 64.0, 64.0));
+        assert_eq!(ink.label.as_deref(), Some("Service"));
+        assert_eq!(ink.style.fill_style, FillStyle::Marker);
+        assert_eq!(ink.style.fill, "#2563eb80");
+        assert_eq!(ink.style.stroke, "#111827");
+        assert_eq!(ink.style.stroke_width, 2.5);
+        assert_eq!(ink.hand, Some(crate::scene::Hand::Sketch));
+        assert_eq!(ink.ports.len(), 4);
+        let arrow = element(&s, "arrow");
+        let binding = arrow.bindings.as_ref().unwrap();
+        assert_eq!(binding.start_id.as_deref(), Some(image_id.as_str()));
+        assert_eq!(binding.start_port.as_deref(), Some("e"));
+        assert_eq!(binding.start_anchor, Some(Anchor::At([1.0, 0.5])));
+        s.store.document.validate().unwrap();
+
+        s.run(Command::ChangeIconLook, &mut rune::Tx::default());
+        assert_eq!(s.store.revision, 2, "another single step");
+        let picture = element(&s, &image_id);
+        assert_eq!(picture.kind, "image");
+        assert_eq!(
+            (picture.x, picture.y, picture.w, picture.h),
+            (68.0, 68.0, 64.0, 64.0)
+        );
+        assert_eq!(picture.ports.len(), 4);
+        assert!(picture.group.as_deref().unwrap().starts_with("icon-"));
+        let label = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "text" && e.group == picture.group)
+            .expect("the label is restored as a grouped text element");
+        assert_eq!(label.label.as_deref(), Some("Service"));
+        let arrow = element(&s, "arrow");
+        assert_eq!(
+            arrow.bindings.as_ref().unwrap().start_id.as_deref(),
+            Some(image_id.as_str())
+        );
+        s.store.document.validate().unwrap();
+
+        // Undo returns to Ink, then to Picture, one step each.
+        s.run(Command::Undo, &mut rune::Tx::default());
+        assert_eq!(element(&s, &image_id).kind, "shape");
+        s.run(Command::Undo, &mut rune::Tx::default());
+        assert_eq!(element(&s, &image_id).kind, "image");
+    }
+
+    #[test]
+    fn change_look_is_unavailable_for_a_locked_icon_or_a_plain_rectangle() {
+        let (mut s, image_id, _label_id) = icon_state();
+        s.selected = vec![image_id.clone()];
+        s.store.document.elements[0].locked = true;
+        assert!(!s.can(&Command::ChangeIconLook));
+        s.store.document.elements[0].locked = false;
+        let mut box_ = Element::new("rect", 0.0, 0.0);
+        box_.id = "plain".into();
+        s.store.document.elements.push(box_);
+        s.selected = vec!["plain".into()];
+        assert!(!s.can(&Command::ChangeIconLook));
+    }
+
+    #[test]
+    fn right_click_change_look_is_offered_on_an_icon() {
+        let (mut s, image_id, _label_id) = icon_state();
+        s.selected.clear();
+        let mut rt = rt_for(s);
+        rt.state.open_context_menu([100.0, 100.0], [100.0, 100.0]);
+        rt.frame(0.02);
+        press_element(&mut rt, "context-Change look");
+        assert_eq!(element(&rt.state, &image_id).kind, "shape");
     }
 
     #[test]
