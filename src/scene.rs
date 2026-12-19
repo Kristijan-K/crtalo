@@ -150,6 +150,7 @@ pub const KINDS: &[&str] = &[
     "chart",
     "diagram",
     "scene",
+    "shape",
 ];
 
 /// Declares a snake_case document enum with the list of names used in tool schemas and errors.
@@ -658,6 +659,15 @@ pub struct Element {
     /// A diagram block's source text and layout overrides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagram: Option<DiagramData>,
+    /// A vector shape's parts in a unit box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<ShapeData>,
+    /// Where a shape or icon came from; informational only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stencil: Option<StencilRef>,
+    /// Named points connectors can bind to, as fractions of this element's box.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<Port>,
     /// The component master template this element is an instance of, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub component: Option<crate::components::ComponentLink>,
@@ -879,6 +889,57 @@ pub struct DiagramData {
     pub direction: Option<Direction>,
     #[serde(skip)]
     pub reveal: Option<f32>,
+}
+
+/// A vector shape from a pack (or made by hand): parts in a unit box, drawn in the
+/// element's box. See `docs/next/shape-packs.md` §4.1.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ShapeData {
+    pub parts: Vec<ShapePart>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub keep_aspect: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::packs::format::LabelAt::is_default"
+    )]
+    pub label_at: crate::packs::format::LabelAt,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_box: Option<[f32; 4]>,
+}
+
+/// One path part of a [`ShapeData`], in unit-box coordinates.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ShapePart {
+    pub d: String,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::packs::format::Paint::is_default"
+    )]
+    pub paint: crate::packs::format::Paint,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dash: Option<crate::packs::format::Dash>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
+    #[serde(
+        default,
+        skip_serializing_if = "crate::packs::format::FillRule::is_default"
+    )]
+    pub fill_rule: crate::packs::format::FillRule,
+}
+
+/// Where a shape or icon came from. Informational: drawing never needs the pack.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct StencilRef {
+    pub pack: String,
+    pub id: String,
+    pub version: String,
+}
+
+/// A named point connectors can attach to, as fractions of the element's box.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Port {
+    pub name: String,
+    pub at: [f32; 2],
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -1224,7 +1285,7 @@ impl Element {
                 style.stroke = "transparent".into();
                 style.corner_radius = 0.0;
             }
-            "timeline" | "chart" | "diagram" => {
+            "timeline" | "chart" | "diagram" | "shape" => {
                 style.stroke = "auto".into();
                 style.fill = "transparent".into();
                 style.corner_radius = 0.0;
@@ -1566,6 +1627,7 @@ fn valid_content(e: &Element) -> bool {
         "timeline" => e.timeline.is_some(),
         "chart" => e.chart.is_some(),
         "diagram" => e.diagram.is_some(),
+        "shape" => e.shape.is_some(),
         _ => true,
     };
     content
@@ -1626,6 +1688,97 @@ fn valid_content(e: &Element) -> bool {
                     .iter()
                     .all(|(id, at)| !id.is_empty() && id.len() <= 256 && valid_placed(at))
         })
+        && e.shape.as_ref().is_none_or(valid_shape)
+        && e.stencil.as_ref().is_none_or(valid_stencil)
+        && valid_ports(e)
+}
+
+const MAX_PORTS: usize = 64;
+
+/// The shape limits of docs/next/shape-packs.md §2: at most 64 parts and 200,000 path
+/// characters, at most one outline part (the first), valid fractions and widths.
+fn valid_shape(shape: &ShapeData) -> bool {
+    if shape.parts.len() > crate::shape::MAX_PARTS {
+        return false;
+    }
+    let mut outlines = 0usize;
+    let mut chars = 0usize;
+    for (i, part) in shape.parts.iter().enumerate() {
+        if part.d.is_empty() {
+            return false;
+        }
+        chars = chars.saturating_add(part.d.chars().count());
+        if chars > crate::shape::MAX_PATH_CHARS {
+            return false;
+        }
+        if part.paint == crate::packs::format::Paint::Outline {
+            outlines += 1;
+            if i != 0 {
+                return false;
+            }
+        }
+        if part
+            .width
+            .is_some_and(|w| !(w.is_finite() && w > 0.0 && w <= 100.0))
+        {
+            return false;
+        }
+    }
+    if outlines > 1 {
+        return false;
+    }
+    if shape.label_box.is_some() && shape.label_at != crate::packs::format::LabelAt::Inside {
+        return false;
+    }
+    if let Some([x, y, w, h]) = shape.label_box {
+        let ok = [x, y, w, h]
+            .iter()
+            .all(|n| n.is_finite() && (0.0..=1.0).contains(n))
+            && w > 0.0
+            && h > 0.0
+            && x + w <= 1.0005
+            && y + h <= 1.0005;
+        if !ok {
+            return false;
+        }
+    }
+    true
+}
+
+fn valid_stencil(stencil: &StencilRef) -> bool {
+    !stencil.pack.is_empty()
+        && stencil.pack.len() <= 40
+        && !stencil.id.is_empty()
+        && stencil.id.len() <= 64
+        && !stencil.version.is_empty()
+        && stencil.version.len() <= 40
+}
+
+fn supports_ports(kind: &str) -> bool {
+    matches!(
+        kind,
+        "shape" | "image" | "rect" | "ellipse" | "diamond" | "database" | "sticky" | "frame"
+    ) || kind.starts_with("uml_")
+}
+
+fn valid_ports(e: &Element) -> bool {
+    if e.ports.is_empty() {
+        return true;
+    }
+    if !supports_ports(&e.kind) || e.ports.len() > MAX_PORTS {
+        return false;
+    }
+    let mut names: HashSet<String> = HashSet::new();
+    e.ports.iter().all(|port| {
+        let name = port.name.trim();
+        !name.is_empty()
+            && port.name.chars().count() <= 80
+            && names.insert(port.name.to_lowercase())
+            && port
+                .at
+                .iter()
+                .all(|n| n.is_finite() && (0.0..=1.0).contains(n))
+    })
 }
 
 fn valid_placed(at: &[f32; 2]) -> bool {
