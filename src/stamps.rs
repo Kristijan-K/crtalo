@@ -2,11 +2,36 @@
 //!
 //! A stamp is a document with one JSON file (`<slug>.rune-canvas.json`, the title is its name)
 //! and a folder of the images it uses (`<slug>.assets`), in the stamps folder of Crtalo's data folder.
+#[cfg(not(target_arch = "wasm32"))]
 use crate::app::{AppState, Modal, Popover};
 use crate::assets::{Assets, referenced};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::canvas_api::render::{private_directory, replace_private};
+// The browser viewer never writes stamp files (its filesystem calls would fail
+// anyway); these keep the pure stamp helpers compiling there.
+#[cfg(target_arch = "wasm32")]
+fn private_directory(_dir: &Path) -> Result<(), String> {
+    Ok(())
+}
+#[cfg(target_arch = "wasm32")]
+fn replace_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    std::fs::write(path, bytes).map_err(|e| e.to_string())
+}
+/// Whether a stamp file may be written: native builds consult the data migration;
+/// there is no migrated data directory in a browser.
+fn write_allowed() -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::migrate::write_allowed()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        Ok(())
+    }
+}
 use crate::geometry;
 use crate::scene::{ColorSwap, Document, Element, ImageData, PaletteTags};
+#[cfg(not(target_arch = "wasm32"))]
 use rune::TextEdit;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -192,7 +217,7 @@ pub fn load(dir: &Path, slug: &str) -> Result<Stamp, String> {
         return Err("That stamp file is not a plain file of a sensible size".into());
     }
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-    let document = crate::persistence::read_document(&bytes).map_err(|e| e.to_string())?;
+    let document = crate::scene::parse_document(&bytes).map_err(|e| e.to_string())?;
     document.validate()?;
     // A stamp saved before kinds existed has no record: it is a drawing with no palette.
     let meta = document.meta.stamp.clone().unwrap_or_else(|| StampMeta {
@@ -600,7 +625,7 @@ pub fn save(
     images: &[PathBuf],
     palette: Option<&[PaletteChoice]>,
 ) -> Result<String, String> {
-    crate::migrate::write_allowed()?;
+    write_allowed()?;
     if elements.is_empty() {
         return Err("Select something to save as a stamp".into());
     }
@@ -675,7 +700,7 @@ fn copy_images(folders: &[PathBuf], target: &Path, document: &Document) -> Resul
 /// The images move first, then the new document is written, then the old document is removed. A
 /// failure at any step undoes the steps before it, so the stamp stays usable under its old name.
 pub fn rename(dir: &Path, slug: &str, name: &str) -> Result<String, String> {
-    crate::migrate::write_allowed()?;
+    write_allowed()?;
     let mut stamp = load(dir, slug)?;
     let name = clean_name(name);
     stamp.document.meta.title = name.clone();
@@ -713,7 +738,7 @@ pub fn rename(dir: &Path, slug: &str, name: &str) -> Result<String, String> {
 
 /// Deletes a stamp and its images.
 pub fn delete(dir: &Path, slug: &str) -> Result<(), String> {
-    crate::migrate::write_allowed()?;
+    write_allowed()?;
     let slug = checked(slug)?;
     std::fs::remove_file(file_of(dir, slug))
         .map_err(|e| format!("Cannot delete the stamp: {e}"))?;
@@ -826,7 +851,7 @@ pub fn recolor(elements: &mut [Element], colors: &HashMap<String, String>) -> Re
 /// name and default colour it should have. The stamp's elements follow: their tags are renamed, and
 /// their colours and SVG colour swaps take the new defaults. Placed copies are not touched.
 pub fn update_palette(dir: &Path, slug: &str, entries: &[PaletteEntry]) -> Result<(), String> {
-    crate::migrate::write_allowed()?;
+    write_allowed()?;
     let stamp = load(dir, slug)?;
     if entries.len() != stamp.palette.len() {
         return Err(format!(
@@ -893,6 +918,7 @@ pub fn update_palette(dir: &Path, slug: &str, entries: &[PaletteEntry]) -> Resul
     replace_private(&file_of(dir, slug), &bytes)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl AppState {
     fn stamp_folder(&self) -> Option<PathBuf> {
         self.stamp_dir.clone().or_else(dir)
