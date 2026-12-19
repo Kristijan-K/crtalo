@@ -236,7 +236,7 @@ fn commands(s: &AppState, p: &Palette, h: f32) -> El {
             );
         }
         line = line.child(small(p, entry.action.category.clone()));
-        line = line.on_press_tx(move |s: &mut AppState, tx| {
+        line = line.on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
             s.command_palette.selected = index;
             s.execute_selected(tx);
         });
@@ -542,7 +542,7 @@ fn templates(s: &AppState, p: &Palette, h: f32) -> El {
             .control_click_presses()
             .child(name_line)
             .child(small(p, sub).truncate())
-            .on_press_tx(move |s: &mut AppState, tx| {
+            .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
                 s.command_palette.selected = index;
                 match &pick_kind {
                     TemplateRowKind::New => s.arm_new_template_board(),
@@ -729,7 +729,7 @@ fn styles(s: &AppState, p: &Palette, h: f32) -> El {
                     .child(name_line)
                     .child(small(p, sub).truncate()),
             )
-            .on_press_tx(move |s: &mut AppState, tx| {
+            .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
                 s.command_palette.selected = index;
                 s.execute_selected(tx);
             });

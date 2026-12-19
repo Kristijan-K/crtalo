@@ -244,10 +244,7 @@ fn main() {
             display::release_window();
         });
     if transparent {
-        app = app.window_options(rune::WindowOptions {
-            transparent: true,
-            ..Default::default()
-        });
+        app = app.window_options(rune::WindowOptions::default().transparent(true));
     }
     // Open maximized on the monitor the window appears on (work area, honoring
     // scale/taskbar/which-monitor). The 1200x800 spec above stays the restore size.

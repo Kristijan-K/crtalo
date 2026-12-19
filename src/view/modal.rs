@@ -1779,7 +1779,7 @@ fn scripting_block(p: &Palette) -> El {
                     .help("Copy how to opt this editor and the headless service in (enables nothing by itself)")
                     .grow(1.0)
                     .h(34.0)
-                    .on_press_tx(|s: &mut AppState, tx| {
+                    .on_press(|s: &mut AppState, tx: &mut rune::Tx| {
                         tx.copy(scripting_launcher_instructions());
                         s.status = "Scripting opt-in instructions copied.".into();
                     }),
@@ -2174,7 +2174,7 @@ fn theme_row(p: &Palette, theme: &ThemeRow, active: bool) -> El {
         .label(theme.label.clone())
         .checked(active)
         .focusable(true)
-        .on_press_tx(move |s: &mut AppState, tx| {
+        .on_press(move |s: &mut AppState, tx: &mut rune::Tx| {
             s.choose_theme(choice.clone(), tx);
             s.settings_theme_open = false;
             s.settings_theme_search = rune::TextEdit::new("");

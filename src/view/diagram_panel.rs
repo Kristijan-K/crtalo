@@ -104,7 +104,7 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
             button(p, "Copy source", false)
                 .key("diagram-copy-source")
                 .help("Copy the block's source text")
-                .on_press_tx(|s: &mut AppState, tx| s.diagram_copy_source(tx)),
+                .on_press(|s: &mut AppState, tx: &mut rune::Tx| s.diagram_copy_source(tx)),
         );
     let count = warnings.len();
     if count > 0 {

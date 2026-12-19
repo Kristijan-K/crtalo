@@ -884,8 +884,10 @@ fn code_lines(
     let spans = if text_color.is_some() {
         Vec::new()
     } else {
-        look.syntax
-            .spans(&syntax::highlight(code.lang.as_deref(), &body), 0)
+        look.syntax.spans(
+            &syntax::Highlighter::builtin().highlight(code.lang.as_deref(), &body),
+            0,
+        )
     };
     let top = (layout.top - e.y) * z;
     let mut out = Vec::new();
