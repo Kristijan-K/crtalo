@@ -19,6 +19,11 @@ pub const VERSION: u32 = 2;
 /// the version only tells the file format apart.
 pub const EMBEDDED_VERSION: u32 = 3;
 
+/// The tag for connector smart-grid routing settings on elements: the smart-grid fields of
+/// `scene::Style` (`smart_grid`, `grid_step`, `line_spacing`, `clearance`, `avoid_crossings`,
+/// `pinned_segment`, `line_jump`). An older build would drop them when it writes the drawing, so
+/// a drawing that uses them records this tag.
+pub const SMART_GRID_FEATURE: &str = "connector-smart-grid";
 /// The feature tags this build understands. A feature is a field, or a value of a field, that an
 /// older build would silently drop when it writes the drawing back. Such a field gets a tag here.
 /// Whenever a document uses the field, [`required_features`] adds the tag to `requires`, so an
@@ -29,6 +34,7 @@ pub const KNOWN_FEATURES: &[&str] = &[
     SLIDE_INTROS_FEATURE,
     SPEAKER_NOTES_FEATURE,
     COMPONENTS_FEATURE,
+    SMART_GRID_FEATURE,
 ];
 
 /// The tag for slide timing and presenter-bar settings: a scene's `show_for` and `meta.slides`.
@@ -74,6 +80,13 @@ pub fn required_features(document: &Document) -> BTreeSet<String> {
     }
     if crate::components::uses_components(document) {
         features.insert(COMPONENTS_FEATURE.to_string());
+    }
+    if document
+        .elements
+        .iter()
+        .any(|e| e.style.has_smart_grid_settings())
+    {
+        features.insert(SMART_GRID_FEATURE.to_string());
     }
     features
 }
@@ -189,6 +202,23 @@ names!(
 );
 names!(Dash { Solid = "solid", Dashed = "dashed", Dotted = "dotted" });
 names!(Route { Straight = "straight", Curved = "curved", Elbow = "elbow" });
+/// How a routed connector draws a crossing with another routed connector.
+names!(LineJump { None = "none", Bridge = "bridge", Gap = "gap" });
+
+/// Default smart-grid routing step: zero follows the document's `meta.grid_size`.
+pub const DEFAULT_GRID_STEP: f32 = 0.0;
+/// Default distance between parallel smart-grid routes, in world units.
+pub const DEFAULT_LINE_SPACING: f32 = 16.0;
+/// Default minimum distance smart routes keep from shapes and other routes, in world units.
+pub const DEFAULT_CLEARANCE: f32 = 24.0;
+/// The radius a new connector's elbow corners start with (the Round preset).
+pub const DEFAULT_ELBOW_CORNER_RADIUS: f32 = 16.0;
+/// Preset elbow corner radii, in world units, as `(name, radius)`: Sharp, Soft and Round.
+pub const ELBOW_CORNER_PRESETS: &[(&str, f32)] = &[
+    ("Sharp", 0.0),
+    ("Soft", 8.0),
+    ("Round", DEFAULT_ELBOW_CORNER_RADIUS),
+];
 names!(Arrowhead { Arrow = "arrow", None = "none", Triangle = "triangle", Dot = "dot", Bar = "bar", Diamond = "diamond", One = "one", Many = "many", ZeroOrOne = "0..1", ExactlyOne = "1", ZeroOrMany = "0..*", OneOrMany = "1..*" });
 names!(Font { Sans = "sans", Hand = "hand", Mono = "mono", Serif = "serif" });
 names!(Align { Center = "center", Left = "left", Right = "right" });
@@ -739,6 +769,35 @@ pub struct Style {
     pub dash: Dash,
     #[serde(default, skip_serializing_if = "Route::is_default")]
     pub route: Route,
+    /// Whether this connector is routed on the smart grid. Off for legacy files and by default,
+    /// so drawings made before smart routing load and save exactly as before.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub smart_grid: bool,
+    /// Smart-grid routing step in world units. Zero follows the document's `meta.grid_size`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub grid_step: f32,
+    /// Distance between parallel smart-grid routes, in world units.
+    #[serde(
+        default = "line_spacing_default",
+        skip_serializing_if = "is_line_spacing_default"
+    )]
+    pub line_spacing: f32,
+    /// Minimum distance smart-grid routes keep from shapes and other routes, in world units.
+    #[serde(
+        default = "clearance_default",
+        skip_serializing_if = "is_clearance_default"
+    )]
+    pub clearance: f32,
+    /// Whether the smart router avoids crossings when another route is possible.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub avoid_crossings: bool,
+    /// A segment the person pinned in world coordinates, as its two ends. `None` lets the router
+    /// choose the segment again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned_segment: Option<[[f32; 2]; 2]>,
+    /// How a crossing is drawn where two routed connectors meet: plain, a bridge hop or a gap.
+    #[serde(default, skip_serializing_if = "LineJump::is_default")]
+    pub line_jump: LineJump,
     /// Absent draws no head at the start of an arrow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrow_start: Option<Arrowhead>,
@@ -769,6 +828,18 @@ fn width_default() -> f32 {
 fn radius_default() -> f32 {
     12.0
 }
+fn line_spacing_default() -> f32 {
+    DEFAULT_LINE_SPACING
+}
+fn clearance_default() -> f32 {
+    DEFAULT_CLEARANCE
+}
+fn is_line_spacing_default(v: &f32) -> bool {
+    *v == DEFAULT_LINE_SPACING
+}
+fn is_clearance_default(v: &f32) -> bool {
+    *v == DEFAULT_CLEARANCE
+}
 impl Default for Style {
     fn default() -> Self {
         Self {
@@ -782,6 +853,13 @@ impl Default for Style {
             fill_angle: None,
             dash: Dash::Solid,
             route: Route::Straight,
+            smart_grid: false,
+            grid_step: DEFAULT_GRID_STEP,
+            line_spacing: DEFAULT_LINE_SPACING,
+            clearance: DEFAULT_CLEARANCE,
+            avoid_crossings: true,
+            pinned_segment: None,
+            line_jump: LineJump::None,
             arrow_start: None,
             arrow_end: None,
             arrow_size: None,
@@ -790,6 +868,39 @@ impl Default for Style {
             align: None,
             text_color: None,
         }
+    }
+}
+
+impl Style {
+    /// The non-negative corner radius used to round elbow connectors.
+    pub fn elbow_corner_radius(&self) -> f32 {
+        if self.corner_radius.is_finite() {
+            self.corner_radius.max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The smart-grid step this connector routes on: its own `grid_step`, or the document's grid
+    /// when `grid_step` is zero.
+    pub fn effective_grid_step(&self, document_grid: f32) -> f32 {
+        if self.grid_step > 0.0 {
+            self.grid_step
+        } else {
+            document_grid
+        }
+    }
+
+    /// Whether any smart-grid routing field differs from its legacy default. Used to record the
+    /// feature tag so an older build refuses to edit instead of silently dropping them.
+    pub fn has_smart_grid_settings(&self) -> bool {
+        self.smart_grid
+            || self.grid_step != DEFAULT_GRID_STEP
+            || self.line_spacing != DEFAULT_LINE_SPACING
+            || self.clearance != DEFAULT_CLEARANCE
+            || !self.avoid_crossings
+            || self.pinned_segment.is_some()
+            || self.line_jump != LineJump::None
     }
 }
 
@@ -997,6 +1108,9 @@ impl Document {
             element.style.stroke_width,
             element.style.corner_radius,
             element.style.roughness,
+            element.style.grid_step,
+            element.style.line_spacing,
+            element.style.clearance,
         ]
         .iter()
         .all(|n| n.is_finite() && n.abs() <= 1_000_000.0)
@@ -1004,6 +1118,15 @@ impl Document {
             || element.h < 0.0
             || element.style.stroke_width < 0.0
             || element.style.stroke_width > 100.0
+            || element.style.grid_step < 0.0
+            || element.style.line_spacing <= 0.0
+            || element.style.clearance < 0.0
+            || element.style.pinned_segment.is_some_and(|segment| {
+                segment
+                    .iter()
+                    .flatten()
+                    .any(|n| !n.is_finite() || n.abs() > 1_000_000.0)
+            })
             || element
                 .style
                 .arrow_size
@@ -2381,5 +2504,232 @@ mod timeline_serde_tests {
         assert_eq!(PresentControls::Full.label(), "Full");
         assert_eq!(PresentControls::Pages.label(), "Pages");
         assert_eq!(PresentControls::None.label(), "Hidden");
+    }
+
+    #[test]
+    fn smart_grid_defaults_are_legacy_off_and_stay_out_of_old_files() {
+        let style = Style::default();
+        assert!(!style.smart_grid, "legacy drawings stay off");
+        assert_eq!(style.grid_step, 0.0, "zero follows the document grid");
+        assert_eq!(style.line_spacing, 16.0);
+        assert_eq!(style.clearance, 24.0);
+        assert!(style.avoid_crossings);
+        assert_eq!(style.pinned_segment, None);
+        assert_eq!(style.line_jump, LineJump::None);
+        assert!(!style.has_smart_grid_settings());
+
+        // A legacy style object without any smart-grid key loads with the defaults above.
+        let legacy = r##"{"stroke":"#111111","fill":"transparent","stroke_width":2.0,"corner_radius":12.0,"roughness":0.0}"##;
+        let parsed: Style = serde_json::from_str(legacy).unwrap();
+        assert!(!parsed.smart_grid);
+        assert_eq!(parsed.grid_step, 0.0);
+        assert_eq!(parsed.line_spacing, 16.0);
+        assert_eq!(parsed.clearance, 24.0);
+        assert!(parsed.avoid_crossings);
+        assert_eq!(parsed.pinned_segment, None);
+        assert_eq!(parsed.line_jump, LineJump::None);
+
+        // Defaults are omitted, so an old element serialises byte-for-byte as it did.
+        let saved = serde_json::to_value(&parsed).unwrap();
+        for key in [
+            "smart_grid",
+            "grid_step",
+            "line_spacing",
+            "clearance",
+            "avoid_crossings",
+            "pinned_segment",
+            "line_jump",
+        ] {
+            assert!(
+                saved.get(key).is_none(),
+                "{key} should stay out of the file"
+            );
+        }
+    }
+
+    #[test]
+    fn smart_grid_settings_round_trip_including_jump_names_and_pinned_segment() {
+        let style = Style {
+            smart_grid: true,
+            grid_step: 8.0,
+            line_spacing: 12.0,
+            clearance: 32.0,
+            avoid_crossings: false,
+            pinned_segment: Some([[10.0, 20.0], [130.0, 20.0]]),
+            line_jump: LineJump::Bridge,
+            ..Style::default()
+        };
+        let saved = serde_json::to_value(&style).unwrap();
+        assert_eq!(saved["smart_grid"], true);
+        assert_eq!(saved["grid_step"], 8.0);
+        assert_eq!(saved["line_spacing"], 12.0);
+        assert_eq!(saved["clearance"], 32.0);
+        assert_eq!(saved["avoid_crossings"], false);
+        assert_eq!(
+            saved["pinned_segment"],
+            serde_json::json!([[10.0, 20.0], [130.0, 20.0]])
+        );
+        assert_eq!(saved["line_jump"], "bridge");
+        let back: Style = serde_json::from_value(saved).unwrap();
+        assert_eq!(back, style);
+
+        for (jump, name) in [
+            (LineJump::None, "none"),
+            (LineJump::Bridge, "bridge"),
+            (LineJump::Gap, "gap"),
+        ] {
+            let json = serde_json::to_value(Style {
+                line_jump: jump,
+                ..Style::default()
+            })
+            .unwrap();
+            if jump == LineJump::None {
+                assert!(json.get("line_jump").is_none());
+            } else {
+                assert_eq!(json["line_jump"], name);
+                let loaded: Style = serde_json::from_value(json).unwrap();
+                assert_eq!(loaded.line_jump, jump);
+            }
+            assert_eq!(LineJump::parse(name), Some(jump));
+        }
+    }
+
+    #[test]
+    fn smart_grid_validation_rejects_non_finite_and_out_of_range_values() {
+        let check = |style: Style| {
+            let mut e = Element::new("arrow", 40.0, 40.0);
+            e.style = style;
+            let mut d = Document::default();
+            d.elements.push(e);
+            d.validate()
+        };
+        assert!(check(Style::default()).is_ok());
+        assert!(
+            check(Style {
+                smart_grid: true,
+                grid_step: 16.0,
+                line_spacing: 4.0,
+                clearance: 0.0,
+                avoid_crossings: false,
+                pinned_segment: Some([[0.0, 0.0], [100.0, 0.0]]),
+                line_jump: LineJump::Gap,
+                ..Style::default()
+            })
+            .is_ok(),
+            "the bounds accept zero clearance and zero grid_step"
+        );
+        assert!(
+            check(Style {
+                grid_step: 0.0,
+                ..Style::default()
+            })
+            .is_ok()
+        );
+        let invalid = [
+            Style {
+                grid_step: -1.0,
+                ..Style::default()
+            },
+            Style {
+                grid_step: f32::NAN,
+                ..Style::default()
+            },
+            Style {
+                grid_step: f32::INFINITY,
+                ..Style::default()
+            },
+            Style {
+                line_spacing: 0.0,
+                ..Style::default()
+            },
+            Style {
+                line_spacing: -4.0,
+                ..Style::default()
+            },
+            Style {
+                line_spacing: f32::NAN,
+                ..Style::default()
+            },
+            Style {
+                clearance: -1.0,
+                ..Style::default()
+            },
+            Style {
+                clearance: f32::INFINITY,
+                ..Style::default()
+            },
+            Style {
+                pinned_segment: Some([[f32::NAN, 0.0], [10.0, 0.0]]),
+                ..Style::default()
+            },
+            Style {
+                pinned_segment: Some([[0.0, f32::INFINITY], [10.0, 0.0]]),
+                ..Style::default()
+            },
+            Style {
+                pinned_segment: Some([[0.0, 0.0], [2_000_000.0, 0.0]]),
+                ..Style::default()
+            },
+        ];
+        for style in invalid {
+            assert!(check(style.clone()).is_err(), "{style:?} should be refused");
+        }
+    }
+
+    #[test]
+    fn smart_grid_settings_are_tagged_for_older_builds() {
+        assert!(KNOWN_FEATURES.contains(&SMART_GRID_FEATURE));
+        let base = || {
+            let mut document = Document::default();
+            document.elements.push(Element::new("arrow", 40.0, 40.0));
+            document
+        };
+        assert!(required_features(&base()).is_empty());
+        let changes: [fn(&mut Style); 7] = [
+            |s: &mut Style| s.smart_grid = true,
+            |s: &mut Style| s.grid_step = 8.0,
+            |s: &mut Style| s.line_spacing = 12.0,
+            |s: &mut Style| s.clearance = 32.0,
+            |s: &mut Style| s.avoid_crossings = false,
+            |s: &mut Style| s.pinned_segment = Some([[0.0, 0.0], [64.0, 0.0]]),
+            |s: &mut Style| s.line_jump = LineJump::Bridge,
+        ];
+        for (index, change) in changes.into_iter().enumerate() {
+            let mut document = base();
+            change(&mut document.elements[0].style);
+            assert_eq!(
+                required_features(&document),
+                BTreeSet::from([SMART_GRID_FEATURE.to_string()]),
+                "field change {index} needs the feature tag"
+            );
+            let text =
+                String::from_utf8(crate::persistence::document_bytes(&document).unwrap()).unwrap();
+            assert!(text.contains(SMART_GRID_FEATURE), "{text}");
+            let loaded: Document = serde_json::from_str(&text).unwrap();
+            assert_eq!(loaded.elements, document.elements);
+            assert!(unknown_features(&loaded).is_empty());
+        }
+    }
+
+    #[test]
+    fn elbow_corner_presets_and_grid_step_helpers_are_exposed() {
+        assert_eq!(ELBOW_CORNER_PRESETS.len(), 3);
+        assert_eq!(ELBOW_CORNER_PRESETS[0], ("Sharp", 0.0));
+        assert_eq!(ELBOW_CORNER_PRESETS[1], ("Soft", 8.0));
+        assert_eq!(ELBOW_CORNER_PRESETS[2], ("Round", 16.0));
+        let style = Style {
+            grid_step: 0.0,
+            corner_radius: 16.0,
+            ..Style::default()
+        };
+        assert_eq!(style.effective_grid_step(16.0), 16.0);
+        assert_eq!(style.elbow_corner_radius(), 16.0);
+        let custom = Style {
+            grid_step: 8.0,
+            corner_radius: -4.0,
+            ..Style::default()
+        };
+        assert_eq!(custom.effective_grid_step(16.0), 8.0);
+        assert_eq!(custom.elbow_corner_radius(), 0.0);
     }
 }

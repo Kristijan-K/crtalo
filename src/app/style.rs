@@ -3,7 +3,7 @@
 use super::AppState;
 use super::command::{Defaults, Tool};
 use crate::scene::{
-    Align, Arrowhead, Author, Brush, Dash, Element, FillStyle, Font, Hand, Route, Style,
+    Align, Arrowhead, Author, Brush, Dash, Element, FillStyle, Font, Hand, LineJump, Route, Style,
 };
 use rune::{Phase, TextEdit};
 
@@ -284,6 +284,83 @@ impl AppState {
         self.apply(move |s| s.route = route, move |d| d.route = route);
     }
 
+    /// Sets the elbow corner radius on the selection, or on the defaults when nothing is selected.
+    /// The radius is kept finite and non-negative.
+    pub fn set_corner_radius(&mut self, radius: f32) {
+        if !radius.is_finite() {
+            return;
+        }
+        let radius = radius.clamp(0.0, 1_000_000.0);
+        self.apply(
+            move |s| s.corner_radius = radius,
+            move |d| d.corner_radius = radius,
+        );
+    }
+
+    /// Turns smart-grid routing on or off for the selection, or for new connectors when nothing
+    /// is selected. With a drawing tool active the change also goes into the defaults.
+    pub fn set_smart_grid(&mut self, on: bool) {
+        self.apply(move |s| s.smart_grid = on, move |d| d.smart_grid = on);
+    }
+
+    /// Sets the smart-grid step in world units (zero follows the document grid).
+    pub fn set_grid_step(&mut self, step: f32) {
+        if !step.is_finite() {
+            return;
+        }
+        let step = step.clamp(0.0, 1_000_000.0);
+        self.apply(move |s| s.grid_step = step, move |d| d.grid_step = step);
+    }
+
+    /// Sets the spacing between parallel smart-grid routes in world units.
+    pub fn set_line_spacing(&mut self, spacing: f32) {
+        if !spacing.is_finite() {
+            return;
+        }
+        let spacing = spacing.clamp(1.0, 1_000_000.0);
+        self.apply(
+            move |s| s.line_spacing = spacing,
+            move |d| d.line_spacing = spacing,
+        );
+    }
+
+    /// Sets the clearance smart-grid routes keep from shapes and other routes, in world units.
+    pub fn set_clearance(&mut self, clearance: f32) {
+        if !clearance.is_finite() {
+            return;
+        }
+        let clearance = clearance.clamp(0.0, 1_000_000.0);
+        self.apply(
+            move |s| s.clearance = clearance,
+            move |d| d.clearance = clearance,
+        );
+    }
+
+    /// Turns crossing avoidance on or off for smart-grid routing.
+    pub fn set_avoid_crossings(&mut self, on: bool) {
+        self.apply(
+            move |s| s.avoid_crossings = on,
+            move |d| d.avoid_crossings = on,
+        );
+    }
+
+    /// Sets how crossings are drawn where two routed connectors meet.
+    pub fn set_line_jump(&mut self, jump: LineJump) {
+        self.apply(move |s| s.line_jump = jump, move |d| d.line_jump = jump);
+    }
+
+    /// Pins a segment of the selected connector in world coordinates, or clears the pin with
+    /// `None` so the router chooses again. Pins belong to one connector, not to the defaults.
+    pub fn set_pinned_segment(&mut self, segment: Option<[[f32; 2]; 2]>) {
+        let segment = segment.filter(|points| {
+            points
+                .iter()
+                .flatten()
+                .all(|n| n.is_finite() && n.abs() <= 1_000_000.0)
+        });
+        self.apply(move |s| s.pinned_segment = segment, |_| {});
+    }
+
     pub fn set_arrow_start(&mut self, head: Option<Arrowhead>) {
         self.apply(move |s| s.arrow_start = head, move |d| d.arrow_start = head);
     }
@@ -497,5 +574,240 @@ mod text_size_tests {
                 .font,
             Font::Hand
         );
+    }
+}
+
+#[cfg(test)]
+mod smart_grid_style_tests {
+    use crate::app::Tool;
+    use crate::app::tests::state;
+    use crate::scene::{Author, Element, LineJump};
+    use rune::Phase;
+
+    #[test]
+    fn smart_grid_defaults_follow_the_panel_and_reach_new_connectors() {
+        let mut s = state();
+        s.tool = Tool::Arrow;
+        s.set_smart_grid(true);
+        s.set_grid_step(8.0);
+        s.set_line_spacing(12.0);
+        s.set_clearance(32.0);
+        s.set_avoid_crossings(false);
+        s.set_line_jump(LineJump::Bridge);
+        s.set_corner_radius(8.0);
+
+        assert!(s.defaults.smart_grid);
+        assert_eq!(s.defaults.grid_step, 8.0);
+        assert_eq!(s.defaults.line_spacing, 12.0);
+        assert_eq!(s.defaults.clearance, 32.0);
+        assert!(!s.defaults.avoid_crossings);
+        assert_eq!(s.defaults.line_jump, LineJump::Bridge);
+        assert_eq!(s.defaults.corner_radius, 8.0);
+
+        let arrow = s.defaults.element("arrow", 200.0, 200.0);
+        assert!(arrow.style.smart_grid);
+        assert_eq!(arrow.style.grid_step, 8.0);
+        assert_eq!(arrow.style.line_spacing, 12.0);
+        assert_eq!(arrow.style.clearance, 32.0);
+        assert!(!arrow.style.avoid_crossings);
+        assert_eq!(arrow.style.line_jump, LineJump::Bridge);
+        assert_eq!(arrow.style.corner_radius, 8.0);
+        assert_eq!(arrow.style.pinned_segment, None);
+
+        let line = s.defaults.element("line", 200.0, 200.0);
+        assert!(line.style.smart_grid);
+        assert_eq!(line.style.grid_step, 8.0);
+
+        // Other kinds keep their own geometry defaults.
+        let rect = s.defaults.element("rect", 200.0, 200.0);
+        assert!(!rect.style.smart_grid);
+        assert_eq!(rect.style.corner_radius, 12.0);
+    }
+
+    #[test]
+    fn smart_grid_settings_edit_the_selection_as_one_undo_step() {
+        let mut s = state();
+        let mut arrow = Element::new("arrow", 100.0, 100.0);
+        arrow.id = "a".into();
+        s.store.document.elements.push(arrow);
+        let mut other = Element::new("rect", 300.0, 100.0);
+        other.id = "r".into();
+        s.store.document.elements.push(other);
+        s.selected = vec!["a".into()];
+        s.tool = Tool::Select;
+
+        s.set_smart_grid(true);
+        let e = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a")
+            .unwrap();
+        assert!(e.style.smart_grid);
+        assert_eq!(e.author, Some(Author::User));
+        assert!(
+            !s.defaults.smart_grid,
+            "the Select tool leaves the next-element defaults alone"
+        );
+        assert!(
+            !s.store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == "r")
+                .unwrap()
+                .style
+                .smart_grid,
+            "unselected elements are untouched"
+        );
+        assert!(s.store.undo());
+        assert!(
+            !s.store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == "a")
+                .unwrap()
+                .style
+                .smart_grid
+        );
+        assert!(s.store.redo());
+
+        s.set_grid_step(24.0);
+        s.set_line_spacing(20.0);
+        s.set_clearance(40.0);
+        s.set_avoid_crossings(false);
+        s.set_line_jump(LineJump::Gap);
+        s.set_corner_radius(16.0);
+        s.set_pinned_segment(Some([[10.0, 20.0], [110.0, 20.0]]));
+        let e = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a")
+            .unwrap();
+        assert_eq!(e.style.grid_step, 24.0);
+        assert_eq!(e.style.line_spacing, 20.0);
+        assert_eq!(e.style.clearance, 40.0);
+        assert!(!e.style.avoid_crossings);
+        assert_eq!(e.style.line_jump, LineJump::Gap);
+        assert_eq!(e.style.corner_radius, 16.0);
+        assert_eq!(e.style.pinned_segment, Some([[10.0, 20.0], [110.0, 20.0]]));
+
+        s.set_pinned_segment(None);
+        assert_eq!(
+            s.store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == "a")
+                .unwrap()
+                .style
+                .pinned_segment,
+            None
+        );
+    }
+
+    #[test]
+    fn editing_a_selection_with_a_connector_tool_also_updates_defaults() {
+        let mut s = state();
+        let mut arrow = Element::new("arrow", 100.0, 100.0);
+        arrow.id = "a".into();
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["a".into()];
+        s.tool = Tool::Arrow;
+
+        s.set_smart_grid(true);
+        s.set_grid_step(12.0);
+        s.set_line_spacing(20.0);
+        s.set_clearance(28.0);
+        s.set_avoid_crossings(false);
+        s.set_line_jump(LineJump::Bridge);
+        s.set_corner_radius(8.0);
+        assert!(s.defaults.smart_grid);
+        assert_eq!(s.defaults.grid_step, 12.0);
+        assert_eq!(s.defaults.line_spacing, 20.0);
+        assert_eq!(s.defaults.clearance, 28.0);
+        assert!(!s.defaults.avoid_crossings);
+        assert_eq!(s.defaults.line_jump, LineJump::Bridge);
+        assert_eq!(s.defaults.corner_radius, 8.0);
+
+        // A pin is specific to the connector and never becomes a default.
+        s.set_pinned_segment(Some([[0.0, 0.0], [50.0, 0.0]]));
+        let e = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a")
+            .unwrap();
+        assert_eq!(e.style.pinned_segment, Some([[0.0, 0.0], [50.0, 0.0]]));
+        let next = s.defaults.element("arrow", 300.0, 300.0);
+        assert_eq!(next.style.pinned_segment, None);
+    }
+
+    #[test]
+    fn smart_grid_values_are_mixed_across_a_mixed_selection_and_sliders_coalesce() {
+        let mut s = state();
+        let mut a = Element::new("arrow", 100.0, 100.0);
+        a.id = "a".into();
+        a.style.smart_grid = true;
+        let mut b = Element::new("arrow", 200.0, 200.0);
+        b.id = "b".into();
+        s.store.document.elements.push(a);
+        s.store.document.elements.push(b);
+        s.selected = vec!["a".into(), "b".into()];
+        assert!(matches!(
+            s.style_value(|st| st.smart_grid, s.defaults.smart_grid),
+            super::Mixed::Mixed
+        ));
+
+        // A slider drag previews and commits once when released.
+        s.style_slider(Phase::Down, |st| st.grid_step = 8.0, |d| d.grid_step = 8.0);
+        s.style_slider(
+            Phase::Move,
+            |st| st.grid_step = 16.0,
+            |d| d.grid_step = 16.0,
+        );
+        s.style_slider(Phase::Up, |st| st.grid_step = 24.0, |d| d.grid_step = 24.0);
+        assert!(
+            s.store
+                .document
+                .elements
+                .iter()
+                .all(|e| e.style.grid_step == 24.0)
+        );
+        assert!(s.store.undo());
+        assert!(
+            s.store
+                .document
+                .elements
+                .iter()
+                .all(|e| e.style.grid_step == 0.0)
+        );
+    }
+
+    #[test]
+    fn invalid_values_are_clamped_or_ignored_before_they_reach_the_document() {
+        let mut s = state();
+        let mut arrow = Element::new("arrow", 100.0, 100.0);
+        arrow.id = "a".into();
+        s.store.document.elements.push(arrow);
+        s.selected = vec!["a".into()];
+        s.set_grid_step(-5.0);
+        assert_eq!(s.store.document.elements[0].style.grid_step, 0.0);
+        s.set_line_spacing(0.0);
+        assert_eq!(s.store.document.elements[0].style.line_spacing, 1.0);
+        s.set_clearance(-3.0);
+        assert_eq!(s.store.document.elements[0].style.clearance, 0.0);
+        s.set_corner_radius(f32::NAN);
+        assert_eq!(s.store.document.elements[0].style.corner_radius, 12.0);
+        s.set_grid_step(f32::INFINITY);
+        assert_eq!(s.store.document.elements[0].style.grid_step, 0.0);
+        s.set_pinned_segment(Some([[f32::NAN, 0.0], [1.0, 1.0]]));
+        assert_eq!(s.store.document.elements[0].style.pinned_segment, None);
+        assert!(s.store.document.validate().is_ok());
     }
 }
