@@ -133,6 +133,63 @@ pub struct Settings {
     pub shape_recents: Vec<String>,
     /// How inserted icon shapes are drawn: a faithful picture or hand-drawn ink.
     pub icon_look: IconLook,
+    /// Voice engine for narrated videos. Per machine, never saved in drawings.
+    #[serde(default)]
+    pub voice: VoiceSettings,
+}
+
+/// Voice settings for narrated videos, remembered per machine.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct VoiceSettings {
+    /// `"none"` (default), `"command"`, or `"http"`.
+    pub engine: VoiceEngine,
+    pub command: CommandVoice,
+    pub http: HttpVoice,
+    /// Voice used when a drawing names none.
+    pub default_voice: Option<String>,
+}
+
+/// Which speech engine is configured.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceEngine {
+    /// No narration synthesis; the default.
+    #[default]
+    None,
+    /// A local program on this computer.
+    Command,
+    /// An OpenAI-compatible speech server.
+    Http,
+}
+
+/// A local program that writes a WAV file for narration text.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct CommandVoice {
+    /// Program, resolved on PATH with `setup_assistant::find_program`.
+    pub program: String,
+    /// Arguments. Placeholders: `{out}` (WAV path to write), `{voice}`, `{rate}`, `{text_file}`.
+    /// Text is also written to stdin. No shell is involved.
+    pub args: Vec<String>,
+    /// Optional program and args that print one voice id per line (for the voice picker).
+    pub list_voices: Option<Vec<String>>,
+    /// Which preset filled this in, for the UI only.
+    pub preset: Option<String>,
+}
+
+/// An OpenAI-compatible `POST {base_url}/audio/speech` speech server.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct HttpVoice {
+    /// OpenAI-compatible speech endpoint base (OpenAI, Kokoro-FastAPI, LocalAI, ...).
+    pub base_url: String,
+    pub model: String,
+    /// Name of an environment variable or a file path holding the key. Never the key itself.
+    pub key_env: Option<String>,
+    pub key_file: Option<PathBuf>,
+    /// Person confirmed that narration text is sent to this host. Reset when `base_url`'s host changes.
+    pub allowed_host: Option<String>,
 }
 
 /// How an inserted SVG icon is drawn.
@@ -176,6 +233,7 @@ impl Default for Settings {
             shape_favourites: Vec::new(),
             shape_recents: Vec::new(),
             icon_look: IconLook::Picture,
+            voice: VoiceSettings::default(),
         }
     }
 }
