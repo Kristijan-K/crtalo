@@ -728,3 +728,228 @@ fn a_redacted_picture_is_black_in_the_replay_video() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+/// A 200 by 100 checkerboard picture, pixelated over its left half, with the picture beside it
+/// in `obscured.assets`. The checkerboard has high variance so pixelation is unmistakable.
+fn obscured_picture_document(root: &Path) -> (PathBuf, image::RgbaImage) {
+    let mut source = image::RgbaImage::from_pixel(200, 100, image::Rgba([255, 255, 255, 255]));
+    for y in 0..100u32 {
+        for x in 0..200u32 {
+            if (x / 4 + y / 4) % 2 == 0 {
+                source.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+            }
+        }
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    source.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let bytes = png.into_inner();
+    let digest: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let asset = format!("sha256-{digest}.png");
+    let folder = root.join("obscured.assets");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(&asset), &bytes).unwrap();
+    let document = serde_json::json!({
+        "version": 2,
+        "meta": {"title": "obscure"},
+        "viewport": {"pan_x": 0, "pan_y": 0, "zoom": 1},
+        "elements": [{
+            "id": "picture",
+            "kind": "image",
+            "x": 0,
+            "y": 0,
+            "w": 200,
+            "h": 100,
+            "style": {"stroke": "transparent", "fill": "transparent", "corner_radius": 0},
+            "image": {
+                "asset": asset,
+                "natural": [200, 100],
+                "obscure": [{
+                    "rect": [0.0, 0.0, 0.5, 1.0],
+                    "kind": "pixelate",
+                    "strength": 0.08
+                }]
+            }
+        }]
+    });
+    let path = root.join("obscured.json");
+    fs::write(&path, document.to_string()).unwrap();
+    (path, source)
+}
+
+/// The CPU engine's pixelate result for an opaque source, as the picture is drawn at its own
+/// natural size.
+fn pixelated(source: &image::RgbaImage, rect: [f32; 4], strength: f32) -> image::RgbaImage {
+    let (w, h) = source.dimensions();
+    let span = |start: f32, length: f32, side: u32| -> (u32, u32) {
+        let side = side as f32;
+        let from = (start * side).floor().max(0.0).min(side);
+        let to = ((start + length) * side).ceil().max(from).min(side);
+        (from as u32, to as u32)
+    };
+    let (x0, x1) = span(rect[0], rect[2], w);
+    let (y0, y1) = span(rect[1], rect[3], h);
+    let block = (strength * w.max(h) as f32).round().max(2.0) as u32;
+    let mut out = source.clone();
+    let mut y = y0;
+    while y < y1 {
+        let by = (y + block).min(y1);
+        let mut x = x0;
+        while x < x1 {
+            let bx = (x + block).min(x1);
+            let (mut alpha_sum, mut sums) = (0u64, [0u64; 3]);
+            for py in y..by {
+                for px in x..bx {
+                    let pixel = source.get_pixel(px, py).0;
+                    let alpha = pixel[3] as u64;
+                    alpha_sum += alpha;
+                    for channel in 0..3 {
+                        sums[channel] += pixel[channel] as u64 * alpha;
+                    }
+                }
+            }
+            let count = u64::from(bx - x) * u64::from(by - y);
+            let alpha = ((alpha_sum + count / 2) / count) as u8;
+            let mut colour = [0u8; 4];
+            for channel in 0..3 {
+                colour[channel] = (sums[channel] + alpha_sum / 2)
+                    .checked_div(alpha_sum)
+                    .unwrap_or(0) as u8;
+            }
+            colour[3] = alpha;
+            for py in y..by {
+                for px in x..bx {
+                    out.put_pixel(px, py, image::Rgba(colour));
+                }
+            }
+            x = bx;
+        }
+        y = by;
+    }
+    out
+}
+
+/// Luma variance over a box of a picture.
+fn luma_variance(picture: &image::RgbaImage, [x0, y0, x1, y1]: [u32; 4]) -> f64 {
+    let mut values = Vec::new();
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let p = picture.get_pixel(x, y).0;
+            values.push(0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64);
+        }
+    }
+    let mean = values.iter().sum::<f64>() / values.len() as f64;
+    values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / values.len() as f64
+}
+
+#[test]
+fn an_obscured_picture_is_pixelated_in_the_png_export() {
+    let root = workspace();
+    let (document, source) = obscured_picture_document(&root);
+    let png = root.join("obscured.png");
+    let output = render_document(
+        &root,
+        &document,
+        &[
+            "--canvas-only",
+            "--theme",
+            "light",
+            "--plain",
+            "--view",
+            "0,0,200,100",
+            "--size",
+            "200x100",
+            "--scale",
+            "1",
+            "--snap",
+            png.to_str().unwrap(),
+            "--frames",
+            "1",
+        ],
+    );
+    assert_succeeded(&output);
+    let picture = image::open(&png).unwrap().to_rgba8();
+    assert_eq!(picture.dimensions(), (200, 100));
+    let expected = pixelated(&source, [0.0, 0.0, 0.5, 1.0], 0.08);
+    let region = [0u32, 0, 100, 100];
+    assert!(
+        luma_variance(&picture, region) * 20.0 < luma_variance(&source, region),
+        "the pixelated half still has the original variance"
+    );
+    for y in region[1]..region[3] {
+        for x in region[0]..region[2] {
+            let got = picture.get_pixel(x, y).0;
+            let want = expected.get_pixel(x, y).0;
+            for channel in 0..4 {
+                assert!(
+                    got[channel].abs_diff(want[channel]) <= 3,
+                    "({x}, {y}) channel {channel}: got {got:?}, want {want:?}"
+                );
+            }
+        }
+    }
+    // The unobscured half is untouched.
+    for y in 0..100u32 {
+        for x in 100..200u32 {
+            let got = picture.get_pixel(x, y).0;
+            let want = source.get_pixel(x, y).0;
+            for channel in 0..4 {
+                assert!(
+                    got[channel].abs_diff(want[channel]) <= 3,
+                    "outside ({x}, {y}) channel {channel}: got {got:?}, want {want:?}"
+                );
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_obscured_picture_is_pixelated_in_the_replay_video() {
+    let root = workspace();
+    let (document, source) = obscured_picture_document(&root);
+    let mp4 = root.join("obscured.mp4");
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&[
+            "--view",
+            "0,0,320,240",
+            "--video",
+            mp4.to_str().unwrap(),
+            "--frames",
+            "45",
+        ]),
+    );
+    assert_succeeded(&output);
+    let frames = decoded_frames(&mp4, 320, 240);
+    let last = frames.last().expect("the replay has a frame");
+    assert_eq!(last.len(), 320 * 240 * 3);
+    let frame = image::RgbImage::from_raw(320, 240, last.clone()).unwrap();
+    let expected = pixelated(&source, [0.0, 0.0, 0.5, 1.0], 0.08);
+    let to_rgba = |p: &image::Rgb<u8>| image::Rgba([p.0[0], p.0[1], p.0[2], 255]);
+    let mut decoded_region = image::RgbaImage::new(100, 100);
+    for y in 0..100u32 {
+        for x in 0..100u32 {
+            let pixel = frame.get_pixel(x, y);
+            decoded_region.put_pixel(x, y, to_rgba(pixel));
+            let want = expected.get_pixel(x, y).0;
+            for channel in 0..3 {
+                assert!(
+                    pixel.0[channel].abs_diff(want[channel]) <= 12,
+                    "video ({x}, {y}) channel {channel}: got {:?}, want {want:?}",
+                    pixel.0
+                );
+            }
+        }
+    }
+    let source_region = image::imageops::crop_imm(&source, 0, 0, 100, 100).to_image();
+    assert!(
+        luma_variance(&decoded_region, [0, 0, 100, 100]) * 10.0
+            < luma_variance(&source_region, [0, 0, 100, 100]),
+        "the pixelated region of the video still has the original variance"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
